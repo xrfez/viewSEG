@@ -526,6 +526,91 @@ proc readShotTable*(db: Database): StoredShotTable =
       let c = colAt.getOrDefault(cells.columnInt(1), -1)
       if r >= 0 and c >= 0: result.rows[r].cells[c] = cells.columnText(2)
 
+type
+  ShotEdit* = object
+    ## One cell of one shot, as an edit writes it (`editShotCell`): the cell's text
+    ## and, for a system column, the typed field it carries, read from that text. The
+    ## time is not a field: an edit cannot move a shot to another time.
+    shot*: int64 ## `job_source.id`
+    column*: ShotColumn ## catalogued if it is not yet
+    value*: string ## the cell; "" clears it
+    fields*: set[ShotField] ## at most one: the field `value` carries; none for a user column
+    typed*: ShotRow ## that field's value, as an import gives it
+
+  ShotEdited* = object
+    ## What `editShotCell` did. When `done` is false the shot is no longer in the
+    ## table and nothing was written.
+    done*: bool
+    columnId*: int64 ## the column's `shot_column.id`
+    revision*: int64 ## the shot table's revision after the edit
+
+const
+  ShotExistsSql = "SELECT 1 FROM job_source WHERE id = ?1"
+  DropCellSql = "DELETE FROM job_source_text WHERE source_id = ?1 AND column_id = ?2"
+  PutCellSql = """
+INSERT INTO job_source_text(source_id, column_id, value) VALUES(?1, ?2, ?3)
+ON CONFLICT(source_id, column_id) DO UPDATE SET value = excluded.value"""
+
+func shotEditProblem*(edit: ShotEdit): string =
+  ## Why `edit` cannot be written, in words; "" when it can: a column with both or
+  ## neither of a role and a name, or more than one field.
+  if (edit.column.role.len == 0) == (edit.column.name.len == 0):
+    "a shot column needs a role or a name, not both"
+  elif edit.fields.len > 1:
+    "an edit writes one cell and at most one field"
+  else:
+    ""
+
+proc editShotCell*(db: Database; edit: ShotEdit): ShotEdited =
+  ## Writes one cell of one shot and the typed field it carries together, in one
+  ## transaction, and moves the shot table's revision. A blank `value` removes the
+  ## cell; a field the edit carries is written as `typed` holds it (none is NULL),
+  ## with its validity for a status. The shot keeps its id, time and results. When
+  ## the shot is gone nothing is written and `done` is false. An edit with a
+  ## `shotEditProblem` raises `StoreError` and writes nothing.
+  let why = shotEditProblem(edit)
+  if why.len > 0: raise newException(StoreError, why)
+  db.alone "editShotCell":
+    let exists = db.prepare(ShotExistsSql)
+    exists.bindInt(1, edit.shot)
+    let found = exists.step()
+    exists.reset() # an open read would keep the temporary table below from going
+    if found:
+      let add = db.prepare(AddColumnSql)
+      add.bindOptText(1, edit.column.role)
+      add.bindOptText(2, edit.column.name)
+      add.once()
+      let find = db.prepare(ColumnIdSql)
+      find.bindOptText(1, edit.column.role)
+      find.bindOptText(2, edit.column.name)
+      doAssert find.step(), "a shot column was not catalogued"
+      result = ShotEdited(done: true, columnId: find.columnInt(0))
+      find.reset()
+      let cell = db.prepare(if edit.value.len == 0: DropCellSql else: PutCellSql)
+      cell.bindInt(1, edit.shot)
+      cell.bindInt(2, result.columnId)
+      if edit.value.len > 0: cell.bindText(3, edit.value)
+      cell.once()
+      if edit.fields.len > 0:
+        var sets: seq[string] = @[]
+        for f in edit.fields:
+          for name in FieldColumns[f]: sets.add name & " = excluded." & name
+        # the shot's row again through the upsert, so one binder writes every field
+        db.exec ShotTempSql
+        let ins = db.prepare(InsertShotSql)
+        var row = edit.typed
+        let time = db.prepare("SELECT time_utc_us FROM job_source WHERE id = ?1")
+        time.bindInt(1, edit.shot)
+        doAssert time.step()
+        row.timeUtcUs = some(time.columnInt(0))
+        time.reset()
+        ins.bindShot(row, edit.fields)
+        ins.once()
+        db.exec upsertSql(edit.fields)
+        db.exec "DROP TABLE shot_in"
+      db.exec BumpRevisionSql
+      result.revision = db.shotRevision
+
 # --------------------------------------------------------- receivers ---
 
 const

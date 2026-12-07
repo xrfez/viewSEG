@@ -146,6 +146,7 @@ import app/browsedrop
 import app/comparestate
 import app/leaveask
 import app/jobcountsstate
+import app/shottable
 import app/defaultproject
 import app/crsstate
 import app/jobcountpoll
@@ -175,6 +176,7 @@ export JoinOutcome, JoinReport
 export comparestate
 export jobcountsstate, jobcounttabs
 export ShotQuestion
+export shottable
 export crsstate except placeOf
 
 const
@@ -1092,6 +1094,7 @@ type
       ## a window's stores and generates in flight, and the last refused for its index
     compare: CompareState
     jobCounts: JobCountsState ## the job counts' shared preview (D326)
+    shotTable: ShotTable # core/app/shottable: the shot table's view, its load and edit history
     projectGap: ProjectGap ## the default project, and what waits while no project is open
     relaunch: Relaunch ## a project change as a new start of the program, once asked for
     browseDrop: BrowseDrop ## a dropped path being classified before it replaces Files
@@ -7340,6 +7343,8 @@ proc takeJoined(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
   for i in 0 ..< state.remembered.len:
     if state.remembered[i].content == ContentId(keep): state.linkSame(i)
 
+proc tableAccess(state: AppState): RecordsAccess
+
 proc takeRecords(state: var AppState; m: sink Msg) =
   ## What the store thread says: where the records database stands, what a write or a read
   ## came to, and what another program changed.
@@ -7349,6 +7354,8 @@ proc takeRecords(state: var AppState; m: sink Msg) =
     if st.state == ssClosed: state.reopenIfImportClosed(st.store)
     if st.store == state.recordsStore and st.store != NoStore:
       (state.recordsState, state.recordsWhy) = (st.state, st.why)
+      if st.state in {ssReady, ssReadOnly}:
+        state.shotTable.loadShotTable(state.jobs, state.tableAccess)
       if st.state == ssUnavailable:
         if not state.recordsSaid:
           state.recordsSaid = true
@@ -9895,6 +9902,51 @@ proc submitShotTotals(state: var AppState) =
     templateTotalsWork(addr state.project.geometry[], access, state.inbox.poster))
   state.holdGeometry(id, state.project.geometry)
   state.shotStoreJobs.add id
+  state.shotTable.reloadAfter(id)
+
+proc tableAccess(state: AppState): RecordsAccess =
+  ## The project's own database, for its shot table; none when that is not the one open.
+  if not state.inProject or not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath or state.recordsPath != wanted: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  state.recordsAccess
+
+func shotTableView*(state: AppState): ref ShotTableView {.inline.} =
+  ## The project's shot table as last read (one revision); nil before it is read.
+  state.shotTable.view
+
+func shotTableState*(state: AppState): lent ShotTable {.inline.} =
+  ## The shot table's view, load and edit history.
+  state.shotTable
+
+proc tableMap(state: AppState): ShotLogMap =
+  if state.inProject and state.project.doc.lastShotMap.isSome:
+    state.project.doc.lastShotMap.get.map
+  else: initShotLogMap()
+
+proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
+    before, after: string) =
+  ## Writes one cell of the shot table, by the shot's id and the column, through the
+  ## store (`editShotTable`); a refusal is logged.
+  let why = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
+    before, after, state.tableMap)
+  if why.len > 0: state.log.add(sevWarning, "shot log", why)
+
+proc undoShotTableEdit*(state: var AppState) =
+  ## Takes the last shot table edit back (`undoShotTable`); a refusal is logged.
+  let why = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap)
+  if why.len > 0: state.log.add(sevWarning, "shot log", why)
+
+proc redoShotTableEdit*(state: var AppState) =
+  ## Writes the last undone shot table edit again (`redoShotTable`).
+  let why = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap)
+  if why.len > 0: state.log.add(sevWarning, "shot log", why)
+
+proc shotTableEnded(state: var AppState; job: JobInfo): bool =
+  let access = state.tableAccess
+  state.shotTable.tookShotTable(job, state.jobs, access, state.log) or
+    state.shotTable.tookShotEdit(job, state.jobs, access, state.log)
 
 proc submitShotTableClear(state: var AppState) =
   ## One background clear of the project's shot table. Nothing is submitted when
@@ -9906,6 +9958,7 @@ proc submitShotTableClear(state: var AppState) =
   let id = state.jobs.submit(clearShotTableSpec(state.recordsPath),
     clearShotTableWork(access, state.inbox.poster))
   state.shotStoreJobs.add id
+  state.shotTable.reloadAfter(id)
 
 proc submitSurveyFill(state: var AppState; geo: ref SurveyGeometry;
     identity: string; preplot: ref SurveyPreplot) =
@@ -10123,6 +10176,7 @@ proc adoptRecords(state: var AppState; force = false) =
   if not force:
     state.sayUnwritten(state.handOverRecords(HandOverWait),
       "before the records database changed", stderrToo = false)
+  state.shotTable.forgetShotTable(state.jobs)
   if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
   state.recordsPath = path
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
@@ -13427,6 +13481,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
     return
   if state.takeShotLog(job): return
   if state.tookShotMerge(job): return
+  if state.shotTableEnded(job): return
   if state.takeCorrelate(job): return
   state.compare.ended(job, state.jobs, state.inbox, state.log)
   state.jobCounts.ended(job)

@@ -4,9 +4,16 @@
 ## reader shares the view in force; a newer revision replaces it whole, and a load
 ## that ends after a newer one has been published is dropped. Session only: the table
 ## itself lives in the database.
+##
+## A cell edit goes through the store: the cell and the typed field it carries are
+## written together (`editShotCell`), then the table is read again. Undo and redo
+## write the same way, and name the cell by the shot's stable id and its column. A
+## step enters the history only once the store has written it; a new edit clears
+## redo; the history holds the last `ShotEditCap` steps. A shot's time is its key and
+## cannot be edited (`TimeNotEditable`).
 
-import std/[math, options]
-import ../[inbox, jobs, log, shotfollow, shotlog, shotmap, survey]
+import std/[math, options, strutils]
+import ../[inbox, jobrows, jobs, log, shotfollow, shotlog, shotmap, survey]
 import ../records/[jobqueries, storeprotocol, storethread]
 
 type
@@ -28,12 +35,46 @@ type
     table*: ref ShotTableView
     why*: string ## the store's words when it could not be read
 
+  ShotStep* = object
+    ## One cell edit that can be taken back: the shot by its stable id, the column by
+    ## its catalogue entry and id, and the cell's text before and after.
+    shot*: int64
+    column*: ShotColumn
+    columnId*: int64
+    before*, after*: string
+
+  ShotEditSink* = ref object
+    ## Filled by an edit job; read once it has ended.
+    edited*: ShotEdited
+    asked*: bool ## the store answered
+    why*: string ## the store's words when it refused
+
+  StepKind = enum
+    skEdit, skUndo, skRedo
+
   ShotTable* = object
-    ## The shot table view in force and the load that will replace it.
+    ## The shot table view in force, the load that will replace it, the cell edit
+    ## being written and the history of edits.
     current: ref ShotTableView ## nil until a load has ended
     job: JobId = NoJob
     sink: ShotTableSink
-    again: bool                ## the table changed while a load ran: load once more after it
+    again: bool ## the table changed while a load ran: load once more after it
+    editJob: JobId = NoJob
+    editSink: ShotEditSink
+    asking: ShotStep ## the step being written
+    editKind: StepKind
+    editEra: int ## `era` when the edit was asked
+    era: int ## moves when the history is cleared: a step asked before is not kept
+    undo, redo: seq[ShotStep]
+    after: seq[JobId] ## merges and clears: when one ends, the table is read again
+
+const
+  ShotEditCap* = 1000 ## steps of the edit history
+  TimeNotEditable* = "A shot's time is its key and cannot be edited in the grid: " &
+    "correct it in the log file and import the file again."
+  EditBusy* = "The last cell edit is still being written."
+  NoShot* = "The cell was not changed: the shot is no longer in the shot table."
+  CellBreak* = "The cell was not changed: it cannot hold a line break or a tab."
 
 func nanOf(v: Option[float64]): float64 {.inline.} =
   if v.isSome: v.get else: NaN
@@ -72,6 +113,25 @@ func loading*(t: ShotTable): bool {.inline.} =
   ## Whether a load is queued or running.
   t.job != NoJob
 
+func undoCount*(t: ShotTable): int {.inline.} =
+  ## Steps undo can take back.
+  t.undo.len
+
+func redoCount*(t: ShotTable): int {.inline.} =
+  ## Steps redo can write again.
+  t.redo.len
+
+func editing*(t: ShotTable): bool {.inline.} =
+  ## Whether a cell edit, undo or redo is being written.
+  t.editJob != NoJob
+
+proc clearShotHistory*(t: var ShotTable) =
+  ## Forgets undo and redo: after an accepted import, Clear shot log, a database
+  ## replacement or a project change, the steps no longer name the table's cells.
+  t.undo.setLen 0
+  t.redo.setLen 0
+  inc t.era
+
 proc loadShotTableSpec*(): JobSpec =
   ## A read of the whole shot table; it holds no file.
   JobSpec(title: "Read the shot table", lane: jlBackground, auto: true)
@@ -102,17 +162,31 @@ proc loadShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess) =
   t.sink = ShotTableSink()
   t.job = jobs.submit(loadShotTableSpec(), loadShotTableWork(access, t.sink))
 
+proc reloadAfter*(t: var ShotTable; job: JobId) =
+  ## Reads the table again when `job`, a merge or a clear of it, ends; the edit
+  ## history is cleared then too (an accepted import or Clear shot log).
+  if job != NoJob: t.after.add job
+
 proc forgetShotTable*(t: var ShotTable; jobs: Jobs) =
-  ## Drops the view and any load: the project or its database is no longer the
-  ## one the view was read from.
+  ## Drops the view, any load or edit, and the edit history: the project or its
+  ## database is no longer the one the view was read from.
   if t.job != NoJob: discard jobs.cancel(t.job)
+  if t.editJob != NoJob: discard jobs.cancel(t.editJob)
   t = ShotTable()
 
 proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsAccess;
     log: var MessageLog): bool =
-  ## Whether `job` was the table's load. A new view replaces the one in force when
-  ## its revision is not older (`revision` then tells it changed); a refusal is
-  ## logged.
+  ## Whether `job` was the table's load, or a merge or clear given to `reloadAfter`.
+  ## A new view replaces the one in force when its revision is not older
+  ## (`revision` then tells it changed); a refusal is logged. A merge or clear that
+  ## ended clears the edit history and reads the table again.
+  let at = t.after.find(job.id)
+  if at >= 0:
+    t.after.delete(at)
+    if job.state == jsDone:
+      t.clearShotHistory()
+      t.loadShotTable(jobs, access)
+    return true
   if t.job == NoJob or job.id != t.job: return false
   result = true
   let sink = t.sink
@@ -125,4 +199,154 @@ proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsA
     log.add(sevWarning, "shot log", "The shot table could not be read: " & sink.why & ".")
   if t.again:
     t.again = false
+    t.loadShotTable(jobs, access)
+
+func roleOf(column: ShotColumn): ColumnRole =
+  result = crText
+  if column.role.len > 0:
+    try: result = parseEnum[ColumnRole](column.role)
+    except ValueError: result = crText
+
+func keptReal(x: float64): Option[float64] {.inline.} =
+  if x == x and abs(x) != Inf: some(x) else: none(float64)
+
+proc typedEdit*(shot: int64; column: ShotColumn; text: string;
+    map: ShotLogMap): ShotEdit =
+  ## The edit that writes `text` into `column` of `shot`: for a system column, the
+  ## field it carries too, read from `text` as an import with `map`'s sentinels,
+  ## decimal comma and length unit reads it (a blank is missing). The time's column
+  ## is not an edit (`TimeNotEditable`): the caller refuses it first.
+  result = ShotEdit(shot: shot, column: column, value: text)
+  let role = roleOf(column)
+  if role in {crText, crIgnored, crTime, crGpsMicros}: return
+  var one = map
+  one.delimiter = dlTab
+  one.skipLines = 0
+  one.hasHeader = false
+  one.roles = @[role]
+  one.names = @[""]
+  one.timeSplit = default(TimeSplit)
+  var v = Shot(sailLine: NaN, sourceLine: NaN, shotPoint: NaN, sourceDepth: NaN,
+    waterDepth: NaN, x: NaN, y: NaN, z: NaN, uphole: NaN)
+  if text.strip.len > 0:
+    let rows = shots(parseShotLog(text, one), one).rows
+    if rows.len > 0: v = rows[0]
+  var r = ShotRow()
+  case role
+  of crSequence: (result.fields, r.sequence) = ({sfSequence}, v.sequence)
+  of crFileNumber: (result.fields, r.fileNumber) = ({sfFileNumber}, v.fileNumber)
+  of crStatus:
+    result.fields = {sfStatus}
+    r.statusText = v.status
+    r.valid = if shotValid(v.status, true): 1 else: 0
+  of crSailLine: (result.fields, r.sailLine) = ({sfSailLine}, keptReal(v.sailLine))
+  of crSourceLine: (result.fields, r.sourceLine) = ({sfSourceLine}, keptReal(v.sourceLine))
+  of crShotPoint: (result.fields, r.shotPoint) = ({sfShotPoint}, keptReal(v.shotPoint))
+  of crPointIndex: (result.fields, r.pointIndex) = ({sfPointIndex}, v.pointIndex)
+  of crSourceDepth:
+    (result.fields, r.sourceDepth) = ({sfSourceDepth}, keptReal(v.sourceDepth))
+  of crWaterDepth: (result.fields, r.waterDepth) = ({sfWaterDepth}, keptReal(v.waterDepth))
+  of crX: (result.fields, r.x) = ({sfX}, keptReal(v.x))
+  of crY: (result.fields, r.y) = ({sfY}, keptReal(v.y))
+  of crZ: (result.fields, r.z) = ({sfZ}, keptReal(v.z))
+  of crUphole: (result.fields, r.uphole) = ({sfUphole}, keptReal(v.uphole))
+  of crSourceType: (result.fields, r.sourceType) = ({sfSourceType}, v.sourceType)
+  of crSourceId: (result.fields, r.sourceId) = ({sfSourceId}, v.sourceId)
+  of crText, crIgnored, crTime, crGpsMicros: discard
+  result.typed = r
+
+proc editShotSpec*(): JobSpec =
+  ## One cell edit of the shot table; it holds no file.
+  JobSpec(title: "Edit the shot table", lane: jlInteractive, auto: true)
+
+proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ShotEditSink): JobWork =
+  ## Asks `access.store` to write `edit`. Sends nothing when cancelled before the ask.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    if ctx.cancelled or access.isNone: return
+    let answer = access.link.ask(jobRequest(access.store, editShotPayload(edit)), jobAskMs)
+    if answer.kind == akOk:
+      sink.asked = true
+      sink.edited = answer.shotEdited
+    else:
+      sink.why = if answer.why.len > 0: answer.why else: $answer.kind
+
+proc submitStep(t: var ShotTable; jobs: Jobs; access: RecordsAccess; step: ShotStep;
+    text: string; kind: StepKind; map: ShotLogMap) =
+  t.asking = step
+  t.editKind = kind
+  t.editEra = t.era
+  t.editSink = ShotEditSink()
+  t.editJob = jobs.submit(editShotSpec(),
+    editShotWork(access, typedEdit(step.shot, step.column, text, map), t.editSink))
+
+proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: int64;
+    column: ShotColumn; before, after: string; map: ShotLogMap): string =
+  ## Writes `after` into `column` of `shot` through the store, `before` being the
+  ## cell as shown. Returns why it was refused, "" when it was asked: the time's
+  ## column (`TimeNotEditable`), a line break or tab, an edit still being written,
+  ## or no project database. An edit that changes nothing is not written.
+  if roleOf(column) in {crTime, crGpsMicros}: return TimeNotEditable
+  if '\n' in after or '\r' in after or '\t' in after: return CellBreak
+  if t.editJob != NoJob: return EditBusy
+  if access.isNone: return "The shot table is not open."
+  if before == after: return ""
+  t.submitStep(jobs, access, ShotStep(shot: shot, column: column, before: before,
+    after: after), after, skEdit, map)
+
+proc undoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
+    map: ShotLogMap): string =
+  ## Writes the last step's `before` back. Returns why it was refused, "" when it
+  ## was asked or there is nothing to undo.
+  if t.editJob != NoJob: return EditBusy
+  if access.isNone: return "The shot table is not open."
+  if t.undo.len == 0: return ""
+  let step = t.undo[^1]
+  t.submitStep(jobs, access, step, step.before, skUndo, map)
+
+proc redoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
+    map: ShotLogMap): string =
+  ## Writes the last undone step's `after` again. As `undoShotTable`.
+  if t.editJob != NoJob: return EditBusy
+  if access.isNone: return "The shot table is not open."
+  if t.redo.len == 0: return ""
+  let step = t.redo[^1]
+  t.submitStep(jobs, access, step, step.after, skRedo, map)
+
+proc push(s: var seq[ShotStep]; step: ShotStep) =
+  if s.len >= ShotEditCap: s.delete(0)
+  s.add step
+
+proc keepStep(t: var ShotTable; step: ShotStep; columnId: int64) =
+  var step = step
+  step.columnId = columnId
+  case t.editKind
+  of skEdit:
+    t.redo.setLen 0
+    t.undo.push step
+  of skUndo:
+    t.undo.setLen(t.undo.len - 1)
+    t.redo.push step
+  of skRedo:
+    t.redo.setLen(t.redo.len - 1)
+    t.undo.push step
+
+proc tookShotEdit*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsAccess;
+    log: var MessageLog): bool =
+  ## Whether `job` was the table's cell edit. A written step enters the history (an
+  ## edit clears redo; undo moves it to redo, redo back) and the table is read
+  ## again; a refusal or a shot no longer there is logged and changes no history.
+  if t.editJob == NoJob or job.id != t.editJob: return false
+  result = true
+  let sink = t.editSink
+  var step = t.asking
+  t.editJob = NoJob
+  t.editSink = nil
+  if sink == nil or not sink.asked:
+    let why = if sink != nil and sink.why.len > 0: sink.why else: job.error
+    if why.len > 0: log.add(sevWarning, "shot log", "The cell was not changed: " & why & ".")
+  elif not sink.edited.done:
+    log.add(sevWarning, "shot log", NoShot)
+    t.loadShotTable(jobs, access)
+  else:
+    if t.editEra == t.era: t.keepStep(step, sink.edited.columnId)
     t.loadShotTable(jobs, access)

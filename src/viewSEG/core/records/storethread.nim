@@ -663,11 +663,12 @@ proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp): WriteResult =
 
 proc applyJob(db: Database; job: sink JobPayload; ans: var Answer) =
   ## One job-table operation, its own transaction. Not called from inside one. A
-  ## plan or a merge puts what it read or did in `ans`.
+  ## plan, a merge or an edit puts what it read or did in `ans`.
   case job.op
   of joPlanShots: ans.shotPlan = db.planShotMerge(job.shots)
   of joMergeShots: ans.shotMerge = db.mergeShotLog(job.shots, job.answer)
   of joClearShots: db.clearShotTable()
+  of joEditShot: ans.shotEdited = db.editShotCell(job.edit)
   of joReplaceReceivers: db.replaceReceivers(job.receivers)
   of joTemplateReceivers: db.setTemplateReceivers(job.totals, job.hasTemplate)
   of joReplaceSurvey:

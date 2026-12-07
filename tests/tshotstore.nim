@@ -48,6 +48,20 @@
 ## index and a map layer of its own. Seen to fail: with the cells put on the row
 ## after theirs, `table_read` read "c" at time 10; with the map layer made only
 ## through a column map, the view had no layer.
+##
+## A cell edit writes the cell and the typed field it carries in one transaction
+## (`editShotCell`), keeps the shot's id, time and results, and moves the revision; a
+## blank removes the cell; a shot no longer there writes nothing. Through the app, an
+## edit, undo and redo name the cell by shot id and column and are kept only once
+## written; a new edit clears redo; the history keeps the last 1,000 steps; the time's
+## column is refused (D392); an accepted import and a new project clear the history.
+## Seen to fail: with the typed field left out of `editShotCell`, `table_edit` read
+## the old status's validity; with the cap's drop left out, `table_history` held
+## 1,001 steps; with the time's refusal left out, the time edit was asked of the store;
+## with `clearShotHistory` not called when a merge ends, the history outlived an import;
+## with the era check left out, a step written after a clear was kept; with the
+## line-break refusal left out, it was asked of the store; with the busy refusal
+## left out, a second edit was asked while one was written.
 
 import std/[math, options, os, strutils]
 import std/importutils
@@ -729,6 +743,115 @@ proc main*() =
       doAssert v.layer != nil, "the view had no layer"
     finally:
       d.close()
+
+  block table_edit:
+    var d = open(root / "edit.vsdb", RecordsAppId, Migrations)
+    try:
+      let inp = ShotInput(fields: {sfStatus}, columns: @[ShotColumn(name: "Note")],
+        rows: @[ShotRow(inputRow: 1, timeUtcUs: some(10'i64), valid: 1, statusText: "ok",
+          cells: @["a"])])
+      doAssert d.mergeShotLog(inp, answerShotPlan(d.planShotMerge(inp), false)).committed
+      let before = d.readShotTable()
+      let id = before.ids[0]
+      d.exec "UPDATE job_source SET loaded_receivers = 17 WHERE id = " & $id
+      var e = d.editShotCell(ShotEdit(shot: id, column: ShotColumn(name: "Note"), value: "b"))
+      doAssert e.done and e.revision == before.revision + 1
+      doAssert e.columnId == before.columnIds[0]
+      let status = typedEdit(id, ShotColumn(role: $crStatus), "void", initShotLogMap())
+      doAssert status.fields == {sfStatus} and status.typed.valid == 0
+      e = d.editShotCell(status)
+      doAssert e.done
+      var t = d.readShotTable()
+      doAssert t.ids == @[id] and t.rows[0].timeUtcUs == some(10'i64)
+      doAssert t.rows[0].valid == 0, "the status edit left validity " & $t.rows[0].valid
+      doAssert t.rows[0].statusText == "void"
+      doAssert t.columns == @[ShotColumn(name: "Note"), ShotColumn(role: $crStatus)]
+      doAssert t.rows[0].cells == @["b", "void"]
+      let point = typedEdit(id, ShotColumn(role: $crShotPoint), "1001.5", initShotLogMap())
+      doAssert d.editShotCell(point).done
+      doAssert d.readShotTable().rows[0].shotPoint == some(1001.5)
+      doAssert d.editShotCell(ShotEdit(shot: id, column: ShotColumn(name: "Note"))).done
+      t = d.readShotTable()
+      doAssert t.rows[0].cells[0] == "", "a blank kept the cell"
+      let st = d.prepare("SELECT loaded_receivers FROM job_source WHERE id = " & $id)
+      doAssert st.step() and st.columnInt(0) == 17, "an edit lost the shot's results"
+      let gone = d.editShotCell(ShotEdit(shot: id + 100, column: ShotColumn(name: "Note"),
+        value: "x"))
+      doAssert not gone.done and d.readShotTable().revision == t.revision
+      doAssertRaises StoreError:
+        discard d.editShotCell(ShotEdit(shot: id, column: ShotColumn(), value: "x"))
+    finally:
+      d.close()
+
+  block table_history:
+    let config = root / "config-table"
+    var st = start(config)
+    st.openNew(root / "JobTable")
+    st.apply Command(kind: ckImportShotLog, logPath: csv)
+    template v(): untyped = st.shotTableView
+    doAssert st.settle(v != nil and v.view.rows.len == 3 and st.jobs.active.len == 0),
+      "the shot table was not read after the import"
+    let note = v.columns.find(ShotColumn(name: "note"))
+    doAssert note >= 0, $v.columns
+    let id = v.ids[0]
+    template cellNow(): string = v.view.rows[v.ids.find(id)].texts[note]
+    template quiet(): bool =
+      st.jobs.active.len == 0 and not st.shotTableState.editing and
+        not st.shotTableState.loading
+    st.editShotTableCell(id, ShotColumn(name: "note"), "alpha", "X1")
+    doAssert st.settle(quiet() and cellNow() == "X1"), "the edit was not shown"
+    doAssert st.shotTableState.undoCount == 1
+    st.editShotTableCell(id, ShotColumn(name: "note"), "X1", "X2")
+    doAssert st.settle(quiet() and cellNow() == "X2")
+    st.undoShotTableEdit()
+    doAssert st.settle(quiet() and cellNow() == "X1"), "undo"
+    doAssert st.shotTableState.undoCount == 1 and st.shotTableState.redoCount == 1
+    st.redoShotTableEdit()
+    doAssert st.settle(quiet() and cellNow() == "X2"), "redo"
+    doAssert st.shotTableState.undoCount == 2 and st.shotTableState.redoCount == 0
+    st.undoShotTableEdit()
+    doAssert st.settle(quiet() and cellNow() == "X1")
+    st.editShotTableCell(id, ShotColumn(name: "note"), "X1", "X3")
+    doAssert st.settle(quiet() and cellNow() == "X3")
+    doAssert st.shotTableState.redoCount == 0, "a new edit kept redo"
+    let rev = v.revision
+    st.editShotTableCell(id, ShotColumn(role: $crGpsMicros), "1", "2")
+    doAssert st.said(TimeNotEditable), "the time edit was not refused"
+    doAssert st.settle(quiet()) and v.revision == rev and st.shotTableState.undoCount == 2,
+      "the time edit was asked of the store"
+    st.editShotTableCell(id, ShotColumn(name: "note"), "X3", "a\nb")
+    doAssert st.said(CellBreak), "a line break was asked of the store"
+    st.editShotTableCell(id, ShotColumn(name: "note"), "X3", "Y1")
+    st.editShotTableCell(id, ShotColumn(name: "note"), "Y1", "Y2")
+    doAssert st.said(EditBusy), "a second edit was asked while one was written"
+    doAssert st.settle(quiet() and cellNow() == "Y1")
+    st.undoShotTableEdit()
+    doAssert st.settle(quiet() and cellNow() == "X3")
+    privateAccess(ShotTable)
+    for k in 0 ..< ShotEditCap - 2:
+      st.shotTable.undo.add ShotStep(shot: id, column: ShotColumn(name: "note"),
+        before: "x", after: "x")
+    st.editShotTableCell(id, ShotColumn(name: "note"), "X3", "X4")
+    doAssert st.settle(quiet() and cellNow() == "X4")
+    doAssert st.shotTableState.undoCount == ShotEditCap,
+      "the history held " & $st.shotTableState.undoCount & " steps"
+    doAssert st.shotTable.undo[^1].after == "X4" and st.shotTable.undo[^1].columnId > 0
+    st.editShotTableCell(id, ShotColumn(name: "note"), "X4", "X5")
+    st.shotTable.clearShotHistory()
+    doAssert st.settle(quiet() and cellNow() == "X5")
+    doAssert st.shotTableState.undoCount == 0, "a step written after a clear was kept"
+    st.editShotTableCell(id, ShotColumn(name: "note"), "X5", "X6")
+    doAssert st.settle(quiet() and cellNow() == "X6")
+    doAssert st.shotTableState.undoCount == 1
+    st.apply Command(kind: ckImportShotLog, logPath: csv)
+    doAssert st.settle(quiet() and st.shotLogCount == 2)
+    doAssert st.shotTableState.undoCount == 0, "the history outlived an import"
+    st.editShotTableCell(id, ShotColumn(name: "note"), "alpha", "X7")
+    doAssert st.settle(quiet() and st.shotTableState.undoCount == 1)
+    st.openNew(root / "JobTable2")
+    doAssert st.settle(quiet())
+    doAssert st.shotTableState.undoCount == 0, "the history outlived the project"
+    doAssert v == nil or v.view.rows.len == 0, "the old project's table stayed"
 
   removeDir(root)
   echo "tshotstore: ok"

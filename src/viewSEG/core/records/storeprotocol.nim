@@ -125,6 +125,7 @@ type
     joClearSurvey       ## `clearSurveyRows`
     joCommitFile        ## `commitJobFile` of `fileCommit`, one transaction
     joRemoveFiles       ## `removeJobFiles` of `fileRemove`, one transaction a file
+    joEditShot          ## `editShotCell` of `edit`; the answer's `shotEdited`
 
   JobPayload* = object
     ## One job-table operation and the rows it writes. The fields an operation does
@@ -132,6 +133,7 @@ type
     op*: JobOp
     shots*: ShotInput ## `joPlanShots`, `joMergeShots`
     answer*: ShotAnswer ## `joMergeShots`
+    edit*: ShotEdit ## `joEditShot`
     receivers*: seq[JobReceiverRow] ## `joReplaceReceivers`, `joReplaceSurvey`
     totals*: seq[TemplateReceivers] ## `joTemplateReceivers`, `joReplaceSurvey`
     preplot*: Option[SurveyPreplot] ## Ordered station files supplied with a survey fill.
@@ -222,6 +224,7 @@ type
     stationPage*: StationPage ## `rqStationAttr`
     foldPage*: FoldTilePage ## `rqFoldTiles`
     shotTable*: StoredShotTable ## `rqShots`
+    shotEdited*: ShotEdited ## `rqJob` of `joEditShot`
 
 const
   NoStore* = StoreId(0)
@@ -346,6 +349,10 @@ func mergeShotsPayload*(input: sink ShotInput; answer: sink ShotAnswer): JobPayl
   ## (`answerShotPlan`).
   JobPayload(op: joMergeShots, shots: input, answer: answer)
 
+func editShotPayload*(edit: sink ShotEdit): JobPayload =
+  ## `editShotCell` of `edit`: one cell and its typed field, one transaction.
+  JobPayload(op: joEditShot, edit: edit)
+
 func clearShotsPayload*(): JobPayload =
   ## `clearShotTable`: every shot, its cells and results, and the column catalogue.
   JobPayload(op: joClearShots)
@@ -459,6 +466,8 @@ func whyJob(job: JobPayload): string =
       for total in job.totals:
         if notFinite(total.line) or notFinite(total.point):
           return "a template station is not finite"
+  of joEditShot:
+    return shotEditProblem(job.edit)
   of joClearShots, joClearSurvey:
     discard
   of joCommitFile:

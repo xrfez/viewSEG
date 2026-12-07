@@ -1271,7 +1271,15 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `rqShots` (interactive; `readShotTable`, one transaction, so the rows, the column catalogue
   and the cells are of one revision); `core/app/shottable` makes of it, on a worker, one
   immutable view per revision (`ShotTableView`: the shots ascending by time with their stable
-  ids, a follow index and a map layer, `loadShotTableWork`). **At open** (`identify`) the file's stamp
+  ids, a follow index and a map layer, `loadShotTableWork`). The app's `shotTable` field
+  reads it when the project's database opens and after each merge or clear of the table,
+  and forgets it when the records database changes (a project change, Database > Import).
+  A cell edit of the table is a job-table write (`joEditShot`, `editShotCell`): the cell and
+  the typed field it carries in one transaction, the shot's id, time and results kept; the
+  table is then read again. Undo and redo write the same way, by the shot's id and the
+  column; a step is kept only once written, a new edit clears redo, the history holds 1,000
+  steps and is cleared by a merge or clear of the table and by a change of database. A
+  shot's time is its key: its column is refused (D392). **At open** (`identify`) the file's stamp
   (size, quick hash, modification time) is read by a job on the interactive lane and looked
   up (`identifyWork`: never on the UI thread; a drive
   that does not answer holds the job, the plot opens as always). Where the file stands is
@@ -1877,6 +1885,7 @@ type
                              # retired when its last reader leaves, it is cancelled or
                              # the project is left; and the Database tabs' pages
                              # (core/app/jobcounttabs)
+    shotTable: ShotTable     # core/app/shottable: the shot table's view, its load and edit history
     surveyCount: SurveyCount # core/app/surveycount: which made O file a receiver
                              # count may come from
     crs: CrsState            # core/app/crsstate: survey header units, the library's
