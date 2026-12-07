@@ -14,7 +14,10 @@ const Catalogue = [
     body: staticRead("../../../docs/user/prompts/check-first-breaks.md")),
   Prompt(name: "check-receiver-positions",
     description: "Find receivers whose header position disagrees with the survey.",
-    body: staticRead("../../../docs/user/prompts/check-receiver-positions.md"))]
+    body: staticRead("../../../docs/user/prompts/check-receiver-positions.md")),
+  Prompt(name: "explain-map-filter",
+    description: "Explain a map filter and apply a requested change.",
+    body: staticRead("../../../docs/user/prompts/explain-map-filter.md"))]
 
 iterator promptItems*(): Prompt =
   ## Yields the shipped guides in discovery order.

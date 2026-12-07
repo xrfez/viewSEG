@@ -58,6 +58,8 @@
 ## "report options core gate". Dropping the required window check fails "report options window".
 ## Normalizing an omitted report folder changes a saved relative folder and fails
 ## "omitted report folder".
+## With the map filter guide's command naming "killed" alone, "the guide's change did not
+## keep the other filter".
 ## With a header-only file open, the reply and map must both say that enabled record filters are
 ## not checked because no record is shown. A signature record still says noise does not apply.
 ## With the old schema, the state tool still advertised a revision and paging for flagged stations.
@@ -131,6 +133,8 @@ import utils/[fixtures, noisefiles, sigfiles, waiting]
 proc body(answer: string): JsonNode =
   ## The JSON a tool's text holds.
   parseJson(parseJson(answer)["content"][0]["text"].getStr)
+
+const MapFilterGuide = staticRead("../docs/user/prompts/explain-map-filter.md")
 
 proc isError(answer: string): bool = parseJson(answer)["isError"].getBool
 
@@ -349,8 +353,8 @@ proc main*() =
   block readmePromptPlatforms:
     const readme = staticRead("../README.md")
     const promptLink = "[MCP prompts](docs/agent-control.md#shipped-prompts) offer " &
-      "guides to first-break and receiver-position QC that clients can read through the " &
-      "bridge on Linux and macOS before the desktop program starts."
+      "guides to first-break QC, receiver-position QC and map filters that clients can read " &
+      "through the bridge on Linux and macOS before the desktop program starts."
     doAssert promptLink in readme.splitWhitespace.join(" "),
       "the README should name the platforms where the offline prompt bridge is available"
 
@@ -621,6 +625,59 @@ proc main*() =
       doAssert not st.stateReport(fe, """{"parts":["map"]}""").body["map"].hasKey("filters")
       st.flushFiles()
       doAssert loadSettings(path).settings.map.filters == {}
+
+  block theMapFilterGuide:
+    # the guide's own calls: the explanation at look, the change refused at change, and at keep
+    # one filter turned on while another stays on
+    let calls = MapFilterGuide.split("```json")[1 .. ^1].mapIt(parseJson(it.split("```", 1)[0]))
+    doAssert calls.mapIt(it["name"].getStr) == @["state", "command", "wait", "state"]
+    let (look, change, wait, again) = (calls[0], calls[1], calls[2], calls[3])
+    withFixtures fx:
+      let path = fx.dir / SettingsFileName
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, loadSettings(path))
+      let fe = Frontend()
+      var cfg = st.settings
+      cfg.map.filters = {mfNoisy}
+      st.apply Command(kind: ckSettings, settings: cfg)
+      proc option(map: JsonNode; id: string): JsonNode =
+        map["options"].elems.filterIt(it["id"].getStr == id)[0]
+      st.useLiveAgentLevel(alLook)
+      let first = st.stateReport(fe, $look["arguments"]).body
+      doAssert first["agent"]["level"].getStr == "look"
+      let killed = first["map"].option("map.filter.killed")
+      for name in ["label", "value", "explain", "available"]:
+        doAssert "`" & name & "`" in MapFilterGuide and killed.hasKey(name), name
+      doAssert killed["label"].getStr == "Killed" and killed["value"].getStr == "off" and
+        killed["explain"].getStr.len > 0 and killed["available"].getBool, $killed
+      let blocked = first["map"].option("map.filter.noisy")
+      doAssert "`whyNot`" in MapFilterGuide and not blocked["available"].getBool and
+        "no record is shown" in blocked["whyNot"].getStr, $blocked
+      var applied = false
+      st.useLiveAgentLevel(alChange)
+      let refused = st.runCommand(fe, $change["arguments"], applied)
+      doAssert not applied and refused.isError and "needs keep" in refused, refused
+      doAssert st.settings.map.filters == {mfNoisy}
+      st.useLiveAgentLevel(alKeep)
+      doAssert toSeq(first["map"]["filters"].keys) == @["noisy"]
+      let done = st.runCommand(fe, $change["arguments"], applied)
+      doAssert applied and not done.isError, done
+      var seconds = 0.0
+      doAssert waitArgs($wait["arguments"], seconds) == ""
+      doAssert st.settle(busy(st, fe).len == 0), $busy(st, fe)
+      let map = st.stateReport(fe, $again["arguments"]).body["map"]
+      doAssert map.option("map.filter.noisy")["value"].getStr == "on" and
+        map.option("map.filter.killed")["value"].getStr == "on",
+        "the guide's change did not keep the other filter: " & $map["filters"]
+      let entry = map["filters"]["killed"]
+      for name in ["state", "count", "note"]:
+        doAssert "`" & name & "`" in MapFilterGuide and entry.hasKey(name), name
+      doAssert entry["state"].getStr == "not checked" and
+        "no record is shown" in entry["note"].getStr, $entry
+      st.flushFiles()
+      doAssert loadSettings(path).settings.map.filters == {mfNoisy, mfKilled},
+        "the saved set is not the guide's"
 
   block mapFiltersWithoutGather:
     withFixtures fx:
