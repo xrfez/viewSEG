@@ -83,6 +83,7 @@ import utils/displaytests
 
 when defined(posix):
   import std/posix
+  import utils/xdisplay
 else:
   import std/streams
 
@@ -218,16 +219,6 @@ when defined(posix):
   var nextDisplay = 500 + int(getpid()) mod 100 * 50
     ## the display number to try next; far from xvfb-run's (99 up), and apart
     ## from another runner's
-
-  proc taken(n: int): bool =
-    ## Whether display `n` may be in use: a lock file, or a socket in
-    ## /tmp/.X11-unix. That folder may be a host's, shared with a container,
-    ## whose servers no lock file here tells of, and a new X server replaces
-    ## the socket of its display: so a socket there is never taken over.
-    for f in ["/tmp/.X" & $n & "-lock", "/tmp/.X11-unix/X" & $n]:
-      if fileExists(f) or symlinkExists(f):
-        return true
-    false
 
   proc readLine(fd: cint; timeout: Duration): string =
     ## A line from `fd` within `timeout`; "" if it closes or the time passes.

@@ -2,19 +2,23 @@
 ## own: Xvfb would take the lowest it believes free, and where /tmp/.X11-unix
 ## is shared with a host that can be the desktop's, whose socket it replaces.
 ## `tools/smoke`'s choice is run against a script that stands in for Xvfb and
-## a folder that stands in for /tmp: no X server starts here.
+## a folder that stands in for /tmp: no X server starts here. The test
+## runner's own choice (`utils/xdisplay`) is asked about the same entries.
 ##
 ## Seen to fail: with `smoke`'s start as `-displayfd` with no number,
 ## `everyStartNamesItsDisplay` names its line. With `taken` left out, or its
 ## lock file or its socket folder alone, `takenDisplaysAreSkipped` fails; with
 ## `fileExists` in place of `lstat` it fails on the socket. With one try only,
 ## `aServerThatDoesNotStartIsPassedOver` fails; with the first line taken as
-## the answer, `startsOnTheNumberItNames` fails.
+## the answer, `startsOnTheNumberItNames` fails. With the runner's `taken`
+## asking `fileExists` and `symlinkExists`, `theRunnerSeesEveryEntry` fails on
+## the socket; with its lock file or its socket folder left out, on that one.
 ##
 ## Not on Windows: there is no X server, and `tools/smoke` is POSIX code.
 
 import std/[net, os, osproc, strutils, tempfiles]
 import ../tools/smoke
+import utils/xdisplay
 
 const
   FakeXvfb = """#!/bin/sh
@@ -95,6 +99,18 @@ proc takenDisplaysAreSkipped(dir: string) =
   doAssert display == ":403", "a taken display was used: " & display
   doAssert readFile(dir / "calls").startsWith(":403 "), "a server started on a taken display"
 
+proc theRunnerSeesEveryEntry(dir: string) =
+  createDir(dir / ".X11-unix")
+  writeFile(dir / ".X500-lock", "")
+  let socket = newSocket(AF_UNIX, SOCK_STREAM, IPPROTO_IP)
+  defer: socket.close()
+  socket.bindUnix(dir / ".X11-unix" / "X501")
+  createSymlink(dir / "gone", dir / ".X11-unix" / "X502")
+  doAssert taken(500, dir), "the runner: a lock file not seen"
+  doAssert taken(501, dir), "the runner: a socket with no lock file not seen"
+  doAssert taken(502, dir), "the runner: a link not seen"
+  doAssert not taken(503, dir), "the runner: a free display called taken"
+
 proc aServerThatDoesNotStartIsPassedOver(dir: string) =
   discard fakeIn(dir)
   writeFile(dir / "refuse400", "")
@@ -112,7 +128,7 @@ proc main*() =
   theScanSeesAnUnnumberedStart()
   everyStartNamesItsDisplay()
   for run in [startsOnTheNumberItNames, takenDisplaysAreSkipped,
-      aServerThatDoesNotStartIsPassedOver]:
+      aServerThatDoesNotStartIsPassedOver, theRunnerSeesEveryEntry]:
     let dir = createTempDir("vsd", "")
     try:
       run(dir)
