@@ -18,7 +18,10 @@
 ## time, a file of starts at the epoch was sliced from 1970; returning early when the user's
 ## choice did not change, the user's pick after an agent's did nothing; without the check of the
 ## path, a missing, unlisted or non-seismic file took a choice; a look-up left at the quit was
-## said nowhere.
+## said nowhere. With the records database held between its file and its schema and read as
+## soon as the file was there, `written` without the wait for it let the read find schema 0; with
+## the look-up of an opened file made slow and no wait for it, the forced kind was refused and
+## "the refusal did not follow the forced kind".
 
 import std/[importutils, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -44,8 +47,10 @@ proc listed(st: AppState; n: int): bool =
     st.fileList.entries.allIt(it.kindState != ksUnread) and st.kindJob == NoJob
 
 proc written(st: var AppState): bool =
-  ## Every look-up of a choice ended, no job left, and every write answered.
-  st.settle(st.treatJobs.len == 0 and st.jobs.active.len == 0 and st.allWritten)
+  ## The records database open (its file can be there before its schema is), every look-up of
+  ## a choice ended, no job left, and every write answered.
+  st.settle(st.recordsReady and st.treatJobs.len == 0 and st.jobs.active.len == 0 and
+    st.allWritten)
 
 proc openFile(st: var AppState; path: string) =
   ## Shows `path` in the main panel and waits until what is remembered of it is decided.
@@ -485,7 +490,7 @@ proc main*() =
       var v = appIn(config)
       v.apply Command(kind: ckBrowse, paths: @[dir])
       doAssert v.settle(v.listed(3))
-      v.apply Command(kind: ckShowFile, panel: MainPanel, path: sliced)
+      v.openFile(sliced) # (a choice is refused while what is remembered of the file is looked up)
       doAssert v.settle((v.watchRecording(true); v.recHave and v.recJob == NoJob)),
         "the facts were not read"
       doAssert "time-sliced" in cutRefusal(v.recordingFacts)
