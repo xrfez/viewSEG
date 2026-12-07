@@ -314,10 +314,11 @@ task shortcuts, "Rewrite docs/user/keyboard-shortcuts.md from the shortcut table
   ## check` only checks; tests/tshortcuts.nim does that.
   selfExec "r --hints:off --warnings:off tools/shortcutspage.nim write"
 
-task agentpage, "Rewrite the command table of docs/agent-control.md from the class table":
-  ## tools/agentpage.nim: the table is every command kind with its class in
-  ## core/agentlevel and whether the door offers it. `nim r tools/agentpage.nim
-  ## check` only checks; tests/tagentpage.nim does that.
+task agentpage, "Rewrite the generated tables of docs/agent-control.md":
+  ## tools/agentpage.nim: every command kind with its class in core/agentlevel
+  ## and whether the door offers it, and the index of the shipped guides from
+  ## remote/prompts. `nim r tools/agentpage.nim check` only checks;
+  ## tests/tagentpage.nim does that.
   selfExec "r --hints:off --warnings:off tools/agentpage.nim write"
 
 task plots, "Rewrite docs/user/plots.md from the Explain icons' words":
