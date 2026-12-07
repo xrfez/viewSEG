@@ -3,7 +3,8 @@
 ## again; an unreached row was written or a row was reset twice; a share larger
 ## than the row was left on it; a figure past the 64-bit or finite range was
 ## accepted; a share was told exact with other calls, with an error or from a
-## total that is not one per call; a fold change was not netted or listed nothing; a sum
+## total that is not one per call; a call with no bin was dropped from the fold;
+## a fold change was not netted or listed nothing; a sum
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
 
 import std/[assertions, options, tables]
@@ -207,7 +208,18 @@ proc main*() =
     doAssert foldChange(jfaReplace, initTable[int, int64](), cleanRow(row(2, 1)), [4, 5]) ==
       {4: JobBinChange(error: 0.5), 5: JobBinChange(fold: -1, error: 0.5)}.toTable
     doAssert foldChange(jfaReplace, initTable[int, int64](), cleanRow(row(2, 2)), [-1, 5]) ==
-      {5: JobBinChange(fold: -1)}.toTable
+      {-1: JobBinChange(fold: -1), 5: JobBinChange(fold: -1)}.toTable
+    # One live trace, the second call not binned: its unit and its doubt stay.
+    let partial = foldChange(jfaReplace, initTable[int, int64](), cleanRow(row(2, 1)), [5, -1])
+    var foldSum = 0'i64
+    var err = 0.0
+    for _, change in partial:
+      foldSum += change.fold
+      err += change.error
+    doAssert foldSum == -1, "fold delta 0"
+    doAssert err == 1.0, "error 0.5 not 1"
+    doAssert partial[-1] == JobBinChange(fold: -1, error: 0.5)
+    doAssert partial[5] == JobBinChange(error: 0.5)
 
 when isMainModule:
   main()

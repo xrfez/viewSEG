@@ -238,20 +238,21 @@ func foldChange*(action: JobFoldAction; incoming: Table[int, int64]; owner = Job
     oldBins: openArray[int] = []): Table[int, JobBinChange] =
   ## The signed change of each stored bin. For `jfaReplace`, `owner` is the owner
   ## row before the replacement and `oldBins` the bin of each call of the
-  ## replaced file, negative for a call without one. Nothing is clamped: a bin
-  ## keeps a signed estimated balance. Bins with no change are not listed.
+  ## replaced file, negative for a call without one. A call without a bin still
+  ## carries its share, under that negative key, counted as not binned. Nothing
+  ## is clamped: a bin keeps a signed estimated balance. Bins with no change are
+  ## not listed.
   if action == jfaSkip:
     return
   if action == jfaReplace:
     for position, bin in oldBins:
-      if bin >= 0:
-        let share = oldShare(owner, oldBins.len, position)
-        let (fold, error) = (share.counts.all.nonKilled, share.errors.all.nonKilled)
-        if fold != 0 or error != 0:
-          var change = result.getOrDefault(bin)
-          change.fold = minus(change.fold, fold)
-          change.error = plus(change.error, error)
-          result[bin] = change
+      let share = oldShare(owner, oldBins.len, position)
+      let (fold, error) = (share.counts.all.nonKilled, share.errors.all.nonKilled)
+      if fold != 0 or error != 0:
+        var change = result.getOrDefault(bin)
+        change.fold = minus(change.fold, fold)
+        change.error = plus(change.error, error)
+        result[bin] = change
   for bin, fold in incoming:
     var change = result.getOrDefault(bin)
     change.fold = plus(change.fold, fold)
