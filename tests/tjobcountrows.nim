@@ -6,13 +6,14 @@
 ## the validity, call membership, presence and measurement gates were bypassed.
 ## Seen to fail when the SEG-D group index was replaced by its reporting family.
 ## Seen to fail when a sliced trace could use a timed match with different or missing keys.
-## Seen to fail without file-backed TEMP storage or its configured cache size.
+## Seen to fail with the workspace in SQLite's own temporary storage (`openTemporary`, TEMP
+## tables: no file in the scratch folder), and without its configured cache size.
 ## Seen to fail when an all-NaN first copy kept its place over a finite RMS copy.
 ## Seen to fail when the component plan omitted codes outside the named groups.
 ## Seen to fail when two reshoots at one point could establish a source component.
 ## Repeating an unlisted receiver with another component initially diagnosed it twice.
 
-import std/[assertions, options, sets, tables]
+import std/[assertions, importutils, options, os, sets, tables]
 import parseSEG
 from parseSEG/model/traceindex import mindex
 import processSEG/qc/record
@@ -20,7 +21,8 @@ import processSEG/qc/amplitude
 import viewSEG/core/[components, jobs, qualityreport, relationcheck, shotfollow, shotfollowtarget,
   shotlog]
 import viewSEG/core/records/jobcountrows
-from viewSEG/core/store/db import openTemporary, exec, prepare, step, columnInt
+import viewSEG/core/store/db
+import utils/fixtures
 
 const
   First = 1_000_000'i64
@@ -45,21 +47,37 @@ proc issues(rows: JobCountRows; kind: JobCountIssue): int64 =
     if key[0] == kind: inc result, count
 
 proc main*() =
-  block temporaryWorkspace:
-    let workspace = openTemporary()
-    let mode = workspace.prepare("PRAGMA temp_store")
-    doAssert mode.step() and mode.columnInt(0) == 1, "workspace must use file-backed TEMP storage"
-    let cache = workspace.prepare("PRAGMA temp.cache_size")
-    doAssert cache.step() and cache.columnInt(0) == -2048, "workspace TEMP cache must target 2 MiB"
-    workspace.exec("""
-      BEGIN;
-      CREATE TEMP TABLE payload (id INTEGER PRIMARY KEY, data BLOB);
-      WITH RECURSIVE keys(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM keys WHERE id<600)
-      INSERT INTO payload SELECT id, zeroblob(4096) FROM keys;
-      """)
-    let payload = workspace.prepare("SELECT count(*), sum(length(data)) FROM payload")
-    doAssert payload.step() and payload.columnInt(0) == 600 and payload.columnInt(1) == 2_457_600,
-      "workspace preserves data past the TEMP cache target"
+  let fixtures = newFixtures()
+  defer: fixtures.remove()
+  let scratch = fixtures.dir / "cache"
+  createDir(scratch)
+
+  proc workspaceFiles(): seq[string] =
+    for path in walkFiles(scratch / "jobcount.*"): result.add path
+
+  block scratchWorkspace:
+    block:
+      var b = initJobCountBuild("spill.sgy", scratch)
+      privateAccess(JobCountBuild)
+      let cache = b.workspace.prepare("PRAGMA cache_size")
+      doAssert cache.step() and cache.columnInt(0) == -2048, "workspace cache must target 2 MiB"
+      # A small cache makes the pages spill: they must reach a file in the scratch
+      # folder, not memory or a folder SQLite picks itself.
+      b.workspace.exec("""
+        PRAGMA cache_size = 4;
+        CREATE TABLE payload (id INTEGER PRIMARY KEY, data BLOB);
+        WITH RECURSIVE keys(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM keys WHERE id<600)
+        INSERT INTO payload SELECT id, zeroblob(4096) FROM keys;
+        """)
+      let payload = b.workspace.prepare("SELECT count(*), sum(length(data)) FROM payload")
+      doAssert payload.step() and payload.columnInt(0) == 600 and
+        payload.columnInt(1) == 2_457_600, "workspace preserves data past its cache target"
+      let files = workspaceFiles()
+      doAssert files.len == 1 and getFileSize(files[0]) > 64 * 1024,
+        "the workspace must spill to a file in the scratch folder: " & $files
+    doAssert workspaceFiles().len == 0, "the workspace file must go with the build"
+    doAssertRaises(StoreError):
+      discard initJobCountBuild("spill.sgy", scratch / "missing")
 
   let log = ShotView(rows: @[
     Shot(timeUtcUs: some(First), sourceLine: 5, shotPoint: 1, fileNumber: some(1'i64)),
@@ -74,7 +92,7 @@ proc main*() =
     receivers: [(20.0, 1.0), (20.0, 2.0), (20.0, 3.0), (20.0, 5.0)].toHashSet)
 
   block shotGathers:
-    var b = initJobCountBuild("shots.sgy")
+    var b = initJobCountBuild("shots.sgy", scratch)
     var failed = trace(1)
     failed.decodeFailed = true
     failed.flags = {afDead}
@@ -100,6 +118,7 @@ proc main*() =
     zero.noisy = true
     b.addShotGather(plan, shot, calls, [zero])
     let r = b.finishJobCountRows(plan)
+    doAssert workspaceFiles().len == 0, "finishing a build removes its workspace file"
     doAssert First in r.sources and 0'i64 notin r.sources, "a shot is keyed by its time, not its row"
     doAssert r.path == "shots.sgy" and r.ownedSources == [First].toHashSet
     let s = r.sources[First]
@@ -153,7 +172,7 @@ proc main*() =
     other.keys.component = 31
     var aux = a
     aux.keys.status = tsAuxiliary
-    var b = initJobCountBuild("receiver.sgy")
+    var b = initJobCountBuild("receiver.sgy", scratch)
     b.addReceiverGather(plan, o, at(1, 1), [nanCopy, a, aux, voided, extra, untimed, unplaced])
     b.addReceiverGather(plan, o, at(1, 2), [a, again, unknown, other])
     b.addReceiverGather(plan, o, at(4), [extra])
@@ -182,7 +201,7 @@ proc main*() =
       wrong.keys.srcPoint = 2
       var outside = a
       outside.keys.srcPoint = 9
-      b = initJobCountBuild("different-shot.sgy")
+      b = initJobCountBuild("different-shot.sgy", scratch)
       b.addReceiverGather(plan, o, at(1), [wrong, outside])
       let mismatched = b.finishJobCountRows(plan)
       doAssert mismatched.receivers[at(1)].loaded == 0,
@@ -191,7 +210,7 @@ proc main*() =
       var missingKeys = a
       missingKeys.keys.srcLine = NaN
       missingKeys.keys.srcPoint = NaN
-      b = initJobCountBuild("missing-source.sgy")
+      b = initJobCountBuild("missing-source.sgy", scratch)
       b.addReceiverGather(plan, o, at(1), [missingKeys])
       let unkeyed = b.finishJobCountRows(plan)
       doAssert unkeyed.receivers[at(1)].loaded == 0
@@ -209,7 +228,7 @@ proc main*() =
     var second = trace(1)
     second.keys.srcPoint = 2
     second.shot = query(Shared, 2)
-    var b = initJobCountBuild("repeated-shot.sgy")
+    var b = initJobCountBuild("repeated-shot.sgy", scratch)
     b.addShotGather(twice, second.shot, calls, [second])
     var r = b.finishJobCountRows(twice)
     doAssert r.sources.len == 0 and r.ownedSources.len == 0,
@@ -218,7 +237,7 @@ proc main*() =
       "a gather of the later row is diagnosed: " & $r.issues
     var first = trace(1)
     first.shot = query(Shared, 1)
-    b = initJobCountBuild("first-shot.sgy")
+    b = initJobCountBuild("first-shot.sgy", scratch)
     b.addShotGather(twice, first.shot, calls, [first])
     r = b.finishJobCountRows(twice)
     doAssert r.sources[Shared].expected == 4 and r.sources[Shared].loaded == 1,
@@ -228,7 +247,7 @@ proc main*() =
       recordIncrement: 1, srcLine: 20, srcPoint: 1, srcIndex: 1, fromChannel: 1,
       toChannel: 1, channelIncrement: 1, rcvLine: 5, fromReceiver: 2, toReceiver: 2,
       rcvIndex: 1)]))
-    b = initJobCountBuild("repeated-receiver.sgy")
+    b = initJobCountBuild("repeated-receiver.sgy", scratch)
     b.addReceiverGather(twice, o, at(1), [second])
     r = b.finishJobCountRows(twice)
     doAssert Shared notin r.sources, "the later row of a repeated time is called for nothing"
@@ -237,7 +256,7 @@ proc main*() =
       "a sliced trace of the later row is diagnosed: " & $r.issues
 
   block segDGroupIdentity:
-    var b = initJobCountBuild("groups.sgd")
+    var b = initJobCountBuild("groups.sgd", scratch)
     let firstGroup = trace(1, 2, 1)
     let secondGroup = trace(1, 2, 2)
     let thirdGroup = trace(1, 2, 3)
@@ -249,7 +268,7 @@ proc main*() =
     doAssert r.sources[First].loaded == 1 and r.issues(jciDuplicate) == 1
 
   block segYComponentAliases:
-    var b = initJobCountBuild("aliases.sgy")
+    var b = initJobCountBuild("aliases.sgy", scratch)
     var firstCode = trace(1, 0, 12)
     firstCode.keys.traceCode = 12
     var secondCode = trace(1, 0, 15)
@@ -281,7 +300,7 @@ proc main*() =
       toChannel: 1, channelIncrement: 1, rcvLine: 20, fromReceiver: 1,
       toReceiver: 1, rcvIndex: 1)]))
     let selected = x.jobShotCalls(rowsOf([key], [0]), JobContext())
-    var b = initJobCountBuild("timed.sgd")
+    var b = initJobCountBuild("timed.sgd", scratch)
     b.addShotGather(plan, queryOfTrace(recording, 0, key), selected,
       [JobTraceObservation(keys: key)])
     let r = b.finishJobCountRows(plan)
@@ -289,28 +308,28 @@ proc main*() =
       "trace time zero selects the reshoot and X supplies its station calls"
 
   block unmatchedAndMeasuredZero:
-    var b = initJobCountBuild("unmatched.sgy")
+    var b = initJobCountBuild("unmatched.sgy", scratch)
     b.addShotGather(plan, queryOfKeys(none(int64), false, 3, NaN, NaN, 0), calls, [trace(1)])
     b.addShotGather(plan, shot, JobShotCalls(why: "matched by channel", channelOnly: true),
       [trace(1)])
     let empty = b.finishJobCountRows(plan)
     doAssert empty.sources.len == 0 and empty.receivers.len == 0 and
       empty.issues(jciUnmatched) == 2, "untimed or unmatched X cannot supply job rows"
-    b = initJobCountBuild("empty.sgy")
+    b = initJobCountBuild("empty.sgy", scratch)
     b.addShotGather(plan, shot, calls, [trace(9)])
     let zero = b.finishJobCountRows(plan)
     doAssert First in zero.ownedSources and zero.sources[First].loaded == 0
     doAssert zero.receivers[at(2)].expected == 1 and zero.receivers[at(2)].loaded == 0
 
   block voidShotGather:
-    var b = initJobCountBuild("void.sgy")
+    var b = initJobCountBuild("void.sgy", scratch)
     b.addShotGather(plan, query(Void, 2), calls, [trace(1)])
     let r = b.finishJobCountRows(plan)
     doAssert r.ownedSources == [Void].toHashSet and r.sources[Void].all.nonKilled == 1
     doAssert r.receivers.len == 0, "void X contributes to the shot and neither R field"
 
   block amplitudesWithoutWeight:
-    var b = initJobCountBuild("decode.sgy")
+    var b = initJobCountBuild("decode.sgy", scratch)
     var failed = trace(1)
     failed.decodeFailed = true
     failed.rms = some(4.0)
@@ -332,7 +351,7 @@ proc main*() =
     doAssert source.all.faults[qfNonFinite] == 1
 
   block finiteDuplicate:
-    var b = initJobCountBuild("finite-copy.sgy")
+    var b = initJobCountBuild("finite-copy.sgy", scratch)
     var nonFinite = trace(1)
     nonFinite.flags = {afNonFinite}
     nonFinite.rms = some(NaN)
@@ -349,7 +368,7 @@ proc main*() =
     doAssert source.faults[qfNonFinite] == 1 and source.faults[qfClipped] == 1
 
   block unmeasuredUsableDuplicate:
-    var b = initJobCountBuild("live-copy.sgy")
+    var b = initJobCountBuild("live-copy.sgy", scratch)
     var killed = trace(1)
     killed.killed = true
     var live = trace(1)
@@ -360,11 +379,11 @@ proc main*() =
       "a usable copy keeps its findings even without an RMS measurement"
 
   block missingNamedComponent:
-    var b = initJobCountBuild("components.sgy")
+    var b = initJobCountBuild("components.sgy", scratch)
     b.addShotGather(plan, shot, calls, [trace(1), trace(1, 3), trace(2), trace(3)])
     let r = b.finishJobCountRows(plan)
     doAssert r.receivers[at(2)].all.missingComponents == 0, "one station cannot set a component plan"
-    b = initJobCountBuild("components.sgy")
+    b = initJobCountBuild("components.sgy", scratch)
     b.addShotGather(plan, shot, calls, [trace(1), trace(1, 3), trace(2), trace(2, 3), trace(3)])
     let missing = b.finishJobCountRows(plan)
     doAssert missing.receivers[at(3)].components[ckInline].missingComponents == 1
@@ -373,7 +392,7 @@ proc main*() =
     doAssert missing.sources[First].all.missingComponents == 0
     let wider = JobShotCalls(record: 8, receivers: [(20.0, 1.0), (20.0, 2.0), (20.0, 3.0),
       (20.0, 4.0), (20.0, 9.0)].toHashSet)
-    b = initJobCountBuild("components.sgy")
+    b = initJobCountBuild("components.sgy", scratch)
     b.addShotGather(plan, shot, wider, [trace(1), trace(1, 3), trace(2), trace(2, 3), trace(3)])
     let gap = b.finishJobCountRows(plan)
     let absent = gap.receivers[at(4)]
@@ -381,14 +400,14 @@ proc main*() =
       "absent stations do not dilute the component population"
     doAssert absent.loaded == 0 and absent.all.missingComponents == 0,
       "an absent station is missing in presence rather than in component quality"
-    b = initJobCountBuild("components.sgy")
+    b = initJobCountBuild("components.sgy", scratch)
     b.addShotGather(plan, shot, wider, [trace(1), trace(1, 3), trace(2), trace(2, 3),
       trace(3), trace(4), trace(9)])
     doAssert b.finishJobCountRows(plan).receivers[at(3)].all.missingComponents == 0,
       "a component must occur at half of the seen stations"
 
   block missingOtherComponent:
-    var b = initJobCountBuild("other-components.sgy")
+    var b = initJobCountBuild("other-components.sgy", scratch)
     var vertical = trace(1, 0, 12)
     vertical.keys.traceCode = 12
     var electric = trace(1, 0, 30)
@@ -411,7 +430,7 @@ proc main*() =
       doAssert r.receivers[at(3)].components[group].missingComponents == 0
 
   block sourceComponentStations:
-    var b = initJobCountBuild("reshoots.sgy")
+    var b = initJobCountBuild("reshoots.sgy", scratch)
     let inline = trace(1, 3)
     let vertical = trace(1)
     b.addShotGather(plan, shot, calls, [vertical, inline])
@@ -421,7 +440,7 @@ proc main*() =
     doAssert oneStation.sources[Void].all.missingComponents == 0,
       "reshoots at one source cannot establish a missing component"
 
-    b = initJobCountBuild("reshoots.sgy")
+    b = initJobCountBuild("reshoots.sgy", scratch)
     b.addShotGather(plan, shot, calls, [vertical, inline])
     b.addShotGather(plan, query(Again, 1), calls, [vertical])
     b.addShotGather(plan, query(Void, 2), calls, [inline])
@@ -438,7 +457,7 @@ proc main*() =
       Shot(timeUtcUs: some(Unplaced), sourceLine: 6, shotPoint: 1),
       Shot(timeUtcUs: some(Unlocated), sourceLine: NaN, shotPoint: NaN)])
     let majorityPlan = initJobCountPlan(majorityLog, [at(1)], false)
-    b = initJobCountBuild("reshoots.sgy")
+    b = initJobCountBuild("reshoots.sgy", scratch)
     for (time, point) in [(First, 1.0), (Again, 1.0), (Void, 2.0), (Extra, 9.0)]:
       b.addShotGather(majorityPlan, query(time, point), calls, [vertical])
     b.addShotGather(majorityPlan, queryOfKeys(some(Unplaced), true, 1, 6, 1, 1), calls, [vertical])
@@ -451,7 +470,7 @@ proc main*() =
       "component frequency is judged against the distinct placed source stations"
 
   block unusableTies:
-    var b = initJobCountBuild("unusable.sgy")
+    var b = initJobCountBuild("unusable.sgy", scratch)
     var zero = trace(1)
     zero.flags = {afDead}
     var failed = trace(1)
@@ -462,21 +481,21 @@ proc main*() =
       "two unusable copies keep the first copy's zero RMS"
 
   block duplicateUnlistedStation:
-    var b = initJobCountBuild("unlisted.sgy")
+    var b = initJobCountBuild("unlisted.sgy", scratch)
     b.addShotGather(plan, shot, calls, [trace(9)])
     b.addShotGather(plan, shot, calls, [trace(9, 3)])
     let r = b.finishJobCountRows(plan)
     doAssert r.issues(jciUnlisted) == 1, "multiple components are one unlisted station"
 
   block componentMinimum:
-    var b = initJobCountBuild("single-inline.sgy")
+    var b = initJobCountBuild("single-inline.sgy", scratch)
     b.addShotGather(plan, shot, calls, [trace(1), trace(1, 3), trace(2)])
     let r = b.finishJobCountRows(plan)
     doAssert r.receivers[at(2)].all.missingComponents == 0,
       "one of two stations cannot establish the inline component"
 
   block nonKilledCopy:
-    var b = initJobCountBuild("dead-copy.sgy")
+    var b = initJobCountBuild("dead-copy.sgy", scratch)
     var killed = trace(1)
     killed.killed = true
     var dead = trace(1)
@@ -488,7 +507,7 @@ proc main*() =
     doAssert r.all.faults[qfHeaderDead] == 0, "quality keeps the first equally unusable copy"
 
   block overflowingRms:
-    var b = initJobCountBuild("rms.sgy")
+    var b = initJobCountBuild("rms.sgy", scratch)
     var a = trace(1)
     a.rms = some(1.0e308)
     var second = a

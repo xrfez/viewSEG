@@ -101,9 +101,11 @@ contribute to aggregate totals.
 
 The non-killed count includes each key with any non-killed copy. Receiver rows apply
 log validity. Source rows keep measurements for all timed shots. The reducer keeps
-calls, unlisted pairs and observations in a private SQLite workspace. Its TEMP page
-cache targets 2 MiB, with excess pages spilling to temporary storage. Finishing or
-discarding the build releases the workspace. The result holds row totals,
+calls, unlisted pairs and observations in a private scratch SQLite database with a
+2 MiB page-cache target, in a file of the folder the caller names (the open project's
+cache folder, else the program's; never a data folder, and never one SQLite picks from
+`TMPDIR`). Finishing or discarding the build releases the workspace and removes the
+file. The result holds row totals,
 measured opportunities and diagnostic counts for the file.
 
 ## Trace panels and their roles

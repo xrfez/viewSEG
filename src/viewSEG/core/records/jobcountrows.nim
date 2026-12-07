@@ -84,6 +84,8 @@ type
     rows: JobCountRows
     workspace: Database
     call, called, seen, unlisted, trace: Statement
+      ## after `workspace`: fields are destroyed last first, so the statements are
+      ## finalised before the connection closes and its file can be removed
 
 const RepeatedTime = "shot time is repeated in the log"
 
@@ -109,20 +111,27 @@ proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
     let key = stationKey(receiver.line, receiver.point, 0)
     if key.placed: result.receivers.incl key
 
-proc initJobCountBuild*(path: string): JobCountBuild =
-  ## Start a worker-local reduction with an exact, spillable workspace.
-  ## A StoreError invalidates the build. Discard it to release the temporary data.
-  result = JobCountBuild(rows: JobCountRows(path: path), workspace: openTemporary())
+proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
+  ## Start a worker-local reduction with an exact, spillable workspace: a scratch
+  ## database file in `scratchDir`, the open project's cache folder, else the
+  ## program's; never a data folder. A folder that cannot take the file raises
+  ## StoreError, and a later StoreError invalidates the build. Discard the build
+  ## to release the workspace and remove its file.
+  result = JobCountBuild(rows: JobCountRows(path: path),
+    workspace: openScratch(scratchDir, "jobcount"))
+  # The database lives for one file's reduction, so its pages can spill without a
+  # rollback journal.
   result.workspace.exec("""
+    PRAGMA cache_size = -2048; PRAGMA journal_mode = OFF;
     BEGIN;
-    CREATE TEMP TABLE calls (
+    CREATE TABLE calls (
       shot INTEGER, line REAL, point REAL, seen INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (shot, line, point)
     ) WITHOUT ROWID;
-    CREATE TEMP TABLE unlisted (
+    CREATE TABLE unlisted (
       shot INTEGER, line REAL, point REAL, PRIMARY KEY (shot, line, point)
     ) WITHOUT ROWID;
-    CREATE TEMP TABLE observations (
+    CREATE TABLE observations (
       shot INTEGER, line REAL, point REAL, component INTEGER,
       kind INTEGER, rank INTEGER, non_killed INTEGER, unusable INTEGER,
       faults INTEGER, rms REAL, noisy_tested INTEGER, noisy INTEGER,
@@ -405,38 +414,40 @@ proc columnMeasurement(stmt: Statement): Measurement =
 proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRows =
   ## Consume the file's workspace and return keyed row contributions. Only
   ## R applies validity. Raises ValueError if a finite RMS sum overflows and
-  ## StoreError if the temporary workspace cannot be read.
+  ## StoreError if the scratch workspace cannot be read.
   result = move(b.rows)
   for shot in result.ownedSources:
     discard result.sources.mgetOrPut(shot, JobCountRow())
   for receiver in result.ownedReceivers:
     discard result.receivers.mgetOrPut(receiver, JobCountRow())
-  let calls = b.workspace.prepare("SELECT shot, line, point, seen FROM calls")
-  while calls.step():
-    let pair = calls.columnPair()
-    let present = calls.columnInt(3)
-    result.sources.mgetOrPut(pair.shot, JobCountRow()).countPair(present)
-    if plan.stateOf(pair.shot).valid and pair.receiver in plan.receivers:
-      result.receivers.mgetOrPut(pair.receiver, JobCountRow()).countPair(present)
-  # Rowid keeps the first occurrence order, including keys whose copy was replaced.
-  let observations = b.workspace.prepare("""
-    SELECT shot, line, point, component, kind, non_killed, unusable, faults, rms,
-      noisy_tested, noisy, weak_tested, weak, duplicates
-    FROM observations ORDER BY rowid
-    """)
   var sources: ComponentPopulation[int64]
   var receivers: ComponentPopulation[StationKey]
   var duplicates = 0'i64
-  while observations.step():
-    let pair = observations.columnPair()
-    let m = observations.columnMeasurement()
-    let component = ComponentId(observations.columnInt(3))
-    result.sources[pair.shot].tally(m.kind, m)
-    sources.noteComponent(pair.shot, component, m.kind)
-    if plan.stateOf(pair.shot).valid:
-      result.receivers[pair.receiver].tally(m.kind, m)
-      receivers.noteComponent(pair.receiver, component, m.kind)
-    inc duplicates, observations.columnInt(13)
+  block: # its statements are finalised at its end, before `b` closes the workspace and
+    # removes its file (a file with a statement still open cannot be removed on Windows)
+    let calls = b.workspace.prepare("SELECT shot, line, point, seen FROM calls")
+    while calls.step():
+      let pair = calls.columnPair()
+      let present = calls.columnInt(3)
+      result.sources.mgetOrPut(pair.shot, JobCountRow()).countPair(present)
+      if plan.stateOf(pair.shot).valid and pair.receiver in plan.receivers:
+        result.receivers.mgetOrPut(pair.receiver, JobCountRow()).countPair(present)
+    # Rowid keeps the first occurrence order, including keys whose copy was replaced.
+    let observations = b.workspace.prepare("""
+      SELECT shot, line, point, component, kind, non_killed, unusable, faults, rms,
+        noisy_tested, noisy, weak_tested, weak, duplicates
+      FROM observations ORDER BY rowid
+      """)
+    while observations.step():
+      let pair = observations.columnPair()
+      let m = observations.columnMeasurement()
+      let component = ComponentId(observations.columnInt(3))
+      result.sources[pair.shot].tally(m.kind, m)
+      sources.noteComponent(pair.shot, component, m.kind)
+      if plan.stateOf(pair.shot).valid:
+        result.receivers[pair.receiver].tally(m.kind, m)
+        receivers.noteComponent(pair.receiver, component, m.kind)
+      inc duplicates, observations.columnInt(13)
   if duplicates > 0:
     result.issues[(jciDuplicate, "repeated shot, receiver and component")] = duplicates
   result.sources.countMissingComponents(sources, sources.sourceComponentPlan(plan))
