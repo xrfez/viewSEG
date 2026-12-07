@@ -525,7 +525,10 @@ func geometryTable*(keys: openArray[TraceKeys]; traces: Slice[int]; ctx: Geometr
   for k, v in paging(kept.len, page, rows.len).pairs: result[k] = v
 
 proc geometryPart*(state: AppState; ask: TableAsk): JsonNode =
-  ## `state`'s `geometry`: the geometry of the record panel `ask.panel` shows.
+  ## `state`'s `geometry`: the geometry of the record panel `ask.panel` shows. `positionCheck.done`
+  ## is true only while the map filter "header position disagrees with the survey" is on: what it
+  ## shows is what that filter computed, including today's station moves. A rerun for another
+  ## filter drops those moves, so it is not reported as the check.
   let k = state.findPanel(PanelId(ask.panel))
   if k < 0:
     return unavailable("there is no panel " & $ask.panel)
@@ -539,7 +542,9 @@ proc geometryPart*(state: AppState; ask: TableAsk): JsonNode =
   let traces = state.sessions[i].gathers[g].traces
   var facts = PositionFacts(why: NoSurveyWhy)
   let q = state.recordQc
-  let judged = q.key.file == state.sessions[i].id and q.key.gather == g and q.geometry.ready
+  let positionOn = mfPositionOff in state.settings.map.filters
+  let judged = positionOn and q.key.file == state.sessions[i].id and q.key.gather == g and
+    q.geometry.ready
   if state.sessions[i].gathered: facts.why = GatherPositionWhy
   elif not judged:
     facts.why = "the position check has not run for this record: it runs while the map shows " &

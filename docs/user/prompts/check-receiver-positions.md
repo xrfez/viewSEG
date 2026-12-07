@@ -1,8 +1,10 @@
 # Find receivers whose header position disagrees with the survey
 
 The program makes this check while the map filter `header position disagrees with the survey`
-is on. Turning the filter on needs `keep` or `write`. Never report that the check ran unless
-`positionCheck.done` is true.
+is on. Turning the filter on needs `keep` or `write`. `positionCheck.done` is true only while
+that filter is on: what it shows is what the filter computed, including today's station moves.
+Never report that the check ran, and never report `summary.positionDisagrees` or a row's
+`positionError` as its result, unless `positionCheck.done` is true.
 
 1. Read the panels, the survey and the control level. Use the ID of the panel whose `role` is
    `seismic` in the geometry queries, unless the user asks about another panel. The examples

@@ -312,8 +312,10 @@ they give their summaries and no rows. Naming `only` without the part it is for 
   joined to one, else the headers'; `positionsFrom` says which), `offset` as the headers give it,
   `offsetFromPositions` (the distance between the two positions, when both are lengths),
   `positionError` (how far the receiver's header position is from its position in force: the
-  check of the map's filter "header position disagrees with the survey", which must have run for
-  the record: `positionCheck` says whether it has, and why not) and `exceedsTolerance`. The
+  check of the map's filter "header position disagrees with the survey". `positionCheck.done` is
+  true only while that filter is on, and then only once the check has run for the record: what it
+  shows is what the filter computed, including today's station moves. With the filter off, `done`
+  is false and `positionError` is null) and `exceedsTolerance`. The
   offset's unit is the file's, or the survey's when a join replaced the offsets.
 
 Both tables also work on a receiver gather (the overlay on, as for any record) and every row

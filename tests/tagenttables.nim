@@ -39,6 +39,8 @@
 ## requested a strip with pick marks hidden".
 ## With the receiver guide's last query asking for all rows, "the guide's query did not give
 ## the disagreement alone".
+## With the position check reported done after its filter is turned off (a rerun for another
+## filter drops station moves), "the check is reported done with the filter off".
 
 import std/[atomics, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
@@ -645,6 +647,8 @@ proc main*() =
   block theReceiverPositionGuide:
     # a shot of the survey whose channel 12 has its header receiver 30 m east of its station,
     # read by the guide's own calls
+    doAssert "`positionCheck.done` is true only while" in ReceiverGuide,
+      "the guide does not read that done is only while the filter is on"
     let examples = ReceiverGuide.split("```json")
     let calls = examples[1..^1].mapIt(parseJson(it.split("```", 1)[0]))
     doAssert calls.mapIt(it["name"].getStr) ==
@@ -746,6 +750,58 @@ proc main*() =
           "no survey is imported" in g["positionCheck"]["why"].getStr, $g["positionCheck"]
         let none = st.stateReport(Frontend(), $disagree["arguments"]).body["geometry"]
         doAssert not none["available"].getBool and none["why"] == g["positionCheck"]["why"], $none
+
+  block aMoveClearsAndTheFilterOffDoesNotReportIt:
+    # joined shot, channel 12's header 30 m east. A station move to that header clears the
+    # disagreement (0). Turning the position filter off while noisy stays on reruns the record
+    # check without today's moves: the state must not report that rerun as the check.
+    withFixtures fx:
+      var st = initAppState(indexCache = fx.dir / "cache")
+      defer: st.shutdown()
+      st.apply Command(kind: ckShowFile, panel: MainPanel,
+        path: fx.surveyShotSegy("moved.sgy", movedReceiver = 11))
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      var cfg = st.settings
+      cfg.map.filters = {mfNoisy, mfPositionOff}
+      st.apply Command(kind: ckSettings, settings: cfg)
+      let sps = fx.surveySps()
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: @[JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+        JoinFile(path: sps.x, kind: jkSps)], joinUnits: JoinUnits(survey: suMetres),
+        joinOptions: JoinOptions(coordinates: hcReplace))
+      doAssert st.settle(st.joinReport.serial > before and st.jobs.active.len == 0 and
+        st.recordQc.geometry.ready)
+      proc geometry(only: string): JsonNode =
+        var args = %*{"parts": ["geometry"], "panel": 1, "rows": 20}
+        if only.len > 0: args["only"] = %only
+        st.stateReport(Frontend(), $args).body["geometry"]
+      var g = geometry("")
+      doAssert g["positionCheck"]["done"].getBool and
+        g["summary"]["positionDisagrees"].getInt == 1, $g["summary"]
+      st.apply Command(kind: ckStationMove, moveLine: RcvLine,
+        movePoint: FirstRcvPoint + 11, moveIndex: 0, moveX: rcvX(12) + 30.0, moveY: OriginY)
+      doAssert st.settle(st.jobs.active.len == 0 and st.recordQc.geometry.movedAgree == 1),
+        "the move did not clear the station: " & $st.recordQc.geometry
+      g = geometry("disagree")
+      doAssert g["available"].getBool and g["positionCheck"]["done"].getBool and
+        g["summary"]["positionDisagrees"].getInt == 0 and g["total"].getInt == 0,
+        "the move did not clear the reported disagreement: " & $g["summary"]
+      cfg = st.settings
+      cfg.map.filters = {mfNoisy}
+      st.apply Command(kind: ckSettings, settings: cfg)
+      doAssert st.settle(st.jobs.active.len == 0 and st.recordQc.geometry.ready and
+        mfPositionOff notin st.settings.map.filters)
+      g = geometry("")
+      doAssert g["available"].getBool and not g["positionCheck"]["done"].getBool,
+        "the check is reported done with the filter off: " & $g["positionCheck"] &
+        " disagrees " & $g["summary"]["positionDisagrees"]
+      doAssert g["summary"]["positionDisagrees"].getInt == 0, $g["summary"]
+      let row = g.rowsOf[11]
+      doAssert row[g.col("positionError")].kind == JNull, "positionError " &
+        $row[g.col("positionError")]
+      let off = geometry("disagree")
+      doAssert not off["available"].getBool, "a disagreement the map does not mark: " & $off
 
 when isMainModule:
   main()
