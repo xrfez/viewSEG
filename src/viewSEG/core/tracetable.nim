@@ -68,9 +68,10 @@ type
     problems*: seq[string] ## per column that cannot be read, why
 
 const
-  MaxGraphBuckets* = 2048 ## the graph's points along the rows, at most
-  MaxTableColumns* = 32   ## the columns a table shows, at most
-  ColumnStep* = 65_536    ## traces a whole column is read by, between looks for a newer request
+  MaxGraphBuckets* = 2048  ## the graph's points along the rows, at most
+  MaxTableColumns* = 32    ## the columns a table shows, at most
+  MaxTableFieldName* = 200 ## the longest column name the settings keep, in bytes
+  ColumnStep* = 65_536     ## traces a whole column is read by, between looks for a newer request
   PositionErrorColumn* = "keys.positionError"
     ## the computed column of a trace's own header receiver position's distance from its
     ## position in force: the record checks' (`core/geometryqc`), for the record they checked

@@ -16,12 +16,13 @@
 ##
 ## Changed only through `Command`s (`core/state`): `ckSettings` for the
 ## whole object, `ckMapFilters` for map filters, `ckReportOptions` for report folder scan
-## choices, `ckNoiseOptions` for noise exclusion, `ckAgentLevel` for the agent control level,
+## choices, `ckNoiseOptions` for noise exclusion, `ckHeadersOptions` for the Headers window,
+## `ckAgentLevel` for the agent control level,
 ## and the plot window's own commands (display, sort, display header, trace filter), which
 ## the new plot window defaults follow. Saved as NIF
 ## (`core/settingsnif`) by `AppState`, which keeps two: those in effect for
-## the session and the saved copy. A click or an admitted `ckMapFilters`, `ckReportOptions`
-## or `ckNoiseOptions` command updates both. `carried` takes a settings change made in the window
+## the session and the saved copy. A click or an admitted `ckMapFilters`, `ckReportOptions`,
+## `ckNoiseOptions` or `ckHeadersOptions` command updates both. `carried` takes a settings change made in the window
 ## from one to the other.
 
 import std/[math, sequtils]

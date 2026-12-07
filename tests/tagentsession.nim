@@ -127,9 +127,10 @@ const Reached = {
   "map.positionTolerance": "",
   "join.trailingDigits": "", "join.multiComponent": "", "join.lineNames": "",
   "join.coordinates": "", "join.traceMatch": "",
-  "headers.tab": "", "headers.traceTab": "", "headers.followPointer": "",
-  "headers.asDisplayed": "", "headers.columns": "", "headers.tableFields": "",
-  "headers.tableScope": "", "shotLog.followPlot": "", "cutGather.recordMs": "",
+  "headers.tab": "headers options", "headers.traceTab": "headers options",
+  "headers.followPointer": "headers options", "headers.asDisplayed": "headers options",
+  "headers.columns": "headers options", "headers.tableFields": "headers options",
+  "headers.tableScope": "headers options", "shotLog.followPlot": "", "cutGather.recordMs": "",
   "cutGather.correlated": "",
   "output.segyRevision": "", "output.segdRevision": "", "missing.folder": "",
   "missing.subfolders": "", "missing.untold": "", "quality.folder": "",
@@ -156,7 +157,8 @@ const Reached = {
 
 const KeepReached = ["map.filters", "missing.folder", "missing.subfolders", "missing.untold",
   "quality.folder", "quality.subfolders", "quality.untold", "noise.choice", "noise.edgeMs",
-  "noise.radius"]
+  "noise.radius", "headers.tab", "headers.traceTab", "headers.followPointer",
+  "headers.asDisplayed", "headers.columns", "headers.tableFields", "headers.tableScope"]
   ## settings changed and saved by the keep-level option commands
 
 func reachedBy(path: string): string =
@@ -718,6 +720,10 @@ proc main*() =
       st.agent(%*{"kind": "map filters", "mapFilters": ["noisy", "killed"]})
       st.agent(%*{"kind": "noise options", "noiseOptions": {"choice": "radius", "edgeMs": 85,
         "radius": 50}})
+      st.agent(%*{"kind": "headers options", "headersOptions": {"tab": "Trace table",
+        "traceTab": "Data", "followPointer": false, "asDisplayed": true,
+        "columns": ["Description", "Offset"], "tableFields": ["keys.channel"],
+        "tableScope": "file"}})
       st.agent(%*{"kind": "report options", "reportWindow": "missing",
         "reportOptions": {"folder": agentDir, "subfolders": true, "untold": "receiver"}})
       st.agent(%*{"kind": "report options", "reportWindow": "quality",
@@ -768,6 +774,8 @@ proc main*() =
       windowSettings.noise.choice = ncTime
       windowSettings.noise.edgeMs = 120
       windowSettings.noise.radius = 100
+      windowSettings.headers = HeadersView(tab: htTrace, followPointer: true,
+        columns: {hcDescription, hcName}, tableFields: @["keys.record"])
       st.apply Command(kind: ckSettings, settings: windowSettings)
       st.apply Command(kind: ckBrowse, paths: @[agentDir], showFirst: true)
       doAssert st.settle(st.sessions.len == 1 and busy(st, fe).len == 0)

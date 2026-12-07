@@ -108,6 +108,7 @@ type
     ckMapBack = "map back"               ## the map's view before the last gesture
     ckMapFilters = "map filters"         ## set and keep which filters the Map window shows
     ckNoiseOptions = "noise options"     ## set and keep the program's noise exclusion options
+    ckHeadersOptions = "headers options" ## set and keep the Headers window's saved options
     ckMapLayer = "map layer"             ## show or hide a layer of the map
     ckSelectPoints = "select points"     ## change the points selected on the map, and their traces
     ckHoverPoints = "hover points"       ## the points under the map's pointer, and their traces
@@ -446,6 +447,11 @@ type
       mapFilters*: set[MapFilter] ## the whole enabled set, by name, or [] to clear it
     of ckNoiseOptions:
       noiseOptions*: NoiseOptions ## choice, edgeMs and radius (omitted fields stay)
+    of ckHeadersOptions:
+      headersOptions*: HeadersView
+        ## tab, traceTab, followPointer, asDisplayed, columns, tableFields and tableScope
+        ## (omitted fields stay; a list given replaces the whole list). Description is always
+        ## among the columns; tableFields are field names as the trace table's, none twice
     of ckMapLayer:
       mapLayer*: MapLayerKey ## the layer: its kind, file and role
       shown*: bool ## drawn, or hidden
@@ -839,10 +845,10 @@ type
 
   CommandOrigin* = enum
     ## Where a command came from: what normally decides whether its changes
-    ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckReportOptions` and
-    ## `ckNoiseOptions` are saved like window changes.
+    ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckReportOptions`,
+    ## `ckNoiseOptions` and `ckHeadersOptions` are saved like window changes.
     coWindow = "a window"
       ## the user, in a window: saved as before
     coAgent = "agent control"
       ## an agent (`remote/tools`): usually for the session only. Keep-level `ckMapFilters`,
-      ## `ckReportOptions` and `ckNoiseOptions` are saved like window changes.
+      ## `ckReportOptions`, `ckNoiseOptions` and `ckHeadersOptions` are saved like window changes.

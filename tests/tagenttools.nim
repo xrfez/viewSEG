@@ -104,6 +104,11 @@
 ## Without checking the drawn map, "a closed Map has an explanation".
 ## Without checking the drawn reference panes, "a collapsed Reference has an explanation".
 ## Without checking the drawn Compare panes, "a collapsed Compare has an explanation".
+## Without the headers options command, `ckHeadersOptions` is undeclared. With any one of its
+## checks removed (Description shown, 32 columns, a field's name, none twice), "headers options
+## accepted ..." names the value; without Description put back into a partial command, "a partial
+## edit of a bare columns list"; without its level or core refusal, "headers options door" or
+## "headers options core gate"; without the prefill, the omitted fields do not stay.
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -733,6 +738,92 @@ proc main*() =
       st.flushFiles()
       doAssert loadSettings(settingsPath).settings.noise.radius == 1e13,
         "a positive finite noise radius did not survive reloading settings"
+
+  block headersOptions:
+    withFixtures fx:
+      let settingsPath = fx.dir / SettingsFileName
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, loadSettings(settingsPath))
+      let fe = Frontend()
+      var applied = false
+      let command = """{"kind":"headers options",
+        "headersOptions":{"followPointer":false,"tableScope":"file"}}"""
+      let answer = st.runCommand(fe, command, applied)
+      doAssert applied and not answer.isError, "headers options failed at keep: " & answer
+      var expected = HeadersView(followPointer: false, tableScope: tsFile)
+      doAssert st.settings.headers == expected, "headers options changed an omitted field"
+      let full = %*{"kind": "headers options", "headersOptions": {"tab": "Trace table",
+        "traceTab": "Data", "asDisplayed": true, "columns": ["Description", "Name"],
+        "tableFields": ["keys.channel", "trace.sourceX"]}}
+      doAssert not st.runCommand(fe, $full, applied).isError
+      expected = HeadersView(tab: htTable, traceTab: ttData, followPointer: false,
+        asDisplayed: true, columns: {hcDescription, hcName},
+        tableFields: @["keys.channel", "trace.sourceX"], tableScope: tsFile)
+      doAssert st.settings.headers == expected and st.keptSettings.headers == expected
+      st.flushFiles()
+      doAssert loadSettings(settingsPath).settings.headers == expected,
+        "headers options were not saved"
+
+      let headers = st.stateReport(fe, """{"parts":["headers"]}""").body["headers"]
+      doAssert headers{"columns"} == %*["Description", "Name"] and
+        headers{"tableFields"} == %*["keys.channel", "trace.sourceX"] and
+        headers{"tableScope"} == %"file", "headers state lacks the saved options: " & $headers
+      var ids: seq[string]
+      for option in headers["options"]:
+        ids.add option["id"].getStr
+        doAssert "headers options" in option["change"].getStr and
+          "Requires keep" in option["change"].getStr, "headers option change: " & $option
+      doAssert ids == @["headers.tab", "headers.trace-tab", "headers.follow-pointer",
+        "headers.as-displayed", "headers.columns", "headers.table-fields", "headers.table-scope"]
+
+      let fields = commandSchema()["properties"]["headersOptions"]["properties"]
+      doAssert fields.len == 7 and fields["tableScope"]["enum"] == %*["record", "file"]
+      doAssert fields["tableFields"]["maxItems"] == %MaxTableColumns and
+        fields["tableFields"]["uniqueItems"] == %true and
+        fields["tableFields"]["items"]["minLength"] == %1 and
+        fields["tableFields"]["items"]["maxLength"] == %MaxTableFieldName
+
+      var many: seq[string]
+      for i in 0 .. MaxTableColumns: many.add "trace.field" & $i
+      for (field, bad, why) in [
+          ("columns", %*["Name"], "Description is always shown"),
+          ("columns", %*[], "Description is always shown"),
+          ("tableFields", %many, $MaxTableColumns & " columns at most"),
+          ("tableFields", %*["keys.record", "keys.record"], "given twice"),
+          ("tableFields", %*[""], "not a field's name"),
+          ("tableFields", %*["a\nb"], "not a field's name"),
+          ("tableFields", %*[repeat('a', MaxTableFieldName + 1)], "not a field's name"),
+          ("tableScope", %"line", "tableScope"),
+          ("tab", %"Graph", "tab")]:
+        var options = %*{"followPointer": true}
+        options[field] = bad
+        applied = false
+        let refused = st.runCommand(fe,
+          $(%*{"kind": "headers options", "headersOptions": options}), applied)
+        doAssert refused.isError and why in refused and "headersOptions" in refused,
+          "headers options accepted " & field & "=" & $bad & ": " & refused
+        doAssert st.settings.headers == expected and st.keptSettings.headers == expected,
+          "a refused headers edit changed something: " & field & "=" & $bad
+
+      for level in [alChange, alLook]:
+        st.useLiveAgentLevel(level)
+        applied = false
+        let refused = st.runCommand(fe, command, applied)
+        doAssert not applied and refused.isError and "needs keep" in refused and
+          "this run is at " & agentLevelWord(level) in refused, "headers options door: " & refused
+        st.apply Command(kind: ckHeadersOptions, origin: coAgent, headersOptions: HeadersView())
+        doAssert st.settings.headers == expected and st.keptSettings.headers == expected,
+          "headers options core gate"
+
+      # a settings file without Description: the window shows it all the same
+      st.useLiveAgentLevel(alKeep)
+      var bare = st.settings
+      bare.headers.columns = {hcName}
+      st.apply Command(kind: ckSettings, settings: bare)
+      let repaired = st.runCommand(fe, command, applied)
+      doAssert not repaired.isError, "a partial edit of a bare columns list: " & repaired
+      doAssert st.settings.headers.columns == {hcDescription, hcName}
 
   block reportOptions:
     withFixtures fx:

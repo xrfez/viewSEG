@@ -1319,7 +1319,7 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
           elif k.isTree("tableFields"):
             var got: seq[string]
             for v in k.kids:
-              if v.kind != nkString or not usableText(v.text) or v.text.len > 200:
+              if v.kind != nkString or not usableText(v.text) or v.text.len > MaxTableFieldName:
                 r.unusable(v, k.tag, "strings")
               elif v.text notin got and got.len < MaxTableColumns: got.add v.text
             result.headers.tableFields = got

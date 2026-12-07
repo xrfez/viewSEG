@@ -29,7 +29,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   mapunits, optiondocs,
   pickstrip, properties, reportdocs, rulewords, shortcuts, state, traceorder, tracerules,
   treatas, units, versions]
-from ../core/app/agentoptions import noiseOptionsOf
+from ../core/app/agentoptions import headersOptionsOf, noiseOptionsOf
 from ../core/app/relaunch import startsAgainWords
 import protocol, schema, agenttables
 
@@ -384,6 +384,7 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   of ckMapView: c.mapView = state.map.view
   of ckMapFilters: c.mapFilters = state.settings.map.filters
   of ckNoiseOptions: c.noiseOptions = state.settings.noise.noiseOptionsOf
+  of ckHeadersOptions: c.headersOptions = state.settings.headers.headersOptionsOf
   of ckMapLayer: c.shown = true
   of ckSpectrum:
     c.spectrumOf = if given.spectrumOf == NoPanel: MainPanel else: given.spectrumOf
@@ -1275,7 +1276,8 @@ proc vendorJson(v: VendorShown): JsonNode =
     result.add %*{"map": b.map, "mapFile": b.mapFile, "block": b.name, "fields": fields}
 
 proc headersJson(state: AppState; fe: Frontend; limit: int): JsonNode =
-  ## The Headers window: its tab and toggles, what it has on screen (what its
+  ## The Headers window: its saved options (with what each does, and the command
+  ## that sets it), what it has on screen (what its
   ## reader reads), the traces its Trace tab is about and what was read of
   ## them, and the facts its Summary gives of the file the plot shows (read
   ## with the file: nothing is read here).
@@ -1283,7 +1285,11 @@ proc headersJson(state: AppState; fe: Frontend; limit: int): JsonNode =
   template ins: untyped = state.inspection
   result = %*{"tab": $view.tab, "traceTab": $view.traceTab,
     "followPointer": view.followPointer, "asDisplayed": view.asDisplayed,
-    "onScreen": toJson(ins.parts)}
+    "columns": toJson(view.columns), "tableFields": toJson(view.tableFields),
+    "tableScope": $view.tableScope, "onScreen": toJson(ins.parts)}
+  var options = newJArray()
+  for o in view.headersDocs: options.add optionJson(o)
+  result["options"] = options
   var answered = newJArray()
   let statuses = state.surveyStatuses(ins.answer.traces)
   for i in 0 ..< min(ins.answer.traces.len, limit):

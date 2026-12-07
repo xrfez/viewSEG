@@ -1031,8 +1031,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
 - **Who changed it: what is saved.** Every `Command` carries where it came from
   (`origin`: `coWindow`, the default, or `coAgent`, which only agent control's `command`
   tool sets). A change from either updates what the program shows and uses.
-  User changes and admitted `ckMapFilters`, `ckReportOptions` and `ckNoiseOptions` commands
-  are saved for the next run.
+  User changes and admitted `ckMapFilters`, `ckReportOptions`, `ckNoiseOptions` and
+  `ckHeadersOptions` commands are saved for the next run.
   `AppState` holds the settings twice: those in effect (`settings`, what the windows
   read) and those kept (`keptSettings`, what is saved and exported). Every change of the settings goes through one template
   (`change`), which makes it on those in effect, and on those kept when `keeps` says so;
@@ -1726,7 +1726,7 @@ type
     watch: FolderWatch       # core/watch: the folder listed and the open files, looked at
     indexCache: string       # the folder of parseSEG's index caches; "" for none
     settings: Settings       # in effect: the user's, with what agents changed this session
-    kept: Settings           # window changes and keep-level map filters, report options and noise options
+    kept: Settings           # window changes and the keep-level option commands'
     tiles: seq[seq[Tile]]    # per panel: the newest four, oldest first
     inspection: Inspection   # core/inspector: what the Headers window has on screen, the
                              # traces its Trace tab is about, its reader's newest answer
@@ -1960,7 +1960,8 @@ over a **Unix-domain socket**.
   Panel display, display header and sort become the defaults for new plots in this
   session. Opening a file updates the session's recent files. The `map filters` command
   updates the Map window. The `report options` command updates a report window’s folder scan
-  choices. At keep or write these commands save in `settings.nif`. An agent's Files window sort, filter,
+  choices, `noise options` the noise exclusion area and `headers options` the Headers
+  window's saved options. At keep or write these commands save in `settings.nif`. An agent's Files window sort, filter,
    controller or vibrator, a Records or Trace rules window sort, an Output window write choice or a Slice dialog choice (those two with a project open), reaches `layout.nif` when agent control is at keep or
    write; at
    look or change it is for the session only. The windows' arrangement never reaches `layout.nif` from an agent.

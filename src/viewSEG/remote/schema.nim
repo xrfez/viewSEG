@@ -625,5 +625,10 @@ proc commandSchema*(): JsonNode =
     bound("clipPercentile", MinClipPercentile, 100.0)
   for field in ["edgeMs", "radius"]:
     props["noiseOptions"]["properties"][field]["exclusiveMinimum"] = newJInt(0)
+  let tableFields = props["headersOptions"]["properties"]["tableFields"]
+  tableFields["maxItems"] = newJInt(MaxTableColumns)
+  tableFields["uniqueItems"] = newJBool(true)
+  tableFields["items"]["minLength"] = newJInt(1)
+  tableFields["items"]["maxLength"] = newJInt(MaxTableFieldName)
   %*{"type": "object", "properties": props, "required": ["kind"],
     "additionalProperties": false}

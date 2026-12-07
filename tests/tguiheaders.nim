@@ -71,7 +71,10 @@
 ## fixtures (linked), so that no picture names the computer's folders;
 ## the land record also joined with its survey files, the headers'
 ## coordinates replaced (its Trace > Header and Summary then).
-
+##
+## An agent's headers options change the tab, the trace table's rows and columns and the header
+## tables' columns of the open window. With the command applying nothing, "the window did not
+## show the agent's tab".
 import std/[math, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[geometry, state, vendormaps]
@@ -268,6 +271,32 @@ proc main*() =
           doAssert f.shown("headers.binary name binary.jobId"),
             "the Name column did not follow the settings"
           doAssert f.core.settings.headers.columns == {hcDescription, hcName, hcBytes},
+            "the table changed the settings: " & $f.core.settings.headers.columns)),
+      ("an agent's table", Step(proc (f: FrameInfo; wait: int): bool =
+        var wanted = f.core.settings.headers
+        (wanted.tab, wanted.tableScope, wanted.tableFields) = (htTable, tsFile, @["keys.channel"])
+        if wait == 1:
+          f.apply Command(kind: ckHeadersOptions, origin: coAgent, headersOptions: wanted)
+        result = wait > 8
+        if result:
+          doAssert f.shown("table.columns"), "the window did not show the agent's tab"
+          doAssert f.core.settings.headers.tab == htTable and
+            f.core.settings.headers.tableScope == tsFile and
+            f.core.settings.headers.tableFields == @["keys.channel"],
+            "the window undid the agent's headers options: " & $f.core.settings.headers
+          doAssert f.core.inspection.table.scope == tsFile and
+            f.core.inspection.table.fields == @["keys.channel"],
+            "the table was not asked for the agent's rows and columns")),
+      ("an agent's columns", Step(proc (f: FrameInfo; wait: int): bool =
+        if wait == 1:
+          var wanted = f.core.settings.headers
+          (wanted.tab, wanted.columns) = (htFile, {hcDescription})
+          f.apply Command(kind: ckHeadersOptions, origin: coAgent, headersOptions: wanted)
+        result = wait > 8 and f.shown("headers.binary binary.jobId 0")
+        if result:
+          doAssert not f.shown("headers.binary name binary.jobId"),
+            "the window did not hide the column the agent hid"
+          doAssert f.core.settings.headers.columns == {hcDescription},
             "the table changed the settings: " & $f.core.settings.headers.columns))],
       fx.dir / "cache")
 

@@ -6,7 +6,8 @@
 ##
 ## The window draws a tooltip from `filterTip` and `layerTip`; `filterDocs`
 ## and `layerDocs` give the same sentences, with the state, to the agent.
-## `noiseDocs` describes the global noise exclusion controls in the map state.
+## `noiseDocs` describes the global noise exclusion controls in the map state, and
+## `headersDocs` the Headers window's saved options in the headers state.
 
 import std/[math, strutils]
 import firstbreaks, mapkinds, mapstate, noisearea, state, survey
@@ -85,6 +86,9 @@ const
     " filter name, or [] to clear it). Requires keep."
   NoiseChange = "command \"" & $ckNoiseOptions & "\": noiseOptions (choice, edgeMs, radius)" &
     " sets the global values from Tools > Settings. Project overrides take precedence." &
+    " Requires keep."
+  HeadersChange = "command \"" & $ckHeadersOptions & "\": headersOptions (tab, traceTab," &
+    " followPointer, asDisplayed, columns, tableFields, tableScope; omitted fields stay)." &
     " Requires keep."
   LayerChange = "command \"" & $ckMapLayer & "\": mapLayer (the layer's \"mapLayer\" in" &
     " state's map layers; the highlight's is {\"kind\": \"highlight\"}), shown (true or false," &
@@ -169,6 +173,27 @@ func noiseDocs*(noise: NoiseSettings): array[3, OptionDoc] =
     OptionDoc(id: "noise.radius", label: "A radius", unit: "offsets' length unit",
       value: $noise.radius, available: true, change: NoiseChange,
       explain: "With a radius, traces within this distance of the shot or receiver are left out.")]
+
+func headersDocs*(view: HeadersView): array[7, OptionDoc] =
+  ## The Headers window's saved options and the command that keeps them.
+  template doc(i, name, what, why: string): OptionDoc =
+    OptionDoc(id: "headers." & i, label: name, value: what, available: true,
+      change: HeadersChange, explain: why)
+  var columns: seq[string]
+  for c in view.columns: columns.add $c
+  [doc("tab", "Tab", $view.tab, "The tab the Headers window shows."),
+    doc("trace-tab", "Trace tab", $view.traceTab,
+      "Whether the Trace tab shows the header fields or the samples."),
+    doc("follow-pointer", "Follow the pointer", (if view.followPointer: "on" else: "off"),
+      "With no trace selected, the Trace tab shows the trace under the pointer."),
+    doc("as-displayed", "As displayed", (if view.asDisplayed: "on" else: "off"),
+      "The Data tab's samples after the edits, the polarity and the display gain."),
+    doc("columns", "Columns of the header tables", columns.join(", "),
+      "The columns the header tables show. " & $hcDescription & " is always one."),
+    doc("table-fields", "Trace table columns", view.tableFields.join(", "),
+      "The header fields the trace table shows as columns."),
+    doc("table-scope", "Trace table rows", $view.tableScope,
+      "A row per trace of the record shown, or of the whole file.")]
 
 func roleName*(r: PointRole; many: bool): string =
   ## "Sources", "Receiver": a point's role as the map says it.
