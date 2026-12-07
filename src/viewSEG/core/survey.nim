@@ -865,7 +865,9 @@ proc recordPoints*(s: Survey; base: int; traces: Slice[int];
   ## files give the station `fixed` stand in for theirs, when `hasFixed`:
   ## the X records of a source station (`domain` `rdSource`: a shot) or the
   ## O records of a receiver station (`rdReceiver`: a receiver gather). The
-  ## records are found by that station only, never by a record number. The
+  ## records are found by that station only, never by a record number. A run
+  ## of such a record whose fixed station is another line or point is not
+  ## this station's (a number two sources share). The
   ## records are the first loaded survey file's of `domain`, else `made`
   ## (the O records derived from the X records, as the map's box uses them).
   ## None while the file's positions are not read.
@@ -907,8 +909,10 @@ proc recordPoints*(s: Survey; base: int; traces: Slice[int];
         g = m.relations
     if g.isNil: g = made
     if not g.isNil:
+      let here = stationKey(fixed.line, fixed.point, 0)
       for record in g[].recordsAt(fixed, domain):
         for run in g[].relationRuns(record, domain):
+          if run.fixed.line != here.line or run.fixed.point != here.point: continue
           plan(fixedRole, run.fixed)
           for k in 0 ..< run.stations: plan(plannedRole, run.station(k))
   for r in PointRole:

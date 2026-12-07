@@ -202,7 +202,8 @@ proc activePoints*(st: AppState): array[PointRole, seq[PointRef]] =
   if i < 0 or g.gather notin 0 ..< st.sessions[i].gathers.len: return
   let s = st.sessions[i]
   # A record whose headers name no station: the survey files' station at its
-  # own place stands in, in the domain of its kind (never its record number).
+  # own place stands in, in the domain of its kind (never its record number,
+  # and never another station that shares that number).
   let domain = st.shownDomain
   let placed = st.shownPlace(s, g.gather, domain)
   for p in st.survey.recordPoints(s.base, s.gathers[g.gather].traces, domain,
