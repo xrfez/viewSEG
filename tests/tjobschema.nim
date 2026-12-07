@@ -14,7 +14,9 @@
 ## Removing each finite-coordinate check allowed that coordinate's NaN to commit.
 ## Without the fourth step `job_source_part` is absent ("job_source_part is absent or
 ## not strict"). With `time_utc_us` nullable (`NOT NULL` dropped) "a shot with no time
-## was accepted".
+## was accepted". Without the two selection columns `job_meta` lacks them. With the
+## 0/1 check on `selection_complete` removed a flag of 2 committed; without `NOT NULL`
+## on `selection_files` or on `selection_complete` a NULL committed.
 
 import std/[options, os, strutils]
 import viewSEG/core/store/db
@@ -54,8 +56,8 @@ const
     "first_inline", "first_crossline", "inlines", "crosslines", "made_at"]
   BinCols = ["grid_id", "inline", "crossline", "fold", "error_fold", "balance"]
   MetaCols = ["id", "gather_kind", "counts_started", "count_revision", "shot_revision",
-    "x_identity", "o_identity", "selection_token", "selection_file", "grid_id",
-    "shown_grid_id"]
+    "x_identity", "o_identity", "selection_token", "selection_file", "selection_files",
+    "selection_complete", "grid_id", "shown_grid_id"]
   Big = 5_000_000_123'i64 ## above 32 bits
 
 proc tempFolder(): string =
@@ -125,6 +127,7 @@ proc main*() =
       doAssert d.scalar("SELECT shot_revision + count_revision + counts_started " &
         "FROM job_meta") == 0
       doAssert d.isNull("SELECT gather_kind FROM job_meta")
+      doAssert d.scalar("SELECT selection_files + selection_complete FROM job_meta") == 0
 
     block preplot:
       var data = SurveyPreplot(supplied: {ppReceiver, ppSource})
@@ -259,6 +262,15 @@ proc main*() =
       d.exec "UPDATE job_meta SET grid_id = " & $grid & ", shown_grid_id = " & $grid &
         ", gather_kind = 'shot', counts_started = 1, count_revision = " & $Big
       doAssert d.scalar("SELECT count_revision FROM job_meta") == Big
+      d.exec "UPDATE job_meta SET selection_files = " & $Big & ", selection_complete = 1"
+      doAssert d.scalar("SELECT selection_files FROM job_meta") == Big
+      doAssert d.scalar("SELECT selection_complete FROM job_meta") == 1
+      doAssert d.refused("UPDATE job_meta SET selection_complete = 2"),
+        "a completed flag of 2 was accepted"
+      doAssert d.refused("UPDATE job_meta SET selection_files = NULL"),
+        "a NULL file count was accepted"
+      doAssert d.refused("UPDATE job_meta SET selection_complete = NULL"),
+        "a NULL completed flag was accepted"
       doAssert d.refused("UPDATE job_meta SET gather_kind = 'folder'")
       doAssert d.refused("INSERT INTO job_meta(id) VALUES(2)"), "a second meta row was accepted"
       d.exec "DELETE FROM job_grid WHERE id = " & $grid

@@ -284,6 +284,8 @@ CREATE TABLE job_meta(
   shot_revision INTEGER NOT NULL DEFAULT 0,
   x_identity TEXT, o_identity TEXT,
   selection_token INTEGER, selection_file INTEGER,
+  selection_files INTEGER NOT NULL DEFAULT 0,
+  selection_complete INTEGER NOT NULL DEFAULT 0 CHECK(selection_complete IN (0, 1)),
   grid_id INTEGER REFERENCES job_grid(id) ON DELETE SET NULL,
   shown_grid_id INTEGER REFERENCES job_grid(id) ON DELETE SET NULL
 ) STRICT;
@@ -320,6 +322,9 @@ INSERT INTO job_meta(id) VALUES(1);
   ## `job_bin` its totals per occupied bin, with the error and the signed balance
   ## an inverse change carries. `job_meta` is one row: the gather kind, whether
   ## counts have started, the count and shot-table revisions, the accepted X and
-  ## O identities, the last committed selection token and file ordinal, the grid
-  ## counted on and the grid shown. A database from before step 4 is set aside
-  ## whole on its first writable open (`storethread`), never migrated.
+  ## O identities, the last committed selection token and file ordinal, the number
+  ## of files in the selection and whether it completed (`selection_files` is its
+  ## total, `selection_complete` 1 once every file of it is committed; a rebuild cut
+  ## off part way is 0), the grid counted on and the grid shown. A database from
+  ## before step 4 is set aside whole on its first writable open (`storethread`),
+  ## never migrated.
