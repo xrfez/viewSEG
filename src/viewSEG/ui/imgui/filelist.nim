@@ -263,7 +263,7 @@ proc drawSweepFilters(ui: var FileListUi; st: AppState; t: Theme; marks: var Mar
       igEndCombo()
     marks.mark("files.controller")
     tip("Show only this controller's sweeps. A .vib takes its controller from the .dat of its " &
-      "sweep, else from the number of the folder two levels above it.")
+      "sweep, never from the folder it is in. A .vib with no .dat has no controller.")
   if showVib:
     if showCtl: igSameLine(0, -1)
     igSetNextItemWidth(w)
