@@ -1107,7 +1107,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `job_source_text` through one store-thread request. Removing a stored shot log or clearing
   the logs deletes their rows. Import survey and Update survey write
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
-  (receivers of a source in the X records; NULL when there are none) and `template_sources`
+  (receivers of a source's first-listed spread; NULL when there are none) and `template_sources`
   (sources that call a receiver in the O records) from the retained geometry in one
   store-thread request. Accepting a generated O refreshes counts without replacing
   station rows. O records set the counts of omitted receivers to zero, including when

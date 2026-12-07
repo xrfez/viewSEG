@@ -4,12 +4,14 @@
 ##
 ## Seen to fail: with every spread of a source kept, "a later spread of source 11 was
 ## written: @[(101.0, 11.0), (102.0, 11.0), (201.0, 11.0), (202.0, 11.0)]" and "a shared
-## X7 kept a later spread" listing 201 and 202.
+## X7 kept a later spread" listing 201 and 202; with the stored count unioning both
+## spreads, "two spreads of 2 stored 4".
 
 import std/algorithm
 import parseSEG
 import processSEG/qc/record
-import viewSEG/core/relationcheck
+import viewSEG/core/[jobs, jobsurvey, relationcheck]
+import utils/waiting
 
 proc main*() =
   var g = SurveyGeometry()
@@ -57,6 +59,25 @@ proc main*() =
     doAssert heard(shared.receiverRelationsBySource()).sorted ==
       @[(101.0, 11.0), (102.0, 11.0), (111.0, 22.0), (112.0, 22.0)],
       "a shared X7 kept a later spread: " & $heard(shared.receiverRelationsBySource())
+
+  block storedTemplateIsFirstSpread:
+    proc check(ctx: JobContext) {.gcsafe.} =
+      var g = SurveyGeometry()
+      g.addSps(SpsFile(relations: @[
+        SpsRelation(recordType: 'X', fieldRecord: 1, recordIncrement: 1, srcLine: 1,
+          srcPoint: 11, srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1,
+          rcvLine: 10, fromReceiver: 101, toReceiver: 102, rcvIndex: 1),
+        SpsRelation(recordType: 'X', fieldRecord: 2, recordIncrement: 1, srcLine: 1,
+          srcPoint: 11, srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1,
+          rcvLine: 10, fromReceiver: 201, toReceiver: 202, rcvIndex: 1)]))
+      let got = jobsurvey.templateOf(addr g, ctx)
+      doAssert got.hasTemplate and not got.stopped and got.totals.len == 1
+      doAssert got.totals[0].receivers == 2,
+        "two spreads of 2 stored " & $got.totals[0].receivers
+    let jobs = initJobs()
+    let id = jobs.submit(JobSpec(title: "template", lane: jlBackground), check)
+    doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+    doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
 
 when isMainModule:
   main()
