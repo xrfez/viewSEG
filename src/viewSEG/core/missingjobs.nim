@@ -411,7 +411,7 @@ type
       ## set by the job once the files taken are of both sides: what the gathers of the
       ## files still to be taken would add is dropped, so they are not read
 
-  MissingFile = object
+  MissingFile* = object
     ## What reading one file came to: its side, and what its gathers add to the scan
     ## (the shot side's figures, the receiver side's stations, unmatched gathers). The
     ## job adds them in file order. `skip`: the file could not be read or has no keys;
@@ -422,10 +422,16 @@ type
     why: string
     untoldTaken: bool ## the folder's choice for a file that cannot be told was applied
     deferred: bool ## the file cannot be told: its gathers were left unread
+    gathersRead: bool ## its gathers were checked (a test counts files, not this)
     anyShot: bool
     shot: StationTally
     part: ReceiverPart
     unmatched: seq[tuple[path: string; record: int64; why: string]]
+    heldKeys: bool
+      ## The caller asked to hold this deferred file's unjoined keys. `held` may still be
+      ## empty (no gather); the later side is checked from it, and the file is not opened.
+    held: seq[seq[TraceKeys]]
+      ## Unjoined keys of each gather, only when `heldKeys`.
 
 static:
   doAssert plainData(MissingShared) and plainData(MissingFile)
@@ -462,6 +468,119 @@ proc notePart(part: var ReceiverPart; slotOf: var Table[StationKey, int];
       part.receivers[slot].heard.add (index: index, sources: IdSet())
     part.receivers[slot].heard[at].sources.incl int(id)
 
+proc missingUnread*(why: string): MissingFile =
+  ## A file the scan could not open: `why` is the skip a missing-traces message shows.
+  MissingFile(skip: why)
+
+proc missingRel*(folder, path: string): string =
+  ## The path a missing-traces message uses for `path` under `folder` (the path itself
+  ## when `folder` is empty or `path` is not under it).
+  relTo(folder, path)
+
+proc checkHeld(one: var MissingFile; side: ReportSide; rel: string;
+    relations: ptr SurveyGeometry; ctx: JobContext) =
+  ## Checks `one.held` (each gather's unjoined keys, in trace order) as `readItem`
+  ## checks an open file. The keys were copied while the file was open, so this does
+  ## not open it. A failure after the side is told is `gatherSkip`.
+  var slotOf = initTable[StationKey, int]()
+  var sourceOf = initTable[StationKey, int32]()
+  for i in 0 ..< one.held.len:
+    if one.held[i].len == 0: continue
+    beat(ctx, one.held[i].len)
+    if side == rsShot:
+      var samples = newSeq[int](one.held[i].len)
+      let rows = rowsOf(one.held[i], samples)
+      if one.shot.checkShot(relations[], rows, rel, ctx, one.unmatched):
+        one.anyShot = true
+    else:
+      one.part.hasFile = true
+      var stations = 0
+      for k in one.held[i]:
+        if k.status != tsAuxiliary and hasStation(k.rcvLine, k.rcvPoint):
+          one.part.notePart(slotOf, sourceOf, k)
+          inc stations
+      if stations == 0:
+        one.unmatched.add (path: rel, record: wholeRecord(one.held[i][0].record),
+          why: NoReceiverStation)
+
+proc missingOfSession*(s: Session; path, rel: string; isForced: bool; forcedKind: RecordingKind;
+    untold: UntoldKind; folderRun: bool; round: int; takenAs: ReportSide;
+    relations: ptr SurveyGeometry; it: ItemContext; mixed, holdDeferred, countRead: bool):
+    MissingFile {.nimcall, gcsafe.} =
+  ## What one already-open file adds to a missing-traces scan, from its keys as they
+  ## stand: unjoined, so a survey join applied later cannot change the figures. The
+  ## side is told as `readItem` tells it. Gathers of a side that is known are checked
+  ## against `relations` (nil is not checked: the caller has a survey). A file whose
+  ## kind cannot be told on a folder run is `deferred`; with `holdDeferred` its
+  ## unjoined gather keys are kept, so the side chosen later is checked without
+  ## opening the file again. A cancel raises. Any other failure is `skip`, or
+  ## `gatherSkip` once the side is told.
+  result.shot = initTally(ssReceivers)
+  try:
+    if s.file.kind == skUnknown: result.skip = "not a SEG-Y, SEG-D or SEG-2 file"
+    elif s.file.index.keys.len == 0: result.skip = "has no trace keys"
+    else:
+      var fileSide: FileSide
+      if round == 1:
+        fileSide = (takenAs, "")
+      else:
+        let kind = if isForced: some(forcedKind)
+          else: autoKindOf(s, path, proc () {.gcsafe.} = it.checkCancelled())
+        var whole = initStations()
+        for k in s.file.index.keys: whole.note(k)
+        fileSide = reportSide(kind, isForced, whole)
+        if fileSide.side == rsCannotTell and untold != ukNotChecked:
+          # the user's choice for the files that cannot be told
+          let chosen = if untold == ukShot: rsShot else: rsReceiver
+          fileSide = (chosen, "")
+          result.untoldTaken = true
+      (result.classified, result.side, result.why) = (true, fileSide.side, fileSide.why)
+      if round == 0 and fileSide.side == rsCannotTell and folderRun:
+        result.deferred = true
+        if holdDeferred:
+          result.heldKeys = true
+          for g in s.gathers:
+            if g.traces.len == 0: continue
+            var keys = newSeq[TraceKeys](g.traces.len)
+            var n = 0
+            for t in g.traces:
+              keys[n] = s.file.index.keys[t]
+              inc n
+            result.held.add move(keys)
+      elif fileSide.side in {rsShot, rsReceiver} and not mixed and relations != nil:
+        # (a folder of both sides is not calculated; the job drops what a file adds
+        # once both are seen)
+        if countRead: discard gatherFiles.fetchAdd(1, moRelaxed)
+        result.gathersRead = true
+        var slotOf = initTable[StationKey, int]()
+        var sourceOf = initTable[StationKey, int32]()
+        for g in s.gathers:
+          if g.traces.len == 0: continue
+          beat(it, g.traces.len)
+          if fileSide.side == rsShot:
+            if result.shot.checkShot(relations[], s.file.rowsOf(g.traces), rel, it,
+                result.unmatched):
+              result.anyShot = true
+          else:
+            result.part.hasFile = true
+            var stations = 0
+            for t in g.traces:
+              let k = s.file.index.keys[t]
+              if k.status != tsAuxiliary and hasStation(k.rcvLine, k.rcvPoint):
+                result.part.notePart(slotOf, sourceOf, k)
+                inc stations
+            if stations == 0:
+              let k = s.file.index.keys[g.traces.a]
+              result.unmatched.add (path: rel, record: wholeRecord(k.record),
+                why: NoReceiverStation)
+  except JobCancelledError:
+    raise
+  except SegCancelledError:
+    raise
+  except CatchableError as e:
+    let why = if e.msg.len > 0: e.msg else: $e.name
+    if result.classified: result.gatherSkip = why else: result.skip = why
+
 proc readItem(it: ItemContext; a: ptr MissingItems; i: int): MissingFile {.nimcall, gcsafe.} =
   ## Opens file `i` for its keys, tells its side, and checks its gathers: the shot
   ## side's against the survey, the receiver side's gathered by receiver station. An
@@ -471,57 +590,14 @@ proc readItem(it: ItemContext; a: ptr MissingItems; i: int): MissingFile {.nimca
   if i < sh.lead: return
   let path = sh.paths[i]
   let rel = sh.rels[i]
-  result.shot = initTally(ssReceivers)
   var s: Session = nil
   try:
     {.cast(gcsafe).}:
       s = openKeys(path, sh.cacheDir, it)
-      if s.file.kind == skUnknown: result.skip = "not a SEG-Y, SEG-D or SEG-2 file"
-      elif s.file.index.keys.len == 0: result.skip = "has no trace keys"
-      else:
-        var fileSide: FileSide
-        if sh.round == 1:
-          fileSide = (sh.takenAs, "")
-        else:
-          let isForced = forcedPath(path) in sh.forced
-          let kind = if isForced: some(sh.forced[forcedPath(path)])
-            else: autoKindOf(s, path, proc () {.gcsafe.} = it.checkCancelled())
-          var whole = initStations()
-          for k in s.file.index.keys: whole.note(k)
-          fileSide = reportSide(kind, isForced, whole)
-          if fileSide.side == rsCannotTell and sh.untold != ukNotChecked:
-            # the user's choice for the files that cannot be told
-            let chosen = if sh.untold == ukShot: rsShot else: rsReceiver
-            fileSide = (chosen, "")
-            result.untoldTaken = true
-        (result.classified, result.side, result.why) = (true, fileSide.side, fileSide.why)
-        if sh.round == 0 and fileSide.side == rsCannotTell and sh.folderRun:
-          result.deferred = true
-        elif fileSide.side in {rsShot, rsReceiver} and not a.mixed.load(moAcquire):
-          # (a folder of both sides is not calculated; the job drops what a file adds
-          # once both are seen)
-          discard gatherFiles.fetchAdd(1, moRelaxed)
-          var slotOf = initTable[StationKey, int]()
-          var sourceOf = initTable[StationKey, int32]()
-          for g in s.gathers:
-            if g.traces.len == 0: continue
-            beat(it, g.traces.len)
-            if fileSide.side == rsShot:
-              if result.shot.checkShot(a.relations[], s.file.rowsOf(g.traces), rel, it,
-                  result.unmatched):
-                result.anyShot = true
-            else:
-              result.part.hasFile = true
-              var stations = 0
-              for t in g.traces:
-                let k = s.file.index.keys[t]
-                if k.status != tsAuxiliary and hasStation(k.rcvLine, k.rcvPoint):
-                  result.part.notePart(slotOf, sourceOf, k)
-                  inc stations
-              if stations == 0:
-                let k = s.file.index.keys[g.traces.a]
-                result.unmatched.add (path: rel, record: wholeRecord(k.record),
-                  why: NoReceiverStation)
+      let isForced = forcedPath(path) in sh.forced
+      let kind = if isForced: sh.forced[forcedPath(path)] else: rkShotGather
+      result = missingOfSession(s, path, rel, isForced, kind, sh.untold, sh.folderRun,
+        sh.round, sh.takenAs, a.relations, it, a.mixed.load(moAcquire), false, true)
   except SegCancelledError:
     raise newException(JobCancelledError, "cancelled")
   except JobCancelledError:
@@ -532,6 +608,112 @@ proc readItem(it: ItemContext; a: ptr MissingItems; i: int): MissingFile {.nimca
   finally:
     s = nil
     clearCycleRoots()
+
+type
+  MissingRun* = object
+    ## A scan's missing-traces figures so far, added in file order (`noteMissing`).
+    ## A file left for a later side keeps its unjoined keys when they were held, so
+    ## `finishMissingRun` checks that side without opening the file again.
+    skipped: seq[tuple[path, why: string]]
+    notChecked: seq[tuple[path, why: string]]
+    unmatched: seq[tuple[path: string; record: int64; why: string]]
+    shot: StationTally
+    merge: ReceiverMerge
+    counts: SideCounts
+    takenAs: ReportSide
+    taken: int
+    deferred: seq[tuple[path, rel: string; one: MissingFile]]
+
+proc initMissingRun*(): MissingRun =
+  ## An empty scan: no file noted, the shot tally ready, no receiver merge yet.
+  MissingRun(shot: initTally(ssReceivers), merge: initReceiverMerge())
+
+proc noteMissing*(run: var MissingRun; path, rel: string; one: sink MissingFile;
+    untold: UntoldKind) =
+  ## Adds what one file came to, as the files before it were. A file that cannot be
+  ## told is kept (`deferred`) and not checked; the file that makes the scan a mix of
+  ## both sides adds no figures. `path` is the file, `rel` the path a message uses.
+  if one.skip.len > 0: run.skipped.add (path: rel, why: one.skip)
+  if not one.classified: return
+  if one.untoldTaken:
+    run.takenAs = if untold == ukShot: rsShot else: rsReceiver
+    inc run.taken
+  if one.deferred:
+    run.deferred.add (path: path, rel: rel, one: one)
+    return
+  run.counts.note one.side
+  case one.side
+  of rsNotGather, rsCannotTell:
+    run.notChecked.add (path: rel, why: one.why)
+  of rsShot, rsReceiver:
+    # (a mix is not calculated: once both sides are seen, only the files are counted)
+    if run.counts.isMixed: return
+    if one.gatherSkip.len > 0: run.skipped.add (path: rel, why: one.gatherSkip)
+    run.unmatched.add one.unmatched
+    if one.side == rsShot:
+      run.shot.merge one.shot
+      if one.anyShot: run.shot.noteFile()
+    else:
+      run.merge.addPart(rel, one.part)
+
+proc finishMissingRun*(run: var MissingRun; relations, receivers: ptr SurveyGeometry;
+    receiversDerived: bool; untold: UntoldKind; ctx: JobContext): MissingJobResult =
+  ## The report of the files noted so far, as `scanMissing` builds it. A deferred file
+  ## whose unjoined keys were held is checked for the side the files that could be
+  ## told share, without opening it; one whose keys were not held stays deferred for
+  ## the caller to read. No survey fails with `NoSurvey` and empty reports.
+  if relations == nil or not relations[].hasRelations:
+    return MissingJobResult(ok: false, reason: NoSurvey, skipped: run.skipped)
+  if run.deferred.len > 0:
+    let one = unanimousSide(run.counts)
+    if one == rsCannotTell:
+      run.counts.untold += run.deferred.len
+      for d in run.deferred:
+        run.notChecked.add (path: d.rel, why: d.one.why)
+      run.deferred.setLen 0
+    else:
+      var again = run.deferred
+      run.deferred.setLen 0
+      var held = 0
+      for d in again.mitems:
+        if not d.one.heldKeys:
+          run.deferred.add d
+          continue
+        inc held
+        var checked = MissingFile(shot: initTally(ssReceivers), classified: true, side: one,
+          held: move(d.one.held))
+        try:
+          checked.checkHeld(one, d.rel, relations, ctx)
+        except JobCancelledError:
+          raise
+        except SegCancelledError:
+          raise newException(JobCancelledError, "cancelled")
+        except CatchableError as e:
+          checked.gatherSkip = if e.msg.len > 0: e.msg else: $e.name
+        run.noteMissing(d.path, d.rel, move(checked), untold)
+      if held > 0 and run.deferred.len == 0:
+        run.takenAs = one
+        run.taken = held
+  let oSource = if receivers != nil and receivers[].relationCount(rdReceiver) > 0: receivers
+    else: relations
+  let derived = receiversDerived or oSource[].relationCount(rdReceiver) == 0
+  var recv = initTally(ssSources, derived)
+  if run.merge.list.len > 0 and not run.counts.isMixed:
+    ctx.setPhase "checking the receivers"
+    let rels = oSource[].receiverRelationsOf(oSource[].highestRecord + 1)
+    var receiver = initSurveyGeometry()
+    receiver.addSps(SpsFile(relations: rels), rdSource)
+    for _ in 1 .. checkReceivers(recv, run.merge, receiver, ctx, run.unmatched):
+      recv.noteFile()
+  result = MissingJobResult(ok: true, sides: run.counts, skipped: run.skipped,
+    notChecked: run.notChecked, taken: takenNote(run.taken, run.takenAs,
+    untold != ukNotChecked))
+  if run.counts.isMixed:
+    result.mixed = mixedNote(run.counts)
+  else:
+    result.shot = run.shot.report
+    result.receiver = recv.report
+    result.unmatched = run.unmatched
 
 proc missingInto(ctx: JobContext; folder: string; paths: seq[string];
     relations: ptr SurveyGeometry; into: ptr MissingSinkObj; cacheDir: string;

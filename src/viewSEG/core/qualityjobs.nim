@@ -61,8 +61,10 @@
 ## reduction for the whole selection in file order, so a receiver split over several files
 ## is one receiver. The report is the same with and without them. A file measured whole
 ## still gives its observations; a file that fails part-way gives none, and a scan of shot
-## and receiver gathers together gives no rows (`jobCountsWhy`). Nothing is written to the
-## project's database.
+## and receiver gathers together gives no rows (`jobCountsWhy`). From that same open, before
+## the survey is joined, the pass also counts missing traces (`missingjobs.missingOfSession`):
+## the keys the Missing traces report would read, unjoined, so its figures are unchanged, and
+## the file is not opened again for them. Nothing is written to the project's database.
 
 import std/[atomics, math, options, os, sets, sequtils, strutils, tables]
 import parseSEG
@@ -74,6 +76,8 @@ import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, fol
   foldjobs, itempool, jobs, join, noisearea, qualityreport, qualitysamples, recordingkind, recordqc,
   relationside, reportside, session, settings, shotfollow, shotfollowtarget, shotlog, state,
   stationmoves, surveyjobs, threads, tracerules
+from missingjobs import MissingFile, MissingJobResult, MissingRun, NoSurvey, finishMissingRun,
+  initMissingRun, missingOfSession, missingRel, missingUnread, noteMissing
 from missingreport import StationSide
 from relationcheck import gatherReceiver, jobShotCalls, JobShotCalls
 export StationSide
@@ -110,6 +114,11 @@ type
     jobCounts*: JobCountRows
       ## the selection's keyed rows and fold (`JobCountScan`): empty for a mix or a failure
     jobCountsWhy*: string ## why the selection gave no rows, in words ("" for none)
+    missingCounted*: bool
+      ## the scan was given job count inputs and also counted missing traces from the same open
+    missing*: MissingJobResult
+      ## that count, from the keys before the survey join (`missingOfSession`): empty reports
+      ## and `ok` false with `NoSurvey` when the scan was given no relation records
 
   QualityNoteObj* = object of RootObj
     ## Set by `folderScan`: the list stopped at the file limit.
@@ -545,6 +554,7 @@ type
     round: int ## 0: the files; 1: those whose kind cannot be told, taken as `takenAs`
     takenAs: ReportSide
     job: ptr JobCountInputsObj ## job count inputs (nil: none)
+    folder: string ## the folder a missing-traces message names paths under ("" for a file list)
 
   QualityOne = object
     ## What one file came to, for `apply` to put with the others in file order: the file's own
@@ -562,6 +572,9 @@ type
     unread: seq[tuple[path, why: string]] ## the traces whose samples could not be read
     build: QualityBuild ## the file's stations, at its side
     feeds: seq[JobGatherFeed] ## the file's gathers as job observations (with job inputs)
+    missingDone: bool ## `missing` was read from this open, before the survey join
+    missingRel: string ## the path a missing-traces message uses for this file
+    missing: MissingFile ## that read (unjoined keys); noted on the job's thread in file order
 
   ScanState = object
     ## What the scan has taken of the files so far, in file order.
@@ -576,6 +589,8 @@ type
     plan: JobCountPlan         ## built from `job` on the job's thread
     rows: JobCountBuild        ## the selection's one reduction, fed in file order
     jobWhy: string             ## the reduction failed: why, and nothing more is fed
+    missingOn: bool            ## job inputs and relation records: missing traces from the same opens
+    missing: MissingRun        ## those files, noted in file order
 
 static:
   doAssert plainData(QualityOne) # (`QualityItems` holds two `ptr` to the relations, no `ref`)
@@ -603,6 +618,16 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
   try:
     s = openKeys(path, a.cacheDir, it)
     result.seismic = s.file.kind != skUnknown
+    if a.job != nil and a.round == 0 and a.shotTemplate != nil and
+        (a.shotTemplate[].relationCount(rdSource) > 0 or
+          a.shotTemplate[].relationCount(rdReceiver) > 0):
+      # missing traces from this open, before the join: its figures are the unjoined keys
+      let forced = a.files[i].forced
+      result.missingRel = missingRel(a.folder, path)
+      result.missing = missingOfSession(s, path, result.missingRel, forced,
+        a.files[i].forcedKind, a.untold, a.folderRun, 0, rsCannotTell, a.shotTemplate, it,
+        false, true, false)
+      result.missingDone = true
     if s.file.kind == skUnknown: result.why = "not a SEG-Y, SEG-D or SEG-2 file"
     elif s.file.len == 0: result.why = "has no trace keys"
     else:
@@ -678,6 +703,12 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
     raise
   except CatchableError as e:
     result.why = if e.msg.len > 0: e.msg else: $e.name
+    if a.job != nil and a.round == 0 and a.shotTemplate != nil and not result.missingDone and
+        (a.shotTemplate[].relationCount(rdSource) > 0 or
+          a.shotTemplate[].relationCount(rdReceiver) > 0):
+      result.missingRel = missingRel(a.folder, path)
+      result.missing = missingUnread(result.why)
+      result.missingDone = true
   finally:
     s = nil
     clearCycleRoots()
@@ -702,6 +733,8 @@ proc apply(st: var ScanState; path: string; at: int; one: sink QualityOne; round
   ## order, so a mix seen by the files before this one leaves it only counted.
   var why = one.why
   var shortWhy = ""
+  if one.missingDone and st.missingOn:
+    st.missing.noteMissing(path, one.missingRel, move one.missing, untold)
   if round == 0 and one.seismic: st.read.add path
   if one.sided:
     if one.chose:
@@ -769,10 +802,14 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
     into: ptr QualitySinkObj; cacheDir: string; noise: NoiseSettings;
     forced: Table[string, RecordingKind]; untold: UntoldKind; folderRun: bool;
     relations, receivers: ptr SurveyGeometry; traceMatch: TraceMatch; join: QualityJoin;
-    amplitude: AmplitudeParams; jobCounts: JobCountScan) =
+    amplitude: AmplitudeParams; jobCounts: JobCountScan; folder = "") =
   ## The scan of `scanQuality`, on the job's thread, filling `into` (nil: nothing).
   ctx.checkCancelled()
   var st = ScanState(builds: [initQualityBuild(), initQualityBuild()], job: jobCounts.inputs)
+  if st.job != nil and relations != nil and
+      (relations[].relationCount(rdSource) > 0 or relations[].relationCount(rdReceiver) > 0):
+    st.missingOn = true
+    st.missing = initMissingRun()
   try:
     if st.job != nil:
       ctx.setPhase "indexing the shot log"
@@ -797,7 +834,7 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       elif relations[].relationCount(rdSource) > 0: deriveFrom = relations
     # the files, each path once (compared normalised)
     var args = QualityItems(cacheDir: cacheDir, noise: noise, amplitude: amplitude,
-      untold: untold, folderRun: folderRun, traceMatch: traceMatch,
+      untold: untold, folderRun: folderRun, folder: folder, traceMatch: traceMatch,
       shotTemplate: relations, receiverTemplate: oRecords, deriveFrom: deriveFrom,
       derived: addr derived,
       templates: noise.templateOnly and (relations != nil or oRecords != nil),
@@ -820,7 +857,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
         st.takenAs = one
         st.taken = st.deferred.len
         var again = QualityItems(cacheDir: cacheDir, noise: noise, amplitude: amplitude,
-          untold: untold, folderRun: folderRun, round: 1, takenAs: one, traceMatch: traceMatch,
+          untold: untold, folderRun: folderRun, folder: folder, round: 1, takenAs: one,
+          traceMatch: traceMatch,
           shotTemplate: args.shotTemplate, receiverTemplate: args.receiverTemplate,
           deriveFrom: args.deriveFrom, derived: args.derived, templates: args.templates,
           join: args.join, survey: args.survey, rules: args.rules, job: args.job)
@@ -848,6 +886,12 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
             into.result.jobCounts = finishJobCountRows(move st.rows, st.plan)
           except CatchableError as e:
             into.result.jobCountsWhy = if e.msg.len > 0: e.msg else: $e.name
+        into.result.missingCounted = true
+        if st.missingOn:
+          into.result.missing = finishMissingRun(st.missing, relations, receivers, false,
+            untold, ctx)
+        else:
+          into.result.missing = MissingJobResult(ok: false, reason: NoSurvey)
   except JobCancelledError:
     raise
   except SegCancelledError:
@@ -952,7 +996,7 @@ proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: Edits
     if noted != nil: noted.capped = capped
     ctx.checkCancelled()
     scanInto(ctx, paths, editsFor(paths, snap), into, cacheDir, noise, forced, untold, true,
-      relations, receivers, traceMatch, join, amplitude, jobCounts)
+      relations, receivers, traceMatch, join, amplitude, jobCounts, folder)
 
 proc qualityJoinKey*(st: AppState): string =
   ## Names what `qualityJoin` gives, cheaply enough for every frame: the survey files loaded
@@ -1006,7 +1050,8 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   ## A report's entry to the job counts' shared preview (`requestJobCounts`): the files `paths`,
   ## or the seismic files of `folder` (its subfolders only when `subfolders`), scanned once with
   ## the report's inputs as the Trace quality tabs scan them, and reduced against `inputs`
-  ## (named by `inputsKey`, which changes with them). The Missing traces report asks with
+  ## (named by `inputsKey`, which changes with them). The same open counts missing traces
+  ## (`QualityJobResult.missing`, unjoined keys) when relation records are loaded. The Missing traces report asks with
   ## `jcMissing` and reads the rows; the Trace quality report with `jcQuality`. A selection and
   ## inputs already previewed are joined, not scanned again; others replace the preview. The
   ## sink of the preview in force, filled when its scan is done; nil for an empty selection.

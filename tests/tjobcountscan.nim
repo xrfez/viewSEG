@@ -1,15 +1,18 @@
 ## The Trace quality scan given job count inputs reduces its files to the job's keyed rows and
-## fold in the same pass: the report is the same as without them, each file is opened as often,
-## and a receiver split over two files is one receiver of the selection.
+## fold in the same pass, and counts missing traces from that open, before the survey join:
+## the report is the same as without them, each file is opened as often, and a receiver split
+## over two files is one receiver of the selection.
 ## Seen to fail with the feed of a measured file to the selection's reduction removed (no
-## rows), with the mix guard removed (rows of a mixed selection), and with one reduction per
-## file summed instead of one for the selection (the split receiver expected twice).
+## rows), with the mix guard removed (rows of a mixed selection), with one reduction per
+## file summed instead of one for the selection (the split receiver expected twice), and
+## with the missing count taken after the survey join (a file whose headers name one
+## wrong receiver, and none on the other traces, counted as holding the survey's).
 
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[edits, filejobs, filesystem, foldjobs, jobs, noisearea, qualityjobs,
-  recordingkind,
+import viewSEG/core/[edits, filejobs, filesystem, foldjobs, jobs, missingjobs, noisearea,
+  qualityjobs, recordingkind,
   session, shotfollowtarget, shotlog, survey, surveyjobs]
 import viewSEG/core/records/[jobcountfold, jobcountrows]
 import utils/[fixtures, qualityfolders, waiting]
@@ -105,6 +108,28 @@ proc scan(paths: seq[string]; kind: RecordingKind; x, o: ref SurveyGeometry;
   doAssert sink.result.ok, sink.result.reason
   sink.result
 
+proc missingScan(paths: seq[string]; kind: RecordingKind; x: ref SurveyGeometry):
+    MissingJobResult =
+  ## What the Missing traces job reports for these files, from its own opens.
+  let sink = MissingSink()
+  let jobs = initJobs()
+  let work = scanMissing("", paths, (if x.isNil: nil else: addr x[]), sink, "",
+    forcedKinds(paths, kind))
+  let id = jobs.submit(missingSpec("", paths), work)
+  doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
+    "the missing scan did not finish"
+  doAssert sink.result.ok, sink.result.reason
+  sink.result
+
+proc sameMissing(got, want: MissingJobResult) =
+  ## The combined pass's missing figures are the Missing traces job's, unjoined.
+  doAssert got.ok == want.ok and got.reason == want.reason and $got.shot == $want.shot and
+    $got.receiver == $want.receiver and got.unmatched == want.unmatched and
+    got.skipped == want.skipped and got.notChecked == want.notChecked and
+    got.mixed == want.mixed and got.taken == want.taken and $got.sides == $want.sides,
+    "missing figures must be the unjoined keys: " & $got.shot.stats & " vs " &
+      $want.shot.stats & " unmatched " & $got.unmatched & " vs " & $want.unmatched
+
 proc sum(c: JobFoldCounts): int64 =
   for n in c.bins.values: result += n
 
@@ -152,6 +177,8 @@ proc main*() =
       doAssert counted.jobCounts.receivers[stationKey(10, 5, 0)].loaded == 1
       doAssert counted.jobCounts.fold.sum == 8 and counted.jobCounts.fold.noCoordinates == 0,
         "each called trace adds fold at its survey midpoint: " & $counted.jobCounts.fold
+      doAssert not plain.missingCounted and counted.missingCounted
+      sameMissing(counted.missing, missingScan(@[shotPath], rkShotGather, x))
       var left: seq[string] = @[]
       for f in walkFiles(scratch / "*"): left.add f
       doAssert left.len == 0, "the selection's scratch data must go with it: " & $left
@@ -177,6 +204,60 @@ proc main*() =
       doAssert receiver.expected == 3 and receiver.loaded == 2,
         "one plan for the receiver over both files: " & $receiver.expected & "/" &
           $receiver.loaded
+
+    block unjoined_keys_when_the_join_would_fill_stations:
+      # headers name the source and the channels, not the receivers: the survey join fills
+      # those stations for the fold, and must not for the missing count
+      # channel 1 names a station the X record does not; the rest name none. A read after the
+      # join would fill those and count the survey's stations as held.
+      let bare = fx.dir / "bare.sgd"
+      var w = openSeismicWriter(bare, SegdOutputOptions(sampleIntervalUs: 2000,
+        numSamples: 40, time: 1_700_000_100.0))
+      for ch in 1 .. 8:
+        var k = initTraceKeys()
+        k.record = 7
+        k.channel = float64(ch)
+        k.srcLine = 1
+        k.srcPoint = 99
+        k.srcIndex = 1
+        k.intervalUs = 2000
+        k.component = 1
+        k.sensorType = 1
+        k.status = tsLive
+        if ch == 1:
+          k.rcvLine = 10
+          k.rcvPoint = 99
+          k.rcvIndex = 1
+        w.writeTrace(k, samples(false))
+      doAssert w.close().len == 0, "file was not written: " & bare
+      let alone = missingScan(@[bare], rkShotGather, x)
+      doAssert alone.shot.stats.found == 0 and alone.shot.stats.missing == 8,
+        "only the headers' stations count, and they are not the survey's: " & $alone.shot.stats
+      setFsHook(countOpens)
+      opens.store(0)
+      let plain = scan(@[bare], rkShotGather, x, nil, nil, join)
+      let plainOpens = opens.load
+      let inputs = newJobCountInputs(log, false, roster, x, nil, some(grid), scratch)
+      opens.store(0)
+      let counted = scan(@[bare], rkShotGather, x, nil, inputs, join)
+      setFsHook(nil)
+      doAssert opens.load == plainOpens and plainOpens > 0,
+        "missing figures must not open the file again: " & $opens.load & " vs " & $plainOpens
+      doAssert $counted.receivers == $plain.receivers and $counted.sources == $plain.sources
+      var joinedIn = false
+      for s in counted.receivers.stations:
+        if s.point >= 1 and s.point <= 8: joinedIn = true
+      doAssert joinedIn, "the join must place receivers the headers did not name: " &
+        $counted.receivers.stations
+      doAssert counted.missingCounted
+      sameMissing(counted.missing, alone)
+
+    block an_unreadable_file_is_skipped_the_same_way:
+      let gone = fx.dir / "gone.sgd"
+      let inputs = newJobCountInputs(log, false, roster, x, nil)
+      let counted = scan(@[gone], rkShotGather, x, nil, inputs)
+      doAssert counted.missingCounted and counted.missing.skipped.len == 1
+      sameMissing(counted.missing, missingScan(@[gone], rkShotGather, x))
 
     block a_mix_gives_no_rows:
       let a = fx.dir / "ra.sgd"
