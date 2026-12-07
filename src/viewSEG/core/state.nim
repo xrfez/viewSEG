@@ -103,7 +103,8 @@
 ## entry an agent added for this run puts that entry back in what is in effect
 ## and does not write it.
 
-import std/[algorithm, hashes, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
+import std/[algorithm, hashes, math, monotimes, options, os, sequtils, sets, strutils, tables,
+  times]
 from std/unicode import runeSubStr, cmpRunesIgnoreCase
 import parseSEG
 from processSEG/core/types import sameInterval
