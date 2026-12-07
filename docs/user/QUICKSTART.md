@@ -790,7 +790,8 @@ shot log, database **Backup** and **Import**, an import of trace edits, storing,
 or copying a reference, and survey import, **Update** and **Clear**. **Stay** (or Escape)
 changes nothing. **Stop it and go on** stops the work, except that a survey step being
 written is finished first. viewSEG's own reading and checking never asks. A second Ctrl+C
-quits at once.
+quits at once. A quit from outside (a logout or shutdown, a SIGTERM) never asks, as nobody
+may be there to answer: it stops the work and saves, as quitting did before.
 
 When a background job you started ends, a short notice usually appears in the bottom-right
 corner for a few seconds. Click it for the Jobs window. When a project job reports its own

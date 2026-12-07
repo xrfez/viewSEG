@@ -11,15 +11,65 @@
 ## relaunch not waiting for a quit's question, "the program left while asking"; with
 ## Stay leaving Ctrl+C noted, "Stay did not keep the work".
 ##
+## A SIGTERM (a logout, a service stop) quits without the question, also while
+## the question is shown, as nobody may be there to answer; closing the window
+## as the desktop does (WM_DELETE_WINDOW on X11, which SDL also turns into a quit
+## event when it is the last window) still asks. Seen to fail: with SDL_EVENT_QUIT
+## asking as a window close does, "a SIGTERM waited on the question"; without the
+## SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE hint, "the run ended at: closing the window as
+## the desktop does did not ask".
+##
 ## Needs a display: it runs the frontend.
 
-import std/[monotimes, options, os]
+import std/[dynlib, monotimes, options, os]
+import sdl3_nim
 import viewSEG/core/[geometry, jobs, outputbatch, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
-var SigInt {.importc: "SIGINT", header: "<signal.h>".}: cint
+var
+  SigInt {.importc: "SIGINT", header: "<signal.h>".}: cint
+  SigTerm {.importc: "SIGTERM", header: "<signal.h>".}: cint
 proc cRaise(sig: cint): cint {.importc: "raise", header: "<signal.h>".}
+
+type
+  XClientMessage = object
+    ## Xlib's `XClientMessageEvent`, padded to the size of an `XEvent`.
+    kind: cint
+    serial: culong
+    sendEvent: cint
+    display: pointer
+    window: culong
+    messageType: culong
+    format: cint
+    data: array[5, clong]
+    pad: array[12, clong]
+
+proc closeAsDesktop() =
+  ## Sends the main (first made) window WM_DELETE_WINDOW, as a window manager's
+  ## close button does, so that SDL handles it as a real close.
+  let x11 = loadLib("libX11.so.6")
+  doAssert x11 != nil, "no libX11"
+  let internAtom = cast[proc (d: pointer; name: cstring; onlyIfExists: cint): culong
+    {.cdecl.}](x11.symAddr("XInternAtom"))
+  let sendEvent = cast[proc (d: pointer; w: culong; propagate: cint; mask: clong;
+    ev: ptr XClientMessage): cint {.cdecl.}](x11.symAddr("XSendEvent"))
+  let flush = cast[proc (d: pointer): cint {.cdecl.}](x11.symAddr("XFlush"))
+  var count: cint = 0
+  let windows = cast[ptr UncheckedArray[ptr SDL_Window]](SDL_GetWindows(addr count))
+  var main: ptr SDL_Window = nil
+  for i in 0 ..< count:
+    if main == nil or SDL_GetWindowID(windows[i]) < SDL_GetWindowID(main): main = windows[i]
+  SDL_free(windows)
+  let props = SDL_GetWindowProperties(main)
+  let display = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nil)
+  let window = culong(SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0))
+  doAssert display != nil and window != 0, "the main window is not an X11 window"
+  var ev = XClientMessage(kind: 33, display: display, window: window, format: 32,
+    messageType: internAtom(display, "WM_PROTOCOLS", 0))
+  ev.data[0] = clong(internAtom(display, "WM_DELETE_WINDOW", 0))
+  doAssert sendEvent(display, window, 0, 0, addr ev) != 0
+  discard flush(display)
 
 const AsNewCopy = "VIEWSEG_TEST_LEAVE_NEW_COPY" ## set: a new start, which only ends
 
@@ -152,6 +202,24 @@ proc main*() =
       step("go on did not open the project", press("leave.ask.goon"), left),
       step("a quit after the work was cancelled did not quit", cancelAndClose,
         proc (f: FrameInfo): bool = false)])
+
+    proc sigterm(f: FrameInfo) =
+      doAssert cRaise(SigTerm) == 0
+
+    proc writeAndTerm(f: FrameInfo) =
+      f.write()
+      f.sigterm()
+
+    proc writeAndCloseAsDesktop(f: FrameInfo) =
+      f.write()
+      closeAsDesktop()
+
+    let never = proc (f: FrameInfo): bool = false
+    drive(fx.dir / "e", false, @[
+      step("closing the window as the desktop does did not ask", writeAndCloseAsDesktop,
+        asking),
+      step("a SIGTERM waited on the question", sigterm, never)])
+    drive(fx.dir / "f", false, @[step("a SIGTERM asked", writeAndTerm, never)])
 
     drive(fx.dir / "c", false, @[
       step("closing the window with nothing writing did not quit", closed,

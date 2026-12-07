@@ -1002,8 +1002,10 @@ proc hideInTray(ui: var Ui) =
     if (SDL_GetWindowFlags(ui.window) and SDL_WINDOW_HIDDEN) != 0: inc ui.trayHides
 
 proc requestQuit(ui: var Ui) =
-  ## A quit the user asked for: at once, unless work they ordered is still
-  ## writing; then the window comes forward and asks first.
+  ## A quit the user asked for (window close, Quit, Ctrl+Q, the tray's Quit,
+  ## Ctrl+C): at once, unless work they ordered is still writing; then the
+  ## window comes forward and asks first. A quit from outside (SDL_EVENT_QUIT:
+  ## SIGTERM, the system's) does not come here: it quits.
   if ui.core.writingWork.len == 0:
     ui.running = false
   else:
@@ -2569,6 +2571,9 @@ proc run*(opts = RunOptions()): int =
     # so prefer X11 (Xwayland). SDL_VIDEO_DRIVER in the environment still wins.
     discard SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland")
   setIconHints()
+  # SDL_EVENT_QUIT is then only a quit from outside (SIGTERM at a logout, the
+  # system's own Quit), never the echo of closing the main window, which asks.
+  discard SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
   if not tried(ssVideo, SDL_Init(SDL_INIT_VIDEO)):
     return opts.fail(ssVideo, sdlError())
   defer: SDL_Quit_proc()
@@ -2657,7 +2662,8 @@ proc run*(opts = RunOptions()): int =
     ui.say(framesNote(windowsVersionNow()))
   if opts.tray:
     # Ctrl+C in a console: a clean quit (settings saved, tray icon removed);
-    # a second one ends the program at once.
+    # a second one ends the program at once. This takes SIGINT only: SIGTERM
+    # stays SDL's (SDL_EVENT_QUIT), a quit that does not ask.
     setControlCHook(proc () {.noconv.} =
       if stopAsked.exchange(true):
         discard removeTrayIcons()
@@ -2703,8 +2709,10 @@ proc run*(opts = RunOptions()): int =
       discard ImGui_ImplSDL3_ProcessEvent(addr event)
       noteSdlEvent(event.type_field)
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
-      if event.type_field == SDL_EVENT_QUIT.uint32 or
-          (event.type_field == SDL_EVENT_WINDOW_CLOSE_REQUESTED.uint32 and mainWindowEvent):
+      if event.type_field == SDL_EVENT_QUIT.uint32:
+        # A signal (SIGTERM) or the system: nobody may be there to answer.
+        ui.running = false
+      elif event.type_field == SDL_EVENT_WINDOW_CLOSE_REQUESTED.uint32 and mainWindowEvent:
         ui.requestQuit()
       elif event.type_field in [SDL_EVENT_WINDOW_FOCUS_GAINED.uint32,
           SDL_EVENT_WINDOW_FOCUS_LOST.uint32]:

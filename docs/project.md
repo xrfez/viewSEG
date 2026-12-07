@@ -720,7 +720,9 @@ agent control, when it is on at the change, is on again at the same socket and l
 (docs/agent-control.md); the files named on the command line and `--reset-windows` do not.
 Opening the project open already, and Close in the default project, change nothing.
 While work the user ordered that writes is running or waiting, each of these changes, and
-every quit, first asks once, naming the work: stop it and go on, or stay. Staying changes
+every quit the user asks for, first asks once, naming the work: stop it and go on, or stay
+(a quit from outside, such as a SIGTERM at a logout, does not ask: it stops the work and
+saves). Staying changes
 nothing; for New, no folder is made. A job says that it is such work (`JobSpec.userWrite`,
 read by `core/app/leaveask`); the program's own reading and scanning does not. An agent's
 `open project`, `new project` and `close project` are not asked about: they are refused,
