@@ -13,7 +13,7 @@
 ##   error" or a start-up failure.
 ##
 ## Nothing here reaches the real desktop or the user's own files: the checks run
-## on a private X server (Xvfb, no Wayland), with a private HOME and XDG
+## on a private X server (Xvfb, no Wayland, a display number from `Displays`), with a private HOME and XDG
 ## folders, on a copy of the binary in a private folder (so that the program's
 ## own folder is left alone) with its own agent socket under that folder. The
 ## folder is removed at the end. Needs Xvfb on the PATH and a built binary.
@@ -25,6 +25,9 @@ const
   Fixtures = ["", "samples/land/shots.sgy", "samples/land/shots.sgd"]
   StartTimeout = 60 ## seconds for the agent interface to answer
   QuitTimeout = 20  ## seconds for the program to leave
+  Displays* = 400 .. 499
+    ## the display numbers of the private X server: apart from a desktop's,
+    ## from xvfb-run's (99 up) and from the test runner's (500 up)
 
 var failures: seq[string]
 
@@ -69,14 +72,38 @@ proc runIn(exe: string; args: seq[string]; env: StringTableRef; limit = 30): (st
   result[0] = p.outputStream.readAll()
   p.close()
 
-proc startXvfb(): (Process, string) =
-  ## A private X server on a display of its own, whose number it reports.
-  let p = startProcess("Xvfb", args = ["-displayfd", "1", "-screen", "0", "1920x1080x24",
-    "-nolisten", "tcp"], options = {poUsePath, poStdErrToStdOut})
-  var line = ""
-  let ok = p.outputStream.readLine(line)
-  doAssert ok and line.strip.len > 0, "Xvfb did not give a display"
-  (p, ":" & line.strip)
+proc taken(n: int; tmp: string): bool =
+  ## Whether display `n` may be in use: a lock file, or any entry in
+  ## .X11-unix (a socket or a link). That folder may be a host's, shared with
+  ## a container, whose servers no lock file here tells of.
+  for f in [tmp / (".X" & $n & "-lock"), tmp / ".X11-unix" / ("X" & $n)]:
+    var info: Stat
+    if lstat(f.cstring, info) == 0: # `fileExists` is false for a socket
+      return true
+  false
+
+proc startXvfb*(xvfb = "Xvfb"; tmp = "/tmp";
+    first = getCurrentProcessId()): (Process, string) =
+  ## A private X server and its display, ":<n>". The number is named here, as
+  ## Xvfb left to choose takes the lowest it believes free, the desktop's
+  ## among them: one of `Displays`, from `first` on, that nothing under `tmp`
+  ## says is taken, and the next when that server does not start. Raises
+  ## `OSError` when none does.
+  var output = ""
+  for i in 0 ..< Displays.len:
+    let n = Displays.a + (first + i) mod Displays.len
+    if not taken(n, tmp):
+      let p = startProcess(xvfb, args = [":" & $n, "-displayfd", "1", "-screen", "0",
+        "1920x1080x24", "-nolisten", "tcp"], options = {poUsePath, poStdErrToStdOut})
+      output = ""
+      var line = ""
+      while p.outputStream.readLine(line): # warnings may come before the number
+        if line.strip == $n:
+          return (p, ":" & $n)
+        output.add line & "\n"
+      discard p.waitForExit(5000) # milliseconds; a killed server leaves its socket
+      p.close()
+  raise newException(OSError, "Xvfb did not start:\n" & output)
 
 proc notBlank(png: string): bool =
   ## Whether the picture has several colours (a window of one colour is blank).
@@ -201,4 +228,5 @@ proc main() =
     quit QuitFailure
   echo "smoke: all checks passed"
 
-main()
+when isMainModule:
+  main()
