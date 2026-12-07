@@ -83,10 +83,12 @@
 ## edited traces are marked in a row of the display header that is there
 ## only while the gather has an edit or an auxiliary trace marked for
 ## correlation (in the file or the project: the badge-only case, "CF" for
-## the file's mark, "CP" for the project's): "K" killed, "R" reversed, "E" excluded from the plot's filters. A right
-## click on a mark opens a menu for that trace's edits (and, zoomed out,
-## for the traces that share its pixel); a right click elsewhere is the
-## plot's menu or the header's, as before. Killed
+## the file's mark, "CP" for the project's): "K" killed, "R" reversed,
+## "E" excluded from the plot's filters. A correlation-only CF/CP badge
+## keeps the row. A right click on a mark opens a menu for that trace's
+## edits (and, zoomed out, for the traces that share its pixel); a right
+## click on a correlation-only CF/CP badge opens the header menu; a right
+## click elsewhere is the plot's menu or the header's, as before. Killed
 ## traces are drawn blank, or left out of the plot (the gear popover's
 ## "Hide killed traces", a setting). New plot > FFT (`F`) opens the
 ## amplitude spectrum of the same traces (`ckSpectrum`, `spectrumwindow`).
