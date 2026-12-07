@@ -912,9 +912,9 @@ proc recordPoints*(s: Survey; base: int; traces: Slice[int];
       let here = stationKey(fixed.line, fixed.point, 0)
       for record in g[].recordsAt(fixed, domain):
         for run in g[].relationRuns(record, domain):
-          if run.fixed.line != here.line or run.fixed.point != here.point: continue
-          plan(fixedRole, run.fixed)
-          for k in 0 ..< run.stations: plan(plannedRole, run.station(k))
+          if run.fixed.line == here.line and run.fixed.point == here.point:
+            plan(fixedRole, run.fixed)
+            for k in 0 ..< run.stations: plan(plannedRole, run.station(k))
   for r in PointRole:
     for st in stations[r]:
       for i in 0 ..< s.layers.len:

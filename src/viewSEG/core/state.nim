@@ -11858,7 +11858,7 @@ func shownSpread*(state: AppState): PlannedSpread =
 func spreadAt*(state: AppState; p: PointRef): PlannedSpread =
   ## The spread planned at map point `p` when records of the domain shown
   ## are keyed by its role (a source; in a file of receiver gathers, a
-  ## receiver): its station's first record. `record` -1 for none.
+  ## receiver): every record of its station together. `record` -1 for none.
   let domain = state.shownDomain
   result = PlannedSpread(domain: domain)
   let i = state.survey.find(p.layer)

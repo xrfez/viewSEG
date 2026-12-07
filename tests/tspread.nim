@@ -33,9 +33,11 @@
 ## box's runs taken by the X number alone, a number two sources share
 ## (`sharedXNumber`) gave the shot both sources' receivers, 4 not 2 (D446). With the
 ## always-on marks taken by the X number alone, a gather placed at source 22 marked
-## 101 and 102 too (`placedSourceMarks`).
+## 101 and 102 too (`placedSourceMarks`). With the first record of a source listed twice
+## taken alone, `sharedXNumber` planned 2 stations, not 4, and `placedSourceMarks` marked
+## 111 and 112 only.
 
-import std/[math, os, strutils, times]
+import std/[algorithm, math, os, strutils, times]
 import parseSEG
 import processSEG/survey/patch
 from processSEG/qc/record import rmFieldRecord, rmSourceStation
@@ -101,33 +103,37 @@ proc receiverPoint(st: AppState; line, k: int): PointRef =
 proc main*() =
 
   block sharedXNumber:
-    # X7 at source 11 calls 101-102, X7 at source 22 calls 111-112.
+    # X7 at source 11 calls 101-102, X7 at source 22 calls 111-112, and X8 lists source
+    # 22 again with 121-122. The plan of 22 is both its spreads and nothing of 11; the
+    # shot checked as record 7 has that record's.
     var made = new SurveyGeometry
     made[] = initSurveyGeometry()
     var xs: seq[SpsRelation] = @[]
-    for (src, first) in [(11.0, 101.0), (22.0, 111.0)]:
-      xs.add SpsRelation(recordType: 'X', fieldRecord: 7, srcLine: 1, srcPoint: src,
+    for (rec, src, first) in [(7, 11.0, 101.0), (7, 22.0, 111.0), (8, 22.0, 121.0)]:
+      xs.add SpsRelation(recordType: 'X', fieldRecord: rec, srcLine: 1, srcPoint: src,
         srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1, rcvLine: 10,
         fromReceiver: first, toReceiver: first + 1, rcvIndex: 1)
     made[].addSps(SpsFile(relations: xs), rdSource)
     let source = stationKey(1, 22, 1)
     let hover = Survey().plannedSpread(made, rdSource, source)
-    doAssert hover.record == 7 and hover.stations == 2, $hover.stations
+    doAssert hover.record == 7 and hover.stations == 4, $hover.stations
     let shown = Survey().checkedSpread(made, rdSource, [7'i64], source)
     doAssert shown.stations == 2, $shown.stations
 
   block placedSourceMarks:
     # Headers name no station. X7 at source 11 calls 101-102, X7 at source 22
-    # calls 111-112. A gather placed at 22 marks only 22's receivers (D446).
+    # calls 111-112, and X8 lists source 22 again with 121-122. A gather placed at 22
+    # marks every receiver listed for 22 and none of 11's (D446).
     var xs: seq[SpsRelation] = @[]
-    for (src, first) in [(11.0, 101.0), (22.0, 111.0)]:
-      xs.add SpsRelation(recordType: 'X', fieldRecord: 7, srcLine: 1, srcPoint: src,
+    for (rec, src, first) in [(7, 11.0, 101.0), (7, 22.0, 111.0), (8, 22.0, 121.0)]:
+      xs.add SpsRelation(recordType: 'X', fieldRecord: rec, srcLine: 1, srcPoint: src,
         srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1, rcvLine: 10,
         fromReceiver: first, toReceiver: first + 1, rcvIndex: 1)
     var file = initSurveyFileBuilder("shared.x", fkSpsRelation, 1, fromUnix(0))
     var sps = SpsFile(relations: xs)
     file.addRelations(sps)
-    for (point, y) in [(101.0, 1.0), (102.0, 2.0), (111.0, 3.0), (112.0, 4.0)]:
+    for (point, y) in [(101.0, 1.0), (102.0, 2.0), (111.0, 3.0), (112.0, 4.0), (121.0, 5.0),
+        (122.0, 6.0)]:
       file.addPoint(prReceiver, 10, point, 1, 10, y, 0)
     var traces = initTraceLayerBuilder("shot.sgy", fkSegy, SessionId(1), 0, 1, 1)
     var k = initTraceKeys()
@@ -142,8 +148,8 @@ proc main*() =
       if p.role == prReceiver:
         let i = survey.find(p.layer)
         got.add survey.layers[i].points[p.role].station[p.point].point
-    doAssert got.len == 2 and 111.0 in got and 112.0 in got and 101.0 notin got,
-      "placed at 22 marks another source's receivers: " & $got
+    got.sort()
+    doAssert got == @[111.0, 112.0, 121.0, 122.0], "a gather placed at 22 marks " & $got
 
   block listed:
     withFixtures fx:

@@ -198,7 +198,7 @@ proc recordSpread*(s: Survey; g: SurveyGeometry; record: int64;
 proc plannedSpread*(s: Survey; made: ref SurveyGeometry; domain: RelationDomain;
     fixed: StationKey): PlannedSpread =
   ## The spread planned for the shot of source station `fixed`
-  ## (`rdSource`: its first X record) or for the receiver gather of
+  ## (`rdSource`: its X records, every spread listed for it) or for the receiver gather of
   ## receiver station `fixed` (`rdReceiver`: its O records): the union of
   ## the runs of every record at that station, found by the station alone,
   ## from the
