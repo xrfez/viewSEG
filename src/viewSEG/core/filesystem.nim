@@ -17,7 +17,10 @@
 ##   path, and may make it slow (it returns late, or moves `now` on), hang
 ##   (it blocks until the test lets it go) or fail (it raises `OSError`, as a
 ##   drive that went away does: then a call that answers with a `bool` says
-##   false, and a read raises `IOError`, as `std/os` does).
+##   false, and a read raises `IOError`, as `std/os` does). A close
+##   (`closeChecked`, `foClose`) is seen after the file is closed, not before,
+##   and a failed close raises `IOError` in the words a full disk's close uses,
+##   with the file already closed.
 ## - **Mapped reads.** parseSEG reads a seismic file through a memory map, and
 ##   its reads cannot go through here: a page of the map that the drive does
 ##   not deliver holds the thread that touched it, in the kernel, and one it
@@ -70,6 +73,11 @@ type
     foMapped = "mapped read" ## the mapped memory of a seismic file is read next (parseSEG)
     foHeaders = "header read"
       ## the same, for header blocks alone: a file's own, a record's, a trace's
+    foClose = "close"
+      ## closes a file opened here, after the close. Its own kind, not
+      ## `foWrite`: a close is not a write the existing faults named, and
+      ## `fault`'s default set stays those kinds, so a test does not start
+      ## failing closes it did not ask for.
 
   FileSystem* = object
     ## The file system the viewer calls: `fs`. Its calls are those of
@@ -525,12 +533,24 @@ when defined(windows):
   proc c_commit(fd: cint): cint {.importc: "_commit", header: "<io.h>".}
   proc c_fileno(f: File): cint {.importc: "_fileno", header: "<stdio.h>".}
 
+proc diskDidNotTake(path: string; err: OSErrorCode): string =
+  ## "the disk did not take <path>: <what the system said>", or without the
+  ## cause when `err` is 0.
+  result = "the disk did not take " & path
+  if err.int32 != 0: result.add ": " & osErrorMsg(err)
+
 proc notTaken(path: string): string =
   ## "the disk did not take <path>: <what the system said>"; call it right after
   ## the failing call, so that nothing has changed the error code.
-  let err = osLastError()
-  result = "the disk did not take " & path
-  if err.int32 != 0: result.add ": " & osErrorMsg(err)
+  diskDidNotTake(path, osLastError())
+
+proc closeHookFailure(path: string; e: ref OSError): string =
+  ## The sentence a refused close gives (`notTaken`), from a hook that failed
+  ## it. A code uses the system's words for it, so a full disk reads as one
+  ## the system closed; words alone are kept when the hook gave no code.
+  if e.errorCode != 0: diskDidNotTake(path, OSErrorCode(e.errorCode))
+  elif e.msg.len > 0: "the disk did not take " & path & ": " & e.msg
+  else: "the disk did not take " & path
 
 # defined further down, with the C calls they use
 proc syncChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError], gcsafe.}
@@ -1429,8 +1449,19 @@ proc closeChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
   ## Closes `f`, and raises `IOError` when the close reports an error (the
   ## last buffered bytes did not reach the file). `f` is closed either way:
   ## never close it again.
-  if c_fclose(f) != 0:
-    raise newException(IOError, notTaken(path))
+  ##
+  ## The hook sees `foClose` after that close, so a test can fail it as a close
+  ## that reports an error would, without closing `f` twice or leaving it open.
+  ## The raised `IOError` uses the same words as a close the system refused.
+  let failed = c_fclose(f) != 0
+  let err = if failed: osLastError() else: OSErrorCode(0)
+  try:
+    enter(foClose, path)
+  except OSError as e:
+    if not failed:
+      raise newException(IOError, closeHookFailure(path, e))
+  if failed:
+    raise newException(IOError, diskDidNotTake(path, err))
 
 proc createNew*(_: FileSystem; f: var File; path: string; readWrite = false): bool {.
     raises: [OSError, IOError].} =

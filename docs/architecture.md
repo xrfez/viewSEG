@@ -406,7 +406,10 @@ for, let the user go on, and quit.
   open, a record's, a trace's), which cannot go through it. `fs.now` is the clock the waits on drives are measured with. Tests install a
   hook (`tests/utils/faultyfs`) that makes chosen paths slow (it moves `fs.now` on), hang
   (it blocks until released), fail (EIO) or wait for a round trip the test grants, and
-  that keeps every call made on the UI thread; `tfilesystem` checks that no module of
+  that keeps every call made on the UI thread. A close (`fs.closeChecked`) is `foClose`,
+  seen after the file is closed, and a failed close raises `IOError` with the words a
+  full disk's close uses; it is not a write, so a fault that did not name a close does
+  not fail one. `tfilesystem` checks that no module of
   `core` calls the file system past the seam. A step that reads no file but takes long
   (a join's) is held the same way by `core/jobs`'s job hook (`setJobHook`, called at each
   phase a job names; `tests/utils/steps`), and `tstragglers` runs the quit with such a

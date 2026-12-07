@@ -1,6 +1,10 @@
 ## A failed final flush of an updated survey copy leaves the old copy in place.
 ## Seen to fail: with `flushFile` unchecked, the test misses the error report; the published
 ## copy still matches all 365 source bytes.
+## A survey copy whose close alone fails is refused: the old copy stays, no temporary
+## is left, and the message is the one a full disk's close gives.
+## Seen to fail: with the copy's close unchecked (`close` instead of `closeChecked`),
+## "a failed close was not refused".
 ## Returning after posting an Import or Update failure leaves its job marked done.
 ## Announcing the already-reported job failure again produces two Messages entries.
 ## With a survey-file load left cancellable, a queued survey import step was removed.
@@ -26,6 +30,16 @@ proc failFinalCopyFlush(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSEr
     copyWrites.atomicInc(1)
     if copyWrites.load() == 2:
       raise newException(OSError, "drive gone (simulated)")
+
+when defined(windows):
+  const DiskFull = 112'i32 # ERROR_DISK_FULL
+else:
+  const DiskFull = 28'i32 # ENOSPC, the code a full disk's close reports
+
+proc failCopyClose(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## Fails only the close of the survey.s temporary, as a full disk's close.
+  if op == foClose and path.endsWith(".tmp") and path.contains("survey.s."):
+    raise newOSError(OSErrorCode(DiskFull))
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
@@ -317,5 +331,34 @@ proc main*() =
     for f in walkFiles(job / "survey" / "files" / "*.tmp"):
       doAssert false, "a temporary file is left: " & f
     again.shutdown()
+
+    block close_fails_alone:
+      ## Only the close fails. Writes and the flush succeed; the copy is refused.
+      var third = initAppState()
+      third.rememberFilesIn(config)
+      third.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert third.settle(third.inProject and third.project.survey == srLoaded and
+        third.project.offer)
+      setFsHook(failCopyClose)
+      third.apply Command(kind: ckUpdateSurvey)
+      let ended = third.settle(third.jobs.active.len == 0)
+      setFsHook(nil)
+      doAssert ended, "the close-failed update did not end"
+      let failedClose = third.latestJob("Update the project's survey")
+      let cause = osErrorMsg(OSErrorCode(DiskFull)).splitLines[0]
+      doAssert failedClose.state == jsFailed, "a failed close was not refused"
+      doAssert failedClose.error.startsWith("the disk did not take ") and
+        failedClose.error.endsWith(": " & cause) and "survey.s." in failedClose.error,
+        "close message is not a full disk's: " & failedClose.error
+      var closeReports = 0
+      for entry in third.log:
+        if entry.severity == sevError and entry.source == "project" and
+            failedClose.error in entry.text:
+          inc closeReports
+      doAssert closeReports == 1, "the full-disk close was reported " & $closeReports & " times"
+      doAssert readFile(copyPath) == before, "a failed close replaced the old copy"
+      for f in walkFiles(job / "survey" / "files" / "*.tmp"):
+        doAssert false, "a temporary file is left: " & f
+      third.shutdown()
 
 when isMainModule: main()

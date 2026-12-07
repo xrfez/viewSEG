@@ -19,7 +19,9 @@
 ##   unmapped read that fails does. The file-system hook itself raises only
 ##   `OSError`, so this goes through `setIoHook`.
 ##
-## A fault applies to the calls named in its `ops` (every call by default).
+## A fault applies to the calls named in its `ops` (every call but a close, by
+## default). A close is `foClose`, which a test names itself, so a fault that
+## did not ask for a failed close does not get one.
 ## The hook also **asserts that it is never called on the UI thread**: every
 ## such call is kept (`uiCalls`) and said on stderr at once, and a test
 ## checks the list is empty. Calls are counted per kind (`calls`). Each call
@@ -147,11 +149,16 @@ proc install*() =
   setFsHook(hookCall)
   setIoHook(ioCall)
 
-proc fault*(prefix: string; kind: FaultKind; ops: set[FsOp] = {low(FsOp) .. high(FsOp)};
+const DefaultFaultOps = {foStat, foList, foOpen, foRead, foWrite, foMapped, foHeaders}
+  ## The kinds `fault` covered before `foClose`. A close is left out: a test
+  ## that fails every call must not start failing closes it did not name.
+
+proc fault*(prefix: string; kind: FaultKind; ops: set[FsOp] = DefaultFaultOps;
     delay = initDuration()) =
   ## From now on, the calls of `ops` on paths starting with `prefix` are
   ## slow, hang, fail or wait for a permit (`kind`); `fkNone` takes such a
   ## fault away. The newest fault that covers a call is the one that holds.
+  ## `ops` defaults to every kind but `foClose`.
   withLock lock:
     var serial = 0
     for f in faults:
