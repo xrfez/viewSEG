@@ -1426,8 +1426,9 @@ proc putAsideBack(folder: string): string =
 
 proc undoFreshStore(folder, written: string): string =
   ## After a fresh index could not be written: remove the new SEG-Y and put the
-  ## old index back. "" when the folder is as it was; otherwise what is left
-  ## and where.
+  ## old index back. "" when that is done: the folder is as it was, except that
+  ## an older `index.nif.damaged`, replaced by the move aside, is not brought
+  ## back. Otherwise what is left and where.
   result = ""
   let sgy = folder / written
   if not fs.tryRemoveFile(sgy):
@@ -1464,8 +1465,9 @@ proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray
   ## nothing, or, with `irOverwrite`, moved aside and replaced by a new index
   ## holding this reference alone (the files of the old one are left). When
   ## that move aside succeeds but the new index cannot be written, the new
-  ## SEG-Y is removed and the old index is put back; if either of those fails
-  ## too, the `IOError` names what is left and where.
+  ## SEG-Y is removed and the old index is put back (an older
+  ## `index.nif.damaged`, replaced by the move aside, is not brought back); if
+  ## either of those fails too, the `IOError` names what is left and where.
   assertWorkerThread()
   var lock = holdArchive(folder)
   defer: fs.unlock(lock)

@@ -184,18 +184,19 @@ the archive moves it aside as `index.nif.damaged` and starts a new index.
 A store (the plot's Store as reference) or a Generate from the window that meets such an
 index, unreadable or damaged, changes nothing and asks: "The reference archive's index
 cannot be read:", the reason, and two buttons. **Cancel** changes nothing. **Overwrite
-index** keeps the old file beside it as `index.nif.damaged` (over an older one) and starts
-a new index holding the reference being stored or generated alone. The references the old
-index listed leave the archive; their SEG-Y files stay in the folder (the archive says how
-many are not in the index) and the new reference never takes one's file name. If the old
-file cannot be moved aside, the new reference's SEG-Y is removed, the message says the
-index could not be moved, and the folder is left as it was. If that SEG-Y cannot be
-removed either, the message names it and where it was left. If the
-old file was moved aside but the new index cannot be written, the new reference's SEG-Y
-is removed and the old index is put back, so the folder is left as it was. If either of
-those cannot be done, the message names exactly what is left and where. Only
-this click overwrites: an agent's store or generate, a trace of each record, rename, delete
-and copy are refused as above.
+index** keeps the old file beside it as `index.nif.damaged` (replacing one an earlier
+Overwrite kept) and starts a new index holding the reference being stored or generated
+alone. The references the old index listed leave the archive; their SEG-Y files stay in
+the folder (the archive says how many are not in the index) and the new reference never
+takes one's file name. If the old file cannot be moved aside, the new reference's SEG-Y is
+removed, the message says the index could not be moved, and the folder is left as it was.
+If that SEG-Y cannot be removed either, the message names it and where it was left. If the
+old file was moved aside but the new index cannot be written, the new reference's SEG-Y is
+removed and the old index is put back. The folder is then as it was, except when an
+earlier Overwrite had kept an `index.nif.damaged`: the move aside replaced that file and
+putting the index back does not bring it back. If either of those cannot be done, the
+message names exactly what is left and where. Only this click overwrites: an agent's store
+or generate, a trace of each record, rename, delete and copy are refused as above.
 
 The table shows the name, length, sample interval, frequency range (for a generated
 sweep), where it came from, and the date. Click a column heading to sort. The first column
