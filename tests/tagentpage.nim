@@ -15,6 +15,8 @@
 ## Including every class in the always-refused list fails the exact list check.
 ## With a description changed in the page's guide index, "is not the prompt catalogue's";
 ## with "parts" spelt "part" in a guide's example, "no argument \"part\"".
+## With the receiver guide stopping when the filter is on while the check is computing,
+## "the guide stops while the check is computing".
 
 import std/[assertions, json, os, sequtils, sets, strutils, tables]
 import viewSEG/core/[agentlevel, state]
@@ -149,6 +151,16 @@ proc main*() =
     doAssert catalogueProblems(guides, edited).len == 1, "a changed file passed"
     edited.del guides[0].name
     doAssert catalogueProblems(guides, edited).len == 1, "a guide without a file passed"
+
+  block the_receiver_guide_waits_while_computing:
+    let body = findPrompt("check-receiver-positions").get.body
+    doAssert "Whenever that entry's `state` is `computing`, call `wait`" in body,
+      "the guide stops while the check is computing"
+    doAssert "including when you did not turn the filter on" in body,
+      "the guide waits only after turning the filter on"
+    doAssert "Stop only when the check cannot run" in body,
+      "the guide does not stop only when the check cannot run"
+    doAssert "If the filter is on, stop" notin body, "the guide stops while the check is computing"
 
   block every_example_is_a_tool_call:
     for guide in promptItems():

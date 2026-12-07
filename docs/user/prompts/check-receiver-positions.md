@@ -21,15 +21,21 @@ Never report that the check ran, and never report `summary.positionDisagrees` or
    {"name":"state","arguments":{"parts":["geometry"],"panel":1,"rows":1}}
    ```
 
-3. The check did not run. Quote `positionCheck.why`, then read the map. The filter is on when
-   `map.filters` has an entry named `header position disagrees with the survey`; `map.filters`
-   is absent when no filter is on.
+3. The check has no result yet. Quote `positionCheck.why`, then read the map. The filter is on
+   when `map.filters` has an entry named `header position disagrees with the survey`;
+   `map.filters` is absent when no filter is on. That entry's `state` is `computing` while the
+   check runs, and `not checked` when the check cannot run.
 
    ```json
    {"name":"state","arguments":{"parts":["map","agent"]}}
    ```
 
-   If the filter is on, stop: the reason you quoted is why there is no result.
+   Whenever that entry's `state` is `computing`, call `wait` and repeat the query of step 2.
+   Do this in every case, including when you did not turn the filter on. Continue when `wait`
+   returns `idle: true`. If it times out, report the outstanding work or request shown by the
+   program. If `positionCheck.done` is then true, go to step 4. If the state is still
+   `computing`, wait again. Stop only when the check cannot run: the filter is on, its `state`
+   is not `computing`, and `positionCheck.done` is false. Quote `positionCheck.why` and stop.
 
    If the filter is off and the level is `look` or `change`, ask the user to turn the filter on
    in the map, or to grant `keep`, and stop.
@@ -37,21 +43,17 @@ Never report that the check ran, and never report `summary.positionDisagrees` or
    If the filter is off and the level is `keep` or `write`, turn it on. The command replaces
    the whole enabled set, so put every name `map.filters` has now into `mapFilters`, with the
    position filter added. The example is for a map with no other filter on. Tell the user that
-   the filter is saved and stays on.
+   the filter is saved and stays on. The check is then `computing`: wait, as above.
 
    ```json
    {"name":"command","arguments":{"kind":"map filters","mapFilters":["header position disagrees with the survey"]}}
    ```
 
-   Call `wait`. Continue when it returns `idle: true`. If it times out, report the outstanding
-   work or request shown by the program.
+   Then call `wait`, the same call used whenever the state is `computing`.
 
    ```json
    {"name":"wait","arguments":{}}
    ```
-
-   Then repeat the query of step 2. If `positionCheck.done` is still false, quote
-   `positionCheck.why` and stop.
 
 4. Read the disagreeing rows. Report `summary.positionsJudged` (the traces compared),
    `summary.positionDisagrees` (those that disagree), the unit `unit.positionError` and the
