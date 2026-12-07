@@ -46,6 +46,8 @@ proc applyOptions*(s: var Settings; cmd: Command) =
     s.noise.radius = options.radius
   of ckHeadersOptions:
     s.headers = cmd.headersOptions
+  of ckShotLogOptions:
+    s.shotLog = cmd.shotLogOptions
   of ckReportOptions:
     let options = cmd.reportOptions
     case cmd.reportWindow

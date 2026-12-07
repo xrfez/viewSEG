@@ -200,7 +200,8 @@ viewSEG is released often. Next in line:
   When no record is shown, the map and agent reply say the enabled record filters are "not checked".
   The map state shows the global noise values, and the `project` and `survey` state responses
   list missing survey datum grids and their download addresses when available.
-  At the keep level an assistant can set the Headers window's saved tabs, ticks and columns.
+  At the keep level an assistant can set the Headers window's saved tabs, ticks and columns,
+  and the Shot log window's Follow the plot.
   The state tool includes Explain text for the plots drawn in Seismic, Aux, Map, Headers,
   Generate, Reference and Compare.
 - [Architecture](docs/architecture.md) and [building](docs/building.md)

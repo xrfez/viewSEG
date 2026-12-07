@@ -109,6 +109,9 @@
 ## accepted ..." names the value; without Description put back into a partial command, "a partial
 ## edit of a bare columns list"; without its level or core refusal, "headers options door" or
 ## "headers options core gate"; without the prefill, the omitted fields do not stay.
+## Without the shot log options command, `ckShotLogOptions` is undeclared; without its level or
+## core refusal, "shot log options door" or "shot log options core gate"; without the prefill,
+## "shot log options changed an omitted field".
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -824,6 +827,46 @@ proc main*() =
       let repaired = st.runCommand(fe, command, applied)
       doAssert not repaired.isError, "a partial edit of a bare columns list: " & repaired
       doAssert st.settings.headers.columns == {hcDescription, hcName}
+
+  block shotLogOptions:
+    withFixtures fx:
+      let settingsPath = fx.dir / SettingsFileName
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, loadSettings(settingsPath))
+      let fe = Frontend()
+      var applied = false
+      let command = """{"kind":"shot log options","shotLogOptions":{"followPlot":true}}"""
+      let answer = st.runCommand(fe, command, applied)
+      doAssert applied and not answer.isError, "shot log options failed at keep: " & answer
+      doAssert st.settings.shotLog.followPlot and st.keptSettings.shotLog.followPlot
+      let empty = """{"kind":"shot log options","shotLogOptions":{}}"""
+      doAssert not st.runCommand(fe, empty, applied).isError
+      doAssert st.settings.shotLog.followPlot, "shot log options changed an omitted field"
+      st.flushFiles()
+      doAssert loadSettings(settingsPath).settings.shotLog.followPlot,
+        "shot log options were not saved"
+      let report = st.stateReport(fe, """{"parts":["shotLog"]}""").body{"shotLog"}
+      doAssert report{"followPlot"} == %true, "shot log state: " & $report
+      let option = report["options"][0]
+      doAssert option["id"] == %"shot-log.follow-plot" and option["value"] == %"on" and
+        "shot log options" in option["change"].getStr and
+        "Requires keep" in option["change"].getStr, "shot log option: " & $option
+      let off = """{"kind":"shot log options","shotLogOptions":{"followPlot":false}}"""
+      for level in [alChange, alLook]:
+        st.useLiveAgentLevel(level)
+        applied = false
+        let refused = st.runCommand(fe, off, applied)
+        doAssert not applied and refused.isError and "needs keep" in refused and
+          "this run is at " & agentLevelWord(level) in refused, "shot log options door: " & refused
+        st.apply Command(kind: ckShotLogOptions, origin: coAgent, shotLogOptions: ShotLogView())
+        doAssert st.settings.shotLog.followPlot and st.keptSettings.shotLog.followPlot,
+          "shot log options core gate"
+      st.useLiveAgentLevel(alKeep)
+      doAssert not st.runCommand(fe, off, applied).isError
+      st.flushFiles()
+      doAssert not st.settings.shotLog.followPlot and
+        not loadSettings(settingsPath).settings.shotLog.followPlot
 
   block reportOptions:
     withFixtures fx:

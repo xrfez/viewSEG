@@ -38,7 +38,7 @@ const
   StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
     "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
     "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry",
-    "flaggedStations", "agent", "generate", "references"]
+    "flaggedStations", "agent", "generate", "references", "shotLog"]
     ## The parts readers can request from `state`.
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
@@ -385,6 +385,7 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   of ckMapFilters: c.mapFilters = state.settings.map.filters
   of ckNoiseOptions: c.noiseOptions = state.settings.noise.noiseOptionsOf
   of ckHeadersOptions: c.headersOptions = state.settings.headers.headersOptionsOf
+  of ckShotLogOptions: c.shotLogOptions = state.settings.shotLog
   of ckMapLayer: c.shown = true
   of ckSpectrum:
     c.spectrumOf = if given.spectrumOf == NoPanel: MainPanel else: given.spectrumOf
@@ -1632,6 +1633,11 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
     r["survey"] = layers
     r["surveyMissingGrids"] = state.missingGridsJson
   if "headers" in wanted: r["headers"] = state.headersJson(fe, limit)
+  if "shotLog" in wanted:
+    let view = state.settings.shotLog
+    var options = newJArray()
+    for o in view.shotLogDocs: options.add optionJson(o)
+    r["shotLog"] = %*{"followPlot": view.followPlot, "options": options}
   if "properties" in wanted: r["properties"] = state.propertiesJson()
   if "displayPresets" in wanted:
     var list = newJArray()

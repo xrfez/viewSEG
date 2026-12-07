@@ -109,6 +109,8 @@ type
     ckMapFilters = "map filters"         ## set and keep which filters the Map window shows
     ckNoiseOptions = "noise options"     ## set and keep the program's noise exclusion options
     ckHeadersOptions = "headers options" ## set and keep the Headers window's saved options
+    ckShotLogOptions = "shot log options"
+      ## set and keep how the Shot log window follows the plot
     ckMapLayer = "map layer"             ## show or hide a layer of the map
     ckSelectPoints = "select points"     ## change the points selected on the map, and their traces
     ckHoverPoints = "hover points"       ## the points under the map's pointer, and their traces
@@ -452,6 +454,8 @@ type
         ## tab, traceTab, followPointer, asDisplayed, columns, tableFields and tableScope
         ## (omitted fields stay; a list given replaces the whole list). Description is always
         ## among the columns; tableFields are field names as the trace table's, none twice
+    of ckShotLogOptions:
+      shotLogOptions*: ShotLogView ## followPlot, the Shot log window's tick (left out, it stays)
     of ckMapLayer:
       mapLayer*: MapLayerKey ## the layer: its kind, file and role
       shown*: bool ## drawn, or hidden
@@ -846,9 +850,11 @@ type
   CommandOrigin* = enum
     ## Where a command came from: what normally decides whether its changes
     ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckReportOptions`,
-    ## `ckNoiseOptions` and `ckHeadersOptions` are saved like window changes.
+    ## `ckNoiseOptions`, `ckHeadersOptions` and `ckShotLogOptions` are saved
+    ## like window changes.
     coWindow = "a window"
       ## the user, in a window: saved as before
     coAgent = "agent control"
       ## an agent (`remote/tools`): usually for the session only. Keep-level `ckMapFilters`,
-      ## `ckReportOptions`, `ckNoiseOptions` and `ckHeadersOptions` are saved like window changes.
+      ## `ckReportOptions`, `ckNoiseOptions`, `ckHeadersOptions` and
+      ## `ckShotLogOptions` are saved like window changes.

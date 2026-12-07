@@ -7,7 +7,8 @@
 ## The window draws a tooltip from `filterTip` and `layerTip`; `filterDocs`
 ## and `layerDocs` give the same sentences, with the state, to the agent.
 ## `noiseDocs` describes the global noise exclusion controls in the map state, and
-## `headersDocs` the Headers window's saved options in the headers state.
+## `headersDocs` the Headers window's saved options in the headers state, and
+## `shotLogDocs` the Shot log window's in the shot log state.
 
 import std/[math, strutils]
 import firstbreaks, mapkinds, mapstate, noisearea, state, survey
@@ -89,6 +90,8 @@ const
     " Requires keep."
   HeadersChange = "command \"" & $ckHeadersOptions & "\": headersOptions (tab, traceTab," &
     " followPointer, asDisplayed, columns, tableFields, tableScope; omitted fields stay)." &
+    " Requires keep."
+  ShotLogChange = "command \"" & $ckShotLogOptions & "\": shotLogOptions (followPlot)." &
     " Requires keep."
   LayerChange = "command \"" & $ckMapLayer & "\": mapLayer (the layer's \"mapLayer\" in" &
     " state's map layers; the highlight's is {\"kind\": \"highlight\"}), shown (true or false," &
@@ -194,6 +197,13 @@ func headersDocs*(view: HeadersView): array[7, OptionDoc] =
       "The header fields the trace table shows as columns."),
     doc("table-scope", "Trace table rows", $view.tableScope,
       "A row per trace of the record shown, or of the whole file.")]
+
+func shotLogDocs*(view: ShotLogView): array[1, OptionDoc] =
+  ## The Shot log window's saved option and the command that keeps it.
+  [OptionDoc(id: "shot-log.follow-plot", label: "Follow the plot",
+    value: (if view.followPlot: "on" else: "off"), available: true, change: ShotLogChange,
+    explain: "The grid shows the row of the trace under the pointer, of a selected" &
+      " signature, or of the selected file.")]
 
 func roleName*(r: PointRole; many: bool): string =
   ## "Sources", "Receiver": a point's role as the map says it.

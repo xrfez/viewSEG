@@ -130,7 +130,8 @@ const Reached = {
   "headers.tab": "headers options", "headers.traceTab": "headers options",
   "headers.followPointer": "headers options", "headers.asDisplayed": "headers options",
   "headers.columns": "headers options", "headers.tableFields": "headers options",
-  "headers.tableScope": "headers options", "shotLog.followPlot": "", "cutGather.recordMs": "",
+  "headers.tableScope": "headers options", "shotLog.followPlot": "shot log options",
+  "cutGather.recordMs": "",
   "cutGather.correlated": "",
   "output.segyRevision": "", "output.segdRevision": "", "missing.folder": "",
   "missing.subfolders": "", "missing.untold": "", "quality.folder": "",
@@ -158,7 +159,8 @@ const Reached = {
 const KeepReached = ["map.filters", "missing.folder", "missing.subfolders", "missing.untold",
   "quality.folder", "quality.subfolders", "quality.untold", "noise.choice", "noise.edgeMs",
   "noise.radius", "headers.tab", "headers.traceTab", "headers.followPointer",
-  "headers.asDisplayed", "headers.columns", "headers.tableFields", "headers.tableScope"]
+  "headers.asDisplayed", "headers.columns", "headers.tableFields", "headers.tableScope",
+  "shotLog.followPlot"]
   ## settings changed and saved by the keep-level option commands
 
 func reachedBy(path: string): string =
@@ -724,6 +726,7 @@ proc main*() =
         "traceTab": "Data", "followPointer": false, "asDisplayed": true,
         "columns": ["Description", "Offset"], "tableFields": ["keys.channel"],
         "tableScope": "file"}})
+      st.agent(%*{"kind": "shot log options", "shotLogOptions": {"followPlot": true}})
       st.agent(%*{"kind": "report options", "reportWindow": "missing",
         "reportOptions": {"folder": agentDir, "subfolders": true, "untold": "receiver"}})
       st.agent(%*{"kind": "report options", "reportWindow": "quality",
@@ -776,6 +779,7 @@ proc main*() =
       windowSettings.noise.radius = 100
       windowSettings.headers = HeadersView(tab: htTrace, followPointer: true,
         columns: {hcDescription, hcName}, tableFields: @["keys.record"])
+      windowSettings.shotLog.followPlot = false
       st.apply Command(kind: ckSettings, settings: windowSettings)
       st.apply Command(kind: ckBrowse, paths: @[agentDir], showFirst: true)
       doAssert st.settle(st.sessions.len == 1 and busy(st, fe).len == 0)

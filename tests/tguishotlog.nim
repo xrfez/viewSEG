@@ -33,7 +33,9 @@
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
-
+##
+## The follow tick takes an agent's shot log options, off and on. With the command applying
+## nothing, "the window kept the tick the agent took off".
 import std/[algorithm, math, monotimes, options, os, strutils, times, unicode]
 import parseSEG
 import viewSEG/core/[geometry, recordtime, shotlog, state]
@@ -685,15 +687,29 @@ proc main*() =
           why = "edge " & $edge & " held " & $matchedEdge & " line [" & followLineOf(f) & "]"
           if followLineOf(f) == "2 rows at this time" and edge == matchedEdge and
               f.markNames("shotlog.allowon").len == 0 and wait > 2:
-            f.stop()
+            f.apply(Command(kind: ckShotLogOptions, origin: coAgent,
+              shotLogOptions: ShotLogView(followPlot: false)))
+            next 9
           doAssert not overdue(wait, 400, since), "two rows did not leave the grid: " & why
+        of 9:
+          if f.markNames("shotlog.followon").len == 0 and wait > 4:
+            doAssert not f.core.settings.shotLog.followPlot
+            f.apply(Command(kind: ckShotLogOptions, origin: coAgent,
+              shotLogOptions: ShotLogView(followPlot: true)))
+            next 10
+          doAssert not overdue(wait, 400, since), "the window kept the tick the agent took off"
+        of 10:
+          if f.markNames("shotlog.followon").len > 0 and wait > 4:
+            doAssert f.core.settings.shotLog.followPlot
+            f.stop()
+          doAssert not overdue(wait, 400, since), "the window did not show the agent's tick"
         else: discard
       var opts = runOpts(fx, hook)
       opts.openPaths = @[segd]
       opts.onFrame = onFrame
       let code = run(opts)
       doAssert code == 0, "run() exit code " & $code
-      doAssert stage == 8, "stopped at stage " & $stage & " " & why
+      doAssert stage == 10, "stopped at stage " & $stage & " " & why
       echo "tguishotlog: follow row ", followRow + 1
 
 when isMainModule:
