@@ -1,5 +1,7 @@
 ## Reduce shot and sliced receiver observations against timed shots and survey calls.
 ## Seen to fail when a shot was keyed by its log row instead of its time (D386).
+## Seen to fail when a gather or trace matched to the later of two rows with one time joined
+## the first row's shot (shotKey took any row), and when the receiver calls took that row.
 ## Seen to fail when a duplicate stopped replacing an unusable observation, and when
 ## the validity, call membership, presence and measurement gates were bypassed.
 ## Seen to fail when the SEG-D group index was replaced by its reporting family.
@@ -194,6 +196,45 @@ proc main*() =
       let unkeyed = b.finishJobCountRows(plan)
       doAssert unkeyed.receivers[at(1)].loaded == 0
       doAssert unkeyed.issues(jciUnplaced) == 1, "a sliced trace needs a placed source station"
+
+  block repeatedShotTime:
+    # A void row at 5/1 and a valid row at 5/2 share one time: the first is the shot,
+    # and the second's gathers and traces are diagnosed instead of joining its rows.
+    const Shared = 6_000_000'i64
+    let repeatedLog = ShotView(rows: @[
+      Shot(timeUtcUs: some(Shared), sourceLine: 5, shotPoint: 1, status: "void",
+        fileNumber: some(1'i64)),
+      Shot(timeUtcUs: some(Shared), sourceLine: 5, shotPoint: 2, fileNumber: some(2'i64))])
+    let twice = initJobCountPlan(repeatedLog, [at(1)], true)
+    var second = trace(1)
+    second.keys.srcPoint = 2
+    second.shot = query(Shared, 2)
+    var b = initJobCountBuild("repeated-shot.sgy")
+    b.addShotGather(twice, second.shot, calls, [second])
+    var r = b.finishJobCountRows(twice)
+    doAssert r.sources.len == 0 and r.ownedSources.len == 0,
+      "a gather of the later row must not join the first row's shot"
+    doAssert r.issues.getOrDefault((jciUnmatched, "shot time is repeated in the log")) == 1,
+      "a gather of the later row is diagnosed: " & $r.issues
+    var first = trace(1)
+    first.shot = query(Shared, 1)
+    b = initJobCountBuild("first-shot.sgy")
+    b.addShotGather(twice, first.shot, calls, [first])
+    r = b.finishJobCountRows(twice)
+    doAssert r.sources[Shared].expected == 4 and r.sources[Shared].loaded == 1,
+      "the first row of a repeated time is the shot"
+    var o = SurveyGeometry()
+    o.addSps(SpsFile(relations: @[SpsRelation(recordType: 'O', fieldRecord: 7,
+      recordIncrement: 1, srcLine: 20, srcPoint: 1, srcIndex: 1, fromChannel: 1,
+      toChannel: 1, channelIncrement: 1, rcvLine: 5, fromReceiver: 2, toReceiver: 2,
+      rcvIndex: 1)]))
+    b = initJobCountBuild("repeated-receiver.sgy")
+    b.addReceiverGather(twice, o, at(1), [second])
+    r = b.finishJobCountRows(twice)
+    doAssert Shared notin r.sources, "the later row of a repeated time is called for nothing"
+    doAssert r.receivers[at(1)].expected == 0 and r.receivers[at(1)].loaded == 0
+    doAssert r.issues.getOrDefault((jciUnmatched, "shot time is repeated in the log")) == 1,
+      "a sliced trace of the later row is diagnosed: " & $r.issues
 
   block segDGroupIdentity:
     var b = initJobCountBuild("groups.sgd")

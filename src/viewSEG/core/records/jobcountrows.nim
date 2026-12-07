@@ -53,10 +53,10 @@ type
     ownedReceivers*: HashSet[StationKey]           ## Matched sliced receiver gathers.
     issues*: Table[(JobCountIssue, string), int64] ## Counts by category and reason.
 
-  JobCountPlan* = object            ## Timed shots of one log, found by time, and the receiver roster.
+  JobCountPlan* = object        ## Timed shots of one log, found by time, and the receiver roster.
     index: ShotIndex
     shots: seq[ShotState]
-    byTime: Table[int64, ShotState] ## first shot kept when a time is repeated (D386)
+    firstRow: Table[int64, int] ## a time's first row; a later row with that time is not used (D386)
     receivers: HashSet[StationKey]
 
   ShotState = object
@@ -85,14 +85,17 @@ type
     workspace: Database
     call, called, seen, unlisted, trace: Statement
 
+const RepeatedTime = "shot time is repeated in the log"
+
 func placed(station: StationKey): bool =
   hasStation(station.line, station.point)
 
 proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
     hasStatusColumn: bool): JobCountPlan =
   ## Snapshot the timed shots and imported R membership. A shot's key is its
-  ## time, never a log index or a row number. Indices on R collapse to one
-  ## station. The station roster may come from an imported preplot.
+  ## time, never a log index or a row number. Of rows that share a time only
+  ## the first is a shot; traces matched to a later one are diagnosed. Indices
+  ## on R collapse to one station. The station roster may come from an imported preplot.
   result.index = buildShotIndex(log)
   for shot in log.rows:
     let station = stationKey(shot.sourceLine, shot.shotPoint, 0)
@@ -101,7 +104,7 @@ proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
     let state = ShotState(valid: shotValid(shot.status, hasStatusColumn),
       timed: timed, station: station, time: time)
     result.shots.add state
-    if timed and time notin result.byTime: result.byTime[time] = state
+    if timed and time notin result.firstRow: result.firstRow[time] = result.shots.high
   for receiver in receivers:
     let key = stationKey(receiver.line, receiver.point, 0)
     if key.placed: result.receivers.incl key
@@ -172,15 +175,23 @@ proc noteUnlisted(b: var JobCountBuild; pair: StationPair; reason: string) =
   if b.workspace.changes == 1:
     b.issue(jciUnlisted, reason)
 
-func shotKey(plan: JobCountPlan; query: ShotQuery): Option[int64] =
-  ## The matched shot's time, or none when the match is missing or untimed.
+func firstOfTime(plan: JobCountPlan; row: int): bool =
+  ## Whether timed `row` is the first row of its time, the one that is the shot (D386).
+  plan.firstRow.getOrDefault(plan.shots[row].time, -1) == row
+
+func shotKey(plan: JobCountPlan; query: ShotQuery; why: var string): Option[int64] =
+  ## The matched shot's time, or none when the match is missing or untimed. A
+  ## match to a later row of a repeated time is none too, and sets `why`.
   let matched = plan.index.match(query)
   if matched.row < 0 or matched.rule == mrNumbers: return
   let shot = plan.shots[matched.row]
-  if shot.timed: result = some(shot.time)
+  if not shot.timed: return
+  if plan.firstOfTime(matched.row): result = some(shot.time)
+  else: why = RepeatedTime
 
 func stateOf(plan: JobCountPlan; time: int64): ShotState =
-  plan.byTime.getOrDefault(time)
+  let row = plan.firstRow.getOrDefault(time, -1)
+  if row >= 0: result = plan.shots[row]
 
 func reportingKind(keys: TraceKeys): ComponentKind =
   if keys.traceCode == 0: kindOf(keys.sensorType)
@@ -245,9 +256,10 @@ proc addShotGather*(b: var JobCountBuild; plan: JobCountPlan; shot: ShotQuery;
     calls: JobShotCalls; traces: openArray[JobTraceObservation]) =
   ## Reduce one shot gather. Use queryOfTrace for the gather's shot query and
   ## jobShotCalls for the X selection. Submit each gather with its own calls.
-  let key = plan.shotKey(shot)
+  var why = "shot has no unique time"
+  let key = plan.shotKey(shot, why)
   if key.isNone:
-    b.issue(jciUnmatched, "shot has no unique time")
+    b.issue(jciUnmatched, why)
   elif calls.record < 0:
     b.issue(jciUnmatched, calls.why)
   else:
@@ -270,7 +282,8 @@ proc addShotGather*(b: var JobCountBuild; plan: JobCountPlan; shot: ShotQuery;
 proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: SurveyGeometry;
     station: StationKey; traces: openArray[JobTraceObservation]) =
   ## Reduce a part of a sliced receiver gather. O can be loaded or derived.
-  ## Every timed reshoot at a called source contributes its own opportunity.
+  ## Every timed reshoot at a called source contributes its own opportunity;
+  ## a row whose time an earlier row holds contributes none.
   ## Trace presence requires joined source keys at the matched log station.
   ## Use the same O snapshot for all the parts of a file.
   let receiver = stationKey(station.line, station.point, 0)
@@ -284,17 +297,18 @@ proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: Surv
       for i in 0 ..< run.stations:
         let source = run.station(i)
         for row in plan.index.rowsAtStation(source.line, source.point):
-          let shot = plan.shots[row]
-          if shot.timed: discard b.call.runPair((shot.time, receiver))
+          if plan.shots[row].timed and plan.firstOfTime(row):
+            discard b.call.runPair((plan.shots[row].time, receiver))
     if not found:
       b.issue(jciUnmatched, NoORecord)
       return
     b.rows.ownedReceivers.incl receiver
   for trace in traces:
     if trace.keys.isSeismic:
-      let key = plan.shotKey(trace.shot)
+      var why = "trace has no unique time"
+      let key = plan.shotKey(trace.shot, why)
       if key.isNone:
-        b.issue(jciUnmatched, "trace has no unique time")
+        b.issue(jciUnmatched, why)
       else:
         let time = key.get
         let pair = (time, receiver)

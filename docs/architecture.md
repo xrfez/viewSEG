@@ -84,8 +84,10 @@ tests stay as they are.
 gathers use the selected X record. Sliced receiver gathers use every O range at the
 receiver's line and point, including ranges at different indices. A shot's key is its
 time (UTC microseconds), never a log index or a row number, so reshoots contribute
-separately. A sliced trace must
-name the matched shot's source station inside the receiver's O calls. A called
+separately. When log rows share a time the first is the shot: a later row is called for
+nothing, and a gather or trace matched to it is counted as "shot time is repeated in the
+log". A sliced trace must name the matched shot's source station inside the receiver's O
+calls. A called
 shot/receiver pair establishes presence once even when a trace is killed or its
 samples fail to decode.
 
