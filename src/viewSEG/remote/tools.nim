@@ -40,9 +40,9 @@ const
     "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry",
     "flaggedStations", "agent", "generate", "references", "shotLog",
     "componentColours"]
+    ## The parts readers can request from `state`.
   TableParts = ["picks", "geometry", "flaggedStations"]
     ## the parts of a row per survey item: rows only when named, paged by `rows` and `offset`
-    ## The parts readers can request from `state`.
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
     "jobs", "toolbar", "statusbar", "spectrum", "fft", "compare"]
@@ -1534,6 +1534,8 @@ proc compareJson(state: AppState; fe: Frontend): JsonNode =
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool. Its table parts (picks, geometry, flaggedStations) give rows, paged,
   ## only when named; the shortcuts list is given only when `program` is named.
+  ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
+  ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
   ## It includes the Explain text of the plots drawn in the windows.
   var n: JsonNode

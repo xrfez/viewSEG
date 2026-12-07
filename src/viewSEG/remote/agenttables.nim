@@ -4,8 +4,8 @@
 ## with a `summary`), and the flagged survey stations. Nothing here changes the
 ## state or reads a file.
 ##
-## The row builders (`picksTable`, `geometryTable`) take plain data; the two
-## `...Part` procs take the values from the `AppState`, or say in a sentence why
+## The row builders (`picksTable`, `geometryTable`) take plain data; `picksPart`
+## and `geometryPart` take the values from the `AppState`, or say in a sentence why
 ## there are none: a table is never empty without saying why.
 ##
 ## - A value the program does not have (NaN, infinite) is `null`, never 0, and

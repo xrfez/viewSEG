@@ -299,7 +299,8 @@ An absolute path is taken as it is. The paths `state` reports are the program's.
 An agent that checks first breaks or geometry should read numbers, not wide pictures. Two
 parts of `state` give a row per trace of the record a panel shows, as the program holds the
 values (read only; nothing is written). They are given when named in `parts`; without `parts`
-they give their summaries and no rows. Naming `only` without the part it is for is refused.
+they give their summaries and no rows. `only` is refused
+without `parts`, and when `picks` or `geometry` is named and the choice is not one of its own.
 
 - `picks`: the first-break picks. The first-break overlay must be on in that panel (command
   `display`, `firstBreaks` true; then `wait`). Columns: `trace` (the survey-wide id: the file's
@@ -377,7 +378,7 @@ shift, the stations off by more than it). Without them the check says nothing ab
 do not read it as no disagreement.
 
 Both answer `{available, file, record, columns, rows, summary, revision, total, offset,
-returned, next, hardCap, unit, nulls, notes}`. `rows` are arrays in the order of `columns`. A
+limit, returned, next, hardCap, unit, nulls, notes}`. `rows` are arrays in the order of `columns`. A
 number the program does not have is `null`, never 0, and the row's `why` says which are missing
 and why (`nulls` says what each column's `null` means). Numbers are not rounded. A page is `rows`
 rows (200; at most 2000, the `hardCap`) from `offset` of the `total` rows `only` keeps (`picks`:
