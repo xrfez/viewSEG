@@ -3,15 +3,17 @@
 ## The import merges the log's rows into the project's shot table by time. Opening
 ## the project again leaves them as they are; opening it with its database gone
 ## loads the log for the map and leaves the shot table empty (the rows come from an
-## import, not an open). Until the project holds one shot log, a second log merges
-## in Keep mode beside the first, removing one log leaves the table as it is, and
-## Clear shot log empties it.
+## import, not an open). While the project holds more than one shot log, a second log
+## merges in Keep mode beside the first and removing one leaves the table as it is;
+## removing the last log, or Clear shot log, empties the table.
 ##
 ## Seen to fail: with `tookShotLoad` storing the loaded log again,
 ## `open_never_refills` rejected "an open refilled the log's rows". With the store
 ## job's answer Remove instead of Keep, `remove_one` rejected "the second log removed
 ## the first one's shots". With the clear left out of `clearShotLogCmd`,
-## `clear_both` rejected "Clear left job rows".
+## `clear_both` rejected "Clear left job rows". With the clear left out of
+## `removeShotLogCmd` (its last-log arm), `remove_only` rejected "removing the only
+## log left its shots in the table".
 
 import std/os
 import viewSEG/core/state
@@ -130,6 +132,23 @@ proc main*() =
       "the log was not removed"
     doAssert countOf(db, false) == rowsA, "removing one log changed the shot table"
     doAssert countOf(db, true) == rowsB, "another log's rows were deleted"
+    discard st.shutdown()
+
+  block remove_only:
+    let config = root / "config-remove-only"
+    let job = root / "JobRemoveOnly"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    st.apply Command(kind: ckImportShotLog, logPath: csvA)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "the log was not stored"
+    let rows = int64(st.shotView(0).rows.len)
+    doAssert rows > 0 and jobCount(db) == rows, "the log's rows were not stored"
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0),
+      "the log was not removed"
+    doAssert jobCount(db) == 0, "removing the only log left its shots in the table"
     discard st.shutdown()
 
   block clear_both:

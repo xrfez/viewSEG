@@ -136,9 +136,9 @@ columns it omits keep their values. A new time is added with no counts. Of two r
 time the first is kept and the other reported; a row whose time cannot be read is skipped
 and counted. The merge says how many shots are new, removed and in the table, and which
 times became valid, void, new or removed. A shot log without a time column stores no rows.
-While a project can still hold several shot logs, importing, editing or re-mapping one merges
-it in Keep mode, removing one leaves the table as it is, and clearing all shot logs empties
-the table.
+While a project holds several shot logs, importing, editing or re-mapping one merges it in
+Keep mode and removing one leaves the table as it is. Removing the last log, or clearing all
+shot logs, empties the table.
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
 `template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
 NULL when the survey has no X records, 0 when it has X records and the station is

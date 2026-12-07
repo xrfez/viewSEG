@@ -9457,6 +9457,7 @@ proc removeShotLogCmd(state: var AppState; cmd: Command) =
   state.project.doc.shotLogs = left
   state.projectChanged()
   state.submitShotDelete(stored)
+  if left.len == 0: state.submitShotTableClear() # no log is left to hold the shots
   state.log.add(sevInfo, "shot log", storedRemovedLine(@[stored]))
 
 proc clearShotLogCmd(state: var AppState; cmd: Command) =
