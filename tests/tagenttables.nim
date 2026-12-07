@@ -44,7 +44,8 @@
 
 import std/[atomics, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, jobs, join, mapkinds, orientation,
+import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
+  orientation,
   pickstrip, state,
   viewport]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
@@ -754,7 +755,12 @@ proc main*() =
   block aMoveClearsAndTheFilterOffDoesNotReportIt:
     # joined shot, channel 12's header 30 m east. A station move to that header clears the
     # disagreement (0). Turning the position filter off while noisy stays on reruns the record
-    # check without today's moves: the state must not report that rerun as the check.
+    # check without today's moves: the state must not report that rerun as the check, and the
+    # check itself must give no result (its summary, `map.geometry` and the Headers column
+    # read that summary), also with no filter and only the template box on. Back on, the
+    # result has the move, from the headers kept: the file is gone by then.
+    # Seen to fail with the record job handing the check the kept headers with the filter off
+    # (positionOff 1), and, for the last part, with it dropping them with the filter on.
     withFixtures fx:
       var st = initAppState(indexCache = fx.dir / "cache")
       defer: st.shutdown()
@@ -781,17 +787,36 @@ proc main*() =
         g["summary"]["positionDisagrees"].getInt == 1, $g["summary"]
       st.apply Command(kind: ckStationMove, moveLine: RcvLine,
         movePoint: FirstRcvPoint + 11, moveIndex: 0, moveX: rcvX(12) + 30.0, moveY: OriginY)
+      let view = TableView(fields: @[PositionErrorColumn], scope: tsRecord, rows: 0 ..< 24)
+      st.apply Command(kind: ckInspect, inspect: {ipTable}, table: view)
       doAssert st.settle(st.jobs.active.len == 0 and st.recordQc.geometry.movedAgree == 1),
         "the move did not clear the station: " & $st.recordQc.geometry
       g = geometry("disagree")
       doAssert g["available"].getBool and g["positionCheck"]["done"].getBool and
         g["summary"]["positionDisagrees"].getInt == 0 and g["total"].getInt == 0,
         "the move did not clear the reported disagreement: " & $g["summary"]
-      cfg = st.settings
-      cfg.map.filters = {mfNoisy}
-      st.apply Command(kind: ckSettings, settings: cfg)
-      doAssert st.settle(st.jobs.active.len == 0 and st.recordQc.geometry.ready and
-        mfPositionOff notin st.settings.map.filters)
+      proc column(): seq[float64] =
+        ## the Headers table's position errors, once it has answered
+        doAssert st.settle(st.jobs.active.len == 0 and not st.inspection.waiting and
+          st.inspection.answer.table.view == view)
+        for row in st.inspection.answer.table.values: result.add row[0]
+      doAssert abs(column()[11]) < 1e-6, "the Headers column with the filter on: " & $column()
+      proc show(filters: set[MapFilter]; templateBox = false) =
+        var cfg = st.settings
+        (cfg.map.filters, cfg.map.templateBox) = (filters, templateBox)
+        st.apply Command(kind: ckSettings, settings: cfg)
+        doAssert st.settle(st.jobs.active.len == 0 and st.recordQc.geometry.ready)
+      proc noResult(what: string) =
+        let q = st.recordQc.geometry
+        doAssert "runs while the map shows its filter" in q.positionWhy and
+          q.positionOff == 0 and q.receiversOff == 0 and
+          q.positionDistance.allIt(it.isNaN), what & ": the check judged: " & $q
+        let c = column()
+        doAssert c.len == 24 and c.allIt(it.isNaN), what & ": the Headers column: " & $c
+      show({mfNoisy})
+      noResult("noisy only")
+      let map = st.stateReport(Frontend(), $(%*{"parts": ["map"]})).body["map"]["geometry"]
+      doAssert "runs while the map shows its filter" in map["positionNotJudged"].getStr, $map
       g = geometry("")
       doAssert g["available"].getBool and not g["positionCheck"]["done"].getBool,
         "the check is reported done with the filter off: " & $g["positionCheck"] &
@@ -802,6 +827,13 @@ proc main*() =
         $row[g.col("positionError")]
       let off = geometry("disagree")
       doAssert not off["available"].getBool, "a disagreement the map does not mark: " & $off
+      show({}, templateBox = true)
+      noResult("the template box only")
+      moveFile(fx.dir / "moved.sgy", fx.dir / "away.sgy")
+      show({mfPositionOff})
+      let again = st.recordQc.geometry
+      doAssert again.positionWhy.len == 0 and again.positionOff == 0 and again.movedAgree == 1,
+        "the filter on again: " & $again
 
 when isMainModule:
   main()

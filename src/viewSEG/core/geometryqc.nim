@@ -36,7 +36,7 @@ type
     projectSurvey*: bool
       ## `survey` is the project's, and this file is not joined to it
     own*: bool
-      ## the file's own header positions are wanted (the job reads them)
+      ## the file's own header positions are wanted: the job reads them, or takes those kept
     unit*: SurveyUnit ## the survey's unit: the header positions' and the tolerance's
     tolerance*: float64
       ## how far a header position may be from its position in force, in `unit`

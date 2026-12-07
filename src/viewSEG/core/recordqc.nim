@@ -457,9 +457,9 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
   ## When `view` is set, the samples are that view's listen time, not the raw
   ## record, and `path` (the virtual path) is not mapped. `geometry` says what the geometry
   ## filters are given (`core/geometryqc`): they are found from the keys and from the file's
-  ## own header positions (`cachedOwn`, what an earlier job read of them; else read by opening
-  ## the file again with `ownOpen` when `geometry.own`, tried again by every job until read),
-  ## and posted
+  ## own header positions, only when `geometry.own`: `cachedOwn`, what an earlier job read of
+  ## them, else read by opening the file again with `ownOpen`, tried again by every job until
+  ## read. Without `geometry.own` the position check does not judge. They are posted
   ## first, on their own (`qcGeometryOnly`, with what was read), so a record whose samples
   ## cannot be read, or whose read hangs, still has them.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -479,7 +479,8 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     {.cast(gcsafe).}:
       template f: untyped = file[]
       revision = f.keysRevision
-      var ownHeaders = cachedOwn
+      # kept headers too only when wanted: without them the check says why it did not judge
+      var ownHeaders = if geometry.own: cachedOwn else: OwnHeaders()
       var fresh = false
       if geometry.own and ownHeaders.rows.len != traces.len:
         ctx.setPhase "reading the record's own header positions"
