@@ -1,7 +1,8 @@
 ## Keyed R/S contributions from one recording. The scan supplies the
 ## effective gather kind, joined trace keys and measurements in file order.
-## Rows are keyed within a pinned shot log and receiver roster. Presence uses
-## shot/receiver pairs; trace quality also distinguishes the component.
+## A shot is keyed by its time (UTC microseconds), never by a log index or a
+## row number (D386). Presence uses shot/receiver pairs; trace quality also
+## distinguishes the component.
 
 import std/[math, options, sets, tables]
 import parseSEG
@@ -46,22 +47,24 @@ type
 
   JobCountRows* = object                           ## A file's measured rows and diagnostic counts.
     path*: string ## The recording path carried with row contributions and diagnostics.
-    sources*: Table[int, JobCountRow]              ## Zero-based row in the pinned shot log.
+    sources*: Table[int64, JobCountRow]            ## Shot time, UTC microseconds since 1970.
     receivers*: Table[StationKey, JobCountRow]     ## Rounded line and point, index zero.
-    ownedSources*: HashSet[int]                    ## Matched shot gathers, including measured zero.
+    ownedSources*: HashSet[int64]                  ## Matched shot times, including measured zero.
     ownedReceivers*: HashSet[StationKey]           ## Matched sliced receiver gathers.
     issues*: Table[(JobCountIssue, string), int64] ## Counts by category and reason.
 
-  JobCountPlan* = object ## Pinned log index and roster, reusable for a file selection.
+  JobCountPlan* = object            ## Timed shots of one log, found by time, and the receiver roster.
     index: ShotIndex
     shots: seq[ShotState]
+    byTime: Table[int64, ShotState] ## first shot kept when a time is repeated (D386)
     receivers: HashSet[StationKey]
 
   ShotState = object
     valid, timed: bool
     station: StationKey
+    time: int64
 
-  StationPair = tuple[shot: int, receiver: StationKey]
+  StationPair = tuple[shot: int64, receiver: StationKey] ## `shot` is the time, not a row.
 
   ComponentId = range[0..260]
   ComponentSet = set[ComponentId]
@@ -87,13 +90,18 @@ func placed(station: StationKey): bool =
 
 proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
     hasStatusColumn: bool): JobCountPlan =
-  ## Snapshot the timed log and imported R membership. Indices on R collapse
-  ## to one station. The station roster may come from an imported preplot.
+  ## Snapshot the timed shots and imported R membership. A shot's key is its
+  ## time, never a log index or a row number. Indices on R collapse to one
+  ## station. The station roster may come from an imported preplot.
   result.index = buildShotIndex(log)
   for shot in log.rows:
     let station = stationKey(shot.sourceLine, shot.shotPoint, 0)
-    result.shots.add ShotState(valid: shotValid(shot.status, hasStatusColumn),
-      timed: shot.timeUtcUs.isSome, station: station)
+    let timed = shot.timeUtcUs.isSome
+    let time = if timed: shot.timeUtcUs.get else: 0'i64
+    let state = ShotState(valid: shotValid(shot.status, hasStatusColumn),
+      timed: timed, station: station, time: time)
+    result.shots.add state
+    if timed and time notin result.byTime: result.byTime[time] = state
   for receiver in receivers:
     let key = stationKey(receiver.line, receiver.point, 0)
     if key.placed: result.receivers.incl key
@@ -164,9 +172,15 @@ proc noteUnlisted(b: var JobCountBuild; pair: StationPair; reason: string) =
   if b.workspace.changes == 1:
     b.issue(jciUnlisted, reason)
 
-func timedRow(plan: JobCountPlan; query: ShotQuery): int =
+func shotKey(plan: JobCountPlan; query: ShotQuery): Option[int64] =
+  ## The matched shot's time, or none when the match is missing or untimed.
   let matched = plan.index.match(query)
-  if matched.rule == mrNumbers: -1 else: matched.row
+  if matched.row < 0 or matched.rule == mrNumbers: return
+  let shot = plan.shots[matched.row]
+  if shot.timed: result = some(shot.time)
+
+func stateOf(plan: JobCountPlan; time: int64): ShotState =
+  plan.byTime.getOrDefault(time)
 
 func reportingKind(keys: TraceKeys): ComponentKind =
   if keys.traceCode == 0: kindOf(keys.sensorType)
@@ -231,26 +245,27 @@ proc addShotGather*(b: var JobCountBuild; plan: JobCountPlan; shot: ShotQuery;
     calls: JobShotCalls; traces: openArray[JobTraceObservation]) =
   ## Reduce one shot gather. Use queryOfTrace for the gather's shot query and
   ## jobShotCalls for the X selection. Submit each gather with its own calls.
-  let row = plan.timedRow(shot)
-  if row < 0:
-    b.issue(jciUnmatched, "shot has no unique timed log row")
+  let key = plan.shotKey(shot)
+  if key.isNone:
+    b.issue(jciUnmatched, "shot has no unique time")
   elif calls.record < 0:
     b.issue(jciUnmatched, calls.why)
   else:
-    b.rows.ownedSources.incl row
+    let time = key.get
+    b.rows.ownedSources.incl time
     for (line, point) in calls.receivers:
-      discard b.call.runPair((row, stationKey(line, point, 0)))
+      discard b.call.runPair((time, stationKey(line, point, 0)))
     for trace in traces:
       if trace.keys.isSeismic:
         let receiver = stationKey(trace.keys.rcvLine, trace.keys.rcvPoint, 0)
         if not receiver.placed:
           b.issue(jciUnplaced, "trace has no receiver station")
         elif (receiver.line, receiver.point) notin calls.receivers:
-          b.noteUnlisted((row, receiver), "receiver is outside the shot calls")
+          b.noteUnlisted((time, receiver), "receiver is outside the shot calls")
         elif receiver notin plan.receivers:
           b.issue(jciUnplaced, "called receiver is absent from the survey roster")
         else:
-          b.observe((row, receiver), trace)
+          b.observe((time, receiver), trace)
 
 proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: SurveyGeometry;
     station: StationKey; traces: openArray[JobTraceObservation]) =
@@ -269,28 +284,32 @@ proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: Surv
       for i in 0 ..< run.stations:
         let source = run.station(i)
         for row in plan.index.rowsAtStation(source.line, source.point):
-          if plan.shots[row].timed: discard b.call.runPair((row, receiver))
+          let shot = plan.shots[row]
+          if shot.timed: discard b.call.runPair((shot.time, receiver))
     if not found:
       b.issue(jciUnmatched, NoORecord)
       return
     b.rows.ownedReceivers.incl receiver
   for trace in traces:
     if trace.keys.isSeismic:
-      let row = plan.timedRow(trace.shot)
-      let pair = (row, receiver)
-      let source = stationKey(trace.keys.srcLine, trace.keys.srcPoint, 0)
-      if row < 0:
-        b.issue(jciUnmatched, "trace has no unique timed log row")
-      elif not plan.shots[row].station.placed:
-        b.issue(jciUnplaced, "timed log shot has no source station")
-      elif not source.placed:
-        b.issue(jciUnplaced, "trace has no source station")
-      elif source != plan.shots[row].station:
-        b.issue(jciUnmatched, "trace source station differs from the timed log shot")
-      elif not b.called.runPair(pair):
-        b.noteUnlisted(pair, "shot is outside the receiver calls")
+      let key = plan.shotKey(trace.shot)
+      if key.isNone:
+        b.issue(jciUnmatched, "trace has no unique time")
       else:
-        b.observe(pair, trace)
+        let time = key.get
+        let pair = (time, receiver)
+        let logged = plan.stateOf(time)
+        let source = stationKey(trace.keys.srcLine, trace.keys.srcPoint, 0)
+        if not logged.station.placed:
+          b.issue(jciUnplaced, "timed shot has no source station")
+        elif not source.placed:
+          b.issue(jciUnplaced, "trace has no source station")
+        elif source != logged.station:
+          b.issue(jciUnmatched, "trace source station differs from the timed shot")
+        elif not b.called.runPair(pair):
+          b.noteUnlisted(pair, "shot is outside the receiver calls")
+        else:
+          b.observe(pair, trace)
 
 proc tally(counts: var JobTraceCounts; m: Measurement) =
   inc counts.traces
@@ -339,10 +358,10 @@ proc countMissingComponents[K](rows: var Table[K, JobCountRow];
         if kinds == {kind}:
           inc rows[key].components[kind].missingComponents
 
-func sourceComponentPlan(sources: ComponentPopulation[int]; plan: JobCountPlan): ComponentSet =
+func sourceComponentPlan(sources: ComponentPopulation[int64]; plan: JobCountPlan): ComponentSet =
   var stations: Table[StationKey, ComponentSet]
-  for shot, seen in sources.present:
-    let station = plan.shots[shot].station
+  for time, seen in sources.present:
+    let station = plan.stateOf(time).station
     if station.placed:
       let previous = stations.mgetOrPut(station, {})
       stations[station] = previous + seen
@@ -353,7 +372,7 @@ proc countPair(row: var JobCountRow; present: int64) =
   inc row.loaded, present
 
 proc columnPair(stmt: Statement): StationPair =
-  (int(stmt.columnInt(0)), StationKey(line: stmt.columnFloat(1), point: stmt.columnFloat(2)))
+  (stmt.columnInt(0), StationKey(line: stmt.columnFloat(1), point: stmt.columnFloat(2)))
 
 proc columnMeasurement(stmt: Statement): Measurement =
   result.kind = ComponentKind(stmt.columnInt(4))
@@ -383,7 +402,7 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
     let pair = calls.columnPair()
     let present = calls.columnInt(3)
     result.sources.mgetOrPut(pair.shot, JobCountRow()).countPair(present)
-    if plan.shots[pair.shot].valid and pair.receiver in plan.receivers:
+    if plan.stateOf(pair.shot).valid and pair.receiver in plan.receivers:
       result.receivers.mgetOrPut(pair.receiver, JobCountRow()).countPair(present)
   # Rowid keeps the first occurrence order, including keys whose copy was replaced.
   let observations = b.workspace.prepare("""
@@ -391,7 +410,7 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
       noisy_tested, noisy, weak_tested, weak, duplicates
     FROM observations ORDER BY rowid
     """)
-  var sources: ComponentPopulation[int]
+  var sources: ComponentPopulation[int64]
   var receivers: ComponentPopulation[StationKey]
   var duplicates = 0'i64
   while observations.step():
@@ -400,7 +419,7 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
     let component = ComponentId(observations.columnInt(3))
     result.sources[pair.shot].tally(m.kind, m)
     sources.noteComponent(pair.shot, component, m.kind)
-    if plan.shots[pair.shot].valid:
+    if plan.stateOf(pair.shot).valid:
       result.receivers[pair.receiver].tally(m.kind, m)
       receivers.noteComponent(pair.receiver, component, m.kind)
     inc duplicates, observations.columnInt(13)

@@ -1,4 +1,5 @@
-## Reduce shot and sliced receiver observations against timed log rows and survey calls.
+## Reduce shot and sliced receiver observations against timed shots and survey calls.
+## Seen to fail when a shot was keyed by its log row instead of its time (D386).
 ## Seen to fail when a duplicate stopped replacing an unusable observation, and when
 ## the validity, call membership, presence and measurement gates were bypassed.
 ## Seen to fail when the SEG-D group index was replaced by its reporting family.
@@ -97,8 +98,9 @@ proc main*() =
     zero.noisy = true
     b.addShotGather(plan, shot, calls, [zero])
     let r = b.finishJobCountRows(plan)
-    doAssert r.path == "shots.sgy" and r.ownedSources == [0].toHashSet
-    let s = r.sources[0]
+    doAssert First in r.sources and 0'i64 notin r.sources, "a shot is keyed by its time, not its row"
+    doAssert r.path == "shots.sgy" and r.ownedSources == [First].toHashSet
+    let s = r.sources[First]
     doAssert s.expected == 4 and s.loaded == 2, "shot presence includes kills and excludes extras"
     doAssert r.issues(jciUnlisted) == 1, "extra receivers are diagnosed"
     doAssert r.issues(jciUnplaced) == 2, "missing receiver keys and roster rows are diagnosed"
@@ -159,14 +161,14 @@ proc main*() =
     doAssert r.receivers[at(1)].expected == 2 and r.receivers[at(1)].loaded == 2,
       "overlapping O covers both timed valid reshoots once"
     doAssert r.receivers[at(1)].all.traces == 4, "unknown codes stay distinct and void traces stay off R"
-    doAssert r.sources.len == 3 and r.sources[0].loaded == 1 and r.sources[1].loaded == 1,
+    doAssert r.sources.len == 3 and r.sources[First].loaded == 1 and r.sources[Again].loaded == 1,
       "only timed called shots are reached"
-    doAssert r.sources[2].expected == 1 and r.sources[2].loaded == 1, "void shots keep S presence"
-    doAssert r.sources[2].all.faults[qfHeaderDead] == 1 and r.sources[2].all.unusable == 1
-    doAssert r.sources[2].all.missingComponents == 0,
+    doAssert r.sources[Void].expected == 1 and r.sources[Void].loaded == 1, "void shots keep S presence"
+    doAssert r.sources[Void].all.faults[qfHeaderDead] == 1 and r.sources[Void].all.unusable == 1
+    doAssert r.sources[Void].all.missingComponents == 0,
       "sliced reshoots at one station cannot establish a missing component"
-    doAssert r.sources[2].all.rmsCount == 0, "header-dead decode failure has no RMS weight"
-    doAssert r.sources[0].all.rmsCount == 1 and r.sources[0].all.rmsSum == 2.0,
+    doAssert r.sources[Void].all.rmsCount == 0, "header-dead decode failure has no RMS weight"
+    doAssert r.sources[First].all.rmsCount == 1 and r.sources[First].all.rmsSum == 2.0,
       "a sliced copy with finite samples supplies RMS after an all-NaN copy"
     doAssert r.issues(jciDuplicate) == 2, "receiver parts deduplicate and auxiliaries are excluded"
     doAssert r.issues(jciUnmatched) == 2 and r.issues(jciUnlisted) == 1,
@@ -201,9 +203,9 @@ proc main*() =
     b.addShotGather(plan, shot, calls, [firstGroup, secondGroup])
     b.addShotGather(plan, shot, calls, [secondGroup, thirdGroup])
     let r = b.finishJobCountRows(plan)
-    doAssert r.sources[0].all.traces == 3, "SEG-D groups with the same sensor family are distinct"
+    doAssert r.sources[First].all.traces == 3, "SEG-D groups with the same sensor family are distinct"
     doAssert r.receivers[at(1)].components[ComponentKind.ckVertical].traces == 3
-    doAssert r.sources[0].loaded == 1 and r.issues(jciDuplicate) == 1
+    doAssert r.sources[First].loaded == 1 and r.issues(jciDuplicate) == 1
 
   block segYComponentAliases:
     var b = initJobCountBuild("aliases.sgy")
@@ -213,7 +215,7 @@ proc main*() =
     secondCode.keys.traceCode = 15
     b.addShotGather(plan, shot, calls, [firstCode, secondCode])
     let r = b.finishJobCountRows(plan)
-    doAssert r.sources[0].components[ComponentKind.ckVertical].traces == 1
+    doAssert r.sources[First].components[ComponentKind.ckVertical].traces == 1
     doAssert r.issues(jciDuplicate) == 1
 
   block traceClockAndXSelection:
@@ -242,7 +244,7 @@ proc main*() =
     b.addShotGather(plan, queryOfTrace(recording, 0, key), selected,
       [JobTraceObservation(keys: key)])
     let r = b.finishJobCountRows(plan)
-    doAssert r.ownedSources == [1].toHashSet and r.receivers[at(1)].loaded == 1,
+    doAssert r.ownedSources == [Again].toHashSet and r.receivers[at(1)].loaded == 1,
       "trace time zero selects the reshoot and X supplies its station calls"
 
   block unmatchedAndMeasuredZero:
@@ -256,14 +258,14 @@ proc main*() =
     b = initJobCountBuild("empty.sgy")
     b.addShotGather(plan, shot, calls, [trace(9)])
     let zero = b.finishJobCountRows(plan)
-    doAssert 0 in zero.ownedSources and zero.sources[0].loaded == 0
+    doAssert First in zero.ownedSources and zero.sources[First].loaded == 0
     doAssert zero.receivers[at(2)].expected == 1 and zero.receivers[at(2)].loaded == 0
 
   block voidShotGather:
     var b = initJobCountBuild("void.sgy")
     b.addShotGather(plan, query(Void, 2), calls, [trace(1)])
     let r = b.finishJobCountRows(plan)
-    doAssert r.ownedSources == [2].toHashSet and r.sources[2].all.nonKilled == 1
+    doAssert r.ownedSources == [Void].toHashSet and r.sources[Void].all.nonKilled == 1
     doAssert r.receivers.len == 0, "void X contributes to the shot and neither R field"
 
   block amplitudesWithoutWeight:
@@ -281,7 +283,7 @@ proc main*() =
     dead.keys.status = tsDead
     dead.rms = some(8.0)
     b.addShotGather(plan, shot, calls, [failed, nonFinite, dead])
-    let source = b.finishJobCountRows(plan).sources[0]
+    let source = b.finishJobCountRows(plan).sources[First]
     doAssert source.loaded == 3 and source.all.unusable == 2
     doAssert source.all.rmsCount == 0, "failed decodes and non-finite measurements carry no weight"
     doAssert source.all.weakTested == 0, "failed decodes cannot be tested for weak"
@@ -299,7 +301,7 @@ proc main*() =
     b.addShotGather(plan, shot, calls, [nonFinite])
     b.addShotGather(plan, shot, calls, [finite, nonFinite])
     let r = b.finishJobCountRows(plan)
-    let source = r.sources[0].all
+    let source = r.sources[First].all
     doAssert source.traces == 1 and r.issues(jciDuplicate) == 2
     doAssert source.rmsCount == 1 and source.rmsSum == 5.0,
       "a copy with finite samples supplies RMS even when the first copy is all NaN"
@@ -312,7 +314,7 @@ proc main*() =
     var live = trace(1)
     live.flags = {afConstant}
     b.addShotGather(plan, shot, calls, [killed, live])
-    let source = b.finishJobCountRows(plan).sources[0].all
+    let source = b.finishJobCountRows(plan).sources[First].all
     doAssert source.faults[qfConstant] == 1,
       "a usable copy keeps its findings even without an RMS measurement"
 
@@ -327,7 +329,7 @@ proc main*() =
     doAssert missing.receivers[at(3)].components[ckInline].missingComponents == 1
     doAssert missing.receivers[at(1)].all.missingComponents == 0
     doAssert missing.receivers[at(3)].all.missingComponents == 1
-    doAssert missing.sources[0].all.missingComponents == 0
+    doAssert missing.sources[First].all.missingComponents == 0
     let wider = JobShotCalls(record: 8, receivers: [(20.0, 1.0), (20.0, 2.0), (20.0, 3.0),
       (20.0, 4.0), (20.0, 9.0)].toHashSet)
     b = initJobCountBuild("components.sgy")
@@ -375,7 +377,7 @@ proc main*() =
     b.addShotGather(plan, query(Again, 1), calls, [inline])
     b.addShotGather(plan, query(Void, 2), calls, [vertical])
     let oneStation = b.finishJobCountRows(plan)
-    doAssert oneStation.sources[2].all.missingComponents == 0,
+    doAssert oneStation.sources[Void].all.missingComponents == 0,
       "reshoots at one source cannot establish a missing component"
 
     b = initJobCountBuild("reshoots.sgy")
@@ -383,7 +385,7 @@ proc main*() =
     b.addShotGather(plan, query(Again, 1), calls, [vertical])
     b.addShotGather(plan, query(Void, 2), calls, [inline])
     let twoStations = b.finishJobCountRows(plan)
-    doAssert twoStations.sources[1].components[ckInline].missingComponents == 1,
+    doAssert twoStations.sources[Again].components[ckInline].missingComponents == 1,
       "two distinct source stations establish a component and each shot is judged"
 
     const Unlocated = 6_000_000'i64
@@ -404,7 +406,7 @@ proc main*() =
     b.addShotGather(majorityPlan, shot, calls, [inline])
     b.addShotGather(majorityPlan, query(Void, 2), calls, [inline])
     let half = b.finishJobCountRows(majorityPlan)
-    doAssert half.sources[4].all.missingComponents == 1,
+    doAssert half.sources[Unplaced].all.missingComponents == 1,
       "component frequency is judged against the distinct placed source stations"
 
   block unusableTies:
@@ -414,7 +416,7 @@ proc main*() =
     var failed = trace(1)
     failed.decodeFailed = true
     b.addShotGather(plan, shot, calls, [zero, failed])
-    let tied = b.finishJobCountRows(plan).sources[0]
+    let tied = b.finishJobCountRows(plan).sources[First]
     doAssert tied.all.unusable == 1 and tied.all.rmsCount == 1,
       "two unusable copies keep the first copy's zero RMS"
 
@@ -439,7 +441,7 @@ proc main*() =
     var dead = trace(1)
     dead.keys.status = tsDead
     b.addShotGather(plan, shot, calls, [killed, dead])
-    let r = b.finishJobCountRows(plan).sources[0]
+    let r = b.finishJobCountRows(plan).sources[First]
     doAssert r.all.traces == 1 and r.all.nonKilled == 1,
       "a non-killed observation establishes the fold numerator even in an unusable tie"
     doAssert r.all.faults[qfHeaderDead] == 0, "quality keeps the first equally unusable copy"
