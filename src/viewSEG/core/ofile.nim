@@ -125,12 +125,14 @@ proc xCounts(g: SurveyGeometry): tuple[stations, channels: int] =
 proc mergedX[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T]): SurveyGeometry =
   ## The X relations of every geometry of `gs` in one, as one file of all their X
   ## records gives them: each geometry's field records numbered on after the ones
-  ## before (two files' records do not meet), each X record as its geometry holds
-  ## it. Only a station's first component is kept (O records have no other), so
-  ## geometries with and without several components per station merge alike; a
-  ## record whose X records share channels is taken channel by channel, each
-  ## channel's station as its own geometry decides. Added a few records at a time:
-  ## nothing but the merged geometry grows with the survey.
+  ## before (two files' records do not meet), each X record's runs copied as its
+  ## geometry holds them. A shared channel stays in every run, so a later source
+  ## of a shared number is not dropped before the records are split by source
+  ## (a channel one source lists twice is still the earlier run's when the O
+  ## records are made). Only a station's first component is kept (O records have
+  ## no other), so geometries with and without several components per station
+  ## merge alike. Added a few records at a time: nothing but the merged geometry
+  ## grows with the survey.
   result = initSurveyGeometry()
   var total = 0
   for g in gs: total += g[].relationCount(rdSource)
@@ -149,29 +151,17 @@ proc mergedX[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T]): Surv
     for rec in g[].records(rdSource): # (ascending)
       if not started: (first, started) = (rec, true)
       last = rec - first + next
-      if g[].relationsDisjoint(rec, rdSource):
-        for run in g[].relationRuns(rec, rdSource):
-          var r = initSpsRelation()
-          r.fieldRecord = last
-          (r.srcLine, r.srcPoint, r.srcIndex) =
-            (run.fixed.line, run.fixed.point, int(run.fixed.index))
-          r.fromChannel = run.fromChannel
-          r.toChannel = run.fromChannel + int64(run.stations - 1) * run.channelStep
-          r.channelIncrement = int(run.channelStep)
-          (r.rcvLine, r.fromReceiver, r.toReceiver, r.rcvIndex) =
-            (run.line, run.firstPoint, run.lastPoint, int(run.index))
-          take r
-      else:
-        for (channel, rel) in g[].relations(rec, rdSource):
-          if rel.component <= 1:
-            var r = initSpsRelation()
-            r.fieldRecord = last
-            (r.srcLine, r.srcPoint, r.srcIndex) =
-              (rel.source.line, rel.source.point, int(rel.source.index))
-            (r.fromChannel, r.toChannel, r.channelIncrement) = (channel, channel, 1)
-            (r.rcvLine, r.fromReceiver, r.toReceiver, r.rcvIndex) = (rel.receiver.line,
-              rel.receiver.point, rel.receiver.point, int(rel.receiver.index))
-            take r
+      for run in g[].relationRuns(rec, rdSource):
+        var r = initSpsRelation()
+        r.fieldRecord = last
+        (r.srcLine, r.srcPoint, r.srcIndex) =
+          (run.fixed.line, run.fixed.point, int(run.fixed.index))
+        r.fromChannel = run.fromChannel
+        r.toChannel = run.fromChannel + int64(run.stations - 1) * run.channelStep
+        r.channelIncrement = int(run.channelStep)
+        (r.rcvLine, r.fromReceiver, r.toReceiver, r.rcvIndex) =
+          (run.line, run.firstPoint, run.lastPoint, int(run.index))
+        take r
     next = last + 1
   if part.relations.len > 0: result.addSps(part, rdSource)
 

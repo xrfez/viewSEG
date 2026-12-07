@@ -24,7 +24,11 @@
 ## receiver's traces were cut into gathers"; with a set of every pair kept for that, "two
 ## files take 43376 KiB at their peak, one 3016 KiB". With only the spread of a source's
 ## lowest record number written, "deriveOFile lost a listed spread of source 11:
-## @[(101.0, 11.0), (102.0, 11.0)]".
+## @[(101.0, 11.0), (102.0, 11.0)]". With a shared X number's channels collapsed
+## before the split by source, "two files drop a source of a shared X number:
+## @[(101.0, 11.0), (102.0, 11.0), (301.0, 33.0), (302.0, 33.0)] against
+## @[(101.0, 11.0), (102.0, 11.0), (201.0, 22.0), (202.0, 22.0), (301.0, 33.0),
+## (302.0, 33.0)]".
 
 import std/[algorithm, os, osproc, sequtils, sets, strutils, tables]
 when defined(linux):
@@ -436,6 +440,41 @@ proc main*() =
     let o = deriveOFile([overlap, overlap], SpsFile())
     doAssert o.summary.overlapped == 2 and o.summary.pairs == 10, $o.summary
     doAssert "left out" in oFileSentences(o.summary, "o.ops", ["a.x", "b.x"])
+
+  block shared_channels_of_two_files:
+    # Record 7 lists source 11 channels 1-2 receivers 101-102 and source 22
+    # channels 1-2 receivers 201-202, in one of two X files; the other lists
+    # source 33 channels 1-2 receivers 301-302. Seen to fail: the two files
+    # wrote 4 pairs and dropped source 22; the same records in one file wrote 6.
+    const H00 = "H00 SPS format version number   SPS 2.1;"
+    let shared = dir / "shared7.x"
+    let other = dir / "other33.x"
+    let both = dir / "shared-both.x"
+    writeFile(shared, [H00, xRec(7, 11, 1, 2, 101, 102),
+      xRec(7, 22, 1, 2, 201, 202)].join("\n") & "\n")
+    writeFile(other, [H00, xRec(1, 33, 1, 2, 301, 302)].join("\n") & "\n")
+    writeFile(both, [H00, xRec(7, 11, 1, 2, 101, 102), xRec(7, 22, 1, 2, 201, 202),
+      xRec(1, 33, 1, 2, 301, 302)].join("\n") & "\n")
+    var files: seq[ref SurveyGeometry]
+    for p in [shared, other]:
+      let g = new SurveyGeometry
+      g[] = geometryOf(p, false)
+      files.add g
+    let whole = new SurveyGeometry
+    whole[] = geometryOf(both, false)
+    let two = deriveOFile(files, SpsFile())
+    let one = deriveOFile([whole], SpsFile())
+    proc heard(rels: seq[SpsRelation]): seq[(float64, float64)] =
+      for r in rels:
+        for p in int(r.fromReceiver) .. int(r.toReceiver):
+          result.add (r.srcPoint, float64(p))
+      result.sort()
+    let got = heard(two.file.relations)
+    let want = heard(one.file.relations)
+    doAssert got == want, "two files drop a source of a shared X number: " & $got &
+      " against " & $want
+    doAssert two.summary.pairs == 6 and one.summary.pairs == 6, $two.summary
+    doAssert two.summary.overlapped == 0, $two.summary
 
   block components_are_counted_in_every_file:
     # One file of one component, one of three per station: the further components of the
