@@ -23,7 +23,8 @@
 ## from an agent: every problem with it is a result with `isError`, never an
 ## exception.
 
-import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
+import std/[algorithm, base64, json, math, monotimes, os, sequtils, sets, strutils, tables,
+  times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
   mapunits, optiondocs,
@@ -33,16 +34,82 @@ from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf,
 from ../core/app/relaunch import startsAgainWords
 import protocol, schema, agenttables
 
+type
+  StatePart* = object  ## One part of the `state` tool, as docs/agent-control.md lists it.
+    name*: string      ## what `parts` calls it
+    about*: string     ## one sentence: what it gives
+    args*: seq[string] ## the arguments it reads, besides `rows` and `offset` of a table part
+    table*: bool       ## a row per survey item: rows only when named, paged by `rows` and `offset`
+
 const
-  ToolNames* = ["command", "state", "headers", "screenshot", "wait"]
-  StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
-    "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
-    "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry",
-    "flaggedStations", "agent", "generate", "references", "shotLog",
-    "componentColours"]
+  StatePartList* = [
+    StatePart(name: "program",
+      about: "The program's folders, theme, versions and author, and the shortcuts when named."),
+    StatePart(name: "fileList",
+      about: "The file list.", args: @["limit"]),
+    StatePart(name: "files",
+      about: "The open files, each with the survey-wide id of its first trace."),
+    StatePart(name: "panels",
+      about: "The Seismic and Aux panels: the file and record shown, view, display, filters, " &
+        "edits and first breaks.", args: @["limit"]),
+    StatePart(name: "selection",
+      about: "The selected and hovered traces.", args: @["limit"]),
+    StatePart(name: "map",
+      about: "The map's view, layers, options, filters and selected points.", args: @["limit"]),
+    StatePart(name: "jobs",
+      about: "The jobs, with their state, progress and error."),
+    StatePart(name: "messages",
+      about: "The newest messages.", args: @["messages", "since"]),
+    StatePart(name: "survey",
+      about: "The survey's layers and missing datum grids."),
+    StatePart(name: "headers",
+      about: "The Headers window: its tab, options and what it has on screen.", args: @["limit"]),
+    StatePart(name: "memory",
+      about: "What is remembered about files, as File memory listed it last.", args: @["limit"]),
+    StatePart(name: "spectra",
+      about: "The live Spectrum panel and the FFT windows, with their curves.", args: @["limit"]),
+    StatePart(name: "displayPresets",
+      about: "The named display presets."),
+    StatePart(name: "plots",
+      about: "The analysis windows (New plot), with their settings and numbers.", args: @["limit"]),
+    StatePart(name: "project",
+      about: "The open project, its data folders and survey, the trace rules and the grid " &
+        "folders."),
+    StatePart(name: "properties",
+      about: "The properties of the file the Seismic window shows."),
+    StatePart(name: "compare",
+      about: "The compare window: slots A and B, the correlation table and the Explain texts."),
+    StatePart(name: "vendorMaps",
+      about: "The vendor header maps, their folders and problems."),
+    StatePart(name: "quality",
+      about: "The Trace quality window's controls."),
+    StatePart(name: "missing",
+      about: "The Missing traces window's controls."),
+    StatePart(name: "picks",
+      about: "The first-break picks of a panel's record, a row per trace.",
+      args: @["panel", "only"], table: true),
+    StatePart(name: "geometry",
+      about: "The stations, positions and offsets of a panel's record, a row per trace.",
+      args: @["panel", "only"], table: true),
+    StatePart(name: "flaggedStations",
+      about: "The stations the last Import survey report flags, a row per station line.",
+      table: true),
+    StatePart(name: "agent",
+      about: "The agent level, what each class of command may do and the writes waiting for an " &
+        "answer."),
+    StatePart(name: "generate",
+      about: "The Explain texts of Generate's previews."),
+    StatePart(name: "references",
+      about: "The open reference windows and the Explain texts of their plots."),
+    StatePart(name: "shotLog",
+      about: "The Shot log window's saved option."),
+    StatePart(name: "componentColours",
+      about: "The component colours.")]
+    ## Every part of `state`, in the order the tool names them.
+  StateParts* = StatePartList.mapIt(it.name)
     ## The parts readers can request from `state`.
-  TableParts = ["picks", "geometry", "flaggedStations"]
-    ## the parts of a row per survey item: rows only when named, paged by `rows` and `offset`
+  TableParts = StatePartList.filterIt(it.table).mapIt(it.name)
+  ToolNames* = ["command", "state", "headers", "screenshot", "wait"]
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
     "jobs", "toolbar", "statusbar", "spectrum", "fft", "compare"]

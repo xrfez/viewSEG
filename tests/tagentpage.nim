@@ -3,6 +3,8 @@
 ## tool tells an agent about what is refused is built from the class table,
 ## names no offered write and does not say that nothing writes a file.
 ## (`tools/agentpage.nim check` is what the first block runs.)
+## The page's table of `state` parts is the program's part list, and every part has
+## one sentence and names only arguments the `state` tool takes.
 ## The page's guide index is the prompt catalogue's, the catalogue's names are unique
 ## and match the Markdown files of docs/user/prompts one to one, and every fenced
 ## example of every guide is a tool call the tool list accepts: a known tool, known
@@ -17,6 +19,12 @@
 ## with "parts" spelt "part" in a guide's example, "no argument \"part\"".
 ## With the receiver guide stopping when the filter is on while the check is computing,
 ## "the guide stops while the check is computing".
+## With a part "stray" added to `StatePartList` and the page not rewritten, "state parts
+## are not the program's". With `partProblems` left out of `checkPage`, "a stale part
+## table passed the check"; with its marker test removed, "a page without parts passed";
+## with its comparison removed, "a part missing from the page passed". With "map"'s
+## sentence emptied, "map has no sentence"; with its argument spelt "limt", "map: no
+## argument limt".
 
 import std/[assertions, json, os, sequtils, sets, strutils, tables]
 import viewSEG/core/[agentlevel, state]
@@ -135,6 +143,23 @@ proc main*() =
     doAssert indexProblems(edited).len == 1, "a changed index description passed"
     doAssert tableProblems(edited).len == 0
     doAssert indexProblems("no markers").len == 1, "a page without an index passed"
+
+  block a_part_the_page_lacks_is_found:
+    let page = readFile(pagePath())
+    let more = @StatePartList & StatePart(name: "stray", about: "A part of no page.")
+    doAssert partProblems(page, more).len == 1, "a part missing from the page passed"
+    doAssert partProblems("no markers") ==
+      @["docs/agent-control.md lacks its state-parts marker lines"], "a page without parts passed"
+    let row = "| `" & StatePartList[0].name & "` |"
+    let edited = page.replace(row, "| `renamed` |")
+    doAssert edited != page
+    doAssert checkProblems(edited).len == 1, "a stale part table passed the check"
+
+  block every_part_is_described:
+    let taken = parseJson(toolList())["tools"][1]["inputSchema"]["properties"]
+    for p in StatePartList:
+      doAssert p.about.endsWith("."), p.name & " has no sentence"
+      for a in p.args: doAssert taken.hasKey(a), p.name & ": no argument " & a
 
   block one_markdown_file_per_guide:
     var files: Table[string, string]

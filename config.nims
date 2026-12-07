@@ -316,8 +316,8 @@ task shortcuts, "Rewrite docs/user/keyboard-shortcuts.md from the shortcut table
 
 task agentpage, "Rewrite the generated tables of docs/agent-control.md":
   ## tools/agentpage.nim: every command kind with its class in core/agentlevel
-  ## and whether the door offers it, and the index of the shipped guides from
-  ## remote/prompts. `nim r tools/agentpage.nim check` only checks;
+  ## and whether the door offers it, the index of the shipped guides from
+  ## remote/prompts, and the parts of `state` from remote/tools. `nim r tools/agentpage.nim check` only checks;
   ## tests/tagentpage.nim does that.
   selfExec "r --hints:off --warnings:off tools/agentpage.nim write"
 
