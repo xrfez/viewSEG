@@ -1267,7 +1267,11 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   were read from, at their path in the project and where they were found, not a same-named
   file only beside the project folder); the list is taken when Export CSV... is clicked and the
   destination is compared with it. Where the store open is the user's own, the tab shows why
-  the read is refused. **At open** (`identify`) the file's stamp
+  the read is refused. The whole shot table is read back by
+  `rqShots` (interactive; `readShotTable`, one transaction, so the rows, the column catalogue
+  and the cells are of one revision); `core/app/shottable` makes of it, on a worker, one
+  immutable view per revision (`ShotTableView`: the shots ascending by time with their stable
+  ids, a follow index and a map layer, `loadShotTableWork`). **At open** (`identify`) the file's stamp
   (size, quick hash, modification time) is read by a job on the interactive lane and looked
   up (`identifyWork`: never on the UI thread; a drive
   that does not answer holds the job, the plot opens as always). Where the file stands is

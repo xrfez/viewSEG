@@ -41,12 +41,19 @@
 ## was not stored"), the question's number ("a stale answer was taken"), the committed
 ## check ("a changed table was not asked again"), the drop in `dropShotLogs` ("Clear shot
 ## log left the question open").
+##
+## The whole table is read back in one transaction (`readShotTable`), ascending by
+## time, each shot with its stable id and one cell per catalogued column; its view
+## (`toShotTableView`) has the shots with NaN for a field no file gave, and a follow
+## index and a map layer of its own. Seen to fail: with the cells put on the row
+## after theirs, `table_read` read "c" at time 10; with the map layer made only
+## through a column map, the view had no layer.
 
-import std/[options, os, strutils]
+import std/[math, options, os, strutils]
 import std/importutils
 from parseSEG import SurveyGeometry, initSurveyGeometry
 import viewSEG/core/[command, jobs, shotlog, shotlogstore, state]
-import viewSEG/core/app/shotimport
+import viewSEG/core/app/[shotimport, shottable]
 import viewSEG/core/records/[jobqueries, schema, storeprotocol]
 from viewSEG/core/records/storethread import ask, jobAskMs
 import viewSEG/core/store/db
@@ -685,6 +692,41 @@ proc main*() =
       doAssert isNull("SELECT fault_spiky FROM job_source WHERE id = " & $back)
       r = merge(input(@[row(50, 0, "e")], fields = {}))
       doAssert r.changes == @[ch(50, svAbsent, svValid)], "no status: " & $r.changes
+    finally:
+      d.close()
+
+  block table_read:
+    var d = open(root / "read.vsdb", RecordsAppId, Migrations)
+    try:
+      proc row(t: int64; note: string; x = NaN): ShotRow =
+        ShotRow(inputRow: 1, timeUtcUs: some(t), valid: 1, statusText: "ok",
+          sourceLine: some(10.0), shotPoint: some(float64(t)),
+          x: (if x == x: some(x) else: none(float64)),
+          y: (if x == x: some(x) else: none(float64)), cells: @[note])
+      let inp = ShotInput(fields: {sfStatus, sfSourceLine, sfShotPoint, sfX, sfY},
+        columns: @[ShotColumn(name: "Note")],
+        rows: @[row(30, "c", 300.0), row(10, "a", 100.0), row(20, "", 200.0)])
+      doAssert d.mergeShotLog(inp, answerShotPlan(d.planShotMerge(inp), false)).committed
+      let t = d.readShotTable()
+      doAssert t.rows.len == 3 and t.ids.len == 3
+      doAssert t.columns == @[ShotColumn(name: "Note")] and t.columnIds.len == 1
+      for k, at in [10'i64, 20, 30]:
+        doAssert t.rows[k].timeUtcUs == some(at), "not ascending by time"
+        let st = d.prepare("SELECT id FROM job_source WHERE time_utc_us = " & $at)
+        doAssert st.step() and st.columnInt(0) == t.ids[k], "the id of " & $at
+      doAssert t.rows[0].cells == @["a"], "time 10 read " & $t.rows[0].cells
+      doAssert t.rows[1].cells == @[""] and t.rows[2].cells == @["c"]
+      doAssert t.rows[0].statusText == "ok" and t.rows[0].valid == 1
+      doAssert t.rows[2].x == some(300.0) and t.rows[0].sequence.isNone
+      let rev = d.prepare("SELECT shot_revision FROM job_meta")
+      doAssert rev.step() and rev.columnInt(0) == t.revision
+      let v = toShotTableView(t)
+      doAssert v.ids == t.ids and v.revision == t.revision
+      doAssert v.view.rows.len == 3 and v.view.rows[1].texts == @[""]
+      doAssert v.view.rows[0].shotPoint == 10.0 and v.view.rows[0].sailLine.isNaN
+      doAssert v.view.rows[0].timeUtcUs == some(10'i64)
+      doAssert v.index != nil, "no follow index"
+      doAssert v.layer != nil, "the view had no layer"
     finally:
       d.close()
 

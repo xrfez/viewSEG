@@ -459,6 +459,73 @@ proc clearShotTable*(db: Database) =
     db.exec "DELETE FROM shot_column"
     db.exec BumpRevisionSql
 
+type
+  StoredShotTable* = object
+    ## The whole shot table at one revision, read in one transaction
+    ## (`readShotTable`): one row per shot, ascending by time. Each row's `cells` hold
+    ## one value per catalogued column ("" when the shot has none); `inputRow` is 0.
+    ## A row's typed fields are as stored: a field no file supplied is none, "" or 1.
+    revision*: int64
+    columns*: seq[ShotColumn] ## the catalogue, by id
+    columnIds*: seq[int64] ## `shot_column.id` of each of `columns`
+    ids*: seq[int64] ## `job_source.id` of each of `rows`: a shot's stable id
+    rows*: seq[ShotRow]
+
+const
+  ReadShotsSql = """
+SELECT id, time_utc_us, source_line, shot_point, point_index, valid, status_text,
+  sequence, file_number, sail_line, source_depth, water_depth, x, y, z, uphole,
+  source_type, source_id
+FROM job_source ORDER BY time_utc_us"""
+  ReadColumnsSql = "SELECT id, role, name FROM shot_column ORDER BY id"
+  ReadCellsSql = "SELECT source_id, column_id, value FROM job_source_text ORDER BY source_id, column_id"
+
+proc optReal(st: Statement; i: int): Option[float64] {.inline.} =
+  if st.columnIsNull(i): none(float64) else: some(st.columnFloat(i))
+
+proc optInt(st: Statement; i: int): Option[int64] {.inline.} =
+  if st.columnIsNull(i): none(int64) else: some(st.columnInt(i))
+
+proc optText(st: Statement; i: int): string {.inline.} =
+  if st.columnIsNull(i): "" else: st.columnText(i)
+
+proc readShotTable*(db: Database): StoredShotTable =
+  ## The shot table, its column catalogue and every cell, read in one transaction so
+  ## that all three are of one revision. Rows are ascending by time.
+  db.alone "readShotTable":
+    result.revision = db.shotRevision
+    var colAt = initTable[int64, int]()
+    let cols = db.prepare(ReadColumnsSql)
+    while cols.step():
+      colAt[cols.columnInt(0)] = result.columns.len
+      result.columnIds.add cols.columnInt(0)
+      result.columns.add ShotColumn(role: cols.optText(1), name: cols.optText(2))
+    var rowAt = initTable[int64, int]()
+    let st = db.prepare(ReadShotsSql)
+    while st.step():
+      let id = st.columnInt(0)
+      rowAt[id] = result.rows.len
+      result.ids.add id
+      result.rows.add ShotRow(timeUtcUs: some(st.columnInt(1)),
+        sourceLine: st.optReal(2), shotPoint: st.optReal(3), pointIndex: st.optInt(4),
+        valid: (if st.columnInt(5) == 1: 1 else: 0), statusText: st.optText(6),
+        sequence: st.optInt(7), fileNumber: st.optInt(8), sailLine: st.optReal(9),
+        sourceDepth: st.optReal(10), waterDepth: st.optReal(11), x: st.optReal(12),
+        y: st.optReal(13), z: st.optReal(14), uphole: st.optReal(15),
+        sourceType: st.optText(16), sourceId: st.optText(17),
+        cells: newSeq[string](result.columns.len))
+    # cells come by (source_id, column_id), the key's order: a shot's cells are one
+    # run, so its row is looked up once per shot, not once per cell
+    let cells = db.prepare(ReadCellsSql)
+    var (id, r) = (int64(-1), -1)
+    while cells.step():
+      let at = cells.columnInt(0)
+      if at != id:
+        id = at
+        r = rowAt.getOrDefault(at, -1)
+      let c = colAt.getOrDefault(cells.columnInt(1), -1)
+      if r >= 0 and c >= 0: result.rows[r].cells[c] = cells.columnText(2)
+
 # --------------------------------------------------------- receivers ---
 
 const

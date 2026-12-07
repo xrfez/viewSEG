@@ -170,6 +170,7 @@ type
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
     rqPage ## `listContents` (bulk); the answer is `rows`
     rqPlan ## `compactionPlan` (bulk); the answer is `rows`
+    rqShots ## `readShotTable` (interactive); the answer is `shotTable`
 
   Request* = object
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
@@ -220,6 +221,7 @@ type
     countPage*: CountPage ## `rqJobCountRead`
     stationPage*: StationPage ## `rqStationAttr`
     foldPage*: FoldTilePage ## `rqFoldTiles`
+    shotTable*: StoredShotTable ## `rqShots`
 
 const
   NoStore* = StoreId(0)
@@ -504,7 +506,7 @@ func whyInvalid*(req: Request): string =
     if req.store == NoStore:
       return "a fold read names no store"
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
-      rqPage, rqPlan:
+      rqPage, rqPlan, rqShots:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =
@@ -512,3 +514,7 @@ func pageRequest*(store: StoreId; limit, offset: int): Request =
 
 func planRequest*(store: StoreId; seenBefore: int64; keep: seq[ContentId]): Request =
   Request(store: store, kind: rqPlan, seenBefore: seenBefore, ids: keep)
+
+func shotsRequest*(store: StoreId): Request =
+  ## The whole shot table of `store`, one revision (`readShotTable`).
+  Request(store: store, kind: rqShots)
