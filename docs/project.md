@@ -730,6 +730,9 @@ reasons for both failed attempts to fit the display. The startup failure log kee
 viewSEG quits before showing the main window.
 
 Files supplied on the command line or dropped at startup wait for the project that opens.
+So does what is asked, in the window or by an agent, while that project is being opened: a
+seismic, survey or shot log file to open or list, and every underlay action (an underlay
+added then is kept in that project).
 The default project never joins Recent projects and reopening the last project skips it.
 **Close project** in the default project changes nothing and says in Messages that it stays open.
 

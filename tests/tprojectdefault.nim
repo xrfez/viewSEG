@@ -14,6 +14,9 @@
 ##   agent, waits and is opened in that project once it is open, also when the project of the
 ##   last run is missing and the default is opened instead; a shot log imported then is the
 ##   project's;
+## - an underlay added or changed while that open is held, from the window or an agent, waits
+##   and is kept in the project, also after a reopen; the agent's answer reads as for any
+##   command that waits (no message, not ignored);
 ## - a project open that is cancelled while its drive does not answer falls back to the
 ##   default and opens the waiting file in it;
 ## - another project asked for while one is being opened is not opened, and the refusal says
@@ -29,6 +32,7 @@
 ## default project" was not in the log. With `apply` not holding the commands of
 ## `WaitKinds` while a project is being opened, "the file opened in the gap was closed"; with
 ## `ckImportShotLog` left out of them, "the shot log imported in the gap was dropped". With
+## `ckUnderlay` left out of them, "the underlay added in the gap was dropped". With
 ## `endProjectWork` only forgetting the open, "a cancelled open did not end in the default".
 ## With the refusal saying the project waits, the log did not hold "is not opened: ask again".
 ## With startup answering the queue instead of abandoning it when no project could open,
@@ -45,10 +49,12 @@
 ##
 ## Quick; headless.
 
-import std/[algorithm, options, os, sequtils, strutils, times]
-import viewSEG/core/[filesystem, inbox, jobs, project, projectjobs, projectnif, shotlog, state]
+import std/[algorithm, json, options, os, sequtils, strutils, times]
+import viewSEG/core/[agentlevels, filesystem, inbox, jobs, project, projectjobs, projectnif, shotlog,
+  state]
 import viewSEG/core/app/defaultproject
-import viewSEG/view/joblist
+import viewSEG/remote/[schema, tools]
+import viewSEG/view/[joblist, underlayrows]
 from viewSEG/core/vendormaps import VendorFolderName, VendorReadmeName
 import utils/[faultyfs, fixtures, waiting]
 
@@ -308,6 +314,51 @@ proc main*() =
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
       doAssert st.shotLogCount == 1, "the shot log imported in the gap was dropped"
       st.finish()
+    block startGapWaitsForAnUnderlay:
+      # An underlay asked while the start's project open is held, from the window or an
+      # agent, waits: it is kept in that project, also after a reopen.
+      let other = fx.dir / "config6"
+      let job = canonical(fx.dir / "Underlaid")
+      createDir(job)
+      writeFile(job / ProjectFileName, projectDocument(ProjectDoc(name: "Underlaid")))
+      let mine = job / "mine.tif"
+      let theirs = job / "theirs.tif"
+      writeFile(mine, "")
+      writeFile(theirs, "")
+      var gate: Gate
+      gate.close()
+      defer: gate.open()
+      var st = start(other)
+      st.agentLevel = alKeep
+      let blocker = st.jobs.submit(JobSpec(title: "Hold the lane", lane: jlInteractive,
+        cancellable: false), proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}: gate.waitAt(ctx))
+      doAssert waitUntil(st.jobs.info(blocker).get.state == jsRunning), "the lane was not held"
+      st.openStartupProject(some(job), coWindow, @[])
+      st.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: mine)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: mine,
+        underlayOpacity: 0.4)
+      var applied = false
+      let answer = parseJson(st.runCommand(Frontend(), $ %*{"kind": "underlay",
+        "underlayDo": "add", "underlayFile": theirs}, applied))
+      let reply = parseJson(answer["content"][0]["text"].getStr)
+      doAssert applied and not answer{"isError"}.getBool and
+        reply == %*{"command": "underlay", "ignored": false, "messages": []},
+        "the agent's answer for a waiting underlay: " & $answer
+      gate.open()
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      doAssert st.project.dir == job, st.project.dir
+      doAssert st.project.doc.underlays.mapIt(it.key).sorted == @[mine, theirs],
+        "the underlay added in the gap was dropped: " & $st.project.doc.underlays.mapIt(it.key)
+      st.finish()
+      var again = start(other)
+      again.openStartupProject(some(job), coWindow, @[])
+      doAssert again.settled(again.inProject and again.jobs.active.len == 0)
+      doAssert again.underlays.len == 2 and again.underlays.find(mine) >= 0 and
+        again.underlays.find(theirs) >= 0, "the underlays did not stay with the project"
+      doAssert again.underlays[again.underlays.find(mine)].entry.opacity == 0.4,
+        "the opacity asked in the gap was not kept"
+      again.finish()
     block startGapWaitsThroughAMissingProject:
       # The project of the last run is missing: the file waits for the default project.
       let segy = canonical(fx.oneTraceSegy())

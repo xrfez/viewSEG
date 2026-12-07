@@ -14198,8 +14198,8 @@ proc retryListing(state: var AppState) =
 
 proc apply*(state: var AppState; cmd: Command) =
   ## Carries out `cmd`. Anything slow it starts runs as a job; `drainInbox`
-  ## takes in the result. A file opened or listed while no project is open and one
-  ## is being opened waits until that open is answered (`WaitKinds`).
+  ## takes in the result. While no project is open and one is being opened, a file to
+  ## open or list, or an underlay action, waits until that open is answered (`WaitKinds`).
   assertUiThread()
   if cmd.kind in {ckJoin, ckUpdateSurvey, ckClearSurvey, ckLoadSurvey} and state.refuseSurveyWork():
     return
