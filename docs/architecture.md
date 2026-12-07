@@ -125,8 +125,9 @@ values. A shot gather owns its source row, a sliced receiver gather its receiver
 already counted are skipped, except that an overwrite of the other side reads them again to
 repair it. Such an overwrite resets a row at its first reach in a selection and leaves rows
 it never reaches. When other bytes replace an owner, the old file's share comes off the
-appended rows and fold bins: exactly where the totals determine it, otherwise as whole units
-spread over its calls, with the rate added to the errors. Nothing calls it yet.
+appended rows and fold bins in full, not clamped to what a row holds: exactly where the totals
+determine it, otherwise as whole units spread over its calls, with the rate added to the errors.
+A row keeps a signed estimated balance. Nothing calls it yet.
 
 ## Trace panels and their roles
 

@@ -149,32 +149,18 @@ template addTo(x, y: untyped) =
 template subtractFrom(x, y: untyped) =
   x = minus(x, y)
 
-template atMost(x, y: untyped) =
-  x = min(x, y)
-
 func applied*(stored: JobStoredRow; change: JobRowChange): JobStoredRow =
   ## The row after the change. Raises ValueError past the 64-bit or finite range.
   result = stored
   zipRows(result.counts, change.counts, addTo)
   zipRows(result.errors, change.errors, addTo)
 
-func without(stored: JobCountRow; share: JobCountRow): JobCountRow =
-  ## What can be taken off: never more than the row holds. A sum whose last
-  ## trace goes, goes with it.
-  result = share
-  zipRows(result, stored, atMost)
-  template emptied(taken, held: untyped) =
-    if taken.rmsCount > 0 and taken.rmsCount == held.rmsCount:
-      taken.rmsSum = held.rmsSum
-  emptied(result.all, stored.all)
-  for kind in ckHydrophone .. ckCrossline:
-    emptied(result.components[kind], stored.components[kind])
-
 func rowChange*(stored: JobStoredRow; action: JobRowAction; incoming: JobCountRow;
     share = JobShare()): JobRowChange =
-  ## The signed change `action` gives a row. `share` is first taken off an added
-  ## row, as far as the row holds it, and its errors are charged. A set row ends
-  ## as `cleanRow(incoming)` and a kept row does not change.
+  ## The signed change `action` gives a row. `share` is taken off an added row
+  ## in full, the figures this file credited, even past what the row holds, and
+  ## its errors are charged. A set row ends as `cleanRow(incoming)` and a kept
+  ## row does not change.
   case action
   of jraKeep:
     discard
@@ -185,7 +171,7 @@ func rowChange*(stored: JobStoredRow; action: JobRowAction; incoming: JobCountRo
     zipRows(result.errors, stored.errors, subtractFrom)
   of jraAdd:
     result = JobRowChange(counts: incoming, errors: share.errors)
-    zipRows(result.counts, stored.counts.without(share.counts), subtractFrom)
+    zipRows(result.counts, share.counts, subtractFrom)
 
 func part(total, opportunities: int64; position: Natural): int64 =
   ## The whole number of `total` that falls to opportunity `position`, spread

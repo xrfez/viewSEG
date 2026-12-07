@@ -1,7 +1,7 @@
 ## The R and S switches of an add and the signed row changes they give.
 ## Seen to fail when: bytes already taken, or already counted, were counted
 ## again; an unreached row was written or a row was reset twice; a share larger
-## than the row was taken off; a figure past the 64-bit or finite range was
+## than the row was left on it; a figure past the 64-bit or finite range was
 ## accepted; a share was told exact with other calls, with an error or from a
 ## total that is not one per call; a fold change was not netted or listed nothing; a sum
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
@@ -155,18 +155,31 @@ proc main*() =
     doAssert share.counts == JobCountRow()
     doAssert share.errors.loaded == 1 and share.errors.expected == 1
 
+  block partialFileComesOff:
+    # Shot calls A and B, a trace only at A. The whole loaded unit falls on B,
+    # which holds none: it still comes off, so the two rows sum to what they
+    # were before the file.
+    let owner = cleanRow(row(2, 1))
+    var a = cleanRow(row(1, 1))
+    var b = cleanRow(row(1, 0))
+    a = a.after(jraAdd, JobCountRow(), oldShare(owner, 2, 0))
+    b = b.after(jraAdd, JobCountRow(), oldShare(owner, 2, 1))
+    doAssert a.counts.loaded + b.counts.loaded == 0, "loaded taken off is 0 and A stays 1"
+    doAssert a.counts.all.nonKilled + b.counts.all.nonKilled == 0
+    doAssert a.errors.loaded == 0.5 and b.errors.loaded == 0.5
+
   block neverBelowEmpty:
-    # The row holds less than the estimate: only that comes off, still charged.
+    # The row holds less than the share: the share still comes off, signed.
     var share = oldShare(cleanRow(row(1, 1, rms = 9)), 1, 0)
     share.errors.loaded = 1
     let stored = cleanRow(row(1, 0))
     let emptied = stored.after(jraAdd, JobCountRow(), share)
-    doAssert emptied.counts.loaded == 0 and emptied.counts.all.rmsSum == 0
+    doAssert emptied.counts.loaded == -1 and emptied.counts.all.rmsSum == -9
     doAssert emptied.counts.expected == 0 and emptied.errors.loaded == 1
-    # The last trace takes the whole sum with it, whatever the old mean was.
+    # The debit is the credited sum, not whatever mean the row holds.
     let last = cleanRow(row(1, 1, rms = 12)).after(jraAdd, JobCountRow(),
       oldShare(cleanRow(row(1, 1, rms = 9)), 1, 0))
-    doAssert last.counts.all.rmsSum == 0 and last.counts.components[ckVertical].rmsSum == 0
+    doAssert last.counts.all.rmsSum == 3 and last.counts.components[ckVertical].rmsSum == 3
 
   block range:
     var big = cleanRow(JobCountRow(loaded: high(int64)))
