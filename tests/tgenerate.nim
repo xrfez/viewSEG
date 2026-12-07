@@ -1,4 +1,5 @@
-## Generate a reference: taper shape, phase, a preview that keeps every peak,
+## Generate a reference: taper shape, phase, a preview that keeps every peak, a refusal
+## from the window and the agent while the index cannot be read,
 ## and settings an older archive does not name.
 ##
 ## Seen to fail: with `signalBand` taking every Nth sample (a stride of 4 lands
@@ -13,12 +14,13 @@
 ## to t=0, "t=0 shows" a later peak instead of the true sample; with a
 ## negative taper clamped to 0, "got \"\"" instead of processSEG's message.
 
-import std/[json, math, os, strutils]
+import std/[algorithm, json, math, os, sequtils, strutils]
 import processSEG/fft/spectrum
 import processSEG/vibroseis/[sweep, taper]
-import viewSEG/core/[references, state]
+import viewSEG/core/[agentlevels, filesystem, persist, references, state]
 import viewSEG/view/curveplot
-import viewSEG/remote/schema
+import viewSEG/remote/[schema, tools]
+import utils/[faultyfs, waiting]
 
 proc tempDir(): string =
   result = getTempDir() / "viewSEG-tgenerate-" & $getCurrentProcessId()
@@ -30,6 +32,18 @@ proc removeTemp(dir: string) =
 proc base(): GeneratedReference =
   GeneratedReference(law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 1000, dtMs: 2,
     taperStartMs: 200, taperEndMs: 200, amplitude: 1, taperShape: tpCos2)
+
+proc folderBytes(folder: string): seq[string] =
+  ## Every file in `folder`, by name, with its bytes: read past the file-system hook.
+  result = @[]
+  for kind, p in walkDir(folder):
+    if kind == pcFile: result.add p.extractFilename & "=" & readFile(p)
+  result.sort()
+
+proc saidCount(st: AppState; part: string): int =
+  result = 0
+  for e in st.log:
+    if part in e.text: inc result
 
 proc main*() =
   block envelope_keeps_every_peak:
@@ -308,6 +322,74 @@ proc main*() =
     doAssert c.refGenerate.taperParam == 8
     doAssert c.refGenerate.phaseDeg == 180
     doAssert c.refGenerate.f1Hz == 8, "a later field wiped the ones already read"
+
+  block an_unreadable_index_is_refused_by_the_window_and_the_agent:
+    # A project's archive whose index.nif cannot be read: the window's generate, rule and
+    # copy, and the agent's generate, rename and delete are each refused with the file's
+    # name, and the folder is left byte for byte. Seen to fail: with `readForChange`
+    # reading through `loadIndex` (as it did), "the window's generate changed the folder".
+    let dir = tempDir() / "unreadable"
+    let cfg = dir / "config"
+    createDir(cfg)
+    var st = initAppState()
+    st.keepSettingsIn(cfg, loadSettings(cfg / SettingsFileName))
+    st.rememberFilesIn(cfg)
+    doAssert st.settle(st.referencesLoaded), "the main archive was not read"
+    var g = base()
+    g.name = "in main"
+    st.apply Command(kind: ckGenerateReference, refGenerate: g)
+    doAssert st.settle(st.references.entries.anyIt(it.name == "in main")),
+      st.log[st.log.len - 1].text
+    let mainId = st.references.entries[0].id
+    st.apply Command(kind: ckNewProject, projectPath: dir / "job")
+    doAssert st.settle(st.inProject and st.referencesLoaded), st.log[st.log.len - 1].text
+    g.name = "keep one"
+    st.apply Command(kind: ckGenerateReference, refGenerate: g)
+    doAssert st.settle(st.references.entries.anyIt(it.name == "keep one")),
+      st.log[st.log.len - 1].text
+    let id = st.references.entries.filterIt(it.name == "keep one")[0].id
+    let folder = st.referencesHome
+    let before = folderBytes(folder)
+    let said = indexPath(folder) & " cannot be read: "
+    install()
+    fault(indexPath(folder), fkFail, {foOpen, foRead})
+    defer:
+      releaseAll()
+      setFsHook(nil)
+      setIoHook(nil)
+    var n = 0
+    template refused(what: string; act: untyped) =
+      act
+      inc n
+      doAssert st.settle(st.saidCount(said) == n), "the " & what & " was not refused: " &
+        st.log[st.log.len - 1].text
+      doAssert folderBytes(folder) == before, "the " & what & " changed the folder"
+    g.name = "second"
+    refused("window's generate"):
+      st.apply Command(kind: ckGenerateReference, refGenerate: g)
+    refused("window's rule"):
+      st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "each record",
+        trace: 1, startMs: 0, spanMs: 200))
+    refused("window's copy"):
+      st.apply Command(kind: ckCopyReference, refId: mainId)
+    let fe = Frontend()
+    st.agentLevel = alKeep
+    var applied = false
+    refused("agent's generate"):
+      discard st.runCommand(fe, $ %*{"kind": "generate reference", "refGenerate": {
+        "name": "third", "law": "linear", "f1Hz": 8, "f2Hz": 40, "durationMs": 200,
+        "dtMs": 2, "amplitude": 1}}, applied)
+      doAssert applied
+    refused("agent's rename"):
+      discard st.runCommand(fe, $ %*{"kind": "rename reference", "refId": id,
+        "refNewName": "renamed"}, applied)
+      doAssert applied
+    refused("agent's delete"):
+      discard st.runCommand(fe, $ %*{"kind": "delete reference", "refId": id}, applied)
+      doAssert applied
+    doAssert st.saidCount("Generated the reference \"second\"") == 0
+    discard st.shutdown()
+    removeTemp(dir.parentDir)
 
   echo "tgenerate: ok"
 

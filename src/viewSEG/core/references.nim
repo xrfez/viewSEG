@@ -1214,20 +1214,33 @@ proc noteOrphans(folder: string; index: var ReferenceIndex) =
     index.problems.add ($n & (if n == 1: " reference file is" else: " reference files are") &
       " not in the index")
 
+proc indexText(path: string): string =
+  ## The text of the index file at `path`. Raises `IOError` naming the file
+  ## when it is there but cannot be read (permissions, a failing drive).
+  try:
+    result = fs.readFile(path)
+  except IOError as e:
+    raise newException(IOError, path & " cannot be read: " & e.msg)
+
+proc readIndex(folder: string): ReferenceIndex =
+  ## `loadIndex`, but an index file that cannot be read raises `IOError`.
+  let path = indexPath(folder)
+  if not fs.fileExists(path): return ReferenceIndex(version: ReferenceVersion)
+  result = readIndexDoc(indexText(path), path)
+  markMissing(folder, result)
+  noteOrphans(folder, result)
+
 proc loadIndex*(folder: string): ReferenceIndex {.gcsafe.} =
   ## The archive in `folder`. A missing folder is an empty archive. A
   ## document that is not one is `damaged` (the file is left as it was) and
   ## its problem is said; an entry that cannot be used is left out and said.
-  ## A SEG-Y file that is not there marks its entry `missing`.
+  ## A SEG-Y file that is not there marks its entry `missing`. An index file
+  ## that cannot be read is an empty archive whose problem says why.
   assertWorkerThread()
-  let path = indexPath(folder)
-  if not fs.fileExists(path): return ReferenceIndex(version: ReferenceVersion)
   try:
-    result = readIndexDoc(fs.readFile(path), path)
+    result = readIndex(folder)
   except IOError as e:
-    return ReferenceIndex(problems: @[path & " cannot be read: " & e.msg])
-  markMissing(folder, result)
-  noteOrphans(folder, result)
+    result = ReferenceIndex(problems: @[e.msg])
 
 proc writeAtomic(path, text: string) =
   ## `text` written to `path`: a temporary file beside it, flushed, then
@@ -1235,9 +1248,10 @@ proc writeAtomic(path, text: string) =
   fs.writeTextAtomic(path, text)
 
 proc writeIndex*(folder: string; index: ReferenceIndex) {.gcsafe.} =
-  ## Writes `index` atomically. A damaged file already there is moved aside
-  ## (`index.nif.damaged`) first, so a write does not destroy what could not
-  ## be read. A newer version's file is left alone (`ValueError`).
+  ## Writes `index` atomically. A damaged file already there (read, but not
+  ## an index) is moved aside (`index.nif.damaged`) first, so a write does not
+  ## destroy it. A newer version's file is left alone (`ValueError`), and so
+  ## is one that cannot be read (`IOError`): nothing is written.
   assertWorkerThread()
   if index.newer:
     raise newException(ValueError, "the reference index was written by a newer viewSEG: " &
@@ -1245,11 +1259,7 @@ proc writeIndex*(folder: string; index: ReferenceIndex) {.gcsafe.} =
   fs.createDir(folder)
   let path = indexPath(folder)
   if fs.fileExists(path):
-    var prior = ReferenceIndex()
-    try:
-      prior = readIndexDoc(fs.readFile(path), path)
-    except IOError:
-      prior.damaged = true
+    let prior = readIndexDoc(indexText(path), path)
     if prior.damaged:
       let aside = path & ".damaged"
       if fs.fileExists(aside): discard fs.tryRemoveFile(aside)
@@ -1352,8 +1362,10 @@ proc holdArchive(folder: string): FileLock {.gcsafe.} =
   fs.lockFile(path, initDuration(seconds = 2))
 
 proc readForChange(folder: string): ReferenceIndex {.gcsafe.} =
-  ## The index, read again while the archive lock is held.
-  loadIndex(folder)
+  ## The index, read again while the archive lock is held. An index file
+  ## that is there but cannot be read raises `IOError` ("... index.nif cannot
+  ## be read: <why>"), before anything in the folder is changed.
+  readIndex(folder)
 
 proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray[float32];
     origin: ReferenceOrigin): string {.gcsafe.} =
@@ -1361,7 +1373,8 @@ proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray
   ## `ValueError` and writes nothing. The SEG-Y is written first, then the
   ## index, so a failure leaves no index entry for a file that is not there.
   ## The index is read again under the per-user lock, so another writer of
-  ## this archive is not dropped.
+  ## this archive is not dropped. An index file that cannot be read raises
+  ## `IOError` and writes nothing.
   assertWorkerThread()
   var lock = holdArchive(folder)
   defer: fs.unlock(lock)
@@ -1380,6 +1393,7 @@ proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray
 proc storePilotRule*(folder: string; r: PilotRule): string {.gcsafe.} =
   ## Stores the rule `r` names (no samples, no file) and returns its id. A
   ## name already used, or a rule that names no pilot, raises `ValueError`
+  ## and writes nothing; an index file that cannot be read raises `IOError`
   ## and writes nothing.
   assertWorkerThread()
   let bad = pilotProblem(r)
@@ -1411,7 +1425,8 @@ proc renameIn*(folder, id, name: string) {.gcsafe.} =
   ## Renames the reference `id`. A name already used, or no such reference,
   ## raises `ValueError`. The SEG-Y is written again so its textual header
   ## carries the new name. An entry whose file is not a name in the folder
-  ## is left alone.
+  ## is left alone. An index file that cannot be read raises `IOError` and
+  ## changes nothing.
   assertWorkerThread()
   var lock = holdArchive(folder)
   defer: fs.unlock(lock)
@@ -1440,7 +1455,8 @@ proc renameIn*(folder, id, name: string) {.gcsafe.} =
 proc deleteIn*(folder, id: string): string {.gcsafe.} =
   ## Removes the reference `id` and its SEG-Y. Returns its name. No such
   ## reference raises `ValueError`. An entry whose file is not a name in
-  ## the folder is left alone, file and all.
+  ## the folder is left alone, file and all. An index file that cannot be
+  ## read raises `IOError` and changes nothing.
   assertWorkerThread()
   var lock = holdArchive(folder)
   defer: fs.unlock(lock)
@@ -1459,7 +1475,8 @@ proc deleteIn*(folder, id: string): string {.gcsafe.} =
 proc copyInto*(fromFolder, toFolder, id: string): string {.gcsafe.} =
   ## Copies reference `id` from one archive into the other (a new id, the
   ## same name and samples). Returns the new id. A name already in the
-  ## destination raises `ValueError` and copies nothing.
+  ## destination raises `ValueError` and copies nothing, and so does a
+  ## destination index file that cannot be read (`IOError`).
   assertWorkerThread()
   let src = loadIndex(fromFolder)
   let i = src.findId(id)

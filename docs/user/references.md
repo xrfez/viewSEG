@@ -169,6 +169,17 @@ is reported and left alone: it is not opened, renamed, deleted or copied. A SEG-
 in the folder with no index entry (a write that did not finish) is reported once and
 left; it is not deleted.
 
+The index is the file `index.nif` in that folder. When it is there but cannot be read (its
+permissions, a failing drive), the archive lists no reference and says why, and every
+change to it is refused with a message naming the file, "…index.nif cannot be read:
+<reason>": store,
+generate, a trace of each record, rename, delete and copy change nothing in the folder
+(no index is written, nothing is moved aside, no reference file is written), from the
+window, the plots and an agent alike. Make the file readable again and the archive is as
+it was. An index that is read but is not an index document is damaged: rename and delete
+are refused, and the next reference written into the archive (store, generate, a trace of
+each record, copy) moves it aside as `index.nif.damaged` and starts a new index.
+
 The table shows the name, length, sample interval, frequency range (for a generated
 sweep), where it came from, and the date. Click a column heading to sort. The first column
 is the **Use** mark, then the name, which takes the spare width of the window.

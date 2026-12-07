@@ -1,7 +1,8 @@
 ## The reference archive (`core/references`): a folder of one-trace SEG-Y
 ## files and an index, for the program's own archive and for a project's.
 ##
-## Store, list, rename, delete, a name already used, a damaged index, a
+## Store, list, rename, delete, a name already used, a damaged index, an index that
+## cannot be read (every change refused, the folder left as it was), a
 ## missing SEG-Y file, an atomic write, a copy from one archive into
 ## another, and a sweep generated against processSEG called by hand.
 ##
@@ -16,10 +17,10 @@
 ## "the window keeps the sample at 4 ms"; with a damaged index read as
 ## empty and silent, "a damaged index is said".
 
-import std/[math, os, strutils]
+import std/[algorithm, math, os, strutils]
 import parseSEG
 import processSEG/vibroseis/[sweep, taper]
-import viewSEG/core/references
+import viewSEG/core/[filesystem, references]
 
 proc tempDir(): string =
   result = getTempDir() / "viewSEG-treferences-" & $getCurrentProcessId()
@@ -27,6 +28,18 @@ proc tempDir(): string =
 
 proc removeTemp(dir: string) =
   if dirExists(dir): removeDir(dir)
+
+proc unreadableIndex(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## The index of an archive under an "unreadable" folder cannot be opened or read.
+  if op in {foOpen, foRead} and "unreadable" in path and path.endsWith("index.nif"):
+    raise newException(OSError, "permission denied")
+
+proc folderBytes(folder: string): seq[string] =
+  ## Every file in `folder`, by name, with its bytes: read past the file-system hook.
+  result = @[]
+  for kind, p in walkDir(folder):
+    if kind == pcFile: result.add p.extractFilename & "=" & readFile(p)
+  result.sort()
 
 proc main*() =
 
@@ -262,6 +275,59 @@ proc main*() =
     var names: seq[string] = @[]
     for e in loadIndex(folder).entries: names.add e.name
     doAssert names == @["one", "two"], $names
+    removeTemp(dir)
+
+  block an_unreadable_index_changes_nothing:
+    # An index that is there but cannot be read refuses every change and changes nothing;
+    # reading the archive says the problem as before. Seen to fail: with `readForChange`
+    # reading through `loadIndex` (as it did), "the store changed the folder" (its SEG-Y was
+    # written; with the save's guard gone too the index held only "second" and
+    # index.nif.damaged appeared); with `writeIndex` taking such a file as damaged (as it
+    # did), "the save was not refused".
+    let dir = tempDir()
+    let folder = referencesFolder(dir / "unreadable")
+    let other = referencesFolder(dir / "other")
+    let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 1, fromMs: 0,
+      toMs: 2)
+    let pilot = PilotRule(name: "each record", trace: 1, startMs: 0, spanMs: 200)
+    let id = storeSamples(folder, "keep one", 2000, @[1'f32, 2], origin)
+    let away = storeSamples(other, "from away", 2000, @[3'f32, 4], origin)
+    let rule = storePilotRule(other, pilot)
+    let before = folderBytes(folder)
+    doAssert before.len == 2, $before
+    setFsHook(unreadableIndex)
+    template refused(what: string; body: untyped) =
+      var why = ""
+      try:
+        body
+      except IOError as e:
+        why = e.msg
+      doAssert why.startsWith(indexPath(folder) & " cannot be read: permission denied"),
+        "the " & what & " was not refused: " & why
+      doAssert folderBytes(folder) == before, "the " & what & " changed the folder"
+    refused("store"): discard storeSamples(folder, "second", 2000, @[5'f32, 6], origin)
+    refused("pilot rule"): discard storePilotRule(folder, PilotRule(name: "rule two",
+      trace: 2, startMs: 0, spanMs: 200))
+    refused("rename"): renameIn(folder, id, "renamed")
+    refused("delete"): discard deleteIn(folder, id)
+    refused("copy"): discard copyInto(other, folder, away)
+    refused("rule copy"): discard copyInto(other, folder, rule)
+    refused("save"): writeIndex(folder, ReferenceIndex(version: ReferenceVersion))
+    let seen = loadIndex(folder)
+    doAssert seen.entries.len == 0 and seen.problems.len == 1 and not seen.damaged
+    doAssert seen.problems[0].startsWith(indexPath(folder) & " cannot be read: "),
+      $seen.problems
+    setFsHook(nil)
+    doAssert loadIndex(folder).entries.len == 1, "the archive was not kept"
+    # a damaged index (read, but not an index) keeps its handling: changes of an entry are
+    # refused, a store moves it aside and writes a new index
+    writeFile(indexPath(folder), "this is not nif")
+    doAssertRaises ValueError: renameIn(folder, id, "renamed")
+    doAssertRaises ValueError: discard deleteIn(folder, id)
+    let second = storeSamples(folder, "second", 2000, @[5'f32, 6], origin)
+    doAssert readFile(indexPath(folder) & ".damaged") == "this is not nif"
+    let now = loadIndex(folder)
+    doAssert now.entries.len == 1 and now.entries[0].id == second, $now.problems
     removeTemp(dir)
 
   echo "treferences: ok"
