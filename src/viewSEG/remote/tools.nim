@@ -990,7 +990,6 @@ proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
     if n.ready:
       result["noise"] = %*{"area": n.areaWords, "notes": n.notesWords,
         "choice": NoiseChoiceNames[n.asked.choice], "judged": n.judged, "inArea": n.inArea,
-            "outsideTemplate": n.outsideCount,
         "outsideTemplate": n.outsideCount,
         "sensorOrStationUnknown": n.unknown, "incompleteNodes": n.incomplete,
         "noSamples": n.unusable, "notJudged": n.notJudged, "noisy": n.noisy, "weak": n.weak,
