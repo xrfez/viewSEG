@@ -31,6 +31,9 @@ type
     renameFocus: bool
     mainOpen: bool            ## the Main archive header was open last frame
     confirmWasOpen: bool      ## the delete confirmation was showing last frame
+    askSeen: int              ## the state's `indexAskSerial` already asked about
+    overwrite: Command        ## the store or generate "Overwrite index" sends again
+    overwriteWhy: string      ## why its archive's index cannot be read
     genAsk: bool
     genWide: bool             ## the Generate dialog had its settings and plots side by side last frame
     genName: string
@@ -1345,10 +1348,45 @@ func generateExplain*(ui: ReferencesUi): GenerateExplain {.inline.} =
   ## The Generate dialog's preview explanations from the last frame.
   ui.previewExplain
 
+proc drawOverwrite(ui: var ReferencesUi; st: AppState; marks: var Marks): seq[Command] =
+  ## Asks, when a store or generate from a window met an archive index that
+  ## cannot be read or is damaged, whether to overwrite it. "Overwrite index"
+  ## sends that command again, overwriting; Cancel changes nothing.
+  const id = "Reference index###reference-index-overwrite"
+  if st.indexAskSerial != ui.askSeen:
+    ui.askSeen = st.indexAskSerial
+    ui.overwrite = st.indexAsked
+    ui.overwriteWhy = st.indexAskReason
+    igOpenPopup_Str(id.cstring, 0)
+  centreModal(id)
+  igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 30, y: 0),
+    ImVec2_c(x: igGetFontSize() * 40, y: 4000), nil, nil)
+  if not igBeginPopupModal(id.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint): return
+  marks.markWindow("references.overwrite")
+  let name = if ui.overwrite.kind == ckStoreReference: ui.overwrite.refStore.name.strip
+             else: ui.overwrite.refGenerate.name.strip
+  igTextWrapped("%s", "The reference archive's index cannot be read:".cstring)
+  igTextWrapped("%s", ui.overwriteWhy.cstring)
+  igTextWrapped("%s", ("Overwrite index starts a new index holding \"" & name &
+    "\" alone. The references the old index listed leave the archive; their files " &
+    "stay in the folder, and the old index is kept as index.nif.damaged.").cstring)
+  if igButton("Overwrite index", ImVec2_c(x: 0, y: 0)):
+    var again = ui.overwrite
+    again.overwriteIndex = true
+    result.add again
+    igCloseCurrentPopup()
+  marks.mark("references.overwrite.overwrite")
+  igSameLine(0, -1)
+  if igButton("Cancel", ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
+  marks.mark("references.overwrite.cancel")
+  igEndPopup()
+
 proc drawReferences*(ui: var ReferencesUi; title: string; st: AppState; t: Theme;
     marks: var Marks): ReferencesOutput =
-  ## The archive window and the Generate dialog.
+  ## The archive window, the Generate dialog, and the question a broken archive
+  ## index asks.
   result = ui.drawArchive(title, st, t, marks)
   let gen = ui.drawGenerate(st, t, marks)
   result.commands.add gen.commands
   result.commands.add drawStore(ui.fixed, st, t, marks)
+  result.commands.add ui.drawOverwrite(st, marks)

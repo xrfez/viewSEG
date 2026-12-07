@@ -155,6 +155,23 @@ type
     raRuleStored = "rule stored"
     raFailed = "failed"
 
+  IndexRepair* = enum
+    ## What a store does with an index file that cannot be read or is damaged
+    ## (read, but not an index).
+    irNone
+      ## an agent's store: one that cannot be read is refused (`IOError`), a damaged one is
+      ## moved aside by the save
+    irAsk
+      ## a window's store: either is refused with `BrokenIndexError`, so the window can
+      ## offer to overwrite it
+    irOverwrite
+      ## the user chose "Overwrite index": either is moved aside (`index.nif.damaged`) and
+      ## a new index holds the stored reference alone
+
+  BrokenIndexError* = object of IOError
+    ## The archive's index file cannot be read or is damaged (a store asked
+    ## with `irAsk`); the message says why.
+
   RefView* = object
     ## A window showing one reference: its samples against time, and its
     ## amplitude spectrum. Not a follow window: it shows that reference
@@ -215,6 +232,9 @@ type
     ys*: seq[float64]
     hz*: seq[float64]
     amps*: seq[float64]
+    indexBroken*: bool
+      ## raFailed: a window's store or generate met an index that cannot be read or is
+      ## damaged (`BrokenIndexError`)
 
 func referencesFolder*(home: string): string {.inline.} =
   ## The archive folder of a config folder or a project folder.
@@ -907,11 +927,14 @@ proc buildGeneratePreview*(g: GeneratedReference): tuple[samples: seq[float32];
 proc nowText(): string =
   now().utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'")
 
-proc newId(index: ReferenceIndex): string =
+proc newId(index: ReferenceIndex; folder = ""): string =
+  ## A new entry id. With `folder`, an id whose SEG-Y file is already there is passed
+  ## over too (a new index beside the files of the one it replaced).
   let base = "r" & $getTime().toUnix
   var n = index.entries.len + 1
   result = base & "-" & $n
-  while index.findId(result) >= 0:
+  while index.findId(result) >= 0 or
+      (folder.len > 0 and fs.fileExists(folder / result & ".sgy")):
     inc n
     result = base & "-" & $n
 
@@ -1342,12 +1365,13 @@ proc readRawTrace*(file: ptr SeismicFile; path: string; trace: int): seq[float32
   clearCycleRoots()
 
 proc addEntry(index: var ReferenceIndex; name: string; intervalUs: float64;
-    samples: openArray[float32]; origin: ReferenceOrigin): ReferenceEntry =
+    samples: openArray[float32]; origin: ReferenceOrigin; folder = ""): ReferenceEntry =
   ## An entry for samples about to be written. Raises `ValueError` for a
-  ## name already used or empty. Does not write.
+  ## name already used or empty. Does not write. With `folder`, its id names
+  ## no file already there.
   let problem = index.nameProblem(name)
   if problem.len > 0: raise newException(ValueError, problem)
-  let id = newId(index)
+  let id = newId(index, folder)
   result = ReferenceEntry(id: id, name: name.strip, intervalUs: intervalUs,
     samples: samples.len, origin: origin, date: nowText(), file: id & ".sgy")
 
@@ -1367,26 +1391,59 @@ proc readForChange(folder: string): ReferenceIndex {.gcsafe.} =
   ## be read: <why>"), before anything in the folder is changed.
   readIndex(folder)
 
+proc readForStore(folder: string; repair: IndexRepair; fresh: var bool): ReferenceIndex =
+  ## `readForChange` for a store asked with `repair`. An index file that cannot
+  ## be read or is damaged raises `BrokenIndexError` with `irAsk`; with
+  ## `irOverwrite` it gives a new, empty index and sets `fresh`.
+  fresh = false
+  var broken = ""
+  try:
+    result = readForChange(folder)
+    if result.damaged and repair != irNone: broken = result.problems[0]
+  except IOError as e:
+    if repair == irNone: raise
+    broken = e.msg
+  if broken.len > 0:
+    if repair == irAsk: raise newException(BrokenIndexError, broken)
+    fresh = true
+    result = ReferenceIndex(version: ReferenceVersion)
+
+proc setAside(folder, written: string) =
+  ## Moves the index file aside as `index.nif.damaged` (over an older one).
+  ## When that fails, the reference file `written` is removed again and
+  ## `IOError` says why: the folder is as it was.
+  let path = indexPath(folder)
+  try:
+    fs.moveFile(path, path & ".damaged")
+  except CatchableError as e:
+    discard fs.tryRemoveFile(folder / written)
+    raise newException(IOError, path & " could not be set aside as " &
+      ReferenceIndexName & ".damaged: " & e.msg)
+
 proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray[float32];
-    origin: ReferenceOrigin): string {.gcsafe.} =
+    origin: ReferenceOrigin; repair = irNone): string {.gcsafe.} =
   ## Writes a reference and returns its id. A name already used raises
   ## `ValueError` and writes nothing. The SEG-Y is written first, then the
   ## index, so a failure leaves no index entry for a file that is not there.
   ## The index is read again under the per-user lock, so another writer of
-  ## this archive is not dropped. An index file that cannot be read raises
-  ## `IOError` and writes nothing.
+  ## this archive is not dropped. An index file that cannot be read, or is
+  ## damaged, is handled as `repair` says (`IndexRepair`): refused, writing
+  ## nothing, or, with `irOverwrite`, moved aside and replaced by a new index
+  ## holding this reference alone (the files of the old one are left).
   assertWorkerThread()
   var lock = holdArchive(folder)
   defer: fs.unlock(lock)
-  var index = readForChange(folder)
+  var fresh = false
+  var index = readForStore(folder, repair, fresh)
   if index.newer:
     raise newException(ValueError, index.problems.join("; "))
   # A damaged index is moved aside by the save; what could be read is kept.
   index.damaged = false
-  let e = addEntry(index, name, intervalUs, samples, origin)
+  let e = addEntry(index, name, intervalUs, samples, origin, if fresh: folder else: "")
   fs.createDir(folder)
   writeReferenceFile(folder / e.file, e.name, intervalUs, samples, origin)
   index.entries.add e
+  if fresh: setAside(folder, e.file)
   writeIndex(folder, index)
   e.id
 

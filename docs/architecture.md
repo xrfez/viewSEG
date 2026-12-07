@@ -1732,6 +1732,9 @@ type
                              # list, the run's system and the choices still waiting
     relaunch: Relaunch       # core/app/relaunch: a project change as a new start, once
                              # asked for: the project, the make job it waits for
+    refIndexAsk: RefIndexAsk # core/app/refindexask: a window's reference stores and
+                             # generates in flight, the last one whose archive index
+                             # could not be read (the window's "Overwrite index")
     inbox: Inbox             # Poster handles for workers; freed with the last handle
     disk: DiskIo             # core/diskio: the session log, settings and layouts, off this thread
     watch: FolderWatch       # core/watch: the folder listed and the open files, looked at

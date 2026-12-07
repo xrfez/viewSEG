@@ -2,7 +2,8 @@
 ## files and an index, for the program's own archive and for a project's.
 ##
 ## Store, list, rename, delete, a name already used, a damaged index, an index that
-## cannot be read (every change refused, the folder left as it was), a
+## cannot be read (every change refused, the folder left as it was; a window's store asks
+## and may overwrite it, `irAsk` and `irOverwrite`), a
 ## missing SEG-Y file, an atomic write, a copy from one archive into
 ## another, and a sweep generated against processSEG called by hand.
 ##
@@ -33,6 +34,12 @@ proc unreadableIndex(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError
   ## The index of an archive under an "unreadable" folder cannot be opened or read.
   if op in {foOpen, foRead} and "unreadable" in path and path.endsWith("index.nif"):
     raise newException(OSError, "permission denied")
+
+proc unreadableNoAside(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## `unreadableIndex`, and the index cannot be moved aside either.
+  unreadableIndex(op, path)
+  if op == foWrite and "unreadable" in path and path.endsWith("index.nif.damaged"):
+    raise newException(OSError, "read-only folder")
 
 proc folderBytes(folder: string): seq[string] =
   ## Every file in `folder`, by name, with its bytes: read past the file-system hook.
@@ -328,6 +335,71 @@ proc main*() =
     doAssert readFile(indexPath(folder) & ".damaged") == "this is not nif"
     let now = loadIndex(folder)
     doAssert now.entries.len == 1 and now.entries[0].id == second, $now.problems
+    removeTemp(dir)
+
+  block a_broken_index_is_overwritten_only_when_asked:
+    # A window's store (`irAsk`) refuses an index that cannot be read, or a damaged one,
+    # with `BrokenIndexError` and changes nothing; "Overwrite index" (`irOverwrite`) moves
+    # it aside and writes a new index holding the new reference alone, the old references'
+    # files left; when the move fails the folder is left as it was; an agent's store
+    # (`irNone`) is refused as before. Seen to fail: with `readForStore` ignoring `irAsk`
+    # for a damaged index, "the window's store of a damaged index was not refused"; with
+    # `setAside` leaving the written file, "a failed set-aside changed the folder"; with
+    # `newId` not passing over files already there, the same (the old reference's file was
+    # written over, then removed with the failed move: both stores fall in one second).
+    let dir = tempDir()
+    let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 1, fromMs: 0,
+      toMs: 2)
+    for damaged in [false, true]:
+      let folder = referencesFolder(dir / (if damaged: "damaged" else: "unreadable"))
+      let id = storeSamples(folder, "keep one", 2000, @[1'f32, 2], origin)
+      let oldFile = folder / loadIndex(folder).entries[0].file
+      let oldBytes = readFile(oldFile)
+      if damaged: writeFile(indexPath(folder), "this is not nif")
+      let oldIndex = readFile(indexPath(folder))
+      let before = folderBytes(folder)
+      if not damaged: setFsHook(unreadableIndex)
+      var why = ""
+      try:
+        discard storeSamples(folder, "second", 2000, @[5'f32, 6], origin, irAsk)
+      except BrokenIndexError as e:
+        why = e.msg
+      let kind = if damaged: "a damaged" else: "an unreadable"
+      doAssert why.len > 0, "the window's store of " & kind & " index was not refused"
+      if not damaged: doAssert why.startsWith(indexPath(folder) &
+          " cannot be read: permission denied"),
+        why
+      doAssert folderBytes(folder) == before, "the window's store changed the folder"
+      if not damaged:
+        # an agent's store: refused as before, not asked about
+        var agent = ""
+        try:
+          discard storeSamples(folder, "second", 2000, @[5'f32, 6], origin)
+        except BrokenIndexError:
+          agent = "asked"
+        except IOError as e:
+          agent = e.msg
+        doAssert agent.startsWith(indexPath(folder) & " cannot be read: "), agent
+        doAssert folderBytes(folder) == before, "the agent's store changed the folder"
+        setFsHook(unreadableNoAside)
+        var failed = ""
+        try:
+          discard storeSamples(folder, "second", 2000, @[5'f32, 6], origin, irOverwrite)
+        except IOError as e:
+          failed = e.msg
+        doAssert failed.startsWith(indexPath(folder) & " could not be set aside as " &
+          "index.nif.damaged: read-only folder"), failed
+        doAssert folderBytes(folder) == before, "a failed set-aside changed the folder"
+        setFsHook(unreadableIndex)
+      let second = storeSamples(folder, "second", 2000, @[5'f32, 6], origin, irOverwrite)
+      setFsHook(nil)
+      let now = loadIndex(folder)
+      doAssert now.entries.len == 1 and now.entries[0].id == second and
+        now.entries[0].name == "second", $now.entries.len & " " & $now.problems
+      doAssert now.problems == @["1 reference file is not in the index"], $now.problems
+      doAssert readFile(indexPath(folder) & ".damaged") == oldIndex, "the old index was not kept"
+      doAssert second != id and readFile(oldFile) == oldBytes,
+        "the old reference's file was overwritten"
     removeTemp(dir)
 
   echo "treferences: ok"

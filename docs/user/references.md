@@ -175,10 +175,22 @@ change to it is refused with a message naming the file, "…index.nif cannot be 
 <reason>": store,
 generate, a trace of each record, rename, delete and copy change nothing in the folder
 (no index is written, nothing is moved aside, no reference file is written), from the
-window, the plots and an agent alike. Make the file readable again and the archive is as
+window, the plots and an agent alike (a store or Generate from the window then asks
+whether to overwrite the index, below). Make the file readable again and the archive is as
 it was. An index that is read but is not an index document is damaged: rename and delete
-are refused, and the next reference written into the archive (store, generate, a trace of
-each record, copy) moves it aside as `index.nif.damaged` and starts a new index.
+are refused, and the next reference an agent, a trace of each record or a copy writes into
+the archive moves it aside as `index.nif.damaged` and starts a new index.
+
+A store (the plot's Store as reference) or a Generate from the window that meets such an
+index, unreadable or damaged, changes nothing and asks: "The reference archive's index
+cannot be read:", the reason, and two buttons. **Cancel** changes nothing. **Overwrite
+index** keeps the old file beside it as `index.nif.damaged` (over an older one) and starts
+a new index holding the reference being stored or generated alone. The references the old
+index listed leave the archive; their SEG-Y files stay in the folder (the archive says how
+many are not in the index) and the new reference never takes one's file name. If the old
+file cannot be moved aside, the message says so and the folder is left as it was. Only
+this click overwrites: an agent's store or generate, a trace of each record, rename, delete
+and copy are refused as above.
 
 The table shows the name, length, sample interval, frequency range (for a generated
 sweep), where it came from, and the date. Click a column heading to sort. The first column

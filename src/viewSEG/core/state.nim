@@ -147,6 +147,7 @@ import app/comparestate
 import app/defaultproject
 import app/crsstate
 import app/[joinreports, surveycount, surveygrids, surveywork]
+import app/refindexask
 import app/relaunch
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
@@ -1070,6 +1071,8 @@ type
       ## cancelled correlations kept until their jobs end, so the result is freed here
     refViews: seq[RefView] ## windows showing a reference, until closed
     pilotShown: PilotPreview ## the dialog's pilot of the record on show
+    refIndexAsk: RefIndexAsk
+      ## a window's stores and generates in flight, and the last refused for its index
     compare: CompareState
     projectGap: ProjectGap ## the default project, and what waits while no project is open
     relaunch: Relaunch ## a project change as a new start of the program, once asked for
@@ -1812,6 +1815,19 @@ func referencesHome*(state: AppState): string {.inline.} =
 func referencesLoaded*(state: AppState): bool {.inline.} =
   ## Whether the archive in force has been read this run.
   state.refsLoaded
+
+func indexAskSerial*(state: AppState): int {.inline.} =
+  ## Bumps each time a window's store or generate meets an archive index that
+  ## cannot be read or is damaged: the window asks whether to overwrite it.
+  state.refIndexAsk.serial
+
+func indexAsked*(state: AppState): lent Command {.inline.} =
+  ## That store or generate.
+  state.refIndexAsk.asked
+
+func indexAskReason*(state: AppState): string {.inline.} =
+  ## Why that archive's index cannot be read.
+  state.refIndexAsk.reason
 
 func pilotPreview*(state: AppState): lent PilotPreview {.inline.} =
   ## The pilot of the record on show that the Generate dialog asked for.
@@ -15492,6 +15508,13 @@ func shownIntervalMs*(state: AppState): float64 {.inline.} =
   ## `shownDtMs`, for the Generate dialog's default.
   state.shownDtMs
 
+func repairOf(cmd: Command): IndexRepair =
+  ## A broken archive index: an agent's store is refused as before; a window's asks,
+  ## and overwrites when the user chose "Overwrite index".
+  if cmd.origin != coWindow: irNone
+  elif cmd.overwriteIndex: irOverwrite
+  else: irAsk
+
 proc storeReference(state: var AppState; cmd: Command) =
   let why = state.refsWritable
   if why.len > 0:
@@ -15533,11 +15556,13 @@ proc storeReference(state: var AppState; cmd: Command) =
   let g = s.gatherOf(local)
   if g >= 0 and g < s.records.len: record = s.records[g].record
   let span = indexedSpan(s.filePtr, local)
-  discard state.jobs.submit(JobSpec(title: "Store a reference", lane: jlInteractive,
+  let repair = repairOf(cmd)
+  let job = state.jobs.submit(JobSpec(title: "Store a reference", lane: jlInteractive,
     reads: @[s.path]), storeWork(s.filePtr, s.path, s.size, local, cmd.refStore.fromMs,
     cmd.refStore.toMs, span.intervalUs, record, s.name, name, state.refsHome, local + 1,
-    state.reversedOwnOrRule(s, local), edits.shiftOf(local), cmd.refStore.phaseDeg,
+    state.reversedOwnOrRule(s, local), edits.shiftOf(local), cmd.refStore.phaseDeg, repair,
     state.inbox.poster))
+  if repair == irAsk: state.refIndexAsk.sent(job, cmd)
 
 proc generateReference(state: var AppState; cmd: Command) =
   let why = state.refsWritable
@@ -15559,8 +15584,11 @@ proc generateReference(state: var AppState; cmd: Command) =
     if problem.len > 0:
       state.ignore(cmd, problem)
       return
-  discard state.jobs.submit(JobSpec(title: "Generate a reference", lane: jlInteractive),
-    generateWork(g, state.refsHome, state.inbox.poster))
+  let repair = repairOf(cmd)
+  let job = state.jobs.submit(JobSpec(title: "Generate a reference", lane: jlInteractive),
+    generateWork(g, state.refsHome, repair, state.inbox.poster))
+  if repair == irAsk: state.refIndexAsk.sent(job, Command(kind: ckGenerateReference,
+    refGenerate: g))
 
 proc pilotKey(rule: PilotRule; file, record: string; trace: int; flip: bool;
     filters, own: string): string =
@@ -15832,6 +15860,7 @@ proc clearGoneChoice(state: var AppState; name: string; by: CommandOrigin) =
 proc takeReferences(state: var AppState; m: sink Msg) =
   ## A reference job's result.
   let n = m.refNews
+  state.refIndexAsk.answered(m.job, n.indexBroken, n.failure)
   if n.act in {raPilotShown, raViewed} and n.pilotTrace >= 0 and
       state.findTrace(n.pilotTrace) < 0:
     return # a pilot of a file closed since: dropped

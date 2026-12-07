@@ -339,12 +339,16 @@ type
       ## where it came from: a window unless agent control says so
     projectDrop*: bool
       ## Set by the window for a user's drop. A single dropped project can be opened.
+    overwriteIndex*: bool
+      ## Set by the window's "Overwrite index" for a `ckStoreReference` or
+      ## `ckGenerateReference` whose archive index cannot be read or is damaged:
+      ## a new index holding that reference replaces it. Ignored for an agent.
     case kind*: CommandKind
     of ckOpen, ckBrowse, ckLoadSurvey:
       paths*: seq[string]
         ## relative or absolute: one file opens once, however it is named
-      showFirst*: bool                ## ckBrowse: show the first file found in the main panel
-      surveyBusyAtDrop*: bool         ## ckBrowse: a survey operation was active when dropped
+      showFirst*: bool ## ckBrowse: show the first file found in the main panel
+      surveyBusyAtDrop*: bool ## ckBrowse: a survey operation was active when dropped
       quiet*: bool
         ## ckBrowse: a folder that is not there (any more) is said quietly, not
         ## as an error (the folder listed last, listed again at start)

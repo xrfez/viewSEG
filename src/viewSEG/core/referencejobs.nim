@@ -10,8 +10,9 @@ proc post(to: Poster; job: JobId; news: ReferenceNews) =
   clearCycleRoots()
   to.post Msg(job: job, kind: mkReferences, refNews: news)
 
-proc failed(to: Poster; job: JobId; home, msg: string; main = false) =
-  var news = ReferenceNews(home: home, main: main, act: raFailed, failure: msg)
+proc failed(to: Poster; job: JobId; home, msg: string; main = false; broken = false) =
+  var news = ReferenceNews(home: home, main: main, act: raFailed, failure: msg,
+    indexBroken: broken)
   try:
     news.index = loadIndex(home)
   except CatchableError:
@@ -34,12 +35,14 @@ proc listWork*(folder: string; main: bool; to: Poster): JobWork =
 
 proc storeWork*(file: ptr SeismicFile; path: string; size: int64; trace: int;
     fromMs, toMs, intervalUs, record: float64; fileName, name, folder: string;
-    traceShown: int; flip: bool; shiftMs, phaseDeg: float64; to: Poster): JobWork =
+    traceShown: int; flip: bool; shiftMs, phaseDeg: float64; repair: IndexRepair;
+    to: Poster): JobWork =
   ## Reads trace `trace` of the open file as recorded, turns it over when `flip` (the
   ## trace's own reversal), then moves it by `shiftMs` (`applyStoredShift`, positive
   ## later): no filter of any kind, nothing of the plot's. Cuts it to `fromMs` .. `toMs`
   ## (`toMs` below 0: the trace's end), turns the cut over when `phaseDeg` is 180, and
-  ## stores it in the archive `folder`.
+  ## stores it in the archive `folder`, its index handled as `repair` says. An index
+  ## refused with `BrokenIndexError` is posted with `indexBroken`.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading the trace"
     try:
@@ -68,16 +71,20 @@ proc storeWork*(file: ptr SeismicFile; path: string; size: int64; trace: int;
       let origin = ReferenceOrigin(generated: false, fileName: fileName, record: record,
         trace: traceShown, fromMs: usedFrom, toMs: usedTo)
       ctx.setPhase "storing the reference"
-      let id = storeSamples(folder, name, us, cut, origin)
+      let id = storeSamples(folder, name, us, cut, origin, repair)
       var news = ReferenceNews(home: folder, act: raStored, id: id, name: name.strip,
         index: loadIndex(folder))
       post(to, ctx.id, news)
+    except BrokenIndexError as e:
+      failed(to, ctx.id, folder, e.msg, broken = true)
     except CatchableError as e:
       failed(to, ctx.id, folder, e.msg)
 
-proc generateWork*(g: GeneratedReference; folder: string; to: Poster): JobWork =
-  ## Makes the sweep `g` names and stores it. A sweep too long for
-  ## processSEG is refused before any sample is made.
+proc generateWork*(g: GeneratedReference; folder: string; repair: IndexRepair;
+    to: Poster): JobWork =
+  ## Makes the sweep `g` names and stores it, the index handled as `repair`
+  ## says (`storeWork`). A sweep too long for processSEG is refused before any
+  ## sample is made.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "generating the reference"
     try:
@@ -92,10 +99,12 @@ proc generateWork*(g: GeneratedReference; folder: string; to: Poster): JobWork =
         taperParam: g.taperParam, phaseDeg: g.phaseDeg,
         amplitude: (if g.amplitude > 0: g.amplitude else: 1.0), boostDb: g.boostDb,
         filter: g.filter)
-      let id = storeSamples(folder, name, g.dtMs * 1000, samples, origin)
+      let id = storeSamples(folder, name, g.dtMs * 1000, samples, origin, repair)
       var news = ReferenceNews(home: folder, act: raGenerated, id: id, name: name,
         index: loadIndex(folder))
       post(to, ctx.id, news)
+    except BrokenIndexError as e:
+      failed(to, ctx.id, folder, e.msg, broken = true)
     except CatchableError as e:
       failed(to, ctx.id, folder, e.msg)
 

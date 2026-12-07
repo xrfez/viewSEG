@@ -5,10 +5,13 @@
 ## Seen to fail: with the View answer dropped when no file is open, "View with no file open
 ## shows the reference did not happen"; with no Analysis menu, "Analysis > Generate a
 ## reference... did not happen"; with the store item missing from the plot's menu, "the
-## store dialog did not happen".
+## store dialog did not happen". With the question of a broken index not drawn,
+## "an unreadable index asks did not happen"; with its Cancel sending the command to
+## overwrite, "Cancel changed the folder"; with "Overwrite index" sending it without
+## `overwriteIndex`, "Overwrite index replaces the index did not happen" (it asked again).
 
-import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[geometry, state]
+import std/[algorithm, math, monotimes, options, os, strutils]
+import viewSEG/core/[filesystem, geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -27,6 +30,20 @@ proc click(f: FrameInfo; q: Vec2; button = 1) =
   f.moveMouse(q)
   f.pressMouse(q, true, button)
   f.pressMouse(q, false, button)
+
+proc unreadableUntilAside(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## The archive's index cannot be read until it is moved aside: the file written after
+  ## it is a new one.
+  if op == foRead and path.endsWith(DirSep & "references" & DirSep & "index.nif") and
+      not fileExists(path & ".damaged"):
+    raise newException(OSError, "permission denied")
+
+proc folderBytes(folder: string): seq[string] =
+  ## Every file in `folder`, by name, with its bytes: read past the file-system hook.
+  result = @[]
+  for kind, p in walkDir(folder):
+    if kind == pcFile: result.add p.extractFilename & "=" & readFile(p)
+  result.sort()
 
 proc main*() =
 
@@ -194,6 +211,39 @@ proc main*() =
       if f.markOf("references.confirm").size.x > 0:
         if wait mod 6 == 3: f.click(f.markOf("references.confirm.delete").centre)
       else: result = wait > 4 and archiveFocused(f))
+
+    var before: seq[string] = @[]
+    let second = GeneratedReference(name: "second", law: rlLinear, f1Hz: 8, f2Hz: 40,
+      durationMs: 200, dtMs: 2, amplitude: 1)
+    step("an unreadable index asks", proc (f: FrameInfo) =
+      doAssert f.core.references.entries.len == 1, $f.core.references.entries.len
+      before = folderBytes(f.core.referencesHome)
+      setFsHook(unreadableUntilAside)
+      f.apply(Command(kind: ckGenerateReference, refGenerate: second)),
+      proc (f: FrameInfo): bool =
+        f.markOf("references.overwrite").size.x > 0 and wait > 8)
+
+    step("Cancel changes nothing", noop, proc (f: FrameInfo): bool =
+      if f.markOf("references.overwrite").size.x > 0:
+        discard f.clickMark("references.overwrite.cancel")
+      else:
+        result = wait > 30
+        doAssert folderBytes(f.core.referencesHome) == before, "Cancel changed the folder")
+
+    step("the window asks again", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckGenerateReference, refGenerate: second)),
+      proc (f: FrameInfo): bool =
+        f.markOf("references.overwrite").size.x > 0 and wait > 8)
+
+    step("Overwrite index replaces the index", noop, proc (f: FrameInfo): bool =
+      if f.markOf("references.overwrite").size.x > 0:
+        discard f.clickMark("references.overwrite.overwrite")
+      elif f.core.references.entries.len == 1 and
+          f.core.references.entries[0].name == "second":
+        let index = indexPath(f.core.referencesHome)
+        result = fileExists(index & ".damaged") and f.markOf("references.row.0").size.x > 0 and
+          f.markOf("references.row.1").size.x == 0
+        if result: setFsHook(nil))
 
     proc onFrame(f: FrameInfo) =
       inc wait

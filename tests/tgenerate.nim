@@ -1,5 +1,6 @@
 ## Generate a reference: taper shape, phase, a preview that keeps every peak, a refusal
-## from the window and the agent while the index cannot be read,
+## from the window and the agent while the index cannot be read, the window's question
+## and "Overwrite index" for an index that cannot be read or is damaged,
 ## and settings an older archive does not name.
 ##
 ## Seen to fail: with `signalBand` taking every Nth sample (a stride of 4 lands
@@ -39,6 +40,13 @@ proc folderBytes(folder: string): seq[string] =
   for kind, p in walkDir(folder):
     if kind == pcFile: result.add p.extractFilename & "=" & readFile(p)
   result.sort()
+
+proc unreadableUntilAside(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## The index of an "unreadable" project cannot be read until it is moved aside: the file
+  ## written after it is a new one.
+  if op == foRead and "unreadable" in path and path.endsWith("index.nif") and
+      not fileExists(path & ".damaged"):
+    raise newException(OSError, "permission denied")
 
 proc saidCount(st: AppState; part: string): int =
   result = 0
@@ -388,6 +396,100 @@ proc main*() =
       discard st.runCommand(fe, $ %*{"kind": "delete reference", "refId": id}, applied)
       doAssert applied
     doAssert st.saidCount("Generated the reference \"second\"") == 0
+    discard st.shutdown()
+    removeTemp(dir.parentDir)
+
+  block a_broken_index_asks_the_window_and_is_overwritten_on_its_click:
+    # A project's archive whose index.nif cannot be read, then one whose index is damaged:
+    # the window's store and generate are refused, change nothing and are asked about
+    # (`indexAskSerial`, the command and why); the agent's generate, and a command of the
+    # agent that says `overwriteIndex`, are refused as before and asked about by nobody;
+    # the asked generate sent again with `overwriteIndex` leaves an index holding it alone,
+    # the old file as index.nif.damaged. Seen to fail: with the window's store or generate
+    # sent as an agent's (`irNone`), "the window's store was not asked about"; with
+    # `overwriteIndex` moved into the variant's generate branch (where an agent's JSON
+    # could set it), a FieldDefect at the window's store, before the agent's check; with
+    # `repairOf` not looking at the origin, the agent's command that says `overwriteIndex`
+    # overwrote the index (the wait for its refusal saw "Generated the reference \"fourth\"").
+    const root = currentSourcePath().parentDir.parentDir
+    let dir = tempDir() / "overwrite"
+    let cfg = dir / "config"
+    createDir(cfg)
+    var st = initAppState()
+    st.keepSettingsIn(cfg, loadSettings(cfg / SettingsFileName))
+    st.rememberFilesIn(cfg)
+    doAssert st.settle(st.referencesLoaded), "the main archive was not read"
+    let fe = Frontend()
+    st.agentLevel = alKeep
+    for damaged in [false, true]:
+      let kind = if damaged: "damaged" else: "unreadable"
+      st.apply Command(kind: ckNewProject, projectPath: dir / kind)
+      doAssert st.settle(st.inProject and st.referencesLoaded and
+        st.referencesHome.startsWith(dir / kind)), st.log[st.log.len - 1].text
+      st.apply Command(kind: ckShowFile, panel: MainPanel,
+        path: root / "samples" / "land" / "shots.sgy")
+      doAssert st.settle(st.sessions.len >= 1 and st.panel(MainPanel).laidOut)
+      var g = base()
+      g.name = "keep one"
+      st.apply Command(kind: ckGenerateReference, refGenerate: g)
+      doAssert st.settle(st.references.entries.anyIt(it.name == "keep one")),
+        st.log[st.log.len - 1].text
+      let folder = st.referencesHome
+      if damaged: writeFile(indexPath(folder), "this is not nif")
+      else: setFsHook(unreadableUntilAside)
+      let oldIndex = readFile(indexPath(folder))
+      let before = folderBytes(folder)
+      var serial = st.indexAskSerial
+      template asked(what: string; cmdKind: CommandKind; act: untyped) =
+        act
+        doAssert st.settle(st.indexAskSerial == serial + 1), "the window's " & what &
+          " was not asked about (" & kind & "): " & st.log[st.log.len - 1].text
+        inc serial
+        doAssert st.indexAsked.kind == cmdKind and not st.indexAsked.overwriteIndex
+        if not damaged:
+          doAssert st.indexAskReason.startsWith(indexPath(folder) & " cannot be read: "),
+            st.indexAskReason
+        doAssert st.indexAskReason.len > 0
+        doAssert folderBytes(folder) == before, "the window's " & what & " changed the folder"
+      asked("store", ckStoreReference):
+        st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "stored",
+          trace: st.sessions[0].base, fromMs: 0, toMs: -1))
+      doAssert st.indexAsked.refStore.name == "stored"
+      g.name = "second"
+      asked("generate", ckGenerateReference):
+        st.apply Command(kind: ckGenerateReference, refGenerate: g)
+      doAssert st.indexAsked.refGenerate.name == "second"
+      if not damaged:
+        let said = indexPath(folder) & " cannot be read: "
+        var n = st.saidCount(said)
+        var applied = false
+        discard st.runCommand(fe, $ %*{"kind": "generate reference", "refGenerate": {
+          "name": "third", "law": "linear", "f1Hz": 8, "f2Hz": 40, "durationMs": 200,
+          "dtMs": 2, "amplitude": 1}}, applied)
+        doAssert applied
+        doAssert st.settle(st.saidCount(said) == n + 1), st.log[st.log.len - 1].text
+        applied = false
+        let answer = st.runCommand(fe, $ %*{"kind": "generate reference",
+          "overwriteIndex": true, "refGenerate": {"name": "fourth", "law": "linear",
+          "f1Hz": 8, "f2Hz": 40, "durationMs": 200, "dtMs": 2, "amplitude": 1}}, applied)
+        doAssert not applied and "overwriteIndex" in answer, answer
+        doAssert not commandSchema()["properties"].hasKey("overwriteIndex"),
+          "an agent is offered overwriteIndex"
+        g.name = "fourth"
+        st.apply Command(origin: coAgent, kind: ckGenerateReference, refGenerate: g,
+          overwriteIndex: true)
+        doAssert st.settle(st.saidCount(said) == n + 2), st.log[st.log.len - 1].text
+        doAssert st.indexAskSerial == serial, "the agent's generate was asked about"
+        doAssert folderBytes(folder) == before, "the agent's generate changed the folder"
+      var again = st.indexAsked
+      again.overwriteIndex = true
+      st.apply again
+      doAssert st.settle(st.references.entries.len == 1 and
+        st.references.entries[0].name == "second"), st.log[st.log.len - 1].text
+      doAssert st.indexAskSerial == serial
+      setFsHook(nil)
+      doAssert readFile(indexPath(folder) & ".damaged") == oldIndex, "the old index was not kept"
+      doAssert st.saidCount("Generated the reference \"second\"") == (if damaged: 2 else: 1)
     discard st.shutdown()
     removeTemp(dir.parentDir)
 
