@@ -2143,10 +2143,10 @@ a header opens a menu: **Hide this column**, **Clear sort** (the file's order ag
 **Reset columns** (every column shown, in the file's order, at its first width) and a list
 that shows or hides each column. A column mapped to Ignore is not in the grid or in this
 list. The order, the hidden columns, the widths and the sort are kept by the column's header
-name: with a project open, in the project beside the log; and, for every log, in the settings
-as the last layout for that set of headers, so a log read again with the same headers (also
-one that is not stored) comes back as it was left. A column the layout does not know is shown
-at the end.
+name, in the settings as the last layout for that set of headers, so a log read again with the
+same headers comes back as it was left. A project keeps no log, so a project opened again
+shows the shot table's own grid, in time order, without the log's layout. A column the layout
+does not know is shown at the end.
 
 **Follow the plot**, beside **Allow editing**, starts unticked and is remembered.
 While it is ticked, the grid shows the row of the trace under the pointer, of a

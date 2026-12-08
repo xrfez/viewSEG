@@ -2,10 +2,11 @@
 ## click on a header sorts by it; Shift-click adds a further key, and a second Shift-click turns
 ## that key round; each header says its place and direction and the rows come in the sort's order,
 ## ties in file order, while the selection, a click and the marks still name the log's own rows. The
-## sort is made once, not every frame. A header dragged onto another takes its place. The layout
-## (order, sort) is kept in the project: closed (into the default project) and opened again, the
-## grid shows it. The header's menu clears the sort and resets the columns, which brings back the
-## file's order.
+## sort is made once, not every frame. A header dragged onto another takes its place. Closed (into
+## the default project) and opened again, the project brings back its shot table and no log (the
+## table is the log's only home), and the window shows the table's own grid. The layout (order,
+## sort) is kept in the settings for the log's headers: the log imported again shows it. The
+## header's menu clears the sort and resets the columns, which brings back the file's order.
 ##
 ## A menu import in a project stops on the column map before the log is loaded, and a log
 ## with neither GPSTB nor Time (UTC) is not imported. This log has a GPSTB column, and the
@@ -16,8 +17,8 @@
 ## the order of the last key alone; with ties listed in the reverse of the file order,
 ## `twoKeys` listed row 5 before row 1; with the sort built every frame,
 ## `builtOnce` saw the stamp move; with the dragged header dropped where it was,
-## `dragMoves` found the order unchanged; with the layout left out of the project,
-## `reopened` found the file's order back.
+## `dragMoves` found the order unchanged; with the settings' layout not taken by an import,
+## "import it again" found the file's order back.
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -188,11 +189,23 @@ proc main*() =
     step("close the project", proc (f: FrameInfo) = f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool =
       f.core.project.dir == f.core.defaultProjectDir and f.core.shotLogCount == 0, 2000)
+    # the shot table is the log's only home: the project brings back its table, no log
     step("open it again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenProject, projectPath: project)),
       proc (f: FrameInfo): bool =
+        why = $f.core.shotLogCount & " " & f.markNames("shotlog.summary ").join("|")
+        f.core.project.dir == project and f.core.shotLogCount == 0 and
+          f.markNames("shotlog.catalogue").len > 0 and
+          f.markNames("shotlog.summary Shot table").len > 0 and
+          "8 rows" in f.markNames("shotlog.summary ").join("|"), 3000)
+    step("Project once more", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
+      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+    step("import it again", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Import shot log...").centre),
+      proc (f: FrameInfo): bool =
+        f.answerImport(wait)
         why = $f.headerNames & " " & f.sortLine & " " & $f.drawnRows
-        f.core.project.dir == project and f.core.shotLogCount == 1 and
+        f.core.shotLogCount == 1 and
           f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint",
             "GPSTB"] and
           f.sortLine == "line, point -" and f.drawnRows == @[1, 5, 3, 7, 0, 4, 2, 6], 3000)
