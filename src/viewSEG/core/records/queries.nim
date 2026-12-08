@@ -125,7 +125,7 @@ type
     contents*, withEdits*, withTreat*, sightings*, apart*: int64
     jobRows*: int64   ## the rows of the job tables together (`JobTablePrefixes`)
     bytes*: int64     ## the database file's size, all its pages
-    freeBytes*: int64 ## the part of `bytes` that is free pages: what a vacuum gives back
+    freeBytes*: int64 ## the part of `bytes` that is free pages: space a later write reuses
 
 proc `==`*(a, b: ContentId): bool {.borrow.}
 proc `$`*(a: ContentId): string {.borrow.}
@@ -396,7 +396,7 @@ proc compactionPlan*(db: Database; seenBefore: int64;
     keep: openArray[ContentId]): seq[ContentRow] =
   ## The contents last seen before `seenBefore` (Unix ns), and every bare content (no
   ## edits, no treat) whenever it was seen, except those in `keep`, the oldest first:
-  ## what compaction would remove. Nothing is removed here.
+  ## what removing old records would take. Nothing is removed here.
   var spared = initHashSet[int64]()
   for id in keep:
     spared.incl int64(id)
@@ -722,10 +722,9 @@ proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): in
   db.dropContents(ids)
 
 proc freedBy*(db: Database; ids: openArray[ContentId]): int64 =
-  ## The bytes a vacuum gives back at least once the contents `ids` are removed: the free
-  ## pages there would be then, found by removing them in a savepoint that is rolled back,
-  ## so nothing changes. A vacuum also packs the pages left part full, so it may give back
-  ## more. Not inside a write of the caller's.
+  ## The free pages removing the contents `ids` leaves, which the file reuses (it is not
+  ## rebuilt, so it does not get smaller): found by removing them in a savepoint that is
+  ## rolled back, so nothing changes. Not inside a write of the caller's.
   db.exec "SAVEPOINT freed"
   try:
     discard db.dropContents(ids)

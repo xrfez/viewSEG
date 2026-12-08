@@ -171,8 +171,8 @@ type
     rqInspect ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
     rqCounts ## `counts` (interactive); the answer's `counts`
     rqCompact
-      ## `compact` of the plan `ids` (`seenBefore`, sparing `spare`), then `vacuum`
-      ## (interactive); the answer's `compacted`
+      ## `compact` of the plan `ids` (`seenBefore`, sparing `spare`), one write and no
+      ## rebuild (interactive); the answer's `compacted`
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
     rqPage ## `listContents` (bulk); the answer is `rows`
     rqPlan ## `compactionPlan` (bulk); the answer is `rows`
@@ -202,12 +202,9 @@ type
     dropClose*: bool           ## `rqClose`: give up a close still held; the connection stays
 
   Compacted* = object
-    ## What a compaction did.
-    removed*: int64        ## the contents removed
-    before*, after*: int64 ## the database file's size before and after, in bytes
-    shrinkWhy*: string
-      ## why the rebuild did not give the space back, after `removed` was committed; "" when
-      ## it did (or the removal itself did not commit: then the answer is not `akOk`)
+    ## What a removal of old records did. The file is not rebuilt: it keeps its size and a
+    ## later write reuses the freed pages.
+    removed*: int64 ## the contents removed
 
   RecordsLook* = object
     ## What a job of the File memory window read of a records database (`mkRecordsInfo`):
@@ -251,7 +248,7 @@ type
     shotTable*: StoredShotTable ## `rqShots`
     shotEdited*: ShotEdited ## `rqJob` of `joEditShot`
     counts*: Counts ## `rqCounts`
-    freed*: int64 ## `rqPlan`: the bytes a vacuum after the plan gives back at least (`freedBy`)
+    freed*: int64 ## `rqPlan`: the free pages the plan's removal leaves, which the file reuses (`freedBy`)
     compacted*: Compacted ## `rqCompact`
 
 const

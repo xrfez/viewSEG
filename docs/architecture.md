@@ -1337,16 +1337,15 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
    open files are, are bound to, are checked against or park edits of (`spareIds` in
    `recordspage`; state passes those ids), and `freedBy`, the
   free pages after the plan's removal tried in a savepoint rolled back) and kept in
-  `core/app/recordspage`. The compaction the user confirms (`ckCompactDatabase`, never an
+  `core/app/recordspage`. The removal the user confirms (`ckCompactDatabase`, never an
   agent's, never beside a job that writes, never while a file open now is still being
   identified) is sent as `compactRequest` in the step that confirms it, never by a job
   (D483): the store thread serves its requests in order, so a file opened after the
-  confirm is looked up after the compaction; its answer comes back as mail
+  confirm is looked up after the removal; its answer comes back as mail
   (`takeCompacted`, by its request id), and a look follows.
-  On the store thread, one write removes what the plan shown still holds (`compact`), then
-  `vacuum` rebuilds the file in place and checkpoints the log. A removal that committed and
-  a rebuild that failed is `akOk` with `Compacted.shrinkWhy` (how many went, and why the
-  file was not made smaller), never `akFailed`. The plan's age limit is
+  On the store thread, one write removes what the plan shown still holds (`compact`). The
+  file is not rebuilt (D484): it keeps its size and a later write reuses the freed pages.
+  A write that fails is `akFailed` and leaves the rows. The plan's age limit is
   `Settings.recordsAgeDays` (D150); when the store answers that the database is ready,
   `autoLook` reads the plan for it (none at 0), and one holding an older file is said in
   the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** for processing (`ckExportEdits`:

@@ -111,8 +111,8 @@ type
     ckForgetFiles = "forget files"       ## remove what is remembered about some files
     ckLookDatabase = "look at records database"
       ## read what the records database holds and its compaction plan, for File memory
-    ckCompactDatabase = "compact records database"
-      ## remove what the compaction plan shown names and rebuild the database in place
+    ckCompactDatabase = "remove old records"
+      ## remove what the plan shown names; the file keeps its size and reuses the space
     ckHover = "hover"                    ## the trace under the cursor
     ckSelect = "select"                  ## change the selected traces
     ckClearSelection = "clear selection" ## no trace selected

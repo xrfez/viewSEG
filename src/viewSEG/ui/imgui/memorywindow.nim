@@ -10,10 +10,11 @@
 ## Above the list, where what it lists is kept: the open project's working database and its
 ## file on this computer (never in the project folder). Below the list, what the records
 ## database holds: its files, edits, job rows and
-## size on disk, and what compacting it would remove and give back (`ckLookDatabase`, read
-## on the store thread); Compact... lists the plan and asks first, then removes it and
-## rebuilds the database in place (`ckCompactDatabase`), and the list is read again. While
-## a file open now is still being identified it is dimmed (`IdentifyingWhy`). The
+## size on disk (the free part shown), and what removing old records would take
+## (`ckLookDatabase`, read on the store thread); Remove old records lists the plan and asks
+## first, then deletes it in one write (`ckCompactDatabase`). The file keeps its size and
+## reuses the space. The list is read again. While a file open now is still being
+## identified it is dimmed (`IdentifyingWhy`). The
 ## age limit of the plan is a setting edited here (`Settings.recordsAgeDays`, D150); an
 ## opening of the database whose plan holds a file older than it opens the window.
 ##
@@ -81,7 +82,7 @@ proc button(label, mark, help: string; enabled: bool; marks: var Marks): bool =
 
 const
   confirmId = "Remove from the file memory?###memory.confirm"
-  compactId = "Compact the records database?###memory.compact.confirm"
+  compactId = "Remove old records?###memory.compact.confirm"
 
 proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
   ## The confirmation: what the removal asked for takes away, then Remove or
@@ -124,8 +125,8 @@ proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
 
 proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     res: var MemoryOutput; marks: var Marks) =
-  ## The compaction's confirmation: what the plan shown removes, then Compact or Cancel. A
-  ## plan read again meanwhile closes it: what it named is no longer what would go.
+  ## The removal's confirmation: what the plan shown removes, then Remove old records or
+  ## Cancel. A plan read again meanwhile closes it: what it named is no longer what would go.
   if ui.compactPopup:
     igOpenPopup_Str(compactId.cstring, 0)
     ui.compactPopup = false
@@ -142,19 +143,21 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     if names.len > shownNames: igBulletText("%s", ("and " & $(names.len - shownNames) &
       " more").cstring)
     igTextWrapped("%s", ("Their kills and polarity reversals are no longer brought back " &
-      "when they are opened, and the database is rebuilt in place to give the space back. " &
+      "when they are opened. The file keeps its size and reuses the space. " &
       "The files themselves are not touched; files open now are kept.").cstring)
     igSeparator()
     let identifying = st.fileIdentifying
     igBeginDisabled(identifying)
-    if igButton((IconTrash & "  Compact").cstring, ImVec2_c(x: 0, y: 0)) and not identifying:
+    if igButton((IconTrash & "  Remove old records").cstring, ImVec2_c(x: 0, y: 0)) and
+        not identifying:
       res.commands.add Command(kind: ckCompactDatabase, planRevision: ui.compactPlan)
       igCloseCurrentPopup()
     igEndDisabled()
     marks.mark("memory.compact.go")
     if identifying: marks.mark("memory.compact.go.disabled")
     tip(if identifying: IdentifyingWhy else:
-      "Remove what is listed and rebuild the database (it starts at once; work goes on)")
+      "Remove what is listed. The file keeps its size and reuses the space (it starts " &
+      "at once; work goes on)")
     igSameLine(0, -1)
     if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
         false):
@@ -212,10 +215,11 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     let held = if page.counted: page.dbCounts.countsWords
       elif page.lookWhy.len > 0: "What the database holds cannot be read: " & page.lookWhy
       else: "Counting what the database holds..."
-    let planned = if page.compacting: "Compacting the records database..."
+    let planned = if page.compacting: "Removing old records..."
       elif page.planned: planWords(page.plan, page.planFrees, page.planBefore)
-      elif page.planWhy.len > 0: "What compacting would remove cannot be read: " & page.planWhy
-      else: "Planning a compaction..."
+      elif page.planWhy.len > 0: "What removing old records would take cannot be read: " &
+        page.planWhy
+      else: "Planning which old records would go..."
     let wide = igGetContentRegionAvail().x
     let footer = (igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y) * 3 +
       igCalcTextSize(held.cstring, nil, false, wide).y +
@@ -303,9 +307,10 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       ui.ask = true
     igSameLine(0, -1)
     let identifying = st.fileIdentifying
-    if button(IconTrash & "  Compact...", "memory.compact", if identifying: IdentifyingWhy
-        else: "Remove what the compaction plan names and rebuild the database to give " &
-        "the space back; asks first", page.planned and page.plan.len > 0 and
+    if button(IconTrash & "  Remove old records", "memory.compact", if identifying:
+        IdentifyingWhy
+        else: "Remove what the plan names. The file keeps its size and reuses the space; " &
+        "asks first", page.planned and page.plan.len > 0 and
         not page.compacting and not identifying, marks) and ui.focus.acts:
       (ui.compactPlan, ui.compactPopup) = (page.planRevision, true)
     if identifying:
@@ -331,11 +336,11 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       result.commands.add Command(kind: ckSettings, settings: s)
       result.commands.add Command(kind: ckLookDatabase)
     marks.mark("memory.age")
-    tip("A file not seen for this many days is in the compaction plan, and each time the " &
-      "records database opens, a plan holding one opens this window (nothing goes unless " &
-      "you confirm it). 0: no age limit, and nothing done by itself. Kept in the settings")
+    tip("A file not seen for this many days is in the plan, and each time the records " &
+      "database opens, a plan holding one opens this window (nothing goes unless you " &
+      "confirm it). 0: no age limit, and nothing done by itself. Kept in the settings")
     igSameLine(0, -1)
-    igTextUnformatted("days: the age limit for compacting (0: none)", nil)
+    igTextUnformatted("days: the age limit for removing old records (0: none)", nil)
     ui.drawConfirm(result, marks)
     ui.drawCompact(st, rows, result, marks)
     ui.focus.settle()

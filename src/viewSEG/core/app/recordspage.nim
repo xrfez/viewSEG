@@ -1,9 +1,10 @@
 ## The File memory window's look at the records database itself: what it holds and
-## what a compaction would remove (`ckLookDatabase`: its files, edits, job rows and size,
-## and the compaction plan with the space it frees), and the compaction the user confirms
-## (`ckCompactDatabase`: what is left of the plan shown is removed and the database
-## rebuilt in place). A look is a job that asks the store thread; the compaction is sent to
-## the store thread in the step that confirms it, and its answer comes back as mail
+## what removing old records would take (`ckLookDatabase`: its files, edits, job rows and
+## size, including the free part, and the plan with the space it frees), and the removal
+## the user confirms (`ckCompactDatabase`: what is left of the plan shown is deleted in one
+## write). The file is not rebuilt: it keeps its size and a later write reuses the freed
+## pages (D484). A look is a job that asks the store thread; the removal is sent to the
+## store thread in the step that confirms it, and its answer comes back as mail
 ## (`takeCompacted`), so nothing of either runs on the UI thread. Session only, not saved:
 ## each look reads again. Built as `core/app/comparestate` is: its procs take the page's
 ## state and the jobs, the poster and the log they need, never the program's state.
@@ -14,22 +15,20 @@
 ##
 ## The plan (`compactionPlan`) is every content last seen before the age limit and every
 ## content with nothing kept, except the contents files open now are bound to, park edits
-## of, are, or are checked against (`spareIds`; the caller passes those ids). A compaction
+## of, are, or are checked against (`spareIds`; the caller passes those ids). A removal
 ## is refused while a file open now is still being identified (no content id yet:
 ## `IdentifyingWhy`), while a job that writes runs (an import, a backup, a slice) or
-## another compaction is under way, for a plan other than the one shown, and for an agent:
+## another removal is under way, for a plan other than the one shown, and for an agent:
 ## what is remembered is the user's. Confirmed, it never waits behind a job (D483): the
 ## spare list is taken and the request sent in that step, and the store thread serves its
-## requests in order, so a file opened after the confirm is looked up after the compaction.
+## requests in order, so a file opened after the confirm is looked up after the removal.
 ## The store thread removes only what the plan still holds when it runs (a file opened or
-## edited since stays). Once the answer has come, the database is looked at again. A
-## removal that committed and a rebuild that did not give the space back is said as what
-## was removed and why (`Compacted.shrinkWhy`), never as if the compaction had not run.
+## edited since stays). Once the answer has come, the database is looked at again. The
+## file keeps its size; Messages says how many went, never that the file was made smaller.
 
 import std/times
 import ../[command, inbox, jobs, log]
 import ../records/[queries, storeprotocol, storethread]
-from ../writeest import sizeWords
 
 type
   OpenContent* = object
@@ -191,12 +190,12 @@ const IdentifyingWhy* = "a file is still being identified: try again when it is 
 proc compact*(p: var RecordsPage; jobs: Jobs; log: var MessageLog; access: RecordsAccess;
     cmd: Command; spare: seq[ContentId]; identifying: bool) =
   ## `ckCompactDatabase`: sends the store thread the removal of what is left of the plan
-  ## shown (`cmd.planRevision`), sparing `spare` (`spareIds`, taken now), and the rebuild of
-  ## the database in place; nothing is waited for (`takeCompacted` takes the answer).
+  ## shown (`cmd.planRevision`), sparing `spare` (`spareIds`, taken now), in one write. The
+  ## file is not rebuilt. Nothing is waited for (`takeCompacted` takes the answer).
   ## Refused for an agent, while a file open now is still being identified (`identifying`:
   ## no content id yet), with no database, for another plan than the last one read, for an
   ## empty one (a plan that could not be read is empty), while a job that writes is queued
-  ## or running, and while a compaction is under way.
+  ## or running, and while a removal is under way.
   if cmd.origin == coAgent:
     log.refuse(cmd, "what is remembered about files is the user's: an agent cannot remove it")
     return
@@ -207,17 +206,18 @@ proc compact*(p: var RecordsPage; jobs: Jobs; log: var MessageLog; access: Recor
     log.refuse(cmd, "the records database is not open")
     return
   if cmd.planRevision != p.planRevision:
-    log.refuse(cmd, "the compaction plan changed since it was shown")
+    log.refuse(cmd, "the plan changed since it was shown")
     return
   if p.look.plan.len == 0:
-    log.refuse(cmd, "the compaction plan removes nothing")
+    log.refuse(cmd, "the plan removes nothing")
     return
   let writing = jobs.writeJob
   if writing.len > 0:
-    log.refuse(cmd, "a job that writes runs (" & writing & "): compact once it has ended")
+    log.refuse(cmd, "a job that writes runs (" & writing & "): remove old records once it " &
+      "has ended")
     return
   if p.compacting != NoRequest:
-    log.refuse(cmd, "a compaction is under way")
+    log.refuse(cmd, "a removal of old records is under way")
     return
   var planned = newSeqOfCap[ContentId](p.look.plan.len)
   for r in p.look.plan: planned.add r.id
@@ -231,16 +231,12 @@ proc compact*(p: var RecordsPage; jobs: Jobs; log: var MessageLog; access: Recor
 proc sayCompacted(log: var MessageLog; ans: Answer; planned: int) =
   let c = ans.compacted
   if ans.kind != akOk:
-    log.add(sevWarning, "file memory", "The records database was not compacted: " &
+    log.add(sevWarning, "file memory", "Old records were not removed: " &
       failure(ans.why) & ".")
-  elif c.shrinkWhy.len > 0:
-    log.add(sevWarning, "file memory", $c.removed &
-      (if c.removed == 1: " file removed" else: " files removed") &
-      "; the database could not be made smaller: " & c.shrinkWhy & ".")
   else:
-    var text = "Compacted the records database: " & $c.removed &
-      (if c.removed == 1: " file" else: " files") & " forgotten, " & sizeWords(c.before) &
-      " before and " & sizeWords(c.after) & " now."
+    var text = "Removed old records: " & $c.removed &
+      (if c.removed == 1: " file" else: " files") &
+      " forgotten. The file keeps its size and reuses the space."
     if c.removed < planned:
       text.add " " & $(planned - c.removed) & " of the plan stayed: opened, edited or " &
         "held by a job since it was shown."
@@ -277,5 +273,5 @@ proc take*(p: var RecordsPage; log: var MessageLog; m: sink Msg) =
       inc p.offers
       log.add(sevInfo, "file memory", $old & (if old == 1: " file was" else: " files were") &
         " not seen since " & timeOfNs(p.look.planBefore).local.format("yyyy-MM-dd") &
-        " (the age limit): Edit > File memory... shows what compacting would remove, and " &
-        "nothing goes unless you confirm it.")
+        " (the age limit): Edit > File memory... shows what removing old records would " &
+        "take, and nothing goes unless you confirm it.")

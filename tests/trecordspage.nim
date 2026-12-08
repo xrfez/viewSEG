@@ -8,13 +8,11 @@
 ## - the look's compaction plan holds the contents not seen for the age limit (365 days) and
 ##   says what it frees; the file open now, whose content keeps nothing (seen in a run
 ##   before), is not in it;
-## - a compaction is refused for an agent, for a plan other than the one shown, while a
-##   job that writes runs or another compaction is under way, for an empty plan, with no
+## - a removal is refused for an agent, for a plan other than the one shown, while a
+##   job that writes runs or another removal is under way, for an empty plan, with no
 ##   database, and while a file open now is still being identified, each in words and
-##   nothing removed; confirmed, it removes the plan, rebuilds the database in place, says
-##   so in Messages, and the file open keeps its content; a rebuild that fails after the
-##   removal committed says how many files were removed and why the database could not be
-##   made smaller, and the removal stays;
+##   nothing removed; confirmed, it removes the plan in one write (the file keeps its size
+##   and reuses the space), says so in Messages, and the file open keeps its content;
 ## - a file checked by its hash does not hold a compaction back: what it is checked against
 ##   is spared, and its kills come back once its hash confirms it;
 ## - a confirmed compaction is sent at once, never behind a long background job: an old
@@ -37,14 +35,15 @@
 ## no database was not refused"; with the identifying refusal taken out of `compact`,
 ## "a file still being identified was compacted"; with the refusal of a compaction under
 ## way taken out, "a second compaction was sent while one was under way"; with the
-## answer's request not compared, "Compacted the records database: 2 files forgotten"
-## (another answer was taken as the compaction's); with no check of the answer at all, the
-## wait for one compaction ended (other answers were counted as compactions); with the
-## compaction sent by a job of the background lane, as it once was, "the compaction waited
-## behind a background job" and, without that check, "the file shows kills the compaction
+## answer's request not compared, "Removed old records: 2 files forgotten"
+## (another answer was taken as the removal's); with no check of the answer at all, the
+## wait for one removal ended (other answers were counted as removals); with the
+## removal sent by a job of the background lane, as it once was, "the removal waited
+## behind a background job" and, without that check, "the file shows kills the removal
 ## removed"; with `rsChecking` counted as identifying, "a file checked by its hash holds
-## Compact back"; with a failed rebuild answered as
-## `akFailed`, "a failed rebuild was reported as if nothing was removed"; with `autoLook`
+## Remove old records back"; with the removal rebuilt in place after the delete, the
+## freelist did not grow; with the quit not running the queued removal, "the removal was
+## not committed"; with `autoLook`
 ## not stopping at 0
 ## days, "a plan was made with no age limit"; with the offer not asking for an old file,
 ## "a plan with no file older than the limit was offered"; with a look by hand offered too,
@@ -57,10 +56,6 @@ import viewSEG/core/records/[schema, storeprotocol, storethread]
 import utils/[fixtures, records, steps, waiting]
 
 var held: Gate ## holds the test's job that writes
-
-proc failVacuum() {.nimcall, gcsafe, raises: [CatchableError].} =
-  ## The next rebuild fails after the removal has committed (`setVacuumHook`).
-  raise newException(StoreError, "disk I/O error")
 
 proc beatAt(g: var Gate; ctx: JobContext) =
   ## `waitAt`, reporting as a long job does, so that its lane is never handed on.
@@ -134,7 +129,7 @@ proc main*() =
         "a look with no database was not refused"
       st.apply Command(kind: ckCompactDatabase)
       doAssert not st.recordsPage.compacting and
-        st.said("Ignored \"compact records database\": the records database is not open"),
+        st.said("Ignored \"remove old records\": the records database is not open"),
         "a compaction with no database was not refused"
       st.shutdown()
 
@@ -170,7 +165,7 @@ proc main*() =
       st.refused(Command(kind: ckCompactDatabase, planRevision: shown, origin: coAgent),
         "an agent cannot remove it", "an agent compacted")
       st.refused(Command(kind: ckCompactDatabase, planRevision: shown - 1),
-        "the compaction plan changed since it was shown",
+        "the plan changed since it was shown",
         "a compaction of another plan than the one shown ran")
       held.close()
       let writer = st.jobs.submit(JobSpec(title: "Write something", lane: jlBackground,
@@ -187,21 +182,21 @@ proc main*() =
       st.apply Command(kind: ckCompactDatabase, planRevision: shown)
       doAssert st.recordsPage.compacting
       st.apply Command(kind: ckCompactDatabase, planRevision: shown) # before its answer
-      doAssert st.said("Ignored \"compact records database\": a compaction is under way"),
+      doAssert st.said("Ignored \"remove old records\": a removal of old records is under way"),
         "a second compaction was sent while one was under way"
       doAssert st.settle(not st.recordsPage.compacting and st.recordsPage.compactions == 1 and
         not st.recordsPage.looking)
-      doAssert st.said("Compacted the records database: 2 files forgotten"), $st.log.mapIt(
-        it.text)
+      doAssert st.said("Removed old records: 2 files forgotten"), $st.log.mapIt(it.text)
+      doAssert st.said("The file keeps its size and reuses the space")
       let after = countsIn(config)
-      doAssert after.contents == 4 and after.freeBytes == 0, $after
+      doAssert after.contents == 4, $after
       doAssert rowsIn(config).allIt(it.id notin old)
       doAssert st.recordsPage.planned and st.recordsPage.plan.len == 0 and
         st.recordsPage.dbCounts.contents == 4
       doAssert ContentId(st.remembering(path).content) == open and
         rowsIn(config).anyIt(it.id == open), "the open file lost its content"
       st.refused(Command(kind: ckCompactDatabase, planRevision: st.recordsPage.planRevision),
-        "the compaction plan removes nothing", "an empty plan was compacted", left = 4)
+        "the plan removes nothing", "an empty plan was compacted", left = 4)
       doAssert st.recordsPage.compactions == 1, "an empty plan was compacted"
       st.shutdown()
 
@@ -227,7 +222,7 @@ proc main*() =
           "the identification was not held"
         doAssert st.recordState(path) == rsReading and st.fileIdentifying
         st.apply Command(kind: ckCompactDatabase, planRevision: shown)
-        doAssert st.said("Ignored \"compact records database\": " & IdentifyingWhy),
+        doAssert st.said("Ignored \"remove old records\": " & IdentifyingWhy),
           "a file still being identified was compacted"
         doAssert not st.recordsPage.compacting and st.recordsPage.compactions == 0,
           "an answer that was not the compaction's was taken as it"
@@ -317,29 +312,57 @@ proc main*() =
         rowsIn(home).anyIt(it.id == old), "the content checked against was removed"
       st.shutdown()
 
-    block vacuum_fails:
-      # the removal commits, then the rebuild fails: Messages says what went and why the
-      # database could not be made smaller, and the rows are gone
-      let home = fx.dir / "vacuum"
-      discard seed(home, 2, getTime() - initDuration(days = 800))
+    block quit_at_once:
+      # confirm, then quit without waiting for the answer: the removal is one write the
+      # stop runs to its commit. The file opens whole, the rows are gone, the freelist
+      # grew and the file did not shrink. A later write reuses the freed pages.
+      # Seen to fail with the removal rebuilt in place after the delete: the freelist did
+      # not grow (a vacuum gives the pages back).
+      let home = fx.dir / "quit"
+      createDir(home / RecordsFolder)
+      var old: seq[ContentId] = @[]
+      var d = open(recordsFileIn(home), RecordsAppId, Migrations)
+      let seen = getTime() - initDuration(days = 800)
+      try:
+        d.writing ch:
+          for i in 0 ..< 40:
+            let id = d.upsertContent(ch, int64(10_000 + i), uint64(i + 1), none(uint64), 0,
+              nsOf(seen))
+            let name = "old-" & $i & ".sgy"
+            doAssert d.upsertSighting(ch, id, home / name, name, nsOf(seen), nsOf(seen))
+            discard d.writeEdits(ch, id, 0, EditsRow(changedAt: nsOf(seen), killed: 1,
+              lists: "(editParts " & "x".repeat(4000) & ")"))
+            old.add id
+      finally:
+        d.close()
       var st = start(home)
       st.looked()
-      doAssert st.recordsPage.plan.len == 2, "the old contents are not in the plan"
-      let shown = st.recordsPage.planRevision
-      setVacuumHook(failVacuum)
+      doAssert st.recordsPage.plan.len == 40, "the old contents are not in the plan"
+      let before = countsIn(home)
+      st.apply Command(kind: ckCompactDatabase, planRevision: st.recordsPage.planRevision)
+      doAssert st.recordsPage.compacting, "the removal was not sent"
+      doAssert st.shutdown(), "the quit did not finish"
+      let after = countsIn(home)
+      doAssert after.contents == 0, "the removal was not committed"
+      doAssert rowsIn(home).allIt(it.id notin old), "a planned row was left"
+      doAssert after.freeBytes > before.freeBytes, "freelist did not grow: " &
+        $before.freeBytes & " then " & $after.freeBytes
+      doAssert after.bytes >= before.bytes, "the file shrank: " & $before.bytes & " to " &
+        $after.bytes
+      var conn = open(recordsFileIn(home), RecordsAppId, Migrations, dmReadWrite)
       try:
-        st.apply Command(kind: ckCompactDatabase, planRevision: shown)
-        doAssert st.settle(not st.recordsPage.compacting and st.recordsPage.compactions == 1 and
-          not st.recordsPage.looking)
-        doAssert st.said("2 files removed; the database could not be made smaller: " &
-          "disk I/O error"), "a failed rebuild was reported as if nothing was removed"
-        doAssert not st.said("was not compacted"),
-          "a committed removal was said not to have compacted"
-        doAssert countsIn(home).contents == 0, "the removal was rolled back"
-        doAssert fileExists(recordsFileIn(home)), "the database file is gone"
+        doAssert conn.integrityCheck().len == 0, "the file was left half-done"
+        let freed = conn.counts.freeBytes
+        conn.writing ch:
+          for i in 0 ..< 40:
+            let id = conn.upsertContent(ch, int64(30_000 + i), uint64(i + 1), none(uint64),
+              0, 2000)
+            discard conn.writeEdits(ch, id, 0, EditsRow(changedAt: 2000, killed: 1,
+              lists: "(editParts " & "y".repeat(4000) & ")"))
+        doAssert conn.counts.freeBytes < freed, "a later write did not reuse free pages: " &
+          $freed & " then " & $conn.counts.freeBytes
       finally:
-        setVacuumHook(nil)
-      st.shutdown()
+        conn.close()
 
     block age_limit:
       # the age limit is a setting kept from run to run (365 days to begin with); at each

@@ -853,10 +853,10 @@ proc backupTurn(w: var Worker; q: var Queued) =
       w.d.reply(q, q.answerFor(akFailed, e.msg))
 
 proc compactTurn(w: var Worker; q: var Queued) =
-  ## Removes what is left of the plan the user was shown, in one write, then vacuums the
-  ## database in place. Refused, and nothing done, for a database a write is refused. Once
-  ## the removal has committed, a vacuum that fails still answers `akOk` with how many went
-  ## (`Compacted.shrinkWhy`): the space was not given back, and that is not "not compacted".
+  ## Removes what is left of the plan the user was shown, in one write. The file is not
+  ## rebuilt: its free pages stay in it and a later write reuses them. Refused, and nothing
+  ## done, for a database a write is refused. A write that fails answers `akFailed` and
+  ## leaves the rows (the transaction rolled back): nothing is half-done.
   let i = w.find(q.req.store)
   let why = w.whyNot(q.req.store, i, true)
   if why.len > 0:
@@ -865,24 +865,15 @@ proc compactTurn(w: var Worker; q: var Queued) =
   var ans = q.answerFor()
   template s: untyped = w.slots[i]
   try:
-    ans.compacted.before = s.db.fileBytes
     var number = 0'i64
     s.db.writing ch:
       ans.compacted.removed = s.db.compact(ch, q.req.ids, q.req.seenBefore, q.req.spare)
       number = ch.value
     if number == s.lastSeq + 1:
       s.lastSeq = number # no other program wrote between: this one is ours
+    w.d.reply(q, ans)
   except CatchableError as e:
     w.d.reply(q, q.answerFor(akFailed, e.msg))
-    return
-  try:
-    s.db.vacuum()
-    ans.compacted.after = s.db.fileBytes
-  except CatchableError as e:
-    ans.compacted.shrinkWhy = e.msg
-    try: ans.compacted.after = s.db.fileBytes
-    except CatchableError: discard
-  w.d.reply(q, ans)
 
 proc inspectTurn(w: var Worker; q: var Queued) =
   ## Reads the fetched copy at `q.req.path` on this thread. Never opens the project folder.

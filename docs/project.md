@@ -15,10 +15,11 @@ lives in a records database under the configuration folder, never in the project
 With no project, that is `<config>/records/records.vsdb`. A writable project with an id
 uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`: the project's
 working database, on this computer. Edit > File memory... names it and its path, lists the
-files it remembers, says what it holds (its files, edits, job rows and size on disk) and
-what compacting it would remove (the files not seen for the age limit, a setting of 365 days
-to begin with, and those that keep nothing), and compacts it in place once you confirm,
-never while a file open now is still being identified
+files it remembers, says what it holds (its files, edits, job rows, size on disk and the
+free part later writes reuse) and what removing old records would take (the files not seen
+for the age limit, a setting of 365 days to begin with, and those that keep nothing).
+Remove old records deletes that plan in one step once you confirm; the file keeps its size
+and reuses the space. It stays off while a file open now is still being identified
 (docs/plot-window.md). A project's records start empty. Records made with the project open in an earlier version are in the
 program's own database and are not shown in the project; they are shown with no project
 open. Edits made with no project are not brought into a new project. A database written by

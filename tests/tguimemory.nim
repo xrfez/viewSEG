@@ -20,13 +20,13 @@
 ##   entry more, first, written to the database meanwhile) changes nothing
 ##   of what the confirmation takes away;
 ## - at the start the file shown is still being identified (the job hook holds it) and File
-##   memory opens by itself on the compaction plan: Compact... is dimmed and its tooltip says
-##   why; once the check ends, File memory is on that plan, which holds the entry not opened
-##   for years (the age limit, 365 days), Messages says so, and nothing goes;
+##   memory opens by itself on the removal plan: Remove old records is dimmed and its tooltip
+##   says why; once the check ends, File memory is on that plan, which holds the entry not
+##   opened for years (the age limit, 365 days), Messages says so, and nothing goes;
 ##   Edit > File memory... closes it;
-## - Refresh, then Compact... lists the plan (an entry that keeps nothing, which the list
-##   does not show) and asks first; Compact removes it, the database is rebuilt in place, and
-##   Messages says so;
+## - Refresh, then Remove old records lists the plan (an entry that keeps nothing, which the
+##   list does not show) and asks first; confirming removes it. The file keeps its size and
+##   reuses the space, and Messages says so;
 ## - the age limit typed in the window (30 days) is the setting, saved at the end;
 ## - the data file is never changed.
 ##
@@ -323,7 +323,7 @@ proc main*() =
     step("compacted", noop, proc (f: FrameInfo): bool =
       result = not stored(recordKey(bare)) and f.core.recordsPage.plan.len == 0
       if result:
-        doAssert f.messages.anyIt("Compacted the records database: 1 file forgotten" in it.text))
+        doAssert f.messages.anyIt("Removed old records: 1 file forgotten" in it.text))
     proc ageField(f: FrameInfo): Vec2 =
       ## Inside the age limit's text, left of its - and + buttons.
       let r = f.markOf("memory.age")

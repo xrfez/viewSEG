@@ -50,27 +50,29 @@ func counted(n: int64; one, many: string): string =
 func countsWords*(c: Counts): string =
   ## What the records database holds, in a sentence: its files (those with edits kept and
   ## with a choice made among them), the places they were seen, the edit sets set apart,
-  ## its job rows and its size on disk.
+  ## its job rows, its size on disk and the free part (later writes reuse it; the file is
+  ## not rebuilt).
   "It holds " & counted(c.contents, "file", "files") & " (" & insertSep($c.withEdits, ',') &
     " with edits kept, " & insertSep($c.withTreat, ',') & " with a choice made), " &
     counted(c.sightings, "place seen", "places seen") & ", " &
     counted(c.apart, "edit set set apart", "edit sets set apart") & " and " &
     counted(c.jobRows, "job row", "job rows") & ": " & sizeText(c.bytes) & " on disk, " &
-    sizeText(c.freeBytes) & " of it free."
+    sizeText(c.freeBytes) & " of it free (later writes reuse it)."
 
 proc planWords*(plan: openArray[ContentRow]; freed, before: int64): string =
-  ## What a compaction of `plan` (its age limit `before`, Unix ns; 0 for none) removes and
-  ## the space it gives back, in a sentence.
+  ## What removing the old records in `plan` takes (its age limit `before`, Unix ns; 0 for
+  ## none) and the free space that leaves, in a sentence. The file keeps its size.
   var kept = 0
   for r in plan:
     if r.keepsSomething: inc kept
   if plan.len == 0:
-    return "Compacting would remove nothing" & (if before == 0: "." else: ": no file was " &
-      "last seen before " & timeOfNs(before).local.format("yyyy-MM-dd") & ".")
-  "Compacting removes " & counted(plan.len, "file", "files") & ": " &
+    return "Removing old records would remove nothing" & (if before == 0: "." else:
+      ": no file was last seen before " & timeOfNs(before).local.format("yyyy-MM-dd") & ".")
+  "Removing old records takes " & counted(plan.len, "file", "files") & ": " &
     (if before == 0: "" else: $kept & " not seen since " &
       timeOfNs(before).local.format("yyyy-MM-dd") & " with what is kept of them, and ") &
-    $(plan.len - kept) & " that keep nothing; it gives back at least " & sizeText(freed) & "."
+    $(plan.len - kept) & " that keep nothing; it frees at least " & sizeText(freed) &
+    ". The file keeps its size and reuses the space."
 
 proc planNames*(plan: openArray[ContentRow]; rows: openArray[MemoryRow]): seq[string] =
   ## The plan's contents that keep edits or a choice, by the name File memory lists them

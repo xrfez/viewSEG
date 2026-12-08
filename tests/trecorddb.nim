@@ -307,8 +307,9 @@ proc main*() =
 
     block compaction:
       # 200 contents with large edits, last seen at 100: all in the plan at 500; what removing
-      # them frees, tried and rolled back; then the plan shown compacted after one was seen
-      # again and with one kept: those two stay; the vacuum gives the space back
+      # them frees, tried and rolled back; then the plan shown removed after one was seen
+      # again and with one kept: those two stay. The file is not rebuilt: the freelist grows,
+      # and a later write of the same size reuses those pages (the file does not grow by them)
       let d = newDb(dir, "compact.vsdb")
       var ids: seq[ContentId] = @[]
       d.writing ch:
@@ -325,16 +326,30 @@ proc main*() =
       d.writing ch:
         d.touch(ch, [ids[0]], 1000) # seen again since the plan was shown
       d.exec "PRAGMA wal_checkpoint(TRUNCATE)"
-      let before = d.fileBytes
+      let beforeFree = d.counts.freeBytes
+      let beforePages = d.fileBytes
       d.writing ch:
         doAssert d.compact(ch, shown, 500, [ids[1]]) == 198
       let left = d.listContents(10).mapIt(it.id)
       doAssert left.len == 2 and ids[0] in left and ids[1] in left,
         "a content seen since the plan was shown, or kept, was removed"
-      d.vacuum()
-      doAssert d.fileBytes < before - 200 * 3000 and d.fileBytes == getFileSize(dir /
-        "compact.vsdb"), $before & " before, " & $d.fileBytes & " after"
-      doAssert d.counts.freeBytes == 0
+      d.exec "PRAGMA wal_checkpoint(TRUNCATE)"
+      let afterFree = d.counts.freeBytes
+      doAssert afterFree > beforeFree, "freelist did not grow: " & $beforeFree & " then " &
+        $afterFree
+      doAssert d.fileBytes == beforePages, "the file shrank: " & $beforePages & " to " &
+        $d.fileBytes
+      d.writing ch:
+        for i in 0 ..< 198:
+          let id = d.upsertContent(ch, int64(20_000 + i), uint64(i + 1), none(uint64), 0, 2000)
+          discard d.writeEdits(ch, id, 0, editsRow(2, "(editParts " & "x".repeat(4000) & ")"))
+      d.exec "PRAGMA wal_checkpoint(TRUNCATE)"
+      let reused = d.counts
+      doAssert reused.freeBytes < afterFree, "a later write did not reuse free pages: " &
+        $afterFree & " then " & $reused.freeBytes
+      doAssert reused.bytes - beforePages < afterFree div 4,
+        "the file grew by the writes instead of reusing space: " & $beforePages &
+        " then " & $reused.bytes & " (free was " & $afterFree & ")"
 
     block two_paths:
       # one content seen at /p1 and /p2: its edits undone at /p1, then written at /p2
