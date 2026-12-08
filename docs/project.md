@@ -151,8 +151,11 @@ are not in <log>: remove them with their results, or keep them?" with Remove, Ke
 Cancel, and Messages says the import waits; the database is not held while it waits. While
 the merge is writing, Close, Open, New and a quit ask once, naming the import of the log.
 The plan writes nothing, so it is not asked about. An
-import an agent started is answered there too: the answer (`answer shot import`) is never
-an agent's. Cancel writes nothing. A file that only adds times is merged at once. Messages
+import an agent started is answered there too, unless the agent gave its own answer with the
+import (`logAnswer`: remove or keep): that answer is taken when the question would be asked,
+and Messages says "N shots of the shot table are not in <log>: removed with their results, as
+the import asked." (or "kept"). An open question (`answer shot import`) is never an agent's.
+Cancel writes nothing. A file that only adds times is merged at once. Messages
 then gives the new, total and removed shots, the rows skipped for an unreadable time, and
 the first time the file holds twice with its kept and left-out rows. One import is in hand
 at a time; a later one waits for it. Closing or switching the project, Clear shot log and

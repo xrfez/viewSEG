@@ -842,10 +842,14 @@ Turn agent control on for agents you would let do what you can do in the windows
   You answer in the Messages window; an unanswered ask is refused after
   ten minutes. Saving or importing a layout, resetting the settings (which keeps a backup),
   importing trace edits and removing entries of File memory stay refused at every level.
-  So does answering a shot-log import's question: when the file of an agent's `import shot
-  log` lacks shots the project's shot table holds, the import waits for your Remove, Keep or
-  Cancel in the program; Messages says how many shots it asks about and, once answered, how
-  many shots are new, in the table and removed (`wait` does not wait for the answer).
+  So does answering a shot-log import's open question (`answer shot import`). An agent's
+  `import shot log` may give its own answer instead, `logAnswer`: `"remove"` (the shots of
+  the project's shot table the file lacks go, with their results) or `"keep"`; `"cancel"` is
+  refused. That answer is taken when the question would be asked, and Messages says how many
+  shots it removed or kept, then how many are new, in the table and removed. Without
+  `logAnswer`, when the file lacks shots the table holds, the import waits for your Remove,
+  Keep or Cancel in the program; Messages says how many shots it asks about and, once
+  answered, the same counts (`wait` does not wait for the answer).
   The column map of a menu import is yours as well. The agent's `import shot log` has no
   dialog and does not wait for one: it uses the map given, else the last map when it fits,
   else a guess, and is refused at once when that map has no GPSTB and no Time (UTC).

@@ -7,13 +7,21 @@
 ## first; removing a loaded log, even the last, leaves the table as it is; Clear shot
 ## log empties it.
 ##
+## An agent's import may give its own answer to the missing-shots question (D477): with
+## `logAnswer` remove the shots the file lacks go at once and Messages counts them; keep
+## leaves them; cancel is refused; without an answer the question waits for the user and
+## nothing is written. Seen to fail: with the answer left out of `question` (every import
+## asks), `agent_answer` rejected "an import with its own answer did not merge"; with the
+## cancel refusal left out of `importShotLogCmd`, it rejected "an import's own cancel was
+## not refused".
+##
 ## Seen to fail: with the store job's answer Remove instead of Keep, `remove_one`
 ## rejected "the second log removed the first one's shots". With the clear left out
 ## of `clearShotLogCmd`, `clear_both` rejected "Clear left job rows". With the table
 ## cleared when the last log is removed, `remove_only` rejected "removing the only
 ## log emptied the shot table".
 
-import std/os
+import std/[options, os, strutils]
 import viewSEG/core/state
 import viewSEG/core/store/db
 import utils/[records, waiting]
@@ -74,6 +82,10 @@ proc importBoth(st: var AppState; a, b: string) =
   st.apply Command(kind: ckImportShotLog, logPath: b)
   doAssert st.settle((st.keepAsked(); st.shotLogCount == 2 and st.jobs.active.len == 0)),
     "the logs were not stored"
+
+proc said(st: AppState; words: string): bool =
+  for e in st.log:
+    if words in e.text: return true
 
 proc main*() =
   let root = getTempDir() / ("viewseg-shotrows-" & $getCurrentProcessId())
@@ -167,6 +179,51 @@ proc main*() =
     doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0),
       "the logs were not cleared"
     doAssert jobCount(db) == 0, "Clear left job rows"
+    discard st.shutdown()
+
+  block agent_answer:
+    var st = start(root / "config-answer")
+    st.openNew(root / "JobAnswer")
+    let db = st.recordsFile
+    st.agentLevel = alKeep
+    st.apply Command(kind: ckImportShotLog, origin: coAgent, logPath: csvA)
+    doAssert st.settle(st.jobs.active.len == 0 and countOf(db, false) > 0), "A was not stored"
+    let rowsA = countOf(db, false)
+    # no answer: the question waits for the user, nothing is written
+    st.apply Command(kind: ckImportShotLog, origin: coAgent, logPath: csvB)
+    doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0),
+      "an import without an answer did not ask"
+    doAssert countOf(db, false) == rowsA and countOf(db, true) == 0,
+      "the import wrote before the question was answered"
+    st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
+      shotAnswer: siaCancel)
+    doAssert st.settle(st.shotImportQuestion.asked == 0 and st.jobs.active.len == 0)
+    # cancel is not an import's own answer
+    st.apply Command(kind: ckImportShotLog, origin: coAgent, logPath: csvB,
+      logAnswer: some(siaCancel))
+    doAssert st.said("an import's own answer is remove or keep"),
+      "an import's own cancel was not refused"
+    doAssert st.jobs.active.len == 0 and st.shotImportQuestion.asked == 0
+    # remove: A's shots go without a question, and Messages counts them
+    st.apply Command(kind: ckImportShotLog, origin: coAgent, logPath: csvB,
+      logAnswer: some(siaRemove))
+    doAssert st.settle(st.jobs.active.len == 0 and countOf(db, true) > 0),
+      "an import with its own answer did not merge"
+    doAssert st.shotImportQuestion.asked == 0, "an import with its own answer asked"
+    doAssert countOf(db, false) == 0, "the answer remove left the shots the file lacks"
+    doAssert st.said($rowsA & " shots of the shot table are not in two: removed with " &
+      "their results, as the import asked."), "the removed shots were not counted"
+    doAssert st.said(", " & $rowsA & " removed."), "the summary did not count the removed"
+    let rowsB = countOf(db, true)
+    # keep: B's shots stay beside A's
+    st.apply Command(kind: ckImportShotLog, origin: coAgent, logPath: csvA,
+      logAnswer: some(siaKeep))
+    doAssert st.settle(st.jobs.active.len == 0 and countOf(db, false) == rowsA),
+      "an import with the answer keep did not merge"
+    doAssert countOf(db, true) == rowsB, "the answer keep removed shots"
+    doAssert st.said($rowsB & " shot" & (if rowsB == 1: "" else: "s") & " of the shot table " &
+      (if rowsB == 1: "is" else: "are") & " not in three: kept, as the import asked."),
+      "the kept shots were not said"
     discard st.shutdown()
 
   removeDir(root)

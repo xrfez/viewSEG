@@ -9,8 +9,11 @@
 ## only grows the table is merged at once. The answer is bound to the staged input and
 ## the table's revision (`answerShotPlan`); when the merge finds the table changed, the
 ## question is asked again for the table as it is (or the merge goes on, when nothing is
-## missing any more). An agent's import waits for the user's answer like any other:
-## the question and the outcome are in Messages.
+## missing any more). An import staged with its own answer (an agent's `logAnswer`)
+## is not asked: that answer is taken at the question, every time it is asked, and
+## Messages says how many shots it removes or keeps. Without one, an agent's import
+## waits for the user's answer like any other: the question and the outcome are in
+## Messages.
 ##
 ## One import is in hand at a time; one read while another waits is staged after it.
 ## A cancel, a refusal or a failed ask writes nothing and leaves the table's revision
@@ -24,7 +27,7 @@
 ## read. Cancel discards the staged file. An import that does not ask for the map
 ## (an agent's) is refused at once when the map it used has no time.
 
-import std/[math, strutils, times]
+import std/[math, options, strutils, times]
 import ../[command, jobs, log, shotlog, shotlogjobs]
 import ../records/[jobqueries, storeprotocol, storethread]
 
@@ -55,6 +58,8 @@ type
     job: JobId = NoJob
     sink: StoreSink
     parsed: ShotLogSink    ## the re-parse, while `step` is `isReparse`
+    answer: Option[ShotImportAnswer]
+      ## the import's own answer to the question (remove or keep); none asks the user
 
   ShotImport* = object
     ## Shot-log imports between their read and their commit: the first is in hand,
@@ -165,35 +170,53 @@ func mappedTime(map: ShotLogMap): bool =
 
 proc stage*(imp: var ShotImport; read: sink ShotLogJobResult; name, source: string;
     access: RecordsAccess; held: string; jobs: var Jobs; log: var MessageLog;
-    review = false) =
+    review = false; answer = none(ShotImportAnswer)) =
   ## Stages an import read with its staged input (`read.staged`, not nil), for the store
   ## `access` names; `held` is that database's file. Its plan is asked at once, or
   ## after the imports staged before it. With `review`, the column map is shown first
   ## and nothing is asked, unless the read used the project's last map and that map
   ## already has a time: that one is planned as if `review` were false. A read that is
   ## not held for the map, and whose map has neither GPSTB nor Time (UTC), is refused,
-  ## said in Messages, and nothing is asked.
+  ## said in Messages, and nothing is asked. `answer` (remove or keep) is taken at the
+  ## question in place of the user's.
   doAssert read.staged != nil, "an import without its staged input"
+  doAssert answer != some(siaCancel), "an import's own answer is remove or keep"
   let heldMap = review and not (read.usedLast and mappedTime(read.map))
   if heldMap:
     inc imp.reviews
     imp.staged.add Staged(read: read, name: name, source: source, access: access,
-      held: held, step: isMap, review: imp.reviews)
+      held: held, step: isMap, review: imp.reviews, answer: answer)
   elif not mappedTime(read.map):
     log.add(sevError, LogSource, noTime(name))
     return
   else:
-    imp.staged.add Staged(read: read, name: name, source: source, access: access, held: held)
+    imp.staged.add Staged(read: read, name: name, source: source, access: access, held: held,
+      answer: answer)
   imp.startFirst(jobs)
 
 proc next(imp: var ShotImport; jobs: var Jobs) =
   imp.staged.delete(0)
   imp.startFirst(jobs)
 
-proc question(imp: var ShotImport; plan: ShotMergePlan; log: var MessageLog) =
-  ## Asks the user about `plan`'s missing times, and says so in Messages.
-  inc imp.asks
+func givenAnswer*(name: string; missing: int; a: ShotImportAnswer): string =
+  ## What Messages says when an import's own answer takes the question about `missing`
+  ## shots of the table that file `name` lacks.
+  plural(missing, "shot", "shots") & " of the shot table " &
+    (if missing == 1: "is" else: "are") & " not in " & name & ": " &
+    (if a == siaRemove: "removed with their results" else: "kept") &
+    ", as the import asked."
+
+proc question(imp: var ShotImport; plan: ShotMergePlan; jobs: var Jobs; log: var MessageLog) =
+  ## Asks the user about `plan`'s missing times, and says so in Messages; an import with
+  ## its own answer merges with it at once and says what it did.
   template s: untyped = imp.staged[0]
+  if s.answer.isSome:
+    let a = s.answer.get
+    log.add(sevInfo, LogSource, givenAnswer(s.name, plan.missing.len, a))
+    s.plan = plan
+    s.submit(jobs, merge = true, remove = a == siaRemove)
+    return
+  inc imp.asks
   s.plan = plan
   s.step = isAsk
   s.asked = imp.asks
@@ -247,7 +270,7 @@ proc ended*(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageL
       s.plan = s.sink.plan
       s.submit(jobs, merge = true)
     else:
-      imp.question(s.sink.plan, log)
+      imp.question(s.sink.plan, jobs, log)
   else:
     let m = s.sink.merge
     if m.committed:
@@ -260,7 +283,7 @@ proc ended*(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageL
     else:
       log.add(sevWarning, LogSource, "The shot table changed while " & s.name &
         " was being merged: nothing was written, and the question is asked again.")
-      imp.question(m.plan, log)
+      imp.question(m.plan, jobs, log)
 
 proc answer*(imp: var ShotImport; asked: int; a: ShotImportAnswer; jobs: var Jobs;
     log: var MessageLog): string =

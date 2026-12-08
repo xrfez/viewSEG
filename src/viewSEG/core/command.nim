@@ -289,10 +289,12 @@ type
       ## held in memory, for looking at; read-only, nothing is written, on a job
     ckImportShotLog = "import shot log"
       ## read a shot log and keep it; merged by time into the shot table when the project is
-      ## open and writable: shots of the table the file lacks wait for the user's Remove or Keep
+      ## open and writable: shots of the table the file lacks wait for the user's Remove or Keep,
+      ## unless the import gives its own (`logAnswer`)
     ckAnswerShotImport = "answer shot import"
-      ## the user's answer to an import's question: remove the table's shots the file lacks,
-      ## keep them, or cancel the import; the user's alone, never an agent's
+      ## the user's answer to an import's open question: remove the table's shots the file
+      ## lacks, keep them, or cancel the import; the user's alone (an agent gives its answer
+      ## with its import, `logAnswer`)
     ckRemoveShotLog = "remove shot log"
       ## drop a loaded shot log; a writable project also drops its copy
     ckClearShotLog = "clear shot log"
@@ -819,6 +821,10 @@ type
         ## ckImportShotLog: discard the staged import `logReview` names; nothing is written
       logReview*: int
         ## ckImportShotLog: which staged map the accept or the drop answers
+      logAnswer*: Option[ShotImportAnswer]
+        ## ckImportShotLog: the import's own answer to the question about shots of the
+        ## table the file lacks: remove or keep (not cancel). None, the default, asks the
+        ## user and waits
       logIndex*: int ## which loaded shot log
       logRow*: int
         ## ckEditShotCell: the row of the shot table when it has rows, else the

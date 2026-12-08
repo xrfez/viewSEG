@@ -639,12 +639,13 @@ type
 
   ShotLogWork = object
     job: JobId = NoJob
-    id: int       ## the loaded log, or -1 before an import has one
+    id: int                          ## the loaded log, or -1 before an import has one
     sink: ShotLogSink
     name: string
     source: string
     map: ShotLogMap
-    showMap: bool ## a menu import: the column map is shown before any plan or write
+    showMap: bool                    ## a menu import: the column map is shown before any plan or write
+    answer: Option[ShotImportAnswer] ## the import's own answer to the missing-shots question
 
   DerivedReceivers = object
     ## The O records derived from X records, for the check of receiver gathers against
@@ -9468,6 +9469,9 @@ proc importShotLogCmd(state: var AppState; cmd: Command) =
   if cmd.logPath.len == 0:
     state.ignore(cmd, "no file was named")
     return
+  if cmd.logAnswer == some(siaCancel):
+    state.ignore(cmd, "an import's own answer is remove or keep: without one it asks")
+    return
   if cmd.logMapped:
     let fault = mapFault(cmd.logMap)
     if fault.len > 0:
@@ -9489,7 +9493,7 @@ proc importShotLogCmd(state: var AppState; cmd: Command) =
   let job = state.jobs.submit(importSpec(path),
     importShotLog(path, cmd.logMap, cmd.logMapped, sink, remembered, remember, headers))
   state.shotWork.add ShotLogWork(job: job, id: -1, sink: sink,
-    name: name, source: path, map: cmd.logMap, showMap: cmd.logShowMap)
+    name: name, source: path, map: cmd.logMap, showMap: cmd.logShowMap, answer: cmd.logAnswer)
 
 proc submitShotTableClear(state: var AppState)
 
@@ -9749,7 +9753,7 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     state.keepImported(w.name, w.source, w.sink.result)
   else:
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
-      state.jobs, state.log, w.showMap)
+      state.jobs, state.log, w.showMap, w.answer)
 
 proc submitShotTotals(state: var AppState)
 

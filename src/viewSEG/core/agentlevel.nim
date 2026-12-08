@@ -199,8 +199,8 @@ const
       ckAnswerShotImport}
     ## The kinds the schema does not offer. A write is asked at write, and the
     ## level sentence refuses it below write. A never stays refused: the answer to
-    ## a shot-log import's question (`ckAnswerShotImport`) is the user's, in the
-    ## window, whoever started the import. What the
+    ## a shot-log import's open question (`ckAnswerShotImport`) is the user's, in the
+    ## window; an agent gives its own with its import (`logAnswer`, a keep). What the
     ## project stores (the survey, the shot-log copy, the references, and
     ## removing, clearing or editing that copy) is a keep and is
     ## not named here. With no project the door raises the survey, the shot
