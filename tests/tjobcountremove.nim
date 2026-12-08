@@ -1,10 +1,12 @@
 ## Removing a file group (`removeJobFiles`). Only owners the child table attributes
-## are debited. One part of a split receiver comes off exactly. A moved copy is
-## taken off; changed bytes and an unreadable file are not. A destination reset
-## after the file was counted, and a mixed append, are charged as error.
+## are debited. One part of a split receiver comes off exactly, on its shots too. A
+## moved copy is taken off; changed bytes and an unreadable file are not. A
+## destination reset after the file was counted, and a mixed append, are charged as
+## error.
 ##
 ## Seen to fail: with every owner debited, "a file debited an owner it is not
-## attributed to".
+## attributed to". With each shot debited a part's `expected` too, "removing one
+## part of a split receiver took the called pairs off its shots".
 
 import std/[os, tables]
 import viewSEG/core/store/db
@@ -153,6 +155,39 @@ proc main*() =
       doAssert d.scalar("SELECT traces FROM job_receiver") == 4
       doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE content_id = " &
         $int64(x)) == 1
+      discard d
+
+    block splitReceiverShots:
+      # Each part of a split receiver calls both shots; the called pairs stay with
+      # the receiver while one part is left.
+      let d = open(dir / "splitshots.vsdb", RecordsAppId, Migrations)
+      let x = d.content(1)
+      let b = d.content(2)
+      d.station(8.0, 9.0)
+      d.shot(1000)
+      d.shot(2000)
+      var first = recvFile(1, 0, 2, x, 8.0, 9.0, figures(2, 1, 1), @[x, b])
+      first.destinations = @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1)),
+        JobKeyedRow(shot: 2000, counts: figures(1, 0, 0))]
+      var second = recvFile(1, 1, 2, b, 8.0, 9.0, figures(2, 1, 1), @[x, b])
+      second.destinations = @[JobKeyedRow(shot: 1000, counts: figures(1, 0, 0)),
+        JobKeyedRow(shot: 2000, counts: figures(1, 1, 1))]
+      doAssert d.commitJobFile(first).status == jfsApplied
+      doAssert d.commitJobFile(second).status == jfsApplied
+      doAssert d.scalar("SELECT sum(expected_receivers) FROM job_source") == 2
+      doAssert d.scalar("SELECT sum(loaded_receivers) FROM job_source") == 2
+      let partB = take(b, second.owners, destinations = second.destinations)
+      doAssert d.removeJobFiles(JobFileRemove(files: @[partB]))[0].status == jfsApplied
+      doAssert d.scalar("SELECT sum(expected_receivers) FROM job_source") == 2,
+        "removing one part of a split receiver took the called pairs off its shots"
+      doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = 1000") == 1
+      doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = 2000") == 0
+      let partX = take(x, first.owners, destinations = first.destinations)
+      doAssert d.removeJobFiles(JobFileRemove(files: @[partX]))[0].status == jfsApplied
+      doAssert d.scalar("SELECT sum(expected_receivers) FROM job_source") == 0,
+        "removing the last part left the called pairs"
+      doAssert d.scalar("SELECT sum(loaded_receivers) FROM job_source") == 0
+      doAssert d.scalar("SELECT expected_sources FROM job_receiver") == 0
       discard d
 
     block notAttributed:

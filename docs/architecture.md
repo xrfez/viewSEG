@@ -160,7 +160,9 @@ owner that skips the file (bytes it already holds) credits nothing there, so a
 two-shot file whose one shot is already in adds only the other. The same step sent
 again writes nothing. A selection that stopped continues at the next file not yet committed.
 Removing a file group debits only owners that file is attributed to. One part of
-a split receiver comes off without the called pairs another part still holds. A
+a split receiver comes off without the called pairs another part still holds: the
+receiver and each shot it calls keep their `expected`, and lose only what that part
+saw; the last part takes the called pairs with it. A
 moved copy is the same content. Changed bytes, and a file that could not be read,
 are not debited. Where a later reset or a mixed append means the old share cannot
 be taken back exactly, the amount is charged as error instead of subtracted.

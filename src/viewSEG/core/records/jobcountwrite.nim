@@ -11,7 +11,8 @@
 ## yet committed.
 ##
 ## A remove debits only owners that table attributes the file to. One part of a
-## split receiver comes off without the called pairs the other part still holds.
+## split receiver comes off without the called pairs the other part still holds,
+## on the receiver and on each shot it calls: only what that part saw is taken off.
 ## A moved copy is the same content. Changed bytes and a file that could not be
 ## read are not debited. A destination reset after the file was counted, and a
 ## mixed append, are charged as error instead of subtracted.
@@ -693,7 +694,8 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
   var debited = false
   var mixedAny = false
   var countedRev = high(int64)
-  for row in file.owners:
+  var kept = newSeq[int](file.owners.len) # the files each owner holds besides this one
+  for k, row in file.owners:
     let id = db.ownerId(ownerSide, row)
     if id == 0:
       continue
@@ -708,6 +710,7 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
     if mixed:
       mixedAny = true
     let others = db.storedFiles(ownerSide, id).len - 1
+    kept[k] = others
     if mixed:
       var charged = before
       charge(charged, row.counts)
@@ -732,10 +735,13 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
       continue
     let reset = db.flagOf(destSide, id, "reset_rev")
     var dest = db.readRow(destSide, id)
+    # While the owner keeps another part, the called pairs stay with it.
+    let k = max(row.owner, 0)
+    let part = partIncoming(row.counts, if k < kept.len: kept[k] else: 0)
     if reset > countedRev or mixedAny:
-      charge(dest, row.counts)
+      charge(dest, part)
     else:
-      dest = subtractOf(dest, row.counts)
+      dest = subtractOf(dest, part)
     db.writeRow(destSide, id, dest)
   if grid > 0:
     var incoming = initTable[int, int64]()
