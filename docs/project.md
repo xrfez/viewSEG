@@ -79,7 +79,7 @@ Land 2026/                  the project folder: this is what is opened
   such as `.viewseg`, and there is none.)
 - **`project.nif`** says what the project is: its name, its data folders, its survey files
   with their originals, the import's options and units, what `survey.bin` holds, the
-  project's filters, display presets, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: they are in the project's records database (below). An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
+  project's filters, display presets, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: a project with an id keeps them in its records database (below), and a writable project with no id keeps them for this session only. An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
   moved during a deployment is a new receiver position from a time on,
   not written into the seismic file or the survey file. While a file is open that
   position replaces the header's and the survey's for a trace recorded at or after
@@ -97,7 +97,7 @@ Land 2026/                  the project folder: this is what is opened
 - What is remembered about the data files of a writable project with an id is that
   project's database under the configuration folder
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
- not there, not in the project folder. This file also holds the job tables, and the project's station moves and trace rules (`station_move`, `trace_rule`, `trace_rule_notch`). Those lists are read when the project opens, before a job uses them; until that read has come, an edit of them (a window's or an agent's) is refused with "the project is still opening", because the write it makes would replace what the database holds. They are replaced in one write when they change, including an undo, a redo, an Import and a New-project carry. A write that fails (a full disk, a locked or unavailable database) is said in Messages, "The station moves were not kept: <why>" (or the trace rules), once until a write is kept; the change stays in effect for the run, and the Project and Trace rules windows say it was not kept. A project keeps at most 10,000 of each, and 1,000 rules with a filter; one past that is refused at once. They are not written into `project.nif`, and an older document's nodes for them are not migrated. A project has one
+ not there, not in the project folder. This file also holds the job tables, and the project's station moves and trace rules (`station_move`, `trace_rule`, `trace_rule_notch`). Those lists are read when the project opens; until that read has come, an edit of them (a window's or an agent's) is refused with "the project is still opening", because the write it makes would replace what the database holds. They are replaced in one write when they change, including a New-project carry. A write that fails (a full disk, a locked or unavailable database) is said in Messages, "The station moves were not kept: <why>" (or the trace rules, or both), once until a write is kept; the change stays in effect for the run, and the window of each list the write left owed says it was not kept, also when that list is empty. A writable project with no id has no records database of its own: its station moves and trace rules are kept for this session only, and each open and both windows say "this project has no id: its station moves and trace rules are kept for this session only". A project keeps at most 10,000 of each, and 1,000 rules with a filter; one past that is refused at once. They are not written into `project.nif`, and an older document's nodes for them are not migrated. A project has one
 shot table, `job_source`, one row per shot keyed by the shot's time (UTC microseconds since
 1970), with the shot's cells by column (`job_source_text`, the columns named in
 `shot_column`) and its stored job counts. A cell's text is kept as the file wrote it; beside
@@ -361,8 +361,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   file's `crs` carries its WKT only when it has no code. The program does not save a project
   document the reader would refuse: larger than 4 MB, of more than 1,000,000 nodes or nested
   deeper than 32 levels. It says so instead and keeps the project marked as not saved.
-  Station moves and trace rules do not count toward that: they are in the records database,
-  not the document. A
+   Station moves and trace rules do not count toward that: a project with an id keeps them in the records database,
+   not the document. A
   document of 1,000,000 nodes takes 100 to 140 ms and 100 to 200 MB to read, which is the most a
   project, a layout or a settings file costs; the file memory's lists are bound by their
   own 64 MB limit, so the node limit is what binds there.
@@ -628,7 +628,7 @@ second.
 | Text header templates | yes | |
 | The project's coordinate system, and a survey file's system when the user chose it | yes | |
 | Underlays (GeoTIFF pictures under the map: path, order, opacity, a chosen system) | yes | |
-| Trace rules and station moves (the records database); sensors, the vibrator profile (the document) | yes | |
+| Trace rules and station moves (the records database when the project has an id; a project with no id keeps them for this session only); sensors, the vibrator profile (the document) | yes | |
 | The shot table, in the project's database, and the project's vendor header maps (`vendormaps/`) | yes | |
 | Binary header sets | yes | |
 | The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) | yes | |
