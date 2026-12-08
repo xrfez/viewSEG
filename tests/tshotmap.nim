@@ -6,7 +6,8 @@
 ##   the log is removed.
 ## - A row with no X, or at (0, 0), is counted and left off; a row the log
 ##   lists a problem for (a repeated shot) is drawn like the others.
-## - Editing a cell of X rebuilds the layer: the shot moves.
+## - With no project an edit is refused (`ShotEditNeedsTable`) and the layer stays.
+##   With a project the edit is written to the shot table and that layer moves.
 ## - A log with no X and Y column makes no layer and no entry.
 ## - The hover text of a shot gives the row's identifying cells.
 ## - A hundred thousand shots become a layer on the job's thread within a
@@ -17,12 +18,14 @@
 ## Seen to fail: with the layer never put in the survey, `layer_listed` found
 ## no "Shots of" entry; with the survey's bounds left out of `incl`, `bounds_take_it_in`
 ## saw the old extent; with the layer kept after the log's removal, `removal_takes_it_off`
-## still listed it.
+## still listed it. With the refusal not said, `edit_moves_a_shot` rejected "the refusal
+## was not said". With a project edit that did not rebuild the table layer,
+## `edit_moves_the_table` left the shot at its old easting.
 
 import std/[monotimes, os, strutils, times]
 import viewSEG/core/[geometry, shotlog, shotmap, state, survey]
 import viewSEG/view/[maplayers, theme]
-import utils/waiting
+import utils/[records, waiting]
 
 proc writeLog(path: string; withPositions: bool): ShotLogMap =
   ## Six shots on a line: the third has no X, the fourth is at (0, 0), the fifth
@@ -38,6 +41,18 @@ proc writeLog(path: string; withPositions: bool): ShotLogMap =
   result.hasHeader = true
   result.roles = @[crSourceLine, crShotPoint, (if withPositions: crX else: crText),
     (if withPositions: crY else: crText), crFileNumber]
+
+proc writeTimed(path: string): ShotLogMap =
+  ## Three shots, the third with no X. Times are microseconds since 1970.
+  var text = "point,x,y,utc\n"
+  text.add "100,1000,2000,1000000\n"
+  text.add "101,1010,2000,2000000\n"
+  text.add "102,,2000,3000000\n"
+  writeFile(path, text)
+  result = initShotLogMap()
+  result.hasHeader = true
+  result.dateTimePattern = EpochMicros
+  result.roles = @[crShotPoint, crX, crY, crTime]
 
 proc entries(st: AppState): seq[MapLayerView] =
   for l in mapLayers(st, mapInk(builtinTheme(tmDark), pcPaper)):
@@ -103,8 +118,31 @@ proc main*() =
       if ShotEditNeedsTable in e.text: said = true
     doAssert said, "the refusal was not said"
     st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 2, logCol: 2, logCell: "1020")
-    doAssert st.settle(st.jobs.active.len == 0 and st.entries[0].points == 5),
-      "a shot given a position was not added"
+    doAssert st.settle(st.jobs.active.len == 0 and st.entries[0].points == 4),
+      "a refused edit added a shot"
+    discard st.shutdown()
+
+  block edit_moves_the_table:
+    let job = dir / "Job"
+    let timed = dir / "timed.csv"
+    let tmap = writeTimed(timed)
+    createDir(dir / "cfg")
+    var st = initAppState()
+    st.rememberFilesIn(dir / "cfg")
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0),
+      "the project did not open"
+    st.apply Command(kind: ckImportShotLog, logPath: timed, logMap: tmap, logMapped: true)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+      st.shotTableOnMap.layers == 1 and st.shotTableOnMap.points == 2),
+      "the table layer was not listed"
+    doAssert st.entries[0].name == "Shots of Shot table", st.entries[0].name
+    doAssert st.survey.bounds.maxX == 1010, "east before the edit: " & $st.survey.bounds.maxX
+    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 1, logCell: "1500")
+    doAssert st.settle(st.jobs.active.len == 0 and st.survey.bounds.maxX == 1500),
+      "the edit did not move the table's shot: " & $st.survey.bounds.maxX
+    let on = st.shotTableOnMap
+    doAssert on.layers == 1 and st.entries[0].key.path == "shot table", st.entries[0].key.path
     discard st.shutdown()
 
   block hover_names_the_row:

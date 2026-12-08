@@ -11,19 +11,20 @@
 ## save that left a default book unwritten, `"(map" notin squeezed(readFile(jobA /
 ## ProjectLayoutName))` and the file still held the layer. With a map patch that only applied
 ## book entries still present, a loaded layer returned to untouched stayed at scale 2 ("stayed
-## at 2.0") and a hidden one stayed hidden. With a shot-log layer named by the file it was
-## imported from, `layout.nif` held no entry under the project's copy. With every map tick
-## cleared on project open, "opening a project cleared the highlight tick". With a map patch
-## that reset only a loaded layer, a layer returned to untouched while unloaded was drawn at
-## 2.0 again ("drawn at 2.0") and a hidden one stayed hidden ("stayed hidden"), both when a
-## survey file was loaded again (`takeSurvey`) and when a shot log's layer was put back
-## (`setShotLayer`).
+## at 2.0") and a hidden one stayed hidden. With the shot layer named by the imported file,
+## `unloadedShotLog` found a project-relative path. With `setShotLayer` putting a loaded log's
+## layer back while the table has rows, a remap left two shot layers ("a remap put the loaded
+## log's layer beside the table's"). With every map tick cleared on project open, "opening a
+## project cleared the highlight tick". With a map patch that reset only a loaded layer, a
+## layer returned to untouched while unloaded was drawn at 2.0 again ("drawn at 2.0") and a
+## hidden one stayed hidden ("stayed hidden"), both when a survey file was loaded again
+## (`takeSurvey`) and when a shot log's layer was put back (`setShotLayer`).
 
 import std/[json, math, options, os, strutils]
 import viewSEG/core/[layouts, project, state]
 import viewSEG/remote/tools
 import viewSEG/view/maplayers
-import utils/[fixtures, waiting]
+import utils/[fixtures, records, waiting]
 
 func squeezed(s: string): string =
   for c in s:
@@ -510,59 +511,66 @@ proc main*() =
       st.shutdown()
 
   block unloadedShotLog:
-    # The same absence, through the shot-log layer's load (setShotLayer), for the size and
-    # for the show tick.
+    # The map's shot layer is the project's shot table, not a copy of the imported file.
+    # "shot table" is not a project file, so the book cannot name it: size and tick last
+    # the session, including a close and open. Removing the loaded log leaves the layer.
     let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
     withFixtures fx:
       let field = fx.dir / "field"
       createDir(field)
       var st = start(fx.dir / "cfg")
+      st.rememberFilesIn(fx.dir / "cfg")
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "JobL", dataFolders: @[field])
-      doAssert settle(st, st.inProject and st.jobs.active.len == 0), "the project did not open"
+      doAssert settle(st, st.inProject and st.recordsReady and st.jobs.active.len == 0),
+        "the project did not open"
       st.agentLevel = alKeep
       st.apply Command(kind: ckImportShotLog, logPath: sample)
-      doAssert settle(st, st.shotLogCount == 1 and st.jobs.active.len == 0),
-        "the shot log was not read"
-      let path = st.layerPath(loShotLog)
-      let token = mapFileToken(st.project.dir, path)
-      doAssert token.len > 0 and path.len > 0, "the shot log has no layer: " & path
+      doAssert settle(st, st.shotLogCount == 1 and st.jobs.active.len == 0 and
+        st.shotTableOnMap.layers == 1), "the shot table's layer was not listed"
+      let on = st.shotTableOnMap
+      doAssert on.layers == 1 and on.points > 0, "layers " & $on.layers & " points " & $on.points
+      var path = ""
+      var id = 0
+      for l in st.survey.layers:
+        if l.origin == loShotLog:
+          path = l.path
+          id = l.shotLog
+      doAssert path == "shot table" and id == ShotTableLogId, path & " id " & $id
+      doAssert mapFileToken(st.project.dir, path).len == 0, "the table layer has a book name"
+      var listed = ""
+      for v in st.mapLayers(MapInk()):
+        if v.key.kind == mlShotLog: listed = v.name
+      doAssert listed == "Shots of Shot table", listed
       let key = MapLayerKey(kind: mlShotLog, path: path, role: prSource)
-      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: 2)
-      st.setMap(@[layer(token, mbrSource, mbkShotLog, 2)])
-      doAssert st.map.scaleOf(key) == 2
-      st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-      doAssert settle(st, st.shotLogCount == 0 and st.jobs.active.len == 0 and
-        st.layerPath(loShotLog).len == 0), "the shot log was not taken off"
-      doAssert st.map.scaleOf(key) == 2, "the size was forgotten when the layer was unloaded"
-      st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
-        windowPatch: WindowPatch(map: MapPatch(layers: @[
-          MapLayerPatch(file: token, role: mbrSource, kind: mbkShotLog, scale: some(1'f32),
-            shown: some(true))])))
-      doAssert st.windows.mapAt(token, mbrSource, mbkShotLog) < 0,
-        "an untouched layer stayed in the book"
-      st.apply Command(kind: ckImportShotLog, logPath: sample)
-      doAssert settle(st, st.shotLogCount == 1 and st.jobs.active.len == 0),
-        "the shot log was not read again"
-      doAssert st.layerPath(loShotLog) == path, "the copy was not the same file: " &
-        st.layerPath(loShotLog)
-      doAssert st.map.scaleOf(key) == 1, "drawn at " & $st.map.scaleOf(key)
-      doAssert st.drawnScale(key) == 1 and st.map.shown(key)
-      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: false)
-      st.setMap(@[layer(token, mbrSource, mbkShotLog, shown = false)])
-      doAssert not st.map.shown(key)
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: false, mapScale: 2)
+      doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key)
+      doAssert st.windows.mapAt("shot table", mbrSource, mbkShotLog) < 0,
+        "a session-only size was written"
+      let again = st.shotLogMap(0)
+      st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: again)
+      doAssert settle(st, st.jobs.active.len == 0 and st.shotTableOnMap.layers == 1 and
+        st.layerPath(loShotLog) == "shot table"),
+        "a remap put the loaded log's layer beside the table's"
+      doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key),
+        "a remap forgot the session size or tick"
       st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
       doAssert settle(st, st.shotLogCount == 0 and st.jobs.active.len == 0),
         "the shot log was not taken off"
-      doAssert not st.map.shown(key), "the tick was forgotten when the layer was unloaded"
-      st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
-        windowPatch: WindowPatch(map: MapPatch(layers: @[
-          MapLayerPatch(file: token, role: mbrSource, kind: mbkShotLog, scale: some(1'f32),
-            shown: some(true))])))
-      st.apply Command(kind: ckImportShotLog, logPath: sample)
-      doAssert settle(st, st.shotLogCount == 1 and st.jobs.active.len == 0 and
-        st.layerPath(loShotLog) == path), "the shot log was not read again"
-      doAssert st.map.shown(key), "stayed hidden"
-      doAssert st.map.scaleOf(key) == 1 and st.drawnScale(key) == 1
+      let left = st.shotTableOnMap
+      doAssert left.layers == 1 and left.points > 0, "removing the log took the table layer"
+      doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key),
+        "removing the log forgot the session size or tick"
+      st.apply Command(kind: ckCloseProject)
+      doAssert settle(st, not st.inProject and st.jobs.active.len == 0),
+        "the project did not close"
+      st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "JobL")
+      doAssert settle(st, st.inProject and st.recordsReady and st.jobs.active.len == 0 and
+        st.shotLogCount == 0 and st.shotTableOnMap.layers == 1 and
+        st.shotTableOnMap.points > 0),
+        "reopen did not bring the table layer back without a log"
+      doAssert st.layerPath(loShotLog) == "shot table", st.layerPath(loShotLog)
+      doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key),
+        "a session-only size did not survive reopen"
       st.shutdown()
 
   block sessionOnlySurvives:
