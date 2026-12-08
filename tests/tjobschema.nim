@@ -16,7 +16,8 @@
 ## not strict"). With `time_utc_us` nullable (`NOT NULL` dropped) "a shot with no time
 ## was accepted". Without the two selection columns `job_meta` lacks them. With the
 ## 0/1 check on `selection_complete` removed a flag of 2 committed; without `NOT NULL`
-## on `selection_files` or on `selection_complete` a NULL committed.
+## on `selection_files` or on `selection_complete` a NULL committed. Without
+## `job_owner_file` "job_owner_file is absent or not strict".
 
 import std/[options, os, strutils]
 import viewSEG/core/store/db
@@ -102,7 +103,8 @@ proc main*() =
     let d = open(dir / "new.vsdb", RecordsAppId, Migrations)
     block present:
       for table in ["job_source", "job_source_text", "shot_column", "job_receiver",
-          "job_source_part", "job_receiver_part", "job_grid", "job_bin", "job_meta"]:
+          "job_source_part", "job_receiver_part", "job_grid", "job_bin", "job_meta",
+          "job_owner_file", "job_reached", "job_applied"]:
         doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
           table & "' AND strict = 1") == 1, table & " is absent or not strict"
       for table in ["preplot_receiver", "preplot_source"]:
@@ -298,6 +300,39 @@ proc main*() =
         "cascade: a removed column's cells stayed"
       d.exec "DELETE FROM job_receiver"
       doAssert d.scalar("SELECT count(*) FROM job_receiver_part") == 0
+
+    block ownerFiles:
+      d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+        "VALUES(1, 1, 1, 1, 0)"
+      let a = d.lastInsertRowId
+      d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+        "VALUES(2, 2, 1, 1, 0)"
+      let b = d.lastInsertRowId
+      d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+        "VALUES(3, 3, 1, 1, 0)"
+      let c = d.lastInsertRowId
+      let shot = d.shot(9)
+      d.exec "INSERT INTO job_receiver(line, point) VALUES(4.5, 6.5)"
+      let station = d.lastInsertRowId
+      d.exec "INSERT INTO job_owner_file(side, owner_id, content_id) VALUES(0, " &
+        $shot & ", " & $a & ")"
+      d.exec "INSERT INTO job_owner_file(side, owner_id, content_id) VALUES(0, " &
+        $shot & ", " & $b & ")"
+      d.exec "INSERT INTO job_owner_file(side, owner_id, content_id) VALUES(1, " &
+        $station & ", " & $c & ")"
+      doAssert d.refused("INSERT INTO job_owner_file(side, owner_id, content_id) VALUES(0, " &
+        $shot & ", " & $a & ")"), "a file listed twice for one owner was accepted"
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE side = 0 AND owner_id = " &
+        $shot) == 2, "an owner did not list its files"
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE side = 0 AND owner_id = " &
+        $shot & " AND content_id = " & $c) == 0, "an owner listed another owner's file"
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE side = 1 AND owner_id = " &
+        $station & " AND content_id = " & $c) == 1
+      d.exec "DELETE FROM content WHERE id = " & $b
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE content_id = " & $b) == 0,
+        "a removed content left its owner link"
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE content_id = " & $a) == 1,
+        "removing one content dropped another owner's file"
   finally:
     removeDir(dir)
   echo "tjobschema: ok"

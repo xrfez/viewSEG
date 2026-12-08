@@ -290,6 +290,31 @@ CREATE TABLE job_meta(
   shown_grid_id INTEGER REFERENCES job_grid(id) ON DELETE SET NULL
 ) STRICT;
 INSERT INTO job_meta(id) VALUES(1);
+
+CREATE TABLE job_owner_file(
+  side INTEGER NOT NULL CHECK(side IN (0, 1)),
+  owner_id INTEGER NOT NULL,
+  content_id INTEGER NOT NULL REFERENCES content(id) ON DELETE CASCADE,
+  contribution_rev INTEGER,
+  PRIMARY KEY(side, owner_id, content_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX job_owner_file_content ON job_owner_file(content_id);
+
+CREATE TABLE job_reached(
+  token INTEGER NOT NULL,
+  side INTEGER NOT NULL CHECK(side IN (0, 1)),
+  owner_id INTEGER NOT NULL,
+  PRIMARY KEY(token, side, owner_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE job_applied(
+  token INTEGER NOT NULL,
+  ordinal INTEGER NOT NULL,
+  content_id INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  PRIMARY KEY(token, ordinal)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX job_applied_content ON job_applied(content_id);
 """]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -316,9 +341,13 @@ INSERT INTO job_meta(id) VALUES(1);
   ## `rms_count`, each with its `error_*` in its own units; the owned content
   ## (`content_id`, and `owned`, which does not depend on a count being zero),
   ## `mixed_append`, and the revisions `contribution_rev` and `reset_rev`.
-  ## `job_source_part` and `job_receiver_part` hold the same figures per component
-  ## group (0 hydrophone, 1 vertical, 2 inline, 3 crossline). A NULL count is
-  ## unmeasured, a 0 is measured. `job_grid` is a fold grid's definition and
+    ## `job_source_part` and `job_receiver_part` hold the same figures per component
+    ## group (0 hydrophone, 1 vertical, 2 inline, 3 crossline). A NULL count is
+    ## unmeasured, a 0 is measured. `job_owner_file` is the files an owner row was
+    ## counted from (`side` 0 is a shot, 1 a receiver; `owner_id` is that row), so
+    ## one owner lists every content and a content lists every owner. `job_reached`
+    ## is a selection's first reach of a row, and `job_applied` the file each
+    ## selection step committed. `job_grid` is a fold grid's definition and
   ## `job_bin` its totals per occupied bin, with the error and the signed balance
   ## an inverse change carries. `job_meta` is one row: the gather kind, whether
   ## counts have started, the count and shot-table revisions, the accepted X and
