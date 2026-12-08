@@ -5,10 +5,11 @@
 ## stale, as is one of another grid. A later page reads its own bins only, with the
 ## first page's scale. Before counts start the page is empty. A negative count, a bin outside
 ## the grid, and a grid of more than four million bins fail the read. Counts past
-## 32 bits share one scale, and the difference keeps its sign. Reopening the file
+## 32 bits share one scale. Reopening the file
 ## reads the same bins. A fold read that names no store is refused. The copy the
 ## map draws is made on a job, places a bin where `binAt` looks, stays while the next
-## layer is made, and the difference is planned less recorded.
+## layer is made; the difference waits for the pre-plot fold, is that less the stored
+## fold on the same grid, and is not drawn on another grid or a scaled one.
 ##
 ## Seen to fail: with the negative check left out, the negative read raised nothing
 ## (`expected raising 'StoreError'`). With `counts_started` not read, `empty` failed
@@ -46,10 +47,9 @@ proc addGrid(d: Database; x0, y0, az, along, across, firstI, firstX: float64;
     $firstI & ", " & $firstX & ", " & $ni & ", " & $nc & ", 1)"
   d.lastInsertRowId
 
-proc addBin(d: Database; grid, inline, crossline, fold, planned: int64; error: float64) =
-  d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold, planned, error_fold) VALUES(" &
-    $grid & ", " & $inline & ", " & $crossline & ", " & $fold & ", " & $planned & ", " &
-    $error & ")"
+proc addBin(d: Database; grid, inline, crossline, fold: int64; error: float64) =
+  d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold, error_fold) VALUES(" &
+    $grid & ", " & $inline & ", " & $crossline & ", " & $fold & ", " & $error & ")"
 
 proc start(d: Database; counted, shown: int64; rev = 2'i64) =
   d.exec "UPDATE job_meta SET counts_started = 1, count_revision = " & $rev &
@@ -73,10 +73,10 @@ proc main*() =
     block pages:
       var d = open(dir / "fold.vsdb", RecordsAppId, Migrations)
       let counted = d.addGrid(0, 0, 0, 10, 10, 1, 1, 2, 2)
-      d.addBin(counted, 1, 1, 9, 9, 0)
+      d.addBin(counted, 1, 1, 9, 0)
       let shown = d.addGrid(1000, 2000, 0, 10, 20, 10, 20, 3, 3)
-      d.addBin(shown, 10, 20, 1, 4, 0.25)
-      d.addBin(shown, 11, 21, 4, 1, 1.5)
+      d.addBin(shown, 10, 20, 1, 0.25)
+      d.addBin(shown, 11, 21, 4, 1.5)
       d.start(counted, shown)
       let first = d.readFoldTiles(FoldTileAsk(limit: 1))
       doAssert first.state == cpPage and first.rows.len == 1, "a page of one bin gave " &
@@ -113,7 +113,7 @@ proc main*() =
       var d = open(dir / "later.vsdb", RecordsAppId, Migrations)
       let g = d.addGrid(0, 0, 0, 5, 5, 0, 0, 2, 3)
       for i in 0 .. 1:
-        for j in 0 .. 2: d.addBin(g, i, j, 1 + i * 3 + j, 0, 0)
+        for j in 0 .. 2: d.addBin(g, i, j, 1 + i * 3 + j, 0)
       d.start(g, g, 1)
       let one = d.readFoldTiles(FoldTileAsk(limit: 2))
       doAssert one.rows.len == 2 and one.next.isSome and one.next.get.scale == 1
@@ -136,12 +136,12 @@ proc main*() =
     block bad:
       var d = open(dir / "bad.vsdb", RecordsAppId, Migrations)
       let g = d.addGrid(0, 0, 0, 5, 5, 0, 0, 2, 2)
-      d.addBin(g, 0, 0, -1, 1, 0)
+      d.addBin(g, 0, 0, -1, 0)
       d.start(g, g, 1)
       doAssertRaises StoreError:
         discard d.readFoldTiles(FoldTileAsk())
       d.exec "DELETE FROM job_bin"
-      d.addBin(g, 9, 0, 1, 1, 0)
+      d.addBin(g, 9, 0, 1, 0)
       doAssertRaises StoreError:
         discard d.readFoldTiles(FoldTileAsk())
       let huge = d.addGrid(0, 0, 0, 5, 5, 0, 0, 3000, 2000)
@@ -153,13 +153,16 @@ proc main*() =
     block scale:
       var d = open(dir / "scale.vsdb", RecordsAppId, Migrations)
       let g = d.addGrid(0, 0, 0, 5, 5, 0, 0, 1, 1)
-      d.addBin(g, 0, 0, 5_000_000_000, 2_500_000_000, 0)
+      d.addBin(g, 0, 0, 5_000_000_000, 0)
       d.start(g, g, 1)
       let page = d.readFoldTiles(FoldTileAsk())
       doAssert page.grid.scale > 1, "a count past 32 bits was not scaled"
       doAssert page.rows[0].fold == int32(5_000_000_000'i64 div page.grid.scale)
-      doAssert page.rows[0].planned == int32(2_500_000_000'i64 div page.grid.scale)
-      doAssert page.rows[0].fold > page.rows[0].planned, "scale lost the sign"
+      var plan = new FoldResult
+      plan[] = FoldResult(ok: true, kind: fkPreplot, binAlong: 5, binAcross: 5, inlines: 1,
+        crosslines: 1, counts: @[1'i32])
+      doAssert "divided by" in differenceWhy(page.grid, plan, ""),
+        "a scaled grid was given a difference with an unscaled pre-plot fold"
       d.close()
 
     block noStore:
@@ -169,7 +172,7 @@ proc main*() =
     block drawn:
       var d = open(dir / "draw.vsdb", RecordsAppId, Migrations)
       let g = d.addGrid(1000, 2000, 0, 10, 20, 10, 20, 3, 3)
-      d.addBin(g, 11, 21, 4, 1, 1.5)
+      d.addBin(g, 11, 21, 4, 1.5)
       d.start(g, g, 3)
       d.close()
       var box = initInbox()
@@ -193,18 +196,38 @@ proc main*() =
         i * actual.binAcross * sin(degToRad(actual.azimuthDeg)))
       let bin = actual[].binAt(x, y)
       doAssert bin == 1 * 3 + 1, "binAt does not find the stored bin " & $bin
-      doAssert actual.counts[bin] == 4 and actual.planned[bin] == 1
+      doAssert actual.counts[bin] == 4 and actual.planned.len == 0
+      doAssert actual[].foldText(bin) == "recorded 4 at inline 11, crossline 21"
       doAssert v.errorText(bin) == " (error 1.5)" and v.errorText(0) == ""
       doAssert actual.levels.len > 0 and actual.levels[0].factor == 1
-      v.follow(jobs, c, true, fkDifference, 0)
+      # the planned fold is the survey's pre-plot fold, on the same grid
+      var plan = new FoldResult
+      plan[] = FoldResult(ok: true, kind: fkPreplot, x0: 1000, y0: 2000, binAlong: 10,
+        binAcross: 20, firstInline: 10, firstCrossline: 20, inlines: 3, crosslines: 3,
+        counts: newSeq[int32](9))
+      plan.counts[bin] = 1
+      plan.counts[0] = 2
+      v.follow(jobs, c, true, fkDifference, 0, nil, 0, "")
+      doAssert v.running == NoJob and v.shown == actual and v.why == "",
+        "the difference did not wait for the pre-plot fold"
+      v.follow(jobs, c, true, fkDifference, 0, plan, 1, "")
       doAssert v.running != NoJob and v.shown == actual,
         "the map drawn did not stay while the next was made"
-      doAssert waitUntil((v.follow(jobs, c, true, fkDifference, 0);
+      doAssert waitUntil((v.follow(jobs, c, true, fkDifference, 0, plan, 1, "");
         v.shown.kind == fkDifference))
       let diff = v.shown
       doAssert diff.counts[bin] == -3, "difference was not planned less recorded"
+      doAssert diff.counts[0] == 2, "a bin with no stored fold was not short of its plan"
       doAssert "short of the plan" notin diff[].foldText(bin)
       doAssert "more than planned" in diff[].foldText(bin)
+      var other = new FoldResult
+      other[] = plan[]
+      other.binAlong = 12.5
+      v.follow(jobs, c, true, fkDifference, 0, other, 2, "")
+      doAssert v.shown.isNil and "not the grid of the pre-plot fold" in v.why,
+        "a difference was drawn on another grid: " & v.why
+      v.follow(jobs, c, true, fkDifference, 0, nil, 3, "The survey has no relation records.")
+      doAssert v.shown.isNil and "no relation records" in v.why
       v.follow(jobs, c, false, fkDifference, 0)
       doAssert v.shown.isNil, "turned off, the stored map stayed"
       doAssert jobs.stop()

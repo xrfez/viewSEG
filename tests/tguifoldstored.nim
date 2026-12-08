@@ -1,17 +1,24 @@
 ## The map draws a stored fold, not a count of the files.
 ##
-## A project store is seeded before launch, in a gap of the spread: the map will
-## not pan outside the survey, and the discs must not cover the bins. Ticking
-## Stored fold draws those bins (actual, then the difference), the hover names
-## the shortfall and the bin's error, and changing the bin size or the listed
-## folder leaves the pixels and the copy's generation alone. A clear of the shot table
-## through the program's own store thread reads the copy again (broken once: only
-## another connection's commit was reported, and stage 11 never saw a new generation).
+## The survey (`mapSps` with its X file) gives the map's pre-plot fold; the test writes
+## a stored grid of that very grid through a second connection, two bins recorded:
+## one 3 short of the plan, one 2 more. Ticking Stored fold with the pre-plot ticked
+## draws the survey's pre-plot. The recorded fold names the bin and its error; the
+## difference is the survey's pre-plot fold less the stored fold ("3 short of the
+## plan", "2 more than planned"). Another bin size lays another pre-plot grid: the
+## difference is not drawn, a line says why, and the copy is not read again; the
+## natural bin brings it back. Another connection's commit reads the copy again, and
+## the map and the copy stay drawn every frame until the new read is in (broken once:
+## the copy was dropped when the read began, and stage 7 found it gone). A clear of the
+## shot table through the program's own store thread reads the copy again (broken
+## once: only another connection's commit was reported, and stage 8 never saw a new
+## generation). Then the project is opened again with no file listed: Stored fold is
+## not ticked (not a saved setting); ticked, it reads the stored grid.
 ##
 ## Needs a display.
 
 import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[foldgrid, foldjobs, geometry, state]
+import viewSEG/core/[foldjobs, geometry, state]
 import viewSEG/core/app/mapfold
 import viewSEG/core/store/db
 import viewSEG/core/records/[schema, storeprotocol, storethread]
@@ -25,32 +32,33 @@ proc click(f: FrameInfo; p: Vec2) =
   f.pressMouse(p, true)
   f.pressMouse(p, false)
 
-proc nearColour(f: FrameInfo; x, y: float64; want: Rgba): bool =
-  let at = f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(x, y))
-  let (cx, cy) = (int(at.x), int(at.y))
-  for dy in -3 .. 3:
-    for dx in -3 .. 3:
-      let (px, py) = (cx + dx, cy + dy)
-      if px in 0 ..< f.width and py in 0 ..< f.height:
-        let p = f.readPixel(px, py)
-        if abs(int(p.r) - int(want.r)) <= 8 and abs(int(p.g) - int(want.g)) <= 8 and
-            abs(int(p.b) - int(want.b)) <= 8:
-          return true
-
 proc says(f: FrameInfo; text: string): bool =
   for line in f.mapWindow.pointTexts:
     if text in line: return true
 
-proc seed(path: string) =
+proc binCentre(r: FoldResult; bin: int): (float64, float64) =
+  ## Where bin `bin` of `r` is: its centre, as `binAt` places it.
+  let (i, j) = (float64(bin div r.crosslines), float64(bin mod r.crosslines))
+  let (ux, uy) = (sin(degToRad(r.azimuthDeg)), cos(degToRad(r.azimuthDeg)))
+  (r.x0 + j * r.binAlong * ux + i * r.binAcross * uy,
+    r.y0 + j * r.binAlong * uy - i * r.binAcross * ux)
+
+proc seed(path: string; r: FoldResult; bins: openArray[(int, int64, float64)]): int64 =
+  ## Writes `r`'s grid as the shown stored grid, with `bins` (bin, fold, error) occupied.
   var d = open(path, RecordsAppId, Migrations)
   d.exec "INSERT INTO job_grid(projection, x0, y0, azimuth_deg, bin_along, bin_across, " &
     "first_inline, first_crossline, inlines, crosslines, made_at) VALUES('local', " &
-    "500480, 6000100, 0, 25, 25, 10, 20, 4, 4, 1)"
-  let g = d.lastInsertRowId
-  d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold, planned, error_fold) VALUES(" &
-    $g & ", 10, 20, 4, 1, 0.25), (" & $g & ", 11, 21, 1, 4, 1.5)"
+    $r.x0 & ", " & $r.y0 & ", " & $r.azimuthDeg & ", " & $r.binAlong & ", " & $r.binAcross &
+    ", " & $r.firstInline & ", " & $r.firstCrossline & ", " & $r.inlines & ", " &
+    $r.crosslines & ", 1)"
+  result = d.lastInsertRowId
+  for (bin, fold, error) in bins:
+    let (i, j) = (bin div r.crosslines, bin mod r.crosslines)
+    d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold, error_fold) VALUES(" &
+      $result & ", " & $(int64(r.firstInline) + i) & ", " & $(int64(r.firstCrossline) + j) &
+      ", " & $fold & ", " & $error & ")"
   d.exec "UPDATE job_meta SET counts_started = 1, count_revision = 4, shot_revision = 1, " &
-    "grid_id = " & $g & ", shown_grid_id = " & $g
+    "grid_id = " & $result & ", shown_grid_id = " & $result
   d.close()
 
 proc main*() =
@@ -59,25 +67,36 @@ proc main*() =
     let config = fx.dir / "config"
     let proj = makeDefaultProject(config)
     let records = defaultRecordsIn(config)
-    seed(records)
     let sps = fx.mapSps()
-    let other = fx.dir / "other-folder"
-    createDir(other)
+    let xps = fx.mapXps()
     var stage = 0
     var wait = 0
     var since = getMonoTime()
     var failed = ""
     var gen = 0
-    let (xMore, yMore) = (500_480.0, 6_000_100.0)
-    let (xShort, yShort) = (500_505.0, 6_000_125.0)
-    proc zoom(f: FrameInfo) =
+    var grid = 0'i64
+    var plan: ref FoldResult = nil
+    var (binShort, binMore) = (-1, -1)
+    var (pShort, pMore) = (0'i32, 0'i32)
+    proc at(bin: int): (float64, float64) = plan[].binCentre(bin)
+    proc zoom(f: FrameInfo; bin: int) =
       var v = f.mapWindow.mapShown
-      v.centre = mapPoint((xMore + xShort) / 2, (yMore + yShort) / 2)
+      let (x, y) = at(bin)
+      v.centre = mapPoint(x, y)
       v.perPixel = 0.5
       f.showMapView(v)
+    proc hover(f: FrameInfo; bin: int) =
+      let (x, y) = at(bin)
+      f.moveMouse(f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(x, y)))
     proc esc(f: FrameInfo) =
       f.pressKey(skEscape, true)
       f.pressKey(skEscape, false)
+    proc layer(f: FrameInfo; kind: FoldKind) =
+      var s = f.core.settings
+      s.map.foldLayer = kind == fkPreplot
+      s.map.foldActual = kind == fkActual
+      s.map.foldDifference = kind == fkDifference
+      f.apply Command(kind: ckSettings, settings: s)
     proc onFrame(f: FrameInfo) =
       if failed.len > 0:
         f.stop()
@@ -87,8 +106,9 @@ proc main*() =
       if overdue(wait, 800, since):
         discard f.savePng(".scratch/fold-stored-fail.png")
         failed = "stage " & $stage & " did not happen (status \"" & f.core.mapFold.status &
-          "\", gen " & $f.core.mapFold.generation & ", stored " & $f.markOf("map.fold stored") &
-          ", layers " & $f.markOf("map.layers") & ", said " & $f.mapWindow.pointTexts & ")"
+          "\", note \"" & f.mapWindow.storedNote & "\", gen " & $f.core.mapFold.generation &
+          ", legend \"" & f.mapWindow.foldLegendTitle & "\", said " & $f.mapWindow.pointTexts &
+          ")"
         f.stop()
         return
       template next() =
@@ -97,63 +117,88 @@ proc main*() =
       proc due(): bool = wait == 1 or wait mod 12 == 0
       case stage
       of 0:
-        if f.core.survey.layers.len >= 2 and f.mapWindow.mapImagesDrawn > 0 and
+        if f.core.survey.layers.len >= 3 and f.mapWindow.mapImagesDrawn > 0 and
             f.mapWindow.mapShown.isSet and f.markOf("map.layers").size.x > 0:
+          f.layer(fkPreplot)
           next()
       of 1:
+        let r = f.mapWindow.foldResult
+        if f.mapWindow.foldStatus == fmReady and not r.isNil and r.kind == fkPreplot:
+          plan = r
+          for b in 0 ..< r.counts.len:
+            if r.counts[b] >= 3 and (binShort < 0 or r.counts[b] > r.counts[binShort]):
+              binShort = b
+          for b in 0 ..< r.counts.len:
+            if r.counts[b] > 0 and b != binShort and binMore < 0 and
+                abs(b div r.crosslines - binShort div r.crosslines) > 2:
+              binMore = b
+          doAssert binShort >= 0 and binMore >= 0, "the pre-plot fold has too few bins"
+          (pShort, pMore) = (r.counts[binShort], r.counts[binMore])
+          grid = seed(records, r[], [(binShort, int64(pShort) - 3, 1.5),
+            (binMore, int64(pMore) + 2, 0.0)])
+          next()
+      of 2:
         if f.markOf("map.fold stored").size.x > 0: next()
         elif due(): f.click(f.markOf("map.layers").centre)
-      of 2:
+      of 3:
         if f.core.mapFold.finished:
           f.esc()
           next()
         elif wait == 1: f.click(f.markOf("map.fold stored").centre)
-      of 3:
-        if wait == 1: f.zoom()
-        elif wait > 8 and f.nearColour(xMore, yMore, legendColour(1.0)) and
-            f.nearColour(xShort, yShort, legendColour(0.25)):
-          gen = f.core.mapFold.generation
-          next()
       of 4:
-        let at = f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(xShort, yShort))
-        f.moveMouse(at)
-        if f.says("recorded 1") and f.says("error 1.5") and f.says("inline 11"):
+        # the stored pre-plot is the survey's own layer
+        if "pre-plot" in f.mapWindow.foldLegendTitle.toLowerAscii and
+            f.core.mapFold.gridOf.id == grid:
+          f.layer(fkActual)
+          f.zoom(binShort)
           next()
       of 5:
-        if f.markOf("map.fold difference").size.x > 0: next()
-        elif due(): f.click(f.markOf("map.layers").centre)
+        f.hover(binShort)
+        if wait > 4 and f.says("recorded " & $(pShort - 3) & " at") and f.says("error 1.5"):
+          f.layer(fkDifference)
+          next()
       of 6:
-        if wait == 1: f.click(f.markOf("map.fold difference").centre)
-        if wait > 4 and f.mapWindow.foldLegendTitle.len > 0 and
+        f.hover(binShort)
+        if wait > 4 and f.says("3 short of the plan") and f.says("error 1.5") and
             "difference" in f.mapWindow.foldLegendTitle:
-          f.esc()
+          f.zoom(binMore)
           next()
       of 7:
-        if wait == 1: f.zoom()
-        elif wait > 6 and f.nearColour(xShort, yShort, ShortInk) and
-            f.nearColour(xMore, yMore, MoreInk):
+        f.hover(binMore)
+        if wait > 4 and f.says("2 more than planned"):
+          gen = f.core.mapFold.generation
+          var s = f.core.settings
+          s.map.foldAlong = plan.binAlong * 2
+          f.apply Command(kind: ckSettings, settings: s)
           next()
       of 8:
-        let at = f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(xShort, yShort))
-        f.moveMouse(at)
-        if f.says("3 short of the plan") and f.says("error 1.5") and f.says("inline 11"):
+        # another pre-plot grid: no difference, a line says why, the copy stays as read
+        if wait > 4 and "not the grid of the pre-plot fold" in f.mapWindow.storedNote and
+            f.mapWindow.foldLegendTitle.len == 0 and f.core.mapFold.generation == gen:
+          var s = f.core.settings
+          s.map.foldAlong = 0
+          f.apply Command(kind: ckSettings, settings: s)
           next()
       of 9:
-        if f.markOf("map.fold along").size.x > 0: next()
-        elif due(): f.click(f.markOf("map.layers").centre)
+        if wait > 4 and "difference" in f.mapWindow.foldLegendTitle and
+            f.mapWindow.storedNote.startsWith("Stored fold,"):
+          gen = f.core.mapFold.generation
+          var d = open(records, RecordsAppId, Migrations)
+          d.exec "UPDATE job_bin SET fold = fold + 2 WHERE inline = " &
+            $(int64(plan.firstInline) + binShort div plan.crosslines) & " AND crossline = " &
+            $(int64(plan.firstCrossline) + binShort mod plan.crosslines)
+          d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+          d.close()
+          f.zoom(binShort)
+          next()
       of 10:
-        if wait == 1:
-          f.click(f.markOf("map.fold along").centre)
-          f.typeText("80")
-          f.pressKey(skEnter, true)
-          f.pressKey(skEnter, false)
-          f.apply Command(kind: ckBrowse, paths: @[other], quiet: true)
-        elif wait == 8:
-          f.click(f.markOf("map.layers").centre)
-        elif wait > 16 and f.markOf("map.fold stored").size.x == 0 and
-            f.core.mapFold.generation == gen and
-            f.nearColour(xShort, yShort, ShortInk) and f.nearColour(xMore, yMore, MoreInk):
+        # read again: the copy and the map stay every frame until the new read is in
+        if f.core.mapFold.tiles.isNil or f.mapWindow.foldLegendTitle.len == 0:
+          failed = "stage 10: the stored fold went blank while it was read again"
+        f.hover(binShort)
+        if f.core.mapFold.generation != gen and f.says("1 short of the plan"):
           # a write of the program's own, through its store thread: the copy is read again
+          gen = f.core.mapFold.generation
           let access = f.core.recordsAccess
           doAssert access.link.send(jobRequest(access.store, clearShotsPayload())) != NoRequest
           next()
@@ -163,13 +208,61 @@ proc main*() =
           f.stop()
       else:
         f.stop()
-    let code = run(RunOptions(openPaths: @[sps.s, sps.r], windowSize: (1600, 1000),
+    let code = run(RunOptions(openPaths: @[sps.s, sps.r, xps], windowSize: (1600, 1000),
       theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), persist: true, configDir: some(config),
       logDir: some(fx.dir / "logs"), project: some(proj), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert stage == 12, "stopped at stage " & $stage
+
+    # The project opened again, with no file listed: the stored grid is read again once
+    # Stored fold is ticked (it is not a saved setting).
+    stage = 0
+    (wait, since) = (0, getMonoTime())
+    proc reopened(f: FrameInfo) =
+      if failed.len > 0:
+        f.stop()
+        return
+      f.keepInMainWindow()
+      inc wait
+      if overdue(wait, 800, since):
+        discard f.savePng(".scratch/fold-stored-reopen-fail.png")
+        failed = "reopened, stage " & $stage & " did not happen (status \"" &
+          f.core.mapFold.status & "\", gen " & $f.core.mapFold.generation & ")"
+        f.stop()
+        return
+      template next() =
+        inc stage
+        (wait, since) = (0, getMonoTime())
+      proc due(): bool = wait == 1 or wait mod 12 == 0
+      case stage
+      of 0:
+        if f.markOf("map.layers").size.x > 0 and wait > 10:
+          doAssert f.core.mapFold.generation == 0 and f.core.mapFold.status == "",
+            "Stored fold was on after the reopen"
+          next()
+      of 1:
+        if f.markOf("map.fold stored").size.x > 0: next()
+        elif due(): f.click(f.markOf("map.layers").centre)
+      of 2:
+        if wait == 1: f.click(f.markOf("map.fold stored").centre)
+        if f.core.mapFold.finished and f.core.mapFold.hasGrid:
+          doAssert f.core.mapFold.gridOf.id == grid, "the reopened project read another grid"
+          doAssert f.core.mapFold.tiles[].len == 2, "the reopened project read " &
+            $f.core.mapFold.tiles[].len & " bins"
+          doAssert f.core.sessions.len == 0, "a seismic file was open"
+          next()
+          f.stop()
+      else:
+        f.stop()
+    let again = run(RunOptions(windowSize: (1600, 1000), theme: forceDark,
+      userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+      persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
+      project: some(proj), onFrame: reopened))
+    doAssert again == 0, "the reopen's run() exit code " & $again
+    doAssert failed.len == 0, failed
+    doAssert stage == 3, "the reopen stopped at stage " & $stage
 
 when isMainModule:
   main()

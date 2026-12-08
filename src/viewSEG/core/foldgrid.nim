@@ -164,7 +164,8 @@ func totalsText*(r: FoldResult; unit: string): string =
 
 func foldText*(r: FoldResult; bin: int; unit = ""): string =
   ## "fold 12 (inline 3, crossline 41)" for bin `bin` (in `0 ..< len`); for the recorded
-  ## fold "recorded 10 (planned 12) at inline 3, crossline 41"; for the difference "2 short
+  ## fold "recorded 10 (planned 12) at inline 3, crossline 41", or "recorded 10 at inline 3,
+  ## crossline 41" when it has no planned fold (`planned` empty); for the difference "2 short
   ## of the plan" or "2 more than planned" at the bin. With one class or sector drawn the
   ## counts are its own and the bin's total fold follows: "fold 3 in offsets 1000–2000 ft, 12
   ## in all (inline 3, crossline 41)".
@@ -178,7 +179,8 @@ func foldText*(r: FoldResult; bin: int; unit = ""): string =
       place & ")"
     else: "fold " & $r.counts[bin] & " (" & place & ")"
   of fkActual:
-    if all: "recorded " & $r.counts[bin] & " in " & what & ", " & $r.totals[bin] &
+    if r.planned.len == 0: "recorded " & $r.counts[bin] & " at " & place
+    elif all: "recorded " & $r.counts[bin] & " in " & what & ", " & $r.totals[bin] &
       " in all (planned " & $r.planned[bin] & " in " & what & ", " & $r.plannedTotals[bin] &
       " in all) at " & place
     else: "recorded " & $r.counts[bin] & " (planned " & $r.planned[bin] & ") at " & place

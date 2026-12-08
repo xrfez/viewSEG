@@ -1,7 +1,9 @@
 ## The map's Colour by, on a small spread (`mapSps`) whose project store holds station
 ## figures: faults colour the receivers, a component changes which station is highest,
 ## a source station's mean RMS is the summed RMS over the summed count, and another
-## connection's commit recolours the tooltip. Hiding the Preplot leaves no disc, and the
+## connection's commit recolours the tooltip, the colours staying every frame until the
+## new read is in (broken once: the copy was dropped when the read began, and stage 19
+## found the source unmeasured). Hiding the Preplot leaves no disc, and the
 ## same sources loaded again at other places after the copy are drawn there, coloured
 ## (broken once: the discs were made again only when the copy's generation moved, so
 ## stage 20 still found the hidden source's disc). A clear of the shot table through the
@@ -190,6 +192,9 @@ proc main*() =
           d.close()
           next()
       of 19:
+        # read again: the colours stay every frame until the new read is in
+        if not f.core.mapCounts.stationAt(1, 1001).measured:
+          failed = "stage 19: the colours went blank while they were read again"
         f.moveMouse(f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(sx, sy)))
         if f.says("mean RMS 4.4 (5 samples)"):
           var s = f.core.settings

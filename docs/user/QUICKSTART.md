@@ -1480,8 +1480,11 @@ figure. A station with no stored count stays the labelled no-data colour. The le
 top-left runs from 0 to the highest value, with a no-data swatch. Point at a station and the
 description adds "faults 8 (error 0.5)" or "mean RMS 2.5 (4 samples)", or "no stored count".
 Another connection's commit recolours the stations, and so does this program's own write to
-the project's job tables (a shot log stored, the shot table cleared, the survey's rows filled).
-The frame that draws them does not read the store.
+the project's job tables (a shot log stored, the shot table cleared, the survey's rows filled);
+the colours drawn stay until the new figures are read. Hiding a layer or the Preplot hides
+its coloured stations, and a survey loaded later is coloured as it comes. The frame that draws
+them does not read the store. Colour by is not kept with the project: after the project is
+opened again, choose it again.
 
 A shot log whose columns include an X and a Y adds **Shot log** to the list: its shots, as
 diamonds, on their own tick (on when the log is loaded). See [Import a shot log](#import-a-shot-log).
@@ -1555,16 +1558,24 @@ other bin sizes or another folder.
 
 **Stored fold**, above those ticks, draws the project's stored fold instead of counting the
 files. It uses the grid the project shows, or the grid the counts were made on when none is
-shown, and the folder, the bin size and the azimuth do not change these bins. With no fold
-layer ticked it draws the recorded fold. The legend and the description are that layer's, and
-a bin whose stored error is not zero adds it: "recorded 1 (planned 4) at inline 11, crossline
-21 (error 1.5)", or "3 short of the plan" on the difference. A count past 32 bits is divided
-by one scale for the whole grid, the same scale for the planned and the recorded fold, so the
-difference keeps its sign. A grid of more than four million bins is refused. It is read in
-the background and drawn from that copy; a frame does not read the store. The map of it is
-made in the background too ("Draw the stored fold on the map" in the Jobs window), and the
-one drawn stays until the next is made. It is read again when another connection commits,
-or this program writes the project's job tables.
+shown, and the folder, the bin size and the azimuth do not change these bins. The project
+keeps the recorded fold only. With no fold layer ticked it draws the recorded fold
+(**Actual fold**: "recorded 1 at inline 11, crossline 21"). **Pre-plot fold** is the
+survey's own pre-plot fold, as without Stored fold. **Fold difference** is that pre-plot
+fold less the stored fold, bin by bin ("3 short of the plan"), so it needs the survey's
+relation (X) records, and the pre-plot fold must be laid on the stored grid: with another
+bin size or another survey the difference is not drawn, its tick is dim, and the line under
+the ticks says why ("No stored fold difference: the stored fold's grid is not the grid of
+the pre-plot fold (another survey, or other bin sizes)."). The legend and the description
+are the layer's, and a bin whose stored error is not zero adds it: "recorded 1 at inline 11,
+crossline 21 (error 1.5)". A count past 32 bits is divided by one scale for the whole grid;
+such a grid gets no difference, since the pre-plot fold is not divided. A grid of more than
+four million bins is refused. It is read in the background and drawn from that copy; a frame
+does not read the store. The map of it is made in the background too ("Draw the stored fold
+on the map" in the Jobs window). It is read again when another connection commits, or this
+program writes the project's job tables; the map drawn stays until the new one is made, and
+the line under the ticks adds "Reading it again...". Like Colour by, Stored fold is for this
+window only and is not a saved setting: after the project is opened again, tick it again.
 
 Under the bin sizes, **Offsets** and **Azimuth sectors** restrict the fold layers to one class
 of offsets or one sector of bearings. Type the edges of the offset classes in the survey's

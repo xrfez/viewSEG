@@ -2,7 +2,8 @@
 ## store thread and never by a read on the UI thread. Colour by faults or mean RMS draws
 ## from here. A change of side, component or store drops the copy and asks again. A commit
 ## to the job tables (`noteChanged`), another connection's or one of this program's own
-## job-table writes (a shot-log merge, a clear, a survey fill), asks again too.
+## job-table writes (a shot-log merge, a clear, a survey fill), reads it again; the
+## colours drawn stay until the new read is complete.
 
 import std/[math, options, strutils, tables]
 import ../geometry
@@ -29,9 +30,12 @@ type
     component: int
     store: StoreId
     revision: CountRevision
-    rows: Table[(int64, int64), StationAttr]
+    rows: Table[(int64, int64), StationAttr]     ## the copy drawn, of the last complete read
+    published: bool                              ## `rows` is a complete read of this question
+    incoming: Table[(int64, int64), StationAttr] ## the pages of the read in hand
+    incomingMax: float64
     gen: int
-    complete: bool
+    complete: bool                               ## no read is in hand
     pending: RequestId
     cursor: AttrCursor
     dirty, again: bool
@@ -59,7 +63,7 @@ func status*(c: MapCounts): string =
   ## What the Layers list says under Colour by; "" when there is nothing to say.
   if c.isNil or c.by == cbOff: return ""
   if c.failed.len > 0: return c.failed
-  if not c.complete: return "reading..."
+  if not c.complete: return (if c.published: "reading again..." else: "reading...")
   ""
 
 func maxValue*(c: MapCounts): float64 =
@@ -67,8 +71,9 @@ func maxValue*(c: MapCounts): float64 =
   if c.isNil: 0 else: c.maxValue
 
 func readyFor*(c: MapCounts; by: ColourBy; side, component: int): bool =
-  ## Whether the copy is of this Colour by question and has been read at least once.
-  not c.isNil and c.by == by and c.side == side and c.component == component and c.gen > 0
+  ## Whether the copy is of this Colour by question and a read of it is complete (it
+  ## stays while it is read again).
+  not c.isNil and c.by == by and c.side == side and c.component == component and c.published
 
 func stationAttrKey(line, point: float64): (int64, int64) =
   (int64(round(line * 1e6)), int64(round(point * 1e6)))
@@ -126,12 +131,30 @@ func attrColour*(value, peak: float64; measured: bool): Rgba =
   let t = if peak <= 0: 0.0 else: clamp(value / peak, 0.0, 1.0)
   mix(ColourLow, ColourHigh, t)
 
-proc clearRows(c: MapCounts) =
-  c.rows.clear()
+proc restart(c: MapCounts) =
+  ## Reads again from the first page. The copy drawn stays until that read is complete.
+  c.incoming.clear()
+  c.incomingMax = 0
   c.complete = false
   c.cursor = AttrCursor()
-  c.maxValue = 0
   c.failed = ""
+
+proc clearRows(c: MapCounts) =
+  c.restart()
+  c.rows.clear()
+  c.published = false
+  c.maxValue = 0
+  inc c.gen
+
+proc publish(c: MapCounts) =
+  ## The read in hand is complete: it becomes the copy drawn.
+  c.rows = move c.incoming
+  c.incoming = initTable[(int64, int64), StationAttr]()
+  c.maxValue = c.incomingMax
+  c.incomingMax = 0
+  c.published = true
+  c.complete = true
+  c.cursor = AttrCursor()
   inc c.gen
 
 proc noteClosed*(c: MapCounts) =
@@ -171,7 +194,7 @@ proc follow*(c: MapCounts; th: StoreThread; store: StoreId; by: ColourBy; side,
   if c.dirty and c.pending == NoRequest:
     c.dirty = false
     c.again = false
-    c.clearRows()
+    c.restart()
   if c.complete or c.pending != NoRequest or c.failed.len > 0: return
   c.pending = th.send(stationAttrRequest(store, AttrAsk(side: countSide(side),
     component: component, limit: MaxStationPage, after: c.cursor)))
@@ -185,35 +208,30 @@ proc take*(c: MapCounts; ans: Answer): bool =
   if c.again or c.dirty:
     c.again = false
     c.dirty = false
-    c.clearRows()
+    c.restart()
     return
   if ans.kind != akOk:
     if ans.kind == akFailed:
+      c.clearRows()
       c.failed = ans.why
-      inc c.gen
     return
   let page = ans.stationPage
   if page.state == cpStale:
-    c.clearRows()
-    return
-  if page.state == cpEmpty:
-    c.rows.clear()
-    c.complete = true
-    c.revision = page.revision
-    c.maxValue = 0
-    inc c.gen
+    c.restart()
     return
   c.revision = page.revision
+  if page.state == cpEmpty:
+    c.incoming.clear()
+    c.incomingMax = 0
+    c.publish()
+    return
   for row in page.rows:
-    if row.line.isNaN or row.point.isNaN: continue
-    c.rows[stationAttrKey(row.line, row.point)] = row
-    let look = lookOf(c.by, row, true)
-    if look.measured and look.value > c.maxValue: c.maxValue = look.value
+    if not (row.line.isNaN or row.point.isNaN):
+      c.incoming[stationAttrKey(row.line, row.point)] = row
+      let look = lookOf(c.by, row, true)
+      if look.measured and look.value > c.incomingMax: c.incomingMax = look.value
   if page.next.isSome: c.cursor = page.next.get
-  else:
-    c.complete = true
-    c.cursor = AttrCursor()
-  inc c.gen
+  else: c.publish()
 
 proc stationAt*(c: MapCounts; line, point: float64): StationLook =
   ## What the copy says of the station. Not in the copy, or unmeasured, is no stored count.

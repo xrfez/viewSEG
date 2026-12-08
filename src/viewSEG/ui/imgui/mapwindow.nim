@@ -242,6 +242,8 @@ type
     foldSplitError: tuple[offsets, sectors: string]
     foldStored: bool ## draw the stored fold, for this window only (not a saved setting)
     stored: StoredFold ## the stored copy as the layer drawn, made on a job
+    diffWhy: string ## why the stored difference cannot be drawn (`differenceWhy`)
+    storedSaid: string ## the line under the fold ticks while Stored fold is on
     colourBy: ColourBy ## Colour by, for this window only (not a saved setting)
     colourSide: int ## 0 receivers, 1 sources
     colourComponent: int = -1 ## -1 all traces, else 0..3
@@ -358,6 +360,9 @@ func foldStatus*(mu: MapUi): FoldStatus {.inline.} = mu.fold.status
 
 func foldResult*(mu: MapUi): ref FoldResult {.inline.} = mu.fold.shown
   ## The fold map the layer draws; nil for none (for tests).
+
+func storedNote*(mu: MapUi): string {.inline.} = mu.storedSaid
+  ## The line under the fold ticks while Stored fold is on (for tests).
 
 func foldLegendTitle*(mu: MapUi): lent string {.inline.} = mu.foldLegend
   ## The title of the fold colour bar as drawn last (for tests).
@@ -727,8 +732,9 @@ proc foldWords(mu: var MapUi; st: AppState; kind: FoldKind): string =
   ## The line of fold layer `kind` in the Layers popover.
   let name = FoldNames[kind]
   if not st.settings.map.foldOn(kind): return name
-  if mu.foldStored:
-    if st.mapFold.failed.len > 0 or mu.stored.failed.len > 0: return name
+  if mu.foldStored and kind != fkPreplot: # (the stored pre-plot is the survey's layer)
+    if st.mapFold.failed.len > 0 or mu.stored.failed.len > 0 or mu.stored.why.len > 0:
+      return name
     let stored = mu.stored.shown
     if stored.isNil or stored.kind != kind: return name & ": reading..."
     let most = if stored.kind == fkDifference: ": largest " & $stored.maxFold
@@ -898,8 +904,8 @@ func storedKind(st: AppState): FoldKind =
 
 proc foldNow(mu: var MapUi; st: AppState): ref FoldResult =
   ## The fold map drawn this frame: the stored map when that is on (the last one made
-  ## while the next is), else the file follower's.
-  if mu.foldStored:
+  ## while the next is; its pre-plot is the survey's), else the file follower's.
+  if mu.foldStored and st.storedKind != fkPreplot:
     if mgPreplot in st.settings.map.hiddenGroups: return nil
     return mu.stored.shown
   if mu.fold.showing and st.settings.map.foldAny and
@@ -910,9 +916,13 @@ proc foldNow(mu: var MapUi; st: AppState): ref FoldResult =
 proc foldTick(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutput;
     kind: FoldKind) =
   ## The tick of fold layer `kind`, dim with the reason when it cannot be made. Ticking one
-  ## layer unticks the others. A stored fold does not need the files or the survey's X records.
-  var reason = if mu.foldStored: "" else: st.survey.foldReason
-  if reason.len == 0 and kind != fkPreplot and not mu.foldStored: reason = actualReason(st)
+  ## layer unticks the others. A stored fold does not need the files; its pre-plot and its
+  ## difference need the survey's pre-plot fold, the difference on the stored grid.
+  var reason = if mu.foldStored and kind == fkActual: "" else: st.survey.foldReason
+  if reason.len == 0 and kind != fkPreplot:
+    reason = if not mu.foldStored: actualReason(st)
+             elif kind == fkDifference: mu.diffWhy
+             else: ""
   var s = st.settings
   var on = s.map.foldOn(kind)
   mu.foldLabels[kind] = mu.foldWords(st, kind)
@@ -946,8 +956,9 @@ proc drawFoldRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutp
       turned.map.foldActual = true
       res.commands.add Command(kind: ckSettings, settings: turned)
   marks.mark("map.fold stored")
-  tip("The project's stored fold, not a count of the files. The bin size, the folder and " &
-    "the azimuth do not change these bins.")
+  tip("The project's stored fold, not a count of the files: the folder, the bin size and " &
+    "the azimuth do not change its bins. Pre-plot fold is the survey's; Fold difference is " &
+    "that less the stored fold, where both are on one grid.")
   for kind in FoldKind: mu.foldTick(st, marks, res, kind)
   var s = st.settings
   if s.map.foldAny:
@@ -980,8 +991,7 @@ proc drawFoldRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutp
     if changed: res.commands.add Command(kind: ckSettings, settings: s)
     mu.drawSplitRows(st, marks, res)
     if mu.foldStored:
-      let said = if mu.stored.failed.len > 0: mu.stored.failed else: st.mapFold.status
-      if said.len > 0: wrapped(said)
+      if mu.storedSaid.len > 0: wrapped(mu.storedSaid)
     else:
       case mu.fold.status
       of fmReady:
@@ -1994,6 +2004,11 @@ func markStyle(t: Theme; f: MapFilter; ink: MapInk; scale: float32): MapStyle =
     size: MarkSizes[family] * scale, edgeWidth: MarkStroke * scale, halo: MarkHalo * scale,
     glyph: Glyphs[FamilyShapes[family]], symbol: GlyphSymbol(ord(symbol)))
 
+func foldStamp(mu: MapUi; st: AppState): int =
+  ## Changes whenever the fold map drawn (`foldNow`) does: a stored map has its own.
+  if mu.foldStored and st.storedKind != fkPreplot: 1_000_000_003 + mu.stored.revision
+  else: mu.fold.revision
+
 proc foldFrame(mu: var MapUi; st: AppState; area: Bounds; perPixel: float64): FoldDraw =
   ## What the fold layer draws for map area `area` at `perPixel` map units a
   ## framebuffer pixel: the level whose blocks are wide enough, uploaded when it
@@ -2001,7 +2016,7 @@ proc foldFrame(mu: var MapUi; st: AppState; area: Bounds; perPixel: float64): Fo
   ## so it does not reuse a file fold's upload.
   let r = mu.foldNow(st)
   if r.isNil or r.counts.len == 0: return
-  let stamp = if mu.foldStored: 1_000_000_003 + mu.stored.revision else: mu.fold.revision
+  let stamp = mu.foldStamp(st)
   if mu.foldGrid.res != r or mu.foldFor != stamp:
     mu.foldGrid = initFoldGrid(r)
     mu.foldFor = stamp
@@ -2028,7 +2043,8 @@ proc drawFoldLegend(mu: var MapUi; st: AppState; pos, size: ImVec2_c;
   if r.isNil or mu.renderer.foldKey == 0: return
   let dl = igGetWindowDrawList()
   let diff = r.kind == fkDifference
-  let title = r[].layerTitle(unit) & (if mu.fold.updating: " (updating...)" else: "")
+  let title = r[].layerTitle(unit) &
+    (if mu.fold.updating and r == mu.fold.shown: " (updating...)" else: "")
   mu.foldLegend = title
   let top = if diff: $r.maxFold & " short" else: "0"
   let mid = if diff: "0" else: ""
@@ -2355,7 +2371,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
     if foldBin >= 0 and not foldShown: foldBin = -1
     if under != mu.hovered or infoFor != mu.infoFor or near != mu.near or
         foldBin != mu.foldBin or
-        (foldShown and not mu.foldStored and mu.foldFor != mu.fold.revision):
+        (foldShown and mu.foldFor != mu.foldStamp(st)):
       mu.foldBin = foldBin
       # (what it says may have changed too)
       mu.hovered = under
@@ -2379,7 +2395,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       if foldBin >= 0 and not drawn.isNil:
         if mu.info.len == 0: mu.info.add PointInfo(title: drawn[].layerTitle(st.unitsOf))
         var line = drawn[].foldText(foldBin, st.unitsOf)
-        if mu.foldStored: line.add mu.stored.errorText(foldBin)
+        if drawn == mu.stored.shown: line.add mu.stored.errorText(foldBin)
         mu.info[0].lines.add line
     mu.sendHover(res)
     # A click on a source shows its record (on a receiver in a file of
@@ -2489,11 +2505,34 @@ proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Mark
     igSetScrollY_Float(0)
     marks.markWindow("map")
     let map = st.settings.map
-    if not mu.foldStored:
-      mu.fold.follow(st.jobs, st.survey, mu.foldWant(st),
-        (if map.foldAlong > 0: map.foldAlong else: NaN),
-        (if map.foldAcross > 0: map.foldAcross else: NaN))
-    mu.stored.follow(st.jobs, st.mapFold, mu.foldStored, st.storedKind, mu.foldCells)
+    let along = if map.foldAlong > 0: map.foldAlong else: NaN
+    let across = if map.foldAcross > 0: map.foldAcross else: NaN
+    if mu.foldStored:
+      # the stored pre-plot and difference take the survey's pre-plot fold, counted while
+      # Stored fold is on so the difference's tick can say beforehand why it is not drawn
+      let kind = st.storedKind
+      var want = FoldWant(kind: fkPreplot, on: true, maxCells: mu.foldCells)
+      if kind == fkPreplot:
+        want.split = splitOf(map.foldOffsets, map.foldOffsetClass, map.foldSectors,
+          map.foldSector)
+      mu.fold.follow(st.jobs, st.survey, want, along, across)
+      let r = mu.fold.shown
+      let plan = if mu.fold.status == fmReady and not r.isNil and r.kind == fkPreplot and
+          not r.split.drawn: r else: nil
+      let planWhy = if mu.fold.status in {fmImpossible, fmFailed}: mu.fold.reason else: ""
+      mu.diffWhy = if st.mapFold.finished: differenceWhy(st.mapFold.gridOf, plan, planWhy)
+                   else: ""
+      mu.stored.follow(st.jobs, st.mapFold, true, kind, mu.foldCells, plan, mu.fold.revision,
+        planWhy)
+      mu.storedSaid =
+        if mu.stored.failed.len > 0: mu.stored.failed
+        elif mu.stored.why.len > 0: mu.stored.why
+        elif kind != fkActual and planWhy.len > 0: planWhy
+        else: st.mapFold.status
+    else:
+      mu.fold.follow(st.jobs, st.survey, mu.foldWant(st), along, across)
+      mu.stored.follow(st.jobs, st.mapFold, false, fkActual, mu.foldCells)
+      (mu.diffWhy, mu.storedSaid) = ("", "")
     let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
     let layers = mapLayers(st, ink)
     mu.hits = st.filterHits

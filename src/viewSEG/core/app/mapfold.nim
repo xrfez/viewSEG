@@ -3,7 +3,8 @@
 ## map's drawing of them is made on a job (`app/foldcopy`).
 ## A change of store drops it and asks again. A commit to the job tables
 ## (`noteChanged`), another connection's or one of this program's own job-table
-## writes, asks again too. The folder, the bin size and the azimuth do not.
+## writes, reads it again; the copy stays until the new read is complete, so the map
+## does not go blank meanwhile. The folder, the bin size and the azimuth do not.
 
 import std/options
 import ../records/[foldread, jobcountread, storeprotocol, storethread]
@@ -18,14 +19,15 @@ type
       ## read, never changed once set (a job may read it)
     reading: seq[FoldTile] ## the pages of the read in hand
     gen: int
-    complete: bool
+    complete: bool ## no read is in hand: `tiles` is the newest
     pending: RequestId
     cursor: FoldCursor
     dirty, again: bool
     failed: string
 
 func finished*(c: MapFold): bool =
-  ## The copy is on, the last page has been read, and the read did not fail.
+  ## The copy is on, the last page has been read, the read did not fail, and no other
+  ## read is in hand.
   not c.isNil and c.on and c.complete and c.failed.len == 0 and c.pending == NoRequest
 
 func generation*(c: MapFold): int =
@@ -44,20 +46,31 @@ func status*(c: MapFold): string =
   ## What the Layers list says of the stored fold; "" when it is off.
   if c.isNil or not c.on: return ""
   if c.failed.len > 0: return c.failed
-  if not c.complete: return "reading the stored fold..."
-  if c.grid.id == 0: return "No stored fold grid."
-  result = "Stored fold, " & $c.grid.inlines & " x " & $c.grid.crosslines & " bins"
-  if c.grid.scale > 1: result.add ", counts divided by " & $c.grid.scale
-  result.add "."
+  if c.tiles.isNil: return "reading the stored fold..."
+  if c.grid.id == 0: result = "No stored fold grid."
+  else:
+    result = "Stored fold, " & $c.grid.inlines & " x " & $c.grid.crosslines & " bins"
+    if c.grid.scale > 1: result.add ", counts divided by " & $c.grid.scale
+    result.add "."
+  if not c.complete: result.add " Reading it again..."
 
 func gridOf*(c: MapFold): StoredGrid =
-  ## The grid the copy was read from. `id` 0 when none is shown.
+  ## The grid the copy was read from (the copy kept while it is read again). `id` 0
+  ## when none is shown.
   if c.isNil: StoredGrid() else: c.grid
 
 func tiles*(c: MapFold): ref seq[FoldTile] =
-  ## The finished copy's occupied bins, in order of inline then crossline; nil before.
-  ## Never changed once given: a newer read gives another.
+  ## The finished copy's occupied bins, in order of inline then crossline; nil before
+  ## the first read is complete. Kept while the copy is read again. Never changed once
+  ## given: a newer read gives another.
   if c.isNil: nil else: c.tiles
+
+proc restart(c: MapFold) =
+  ## Reads again from the first page. The copy stays until that read is complete.
+  c.reading = @[]
+  c.complete = false
+  c.cursor = FoldCursor()
+  c.failed = ""
 
 proc clearCopy(c: MapFold) =
   c.tiles = nil
@@ -100,7 +113,8 @@ proc noteChanged*(c: MapFold; store: StoreId) =
 
 proc follow*(c: MapFold; th: StoreThread; store: StoreId; on: bool) =
   ## Asks for the next page when the stored fold is on and the copy is not finished, or
-  ## another connection has committed. Does not wait. Off, or no project store, drops it.
+  ## the job tables changed (`noteChanged`). Does not wait. Off, or no project store,
+  ## drops it.
   if c.isNil: return
   if not on or th.isNone or store == NoStore:
     if c.on or c.complete or not c.tiles.isNil: c.noteClosed()
@@ -115,7 +129,7 @@ proc follow*(c: MapFold; th: StoreThread; store: StoreId; on: bool) =
   if c.dirty and c.pending == NoRequest:
     c.dirty = false
     c.again = false
-    c.clearCopy()
+    c.restart()
   if c.complete or c.pending != NoRequest or c.failed.len > 0: return
   c.pending = th.send(foldTileRequest(store, FoldTileAsk(limit: MaxFoldPage, after: c.cursor)))
 
@@ -128,16 +142,16 @@ proc take*(c: MapFold; ans: Answer): bool =
   if c.again or c.dirty:
     c.again = false
     c.dirty = false
-    c.clearCopy()
+    c.restart()
     return
   if ans.kind != akOk:
     if ans.kind == akFailed:
+      c.clearCopy()
       c.failed = ans.why
-      inc c.gen
     return
   let page = ans.foldPage
   if page.state == cpStale:
-    c.clearCopy()
+    c.restart()
     return
   if page.state == cpEmpty:
     c.tiles = new seq[FoldTile]
