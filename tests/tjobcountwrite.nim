@@ -29,7 +29,9 @@
 ## round trip compares every figure and error of rows from finishJobCountRows. Without
 ## the charge's NULL rule for a receiver, "a charged removal measured an unmeasured
 ## expectation". Without the unchanged-trace check of a subtract, "a subtract left a
-## changed trace count unmeasured".
+## changed trace count unmeasured". With comp_hydrophone and comp_inline swapped in
+## readRow's SQL, "unclassified source counts hydrophone.nonKilled": the round trip gives
+## every stored figure and error of its rows a value of its own.
 
 import std/[options, os, sets, strutils, tables]
 import parseSEG
@@ -253,8 +255,49 @@ proc checkSide[T: JobCountRow | JobRowErrors](got, want: T; where: string) =
   for kind in CompKinds:
     checkCounts(got.components[kind], want.components[kind], where & " " & $kind)
 
-proc roundTripRow(d: Database; side, id: int64; row: JobStoredRow; where: string) =
-  ## Writes a row whole, then reads it back and compares it with the row written.
+proc take(n: var int64): int64 =
+  ## The next value of a counter: each figure of a round-trip row gets its own.
+  result = n
+  inc n
+
+proc distinctCounts(c: var JobTraceCounts; n: var int64) =
+  c.traces = take(n)
+  c.unusable = take(n)
+  c.nonKilled = take(n)
+  for f in Faults:
+    c.faults[f] = take(n)
+  c.rmsSum = float64(take(n))
+  c.rmsCount = take(n)
+
+proc distinctErrors(e: var JobTraceErrors; n: var int64) =
+  e.traces = float64(take(n))
+  e.unusable = float64(take(n))
+  e.nonKilled = float64(take(n))
+  for f in Faults:
+    e.faults[f] = float64(take(n))
+  e.rmsSum = float64(take(n))
+  e.rmsCount = float64(take(n))
+
+proc distinctStored(row: var JobStoredRow) =
+  ## Gives every figure and error the row stores its own value, so a swap of two stored
+  ## columns changes the row that reads back.
+  var n = 1'i64
+  row.counts.expected = take(n)
+  row.counts.loaded = take(n)
+  distinctCounts(row.counts.all, n)
+  for kind in CompKinds:
+    distinctCounts(row.counts.components[kind], n)
+  row.errors.expected = float64(take(n))
+  row.errors.loaded = float64(take(n))
+  distinctErrors(row.errors.all, n)
+  for kind in CompKinds:
+    distinctErrors(row.errors.components[kind], n)
+
+proc roundTripRow(d: Database; side, id: int64; stored: JobStoredRow; where: string) =
+  ## Writes a row whole, every figure and error distinct, then reads it back and compares
+  ## it with the row written.
+  var row = stored
+  row.distinctStored()
   writeRow(d, side, id, row, RowNulls())
   let back = d.readRow(side, id)
   checkSide(back.row.counts, row.counts, where & " counts")
