@@ -130,7 +130,7 @@ proc smoothedCopy*(samples: Tensor[float32]; meta: ChunkMeta; plan: IirPlan[floa
 proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     killed: openArray[int]; progress: BreakProgress = nil;
     off: openArray[uint8] = []; guide: BreakModel = BreakModel();
-    pick: PickBasis = pbSmoothed; workers = 0; view: ref CorrelateView = nil;
+    pick: PickBasis = pbSmoothed; workers = 0; view: CorrelateView = CorrelateView();
     shared: ptr ProcessPool = nil; gather = false; unitOff: openArray[int] = []): FirstBreaks =
   ## The first breaks of the record `traces` of `file` (at `path`), the
   ## traces in `killed` (file trace numbers, ascending) left out. Reads
@@ -209,7 +209,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.shiftMs[i] = layoutT0 - keys[i].t0Ms
   let cols = if view == nil: max(1, f.maxSamples(traces)) else: max(1, view.listenSamples)
   var viewWs: CorrelateWorkspace
-  if view != nil: viewWs = newWorkspace(view[])
+  if view != nil: viewWs = newWorkspace(view)
   # the smoothing of the guided passes: a plan, or why there is none
   var smoothing: IirPlan[float32]
   var smoothingFlow: PipelinePlan[float32] # the same filter, for the pool
@@ -262,7 +262,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
             failed.add d.loc.trace - part.a
             leave(d.loc.trace - traces.a, srUnreadable)
       else:
-        samples = readListenChunk(view[], file, part, viewWs)
+        samples = readListenChunk(view, file, part, viewWs)
         for r in viewWs.failed:
           failed.add r
           leave(part.a + r - traces.a, srUnreadable)

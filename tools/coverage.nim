@@ -139,7 +139,9 @@ const
     "reserveRelations": "the viewer's `SurveyFileBuilder.reserveRelations` (core/survey), " &
       "which calls parseSEG's where it compiles (core/surveyjobs)",
     "StopCheck": "the viewer's own abandon check (core/analysis, core/fkanalysis), " &
-      "not processSEG's"}
+      "not processSEG's",
+    "recordSamples": "the correlated view's raw record length (core/correlateview), " &
+      "not processSEG's flow op"}
     ## Library names `src/` names for something of its own too (a field, its
     ## own proc), each checked by hand, with what src/ does with them: a text
     ## search cannot tell them from the library's (`check`)

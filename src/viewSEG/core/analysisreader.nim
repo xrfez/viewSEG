@@ -44,7 +44,7 @@ type
     view*: AnalysisView
     params*: AnalysisParams
     file*: ptr SeismicFile   ## held by the caller
-    correlated*: ref CorrelateView
+    correlated*: CorrelateView
       ## a correlated view; not `view` (that is the analysis kind)
     path*: string
     size*: int64             ## its size when it was opened; -1 when not known
@@ -153,7 +153,7 @@ func recordSentenceOf(a: AnalysisAsk): string =
 
 proc readRows(p: ptr ReaderObj; f: ptr SeismicFile; path: string; list: seq[int];
     id: int; rows: var seq[seq[float32]]; failed: var seq[bool];
-    notNumber: var seq[bool]; view: ref CorrelateView = nil;
+    notNumber: var seq[bool]; view: CorrelateView = CorrelateView();
     ws: ptr CorrelateWorkspace = nil): bool =
   ## Traces `list` of `f`, whole, into `rows` (in its order; a trace that
   ## cannot be decoded is empty and `failed`; one with a sample that is not a
@@ -175,7 +175,7 @@ proc readRows(p: ptr ReaderObj; f: ptr SeismicFile; path: string; list: seq[int]
       var chunk = newSeq[int](n)
       for k in 0 ..< n: chunk[k] = list[at + k]
       var buf = newSeq[float32](n * cols)
-      readListenTraces(view[], f, chunk, buf, ws[])
+      readListenTraces(view, f, chunk, buf, ws[])
       var bad = newSeq[bool](n)
       for r in ws[].failed: bad[r] = true
       for k in 0 ..< n:
@@ -450,12 +450,12 @@ proc readReference(p: ptr ReaderObj; a: AnalysisAsk; f: ptr SeismicFile; dtMs: f
         # the cut keeps its place in time: from its start, not from the trace's first sample
         result.samples = placedPilot(cut, a.pilotRule.startMs, dtMs)
 
-proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
+proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
     held: var CorrelateView; viewWs: var CorrelateWorkspace): bool =
   ## Reads, works out and posts what `a` asks for; false when a newer
   ## request came first (nothing is posted).
   if a.correlated != nil and viewOf != a.correlated:
-    held = a.correlated[]
+    held = a.correlated
     viewWs = newWorkspace(held)
     viewOf = a.correlated
   var answer = AnalysisResult(gen: a.gen, id: a.id, view: a.view)
@@ -800,7 +800,7 @@ proc release(p: ptr ReaderObj; a: AnalysisAsk) =
 
 proc run(p: ptr ReaderObj) {.thread.} =
   markWorkerThread()
-  var viewOf: ref CorrelateView
+  var viewOf: CorrelateView
   var held: CorrelateView
   var viewWs: CorrelateWorkspace
   while true:

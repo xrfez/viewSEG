@@ -100,8 +100,8 @@ type
     signature: SignatureFacts
       ## a vibrator controller's signature file decoded in memory: what is known of it beyond
       ## the SEG-Y (`kind` `sgNone` for any other file)
-    view: ref CorrelateView
-      ## the shared correlated view; nil when this session is not one
+    view: CorrelateView
+      ## the shared correlated view; empty when this session is not one
     listenSamples: int
       ## listen-time samples; 0 when this session is not a correlated view
     listenDtMs: float64
@@ -398,15 +398,14 @@ proc asCorrelatedView*(raw: Session; view: CorrelateView): Session =
     crs: raw.crs, facts: raw.facts, keysRevision: raw.keysRevision,
     leapRead: raw.leapRead, zeroKept: raw.zeroKept, signature: raw.signature,
     listenSamples: view.listenSamples, listenDtMs: view.dtMs, originSession: raw)
-  result.view = new CorrelateView
-  result.view[] = view
+  result.view = view
   discard raw.openViews.fetchAdd(1, moRelease)
   result.hold.raw = raw
   applyListenFacts(result.facts, view.listenSamples, view.dtMs)
 
 proc dropView(s: Session) =
   releaseHold(s.hold)
-  s.view = nil
+  s.view = CorrelateView()
   s.originSession = nil
   s.listenSamples = 0
   s.listenDtMs = 0
@@ -449,9 +448,9 @@ func derived*(s: Session): bool {.inline.} = s.origin.len > 0
 func isCorrelatedView*(s: Session): bool {.inline.} =
   ## Whether `s` is a correlated view of a raw file that stays open.
   not s.isNil and not s.view.isNil
-func correlatedView*(s: Session): ref CorrelateView {.inline.} =
-  ## The shared view, or nil when `s` is not a correlated view.
-  if s.isNil: nil else: s.view
+func correlatedView*(s: Session): CorrelateView {.inline.} =
+  ## The shared view, or an empty handle when `s` is not a correlated view.
+  if s.isNil: CorrelateView() else: s.view
 func listenSamples*(s: Session): int {.inline.} =
   ## Listen-time samples; 0 when `s` is not a correlated view.
   if s.isNil: 0 else: s.listenSamples

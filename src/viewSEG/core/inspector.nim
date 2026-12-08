@@ -95,9 +95,9 @@ type
     ## A file a request reads, held by the caller.
     file*: ptr SeismicFile
     path*: string
-    session*: SessionId      ## the open it is read for: a reopen is another one
-    size*: int64             ## its size when it was opened; -1 when not known
-    view*: ref CorrelateView ## a correlated view of `file`; nil when read as recorded
+    session*: SessionId  ## the open it is read for: a reopen is another one
+    size*: int64         ## its size when it was opened; -1 when not known
+    view*: CorrelateView ## a correlated view of `file`; empty when read as recorded
 
   InspectTrace* = object
     ## A trace a request asks about.
@@ -261,7 +261,7 @@ proc unreadable(f: InspectFile): string =
 func usable(x: float64): bool {.inline.} = x > 0 and x < Inf
 
 proc readSamples(d: var TraceDetail; f: ptr SeismicFile; t: InspectTrace;
-    req: InspectRequest; room: int; ws: var Workspace; view: ref CorrelateView = nil;
+    req: InspectRequest; room: int; ws: var Workspace; view: CorrelateView = CorrelateView();
     viewWs: ptr CorrelateWorkspace = nil) =
   ## Trace `t`'s samples into `d`: at most `room`, as recorded or as
   ## displayed. As displayed, a trace with more samples than that is
@@ -283,7 +283,7 @@ proc readSamples(d: var TraceDetail; f: ptr SeismicFile; t: InspectTrace;
     doAssert viewWs != nil, "a correlated view needs a workspace"
     var one = [t.trace]
     var full = newSeq[float32](view.listenSamples)
-    readListenTraces(view[], f, one, full, viewWs[])
+    readListenTraces(view, f, one, full, viewWs[])
     failed = viewWs[].failed.len > 0
     d.samples = newSeq[float32](whole)
     if whole > 0 and not failed:
@@ -536,7 +536,7 @@ proc wasDropped(p: ptr InspectorObj; session: int): bool =
     result = session in p.dropped
 
 proc serve(p: ptr InspectorObj; req: InspectRequest; ws: var Workspace;
-    viewOf: var ref CorrelateView; held: var CorrelateView;
+    viewOf: var CorrelateView; held: var CorrelateView;
     viewWs: var CorrelateWorkspace): bool =
   ## Reads and posts what `req` asks for; false when a newer request came
   ## first (then nothing is posted). Each call to the file system goes
@@ -588,7 +588,7 @@ proc serve(p: ptr InspectorObj; req: InspectRequest; ws: var Workspace;
               d.dtMs = f.view.dtMs
               d.intervalKnown = true
             if viewOf != f.view:
-              held = f.view[]
+              held = f.view
               viewWs = newWorkspace(held)
               viewOf = f.view
           elif usable(d.keys.intervalUs):
@@ -652,7 +652,7 @@ proc applyDrops(p: ptr InspectorObj) =
 proc run(p: ptr InspectorObj) {.thread.} =
   markWorkerThread()
   var ws = initWorkspace()
-  var viewOf: ref CorrelateView
+  var viewOf: CorrelateView
   var held: CorrelateView
   var viewWs: CorrelateWorkspace
   while true:

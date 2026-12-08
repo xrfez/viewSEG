@@ -13,7 +13,7 @@
 ## The kernel rejects a windowed record (`firstSample != 0`), so each trace is
 ## read whole, correlated from sample 0, and sliced afterwards. One
 ## `CorrelateWorkspace` per thread; `correlateRead` allocates nothing once it
-## exists. Threads share the plan and must not share a workspace.
+## exists. Threads share the view's handle and must not share a workspace.
 
 import std/[math, sets, tables]
 import parseSEG
@@ -126,23 +126,18 @@ proc initCorrelateView*(file: ptr SeismicFile; reference: openArray[float32];
     built = initCorrelationPlan(float32, pilot, dtMs, recordSamples)
   except ValueError as e:
     return (result.view, e.msg)
-  result.view.plan = new CorrelationPlan[float32]
-  result.view.plan[] = built
-  result.view.pilot = pilotSamples
-  result.view.path = copyPath(file)
-  result.view.refs = refs
-  result.view.odd = initHashSet[int]()
-  for t in shape.odd: result.view.odd.incl(t)
-  result.view.recordSamples = recordSamples
-  result.view.listenSamples = recordSamples - reference.len
-  result.view.dtMs = dtMs
-  result.view.t0Ms = listenOrigin(file, marked)
-  result.view.lags = appliedLags(file, marked, result.view.odd, dtMs)
+  var odd = initHashSet[int]()
+  for t in shape.odd: odd.incl(t)
+  let listenSamples = recordSamples - reference.len
+  let t0Ms = listenOrigin(file, marked)
+  let lags = appliedLags(file, marked, odd, dtMs)
+  result.view = newCorrelateView(built, pilotSamples, copyPath(file), refs, odd,
+    recordSamples, listenSamples, dtMs, t0Ms, lags)
 
 proc newWorkspace*(view: CorrelateView): CorrelateWorkspace =
   ## Scratch for one thread. Call it once; later `correlateRead` calls on it
   ## allocate nothing. A workspace cannot be copied.
-  if view.plan != nil: result.ws.reserve(view.plan[].workspaceSize)
+  if not view.isNil: result.ws.reserve(view.plan.workspaceSize)
   if view.recordSamples > 0: result.raw = zeros[float32](1, view.recordSamples)
   if view.listenSamples > 0: result.correlated = zeros[float32](1, view.listenSamples)
 
@@ -190,7 +185,7 @@ proc readOne(file: ptr SeismicFile; trace: int; ws: var CorrelateWorkspace;
 proc correlateRow(view: CorrelateView; ws: var CorrelateWorkspace) =
   ws.counts[0] = view.recordSamples
   let meta = initChunkMeta(rowsOf(ws.key, ws.counts), view.dtMs)
-  view.plan[].correlateInto(ws.raw, ws.correlated, meta, ws.ws)
+  view.plan.correlateInto(ws.raw, ws.correlated, meta, ws.ws)
 
 proc fillRow(view: CorrelateView; file: ptr SeismicFile; trace, firstSample, count: int;
     dst: var openArray[float32]; at: int; ws: var CorrelateWorkspace;
@@ -233,7 +228,7 @@ proc startRead(view: CorrelateView; file: ptr SeismicFile; traces: openArray[int
   ## whether the file or its drive is already unusable.
   ws.failed.setLen(0)
   ws.why.setLen(0)
-  doAssert view.plan != nil, "the view was refused"
+  doAssert not view.isNil, "the view was refused"
   doAssert count >= 0, "count must be >= 0"
   if traces.len == 0 or count == 0:
     doAssert dst.len == 0, "dst must be traces.len * count"
@@ -401,7 +396,7 @@ proc correlateBlock*(view: CorrelateView; file: ptr SeismicFile; traces: openArr
       try:
         let meta = initChunkMeta(rowsOf(ws.blockKeys.toOpenArray(0, m - 1),
           ws.blockCounts.toOpenArray(0, m - 1)), view.dtMs, failed = ws.blockOut)
-        pool.correlateInto(view.plan[], src.sub(0 ..< m), blockOf(ws.blockDst).sub(0 ..< m),
+        pool.correlateInto(view.plan, src.sub(0 ..< m), blockOf(ws.blockDst).sub(0 ..< m),
           meta)
       except ValueError as e:
         raiseAssert e.msg

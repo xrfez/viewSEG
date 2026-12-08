@@ -178,13 +178,13 @@ proc sameSpectrum(a, b: Spectrum; what: string) =
   doAssert a.raw == b.raw, what & " amplitudes differ"
 
 proc rowsOfFile(f: ptr SeismicFile; path: string; list: seq[int];
-    view: ref CorrelateView): seq[seq[float32]] =
+    view: CorrelateView): seq[seq[float32]] =
   var obj: ReaderObj
   let lk = cast[ptr Lock](addr obj)
   initLock(lk[])
   defer: deinitLock(lk[])
   var ws: CorrelateWorkspace
-  if view != nil: ws = newWorkspace(view[])
+  if view != nil: ws = newWorkspace(view)
   var failed, nan: seq[bool]
   doAssert readRows(addr obj, f, path, list, 1, result, failed, nan, view, addr ws),
     "the analysis read was given up"
@@ -199,14 +199,14 @@ proc samePicks(a, b: seq[float64]): bool =
   true
 
 proc readAnalysis(f: ptr SeismicFile; path: string; list: seq[int];
-    view: ref CorrelateView): tuple[rows: seq[seq[float32]]; failed: seq[bool]] =
+    view: CorrelateView): tuple[rows: seq[seq[float32]]; failed: seq[bool]] =
   ## The analysis reader's rows, as they are, with the rows it marked failed.
   var obj: ReaderObj
   let lk = cast[ptr Lock](addr obj)
   initLock(lk[])
   defer: deinitLock(lk[])
   var ws: CorrelateWorkspace
-  if view != nil: ws = newWorkspace(view[])
+  if view != nil: ws = newWorkspace(view)
   var nan: seq[bool]
   doAssert readRows(addr obj, f, path, list, 1, result.rows, result.failed, nan, view,
     addr ws), "the analysis read was given up"
@@ -236,6 +236,14 @@ proc main*() =
     discard mem.close()
     discard raw.close()
   doAssert view.correlatedView.t0Ms == T0Ms
+  block:
+    var a = view.correlatedView
+    let b = a
+    doAssert a == b and not a.isNil
+    a = a
+    doAssert not a.isNil and a == b
+    var c = move(a)
+    doAssert a.isNil and c == b
 
   watchVirt = keep(view.path)
   watchRaw = keep(path)
@@ -249,8 +257,8 @@ proc main*() =
 
   let traces = @[0, 1]
   let viewRows = rowsOfFile(view.filePtr, view.path, traces, view.correlatedView)
-  let memRows = rowsOfFile(mem.filePtr, mem.path, traces, nil)
-  let rawRows = rowsOfFile(raw.filePtr, path, traces, nil)
+  let memRows = rowsOfFile(mem.filePtr, mem.path, traces, CorrelateView())
+  let rawRows = rowsOfFile(raw.filePtr, path, traces, CorrelateView())
   doAssert viewRows == memRows, "analysis rows are not the correlation"
   doAssert viewRows != rawRows, "analysis returned the raw samples"
   doAssert viewRows[0].len == Listen, "analysis length " & $viewRows[0].len &
@@ -265,7 +273,7 @@ proc main*() =
     spectra.stop()
     headersWin.stop()
 
-  proc askSpectrum(s: Session; id, session: int; correlated: ref CorrelateView;
+  proc askSpectrum(s: Session; id, session: int; correlated: CorrelateView;
       list = traces): Spectrum =
     doAssert jobs.hold(s.path), "could not hold " & s.path
     spectra.ask SpectrumAsk(id: id, gen: uint64(id), session: session, file: s.filePtr,
@@ -273,8 +281,8 @@ proc main*() =
     awaitSpectrum(box, id)
 
   let viewSpec = askSpectrum(view, 1, 1, view.correlatedView)
-  let memSpec = askSpectrum(mem, 2, 2, nil)
-  let rawSpec = askSpectrum(raw, 3, 3, nil)
+  let memSpec = askSpectrum(mem, 2, 2, CorrelateView())
+  let rawSpec = askSpectrum(raw, 3, 3, CorrelateView())
   sameSpectrum(viewSpec, memSpec, "spectrum")
   doAssert viewSpec.windowLen == Listen, "window " & $viewSpec.windowLen &
     " are the raw record, not the listen time"
@@ -284,11 +292,11 @@ proc main*() =
 
   # Each trace keeps its own time zero, not the first seismic trace's.
   let viewOther = askSpectrum(view, 11, 11, view.correlatedView, @[1, 0])
-  let memOther = askSpectrum(mem, 12, 12, nil, @[1, 0])
+  let memOther = askSpectrum(mem, 12, 12, CorrelateView(), @[1, 0])
   doAssert memOther.fromMs == OtherT0Ms, "the file's spectrum time zero " & $memOther.fromMs
   doAssert viewOther.fromMs == OtherT0Ms, "view spectrum time zero " & $viewOther.fromMs
 
-  proc askInspect(s: Session; correlated: ref CorrelateView; trace = 0): TraceDetail =
+  proc askInspect(s: Session; correlated: CorrelateView; trace = 0): TraceDetail =
     doAssert jobs.hold(s.path), "could not hold " & s.path
     headersWin.ask InspectRequest(gen: 1, samples: true,
       files: @[InspectFile(file: s.filePtr, path: s.path, session: s.id, size: s.size,
@@ -297,8 +305,8 @@ proc main*() =
     awaitInspected(box)
 
   let viewTrace = askInspect(view, view.correlatedView)
-  let memTrace = askInspect(mem, nil)
-  let rawTrace = askInspect(raw, nil)
+  let memTrace = askInspect(mem, CorrelateView())
+  let rawTrace = askInspect(raw, CorrelateView())
   doAssert viewTrace.samples == memTrace.samples, "inspector samples are not the correlation"
   doAssert viewTrace.samples != rawTrace.samples, "inspector returned the raw samples"
   doAssert viewTrace.samples.len == Listen, "inspector length " & $viewTrace.samples.len
@@ -308,11 +316,11 @@ proc main*() =
 
   for t in [1, RefAux]:
     let viewAt = askInspect(view, view.correlatedView, t)
-    let memAt = askInspect(mem, nil, t)
+    let memAt = askInspect(mem, CorrelateView(), t)
     doAssert viewAt.t0Ms == memAt.t0Ms and memAt.t0Ms == (if t == 1: OtherT0Ms else: 0.0),
       "trace " & $t & " time zero " & $viewAt.t0Ms & ", in memory " & $memAt.t0Ms
 
-  proc askQc(s: Session; session: SessionId; correlated: ref CorrelateView;
+  proc askQc(s: Session; session: SessionId; correlated: CorrelateView;
       noise = NoiseWork()): Msg =
     var placed: Placed
     let id = jobs.submit(JobSpec(title: "Check " & $session, lane: jlBackground, auto: true,
@@ -324,8 +332,8 @@ proc main*() =
     hits
 
   let viewHits = askQc(view, SessionId(1), view.correlatedView).qcHits
-  let memHits = askQc(mem, SessionId(2), nil).qcHits
-  let rawHits = askQc(raw, SessionId(3), nil).qcHits
+  let memHits = askQc(mem, SessionId(2), CorrelateView()).qcHits
+  let rawHits = askQc(raw, SessionId(3), CorrelateView()).qcHits
   doAssert sampleHits(viewHits) == sampleHits(memHits), "record QC flags are not the correlation"
   doAssert sampleHits(viewHits) != sampleHits(rawHits), "record QC returned the raw samples"
   doAssert Constant in rawHits[mfConstant].traces, "the raw constant trace was not flagged"
@@ -334,8 +342,8 @@ proc main*() =
   # Noise QC picks the first breaks on the correlated samples, as the in-memory file does.
   let noiseOn = NoiseWork(on: true, settings: NoiseSettings())
   let viewNoise = askQc(view, SessionId(4), view.correlatedView, noiseOn)
-  let memNoise = askQc(mem, SessionId(5), nil, noiseOn)
-  let rawNoise = askQc(raw, SessionId(6), nil, noiseOn)
+  let memNoise = askQc(mem, SessionId(5), CorrelateView(), noiseOn)
+  let rawNoise = askQc(raw, SessionId(6), CorrelateView(), noiseOn)
   doAssert memNoise.qcPicked and viewNoise.qcPicked, "the first breaks were not picked"
   doAssert samePicks(viewNoise.qcBreaks.pickMs, memNoise.qcBreaks.pickMs),
     "view picks " & $viewNoise.qcBreaks.pickMs & " vs " & $memNoise.qcBreaks.pickMs
@@ -371,7 +379,7 @@ proc main*() =
     let mid = start + (size - start) div 4
     doAssert mid > start and mid < size, "the cut is not inside trace " & $cutAt
     writeFile(cutPath, readFile(cutPath)[0 ..< int(mid)])
-    let cutPlain = askQc(plain, SessionId(7), nil).qcHits
+    let cutPlain = askQc(plain, SessionId(7), CorrelateView()).qcHits
     let cutViewHits = askQc(cutView, SessionId(8), cutView.correlatedView).qcHits
     doAssert cutPlain[mfUndecodable].traces.len == 0, "the plain file reports undecodable " &
       $cutPlain[mfUndecodable].traces
@@ -379,7 +387,7 @@ proc main*() =
       "a cut view reports undecodable " & $cutViewHits[mfUndecodable].traces
     # the analysis reader leaves a failed view row empty, and marks it failed as for a plain file
     let lost = @[0, 7]
-    let plainRead = readAnalysis(plain.filePtr, plain.path, lost, nil)
+    let plainRead = readAnalysis(plain.filePtr, plain.path, lost, CorrelateView())
     let viewRead = readAnalysis(cutView.filePtr, cutView.path, lost, cutView.correlatedView)
     doAssert plainRead.failed == @[false, true], "the plain read failed " & $plainRead.failed
     doAssert viewRead.failed == plainRead.failed, "the view read failed " & $viewRead.failed

@@ -47,9 +47,9 @@ proc correlating(st: var AppState; raw: string; toMs: float64; limit: int64) =
 proc listenOf(s: Session): seq[float32] =
   ## Trace 0 of `s` in listen time, whichever way `s` holds it.
   if s.isCorrelatedView:
-    var ws = newWorkspace(s.correlatedView[])
+    var ws = newWorkspace(s.correlatedView)
     markWorkerThread() # the read is a worker's
-    let x = readListenChunk(s.correlatedView[], s.filePtr, 0 .. 0, ws)
+    let x = readListenChunk(s.correlatedView, s.filePtr, 0 .. 0, ws)
     markUiThread()
     for j in 0 ..< x.shape[1]: result.add x[0, j]
   else:

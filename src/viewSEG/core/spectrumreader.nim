@@ -64,7 +64,7 @@ type
     gen*: uint64
     session*: int            ## the open file's id: what the samples at hand are of
     file*: ptr SeismicFile   ## held by the caller
-    view*: ref CorrelateView ## a correlated view: listen-time samples, not the raw record
+    view*: CorrelateView     ## a correlated view: listen-time samples, not the raw record
     path*: string
     size*: int64             ## its size when it was opened; -1 when not known
     traces*: seq[int]        ## indices in the file
@@ -159,7 +159,7 @@ proc beat(p: ptr ReaderObj; reading: string) =
     p.reading = reading
 
 proc readViewMissing(p: ptr ReaderObj; a: SpectrumAsk; list: seq[int]; cache: var Cache;
-    viewOf: var ref CorrelateView; held: var CorrelateView;
+    viewOf: var CorrelateView; held: var CorrelateView;
     viewWs: var CorrelateWorkspace): int =
   ## The traces of `list` not at hand, correlated to listen time. A failed row
   ## is zeros of that length and `Held.failed`. -1 when a newer request came first.
@@ -168,7 +168,7 @@ proc readViewMissing(p: ptr ReaderObj; a: SpectrumAsk; list: seq[int]; cache: va
     if t notin cache.traces or cache.traces[t].failed: missing.add t
   if missing.len == 0: return 0
   if viewOf != a.view:
-    held = a.view[]
+    held = a.view
     viewWs = newWorkspace(held)
     viewOf = a.view
   let cols = held.listenSamples
@@ -195,7 +195,7 @@ proc readViewMissing(p: ptr ReaderObj; a: SpectrumAsk; list: seq[int]; cache: va
     p.beat(a.path)
 
 proc readMissing(p: ptr ReaderObj; a: SpectrumAsk; list: seq[int]; cache: var Cache;
-    viewOf: var ref CorrelateView; held: var CorrelateView;
+    viewOf: var CorrelateView; held: var CorrelateView;
     viewWs: var CorrelateWorkspace): int =
   ## Reads the traces of `list` that are not at hand into `cache`; how many
   ## it read, or -1 when a newer request came first. A correlated view is
@@ -457,7 +457,7 @@ proc compute(p: ptr ReaderObj; a: SpectrumAsk; list: seq[int]; dtMs: float64;
     answer.processedFine = FinePhase()
   true
 
-proc serve(p: ptr ReaderObj; a: SpectrumAsk; cache: var Cache; viewOf: var ref CorrelateView;
+proc serve(p: ptr ReaderObj; a: SpectrumAsk; cache: var Cache; viewOf: var CorrelateView;
     held: var CorrelateView; viewWs: var CorrelateWorkspace): bool =
   ## Reads what `a` needs, computes and posts its answer; false when it was
   ## given up first (then nothing is posted).
@@ -521,7 +521,7 @@ proc serve(p: ptr ReaderObj; a: SpectrumAsk; cache: var Cache; viewOf: var ref C
 proc run(p: ptr ReaderObj) {.thread.} =
   markWorkerThread()
   var cache = Cache()
-  var viewOf: ref CorrelateView
+  var viewOf: CorrelateView
   var held: CorrelateView
   var viewWs: CorrelateWorkspace
   while true:

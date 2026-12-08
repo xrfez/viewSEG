@@ -124,10 +124,10 @@ type
     traceNames*: seq[string]
       ## a signature file's name of each trace, by its index in the file (empty for any other
       ## file): the tile's `sets` carry them, so the readout and the display header say them
-    view*: ref CorrelateView
+    view*: CorrelateView
       ## Set when `file` is this view of a raw file: the request's window is
-      ## listen time, and the samples come from `correlateRead`. Nil: `file`
-      ## is read as stored. Threads share the view; each reader keeps its own
+      ## listen time, and the samples come from `correlateRead`. Empty: `file`
+      ## is read as stored. Threads share the handle; each reader keeps its own
       ## workspace.
 
   ReaderRequest* = object
@@ -234,8 +234,8 @@ type
     toldNotNumbers: bool      ## samples that are not numbers were found in the file: said once
     toldFilters: string       ## what was said last of the filters of `toldPath`: said once
     toldPath: string
-    viewOf: ref CorrelateView ## the view `viewWs` was made for; nil when none
-    heldView: CorrelateView   ## that view, copied once, so a read does not copy it
+    viewOf: CorrelateView     ## the view `viewWs` was made for; empty when none
+    heldView: CorrelateView   ## that handle, kept so a read does not copy the plan
     viewWs: CorrelateWorkspace
     viewChunk: seq[float32]   ## a chunk, reused
     spare: ViewSpare
@@ -382,7 +382,7 @@ proc dropViewWork(rd: var Reader) =
   ## or a file that is not a view does this; the same view keeps them.
   rd.viewWs = CorrelateWorkspace()
   rd.heldView = CorrelateView()
-  rd.viewOf = nil
+  rd.viewOf = CorrelateView()
   rd.viewChunk.setLen 0
   rd.spare = ViewSpare()
 
@@ -950,7 +950,7 @@ func cacheHolds(raw: RawCache; q: ReadRequest; list: openArray[int]; window: Sli
       return false
   true
 
-func spareReady(spare: ViewSpare; raw: RawCache; view: ref CorrelateView; req: ReaderRequest;
+func spareReady(spare: ViewSpare; raw: RawCache; view: CorrelateView; req: ReaderRequest;
     q: ReadRequest; window: Slice[int]; cols: int): bool =
   ## A plain view request whose samples are at hand, and whose spare buffers
   ## are this request's size: filling it allocates nothing. The caches are
@@ -1306,7 +1306,7 @@ proc make(rd: var Reader; req: ReaderRequest; level: bool; tile: var Tile;
       # view or file is shown. Stop between blocks of rows, each correlated
       # across the reader's pool.
       if rd.viewOf != rd.src.view:
-        rd.heldView = rd.src.view[]
+        rd.heldView = rd.src.view
         rd.viewWs = newWorkspace(rd.heldView)
         rd.viewOf = rd.src.view
       var rowAt = 0

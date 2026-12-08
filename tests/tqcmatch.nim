@@ -113,7 +113,7 @@ proc mapSets(path: string; killed: seq[int]): MapSets =
     let id = jobs.submit(JobSpec(title: "map", lane: jlBackground, auto: true,
       reads: @[path]), recordQcWork(s.filePtr, path, sid, 0, gi, g.traces, rdSource, nil, "",
         tmAuto, placed, true, newSeq[FilterEntry](), newSeq[int](),
-        newSeq[ShiftEntry](), work, box.poster, nil))
+        newSeq[ShiftEntry](), work, box.poster))
     let m = awaitQc(box, sid)
     doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
     for t in m.qcHits[mfNoisy].traces: result.noisy.incl t

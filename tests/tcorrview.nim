@@ -122,7 +122,7 @@ proc ask(first, count, stride, firstSample, samples: int): ReaderRequest =
   ReaderRequest(read: ReadRequest(gen: 1, first: first, count: count, stride: stride,
     firstSample: firstSample, samples: samples, decimation: 1), clipPercentile: NaN)
 
-proc sourceOf(s: Session; view: ref CorrelateView): ReaderSource =
+proc sourceOf(s: Session; view: CorrelateView): ReaderSource =
   ReaderSource(gen: 1, file: s.filePtr, path: s.path, size: s.size, traces: 0 ..< s.len,
     filter: TraceFilter(seismic: true, auxiliary: true), view: view)
 
@@ -318,7 +318,7 @@ proc main*() =
   doAssert jobs.hold(view.path), "the view path could not be held"
   doAssert jobs.hold(mem.path), "the correlated file could not be held"
   viewRd.show(sourceOf(view, view.correlatedView))
-  memRd.show(sourceOf(mem, nil))
+  memRd.show(sourceOf(mem, CorrelateView()))
 
   let (viewLayout, memLayout) = awaitLayouts(box)
   doAssert viewLayout.samples == Listen, "layout samples " & $viewLayout.samples &
