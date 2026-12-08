@@ -322,10 +322,10 @@ proc take*(ge: var GatherEdits; job: JobId; m: Msg; looks: openArray[SourceLook]
     if (if undo: h.undos.len else: h.redos.len) == 0: return ""
     let step = if undo: h.undos[^1] else: h.redos[^1]
     var stepKeys, stepPaths: seq[string]
-    for f, look in looks:
-      if look.path in step.paths and f < keys.len:
+    for f in 0 ..< min(looks.len, keys.len):
+      if looks[f].path in step.paths:
         stepKeys.add keys[f]
-        stepPaths.add look.path
+        stepPaths.add looks[f].path
     for n, k in stepKeys:
       let path = stepPaths[n]
       let mine = k in edits and (undo and edits[k].newestUndoIs(step.tag) or
@@ -383,8 +383,9 @@ proc writeOps*(ge: GatherEdits; paths: seq[string]; looks: openArray[SourceLook]
   let now = nsOf(getTime())
   var want = initHashSet[string]()
   for p in paths: want.incl p
-  for f, look in looks:
-    if look.path in want and f < opened.len and f < keys.len:
+  for f in 0 ..< looks.len:
+    if looks[f].path in want and f < opened.len and f < keys.len:
+      let look = looks[f] # (a copy of the step's files only: a loop would copy every source)
       let k = keys[f]
       var entry = WriteEntry(path: look.path, key: k)
       edits.withValue(k, e): # (not copied: a file's edits hold its history)
