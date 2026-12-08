@@ -15,9 +15,10 @@
 ## - A NULL count is unmeasured and stays `none`; a measured 0 is `some(0)`.
 ## - Missing is the counted expectation less the loaded count, for a valid shot or a
 ##   receiver with both measured; an invalid shot has none. It is not clamped.
-## - The summary (first page only) adds the whole filtered table. For shots every figure
-##   counts valid shots only: an invalid shot is left out. Counts are checked 64-bit
-##   sums (an overflow fails the read). The missing percentage is from the summed valid
+## - The summary (first page only, and a summary-only read) adds the whole filtered
+##   table. For shots every figure counts valid shots only: an invalid shot is left
+##   out. Counts are checked 64-bit sums (an overflow fails the read). The missing
+##   percentage is from the summed valid
 ##   opportunities (NaN when there are none), and the RMS mean is the summed RMS over
 ##   the summed count (NaN at a zero count), never a mean of means.
 ## - A component group (0 hydrophone, 1 vertical, 2 inline, 3 crossline) reads the
@@ -76,6 +77,7 @@ type
     component*: int = -1 ## -1: all traces; 0..3: one component group
     limit*: int = 200    ## rows at most; clamped to 1..`MaxCountPage`
     after*: CountCursor
+    summaryOnly*: bool   ## the summary only, no rows (the all-parts overview)
 
   CountRow* = object
     ## One receiver station or one shot, as stored.
@@ -271,6 +273,9 @@ proc readJobCounts*(db: Database; ask: CountAsk): CountPage =
       result.state = cpEmpty
     elif ask.after.started and ask.after.revision != result.revision:
       result.state = cpStale
+    elif ask.summaryOnly:
+      result.state = cpPage
+      result.summary = some(summaryOf(db, ask))
     else:
       result.state = cpPage
       let limit = clamp(ask.limit, 1, MaxCountPage)

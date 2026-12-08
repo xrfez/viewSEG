@@ -130,14 +130,16 @@
 ## then unavailable; in a new project empty; with counts, a page equal to the reports' page
 ## and CSV (figures and errors, 64-bit), its `next` page, then stale once the revision moved;
 ## a limit past the cap, an unknown side, a broken `after`, or `jobCounts` without its part
-## are refused; a state call for all parts sends no read; no job or seismic file is opened.
+## are refused; a state call for all parts sends one summary read and no rows; a part
+## list that leaves `jobCounts` out sends no read; no job or seismic file is opened.
 ## A `next` token made under another sort, side, rows filter or component is refused,
 ## so the page is not followed and a row is not skipped (receivers missing 1/9/2 at
 ## lines -10/5/6). With the cursor followed under another sort, "a cursor made under
 ## sort missing was followed".
 ## Without the mail arm in `takeRecords`, "the job-count read was never answered"; without
 ## the part check in `reportOf`, `{"parts":["map"],"jobCounts":{}}` was answered; with the
-## read sent for every call, "a read was sent unasked".
+## read sent for a part list that leaves it out, "a read was sent unasked"; with the
+## overview returning no summary, "the overview has no count summary".
 
 import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
@@ -268,8 +270,16 @@ proc jobCountsPart() =
         %*{"parts": ["jobCounts"], "jobCounts": {"after": "1:2"}},
         %*{"parts": ["map"], "jobCounts": {}}]:
       doAssert st.stateReport(Frontend(), $bad).isError, $bad
-    let all = st.stateReport(Frontend(), "{}").body["jobCounts"]
-    doAssert all["state"].getStr == "notAsked", "a read was sent unasked"
+    let overview = st.jobCounts(%*{})
+    doAssert overview["state"].getStr == "page" and overview.hasKey("summary") and
+      not overview.hasKey("table") and not overview.hasKey("returned"),
+      "the overview has no count summary: " & $overview
+    doAssert overview["side"].getStr == "receivers" and overview["rows"].getStr == "all" and
+      overview["summary"]["rows"].getInt == 3 and overview["summary"]["missing"].getInt == 12,
+      $overview
+    doAssert "no rows are given unless the part is named" in $overview["notes"], $overview
+    let mapOnly = st.stateReport(Frontend(), """{"parts":["map"]}""").body
+    doAssert not mapOnly.hasKey("jobCounts"), "a read was sent unasked"
     doAssert st.sessions.len == 0 and st.jobs.list.len == jobsBefore,
       "a job or a seismic file was opened"
 

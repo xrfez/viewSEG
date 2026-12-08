@@ -528,8 +528,9 @@ and Trace quality reports read (planned, expected, loaded and missing; traces, u
 seven fault counts and RMS as a sum and a count with its mean; each with its error), as
 columns and rows in the order of the reports' CSV. The page is read by the database's own
 thread, never while the program waits: the first call says `pending`; ask again with the same
-`jobCounts` and the page comes, once. The part is read only when named in `parts` (a state
-request for all parts says `notAsked`). It never opens a seismic file.
+`jobCounts` and the page comes, once. Named in `parts`, it gives that page. A state request
+for all parts gives the summary of every receiver row and no rows (`notes` says so). It never
+opens a seismic file.
 
 ```json
 {"name": "state", "arguments": {"parts": ["jobCounts"],
@@ -550,7 +551,8 @@ job counts belong to a project) or `failed`, with `why`. A `page` has its `revis
 (an invalid shot is left out of every figure): the rows, the expected, loaded and missing
 counts of those with both measured, `missingPercent` of those (null with none), the traces,
 unusable and fault totals, and the RMS sum, count and mean (null at a zero count). A
-missing value is `null`: unmeasured, never 0.
+missing value is `null`: unmeasured, never 0. A call that names no parts gives that summary
+for every receiver row, and `notes` instead of rows.
 
 ## Command kinds and levels
 

@@ -735,13 +735,17 @@ func jobCountsPart*(answer: CountPollAnswer; ask: CountAsk): JsonNode =
     of cpEmpty: result["why"] = %NoCountsWords
     of cpStale: result["why"] = %StaleWords
     of cpPage:
-      result["columns"] = %csvHeader(ask.side).split(',')
-      var rows = newJArray()
-      for r in page.rows: rows.add countRowJson(ask.side, r)
-      result["table"] = rows
-      result["returned"] = %page.rows.len
-      if page.summary.isSome: result["summary"] = summaryJson(page.summary.get)
-      result["next"] = if page.next.isSome: %cursorToken(ask, page.next.get) else: newJNull()
+      if ask.summaryOnly:
+        if page.summary.isSome: result["summary"] = summaryJson(page.summary.get)
+        result["notes"] = %["no rows are given unless the part is named in `parts`"]
+      else:
+        result["columns"] = %csvHeader(ask.side).split(',')
+        var rows = newJArray()
+        for r in page.rows: rows.add countRowJson(ask.side, r)
+        result["table"] = rows
+        result["returned"] = %page.rows.len
+        if page.summary.isSome: result["summary"] = summaryJson(page.summary.get)
+        result["next"] = if page.next.isSome: %cursorToken(ask, page.next.get) else: newJNull()
 
 proc jobCountsPart*(state: var AppState; ask: CountAsk): JsonNode =
   ## The `jobCounts` part of the records database open now: sends the read when it is

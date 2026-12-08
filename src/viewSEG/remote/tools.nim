@@ -9,7 +9,8 @@
 ##   the newest messages, the survey, the Headers window (its tab, the traces
 ##   it is about and what its reader read of them, the file's facts), and a page of
 ##   the project's stored job counts (`jobCounts`: read by the store thread, pending
-##   until it has answered; `agenttables`);
+##   until it has answered; a call that names no parts gives the summary only;
+##   `agenttables`);
 ## - `headers`: one trace's keys and header fields, read on a job (the
 ##   file's map may be on a drive that does not answer): `askTraceHeaders`,
 ##   then `headersAnswer` in later frames (`remote/control` keeps the call);
@@ -34,7 +35,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/relaunch import startsAgainWords
-from ../core/records/jobcountread import MaxCountPage
+from ../core/records/jobcountread import MaxCountPage, crAll
 import protocol, schema, agenttables
 
 type
@@ -316,10 +317,11 @@ proc toolList*(): string =
         "level this run is at (and the saved one when it differs), what each class of " &
          "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words). " &
         "`jobCounts` is a page of the project's stored job counts (receivers or shots, the " &
-        "Missing and Quality figures with their errors), read from the database only when named: " &
-        "the first call says `pending`, a later one with the same `jobCounts` gives the page " &
-        "(`columns`, `table`, `summary` on the first page, `next`), bound to its `revision`; " &
-        "`empty` before any count, `stale` when the counts changed since the `after` page.",
+        "Missing and Quality figures with their errors). Named in `parts`, the first call says " &
+        "`pending` and a later one with the same `jobCounts` gives the page (`columns`, " &
+        "`table`, `summary` on the first page, `next`), bound to its `revision`. A call that " &
+        "names no parts gives the summary of every receiver row and no rows. `empty` before " &
+        "any count, `stale` when the counts changed since the `after` page.",
      "inputSchema": {"type": "object", "properties": {
        "parts": {"type": "array", "items": {"type": "string", "enum": parts},
          "description": "the parts to give; all when not given"},
@@ -1830,15 +1832,21 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
 
 proc stateReport*(state: var AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool as the agent's calls are answered: a well-formed `jobCounts`
-  ## named in `parts` sends its read to the store thread (`jobCountsPart`) and never
-  ## waits for it; the rest is the same as for a state that cannot change.
+  ## named in `parts` sends its page to the store thread (`jobCountsPart`) and never
+  ## waits for it. A call that names no parts sends one summary read of every
+  ## receiver row and no rows. The rest is the same as for a state that cannot change.
   var n: JsonNode
   var counts: JsonNode = nil
   if args(arguments, n).len == 0:
     let parts = n.getOrDefault("parts")
-    if parts != nil and parts.kind == JArray and %"jobCounts" in parts.elems:
+    let named = parts != nil and parts.kind == JArray and %"jobCounts" in parts.elems
+    let overview = parts == nil and n.getOrDefault("jobCounts") == nil
+    if named or overview:
       var problems: seq[string]
-      let ask = countAskOf(n.getOrDefault("jobCounts"), problems)
+      var ask = countAskOf(if named: n.getOrDefault("jobCounts") else: nil, problems)
+      if overview:
+        ask.rows = crAll
+        ask.summaryOnly = true
       if problems.len == 0: counts = state.jobCountsPart(ask)
   reportOf(state, fe, arguments, counts)
 

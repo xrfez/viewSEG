@@ -22,7 +22,8 @@
 ## `counts_started` not read, `empty` gave rows. With the shot's validity left out of
 ## the missing count, `summary` added the invalid shot (40 expected became 60). With
 ## the summary not filtered on validity, `validShotsOnly` added the void shot's traces
-## (0 became 9). With
+## (0 became 9). With `summaryOnly` still reading a page, the summary-only read gave
+## rows (0 became 4). With
 ## the user's database not refused in `countReadTurn`, `storePath` read its (empty)
 ## counts. With the component not checked in `whyInvalid`, `storePath`'s bad component
 ## reached the thread and was answered with the thread's words, not refused at once.
@@ -120,6 +121,9 @@ proc main*() =
       var later = CountAsk(side: cnSources, rows: crAll, limit: 1)
       later.after = d.readJobCounts(later).next.get
       doAssert d.readJobCounts(later).summary.isNone, "a later page carried a summary"
+      let only = d.readJobCounts(CountAsk(side: cnSources, rows: crAll, summaryOnly: true))
+      doAssert only.state == cpPage and only.rows.len == 0 and only.next.isNone and
+        only.summary.get.rows == 3, "a summary-only read gave rows: " & $only.rows.len
 
     block validShotsOnly:
       ## A void shot with traces, faults and RMS, beside a valid shot: the summary
