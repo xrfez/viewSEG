@@ -855,7 +855,9 @@ proc backupTurn(w: var Worker; q: var Queued) =
 proc compactTurn(w: var Worker; q: var Queued) =
   ## Removes what is left of the plan the user was shown, in one write, then vacuums the
   ## database in place. Refused, and nothing done, while a file open now is still being
-  ## identified (`Request.identifying`), and for a database a write is refused.
+  ## identified (`Request.identifying`), and for a database a write is refused. Once the
+  ## removal has committed, a vacuum that fails still answers `akOk` with how many went
+  ## (`Compacted.shrinkWhy`): the space was not given back, and that is not "not compacted".
   let i = w.find(q.req.store)
   if q.req.identifying:
     w.d.reply(q, q.answerFor(akUnavailable, FileIdentifying))
@@ -863,22 +865,28 @@ proc compactTurn(w: var Worker; q: var Queued) =
   let why = w.whyNot(q.req.store, i, true)
   if why.len > 0:
     w.d.reply(q, q.answerFor(akUnavailable, why))
-  else:
-    var ans = q.answerFor()
-    template s: untyped = w.slots[i]
-    try:
-      ans.compacted.before = s.db.fileBytes
-      var number = 0'i64
-      s.db.writing ch:
-        ans.compacted.removed = s.db.compact(ch, q.req.ids, q.req.seenBefore, q.req.spare)
-        number = ch.value
-      if number == s.lastSeq + 1:
-        s.lastSeq = number # no other program wrote between: this one is ours
-      s.db.vacuum()
-      ans.compacted.after = s.db.fileBytes
-    except CatchableError as e:
-      ans = q.answerFor(akFailed, e.msg)
-    w.d.reply(q, ans)
+    return
+  var ans = q.answerFor()
+  template s: untyped = w.slots[i]
+  try:
+    ans.compacted.before = s.db.fileBytes
+    var number = 0'i64
+    s.db.writing ch:
+      ans.compacted.removed = s.db.compact(ch, q.req.ids, q.req.seenBefore, q.req.spare)
+      number = ch.value
+    if number == s.lastSeq + 1:
+      s.lastSeq = number # no other program wrote between: this one is ours
+  except CatchableError as e:
+    w.d.reply(q, q.answerFor(akFailed, e.msg))
+    return
+  try:
+    s.db.vacuum()
+    ans.compacted.after = s.db.fileBytes
+  except CatchableError as e:
+    ans.compacted.shrinkWhy = e.msg
+    try: ans.compacted.after = s.db.fileBytes
+    except CatchableError: discard
+  w.d.reply(q, ans)
 
 proc inspectTurn(w: var Worker; q: var Queued) =
   ## Reads the fetched copy at `q.req.path` on this thread. Never opens the project folder.

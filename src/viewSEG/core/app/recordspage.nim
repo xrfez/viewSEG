@@ -18,7 +18,9 @@
 ## import, a backup, a slice, another compaction), for a plan other than the one shown,
 ## and for an agent: what is remembered is the user's. The store thread removes only what
 ## the plan still holds when it runs (a file opened or edited since stays), and refuses
-## the same way when the request says a file is still being identified.
+## the same way when the request says a file is still being identified. A removal that
+## committed and a rebuild that did not give the space back is said as what was removed
+## and why (`Compacted.shrinkWhy`), never as if the compaction had not run.
 
 import std/times
 import ../[command, inbox, jobs, log]
@@ -208,11 +210,15 @@ proc compact*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLo
   inc p.revision
 
 proc sayCompacted(log: var MessageLog; look: RecordsLook; planned: int) =
-  if look.compactWhy.len > 0:
+  let c = look.compacted
+  if c.shrinkWhy.len > 0:
+    log.add(sevWarning, "file memory", $c.removed &
+      (if c.removed == 1: " file removed" else: " files removed") &
+      "; the database could not be made smaller: " & c.shrinkWhy & ".")
+  elif look.compactWhy.len > 0:
     log.add(sevWarning, "file memory", "The records database was not compacted: " &
       look.compactWhy & ".")
   else:
-    let c = look.compacted
     var text = "Compacted the records database: " & $c.removed &
       (if c.removed == 1: " file" else: " files") & " forgotten, " & sizeWords(c.before) &
       " before and " & sizeWords(c.after) & " now."

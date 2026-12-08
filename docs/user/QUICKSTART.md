@@ -2770,7 +2770,9 @@ with edits kept, those with a choice made), the places they were seen, the edit 
 apart, the rows of the project's job tables, and its size on disk with the free part, and
 what compacting would remove (files not seen for the age limit with what is kept of them, and files
 that keep nothing; never a file open now) and the space it gives back. **Compact...** lists
-it and asks first, then removes it and rebuilds the database in place. It stays dimmed
+it and asks first, then removes it and rebuilds the database in place. If the files were
+removed but the database could not be made smaller, Messages says how many went and why,
+never that nothing was compacted. It stays dimmed
 while a file open now is still being identified. The age limit (365
 days to begin with; 0 for none) is set at the window's foot: when the database opens and
 files older than it are found, File memory opens on the plan, and nothing goes until you

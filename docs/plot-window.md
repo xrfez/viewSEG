@@ -2084,7 +2084,10 @@ nothing, but never a file open now nor one a job's file holds, and the space it 
 at least. **Compact...** lists those that keep something (by name, with what is kept) and
 asks first; Compact then removes what the plan still names (a file opened or edited since
 stays), rebuilds the database in place to give the space back (a background job: work goes
-on), and Messages says how many files were forgotten and the size before and after. It is
+on), and Messages says how many files were forgotten and the size before and after. When
+the files were removed but the database could not be rebuilt smaller, Messages says how
+many were removed and why the space was not given back, never that nothing was compacted.
+It is
 refused while a file open now is still being identified (its content is not known yet):
 Compact... is dimmed, and the reason is "a file is still being identified: try again when
 it is ready". It is also refused while a job that writes runs (an import, a backup, a

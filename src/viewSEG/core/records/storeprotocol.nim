@@ -207,6 +207,9 @@ type
     ## What a compaction did.
     removed*: int64        ## the contents removed
     before*, after*: int64 ## the database file's size before and after, in bytes
+    shrinkWhy*: string
+      ## why the rebuild did not give the space back, after `removed` was committed; "" when
+      ## it did (or the removal itself did not commit: then the answer is not `akOk`)
 
   RecordsLook* = object
     ## What a job of the File memory window read of a records database (`mkRecordsInfo`):

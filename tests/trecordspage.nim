@@ -12,7 +12,9 @@
 ##   job that writes runs, for an empty plan, with no database, and while a file open now
 ##   is still being identified, each in words and nothing removed; the store request is
 ##   refused the same way; confirmed, it removes the plan, rebuilds the database in place, says
-##   so in Messages, and the file open keeps its content;
+## so in Messages, and the file open keeps its content; a rebuild that fails after the
+## removal committed says how many files were removed and why the database could not be
+## made smaller, and the removal stays;
 ## - the age limit is a setting kept across a restart (365 days to begin with); each open
 ##   of the database with a limit has the plan read by itself, and one holding an older file
 ##   said and offered (a plan by hand never is), nothing removed; with 0 nothing is read by
@@ -27,7 +29,9 @@
 ## refused, "an empty plan was compacted"; with the store not compared, "a compaction with
 ## no database was not refused"; with the identifying refusal taken out of `compact`,
 ## "a file still being identified was compacted"; with it taken out of `compactTurn`,
-## "the store compacted a file still being identified"; with `autoLook` not stopping at 0
+## "the store compacted a file still being identified"; with a failed rebuild answered as
+## `akFailed`, "a failed rebuild was reported as if nothing was removed"; with `autoLook`
+## not stopping at 0
 ## days, "a plan was made with no age limit"; with the offer not asking for an old file,
 ## "a plan with no file older than the limit was offered"; with a look by hand offered too,
 ## "a look by hand was offered".
@@ -39,6 +43,10 @@ import viewSEG/core/records/[schema, storeprotocol, storethread]
 import utils/[fixtures, records, steps, waiting]
 
 var held: Gate ## holds the test's job that writes
+
+proc failVacuum() {.nimcall, gcsafe, raises: [CatchableError].} =
+  ## The next rebuild fails after the removal has committed (`setVacuumHook`).
+  raise newException(StoreError, "disk I/O error")
 
 proc seed(config: string; n: int; seen: Time): seq[ContentId] =
   ## `n` contents with a kill each, last seen at `seen` at a path of their own, written by a
@@ -204,6 +212,29 @@ proc main*() =
         doAssert countsIn(home).contents == 1, "the store request removed the open file"
       finally:
         releaseStep(phase)
+      st.shutdown()
+
+    block vacuum_fails:
+      # the removal commits, then the rebuild fails: Messages says what went and why the
+      # database could not be made smaller, and the rows are gone
+      let home = fx.dir / "vacuum"
+      discard seed(home, 2, getTime() - initDuration(days = 800))
+      var st = start(home)
+      st.looked()
+      doAssert st.recordsPage.plan.len == 2, "the old contents are not in the plan"
+      let shown = st.recordsPage.planRevision
+      setVacuumHook(failVacuum)
+      try:
+        st.apply Command(kind: ckCompactDatabase, planRevision: shown)
+        doAssert st.settle(not st.recordsPage.compacting and st.recordsPage.compactions == 1)
+        doAssert st.said("2 files removed; the database could not be made smaller: " &
+          "disk I/O error"), "a failed rebuild was reported as if nothing was removed"
+        doAssert not st.said("was not compacted"),
+          "a committed removal was said not to have compacted"
+        doAssert countsIn(home).contents == 0, "the removal was rolled back"
+        doAssert fileExists(recordsFileIn(home)), "the database file is gone"
+      finally:
+        setVacuumHook(nil)
       st.shutdown()
 
     block age_limit:

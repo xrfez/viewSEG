@@ -1340,7 +1340,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   agent's, never beside a job that writes, never while a file open now is still being
   identified) is a background job that asks `compactRequest`:
   on the store thread, one write removes what the plan shown still holds (`compact`), then
-  `vacuum` rebuilds the file in place and checkpoints the log. The plan's age limit is
+  `vacuum` rebuilds the file in place and checkpoints the log. A removal that committed and
+  a rebuild that failed is `akOk` with `Compacted.shrinkWhy` (how many went, and why the
+  file was not made smaller), never `akFailed`. The plan's age limit is
   `Settings.recordsAgeDays` (D150); when the store answers that the database is ready,
   `autoLook` reads the plan for it (none at 0), and one holding an older file is said in
   the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** for processing (`ckExportEdits`:

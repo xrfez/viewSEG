@@ -29,7 +29,7 @@
 ## Failures are one catchable `StoreError` that carries SQLite's result code and
 ## message; a corrupt, locked or foreign file never raises a Defect.
 
-import std/[locks, monotimes, os, strutils, times]
+import std/[atomics, locks, monotimes, os, strutils, times]
 import ../filesystem
 import ./sqlite
 
@@ -1087,11 +1087,25 @@ proc removeIfHeld(r: Reserved; path: string) =
   except OSError:
     discard # nothing there any more
 
+type VacuumHook = proc () {.nimcall, gcsafe, raises: [CatchableError].}
+  ## Tests (`setVacuumHook`): one call, then dropped. May raise `StoreError`.
+
+var nextVacuum: Atomic[pointer] ## a `VacuumHook`; nil when the next rebuild is real
+
+proc setVacuumHook*(h: VacuumHook) =
+  ## The next `vacuum` calls `h` once and drops it, before the rebuild; nil clears a
+  ## hook not yet taken. Tests: `h` raises `StoreError` so a committed removal can be
+  ## told from a rebuild that did not give the space back.
+  nextVacuum.store(cast[pointer](h))
+
 proc vacuum*(db: Database) =
   ## Rebuilds the database in place (`VACUUM`), so its free pages go back to the disk,
   ## then checkpoints the log into it (`wal_checkpoint(TRUNCATE)`), so the file has its
   ## new size. Not inside a transaction. A reader of another connection may hold the
-  ## checkpoint back: the file then shrinks at a later one.
+  ## checkpoint back: the file then shrinks at a later one. A hook set by `setVacuumHook`
+  ## runs once first and may raise; the rebuild then does not.
+  let hook = cast[VacuumHook](nextVacuum.exchange(nil))
+  if hook != nil: hook()
   db.exec "VACUUM"
   discard queryTexts(db, "PRAGMA wal_checkpoint(TRUNCATE)", 3)
 
