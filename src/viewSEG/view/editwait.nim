@@ -12,10 +12,11 @@ const
 proc editsWaitTip*(st: AppState; path: string): string =
   ## Why the edits of open file `path` cannot be changed now, for a disabled control's tooltip;
   ## "" when they can (no check is running, or the file is not open).
-  let words = st.checkingWords(path)
+  var words = st.checkingWords(path)
+  if words.len == 0: words = st.gatherEditsWait(path) # (a receiver gather: its files')
   if words.len > 0: words & ". Its edits can be changed when that is done." else: ""
 
 func editsAvailable*(st: AppState; path: string): bool =
   ## Whether the edits of open file `path` can be changed now: what every control that sends
   ## an edit asks, so that none is offered while the file is checked.
-  not st.editsChecking(path)
+  not st.editsChecking(path) and st.gatherEditsWait(path).len == 0

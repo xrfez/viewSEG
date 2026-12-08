@@ -335,7 +335,7 @@ proc freshGatherKey*(title: string): string =
 proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[int32];
     traceOf: seq[int32] = @[]; unitOff: seq[int] = @[]) =
   ## Marks `s`, made by `newSession` under the path `freshGatherKey(title)`, as a receiver
-  ## gather: read-only, titled `title`, with no file on disk behind it (its `origin` is its own
+  ## gather: titled `title`, with no file on disk behind it (its `origin` is its own
   ## key). `sources` are the files its traces were read from and `fileOf` holds, per trace, the
   ## index in `sources` of its file, and `traceOf` (when given) its trace number there.
   assert fileOf.len == s.file.len, "a source file is named for each trace"
@@ -462,7 +462,8 @@ func diskPath*(s: Session): string {.inline.} =
   ## otherwise its path.
   if s.origin.len > 0: s.origin else: s.path
 func gathered*(s: Session): bool {.inline.} = not s.isNil and s.gatherTitle.len > 0
-  ## Whether `s` is a receiver gather: made in memory from other files' traces, read-only.
+  ## Whether `s` is a receiver gather: made in memory from other files' traces (its edits are
+  ## made in those files, `core/app/gatheredits`).
 func gatherSource*(s: Session; trace: int): string =
   ## The file trace `trace` (the session's own index) of a receiver gather was read from;
   ## empty for another session or a trace outside it.

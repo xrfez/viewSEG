@@ -1,16 +1,16 @@
 ## Show this receiver across the listed files, in the running frontend, headless, with real
 ## clicks: three shot files of one folder, each with a trace of one receiver; a right click on
 ## a trace of the first shows the menu with "Show this receiver across the listed files"
-## (enabled, with its tooltip), a click collects the gather. The Seismic window then says
-## "read-only", the shown session holds one trace per listed shot, the trace the first shot's
-## file kills among them, shown killed and marked K in the row of edits; the Headers window's
-## Trace table has the Source file column, and killing a trace from the trace menu is refused
-## with the read-only sentence in Messages (nothing is killed). On a gather the same menu item
-## is dim.
+## (enabled, with its tooltip), a click collects the gather. The shown session holds one trace
+## per listed shot, the trace the first shot's file kills among them, shown killed and marked K
+## in the row of edits; the Headers window's Trace table has the Source file column, and Kill
+## (or Restore) from the trace menu is made in the trace's file, said in Messages. On a gather
+## the same menu item is dim.
 ##
 ## Seen to fail: with the menu item not drawn, "the item is not in the trace menu"; with the
 ## Source file column left out, "the Source file column is not drawn"; with the refusal of
-## `editTraces` taken out, "the read-only sentence did not reach Messages"; with the killed
+## `editTraces` put back (every gather edit refused), "the gather's edit was not made in its
+## file"; with the killed
 ## trace left out of the gather (as before it was kept), "the gather has 2 traces, not 3".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -129,7 +129,7 @@ proc main*() =
           f.moveMouse(vec2(4, 4))
           next 5
       of 5:
-        # the Seismic window's title says it is read-only; open the trace table
+        # open the trace table
         f.leftClick(f.markOf("headers.tab table").centre)
         if wait > 12 and f.markOf("table.row 0").size.x > 0:
           if f.markOf("table.header source file").size.x == 0:
@@ -167,8 +167,8 @@ proc main*() =
         if wait > 10:
           var said = false
           for e in f.core.log:
-            if "read-only" in e.text: said = true
-          if not said: problem = "the read-only sentence did not reach Messages"
+            if "Edited on the receiver gather" in e.text: said = true
+          if not said: problem = "the gather's edit was not made in its file"
           f.stop()
       else: f.stop()
       if overdue(wait, 600, since) and problem.len == 0:

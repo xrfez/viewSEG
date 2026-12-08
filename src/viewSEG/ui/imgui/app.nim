@@ -1678,7 +1678,10 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   ui.marks.setLen 0
   let shownAt = ui.core.shownFile(ui.core.findPanel(MainPanel))
   template e: untyped = ui.core.editsOf(ui.core.findPanel(MainPanel))
-  let menuInput = MenuInput(undo: e.undoText, redo: e.redoText,
+  let gather = shownAt >= 0 and ui.core.sessions[shownAt].gathered # (its steps are its files')
+  let menuInput = MenuInput(
+    undo: (if gather: ui.core.gatherSteps(ui.core.sessions[shownAt].path).undo else: e.undoText),
+    redo: (if gather: ui.core.gatherSteps(ui.core.sessions[shownAt].path).redo else: e.redoText),
     edited: not e.isEmpty, editedName: (if shownAt >= 0: ui.core.sessions[shownAt].name
     else: ""),
     editsWait: (if shownAt >= 0: ui.core.editsWaitTip(ui.core.sessions[shownAt].path) else: ""),

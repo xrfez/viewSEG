@@ -2445,7 +2445,7 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
   var corr = ""
   if panel == MainPanel and not aux:
     if st.correlating: corr = "  \u00b7  correlating"
-    elif shown >= 0 and st.sessions[shown].gathered: corr = "  \u00b7  read-only"
+    elif shown >= 0 and st.sessions[shown].gathered: corr = "  \u00b7  edits go to its files"
     elif shown >= 0 and st.sessions[shown].derived: corr = "  \u00b7  correlated"
   let title = IconPlot & "  " & name & (if opened.isDefault: "" else: "  \u00b7  " &
     choiceMark(opened)) & (if hidden.len > 0: "  \u00b7  " & hidden else: "") &
@@ -2509,10 +2509,10 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
         marks.mark("plot.opened as")
         tip("Opened with options: " & choiceText(c) & ".\nFile > Reopen with options... changes them.")
       if s >= 0 and st.sessions[s].gathered:
-        # Made in memory, from many files: its title, and that it cannot be edited.
+        # Made in memory, from many files: its title, and where its edits are made.
         igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-        igTextUnformatted((name & " (read-only: the traces come from the listed files)").cstring,
-          nil)
+        igTextUnformatted((name & " (its traces come from the listed files: an edit is made " &
+          "there)").cstring, nil)
         igPopStyleColor(1)
         marks.mark("plot.gather title")
       let again = if s < 0: st.reopening(panel) else: ("", false)

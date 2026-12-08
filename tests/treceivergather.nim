@@ -1,5 +1,6 @@
 ## The receiver gather (`ckReceiverGather`, `core/receivergather`): one receiver station's
-## trace from every seismic file the Files window lists, collected in memory, read-only.
+## trace from every seismic file the Files window lists, collected in memory; an edit of its
+## trace is made in that trace's file, and a list of edits is not imported into it.
 ##
 ## Synthetic files only: shots of the map fixture's survey (an X file places channel 5 of
 ## each record at receiver 100/105), written here one file each.
@@ -368,22 +369,24 @@ proc main*() =
         let own = st.editKeyOf(s.path)
         for p in paths: doAssert own != st.editKeyOf(p) and own != p, "the edit key is a file's"
 
-      block editsRefused:
-        let id = s.base
-        let commands = [Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[id],
-          on: true), Command(kind: ckReverseAll, panel: MainPanel, reverse: true),
-          Command(kind: ckUndoEdit, panel: MainPanel), Command(kind: ckRedoEdit, panel: MainPanel),
-          Command(kind: ckClearEdits, panel: MainPanel),
-          Command(kind: ckTimeShift, panel: MainPanel, edited: @[id], on: true, ms: 4.0),
-          Command(kind: ckOwnFilter, panel: MainPanel, edited: @[id], on: true),
-          Command(kind: ckImportEdits, panel: MainPanel, listPath: fx.dir / "edits.csv")]
+      block editsGoToFiles:
+        # a kill of the gather's first trace is made in its file, and undone there; a list of
+        # edits is not imported into the gather
+        let (first, t) = (s.gatherSource(0), s.gatherSourceTrace(0))
+        st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[s.base],
+          on: true)
+        doAssert st.settle(st.jobs.active.len == 0 and st.editsAt(first).has(teKilled, t) and
+          st.editsAt(s.path).shown.lists[teKilled] == @[0] and
+          st.gatherEditsWait(s.path).len == 0), "the gather's kill is not its file's"
+        st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+        doAssert st.settle(st.jobs.active.len == 0 and not st.editsAt(first).has(teKilled, t) and
+          st.editsAt(s.path).isEmpty), "the gather's undo did not reach its file"
         writeFile(fx.dir / "edits.csv", "record,channel,edit\n1,5,killed\n")
-        for c in commands:
-          let n = st.sayings("read-only")
-          st.apply c
-          doAssert st.settle(st.jobs.active.len == 0)
-          doAssert st.sayings("read-only") == n + 1, "an edit is refused: " & $c.kind
-          doAssert st.editsAt(s.path).isEmpty, "an edit was kept: " & $c.kind
+        let n = st.sayings("takes no list of edits")
+        st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: fx.dir / "edits.csv")
+        doAssert st.settle(st.jobs.active.len == 0)
+        doAssert st.sayings("takes no list of edits") == n + 1, "an import was not refused"
+        doAssert st.editsAt(s.path).isEmpty, "an import was kept"
     # closing frees it
     st.apply Command(kind: ckClose, file: st.sessions[0].id)
     doAssert st.settle(st.sessions.len == 0)

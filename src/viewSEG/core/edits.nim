@@ -118,6 +118,9 @@ type
     auxOn*, auxOff*: seq[AuxSnap]
       ## skAuxMark, and a clear or an import that moved marks: each changed
       ## position's mark after the step, and before it
+    tag*: int
+      ## the action it is part of, made in several files at once (a receiver gather's edit,
+      ## `noteStep`); 0 for none
     keptOwn: bool ## what is kept changes by `keptChange`
     keptChange: ListsChange ## what it does to what is kept, with `keptOwn`
 
@@ -1508,6 +1511,29 @@ proc mirror*(e: var FileEdits; l: sink EditLists) =
   elif e.kept != e.shown:
     e.kept = e.shown
     inc e.keptRevision
+
+proc noteStep*(e: var FileEdits; tag: int) =
+  ## Marks the newest step as part of action `tag`, made in several files at once: undone and
+  ## made again there in each (`newestUndoIs`, `newestRedoIs`).
+  if e.undos.len > 0: e.undos[^1].tag = tag
+
+func newestUndoIs*(e: FileEdits; tag: int): bool {.inline.} =
+  ## Whether the step `undo` takes back next is part of action `tag` (`noteStep`).
+  e.undos.len > 0 and e.undos[^1].tag == tag
+
+func newestRedoIs*(e: FileEdits; tag: int): bool {.inline.} =
+  ## Whether the step `redo` makes again next is part of action `tag` (`noteStep`).
+  e.redos.len > 0 and e.redos[^1].tag == tag
+
+proc withdraw*(e: var FileEdits; tag: int; keep = true): bool =
+  ## Takes the newest step back when it is part of action `tag`, as if it had never been made:
+  ## nothing to redo (the action could not be kept, and is not offered again). False when the
+  ## newest step is another.
+  result = e.newestUndoIs(tag)
+  if result:
+    discard e.undo(keep)
+    e.held -= e.redos[^1].size
+    e.redos.setLen e.redos.len - 1
 
 func held*(e: FileEdits): int {.inline.} = e.held
   ## The traces the steps of the history name, all told (`MaxHeldTraces`).

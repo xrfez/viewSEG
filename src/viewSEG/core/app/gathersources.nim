@@ -19,7 +19,8 @@
 ## its file's edits, by the gather's trace numbers (`addSourceEdits`): those the open file shows
 ## when it is open in this run with the identity the gather read (`showsOpen`), else the
 ## remembered ones bound here. `words` says what the gather shows and what it does not, and
-## why. Nothing here writes: the gather is read-only.
+## why. Nothing here writes: an edit made on the gather is made in its files
+## (`gatheredits`).
 
 import std/[algorithm, options, os, tables, times]
 import ../[edits, identity, processing, session]

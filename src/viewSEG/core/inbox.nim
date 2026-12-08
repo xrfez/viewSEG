@@ -97,6 +97,8 @@ type
     mkVendor ## the vendor header maps a load read (`core/vendorjobs`)
     mkVendorFields ## the vendor fields an open file has (`core/vendorfieldjobs`)
     mkGathered ## a receiver gather's session, or why there is none (`core/receivergather`)
+    mkGatherChecked
+      ## the source files of an edit asked on a receiver gather, read again (`gatheredits`)
     mkTreated ## which content of the records database keeps what the user forced for a file
                 ## (`treatWork`)
     mkGridCounts ## the counts and read failures from listing the grid folders
@@ -422,6 +424,9 @@ type
     of mkVendor:
       vendorLoad*: VendorLoad ## moved, never shared
       vendorGen*: int ## the load's number: a newer load makes it stale
+    of mkGatherChecked:
+      gatherChanged*: seq[string] ## the files that changed since the gather read them
+      gatherWhy*: seq[string] ## why, for each
     of mkVendorFields:
       vendorFields*: VendorFieldList ## moved, never shared
     of mkTreated:

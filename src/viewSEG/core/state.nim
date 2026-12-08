@@ -154,7 +154,7 @@ import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
-import app/gathersources
+import app/[gathersources, gatheredits]
 import app/[joinreports, listsync, recordspage, surveycount, surveygrids, surveywork]
 import app/refindexask
 import app/relaunch
@@ -582,6 +582,7 @@ type
     rwChanged ## the contents another program changed, read again
     rwJoin    ## two contents of one hash joined (`joinInto`)
     rwLists   ## the station moves and trace rules (`writeLists`)
+    rwGather  ## an edit made on a receiver gather, in its files (`gatheredits`)
 
   RecWrite = object
     ## What a request handed to the store thread was for (`takeRecords`).
@@ -789,6 +790,7 @@ type
       ## the receiver gather being collected; `NoJob` for none
     gatherSources: GatherSources
       ## the source files of each receiver gather open, and what is remembered of each
+    gatherEdits: GatherEdits ## the edits made on receiver gathers: history, check, write
     backupJob: JobId = NoJob
       ## the records-database backup under way; `NoJob` for none
     importJob: JobId = NoJob
@@ -2226,6 +2228,7 @@ func unwritten(state: AppState): seq[string] =
       result.add "an earlier content (" & keptWords(e.kept) & ")"
 
 proc takeRecords(state: var AppState; m: sink Msg)
+proc takeGatherWritten(state: var AppState; ans: Answer)
 proc followMoves(state: var AppState; docChanged: bool)
 proc writeLists(state: var AppState; parts: set[ListPart])
 proc reopenIfImportClosed(state: var AppState; store: StoreId)
@@ -2720,8 +2723,8 @@ const
   CutDerived* = "The window shows a correlated view: show the file itself to slice it."
   CutSignature* = "A signature file is not a recording that can be sliced."
   CutGathered* = "The window shows a receiver gather, made in memory: show a file to slice it."
-  GatherReadOnly* = "a receiver gather is for looking at: it is read-only, so its traces are " &
-    "not edited (show the file itself to edit it)"
+  GatherReadOnly* = "a receiver gather takes no list of edits: import it into each source " &
+    "file itself (an edit made on the gather's traces is made in their files)"
   GatherNoReopen* = "a receiver gather is made in memory: it is no file, so it has no " &
     "options to reopen it with"
   GatherRunning* = "a receiver gather is already being collected"
@@ -4850,6 +4853,7 @@ proc closeSession(state: var AppState; i: int; quiet = false; keepLayers = false
   state.sessions.delete(i)
   if s.gathered: # (its edits are its files', shown while it is open)
     state.gatherSources.drop(s.path)
+    state.gatherEdits.drop(s.path)
     state.edits.del state.keyOf(s.path)
   state.dropMoveBases(s.id)
   state.ownHeaders.keepItIf(it.session != s.id)
@@ -7372,6 +7376,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
             state.joinInto(w.content, r.full.other.get, w.path)
     of rwJoin: state.takeJoined(w, m.recAnswer, failed)
     of rwLists: state.lists.written(m.recAnswer, failed, state.log)
+    of rwGather: state.takeGatherWritten(m.recAnswer)
     of rwChanged:
       for row in m.recAnswer.rows:
         let c = int64(row.id)
@@ -8601,6 +8606,92 @@ func gatherSourcesOf*(state: AppState; s: Session): lent seq[SourceLook] {.inlin
 
 func gathersBound*(state: AppState): int {.inline.} = state.gatherSources.len
   ## How many receiver gathers open are bound to their source files.
+
+proc editGather(state: var AppState; cmd: Command; i, k: int) =
+  ## An edit asked on receiver gather `sessions[i]` (shown in `panels[k]`): made in its source
+  ## files once they are checked (`gatheredits.ask`), or refused with words.
+  var facts: seq[SourceFacts]
+  for look in state.gatherSources.sourcesOf(state.sessions[i].path):
+    let r = state.rememberedAt(look.path)
+    facts.add SourceFacts(opened: r >= 0, same: r >= 0 and state.showsOpen(look),
+      wait: state.checkingWords(look.path))
+  let dt = if state.panels[k].laidOut and not state.panels[k].layout.noInterval:
+    state.panels[k].layout.dtMs else: 0.0
+  let why = state.gatherEdits.ask(cmd, state.sessions[i], state.gatherSources.sourcesOf(
+    state.sessions[i].path), facts, dt, keeps(cmd.origin), state.jobs, state.inbox.poster)
+  if why.len > 0: state.ignore(cmd, why)
+
+proc takeGatherChecked(state: var AppState; m: Msg) =
+  ## The source files of an edit asked on a receiver gather were read again: the edit is made
+  ## in them (`gatheredits.take`); its kept edits go to the records database in ONE request,
+  ## each file open in this run bound as for its own write (`writeEdits`, `makeContent`).
+  let key = state.gatherEdits.plannedFor(m.job)
+  let looks = state.gatherSources.sourcesOf(key)
+  var keys, paths: seq[string]
+  for look in looks: keys.add state.keyOf(look.path)
+  let said = state.gatherEdits.take(m.job, m, looks, keys, state.edits, paths)
+  if said.len > 0: state.log.add(if paths.len > 0: sevInfo else: sevWarning, "receiver gather", said)
+  for p in paths: state.editsChanged(p)
+  if paths.len == 0 or not state.recordsOn or state.importHold: return
+  var opened = newSeq[OpenedWrite](looks.len)
+  for f, look in looks:
+    let r = state.rememberedAt(look.path)
+    let c = if r >= 0: int64(state.remembered[r].content) else: 0
+    if r >= 0: opened[f].kind = okApart # (for this session only, or a write of its own going)
+    if r >= 0 and state.remembered[r].state == rsNew and state.remembered[r].making == NoRequest:
+      opened[f].kind = okNew
+    elif r >= 0 and state.remembered[r].state == rsConfirmed and c in state.bound and
+        not state.bound[c].unreadable and state.bound[c].writing == NoRequest:
+      opened[f] = OpenedWrite(kind: okBound, content: ContentId(c),
+        revision: state.bound[c].revision, extra: state.bound[c].extra)
+  var entries: seq[WriteEntry]
+  let ops = state.gatherEdits.writeOps(paths, looks, keys, opened, state.edits, entries)
+  let id = if ops.len == 0: NoRequest
+           else: state.records.send(writeRequest(state.recordsStore, ops, whole = true))
+  if id == NoRequest: return
+  state.recRequests[uint64(id)] = RecWrite(kind: rwGather)
+  for e in entries:
+    if e.opened and not e.make:
+      (state.bound[int64(e.content)].writing, state.bound[int64(e.content)].sent,
+        state.bound[int64(e.content)].sentRev) = (id, e.sent, e.sentRev)
+    for x in state.remembered.mitems:
+      if e.make and e.opened and x.state == rsNew and state.keyOf(x.path) == e.key: x.making = id
+  state.gatherEdits.noteSent(id, entries)
+
+proc takeGatherWritten(state: var AppState; ans: Answer) =
+  ## What the write of an edit made on a receiver gather came to: the files open in this run
+  ## take their part as their own write's (`takeEditsWritten`, `takeMade`); a refusal is said.
+  var said = ""
+  let w = state.gatherEdits.taken(ans, state.edits, said)
+  if said.len > 0: state.log.add(sevWarning, "receiver gather", said)
+  for n, e in w.entries:
+    let failed = if w.results[n].failed.len > 0: w.results[n].failed else: w.failed
+    let one = Answer(store: ans.store, request: ans.request, kind: ans.kind,
+      results: @[w.results[n]])
+    if e.opened and failed == NotWhole:
+      for x in state.remembered.mitems:
+        if x.making == ans.request: x.making = NoRequest
+      if int64(e.content) in state.bound: state.bound[int64(e.content)].writing = NoRequest
+    elif e.opened and e.make:
+      state.takeMade(RecWrite(kind: rwMake, path: e.path, sent: e.sent, sentRev: e.sentRev), one,
+        failed)
+    elif e.opened: state.takeEditsWritten(RecWrite(kind: rwEdits, content: e.content,
+      path: e.path), one, failed)
+    state.editsChanged(e.path)
+
+func gatherSteps*(state: AppState; path: string): tuple[undo, redo: string] {.inline.} =
+  ## What Undo and Redo on receiver gather `path` act on, in words; "" for nothing.
+  (state.gatherEdits.undoText(path), state.gatherEdits.redoText(path))
+
+func gatherEditsWait*(state: AppState; path: string): string =
+  ## Why no edit can be made on receiver gather `path` now: an edit on a gather under way, or a
+  ## source file of it open in this run being checked; "" when one can.
+  if state.gatherSources.sourcesOf(path).len == 0: return ""
+  result = state.gatherEdits.busy
+  for r in 0 ..< state.remembered.len: # (the files open in this run: few, the sources many)
+    let words = if result.len > 0: "" else: state.checkingWords(state.remembered[r].path)
+    if words.len > 0 and state.gatherSources.sourcesOf(path).anyIt(
+        it.path == state.remembered[r].path): result = words
 
 proc takeGathered(state: var AppState; m: sink Msg) =
   ## A receiver gather job's answer: its sentence is said, and its session, when there is one,
@@ -13279,6 +13370,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.shotTableEnded(job): return
   if state.takeCorrelate(job): return
   state.compare.ended(job, state.jobs, state.inbox, state.log)
+  if job.state != jsDone: state.gatherEdits.ended(job.id) # (done: its answer came)
   let said = state.jobCounts.ended(job, state.jobs)
   if said.len > 0: state.log.add(sevInfo, "job counts", said)
   if state.endProjectWork(job): return
@@ -14063,7 +14155,7 @@ proc editTraces(state: var AppState; cmd: Command) =
     return
   let s = state.sessions[i]
   if s.gathered:
-    state.ignore(cmd, GatherReadOnly)
+    state.editGather(cmd, i, k)
     return
   if state.refusesEdits(cmd, s.diskPath): return
   let keep = keeps(cmd.origin)
@@ -17470,6 +17562,7 @@ proc drainInbox*(state: var AppState): bool =
         state.log.add(move m.entry)
         if backed: state.askFolderCopy()
     of mkGathered: state.takeGathered(move m)
+    of mkGatherChecked: state.takeGatherChecked(m)
     of mkRead: state.takeIn(m)
     of mkListed: state.takeListed(move m)
     of mkDropped:
