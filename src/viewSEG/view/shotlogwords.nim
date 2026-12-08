@@ -83,9 +83,9 @@ const
   UndoCellTip* = "Undo the last cell edit"
   RedoCellTip* = "Redo the cell edit undone last"
   ExportSpsButton* = "Export SPS..."
-  ExportSpsTip* = "Write the shots of this log, with the edits made here, as an SPS file of " &
-    "source points."
-  NoSpsRows* = "No row of this log has a shot point, so there is nothing to write as SPS."
+  ExportSpsTip* = "Write the shots of the project's shot table, with the edits made here, as " &
+    "an SPS file of source points."
+  NoSpsRows* = "No shot of the shot table has a shot point, so there is nothing to write as SPS."
   SpsReading* = "The log is still being read."
   SpsRunning* = "An SPS export is already running."
   SpsRevisionLabel* = "Revision"

@@ -137,10 +137,11 @@ proc exportSpsAnswers() =
     createDir(dir / "folder.sps")
     writeFile(dir / "taken.sps", "keep me\n")
     let log = dir / "shots.csv"
-    writeFile(log, "point,line,x,y\n1000,10,500.5,2000.5\n")
+    writeFile(log, "point,line,x,y,time\n1000,10,500.5,2000.5,1709251200000000\n")
     var map = initShotLogMap()
     map.hasHeader = true
-    map.roles = @[crShotPoint, crSourceLine, crX, crY]
+    map.roles = @[crShotPoint, crSourceLine, crX, crY, crTime]
+    map.dateTimePattern = EpochMicros
     var st = initAppState()
     # In a project, an agent's Open is answered after its check, as the program restarts.
     st.keepDefaultProjectIn(dir / "config")
@@ -148,7 +149,9 @@ proc exportSpsAnswers() =
     doAssert st.settle(st.inProject and st.jobs.active.len == 0)
     st.relaunchOnProjectChange(true)
     st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+      st.shotTableView != nil and st.shotTableView.view.rows.len == 1),
+      "the log did not reach the shot table"
     st.agentLevel = alWrite
     let path = socketPath(fx, "sps.sock")
     let fe = Frontend()
@@ -159,8 +162,7 @@ proc exportSpsAnswers() =
       c = connectAgent(path)
       doAssert c.fd >= 0 and c.initialize() != nil
     template exportTo(dest: string): JsonNode =
-      %*{"kind": "export SPS", "spsLog": 0, "spsDest": dest,
-        "spsOptions": {"revision": "2.1"}}
+      %*{"kind": "export SPS", "spsDest": dest, "spsOptions": {"revision": "2.1"}}
     restartControl()
     defer:
       c.close()
@@ -182,8 +184,8 @@ proc exportSpsAnswers() =
     doAssert not wrote{"isError"}.getBool and fileExists(dir / "new.sps"), $wrote
     doAssert "Wrote 1 row to new.sps" in wrote["content"][0]["text"].getStr, $wrote
     let ignored = ctl.ask(st, fe, c, "command",
-      %*{"kind": "export SPS", "spsLog": 5, "spsDest": dir / "none.sps"})
-    doAssert ignored != nil and "no such shot log" in $ignored,
+      %*{"kind": "export SPS", "spsDest": ""})
+    doAssert ignored != nil and "no file name" in $ignored,
       "an export that never started was not answered"
     install()
     defer:

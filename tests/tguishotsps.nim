@@ -1,19 +1,25 @@
 ## The Export SPS button of the Shot log window, in the running frontend,
-## headless: the button is there and not dim for a log with shot points; it
+## headless: the button is there and not dim for a shot table with shot points; it
 ## opens the panel; Export is refused until a file is chosen and while the chosen
 ## file exists (and says why); with a new name Export writes the file the core
-## writes for the log, and the outcome line says how many rows were written and
-## left out; a name taken after the window looked at it is refused by the export's
-## job, the panel says so and the file is kept; the window's thread makes no file
-## call through any of it; a log with no shot point leaves the button dim, with its reason.
+## writes for the project's shot table, and the outcome line says how many rows were
+## written and left out; another log merged into the table keeps the file chosen; a
+## name taken after the window looked at it is refused by the export's job, the panel
+## says so and the file is kept; the window's thread makes no file call through any
+## of it; a table with no shot point leaves the button dim, with its reason. With no
+## log loaded (the log removed: the table stays) the button is there and the panel
+## writes the table.
 ## A later log that lacks the shots the table holds asks Remove, Keep or Cancel in
-## its dialog; the steps answer Keep with its button. A menu import whose columns are not
-## remembered stops on the column map first; the steps click Apply. Seen to fail: without
-## the click, "import the log did not happen".
+## its dialog; the steps answer Keep with its button, and Remove for the log with no
+## shot point. A menu import whose columns are not remembered stops on the column map
+## first; the steps click Apply. Seen to fail: without the click, "import the log did
+## not happen".
 ##
 ## Seen to fail: with the options left out of the command, "the file is not what the
-## core writes for the panel's options". With a file kept when the log changes, "the first
-## log's file or outcome is shown for the second".
+## core writes for the panel's options". With the button drawn only while a log is
+## loaded, "the button with no log loaded did not happen". With the open panel's Export
+## not refused for a table with no shot point, "another log, no shot point did not
+## happen".
 ## Seen to fail: with the button's dim state left off, "the button was not dim for
 ## a log with no shot point". With the name in use not refused, "Export was not
 ## refused for a file that exists". With the chosen name never reaching the
@@ -171,7 +177,7 @@ proc main*() =
         opts.defaultIndex = 3
         opts.pointCode = "V1"
         opts.withTime = true
-        let want = toSps(f.core.shotView(0), opts)
+        let want = toSps(f.core.shotTableView.view, opts)
         doAssert want.written == 3 and want.text.len > 0
         doAssert readFile(fresh) == want.text,
           "the file is not what the core writes for the panel's options"
@@ -218,20 +224,33 @@ proc main*() =
         if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 1:
           f.click(f.markOf("menu.Import shot log...").centre)
         f.answerImport(wait)
-        if f.core.shotLogCount == 2:
-          doAssert not f.hasMark("shotlog.sps.file " & fresh) and
-            not f.hasMark("shotlog.sps.outcome"),
-            "the first log's file or outcome is shown for the second"
-          return f.hasMark("shotlog.sps.why Choose the file")
-        false, 2000)
+        # the table holds both logs' shots; the file chosen stays chosen
+        f.core.shotLogCount == 2 and f.core.shotTableView != nil and
+          f.core.shotTableView.view.rows.len == 5 and
+          f.hasMark("shotlog.sps.file " & nextDest) and not f.hasMark("shotlog.exportsps.dim"),
+        2000)
+    step("the button with no log loaded", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckRemoveShotLog, logIndex: 1))
+      f.apply(Command(kind: ckRemoveShotLog, logIndex: 0)),
+      proc (f: FrameInfo): bool =
+        why = $f.markNames("shotlog.")
+        f.core.shotLogCount == 0 and f.hasMark("shotlog.catalogue") and
+          f.hasMark("shotlog.exportsps") and not f.hasMark("shotlog.exportsps.dim") and
+          f.hasMark("shotlog.sps.run") and f.hasMark("shotlog.sps.file " & nextDest))
     step("another log, no shot point", proc (f: FrameInfo) =
       nextLog = blank
       f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool =
-        if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 2:
+        if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 0:
           f.click(f.markOf("menu.Import shot log...").centre)
-        f.answerImport(wait)
-        f.core.shotLogCount == 3 and f.hasMark("shotlog.exportsps.dim"), 2000)
+        if f.hasMark("shotlog.import"):
+          if f.hasMark("shotlog.apply") and wait mod 8 == 0:
+            f.click(f.markOf("shotlog.apply").centre)
+        elif f.hasMark("shotlog.question.remove") and wait mod 8 == 0:
+          f.click(f.markOf("shotlog.question.remove").centre)
+        f.core.shotLogCount == 1 and f.core.shotTableView.view.rows.len == 2 and
+          f.hasMark("shotlog.exportsps.dim") and
+          f.markNames("shotlog.sps.why No shot of the shot table").len > 0, 2000)
 
     var at = 0
     var started = false

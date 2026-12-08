@@ -837,8 +837,8 @@ type
       ## the last export's outcome line, for the shot log window; "" before any
     spsPath: string
       ## the file the last export wrote; "" when it wrote none
-    spsLogId: int = -1
-      ## the id of the shot log the last export was of; -1 before any
+    spsRevision: int64 = -1
+      ## the shot table's revision the last export was of; -1 before any
     oOutcome: string
       ## the last O file's outcome line; "" before any
     oPath: string
@@ -3640,9 +3640,9 @@ func spsOutcome*(state: AppState): string {.inline.} =
   ## The last SPS export's outcome in a few sentences; "" before any.
   state.spsOutcome
 
-func spsOutcomeLog*(state: AppState): int {.inline.} =
-  ## The id of the shot log the last export (or the one under way) was of; -1 before any.
-  state.spsLogId
+func spsOutcomeRevision*(state: AppState): int64 {.inline.} =
+  ## The shot table's revision the last export (or one under way) wrote; -1 before any.
+  state.spsRevision
 
 func oFileRunning*(state: AppState): bool {.inline.} =
   ## Whether the O file of an import is being made.
@@ -16416,24 +16416,26 @@ proc cutGatherCmd(state: var AppState; cmd: Command) =
     cutGatherWork(s.filePtr, s.diskPath, dest, shots, opts, state.cutSink, others))
 
 proc exportShotSpsCmd(state: var AppState; cmd: Command) =
-  ## Starts the write of a loaded shot log's source points as an SPS file. The job
-  ## refuses a destination that exists; the drive is not asked here.
+  ## Starts the write of the shot table's source points as an SPS file, its cell edits
+  ## with them; refused while the table holds no shot. The job refuses a destination
+  ## that exists; the drive is not asked here.
   if state.spsJob != NoJob:
     state.ignore(cmd, "an SPS export is already running")
     return
-  if cmd.spsLog notin 0 ..< state.shotLogs.len:
-    state.ignore(cmd, "there is no such shot log")
+  let table = state.shotTable.view
+  if table == nil or table.view.rows.len == 0:
+    state.ignore(cmd, EmptyShotTable)
     return
   if cmd.spsDest.len == 0:
     state.ignore(cmd, "no file name was given")
     return
   let dest = canonical(cmd.spsDest)
   state.spsSink = SpsSink(dest: dest)
-  state.spsLogId = state.shotLogs[cmd.spsLog].id
+  state.spsRevision = table.revision
   state.spsOutcome = ""
   state.spsPath = ""
   state.spsJob = state.jobs.submit(spsExportSpec(dest),
-    spsExportWork(state.shotLogs[cmd.spsLog].view[], cmd.spsOptions, dest, state.spsSink))
+    spsExportWork(table.view, cmd.spsOptions, dest, state.spsSink))
 
 proc watchRecording*(state: var AppState; wanted: bool) =
   ## Keeps a job reading the shown file as a recording (`describeRecording`)

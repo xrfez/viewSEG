@@ -96,12 +96,11 @@ type
     spsTime: bool
     spsDest: string ## the file chosen; "" before one is
     spsTaken: DestWatch ## whether it exists: asked when chosen, and when an export ended
-    spsLogId: int ## the log the file was chosen for
     spsSeen: string ## the outcome last looked at
     spsAsk: bool ## the Choose file button was pressed: ask for a file
     spsAskAt: string
-    spsRows: int ## rows with a shot point, of the log keyed below
-    spsKey: tuple[id, rev: int]
+    spsRows: int ## shots with a shot point, of the shot table's revision below
+    spsKey: int64
     spsHaveRows: bool
     layout: ShotLayout ## how the grid is laid out, as the user has it
     layoutId: int ## the log `placed` and `sortCols` are worked out for
@@ -149,7 +148,6 @@ proc spsAsked*(ui: var ShotLogUi): tuple[ask: bool, at: string] =
 proc setSpsDest*(ui: var ShotLogUi; path: string) =
   ## The save dialog's answer; `.sps` is added when the name has no extension.
   ui.spsDest = if path.splitFile.ext.len == 0: path & ".sps" else: path
-  ui.spsLogId = ui.currentId
 
 proc setText(buf: var openArray[char]; text: string) =
   ## `text` in the box, cut at a character's end when it is too long.
@@ -207,28 +205,29 @@ func tableView(st: AppState): ref ShotTableView =
   let v = st.shotTableView
   if v != nil and v.view.rows.len > 0: v else: nil
 
-proc countSpsRows(ui: var ShotLogUi; st: AppState; i, rev: int) =
-  ## The rows that have a shot point, worked out again only when the log changed. A file
-  ## chosen for another log is let go, and the file's existence is asked of the disk, on a
-  ## job, again when an export ends.
-  if ui.spsLogId != ui.currentId:
-    ui.spsDest = ""
-    ui.spsLogId = ui.currentId
+proc countSpsRows(ui: var ShotLogUi; st: AppState) =
+  ## The shots of the shot table that have a shot point, worked out again only when the
+  ## table changed. The file chosen stays chosen; its existence is asked of the disk, on
+  ## a job, again when an export ended.
   if st.spsOutcome != ui.spsSeen:
     ui.spsSeen = st.spsOutcome
   ui.spsTaken.follow(st.jobs, ui.spsDest,
     if ui.spsDest.len > 0: ui.spsDest & '\0' & ui.spsSeen else: "")
-  let key = (ui.currentId, rev)
+  let table = tableView(st)
+  let key = if table == nil: -1'i64 else: table.revision
   if not ui.spsHaveRows or ui.spsKey != key:
     ui.spsRows = 0
-    for row in st.shotView(i).rows:
-      if not row.shotPoint.isNaN: inc ui.spsRows
+    if table != nil:
+      for row in table.view.rows:
+        if not row.shotPoint.isNaN: inc ui.spsRows
     ui.spsKey = key
     ui.spsHaveRows = true
 
 proc drawSps(ui: var ShotLogUi; st: AppState; i: int; t: Theme;
     marks: var Marks): seq[Command] =
   ## The Export SPS panel: the options, the file, and the button that posts the command.
+  ## It writes the shot table; the file is first offered beside loaded log `i`, or in the
+  ## project's folder.
   igSeparator()
   igSetNextItemWidth(igGetFontSize() * 6)
   if igBeginCombo((SpsRevisionLabel & "##sps").cstring,
@@ -274,10 +273,13 @@ proc drawSps(ui: var ShotLogUi; st: AppState; i: int; t: Theme;
   if igButton((SpsChooseFile & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
     ui.spsAsk = true
     ui.spsAskAt = if ui.spsDest.len > 0: ui.spsDest
-      else: st.shotLogSource(i).parentDir / (st.shotLogSource(i).splitFile.name & ".sps")
+      elif i >= 0:
+        st.shotLogSource(i).parentDir / (st.shotLogSource(i).splitFile.name & ".sps")
+      else: st.project.dir / "shots.sps"
   marks.mark("shotlog.sps.choose")
   let why = if st.spsRunning: SpsRunning
-            elif st.shotLogBusy(i): SpsReading
+            elif i >= 0 and st.shotLogBusy(i): SpsReading
+            elif ui.spsRows == 0: NoSpsRows
             elif ui.spsDest.len == 0: SpsNeedFile
             elif ui.spsTaken.pending: SpsChecking
             elif ui.spsTaken.exists: SpsExistsTip
@@ -287,8 +289,7 @@ proc drawSps(ui: var ShotLogUi; st: AppState; i: int; t: Theme;
   igBeginDisabled(why.len > 0)
   if igButton((SpsRun & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
       why.len == 0:
-    result.add Command(kind: ckExportShotSps, spsLog: i, spsOptions: opts,
-      spsDest: ui.spsDest)
+    result.add Command(kind: ckExportShotSps, spsOptions: opts, spsDest: ui.spsDest)
   igEndDisabled()
   marks.mark("shotlog.sps.run")
   tip(if why.len > 0: why else: SpsRunTip)
@@ -299,7 +300,7 @@ proc drawSps(ui: var ShotLogUi; st: AppState; i: int; t: Theme;
   if st.spsRunning:
     dim(SpsRunningNote, t)
     marks.mark("shotlog.sps.running")
-  elif st.spsOutcome.len > 0 and st.spsOutcomeLog == ui.currentId:
+  elif st.spsOutcome.len > 0:
     wrapped(st.spsOutcome, if st.spsWritten.len > 0: t.roles[rlText] else: t.roles[rlWarning])
     marks.mark("shotlog.sps.outcome " & st.spsOutcome)
   igSeparator()
@@ -1539,33 +1540,31 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         igEndDisabled()
         marks.mark("shotlog.columns")
         tip("How the table was read, and what each column means")
-      if i >= 0: # the export writes a loaded log
-        sameLineIfFits(buttonWidth(ExportSpsButton))
-        ui.countSpsRows(st, i, rev)
-        let spsWhy = if reading: SpsReading
-                     elif ui.spsRows == 0: NoSpsRows
-                     else: ""
-        igBeginDisabled(spsWhy.len > 0)
-        if igButton(ExportSpsButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
-            spsWhy.len == 0:
-          if not ui.spsReady:
-            let o = initShotSpsOptions()
-            ui.spsRevision = o.revision
-            ui.spsIndex = int32(o.defaultIndex)
-            ui.spsReady = true
-          ui.spsOpen = not ui.spsOpen
-        igEndDisabled()
-        marks.mark("shotlog.exportsps")
-        if spsWhy.len > 0: marks.mark("shotlog.exportsps.dim")
-        tip(if spsWhy.len > 0: spsWhy else: ExportSpsTip)
+      sameLineIfFits(buttonWidth(ExportSpsButton))
+      ui.countSpsRows(st)
+      let spsWhy = if reading: SpsReading
+                   elif ui.spsRows == 0: NoSpsRows
+                   else: ""
+      igBeginDisabled(spsWhy.len > 0)
+      if igButton(ExportSpsButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
+          spsWhy.len == 0:
+        if not ui.spsReady:
+          let o = initShotSpsOptions()
+          ui.spsRevision = o.revision
+          ui.spsIndex = int32(o.defaultIndex)
+          ui.spsReady = true
+        ui.spsOpen = not ui.spsOpen
+      igEndDisabled()
+      marks.mark("shotlog.exportsps")
+      if spsWhy.len > 0: marks.mark("shotlog.exportsps.dim")
+      tip(if spsWhy.len > 0: spsWhy else: ExportSpsTip)
       if followLine.len > 0:
         igSameLine(0, -1)
         igAlignTextToFramePadding()
         rightAlign(followLine)
         igTextUnformatted(followLine.cstring, nil)
         marks.mark("shotlog.followline " & followLine)
-      if ui.spsOpen and not ui.columnsOpen and i >= 0:
-        result.add ui.drawSps(st, i, t, marks)
+      if ui.spsOpen and not ui.columnsOpen: result.add ui.drawSps(st, i, t, marks)
       if ui.columnsOpen:
         result.add ui.drawColumns(st, i, t, marks, reading)
       else:

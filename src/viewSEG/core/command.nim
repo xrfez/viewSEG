@@ -321,8 +321,9 @@ type
       ## slice the continuous recording the Seismic window shows into one record per shot of a
       ## loaded shot log, and write them to a new file, on a job
     ckExportShotSps = "export SPS"
-      ## write the shots of a loaded shot log, with its edits, as an SPS file of source points,
-      ## on a job; an existing file is never replaced
+      ## write the shots of the project's shot table, with its cell edits, as an SPS file of
+      ## source points, on a job; an existing file is never replaced, an empty table is
+      ## refused
     ckUnderlay = "underlay"
       ## an underlay under the map (a GeoTIFF): add, remove, show or hide, set its opacity,
       ## move it up or down, choose or clear its coordinate system, or find a file that moved.
@@ -857,7 +858,6 @@ type
       underlayShown*: bool ## ckUnderlay, show: whether the underlay is shown
       underlayOpacity*: float64 ## ckUnderlay, opacity: 0 (clear) to 1 (solid)
     of ckExportShotSps:
-      spsLog*: int ## the loaded shot log to write (its index)
       spsOptions*: ShotSpsOptions ## the revision, defaults, point code and time
       spsDest*: string ## the file to write: a new name, in a folder that exists
     of ckNamePattern:
