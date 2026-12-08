@@ -2,7 +2,9 @@
 ##
 ## An import read on its worker (`shotlogjobs.importShotLog`) is staged here with the
 ## store it goes to. A job asks the store's plan (`planShotMerge`); nothing is written
-## yet, and the database is not held while the question is open. When the table holds
+## yet, and the database is not held while the question is open. That plan is not
+## ordered writing work: a project change or a quit does not ask about it. The merge
+## is: while it runs they ask once, naming the import of the log. When the table holds
 ## times the file lacks, the user answers Remove, Keep or Cancel (`answer`); a file that
 ## only grows the table is merged at once. The answer is bound to the staged input and
 ## the table's revision (`answerShotPlan`); when the merge finds the table changed, the
@@ -120,8 +122,11 @@ proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: Sh
     merge: bool; sink: StoreSink): JobWork =
   ## The plan, or the merge with the answer `remove` to `plan`, asked of `access.store`.
   ## The input is copied here, on the worker. A cancel before the ask sends nothing.
+  ## The step is named so the Jobs window shows which ask is in hand.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled: return
+    ctx.setPhase(if merge: "merging the shot log into the shot table"
+                 else: "comparing the shot log with the shot table")
     let payload =
       if merge: mergeShotsPayload(input[], answerShotPlan(plan, remove))
       else: planShotsPayload(input[])
@@ -134,11 +139,16 @@ proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: Sh
       else: sink.plan = a.shotPlan
 
 proc submit(s: var Staged; jobs: var Jobs; merge: bool; remove = false) =
+  ## Asks the plan, or the merge. The merge is the user's ordered write: a project
+  ## change or a quit asks while it runs, naming the import of the log. The plan
+  ## writes nothing and is not asked about.
   s.sink = StoreSink()
   s.step = if merge: isMerge else: isPlan
-  let title = (if merge: "Merge " else: "Compare ") & s.name & " with the shot table"
+  let title = if merge: "the import of " & s.name
+              else: "Compare " & s.name & " with the shot table"
   s.job = jobs.submit(JobSpec(title: title, lane: jlBackground, exclusive: @[s.held],
-    auto: true), askWork(s.access, s.read.staged, remove, s.plan, merge, s.sink))
+    auto: true, userWrite: merge), askWork(s.access, s.read.staged, remove, s.plan,
+    merge, s.sink))
 
 proc startFirst(imp: var ShotImport; jobs: var Jobs) =
   if imp.staged.len > 0 and imp.staged[0].job == NoJob and imp.staged[0].step == isPlan:

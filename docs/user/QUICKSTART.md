@@ -786,8 +786,9 @@ the work: **Stop it and go on**, or **Stay**. This covers **Project > Close proj
 (**Quit**, Ctrl+Q, closing the window, the tray's **Quit**, Ctrl+C in the console). The work
 asked about is what you ordered that writes, running or waiting: Output of a file or a
 batch, slices of a file or a folder, exports of SPS and trace edits, the O file, saving a
-shot log, database **Backup** and **Import**, an import of trace edits, storing, generating
-or copying a reference, and survey import, **Update** and **Clear**. **Stay** (or Escape)
+shot log, importing a shot log (while its merge writes), database **Backup** and
+**Import**, an import of trace edits, storing, generating or copying a reference, and
+survey import, **Update** and **Clear**. **Stay** (or Escape)
 changes nothing. **Stop it and go on** stops the work, except that a survey step being
 written is finished first. viewSEG's own reading and checking never asks. A second Ctrl+C
 quits at once. A quit from outside (a logout or shutdown, a SIGTERM) never asks, as nobody
@@ -1856,7 +1857,9 @@ dialog, and Messages says "Columns set as in the last shot log." A log whose acc
 neither is not imported, and Messages says why. When the table
 holds shots the file does not have, the program asks first: **Remove** takes them out with
 their results, **Keep** leaves them, **Cancel** imports nothing. A running log that only grows
-goes in without a question. Messages then says how many shots are new, how many the table
+goes in without a question. While that merge is writing, closing, opening or starting a
+project, or quitting, asks once, naming the import of the log. Looking at the table before
+anything is written does not ask. Messages then says how many shots are new, how many the table
 holds, how many were removed, how many rows were skipped because their time could not be
 read, and the first time the file holds twice (the first row is kept; change the time in the
 file and import it again).

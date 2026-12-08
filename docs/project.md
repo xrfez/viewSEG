@@ -149,7 +149,9 @@ Time (UTC) is refused with one sentence and nothing is written, for the agent at
 for the menu only after the map is accepted. Its plan is then asked on a
 job. When the table holds times the file lacks, the window asks "N shots of the shot table
 are not in <log>: remove them with their results, or keep them?" with Remove, Keep and
-Cancel, and Messages says the import waits; the database is not held while it waits. An
+Cancel, and Messages says the import waits; the database is not held while it waits. While
+the merge is writing, Close, Open, New and a quit ask once, naming the import of the log.
+The plan writes nothing, so it is not asked about. An
 import an agent started is answered there too: the answer (`answer shot import`) is never
 an agent's. Cancel writes nothing. A file that only adds times is merged at once. Messages
 then gives the new, total and removed shots, the rows skipped for an unreadable time, and

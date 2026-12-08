@@ -1200,11 +1200,13 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   kinds it omits.
   Importing a shot log into a writable project with an id merges it into `job_source` by
   time through two store-thread requests: a plan that writes nothing (new times, the
-  stored times the file lacks, duplicates, unreadable times, the table's revision), then the
-  merge with the answer Keep or Remove, bound to that input and revision and checked again
-  in its transaction; the merge returns the counts and each time's validity change. The import
-  is the only writer from a shot log: a loaded log's save, cell edit, undo, redo and re-map
-  write no row, removing one log leaves the table as it is, and clearing the logs empties it. Import survey and Update survey write
+   stored times the file lacks, duplicates, unreadable times, the table's revision), then the
+   merge with the answer Keep or Remove, bound to that input and revision and checked again
+   in its transaction; the merge returns the counts and each time's validity change. The merge
+   is ordered writing work, so Close, Open, New and a quit ask while it runs, naming the import
+   of the log; the plan is not. The import
+   is the only writer from a shot log: a loaded log's save, cell edit, undo, redo and re-map
+   write no row, removing one log leaves the table as it is, and clearing the logs empties it. Import survey and Update survey write
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
   (receivers of a source in the X records; NULL when there are none) and `template_sources`
   (sources that call a receiver in the O records) from the retained geometry in one
