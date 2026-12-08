@@ -3,7 +3,10 @@
 ## matched with their owner (forge aliases too), commit pins kept, features followed only when
 ## selected, comments and blank lines inside lists handled, the recorded nimble file present;
 ## and `deps add`'s report on a package's own requirements; deps.unused excusing a locked
-## package's requirement, never the project's own, and failing when stale.
+## package's requirement, never the project's own, and failing when stale. `deps add` of a local
+## clone whose path has a `~` (a Windows short name, as `RUNNER~1` in a CI runner's temporary
+## folder) names the package by the path's last part: with the name read as a requirement (cut
+## at the `~`), "-> deps/foo" was missing.
 
 import std/[json, os, osproc, strutils]
 
@@ -132,8 +135,9 @@ proc main*() =
     (o, c) = check("requires \"winim\"\n", @[("winim", winim, "")], unused = "winim\n")
     doAssert c == 1 and "want" in o, "a malformed deps.unused line:\n" & o
 
-    # add: a package a/foo that requires b/foo is not "in the lock" because of its own name.
-    let repo = fx / "a" / "foo"
+    # add: a package a/foo that requires b/foo is not "in the lock" because of its own name;
+    # its clone's path has a `~`, as a Windows short name does.
+    let repo = fx / "RUNNER~1" / "a" / "foo"
     createDir(repo)
     writeFile(repo / "foo.nimble", "requires \"https://github.com/b/foo\"\n")
     let git = "git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -C " & quoteShell(repo)
@@ -144,6 +148,7 @@ proc main*() =
     (o, c) = execCmdEx(quoteShell(tool) & " add " & quoteShell(repo) & " --dry --root:" &
       quoteShell(fx / ("p" & $n)))
     doAssert c == 0 and "NOT IN THE LOCK" in o, "add counted b/foo as the package itself:\n" & o
+    doAssert "-> deps/foo," in o, "add did not name the clone by its folder:\n" & o
   finally:
     removeDir(fx)
 

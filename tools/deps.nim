@@ -20,7 +20,8 @@
 ## `add` clones the package into `deps/`, pins its commit in the lock, adds its
 ## module path to the lock and `nim.cfg`, and lists the package's own `requires`
 ## that the lock does not have yet. Add those the same way (Atlas would have
-## resolved them for you; here you choose each version). It clones into a
+## resolved them for you; here you choose each version). The URL may be a local
+## clone's folder; the package is then named by the folder's last part. It clones into a
 ## temporary `deps/.NAME.adding` and renames it into place only when the clone
 ## and checkout worked. A directory left by an interrupted `add` (in place, no
 ## lock entry) is reused by the same `add` when its origin is the same URL and
@@ -526,7 +527,12 @@ proc regen(c: var Ctx) =
   echo "deps: rewrote nim.cfg's Atlas section and the lock's nimble copy"
 
 proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
-  let key = packageOf(url)
+  # A local clone is named by its folder: read as a requirement, a Windows path would be cut
+  # at a short name's `~` (`RUNNER~1`) and keep its `\`-separated folders.
+  var key = packageOf(url)
+  if dirExists(url):
+    key = url.normalizedPath.lastPathPart
+    if key.endsWith(".git"): key.setLen(key.len - 4)
   if c.lock["items"].hasKey(key):
     fail key & " is already in the lock; edit its commit by hand, then deps sync"
   let name = (if dirArg.len > 0: dirArg else: key.normName).slashed.strip(chars = {'/'})
