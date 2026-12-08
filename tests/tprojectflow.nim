@@ -68,6 +68,8 @@
 ## Dropping rollback's leftover paths from a creation error hides the project document it left.
 ## Omitting a failed lock removal hides a lock file that remains after rollback.
 ## Adding an empty cleanup clause misreports a refused creation that cleaned up completely.
+## Folder names differ by more than case: on Windows, New's retry in "Empty" made the project
+## that Open's "empty" case then found ("empty: no reason logged", seen under wine).
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -373,7 +375,7 @@ proc checkRefusedNew(root: string) =
   fault(newParent, fkNone, {foWrite})
   defer: release(newParent)
   for (origin, dir) in [(coWindow, newParent / "New"),
-      (coAgent, root / "Empty")]:
+      (coAgent, root / "Existing empty")]:
     if origin == coAgent: createDir(dir)
     let cmd = Command(kind: ckNewProject, projectPath: dir, origin: origin)
     let lock = dir / LockName
