@@ -79,15 +79,15 @@ Land 2026/                  the project folder: this is what is opened
   such as `.viewseg`, and there is none.)
 - **`project.nif`** says what the project is: its name, its data folders, its survey files
   with their originals, the import's options and units, what `survey.bin` holds, the
-  project's filters, display presets, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. A station
-  moved during a deployment is a `stationMoves` entry there: a new receiver position from a time on,
+  project's filters, display presets, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: they are in the project's records database (below). An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over. A station
+  moved during a deployment is a new receiver position from a time on,
   not written into the seismic file or the survey file. While a file is open that
   position replaces the header's and the survey's for a trace recorded at or after
   `fromTime`, and the offset and midpoint are computed again. Removing the move puts
   the header or survey position back. They are applied even when the project's survey
   cannot be restored. A move matches a trace as the join matches a station: the
   same index, else index 0 for any index, else a trace with index 0 takes index 1.
-  A document without the tag has none. File > Output writes that position, and a
+  File > Output writes that position, and a
   survey join's, into the output headers on every path, unless **Keep the file's
   own positions** is ticked: then the file's own header positions are written.
   The result counts only traces whose positions were stored. A file the batch
@@ -97,7 +97,7 @@ Land 2026/                  the project folder: this is what is opened
 - What is remembered about the data files of a writable project with an id is that
   project's database under the configuration folder
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
-not there, not in the project folder. This file also holds the job tables. A project has one
+ not there, not in the project folder. This file also holds the job tables, and the project's station moves and trace rules (`station_move`, `trace_rule`, `trace_rule_notch`). Those lists are read when the project opens, before a job uses them, and replaced in one write when they change, including an undo, a redo, an Import and a New-project carry. A project keeps at most 10,000 of each, and 1,000 rules with a filter; one past that is refused at once. They are not written into `project.nif`, and an older document's nodes for them are not migrated. A project has one
 shot table, `job_source`, one row per shot keyed by the shot's time (UTC microseconds since
 1970), with the shot's cells by column (`job_source_text`, the columns named in
 `shot_column`) and its stored job counts. A cell's text is kept as the file wrote it; beside
@@ -360,14 +360,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   said and skipped: the first counts. A WKT over 64 KiB is said and its `crs` left out, and a
   file's `crs` carries its WKT only when it has no code. The program does not save a project
   document the reader would refuse: larger than 4 MB, of more than 1,000,000 nodes or nested
-  deeper than 32 levels. It says so instead and keeps the project marked as not saved. A
-  project keeps at most 10,000 station moves and 10,000 trace rules, 1,000 of them with a
-  filter; a move or a rule past that is refused with a message at once. A move or a rule that
-  would make the document too large to save (4 MB; a move takes 200 to 950 bytes, a rule
-  140 to 1,000) is refused at once too, with "The project is too large to hold more station
-  moves (or trace rules): remove some first." The answer is the one the save would give for
-  the document with the entry added, from the writer's own count of bytes, nodes and
-  nesting, so it is neither too early nor too late; the save asks the same count. A
+  deeper than 32 levels. It says so instead and keeps the project marked as not saved.
+  Station moves and trace rules do not count toward that: they are in the records database,
+  not the document. A
   document of 1,000,000 nodes takes 100 to 140 ms and 100 to 200 MB to read, which is the most a
   project, a layout or a settings file costs; the file memory's lists are bound by their
   own 64 MB limit, so the node limit is what binds there.
@@ -633,7 +628,7 @@ second.
 | Text header templates | yes | |
 | The project's coordinate system, and a survey file's system when the user chose it | yes | |
 | Underlays (GeoTIFF pictures under the map: path, order, opacity, a chosen system) | yes | |
-| Trace rules, station moves, sensors, the vibrator profile | yes | |
+| Trace rules and station moves (the records database); sensors, the vibrator profile (the document) | yes | |
 | The shot table, in the project's database, and the project's vendor header maps (`vendormaps/`) | yes | |
 | Binary header sets | yes | |
 | The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) | yes | |

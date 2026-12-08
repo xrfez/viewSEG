@@ -1349,7 +1349,8 @@ from a time on.
   the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.
 
-A move is kept in the project. Changing or removing one does not replace the other moves a
+A move is kept in the project's records database, not in the project file. An older project
+file's station moves are not carried over. Changing or removing one does not replace the other moves a
 save writes. With no project open, it holds for this
 run only, and the Messages say so; a project made next keeps the moves made before it. The open files take a move at once, and what follows it is
 the map, the template box, the missing-trace checks and the Output window's positions (unless
