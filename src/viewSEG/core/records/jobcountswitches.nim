@@ -186,12 +186,13 @@ func determined(total, opportunities: int64; calls: int; error: float64): bool =
 
 func oldShare*(owner: JobStoredRow; calls: Positive; position: Natural): JobShare =
   ## The part of a replaced file that falls to one of its `calls` destinations,
-  ## `position` counting them from 0 in any fixed order. `owner` is the owner row
-  ## before the replacement, whose `expected` is the opportunities its figures
-  ## were counted in. A field every call holds, or none does, comes off exactly.
-  ## Otherwise whole units are spread over the calls and each destination is
-  ## charged the field's rate. Without a rate nothing comes off and each call is
-  ## charged one opportunity.
+  ## `position` counting them from 0 and less than `calls`. `owner` is the owner
+  ## row before the replacement, whose `expected` is the opportunities its figures
+  ## were counted in. Counts are spread over the calls, so those calls add back
+  ## to the owner even when that is not `expected`. A field every call holds, or
+  ## none does, comes off exactly. Otherwise each destination is charged the
+  ## field's rate. Without a rate nothing comes off and each call is charged one
+  ## opportunity.
   let opportunities = owner.counts.expected
   if opportunities <= 0:
     result.errors.expected = 1
@@ -206,7 +207,7 @@ func oldShare*(owner: JobStoredRow; calls: Positive; position: Natural): JobShar
       error =
         if determined(total, opportunities, calls, error): 0.0
         else: finite((total.float64 + error) / opportunities.float64)
-      total = part(total, opportunities, position)
+      total = part(total, calls, position)
 
   zipRows(result.counts, result.errors, split)
 

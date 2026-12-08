@@ -3,7 +3,8 @@
 ## again; an unreached row was written or a row was reset twice; a share larger
 ## than the row was left on it; a figure past the 64-bit or finite range was
 ## accepted; a share was told exact with other calls, with an error or from a
-## total that is not one per call; a call with no bin was dropped from the fold;
+## total that is not one per call; a share was split over the expected slots
+## instead of the calls; a call with no bin was dropped from the fold;
 ## a fold change was not netted or listed nothing; a sum
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
 
@@ -131,6 +132,16 @@ proc main*() =
       doAssert share.counts.all.rmsSum == 3.0 * share.counts.all.rmsCount.float64
     doAssert loaded == 2 and spiky == 1 and sum == 6, "the old file comes off once"
 
+  block sharesSumToTheOwner:
+    # The calls it is given add back to the owner, not the expected slots.
+    proc summed(owner: JobStoredRow; calls: int): JobCountRow =
+      var acc = JobStoredRow()
+      for position in 0 ..< calls:
+        acc = acc.applied(JobRowChange(counts: oldShare(owner, calls, position).counts))
+      acc.counts
+    doAssert summed(cleanRow(row(3, 3)), 2) == row(3, 3), "calls 2, expected 3 takes off 2 of 3"
+    doAssert summed(cleanRow(row(2, 2)), 4) == row(2, 2), "calls 4, expected 2 takes off 4"
+
   block notDetermined:
     # A new plan calls another number of stations than the old figures counted.
     doAssert oldShare(cleanRow(row(3, 3)), 2, 0).errors.loaded == 1
@@ -195,6 +206,72 @@ proc main*() =
     more.all.rmsSum = 1e308
     doAssertRaises(ValueError):
       discard loud.after(jraAdd, more)
+
+  block addThenRemoveRestores:
+    # Random small sequences. After every added file is removed, row and fold
+    # totals are the start again. An exact file also leaves the errors there.
+    # A call without a bin, a share larger than the station, and a call count
+    # other than expected must not lose a unit.
+    var seed = 0xC0FFEE'u32
+    proc next(n: int): int =
+      seed = seed * 1664525'u32 + 1013904223'u32
+      int((seed shr 8) mod uint32(n))
+    for trial in 0 ..< 40:
+      let nCalls = 1 + next(4)
+      let expected = 1 + next(4)
+      let loaded = next(min(expected, nCalls) + 1)
+      var credits = newSeq[JobCountRow](nCalls)
+      credits[0].expected = expected
+      for i in 0 ..< loaded:
+        let at = i mod nCalls
+        credits[at].loaded += 1
+        credits[at].all.traces += 1
+        credits[at].all.nonKilled += 1
+        credits[at].components[ckVertical].traces += 1
+        credits[at].components[ckVertical].nonKilled += 1
+      var ownerCounts = JobCountRow()
+      for credit in credits:
+        ownerCounts = JobStoredRow(counts: ownerCounts).applied(
+          JobRowChange(counts: credit)).counts
+      let owner = cleanRow(ownerCounts)
+      var stations = newSeq[JobStoredRow](nCalls)
+      var bins = newSeq[int](nCalls)
+      var fold: Table[int, int64]
+      for i, credit in credits:
+        stations[i] = cleanRow(credit)
+        bins[i] = if next(3) == 0: -1 else: next(5)
+        if credit.all.nonKilled > 0:
+          fold[bins[i]] = fold.getOrDefault(bins[i]) + credit.all.nonKilled
+      for i in 0 ..< nCalls:
+        stations[i] = stations[i].after(jraAdd, JobCountRow(), oldShare(owner, nCalls, i))
+      for bin, change in foldChange(jfaReplace, initTable[int, int64](), owner, bins):
+        fold[bin] = fold.getOrDefault(bin) + change.fold
+      var left = JobStoredRow()
+      for station in stations:
+        left = left.applied(JobRowChange(counts: station.counts))
+      doAssert left.counts == JobCountRow(), "trial " & $trial & " rows left"
+      var foldLeft = 0'i64
+      for _, n in fold:
+        foldLeft += n
+      doAssert foldLeft == 0, "trial " & $trial & " fold left " & $foldLeft
+    # Every call holds one and is binned: rows, fold and errors return to zero.
+    let calls = 3
+    var exact = newSeq[JobStoredRow](calls)
+    var exactFold: Table[int, int64]
+    var exactBins = newSeq[int](calls)
+    for i in 0 ..< calls:
+      exact[i] = cleanRow(row(1, 1))
+      exactBins[i] = i + 2
+      exactFold[exactBins[i]] = 1
+    let full = cleanRow(row(calls, calls))
+    for i in 0 ..< calls:
+      exact[i] = exact[i].after(jraAdd, JobCountRow(), oldShare(full, calls, i))
+      doAssert exact[i] == JobStoredRow(), "exact remove left a row"
+    for bin, change in foldChange(jfaReplace, initTable[int, int64](), full, exactBins):
+      exactFold[bin] = exactFold.getOrDefault(bin) + change.fold
+      doAssert change.error == 0, "exact remove charged an error"
+    for _, n in exactFold:
+      doAssert n == 0, "exact remove left fold"
 
   block fold:
     let incoming = {4: 1'i64, 5: 1'i64}.toTable
