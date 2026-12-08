@@ -22,9 +22,13 @@ const
 type
   FoldCursor* = object
     ## Where the next page starts: after the bin given last. The default is the first page.
+    ## It carries what the first page found of the whole grid, so a later page reads only
+    ## its own bins.
     started*: bool
     revision*: CountRevision
     inline*, crossline*: int64 ## the last bin's survey numbers
+    grid*: int64 ## the grid the first page read
+    scale*: int64 ## the first page's scale, of the whole grid
 
   FoldTile* = object
     ## One occupied bin, counts already scaled into `int32`.
@@ -68,9 +72,11 @@ proc placeOf(number: int64; first: float64; count: int; what: string): int =
 
 proc readFoldTiles*(db: Database; ask: FoldTileAsk): FoldTilePage =
   ## One page of the stored fold, in one read snapshot. Not called inside a
-  ## transaction. A cursor of another revision is `cpStale`. Before the first add
-  ## the page is `cpEmpty`. A negative fold or planned count, or a grid of more
-  ## than `MaxFoldCells` bins, is a `StoreError`.
+  ## transaction. A cursor of another revision or grid is `cpStale`. Before the first
+  ## add the page is `cpEmpty`. A negative fold or planned count, or a grid of more
+  ## than `MaxFoldCells` bins, is a `StoreError`. The first page checks and scales the
+  ## whole grid in one pass; a later page takes the scale from the cursor and reads its
+  ## own bins only, so a full read is linear in the bins.
   doAssert not db.inTransaction, "readFoldTiles: already in a transaction"
   db.exec "BEGIN"
   try:
@@ -103,30 +109,48 @@ proc readFoldTiles*(db: Database; ask: FoldTileAsk): FoldTilePage =
         azimuthDeg: g.columnFloat(2), binAlong: g.columnFloat(3), binAcross: g.columnFloat(4),
         firstInline: g.columnFloat(5), firstCrossline: g.columnFloat(6),
         inlines: int(inlines), crosslines: int(crosslines), scale: 1)
-      let bad = db.prepare("SELECT 1 FROM job_bin WHERE grid_id = ?1 AND " &
-        "(fold < 0 OR planned < 0) LIMIT 1")
-      bad.bindInt(1, gridId)
-      if bad.step():
-        raise newException(StoreError, "a stored fold count is negative")
-      let peak = db.prepare("SELECT MAX(fold), MAX(planned) FROM job_bin WHERE grid_id = ?1")
-      peak.bindInt(1, gridId)
-      var maxv = 0'i64
-      if peak.step():
-        if not peak.columnIsNull(0): maxv = max(maxv, peak.columnInt(0))
-        if not peak.columnIsNull(1): maxv = max(maxv, peak.columnInt(1))
-      result.grid.scale = scaleOf(maxv)
+      if ask.after.started:
+        # the grid was checked and scaled by the first page, at this revision
+        if ask.after.grid != gridId or ask.after.scale < 1:
+          result.state = cpStale
+          return
+        result.grid.scale = ask.after.scale
+      else:
+        let peak = db.prepare("SELECT MIN(fold), MIN(planned), MAX(fold), MAX(planned) " &
+          "FROM job_bin WHERE grid_id = ?1")
+        peak.bindInt(1, gridId)
+        var maxv = 0'i64
+        if peak.step():
+          for k in 0 .. 1:
+            if not peak.columnIsNull(k) and peak.columnInt(k) < 0:
+              raise newException(StoreError, "a stored fold count is negative")
+          for k in 2 .. 3:
+            if not peak.columnIsNull(k): maxv = max(maxv, peak.columnInt(k))
+        result.grid.scale = scaleOf(maxv)
       let limit = clamp(ask.limit, 1, MaxFoldPage)
-      let st = db.prepare("SELECT inline, crossline, fold, planned, error_fold " &
-        "FROM job_bin WHERE grid_id = ?1 AND (?2 = 0 OR (inline, crossline) > (?3, ?4)) " &
-        "ORDER BY inline, crossline LIMIT ?5")
+      # (a later page names its start in the key's own terms, so it seeks there)
+      const Cols = "SELECT inline, crossline, fold, planned, error_fold FROM job_bin "
+      let st =
+        if ask.after.started:
+          db.prepare(Cols & "WHERE grid_id = ?1 AND (inline, crossline) > (?2, ?3) " &
+            "ORDER BY inline, crossline LIMIT ?4")
+        else:
+          db.prepare(Cols & "WHERE grid_id = ?1 ORDER BY inline, crossline LIMIT ?4")
       st.bindInt(1, gridId)
-      st.bindInt(2, if ask.after.started: 1 else: 0)
-      st.bindInt(3, ask.after.inline)
-      st.bindInt(4, ask.after.crossline)
-      st.bindInt(5, limit + 1)
+      if ask.after.started:
+        st.bindInt(2, ask.after.inline)
+        st.bindInt(3, ask.after.crossline)
+      st.bindInt(4, limit + 1)
       var last = FoldCursor()
       while result.rows.len < limit and st.step():
         let (il, xl) = (st.columnInt(0), st.columnInt(1))
+        if st.columnInt(2) < 0 or st.columnInt(3) < 0:
+          raise newException(StoreError, "a stored fold count is negative")
+        if max(st.columnInt(2), st.columnInt(3)) div result.grid.scale > int64(high(int32)):
+          # larger than the first page found at this revision: read again from the start
+          result.state = cpStale
+          result.rows = @[]
+          return
         result.rows.add FoldTile(
           inline: placeOf(il, result.grid.firstInline, result.grid.inlines, "inline"),
           crossline: placeOf(xl, result.grid.firstCrossline, result.grid.crosslines,
@@ -134,7 +158,8 @@ proc readFoldTiles*(db: Database; ask: FoldTileAsk): FoldTilePage =
           fold: int32(st.columnInt(2) div result.grid.scale),
           planned: int32(st.columnInt(3) div result.grid.scale),
           error: st.columnFloat(4))
-        last = FoldCursor(started: true, revision: result.revision, inline: il, crossline: xl)
+        last = FoldCursor(started: true, revision: result.revision, inline: il, crossline: xl,
+          grid: gridId, scale: result.grid.scale)
       if result.rows.len == limit and st.step():
         result.next = some(last)
   finally:

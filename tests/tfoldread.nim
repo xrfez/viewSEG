@@ -2,7 +2,8 @@
 ##
 ## A page is the shown grid, or the counted grid when none is shown. Pages of one
 ## bin continue from the cursor and do not repeat. A cursor of another revision is
-## stale. Before counts start the page is empty. A negative count, a bin outside
+## stale, as is one of another grid. A later page reads its own bins only, with the
+## first page's scale. Before counts start the page is empty. A negative count, a bin outside
 ## the grid, and a grid of more than four million bins fail the read. Counts past
 ## 32 bits share one scale, and the difference keeps its sign. Reopening the file
 ## reads the same bins. A fold read that names no store is refused. The copy the
@@ -18,7 +19,10 @@
 ## the counted grid"). With a raw `int32` cast, `scale` raised `RangeDefect`
 ## (5000000000 notin int32). With the outside-grid check left out, that read raised
 ## nothing. With no store check, `noStore` answered "the store thread has stopped",
-## not a refusal.
+## not a refusal. With every page checking the whole grid again, `laterPages` raised
+## "a stored fold count is negative" on its second page; with the scale's bound left
+## out, its third page raised `RangeDefect`; with the cursor's grid not compared, "a
+## cursor of another grid was followed".
 
 import std/[math, options, os, strutils]
 import viewSEG/core/inbox
@@ -100,6 +104,32 @@ proc main*() =
       let again = d.readFoldTiles(FoldTileAsk())
       doAssert again.rows.len == 2 and again.rows[0].fold == 1 and again.rows[1].fold == 4,
         "reopening did not read the same bins"
+      d.close()
+
+    block laterPages:
+      # A later page reads only its own bins, with the first page's scale: a count
+      # changed past it at the same revision is met on its own page, not before.
+      var d = open(dir / "later.vsdb", RecordsAppId, Migrations)
+      let g = d.addGrid(0, 0, 0, 5, 5, 0, 0, 2, 3)
+      for i in 0 .. 1:
+        for j in 0 .. 2: d.addBin(g, i, j, 1 + i * 3 + j, 0, 0)
+      d.start(g, g, 1)
+      let one = d.readFoldTiles(FoldTileAsk(limit: 2))
+      doAssert one.rows.len == 2 and one.next.isSome and one.next.get.scale == 1
+      d.exec "UPDATE job_bin SET fold = -1 WHERE inline = 1 AND crossline = 2"
+      let two = d.readFoldTiles(FoldTileAsk(limit: 2, after: one.next.get))
+      doAssert two.state == cpPage and two.rows.len == 2 and two.rows[1].fold == 4,
+        "a later page checked the whole grid again"
+      doAssertRaises StoreError:
+        discard d.readFoldTiles(FoldTileAsk(limit: 2, after: two.next.get))
+      d.exec "UPDATE job_bin SET fold = 5000000000 WHERE inline = 1 AND crossline = 2"
+      let three = d.readFoldTiles(FoldTileAsk(limit: 2, after: two.next.get))
+      doAssert three.state == cpStale and three.rows.len == 0,
+        "a count past the first page's scale was not read again"
+      var other = one.next.get
+      other.grid = g + 1
+      doAssert d.readFoldTiles(FoldTileAsk(limit: 2, after: other)).state == cpStale,
+        "a cursor of another grid was followed"
       d.close()
 
     block bad:
