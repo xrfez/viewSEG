@@ -52,25 +52,31 @@ type
     n: int
   Asked = ref object
     n: Atomic[bool]
+  StepBox = ref object
+    steps: seq[AddStep]
+    at: int
 
 proc tempFolder(name: string): string =
   result = getTempDir() / (name & "-" & $getCurrentProcessId())
   removeDir(result)
   createDir(result)
 
-proc member(path: string; kind: JobGatherKind; ordinal: int; readable = true;
-    generation: int64 = 0; shotRevision: int64 = 0;
-    own = jswOverwrite): JobCountMember =
+proc stepOf(path: string; kind: JobGatherKind; ordinal: int; readable = true;
+    generation: int64 = 0; shotRevision: int64 = 0; files = 1;
+    own = jswOverwrite): AddStep =
+  if not readable: return AddStep(path: path, readable: false)
   var sw = defaultSwitches(kind)
   if kind == jgkReceiver: sw.receivers = own else: sw.sources = own
-  JobCountMember(path: path, readable: readable,
-    commit: JobFileCommit(kind: kind, ordinal: ordinal, files: 1, switches: sw,
-      generation: generation, shotRevision: shotRevision))
+  AddStep(path: path, readable: true, commit: JobFileCommit(kind: kind, ordinal: ordinal,
+    files: files, switches: sw, generation: generation, shotRevision: shotRevision))
 
-proc planOf(kind: string; members: seq[JobCountMember]; mixed = false;
-    changed = false): JobCountPlan =
-  JobCountPlan(kind: kind, members: members, mixed: mixed, changed: changed,
-    generation: 0, shotRevision: 0)
+proc feedOf(steps: seq[AddStep]): AddFeed =
+  let box = StepBox(steps: steps)
+  result = proc (): tuple[step: AddStep; done: bool] {.gcsafe.} =
+    if box.at >= box.steps.len: return (AddStep(), true)
+    let step = box.steps[box.at]
+    inc box.at
+    (step, false)
 
 proc counting(c: Count; failAt = 0): FileAsk =
   result = proc (file: JobFileCommit): tuple[applied: bool; why: string] {.gcsafe.} =
@@ -85,27 +91,35 @@ proc stopping(c: Count; after: int): StopAsk =
 proc neverStop(): bool {.gcsafe.} = false
 
 proc policy() =
-  let shot = member("a.sgy", jgkShot, 0)
-  let recv = member("b.sgy", jgkReceiver, 0)
-  doAssert needsConfirm(planOf("shot", @[shot]))
-  doAssert not needsConfirm(planOf("shot", @[member("a.sgy", jgkShot, 0, own = jswAppend)]))
-  doAssert not needsConfirm(planOf("shot", @[shot], mixed = true))
-  doAssert refuse(planOf("shot", @[shot, recv], mixed = true)) ==
-    "the selection mixes shot and receiver files"
-  doAssert refuse(planOf("shot", @[shot], changed = true)) ==
-    "the selection changed since it was prepared"
-  doAssert refuse(planOf("neither", @[shot])) ==
+  let shot = stepOf("a.sgy", jgkShot, 0)
+  let recv = stepOf("b.sgy", jgkReceiver, 0)
+  doAssert overwrites(jgkShot, defaultSwitches(jgkShot))
+  var appendSw = defaultSwitches(jgkShot)
+  appendSw.sources = jswAppend
+  doAssert not overwrites(jgkShot, appendSw)
+  doAssert refuseAdd("shot", true, 1) == "the selection mixes shot and receiver files"
+  doAssert refuseAdd("neither", false, 1) ==
     "the project counts neither shot nor receiver files"
-  doAssert refuse(planOf("shot", @[])) == "no file is staged"
-  var otherGen = shot
-  otherGen.commit.generation = 4
-  doAssert refuse(planOf("shot", @[otherGen])) == "a file was read at another generation"
-  var otherRev = shot
-  otherRev.commit.shotRevision = 3
-  doAssert refuse(planOf("shot", @[otherRev])) ==
-    "a file was keyed against another shot table"
-  doAssert refuse(planOf("shot", @[recv])) == "a file is not a shot gather"
-  doAssert refuse(planOf("receiver", @[shot])) == "a file is not a receiver gather"
+  doAssert refuseAdd("shot", false, 0) == "no file is staged"
+  doAssert addJobCountsWhy(true, "", true, true) == "job counts are being committed"
+  doAssert addJobCountsWhy(true, "", false, false) == "the preview is not ready"
+  var calls = Count()
+  let otherGen = runAdd("shot", 0, 0, false, feedOf(@[stepOf("a.sgy", jgkShot, 0,
+    generation = 4)]), counting(calls), neverStop)
+  doAssert calls.n == 0 and otherGen.why == "a file was read at another generation"
+  calls = Count()
+  let otherRev = runAdd("shot", 0, 0, false, feedOf(@[stepOf("a.sgy", jgkShot, 0,
+    shotRevision = 3)]), counting(calls), neverStop)
+  doAssert calls.n == 0 and otherRev.why == "a file was keyed against another shot table"
+  calls = Count()
+  let notShot = runAdd("shot", 0, 0, false, feedOf(@[recv]), counting(calls), neverStop)
+  doAssert calls.n == 0 and notShot.why == "a file is not a shot gather"
+  calls = Count()
+  let notRecv = runAdd("receiver", 0, 0, false, feedOf(@[shot]), counting(calls), neverStop)
+  doAssert calls.n == 0 and notRecv.why == "a file is not a receiver gather"
+  calls = Count()
+  let mixed = runAdd("shot", 0, 0, true, feedOf(@[shot]), counting(calls), neverStop)
+  doAssert calls.n == 0 and mixed.why == "the selection mixes shot and receiver files"
   doAssert preparedClear(true, "line").why == "the gather kind is neither shot nor receiver"
   doAssert preparedClear(false, "").why.len == 0
   doAssert preparedClear(true, "receiver").clear.kind == jgkReceiver
@@ -117,29 +131,29 @@ proc policy() =
   doAssert "Survey stations" in jobCountQuestion(true)
   doAssert "already holds" in jobCountQuestion(false)
 
-  var calls = Count()
-  let unread = runAdd(planOf("shot", @[member("gone.sgy", jgkShot, 0, readable = false),
-    shot]), counting(calls), neverStop)
+  calls = Count()
+  let unread = runAdd("shot", 0, 0, false, feedOf(@[stepOf("gone.sgy", jgkShot, 0,
+    readable = false), shot]), counting(calls), neverStop)
   doAssert calls.n == 1, "an unreadable file was asked"
   doAssert unread.outcomes[0].why == "the file could not be read"
   doAssert unread.applied
 
   calls = Count()
-  let early = runAdd(planOf("shot", @[shot]), counting(calls),
+  let early = runAdd("shot", 0, 0, false, feedOf(@[shot]), counting(calls),
     proc (): bool {.gcsafe.} = true)
   doAssert calls.n == 0, "a cancel before the ask sent a file"
   doAssert early.why == "cancelled before the ask"
   doAssert not early.applied
 
   calls = Count()
-  let two = @[shot, member("c.sgy", jgkShot, 1)]
-  let mid = runAdd(planOf("shot", two), counting(calls), stopping(calls, 1))
+  let two = @[shot, stepOf("c.sgy", jgkShot, 1, files = 2)]
+  let mid = runAdd("shot", 0, 0, false, feedOf(two), counting(calls), stopping(calls, 1))
   doAssert calls.n == 1, "a cancel after the ask asked the next file"
   doAssert mid.applied, "a cancel after the ask dropped the file"
   doAssert mid.why == "cancelled after a file was sent"
 
   calls = Count()
-  let failed = runAdd(planOf("shot", two), counting(calls, failAt = 1), neverStop)
+  let failed = runAdd("shot", 0, 0, false, feedOf(two), counting(calls, failAt = 1), neverStop)
   doAssert not failed.outcomes[0].applied, "a failed file was marked applied"
   doAssert failed.outcomes[0].why == "disk"
   doAssert failed.outcomes[1].applied, "a later file was not asked"
@@ -166,8 +180,8 @@ proc workerHold() =
   holdStep(FileSentPhase)
   let id = jobs.submit(JobSpec(title: AddJobCountsTitle, lane: jlBackground,
     userWrite: true, auto: true),
-    addWork(planOf("shot", @[member("a.sgy", jgkShot, 0), member("b.sgy", jgkShot, 1)]),
-      ask, sink))
+    addWork("shot", 0, 0, false, feedOf(@[stepOf("a.sgy", jgkShot, 0, files = 2),
+      stepOf("b.sgy", jgkShot, 1, files = 2)]), ask, sink))
   doAssert waitUntil(flag.n.load), "the ask was not handed"
   doAssert waitUntil(inStep(FileSentPhase).len == 1), "the add was not held after its ask"
   var named = false
@@ -222,14 +236,12 @@ proc storeReplay() =
   let cleared = runClear(JobCountClear(), clearAsk(access), neverStop)
   doAssert cleared.applied, cleared.why
   doAssert cleared.generation == 1, "the clear did not advance the generation"
-  let stale = runAdd(planOf("shot", @[JobCountMember(path: "old.sgy", readable: true,
+  let stale = runAdd("shot", 0, 0, false, feedOf(@[AddStep(path: "old.sgy", readable: true,
     commit: fileOf(1, contentId, 0))]), fileAsk(access), neverStop)
   doAssert not stale.applied, "a generation from before the clear was counted"
   doAssert "cleared since" in stale.outcomes[0].why, stale.outcomes[0].why
-  var freshPlan = planOf("shot", @[JobCountMember(path: "new.sgy", readable: true,
-    commit: fileOf(2, contentId, 1))])
-  freshPlan.generation = 1
-  let fresh = runAdd(freshPlan, fileAsk(access), neverStop)
+  let fresh = runAdd("shot", 1, 0, false, feedOf(@[AddStep(path: "new.sgy", readable: true,
+    commit: fileOf(2, contentId, 1))]), fileAsk(access), neverStop)
   doAssert fresh.applied, fresh.outcomes[0].why
   doAssert fresh.outcomes[0].why.len == 0
   discard th.stop()
@@ -266,9 +278,10 @@ proc windowed() =
     doAssert door.door == wdAsked, "the clear was not asked"
     doAssert st.openAsks.len == 1
     doAssert "Survey stations" in st.openAsks[0].words, st.openAsks[0].words
-    let shot = member("a.sgy", jgkShot, 0)
     let before = st.log.nextSerial
-    doAssert st.stageJobCounts(planOf("shot", @[shot])).len == 0
+    let asked = st.considerAsk(Command(kind: ckAddJobCounts, origin: coAgent),
+      jobCountQuestion(false))
+    doAssert asked.door == wdAsked, "the add was not asked"
     st.apply Command(kind: ckAddJobCounts)
     doAssert not st.jobCounts.writing
     doAssert not st.said(before, "Ignored"), "an unconfirmed add was logged"
@@ -290,11 +303,12 @@ proc windowed() =
       work: proc (ctx: JobContext) {.gcsafe.} = ctx.setPhase("scanning")))
     doAssert st.settled(st.jobCounts.previewStatus(jcMissing) == psReady),
       "the preview did not finish"
-    doAssert st.stageJobCounts(planOf("shot", @[shot])).len == 0
     holdStep(CommitPhase)
     let runAt = st.log.nextSerial
     st.apply Command(kind: ckAddJobCounts, jobConfirmed: true)
     doAssert st.settled(st.jobCounts.writing), "the confirmed add did not start"
+    doAssert addJobCountsWhy(true, "", st.jobCounts.writing, true) ==
+      "job counts are being committed", "Add was not dimmed while writing"
     doAssert st.jobCounts.previewStatus(jcMissing) == psNone, "the preview was not retired"
     var named = false
     for info in st.jobs.list:
@@ -319,13 +333,12 @@ proc windowed() =
     releaseStep(CommitPhase)
     doAssert st.settled(not st.jobCounts.writing), "the add did not end"
     doAssert st.said(runAt, "cancelled before the ask"), "a cancel before the ask sent a file"
-    doAssert st.stageJobCounts(planOf("shot", @[shot])).len == 0
     let clearRun = st.log.nextSerial
     st.apply Command(kind: ckClearJobCounts, jobConfirmed: true, jobSetKind: true,
       jobKind: "receiver")
     doAssert st.settled(st.jobCounts.commitRun.applied), "the clear did not land"
     doAssert st.said(clearRun, "receiver"), "the clear did not say the new kind"
-    doAssert not st.jobCounts.needsConfirm, "an applied clear kept the selection"
+    doAssert not st.jobCounts.writing, "an applied clear left the add running"
   finally:
     discard st.shutdown()
     removeDir(dir)
@@ -382,14 +395,15 @@ proc writeSurvey(dir: string): seq[string] =
   doAssert writeSps(r, result[1]).len == 0
   doAssert writeSps(x, result[2]).len == 0
 
-proc seedShot(path: string; time: int64) =
+proc seedShot(path: string; time: int64; valid = 1) =
   ## A shot row, written as a shot log import leaves it: the store only writes traces onto
-  ## a row that is already there.
+  ## a row that is already there. `valid` 0 is a void shot.
   let db = open(path, RecordsAppId, Migrations)
   let st = db.prepare("INSERT INTO job_source(time_utc_us, source_line, shot_point, " &
     "point_index, valid, status_text, status_known, source_type, source_id) " &
-    "VALUES(?1, 1, 99, 1, 1, '', 0, '', '')")
+    "VALUES(?1, 1, 99, 1, ?2, '', 0, '', '')")
   st.bindInt(1, time)
+  st.bindInt(2, valid)
   doAssert st.step() == false
 
 proc advanceMeta(path: string; generation, shots: int64) =
@@ -453,8 +467,7 @@ proc mapReads(st: var AppState; grid: Binning; want: Table[int, int64]; name: st
   st.followMapFold(false)
 
 proc door(agent: bool) =
-  ## A ready preview, not a staged plan, is captured and committed. Two projects, so the
-  ## first door's staged overwrite does not make the second skip the capture.
+  ## A ready preview is what the add counts, file by file, when it is pressed.
   let name = if agent: "agent" else: "window"
   let dir = tempFolder("tjobcountadd-door-" & name)
   createDir(dir / "scratch")
@@ -490,12 +503,14 @@ proc door(agent: bool) =
     for _, fold in sink.result.jobCounts.fold.bins: wantBins += fold
     doAssert wantTraces > 0, "the preview counted no traces: " & $sink.result.jobCounts.issues
     seedShot(st.recordsFile, logged)
-    # the capture must read these on the worker, or the store refuses the rows
+    # the add must read these on the worker, or the store refuses the rows
     advanceMeta(st.recordsFile, generation = 3, shots = 2)
+    let sharedBefore = countsFold(inputs)
     if agent:
-      st.apply Command(kind: ckAddJobCounts, origin: coAgent)
-      doAssert st.settled(not st.jobCounts.writing and st.jobCounts.needsConfirm),
-        "the agent add did not stage the overwrite"
+      let agentAt = st.log.nextSerial
+      st.apply Command(kind: ckAddJobCounts, origin: coAgent, jobConfirmed: true)
+      doAssert not st.jobCounts.writing
+      doAssert st.said(agentAt, "an add is asked first"), "an agent confirmed the add itself"
       st.askPass = 1
       st.apply Command(kind: ckAddJobCounts, origin: coAgent)
     else:
@@ -504,6 +519,8 @@ proc door(agent: bool) =
     doAssert st.settled(st.jobCounts.commitRun.applied),
       "the " & name & " add did not land: " & st.jobCounts.commitRun.why & " " &
         $st.jobCounts.commitRun.outcomes
+    doAssert countsFold(inputs) == sharedBefore, "the add wrote the preview's inputs"
+    doAssert st.jobCounts.hasHeldGrid, "the add did not keep the grid it binned on"
     let got = storedSums(st.recordsFile)
     doAssert got.traces == wantTraces, name & " stored traces " & $got.traces &
       " preview " & $wantTraces
@@ -638,12 +655,162 @@ proc doors() =
   door(agent = false)
   door(agent = true)
 
+proc writeReceiver(path: string) =
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+    numSamples: 4, time: 1_700_000_000.0, receiverGather: true))
+  for shot in 1 .. 3:
+    var k = initTraceKeys()
+    k.record = 1
+    k.channel = float64(shot)
+    (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, float64(shot), 1'i16)
+    (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, 7.0, 1'i16)
+    k.intervalUs = 2000
+    k.component = 1
+    k.sensorType = 1
+    w.writeTrace(k, newSeq[float32](4))
+  doAssert w.close().len == 0, "receiver file was not written: " & path
+
+proc projectWith(name: string): tuple[st: AppState; dir: string] =
+  result.dir = tempFolder("tjobcountadd-" & name)
+  createDir(result.dir / "data")
+  createDir(result.dir / "scratch")
+  result.st = start(result.dir / "cfg", result.dir / "job", @[result.dir / "data"])
+  let survey = writeSurvey(result.dir / "data")
+  result.st.apply Command(kind: ckLoadSurvey, paths: survey)
+  doAssert result.st.settled(result.st.jobs.active.len == 0 and result.st.survey.layers.len >= 3),
+    "the survey did not load"
+  var sized = result.st.settings
+  sized.map.foldAlong = 50
+  sized.map.foldAcross = 50
+  result.st.apply Command(kind: ckSettings, settings: sized)
+
+proc rosterOf(): seq[StationKey] =
+  for p in 1 .. 4: result.add stationKey(10, float64(p), 0)
+
+proc noLog() =
+  ## No loaded log. The shot table's seeded row is what the add counts.
+  let opened = projectWith("nolog")
+  var st = opened.st
+  try:
+    let shot = opened.dir / "data" / "shot.sgd"
+    writeShot(shot, 1_700_000_000.0)
+    let logged = shotTime(shot)
+    seedShot(st.recordsFile, logged)
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+      opened.dir / "scratch")
+    discard st.requestJobCountPreview(jcQuality, inputs, "nolog", @[shot])
+    doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+      "the preview did not finish"
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+    doAssert st.settled(st.jobCounts.commitRun.applied),
+      "an add with no loaded log did not land: " & st.jobCounts.commitRun.why
+    doAssert storedSums(st.recordsFile).traces > 0, "the shot table's row was not counted"
+  finally:
+    discard st.shutdown()
+    removeDir(opened.dir)
+
+proc voidShot() =
+  ## A void shot in the table credits no fold.
+  let opened = projectWith("void")
+  var st = opened.st
+  try:
+    let shot = opened.dir / "data" / "shot.sgd"
+    writeShot(shot, 1_700_000_000.0)
+    seedShot(st.recordsFile, shotTime(shot), valid = 0)
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+      opened.dir / "scratch")
+    discard st.requestJobCountPreview(jcQuality, inputs, "void", @[shot])
+    doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+      "the preview did not finish"
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+    doAssert st.settled(not st.jobCounts.writing), "the void add did not end"
+    doAssert storedSums(st.recordsFile).bins == 0, "a void shot credited fold"
+  finally:
+    discard st.shutdown()
+    removeDir(opened.dir)
+
+proc mixedFolder() =
+  ## A folder of both kinds writes nothing.
+  let opened = projectWith("mixed")
+  var st = opened.st
+  try:
+    writeShot(opened.dir / "data" / "shot.sgd", 1_700_000_000.0)
+    writeReceiver(opened.dir / "data" / "recv.sgd")
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+      opened.dir / "scratch")
+    discard st.requestJobCountPreview(jcQualityFolder, inputs, "mixed", folder = opened.dir /
+      "data",
+      subfolders = false)
+    doAssert st.settled(st.jobCounts.previewStatus(jcQualityFolder) == psReady),
+      "the mixed preview did not finish"
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true,
+      jobConsumer: ord(jcQualityFolder) + 1)
+    doAssert st.settled(not st.jobCounts.writing), "the mixed add did not end"
+    let run = st.jobCounts.commitRun
+    doAssert not run.applied and "mixes shot and receiver" in run.why, $run.why
+    doAssert storedSums(st.recordsFile).traces == 0, "a mixed folder wrote traces"
+  finally:
+    discard st.shutdown()
+    removeDir(opened.dir)
+
+proc unreadableMiddle() =
+  ## A file in the middle that cannot be read is skipped; the files after it are asked.
+  let opened = projectWith("unread")
+  var st = opened.st
+  try:
+    let a = opened.dir / "data" / "a.sgd"
+    let z = opened.dir / "data" / "z.sgd"
+    writeShot(a, 1_700_000_000.0)
+    writeShot(z, 1_700_000_100.0)
+    writeFile(opened.dir / "data" / "mid.txt", "not seismic\n")
+    seedShot(st.recordsFile, shotTime(a))
+    seedShot(st.recordsFile, shotTime(z))
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+      opened.dir / "scratch")
+    discard st.requestJobCountPreview(jcQualityFolder, inputs, "unread",
+      folder = opened.dir / "data", subfolders = false)
+    doAssert st.settled(st.jobCounts.previewStatus(jcQualityFolder) == psReady),
+      "the preview did not finish"
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true,
+      jobConsumer: ord(jcQualityFolder) + 1)
+    doAssert st.settled(st.jobCounts.commitRun.applied),
+      "the files after an unreadable one were not asked: " & st.jobCounts.commitRun.why &
+      " " & $st.jobCounts.commitRun.outcomes
+    var unread = false
+    var asked = 0
+    for o in st.jobCounts.commitRun.outcomes:
+      if "mid.txt" in o.path:
+        doAssert not o.applied and "could not be read" in o.why, o.why
+        unread = true
+      elif o.applied: inc asked
+    doAssert unread, "the unreadable file was not recorded: " & $st.jobCounts.commitRun.outcomes
+    doAssert asked == 2, "a file after the unreadable one was not asked"
+  finally:
+    discard st.shutdown()
+    removeDir(opened.dir)
+
 proc main*() =
   installSteps()
   policy()
   workerHold()
   storeReplay()
   doors()
+  noLog()
+  voidShot()
+  mixedFolder()
+  unreadableMiddle()
   windowed()
   echo "tjobcountadd: ok"
 
