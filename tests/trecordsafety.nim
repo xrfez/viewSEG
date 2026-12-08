@@ -809,7 +809,10 @@ proc main*() =
       storeBusyMs = 30_000
 
     block lookupAskedAgain:
-      # a lookup with no answer in `lookupWait` is asked again, said once, and decided later
+      # a lookup with no answer in `lookupWait` is asked again, said once, and decided later.
+      # Seen to fail with the database's own look at its open on the interactive lane: the
+      # open waited behind it for the held store, and the lookup was answered, never asked
+      # again
       let config = fresh()
       let f = dir / "reask.sgy"
       shotFile(f, 39, Time0)

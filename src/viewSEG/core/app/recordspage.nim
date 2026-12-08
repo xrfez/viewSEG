@@ -10,8 +10,9 @@
 ## state and the jobs, the poster and the log they need, never the program's state.
 ##
 ## When the database opens, an age limit above 0 days (`Settings.recordsAgeDays`, D150) has
-## the plan read by itself (`autoLook`): one that holds a file not seen for that long is said
-## in the log and shown in the window, never removed unasked.
+## the plan read by itself (`autoLook`), on the background lane, so that a file opened while
+## the store is busy is not held behind it: one that holds a file not seen for that long is
+## said in the log and shown in the window, never removed unasked.
 ##
 ## The plan (`compactionPlan`) is every content last seen before the age limit and every
 ## content with nothing kept, except the contents files open now are bound to, park edits
@@ -156,8 +157,10 @@ proc writeJob(jobs: Jobs): string =
 proc startLook(p: var RecordsPage; jobs: var Jobs; to: Poster; access: RecordsAccess;
     seenBefore: int64; spare: seq[ContentId]; auto: bool) =
   if access.store != p.store: (p.counted, p.planned, p.store) = (false, false, access.store)
+  # nobody waits on a look the program starts itself: a busy store holds it, never an open
   p.looking = jobs.submit(JobSpec(title: "Count what the records database holds",
-    lane: jlInteractive), lookWork(access, seenBefore, spare, auto, to))
+    lane: if auto: jlBackground else: jlInteractive),
+    lookWork(access, seenBefore, spare, auto, to))
   inc p.revision
 
 proc look*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLog;
@@ -174,8 +177,9 @@ proc look*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLog;
 proc autoLook*(p: var RecordsPage; jobs: var Jobs; to: Poster; access: RecordsAccess;
     ageDays: int; spare: seq[ContentId]) =
   ## When the records database has opened: with an age limit (`ageDays` above 0), a look
-  ## whose plan, when it holds a file not seen for that long, is said in the log and shown
-  ## (`offers`); nothing is removed unless the user confirms it. With 0, nothing at all.
+  ## on the background lane (an open never waits behind it) whose plan, when it holds a file
+  ## not seen for that long, is said in the log and shown (`offers`); nothing is removed
+  ## unless the user confirms it. With 0, nothing at all.
   if ageDays <= 0 or access.store == NoStore: return
   p.startLook(jobs, to, access, ageLimit(ageDays), spare, true)
 
