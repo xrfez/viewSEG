@@ -7258,6 +7258,8 @@ proc takeRecords(state: var AppState; m: sink Msg) =
       (state.recordsState, state.recordsWhy) = (st.state, st.why)
       if st.state in {ssReady, ssReadOnly}:
         state.shotTable.loadShotTable(state.jobs, state.tableAccess)
+        state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
+          state.settings.recordsAgeDays, state.inUseContents)
       if st.state == ssUnavailable:
         if not state.recordsSaid:
           state.recordsSaid = true
@@ -16987,7 +16989,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckFileMemory: state.listMemory()
   of ckLookDatabase:
     state.recordsPage.look(state.jobs, state.inbox.poster, state.log, state.recordsAccess, cmd,
-      DefaultAgeLimitDays, state.inUseContents)
+      state.settings.recordsAgeDays, state.inUseContents)
   of ckCompactDatabase:
     state.recordsPage.compact(state.jobs, state.inbox.poster, state.log, state.recordsAccess,
       cmd, state.inUseContents)

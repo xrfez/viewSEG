@@ -27,7 +27,9 @@
 ## `takeIn`), `importHoldsNoFrame` found a frame held 51 ms; with the threads for the folder
 ## reports not given to the jobs, `itemThreadsApplied` found the old number.
 ## Allowing zero failed "unusable noise value: 0.0". Removing the upper bound failed
-## "unusable noise value: inf".
+## "unusable noise value: inf". With the age limit's bounds left out of the reader, "an
+## age limit of -1 days was read"; with its clamp left out of `cleaned`, "a change of the
+## age limit was not brought into the range".
 ##
 ## Runs alone: it bounds the time taking in an import holds a frame (25 ms).
 
@@ -80,7 +82,7 @@ proc everyFieldSet(): Settings =
     output: OutputView(segyRevision: orSegy1, segdRevision: orSegd31),
     missing: MissingView(folder: "/jobs/line 7", subfolders: true, untold: ukReceiver),
     quality: QualityView(folder: "/jobs/line 8", subfolders: true, untold: ukShot),
-    hideKilled: true, itemThreads: 3, amplitudeIn: aiPhysical,
+    hideKilled: true, itemThreads: 3, recordsAgeDays: 30, amplitudeIn: aiPhysical,
     spectrum: SpectrumOptions(window: SpectrumDisplay(scale: ssLinear, logFrequency: true,
       time: stVisible, raw: false, processed: false, response: false, phase: true,
       phasePicture: ppSigned),
@@ -321,6 +323,27 @@ proc main*() =
     doAssert problems.len == 0, $problems
     doAssert s.hideKilled and s.tray.icon and not s.tray.minimize, $s.tray
     doAssert not s.shotLog.followPlot, "an older file turned Follow the plot on"
+
+  block recordsAgeDays:
+    # The records database's age limit: 365 days in a file that has none, 0 to 36500 read
+    # back, anything else refused in words; a change outside is brought into the range.
+    var problems: seq[string]
+    let older = readSettings("(settings (version 1) (hideKilled true))", "settings.nif",
+      Settings(), problems)
+    doAssert older.recordsAgeDays == 365 and problems.len == 0, $problems
+    for days in [0, 36_500]:
+      let s = readSettings("(settings (version 1) (recordsAgeDays " & $days & "))",
+        "settings.nif", Settings(), problems)
+      doAssert s.recordsAgeDays == days and problems.len == 0, $problems
+    for bad in ["-1", "36501"]:
+      let s = readSettings("(settings (version 1) (recordsAgeDays " & bad & "))",
+        "settings.nif", Settings(), problems)
+      doAssert s.recordsAgeDays == 365 and problems.len == 1,
+        "an age limit of " & bad & " days was read: " & $problems
+      problems.setLen 0
+    doAssert cleaned(Settings(recordsAgeDays: -3))[0].recordsAgeDays == 0 and
+      cleaned(Settings(recordsAgeDays: 99_999))[0].recordsAgeDays == 36_500,
+      "a change of the age limit was not brought into the range"
 
   block sliceRecordLengthInAnOlderFile:
     # A file written before the slice window remembered its record length reads with

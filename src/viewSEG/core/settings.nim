@@ -46,6 +46,8 @@ func usableRecordMs*(ms: float64): bool =
   ## `MaxRecordMs`.
   ms >= MinRecordMs and ms <= MaxRecordMs
 
+const MaxRecordsAgeDays* = 36_500 ## `Settings.recordsAgeDays` at most: a hundred years
+
 type
   Calibration* = object
     ## A monitor's measured pixel size.
@@ -305,6 +307,10 @@ type
     itemThreads*: int
       ## how many files the folder reports read at once (`Jobs.setItemThreads`); 0:
       ## automatic, from the cores
+    recordsAgeDays*: int = 365
+      ## the records database's age limit (D150): a file not seen for this many days is in
+      ## File memory's compaction plan, and at each open of the database a plan holding one
+      ## is shown (never removed unasked); 0: no age limit and nothing automatic
     spectrum*: SpectrumOptions ## the spectrum windows' display
     plotOptions*: PlotOptions
       ## the New plot windows' options, per kind: a new window opens with them
@@ -467,6 +473,7 @@ func cleaned*(s: Settings): (Settings, int) =
   r.map.positionTolerance = boundedTolerance(s.map.positionTolerance)
   r.noise = bounded(s.noise)
   r.itemThreads = clamp(s.itemThreads, 0, MaxItemThreads)
+  r.recordsAgeDays = clamp(s.recordsAgeDays, 0, MaxRecordsAgeDays)
   r.displayPresets = cleaned(s.displayPresets)
   (r, s.calibrations.len - r.calibrations.len + s.readout.len - r.readout.len +
     dropped + s.displayPresets.len - r.displayPresets.len)

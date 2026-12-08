@@ -2768,9 +2768,12 @@ days, or those whose file is gone: each asks first, listing what goes, and Messa
 each one. Below the list it says what the records database holds: how many files (those
 with edits kept, those with a choice made), the places they were seen, the edit sets set
 apart, the rows of the project's job tables, and its size on disk with the free part, and
-what compacting would remove (files not seen for a year with what is kept of them, and files
+what compacting would remove (files not seen for the age limit with what is kept of them, and files
 that keep nothing; never a file open now) and the space it gives back. **Compact...** lists
-it and asks first, then removes it and rebuilds the database in place. **Edit > Export trace edits...** writes the edits of the file shown as a CSV
+it and asks first, then removes it and rebuilds the database in place. The age limit (365
+days to begin with; 0 for none) is set at the window's foot: when the database opens and
+files older than it are found, File memory opens on the plan, and nothing goes until you
+confirm. **Edit > Export trace edits...** writes the edits of the file shown as a CSV
 table (`trace,record,channel,edit,file`, for a processing system) or as viewSEG's own `.nif`;
 **Edit > Import trace edits...** takes either back in (here or on another computer;
 one step that Undo takes back).

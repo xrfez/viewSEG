@@ -55,6 +55,7 @@
 ##  (quality (folder "/jobs/Land 2026/lines") (subfolders false) (untold shot))
 ##  (hideKilled false)
 ##  (itemThreads 0)
+##  (recordsAgeDays 365)
 ##  (spectrum
 ##   (window (scale db) (logFrequency false) (time whole) (raw true) (processed true)
 ##    (response true) (phase false) (phasePicture unwrapped))
@@ -566,6 +567,7 @@ proc settingsDocument*(s: Settings): string =
   w.close()
   w.value("hideKilled", s.hideKilled)
   w.value("itemThreads", s.itemThreads)
+  w.value("recordsAgeDays", s.recordsAgeDays)
   w.open("spectrum")
   w.spectrumDisplay("window", s.spectrum.window)
   w.spectrumDisplay("live", s.spectrum.live)
@@ -1341,6 +1343,7 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
           else: r.unknown(k, "output")
       of "hideKilled": r.flag(c, result.hideKilled)
       of "itemThreads": r.integer(c, 0, MaxItemThreads, result.itemThreads)
+      of "recordsAgeDays": r.integer(c, 0, MaxRecordsAgeDays, result.recordsAgeDays)
       of "spectrum":
         for k in c.kids:
           if k.isTree("window"): r.spectrumDisplay(k, result.spectrum.window)

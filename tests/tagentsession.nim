@@ -136,7 +136,7 @@ const Reached = {
   "output.segyRevision": "", "output.segdRevision": "", "missing.folder": "",
   "missing.subfolders": "", "missing.untold": "", "quality.folder": "",
   "quality.subfolders": "", "quality.untold": "", "hideKilled": "",
-  "tray.icon": "", "tray.minimize": "", "itemThreads": "",
+  "tray.icon": "", "tray.minimize": "", "itemThreads": "", "recordsAgeDays": "",
   "componentColours": "component colours",
   "spectrum.window.scale": "open spectrum", "spectrum.window.logFrequency": "open spectrum",
   "spectrum.window.time": "open spectrum", "spectrum.window.raw": "open spectrum",

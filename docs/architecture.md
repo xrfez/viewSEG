@@ -1339,7 +1339,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `core/app/recordspage`. The compaction the user confirms (`ckCompactDatabase`, never an
   agent's, never beside a job that writes) is a background job that asks `compactRequest`:
   on the store thread, one write removes what the plan shown still holds (`compact`), then
-  `vacuum` rebuilds the file in place and checkpoints the log. **A file's list** for processing (`ckExportEdits`:
+  `vacuum` rebuilds the file in place and checkpoints the log. The plan's age limit is
+  `Settings.recordsAgeDays` (D150); when the store answers that the database is ready,
+  `autoLook` reads the plan for it (none at 0), and one holding an older file is said in
+  the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** for processing (`ckExportEdits`:
   CSV with each trace's record and channel from its keys, read on a job; or a NIF document,
   `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
   `importEditsWork`, one step).

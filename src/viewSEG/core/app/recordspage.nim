@@ -7,6 +7,10 @@
 ## `core/app/comparestate` is: its procs take the page's state and the jobs, the poster
 ## and the log they need, never the program's state.
 ##
+## When the database opens, an age limit above 0 days (`Settings.recordsAgeDays`, D150) has
+## the plan read by itself (`autoLook`): one that holds a file not seen for that long is said
+## in the log and shown in the window, never removed unasked.
+##
 ## The plan (`compactionPlan`) is every content last seen before the age limit and every
 ## content with nothing kept, except the contents files open now are bound to and those
 ## a job's file holds. A compaction is refused while a job that writes runs (an import, a
@@ -19,10 +23,8 @@ import ../[command, inbox, jobs, log]
 import ../records/[queries, storeprotocol, storethread]
 from ../writeest import sizeWords
 
-const
-  CompactAskMs = 30 * 60 * 1000
-    ## how long a job waits for the compaction or the plan (both read or write every row)
-  DefaultAgeLimitDays* = 365 ## the plan's age limit when none is set (D150)
+const CompactAskMs = 30 * 60 * 1000
+  ## how long a job waits for the compaction or the plan (both read or write every row)
 
 type
   RecordsPage* = object
@@ -35,6 +37,7 @@ type
     looking: JobId = NoJob
     compacting: JobId = NoJob
     compactions: int  ## the compactions ended
+    offers: int       ## the plans shown by themselves: those of an opening that held an old file
     planRevision: int ## changes with every plan taken
     revision: int
 
@@ -86,6 +89,11 @@ func compacting*(p: RecordsPage): bool {.inline.} =
 func compactions*(p: RecordsPage): int {.inline.} =
   ## How many compactions ended this session: the window lists again when it changes.
   p.compactions
+
+func offers*(p: RecordsPage): int {.inline.} =
+  ## How many times an opening of the database found files older than the age limit: the
+  ## window opens on its plan when it changes (`autoLook`).
+  p.offers
 
 func pageRevision*(p: RecordsPage): int {.inline.} =
   ## A number that changes whenever anything the window shows of the page changes.
@@ -151,6 +159,14 @@ proc look*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLog;
     return
   p.startLook(jobs, to, access, ageDays, inUse, false)
 
+proc autoLook*(p: var RecordsPage; jobs: var Jobs; to: Poster; access: RecordsAccess;
+    ageDays: int; inUse: openArray[int64]) =
+  ## When the records database has opened: with an age limit (`ageDays` above 0), a look
+  ## whose plan, when it holds a file not seen for that long, is said in the log and shown
+  ## (`offers`); nothing is removed unless the user confirms it. With 0, nothing at all.
+  if ageDays <= 0 or access.store == NoStore: return
+  p.startLook(jobs, to, access, ageDays, inUse, true)
+
 proc compact*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLog;
     access: RecordsAccess; cmd: Command; inUse: openArray[int64]) =
   ## `ckCompactDatabase`: removes what is left of the plan shown (`cmd.planRevision`),
@@ -214,3 +230,13 @@ proc take*(p: var RecordsPage; log: var MessageLog; m: sink Msg) =
   p.why = p.look.countsWhy
   inc p.planRevision
   inc p.revision
+  if p.look.auto and p.planned:
+    var old = 0
+    for r in p.look.plan:
+      if r.lastSeen < p.look.planBefore: inc old
+    if old > 0:
+      inc p.offers
+      log.add(sevInfo, "file memory", $old & (if old == 1: " file was" else: " files were") &
+        " not seen since " & timeOfNs(p.look.planBefore).local.format("yyyy-MM-dd") &
+        " (the age limit): Edit > File memory... shows what compacting would remove, and " &
+        "nothing goes unless you confirm it.")

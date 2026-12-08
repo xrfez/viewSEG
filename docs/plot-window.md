@@ -2077,14 +2077,19 @@ read on the store thread when the window opens and on Refresh: its files (those 
 kept and those with a choice made), the places they were seen, the edit sets set apart, the
 rows of its job tables (sources, receivers, preplot, shots, grids and counts) together, and
 the size of its file with the free part of it. Under that, what compacting would remove:
-every file not seen for a year (365 days) with what is kept of it, and every file that keeps
+every file not seen for the age limit with what is kept of it, and every file that keeps
 nothing, but never a file open now nor one a job's file holds, and the space it gives back
 at least. **Compact...** lists those that keep something (by name, with what is kept) and
 asks first; Compact then removes what the plan still names (a file opened or edited since
 stays), rebuilds the database in place to give the space back (a background job: work goes
 on), and Messages says how many files were forgotten and the size before and after. It is
 refused while a job that writes runs (an import, a backup, a slice), and an agent cannot
-run it.
+run it. The age limit is a setting, edited at the window's foot (**days: the age limit for
+compacting**, 365 to begin with, kept in `settings.nif` as `recordsAgeDays`): each time the
+records database opens, the plan is read for it, and when it holds a file not seen for that
+long, Messages says how many and File memory opens on the plan; nothing goes unless you
+confirm it. With 0 there is no age limit (a plan holds only the files that keep nothing) and
+nothing is read or shown by itself.
 
 **Handing a list over.** Edit > Export trace edits... writes the edits of the file shown,
 as remembered: an edit shown for the session only (agent control's) is left out, since a

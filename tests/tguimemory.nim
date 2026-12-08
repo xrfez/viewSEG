@@ -18,9 +18,13 @@
 ##   entry goes; the list asked for again while a confirmation is open (an
 ##   entry more, first, written to the database meanwhile) changes nothing
 ##   of what the confirmation takes away;
+## - at the start File memory opens by itself on the compaction plan, which holds the entry
+##   not opened for years (the age limit, 365 days), Messages says so, and nothing goes;
+##   Edit > File memory... closes it;
 ## - Refresh, then Compact... lists the plan (an entry that keeps nothing, which the list
 ##   does not show) and asks first; Compact removes it, the database is rebuilt in place, and
 ##   Messages says so;
+## - the age limit typed in the window (30 days) is the setting, saved at the end;
 ## - the data file is never changed.
 ##
 ## Seen to fail: with the Edit menu's shortcuts left out (Ctrl+Z only in
@@ -32,7 +36,8 @@
 ## gone file's entry, the row that had moved under it); with the window not
 ## asking what the database holds (`ckLookDatabase` left out), "what the
 ## database holds shown did not happen"; with Compact... sending the command at once
-## (no confirmation), "Compact... did not happen" (no confirmation came).
+## (no confirmation), "Compact... did not happen" (no confirmation came); with the window
+## not opening on an offer, "File memory opens by itself on the plan did not happen".
 ##
 ## With `VIEWSEG_SCREENSHOTS=<dir>`, the Edit menu, the window and a
 ## confirmation are saved there as PNG files.
@@ -200,6 +205,13 @@ proc main*() =
 
     step("shown", noop, proc (f: FrameInfo): bool =
       f.panel.laidOut and f.core.sessions.len == 1 and f.core.decided(path))
+    step("File memory opens by itself on the plan", noop, proc (f: FrameInfo): bool =
+      result = f.markOf("memory").size.x > 0 and f.core.recordsPage.offers == 1 and
+        f.core.recordsPage.plan.anyIt(recordKey(it.id) == oldKey) and
+        f.messages.anyIt("1 file was not seen since" in it.text)
+      if result: doAssert stored(oldKey), "the plan shown by itself removed something")
+    menu("Edit > File memory... closes it", "Edit", "File memory...", proc (f: FrameInfo):
+      bool = f.markOf("memory").size.x == 0)
     var q: Vec2
     step("the plot takes the keys", proc (f: FrameInfo) =
       q = f.pointAt(killed)
@@ -281,6 +293,21 @@ proc main*() =
       result = not stored(recordKey(bare)) and f.core.recordsPage.plan.len == 0
       if result:
         doAssert f.messages.anyIt("Compacted the records database: 1 file forgotten" in it.text))
+    proc ageField(f: FrameInfo): Vec2 =
+      ## Inside the age limit's text, left of its - and + buttons.
+      let r = f.markOf("memory.age")
+      vec2(round(r.pos.x + 12), round(r.pos.y + r.size.y / 2))
+    step("the age limit: point", proc (f: FrameInfo) = f.moveMouse(f.ageField),
+      proc (f: FrameInfo): bool = wait > 2 and f.markOf("memory.age").size.x > 0)
+    step("the age limit", proc (f: FrameInfo) = f.click(f.ageField), proc (f: FrameInfo):
+      bool = wait > 3)
+    step("its 365 taken away", proc (f: FrameInfo) =
+      f.chord(skEnd)
+      for _ in 1 .. 3: f.chord(skBackspace), proc (f: FrameInfo): bool = wait > 4)
+    step("30 days typed", proc (f: FrameInfo) = f.typeText("30"), proc (f: FrameInfo): bool =
+      f.core.settings.recordsAgeDays == 30)
+    step("Enter", proc (f: FrameInfo) = f.chord(skEnter), proc (f: FrameInfo): bool =
+      wait > 3 and not f.core.recordsPage.looking and f.core.recordsPage.planned)
 
     proc onFrame(f: FrameInfo) =
       if at >= steps.len or failed.len > 0:
@@ -307,6 +334,8 @@ proc main*() =
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
     doAssert (readFile(path), getLastModificationTime(path)) == before, "the file changed"
+    doAssert "(recordsAgeDays 30)" in readFile(config / "settings.nif"),
+      "the age limit typed was not saved"
     echo "tguimemory: ", steps.len, " steps"
 
 when isMainModule:

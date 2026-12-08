@@ -10,7 +10,9 @@
 ## Below the list, what the records database holds: its files, edits, job rows and
 ## size on disk, and what compacting it would remove and give back (`ckLookDatabase`, read
 ## on the store thread); Compact... lists the plan and asks first, then removes it and
-## rebuilds the database in place (`ckCompactDatabase`), and the list is read again.
+## rebuilds the database in place (`ckCompactDatabase`), and the list is read again. The
+## age limit of the plan is a setting edited here (`Settings.recordsAgeDays`, D150); an
+## opening of the database whose plan holds a file older than it opens the window.
 ##
 ## A floating window, as "Import survey" is; it reads the store again
 ## (`ckFileMemory`, `ckLookDatabase`) when it opens and on Refresh.
@@ -42,6 +44,7 @@ type
     compactPopup: bool ## open the compaction's confirmation next frame
     compactPlan: int ## the plan that confirmation shows (`planRevision`)
     compactions: int ## the compactions seen ended: one more lists again
+    offers: int ## the plans the database's opening showed: one more opens the window
     rows: seq[MemoryRow] ## the listing's rows, made again when it changes
     rowsRev: int = -1 ## the listing's revision they were made from
 
@@ -154,7 +157,11 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
 
 proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     marks: var Marks): MemoryOutput =
-  ## The window, titled `title`, while it is open.
+  ## The window, titled `title`, while it is open. It opens by itself on the compaction plan
+  ## an opening of the records database found files older than the age limit in.
+  if st.recordsPage.offers != ui.offers:
+    ui.offers = st.recordsPage.offers
+    ui.open()
   if not ui.shown: return
   if st.recordsPage.compactions != ui.compactions: # what a compaction removed goes
     ui.compactions = st.recordsPage.compactions
@@ -205,7 +212,7 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       elif page.planWhy.len > 0: "What compacting would remove cannot be read: " & page.planWhy
       else: "Planning a compaction..."
     let wide = igGetContentRegionAvail().x
-    let footer = (igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y) * 2 +
+    let footer = (igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y) * 3 +
       igCalcTextSize(held.cstring, nil, false, wide).y +
       igCalcTextSize(planned.cstring, nil, false, wide).y + igGetStyle().ItemSpacing.y * 2
     const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_BordersInnerV.cint or
@@ -305,6 +312,20 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     ui.days = clamp(ui.days, 0, 100_000)
     marks.mark("memory.days")
     tip("Files not opened for this many days or more are the ones that button forgets")
+    var age = int32(st.settings.recordsAgeDays)
+    igSetNextItemWidth(igGetFontSize() * 6)
+    if igInputInt("##memory.age", addr age, 1, 30, 0) and
+        clamp(int(age), 0, MaxRecordsAgeDays) != st.settings.recordsAgeDays:
+      var s = st.settings
+      s.recordsAgeDays = clamp(int(age), 0, MaxRecordsAgeDays)
+      result.commands.add Command(kind: ckSettings, settings: s)
+      result.commands.add Command(kind: ckLookDatabase)
+    marks.mark("memory.age")
+    tip("A file not seen for this many days is in the compaction plan, and each time the " &
+      "records database opens, a plan holding one opens this window (nothing goes unless " &
+      "you confirm it). 0: no age limit, and nothing done by itself. Kept in the settings")
+    igSameLine(0, -1)
+    igTextUnformatted("days: the age limit for compacting (0: none)", nil)
     ui.drawConfirm(result, marks)
     ui.drawCompact(st, rows, result, marks)
     ui.focus.settle()

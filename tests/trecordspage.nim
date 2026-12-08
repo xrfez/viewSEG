@@ -11,7 +11,11 @@
 ## - a compaction is refused for an agent, for a plan other than the one shown, while a
 ##   job that writes runs, for an empty plan and with no database, each in words and
 ##   nothing removed; confirmed, it removes the plan, rebuilds the database in place, says
-##   so in Messages, and the file open keeps its content.
+##   so in Messages, and the file open keeps its content;
+## - the age limit is a setting kept across a restart (365 days to begin with); each open
+##   of the database with a limit has the plan read by itself, and one holding an older file
+##   said and offered (a plan by hand never is), nothing removed; with 0 nothing is read by
+##   itself, a plan by hand holds no old file, and nothing is removed.
 ##
 ## Seen to fail: with the refusal taken out of `look` (the job asks a store that is not
 ## there), "a look with no database was not refused"; with no content spared for the
@@ -20,7 +24,10 @@
 ## not compared, "a compaction of another plan than the one shown ran"; with the write
 ## jobs not looked at, "a compaction ran beside a job that writes"; with an empty plan not
 ## refused, "an empty plan was compacted"; with the store not compared, "a compaction with
-## no database was not refused".
+## no database was not refused"; with `autoLook` not stopping at 0 days, "a plan was made
+## with no age limit"; with the offer not asking for an old file, "a plan with no file older
+## than the limit was offered"; with a look by hand offered too, "a look by hand was
+## offered".
 
 import std/[options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, identity, jobs, state]
@@ -101,12 +108,14 @@ proc main*() =
       let open = seedContentWithChoice(config, quickIdentity(path, modified), path, modified,
         none(uint64))
       var st = start(config)
+      doAssert st.settle(st.recordsPage.offers == 1 and not st.recordsPage.looking)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.sessions.len == 1 and st.decided(path) and
         ContentId(st.remembering(path).content) == open), "not bound: " & path
       st.looked()
       let page = st.recordsPage
       doAssert page.planned and page.dbCounts.contents == 6, $page.dbCounts
+      doAssert page.offers == 1, "a look by hand was offered"
       doAssert page.dbCounts.withEdits == 5, "the open file's content keeps something"
       doAssert open notin page.plan.mapIt(it.id), "the open file's content is in the plan"
       doAssert page.plan.mapIt(it.id) == old, $page.plan.mapIt(it.id)
@@ -149,6 +158,44 @@ proc main*() =
       st.refused(Command(kind: ckCompactDatabase, planRevision: st.recordsPage.planRevision),
         "the compaction plan removes nothing", "an empty plan was compacted", left = 4)
       doAssert st.recordsPage.compactions == 1, "an empty plan was compacted"
+      st.shutdown()
+
+    block age_limit:
+      # the age limit is a setting kept from run to run (365 days to begin with); at each
+      # open of the database a plan holding a file older than it is said and offered, and
+      # nothing removed; with 0, nothing is looked at by itself and nothing removed
+      let home = fx.dir / "aged"
+      discard seed(home, 2, getTime() - initDuration(days = 800))
+      discard seed(home, 1, getTime())
+      proc run(home: string): AppState =
+        result = initAppState()
+        result.keepSettingsIn(home, loadSettings(home / SettingsFileName))
+        result.rememberFilesIn(home)
+        doAssert result.settle(result.recordsReady)
+      proc restart(st: var AppState; days: int) =
+        var s = st.settings
+        s.recordsAgeDays = days
+        st.apply Command(kind: ckSettings, settings: s)
+        st.shutdown()
+        st = run(home)
+        doAssert st.settings.recordsAgeDays == days, "the age limit was not kept"
+        doAssert st.settle(st.jobs.active.len == 0 and not st.recordsPage.looking)
+
+      var st = run(home)
+      doAssert st.settings.recordsAgeDays == 365
+      doAssert st.settle(st.recordsPage.offers == 1 and not st.recordsPage.looking),
+        "no plan was offered"
+      doAssert st.said("2 files were not seen since") and st.recordsPage.plan.len == 2
+      doAssert countsIn(home).contents == 3, "an automatic plan removed something"
+      st.restart(3000)
+      doAssert st.recordsPage.pageRevision > 0 and st.recordsPage.offers == 0,
+        "a plan with no file older than the limit was offered"
+      st.restart(0)
+      doAssert st.recordsPage.pageRevision == 0 and st.recordsPage.offers == 0,
+        "a plan was made with no age limit"
+      st.looked() # by hand: with no age limit, only what keeps nothing
+      doAssert st.recordsPage.plan.len == 0, "an old file is in a plan with no age limit"
+      doAssert countsIn(home).contents == 3, "a plan with no age limit removed something"
       st.shutdown()
 
   echo "trecordspage: ok"
