@@ -37,7 +37,9 @@
 ## the add did before its rows were parked, each file that reads on its first look only
 ## was "the file could not be read" and the add was not applied. Without `unpark`'s check
 ## that a row was parked, `parkedRows` "expected raising 'ValueError', instead raised
-## 'StoreError'".
+## 'StoreError'". The shot table is moved into the add's inputs, not copied: with `arm`
+## taking a plain `ShotView`, its `ensureMove` does not build ("cannot move 'shots', which
+## introduces an implicit copy").
 
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG

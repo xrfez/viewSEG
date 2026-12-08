@@ -46,8 +46,10 @@ type
     grid: Option[Binning]] {.nimcall, gcsafe.}
     ## The job tables, read once. `read` false: they could not be read.
 
-  ArmShots* = proc (env: ptr AddEnv; shots: ShotView; hasStatus: bool) {.nimcall, gcsafe.}
-    ## Installs the shot table on the add's own inputs. Not the preview's.
+  ArmShots* = proc (env: ptr AddEnv; shots: sink ShotView; hasStatus: bool) {.nimcall,
+      gcsafe.}
+    ## Installs the shot table on the add's own inputs. Not the preview's. The add
+    ## moves its only copy of the table in.
 
   PrepareGrid* = proc (env: ptr AddEnv; stored: Option[Binning]): tuple[spec: JobGridSpec;
     store: bool] {.nimcall, gcsafe.}
@@ -149,7 +151,7 @@ proc runAddJob(bits: AddBits; env: ptr AddEnv; sink: ptr CountSinkObj; counting:
     if table.why.len > 0:
       sink.run = JobCountRun(why: table.why)
       return
-    if not arming.isNil: arming(env, table.view, true)
+    if not arming.isNil: arming(env, ensureMove table.view, true)
     let grid = if preparing.isNil: (spec: JobGridSpec(), store: false)
                else: preparing(env, held.grid)
     ctx.setPhase(CommitPhase)

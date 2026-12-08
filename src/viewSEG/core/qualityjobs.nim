@@ -1415,9 +1415,9 @@ proc heldOne(env: ptr AddEnv): tuple[read: bool; generation, shotRevision: int64
   let h = heldJob(scanOf(env).access)
   (h.read, h.generation, h.shotRevision, h.grid)
 
-proc arm(env: ptr AddEnv; shots: ShotView; hasStatus: bool) {.nimcall, gcsafe.} =
+proc arm(env: ptr AddEnv; shots: sink ShotView; hasStatus: bool) {.nimcall, gcsafe.} =
   let mine = scanOf(env).mine
-  mine.log = shots
+  mine.log = ensureMove shots
   mine.hasStatusColumn = hasStatus
   mine.logs.setLen 0
 
