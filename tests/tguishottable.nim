@@ -22,6 +22,9 @@
 ## did not follow its shot". With no log loaded, the window still shows the table's
 ## shots and columns; an edit by time and its undo change that table. Seen to fail as
 ## "the table's own grid was not shown" or "an edit with no log loaded did not land".
+## Close starts the default project's open, and an open asked before it ends is
+## refused: seen to fail as "open it again: 0 <the default project's folder>" with
+## the open asked in the same frame as the close.
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -329,10 +332,12 @@ proc main*() =
         f.applyShownMap()
         let v = f.core.shotTableView
         v != nil and v.view.rows.len == 2)
+    # close opens the default project; an open asked before that open ends is refused
     step("close the project", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool =
-        f.core.project.dir != job and f.core.shotLogCount == 0)
+        f.core.project.dir == f.core.defaultProjectDir and f.core.projectOpening.len == 0 and
+          f.core.shotLogCount == 0)
     step("open it again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenProject, projectPath: job)),
       proc (f: FrameInfo): bool =
