@@ -1,31 +1,32 @@
-## The Missing and Quality scans of `samples/land`, the shot log import into the records
-## database, and job counts' add and clear on the same set: time and peak memory. The add is counted
-## against a shot log made from the gathers' own times.
+## The job counts' shared preview of `samples/land` (what the Missing traces and Trace quality
+## windows read), the shot log import into the records database, and job counts' add and clear
+## on the same set: time and peak memory. The add is counted against a shot log made from the
+## gathers' own times.
 ##
-##   nim c -d:release -r tools/jobcountbench.nim              every table
-##   <bin> missing | quality | import | jobs <work folder>    one measurement, one line
+##   nim c -d:release -r tools/jobcountbench.nim           every table
+##   <bin> preview | import | jobs <work folder>           one measurement, one line
 ##
 ## Each measurement runs in a process of its own: one warmup, then ten runs; the table
-## gives the median and the largest of each figure. The scans run one item at a time.
-## `peakKiB` is the process's peak resident memory. `walB` is the records database's
-## write-ahead log (emptied just before the add or the import, so it is that step's
-## largest). `tempB` is the largest total of the add's scratch and SQLite temporary files
-## seen by a thread that looks every 50 microseconds: a shorter-lived file can be missed.
-## `apply2Ms` is the store's apply of the second file (from the first file's ask coming
-## back to the second's). `apply1MaxMs` is a ceiling for the first file's: it also holds
-## the end of the second file's count and its content hash. `phases` lists when the add
-## named its phases (4 a file counted, 1 the first ask next, 2 a file sent, 3 the clear).
-## `-d:scansOnly` leaves out `jobs`.
+## gives the median and the largest of each figure. The preview's scan runs one item at a
+## time. `peakKiB` is the process's peak resident memory (the preview's process has already
+## loaded the survey and the shot log, so that figure includes them). `walB` is the records
+## database's write-ahead log (emptied just before the add or the import, so it is that
+## step's largest). `tempB` is the largest total of the add's scratch and SQLite temporary
+## files seen by a thread that looks every 50 microseconds: a shorter-lived file can be
+## missed. `apply2Ms` is the store's apply of the second file (from the first file's ask
+## coming back to the second's). `apply1MaxMs` is a ceiling for the first file's: it also
+## holds the end of the second file's count and its content hash. `phases` lists when the
+## add named its phases (4 a file counted, 1 the first ask next, 2 a file sent, 3 the
+## clear), read after the clear so the clear's phase is in the list. `-d:scansOnly` leaves
+## out `jobs`.
 
 import std/[algorithm, atomics, monotimes, options, os, osproc, strutils, tables, times]
 import parseSEG
-import ../src/viewSEG/core/[jobs, missingjobs, qualityjobs, state]
-when not defined(scansOnly):
-  import ../src/viewSEG/core/[filejobs, session, shotfollowtarget]
+import ../src/viewSEG/core/[filejobs, jobs, qualityjobs, shotfollowtarget, state]
 import ../src/viewSEG/core/records/[schema, storeprotocol]
 import ../src/viewSEG/core/store/db
 when not defined(scansOnly):
-  import ../src/viewSEG/core/app/[jobcountcommit, jobcountsstate]
+  import ../src/viewSEG/core/app/jobcountcommit
 
 const
   Land = currentSourcePath().parentDir.parentDir / "samples" / "land"
@@ -42,40 +43,6 @@ proc peakKiB(): int =
 
 proc sizeOr0(path: string): int =
   if fileExists(path): int(getFileSize(path)) else: 0
-
-# ---------------------------------------------------------------- scans --
-
-var workMs: float64
-
-proc timed(work: JobWork): JobWork =
-  ## `work`, its time on its own thread left in `workMs`.
-  result = proc (ctx: JobContext) {.gcsafe.} =
-    let t0 = getMonoTime()
-    work(ctx)
-    {.cast(gcsafe).}: workMs = ms(getMonoTime() - t0)
-
-proc runJob(spec: JobSpec; work: JobWork) =
-  var lane = initJobs()
-  lane.setItemThreads(1)
-  let id = lane.submit(spec, timed(work))
-  while lane.info(id).get.state in {jsQueued, jsRunning}: sleep(1)
-  doAssert lane.info(id).get.state == jsDone, lane.info(id).get.error
-  discard lane.stop()
-
-proc scan(quality: bool) =
-  var g = initSurveyGeometry()
-  for name in ["land.s", "land.r", "land.x"]: g.addSps(Land / name)
-  let paths = @[Land / "shots.sgd", Land / "shots.sgy"]
-  if quality:
-    let sink = QualitySink()
-    runJob(qualitySpec(paths), scanQuality(paths, initTable[string, FileEdits](), sink,
-      relations = addr g))
-    doAssert sink.result.ok, sink.result.reason
-  else:
-    let sink = MissingSink()
-    runJob(missingSpec(Land, paths), scanMissing(Land, paths, addr g, sink))
-    doAssert sink.result.ok, sink.result.reason
-  echo "ms=", fmt3(workMs), " peakKiB=", peakKiB()
 
 # ------------------------------------------------- the records database --
 
@@ -108,6 +75,63 @@ proc project(work: string; data: seq[string]): AppState =
   result.waitFor(result.project.dir == work / "job" and result.jobs.active.len == 0 and
     result.recordsStatus.state == ssReady)
   result.jobs.setItemThreads(1)
+
+proc writeGatherLog(path: string) =
+  ## A shot log of the sample gathers themselves: `shotlog.csv` of the set is a log of
+  ## other times, against which no trace is counted. Before the app marks the UI thread.
+  var text = "Time (UTC),source line,source point,index\n"
+  let s = openSession(Land / "shots.sgd")
+  var record = int64.low
+  for i in 0 ..< s.file.index.keys.len:
+    let k = s.file.index.keys[i]
+    if int64(k.record) != record:
+      record = int64(k.record)
+      let us = queryOfTrace(s.file, i, k).timeUs.get
+      text.add fromUnix(us div 1_000_000).utc.format("yyyy-MM-dd HH:mm:ss") & "." &
+        align($(us mod 1_000_000), 6, '0') & "," & $k.srcLine & "," & $k.srcPoint & ",1\n"
+  writeFile(path, text)
+
+proc loaded(work: string): AppState =
+  ## The project the preview and the add both read: the sample gathers, the survey and a
+  ## shot log of those gathers, on an `AppState` as the other rows use.
+  let data = work / "data"
+  createDir(data)
+  for name in ["shots.sgd", "shots.sgy"]: copyFile(Land / name, data / name)
+  writeGatherLog(work / "gathers.csv")
+  result = project(work, @[data])
+  result.apply Command(kind: ckLoadSurvey,
+    paths: @[Land / "land.s", Land / "land.r", Land / "land.x"])
+  result.waitFor(result.jobs.active.len == 0 and result.survey.layers.len >= 3)
+  result.apply Command(kind: ckImportShotLog, logPath: work / "gathers.csv")
+  result.waitFor(result.shotTableListed and result.jobs.active.len == 0)
+
+proc gathersOf(work: string): seq[string] =
+  @[work / "data" / "shots.sgd", work / "data" / "shots.sgy"]
+
+proc previewUntilReady(st: var AppState; paths: seq[string]): QualitySink =
+  ## What both windows read: the inputs the app builds (`appJobCountInputs`), then
+  ## `requestJobCountPreview`, until that preview is ready. One scan fills both reports.
+  let (inputs, key) = st.appJobCountInputs
+  result = st.requestJobCountPreview(jcQuality, inputs, key, paths,
+    untold = some(ukNotChecked), title = "Trace quality", auto = true)
+  st.waitFor(st.jobCounts.previewStatus(jcQuality) == psReady and st.jobs.active.len == 0)
+  doAssert result != nil
+  doAssert result.result.ok, result.result.reason
+  doAssert result.result.jobCounted and result.result.jobCountsWhy.len == 0,
+    result.result.jobCountsWhy
+  doAssert result.result.missingCounted and result.result.missing.ok,
+    result.result.missing.reason
+
+proc previewRun(work: string) =
+  ## From the windows' preview ask until its result arrives. The project is already loaded.
+  var st = loaded(work)
+  let t0 = getMonoTime()
+  let sink = st.previewUntilReady(gathersOf(work))
+  let t = ms(getMonoTime() - t0)
+  doAssert sink.result.jobCounts.traces > 0, "the preview counted no traces"
+  let peak = peakKiB()
+  discard st.shutdown()
+  echo "ms=", fmt3(t), " peakKiB=", peak, " traces=", sink.result.jobCounts.traces
 
 proc importRun(work: string) =
   ## From the command until the database holds the log's 200 rows and no job is left.
@@ -167,39 +191,10 @@ when not defined(scansOnly):
     if i < marks.len:
       {.cast(gcsafe).}: marks[i] = (getMonoTime(), kind)
 
-  proc writeGatherLog(path: string) =
-    ## A shot log of the sample gathers themselves: `shotlog.csv` of the set is a log of
-    ## other times, against which no trace is counted. Before the app marks the UI thread.
-    var text = "Time (UTC),source line,source point,index\n"
-    let s = openSession(Land / "shots.sgd")
-    var record = int64.low
-    for i in 0 ..< s.file.index.keys.len:
-      let k = s.file.index.keys[i]
-      if int64(k.record) != record:
-        record = int64(k.record)
-        let us = queryOfTrace(s.file, i, k).timeUs.get
-        text.add fromUnix(us div 1_000_000).utc.format("yyyy-MM-dd HH:mm:ss") & "." &
-          align($(us mod 1_000_000), 6, '0') & "," & $k.srcLine & "," & $k.srcPoint & ",1\n"
-    writeFile(path, text)
-
   proc jobsRun(work: string) =
-    let data = work / "data"
-    createDir(data)
-    for name in ["shots.sgd", "shots.sgy"]: copyFile(Land / name, data / name)
-    writeGatherLog(work / "gathers.csv")
-    var st = project(work, @[data])
-    st.apply Command(kind: ckLoadSurvey,
-      paths: @[Land / "land.s", Land / "land.r", Land / "land.x"])
-    st.waitFor(st.jobs.active.len == 0 and st.survey.layers.len >= 3)
-    st.apply Command(kind: ckImportShotLog, logPath: work / "gathers.csv")
-    st.waitFor(st.shotTableListed and st.jobs.active.len == 0)
+    var st = loaded(work)
     let records = st.recordsFile
-    let (inputs, key) = st.appJobCountInputs
-    let sink = st.requestJobCountPreview(jcQuality, inputs, key,
-      @[data / "shots.sgd", data / "shots.sgy"])
-    st.waitFor(st.jobCounts.previewStatus(jcQuality) == psReady and st.jobs.active.len == 0)
-    doAssert sink.result.jobCounted and sink.result.jobCountsWhy.len == 0,
-      sink.result.jobCountsWhy
+    let sink = st.previewUntilReady(gathersOf(work))
     emptyWal(records)
     doAssert sink.result.jobCounts.traces > 0, "the preview counted no traces"
     setJobHook(mark)
@@ -211,6 +206,7 @@ when not defined(scansOnly):
       jobConsumer: ord(jcQuality) + 1)
     st.waitFor(not st.jobCounts.writing and st.jobs.active.len == 0)
     let addMs = ms(getMonoTime() - t0)
+    let addT0 = t0
     watching.store(false)
     joinThread(watcher)
     let wal = sizeOr0(records & "-wal")
@@ -218,14 +214,12 @@ when not defined(scansOnly):
       $st.jobCounts.commitRun.outcomes
     for one in st.jobCounts.commitRun.outcomes:
       doAssert one.applied, $one
-    var phases: seq[string] = @[]
     var sent: seq[MonoTime] = @[]
     var counted: MonoTime
     for i in 0 ..< min(marked.load, marks.len):
-      phases.add $marks[i].kind & "@" & fmt3(ms(marks[i].at - t0))
       if marks[i].kind == 2: sent.add marks[i].at
       elif marks[i].kind == 4 and sent.len == 0: counted = marks[i].at
-    doAssert sent.len == 2, $phases
+    doAssert sent.len == 2, "sent " & $sent.len
     let bins = count(records, "SELECT COUNT(*) FROM job_bin WHERE fold > 0")
     let fold = count(records, "SELECT COALESCE(SUM(fold), 0) FROM job_bin")
     t0 = getMonoTime()
@@ -234,6 +228,9 @@ when not defined(scansOnly):
     let clearMs = ms(getMonoTime() - t0)
     doAssert st.jobCounts.commitRun.applied, st.jobCounts.commitRun.why
     doAssert count(records, "SELECT COUNT(*) FROM job_bin WHERE fold > 0") == 0
+    var phases: seq[string] = @[]
+    for i in 0 ..< min(marked.load, marks.len):
+      phases.add $marks[i].kind & "@" & fmt3(ms(marks[i].at - addT0))
     let peak = peakKiB()
     discard st.shutdown()
     echo "addMs=", fmt3(addMs), " apply1MaxMs=",
@@ -271,12 +268,11 @@ proc table(what: string) =
 proc main() =
   let args = commandLineParams()
   if args.len == 0:
-    for what in ["missing", "quality", "import"]: table(what)
+    for what in ["preview", "import"]: table(what)
     when not defined(scansOnly): table("jobs")
     return
   case args[0]
-  of "missing": scan(quality = false)
-  of "quality": scan(quality = true)
+  of "preview": previewRun(args[1])
   of "import": importRun(args[1])
   of "jobs":
     when not defined(scansOnly): jobsRun(args[1])
