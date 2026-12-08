@@ -9,7 +9,7 @@
 ## confirmed add or clear is ordered writing, so leaving asks, and an import, a shot log, a
 ## survey update and a join are refused while it runs.
 ##
-## The map's copy of the stored fold holds the preview's bins on its pre-plot grid. An add
+## The map's copy of the stored fold holds the stored bins on its pre-plot grid. An add
 ## after a landed add counts the selection then on screen, not the landed one; a clear that
 ## lands between the add's read of the job tables and its ask refuses the file; job tables
 ## the add cannot read write nothing. Two copies of a remembered file are one content, the
@@ -486,8 +486,16 @@ proc foldFinds(path: string; gridId: int64): bool =
   let page = db.readFoldTiles(FoldTileAsk())
   page.state == cpPage and page.grid.id == gridId and page.rows.len > 0
 
+proc storedBins(path: string): Table[int, int64] =
+  ## Occupied stored bins, keyed as the map keys them: inline * crosslines + crossline.
+  let db = open(path, RecordsAppId, Migrations, dmReadOnly)
+  let page = db.readFoldTiles(FoldTileAsk())
+  doAssert page.state == cpPage and page.grid.crosslines > 0, "no stored fold"
+  for t in page.rows:
+    result[t.inline * page.grid.crosslines + t.crossline] = int64(t.fold)
+
 proc mapReads(st: var AppState; grid: Binning; want: Table[int, int64]; name: string) =
-  ## The map's copy of the stored fold (`app/mapfold`) holds the preview's bins, at the
+  ## The map's copy of the stored fold (`app/mapfold`) holds the stored bins, at the
   ## survey grid's places, on a grid equal to the map's own pre-plot fold grid.
   doAssert st.settled((st.followMapFold(true); st.mapFold.finished)),
     name & " map did not read the stored fold: " & st.mapFold.failed
@@ -499,7 +507,7 @@ proc mapReads(st: var AppState; grid: Binning; want: Table[int, int64]; name: st
     " is not the survey grid's " & $c0.inline & ", " & $c0.crossline
   var got = initTable[int, int64]()
   for t in st.mapFold.tiles[]: got[t.inline * g.crosslines + t.crossline] = int64(t.fold)
-  doAssert got == want, name & " map read " & $got & " not the preview's " & $want
+  doAssert got == want, name & " map read " & $got & " not the stored " & $want
   let plan = FoldSink()
   discard st.jobs.submit(foldSpec(), foldWork(foldInputs(st.survey, 50, 50), plan))
   doAssert st.settled(st.jobs.active.len == 0 and plan.result.ok), "no pre-plot fold"
@@ -539,9 +547,11 @@ proc door(agent: bool) =
     doAssert sink != nil and sink.result.jobCounted and sink.result.jobCountsWhy.len == 0,
       sink.result.jobCountsWhy
     let wantTraces = sink.result.jobCounts.traces
-    var wantBins = 0'i64
-    for _, fold in sink.result.jobCounts.fold.bins: wantBins += fold
-    doAssert wantTraces > 0, "the preview counted no traces: " & $sink.result.jobCounts.issues
+    doAssert wantTraces > 0, "the preview counted no traces"
+    doAssert sink.result.jobCounts.fold.bins.len == 0 and
+      sink.result.jobCounts.issues.len == 0 and
+      sink.result.jobCounts.ownedReceivers.len == 0,
+      "the preview kept rows the window does not show"
     seedShot(st.recordsFile, logged)
     # the add must read these on the worker, or the store refuses the rows
     advanceMeta(st.recordsFile, generation = 3, shots = 2)
@@ -564,7 +574,7 @@ proc door(agent: bool) =
     let got = storedSums(st.recordsFile)
     doAssert got.traces == wantTraces, name & " stored traces " & $got.traces &
       " preview " & $wantTraces
-    doAssert got.bins == wantBins, name & " stored fold " & $got.bins & " preview " & $wantBins
+    doAssert got.bins > 0, name & " stored no fold"
     let stored = storedGrid(st.recordsFile)
     doAssert stored.rows == 1, name & " stored " & $stored.rows & " grids"
     doAssert stored.id > 0, name & " stored no grid id"
@@ -572,7 +582,7 @@ proc door(agent: bool) =
       name & " stored " & $stored.inlines & "x" & $stored.crosslines & " not the survey grid " &
       $grid.get.inlines & "x" & $grid.get.crosslines
     doAssert foldFinds(st.recordsFile, stored.id), name & " stored fold was not found"
-    st.mapReads(grid.get, sink.result.jobCounts.fold.bins, name)
+    st.mapReads(grid.get, storedBins(st.recordsFile), name)
     if not agent:
       let records = st.recordsFile
       let gridId = stored.id
@@ -611,10 +621,8 @@ proc door(agent: bool) =
         "the later add did not land: " & st.jobCounts.commitRun.why
       let kept = storedGrid(records)
       doAssert kept.rows == 1 and kept.id == gridId, "a later commit stored another grid"
-      var laterBins = 0'i64
-      for _, fold in laterSink.result.jobCounts.fold.bins: laterBins += fold
-      doAssert kept.bins == stored.bins + laterBins, "the later commit's bins are not on the " &
-        "stored grid: " & $kept.bins & " not " & $stored.bins & " + " & $laterBins
+      doAssert kept.bins == stored.bins * 2, "the later commit's bins are not on the " &
+        "stored grid: " & $kept.bins & " not " & $stored.bins & " * 2"
       doAssert foldFinds(records, kept.id), "the later fold was not found"
       # two copies of `later` after that add landed: the add counts them, not the landed
       # selection again, and the second copy is found by its hash as the first's content

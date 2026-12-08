@@ -1,21 +1,16 @@
-## The Trace quality scan given job count inputs reduces its files to the job's keyed rows and
-## fold in the same pass, and counts missing traces from that open, before the survey join:
-## the report is the same as without them, each file is opened as often, and a receiver split
-## over two files is one receiver of the selection.
-## Seen to fail with the feed of a measured file to the selection's reduction removed (no
-## rows), with the mix guard removed (rows of a mixed selection), with one reduction per
-## file summed instead of one for the selection (the split receiver expected twice), and
-## with the missing count taken after the survey join (a file whose headers name one
-## wrong receiver, and none on the other traces, counted as holding the survey's), and
-## with the fold's receiver row left at 0 (the copy seen first decides a receiver listed
-## twice), and with the receiver row found by walking the whole receiver list for each trace
-## (5000 lookups against 200 000 receivers took 18 s, not milliseconds).
-## Inputs that share several shot logs and a joined survey count what one log with a given
-## roster counts. Seen to fail with the row offset of a later log left at 0 in the shot index
-## ("status column: S row ...", a shot found at another log's row), with the roster made from
-## the joined survey left empty ("status column: S row ...", no receiver loaded), and with the
-## shared logs' status column never seen ("status column: R row ...", the shot marked not
-## valid counted on its receivers).
+## The Trace quality scan given job count inputs counts the job subtotal and missing traces
+## in the same pass as the station tables. The published result keeps what the windows show:
+## the station tables, the job subtotal (`traces`) and the missing figures. Keyed rows, fold,
+## issues and any spill file are dropped. A receiver row is still found without walking the
+## list (`receiverRecordRow`).
+## Seen to fail with the drop removed (rows, fold or a spill file kept), with the station
+## tables or the subtotal changed by the drop, with the missing count taken after the
+## survey join (a file whose headers name one wrong receiver, and none on the other traces,
+## counted as holding the survey's), and with the receiver row found by walking the whole
+## receiver list for each trace (5000 lookups against 200 000 receivers took 18 s, not
+## milliseconds).
+## Inputs that share several shot logs and a joined survey count the same subtotal, station
+## tables and missing figures as one log with a given roster.
 
 import std/[atomics, math, monotimes, options, os, strutils, tables, times]
 import parseSEG
@@ -23,7 +18,7 @@ import processSEG/stack/binning
 import viewSEG/core/[edits, filejobs, filesystem, foldjobs, jobs, missingjobs, noisearea,
   qualityjobs, recordingkind,
   session, shotfollowtarget, shotlog, survey, surveyjobs]
-import viewSEG/core/records/[jobcountfold, jobcountrows]
+import viewSEG/core/records/jobcountrows
 import utils/[fixtures, qualityfolders, waiting]
 
 const H00 = "H00 SPS format version number   SPS 2.1;"
@@ -139,35 +134,27 @@ proc sameMissing(got, want: MissingJobResult) =
     "missing figures must be the unjoined keys: " & $got.shot.stats & " vs " &
       $want.shot.stats & " unmatched " & $got.unmatched & " vs " & $want.unmatched
 
-proc sum(c: JobFoldCounts): int64 =
-  for n in c.bins.values: result += n
+proc unshownGone(r: QualityJobResult; name: string) =
+  ## Keyed rows, fold and issues are not shown, so a finished scan does not keep them.
+  let c = r.jobCounts
+  doAssert c.sources.len == 0 and c.receivers.len == 0 and c.ownedReceivers.len == 0 and
+    c.issues.len == 0 and c.fold.bins.len == 0 and c.fold.noCoordinates == 0 and
+    c.fold.outside == 0, name & ": unshown job rows were kept: sources " & $c.sources.len &
+    " receivers " & $c.receivers.len & " issues " & $c.issues.len & " fold " & $c.fold.bins.len
 
-proc shown[K](rows: HeldRows[K]; key: K): string =
-  if key in rows: $rows[key] else: "absent"
-
-proc sameCounts(shared, one: QualityJobResult; shots: openArray[int64];
-    stations: openArray[StationKey]; layout: string) =
+proc sameCounts(shared, one: QualityJobResult; layout: string) =
   ## The scan given shared logs and a joined survey (`shared`) counted what the scan given
-  ## one log and a roster did (`one`): each S row of `shots`, each R row of `stations`, the
-  ## issues, the owned receivers, the job subtotal and the missing figures.
-  let (got, want) = (shared.jobCounts, one.jobCounts)
+  ## one log and a roster did (`one`): the job subtotal, the station tables and the missing
+  ## figures. Neither keeps the rows the windows do not show.
   doAssert shared.jobCounted and one.jobCounted and
     shared.jobCountsWhy.len + one.jobCountsWhy.len == 0,
     layout & ": not counted: '" & shared.jobCountsWhy & "' / '" & one.jobCountsWhy & "'"
-  for t in shots:
-    doAssert shown(got.sources, t) == shown(want.sources, t), layout & ": S row " & $t &
-      ": " & shown(got.sources, t) & " vs " & shown(want.sources, t)
-  for k in stations:
-    doAssert shown(got.receivers, k) == shown(want.receivers, k), layout & ": R row " & $k &
-      ": " & shown(got.receivers, k) & " vs " & shown(want.receivers, k)
-  doAssert got.sources.len == want.sources.len and got.receivers.len == want.receivers.len,
-    layout & ": rows " & $got.sources.len & "/" & $got.receivers.len & " vs " &
-      $want.sources.len & "/" & $want.receivers.len
-  doAssert got.issues == want.issues, layout & ": issues " & $got.issues & " vs " & $want.issues
-  doAssert got.ownedReceivers == want.ownedReceivers,
-    layout & ": owned receivers " & $got.ownedReceivers & " vs " & $want.ownedReceivers
-  doAssert got.traces == want.traces,
-    layout & ": job subtotal " & $got.traces & " vs " & $want.traces
+  doAssert shared.jobCounts.traces == one.jobCounts.traces,
+    layout & ": job subtotal " & $shared.jobCounts.traces & " vs " & $one.jobCounts.traces
+  doAssert $shared.receivers == $one.receivers and $shared.sources == $one.sources,
+    layout & ": station tables differ"
+  unshownGone(shared, layout)
+  unshownGone(one, layout)
   doAssert shared.missingCounted and one.missingCounted, layout & ": missing not counted"
   sameMissing(shared.missing, one.missing)
 
@@ -268,15 +255,10 @@ proc main*() =
         "the report must be the same with job count inputs"
       doAssert not plain.jobCounted and plain.jobCounts.sources.len == 0
       doAssert counted.jobCounted and counted.jobCountsWhy.len == 0, counted.jobCountsWhy
-      let shot = counted.jobCounts.sources[time]
-      doAssert shot.expected == 8 and shot.loaded == 8, $shot
-      doAssert shot.all.traces == 8 and shot.all.unusable == 1, $shot.all
       doAssert counted.jobCounts.traces == 8, "the job subtotal: " & $counted.jobCounts.traces
-      doAssert shot.all.rmsCount == 7, "the dead trace gives no RMS: " & $shot.all.rmsCount
-      doAssert counted.jobCounts.receivers.len == 8
-      doAssert counted.jobCounts.receivers[stationKey(10, 5, 0)].loaded == 1
-      doAssert counted.jobCounts.fold.sum == 8 and counted.jobCounts.fold.noCoordinates == 0,
-        "each called trace adds fold at its survey midpoint: " & $counted.jobCounts.fold
+      doAssert counted.receivers.stations.len == 8, "the station table: " &
+        $counted.receivers.stations.len
+      unshownGone(counted, "one pass")
       doAssert not plain.missingCounted and counted.missingCounted
       sameMissing(counted.missing, missingScan(@[shotPath], rkShotGather, x))
       var left: seq[string] = @[]
@@ -300,10 +282,8 @@ proc main*() =
       let inputs = newJobCountInputs(shots, false, @[stationKey(20, 90, 0)], xs, o)
       let r = scan(@[a, b], rkReceiverSliced, xs, o, inputs)
       doAssert r.jobCountsWhy.len == 0, r.jobCountsWhy
-      let receiver = r.jobCounts.receivers[stationKey(20, 90, 0)]
-      doAssert receiver.expected == 3 and receiver.loaded == 2,
-        "one plan for the receiver over both files: " & $receiver.expected & "/" &
-          $receiver.loaded
+      doAssert r.jobCounts.traces == 2, "the job subtotal: " & $r.jobCounts.traces
+      unshownGone(r, "split receiver")
 
     block shared_logs_and_a_joined_survey_count_as_one_log_and_a_roster:
       # shot gathers 1/99 .. 1/102, the last in no log, each calling receivers the survey
@@ -335,17 +315,14 @@ proc main*() =
       listed[prReceiver].stations.setLen 7
       listed[prReceiver].xs.setLen 7
       listed[prReceiver].ys.setLen 7
-      var called: seq[StationKey] = @[]
-      for p in 1 .. 8: called.add stationKey(10, float64(p), 0)
       var plain = a
       for shot in plain.rows.mitems: shot.status = ""
-      for (layout, logs, receivers) in [("status column", [a, b], 5),
-          ("no status text", [plain, b], 7), ("logs swapped", [b, a], 5)]:
+      for (layout, logs) in [("status column", [a, b]),
+          ("no status text", [plain, b]), ("logs swapped", [b, a])]:
         let r = scanBoth(paths, rkShotGather, xb, nil, logs, listed, true, scratch)
-        sameCounts(r.shared, r.one, shotTimes & NoFile, called, layout)
-        doAssert r.one.jobCounts.traces == 12 and r.one.jobCounts.issues.len == 3 and
-          r.one.jobCounts.receivers.len == receivers, layout & ": the layout must count: " &
-            $r.one.jobCounts.traces & " traces, R " & $r.one.jobCounts.receivers.len
+        sameCounts(r.shared, r.one, layout)
+        doAssert r.one.jobCounts.traces == 12, layout & ": the layout must count: " &
+          $r.one.jobCounts.traces
       # receiver 20/90 sliced into two files, its shots 5/1 and 5/2 in the second log
       let ra = fx.dir / "botha.sgd"
       let rb = fx.dir / "bothb.sgd"
@@ -364,9 +341,8 @@ proc main*() =
       one[prReceiver] = FoldStations(stations: @[Station(line: 20, point: 90, index: 1)],
         xs: @[0.0], ys: @[0.0])
       let r = scanBoth(@[ra, rb], rkReceiverSliced, xs, o, [first, second], one, false, scratch)
-      sameCounts(r.shared, r.one, [shotTime(ra), shotTime(rb), NoFile],
-        [stationKey(20, 90, 0)], "sliced receiver files")
-      doAssert r.one.jobCounts.traces == 2 and r.one.jobCounts.ownedReceivers.len == 1
+      sameCounts(r.shared, r.one, "sliced receiver files")
+      doAssert r.one.jobCounts.traces == 2, "sliced receiver files: " & $r.one.jobCounts.traces
 
     block unjoined_keys_when_the_join_would_fill_stations:
       # headers name the source and the channels, not the receivers: the survey join fills
@@ -422,9 +398,9 @@ proc main*() =
       doAssert counted.missingCounted and counted.missing.skipped.len == 1
       sameMissing(counted.missing, missingScan(@[gone], rkShotGather, x))
 
-    block the_first_listed_receiver_decides_the_bin:
-      # 10/1 listed twice: index 1 at x=25, then index 2 at x=200. The file holds the later
-      # listing first. Seen to fail with receiverRow left at 0 (the copy seen first wins).
+    block two_listings_keep_the_subtotal:
+      # 10/1 listed twice. The published result keeps the subtotal, not the fold the first
+      # listing would decide (`tjobcountfold`).
       var stations: array[PointRole, FoldStations]
       stations[prSource] = FoldStations(stations: @[Station(line: 1, point: 99, index: 1)],
         xs: @[500.0], ys: @[0.0])
@@ -454,9 +430,6 @@ proc main*() =
         k.status = tsLive
         w.writeTrace(k, samples(false))
       doAssert w.close().len == 0, "file was not written: " & twice
-      let firstBin = grid.binAt((500.0 + 25.0) * 0.5, 50.0)
-      let laterBin = grid.binAt((500.0 + 200.0) * 0.5, 50.0)
-      doAssert firstBin > 0 and laterBin > 0 and firstBin != laterBin
       let shots = ShotView(rows: @[Shot(timeUtcUs: some(shotTime(twice)),
         sourceLine: 1, shotPoint: 99)])
       let inputs = newJobCountInputs(shots, false, @[stationKey(10, 1, 0)], x, nil,
@@ -464,9 +437,10 @@ proc main*() =
       let r = scan(@[twice], rkShotGather, x, nil, inputs,
         QualityJoin(survey: addr listed[]))
       doAssert r.jobCountsWhy.len == 0, r.jobCountsWhy
-      doAssert r.jobCounts.fold.bins.getOrDefault(firstBin) == 1 and
-        laterBin notin r.jobCounts.fold.bins,
-        "the receiver record listed first decides the bin: " & $r.jobCounts.fold.bins
+      doAssert r.jobCounts.traces == 1, "two listings of one station are one trace: " &
+        $r.jobCounts.traces
+      doAssert r.receivers.stations.len > 0, "the station table was dropped"
+      unshownGone(r, "two listings")
 
     block a_mix_gives_no_rows:
       let a = fx.dir / "ra.sgd"
@@ -480,9 +454,42 @@ proc main*() =
         relations = addr x[], jobCounts = JobCountScan(inputs: addr inputs[])))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       doAssert sink.result.mixed.len > 0
-      doAssert sink.result.jobCounted and sink.result.jobCounts.sources.len == 0 and
-        sink.result.jobCountsWhy == sink.result.mixed,
-        "a mixed selection is not counted: " & $sink.result.jobCounts.sources.len
+      doAssert sink.result.jobCounted and sink.result.jobCountsWhy == sink.result.mixed,
+        "a mixed selection is not counted: " & sink.result.jobCountsWhy
+      unshownGone(sink.result, "mix")
+
+    block a_spill_is_dropped_with_the_rows:
+      let n = InMemoryRows + 1
+      let path = fx.dir / "spill.sgd"
+      var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+        numSamples: 8, time: 1_700_003_000.0))
+      for p in 1 .. n:
+        var k = initTraceKeys()
+        k.record = 7
+        k.channel = float64(p)
+        (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, 99.0, 1'i16)
+        (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, float64(p), 1'i16)
+        k.intervalUs = 2000
+        k.component = 1
+        k.sensorType = 1
+        k.status = tsLive
+        var data = newSeq[float32](8)
+        data[0] = 1
+        w.writeTrace(k, data)
+      doAssert w.close().len == 0, "file was not written: " & path
+      let xs = surveyOf(xRec(7, "1.00", "99.00", 1, n, 10, 1, n))
+      var roster: seq[StationKey] = @[]
+      for p in 1 .. n: roster.add stationKey(10, float64(p), 0)
+      let shots = ShotView(rows: @[Shot(timeUtcUs: some(shotTime(path)),
+        sourceLine: 1, shotPoint: 99)])
+      let inputs = newJobCountInputs(shots, false, roster, xs, nil, scratchDir = scratch)
+      let r = scan(@[path], rkShotGather, xs, nil, inputs)
+      doAssert r.jobCounts.traces == int64(n), "the job subtotal: " & $r.jobCounts.traces
+      doAssert r.receivers.stations.len == n, "the station table: " & $r.receivers.stations.len
+      unshownGone(r, "spill")
+      var left: seq[string] = @[]
+      for f in walkFiles(scratch / "*"): left.add f
+      doAssert left.len == 0, "the spill file was kept: " & $left
   echo "tjobcountscan: ok"
 
 when isMainModule:

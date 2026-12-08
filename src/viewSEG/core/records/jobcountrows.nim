@@ -56,13 +56,14 @@ type
     jciUnmatched, jciUnplaced, jciUnlisted, jciDuplicate
 
 const
-  InMemoryRows = 16_384
+  InMemoryRows* = 16_384
     ## Rows of one side kept in memory. Past this, further rows spill to a scratch file.
 
 type
   RowSpill = ref object
-    ## The spilled rows of one result. A `ref` so a copied result (the preview sink, a
-    ## report that keeps the answer) shares the file; it is removed when the last copy goes.
+    ## The spilled rows of one result that still holds them. A `ref` so copies share the
+    ## file; it is removed when the last copy goes. A finished preview drops its rows, so
+    ## it does not keep the file.
     db: Database
     readSource, writeSource, readReceiver, writeReceiver: Statement
 

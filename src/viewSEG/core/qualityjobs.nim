@@ -61,7 +61,10 @@
 ## reduction for the whole selection in file order, so a receiver split over several files
 ## is one receiver. The report is the same with and without them. A file measured whole
 ## still gives its observations; a file that fails part-way gives none, and a scan of shot
-## and receiver gathers together gives no rows (`jobCountsWhy`). From that same open, before
+## and receiver gathers together gives no rows (`jobCountsWhy`). When the scan finishes, the
+## published result keeps what the windows show: the station tables and the job subtotal
+## (`jobCounts.traces`). The rows, fold, issues and any spill file are dropped. Add counts
+## each file afresh (`finishJobFileRows`) and does not read them. From that same open, before
 ## the survey is joined, the pass also counts missing traces (`missingjobs.missingOfSession`):
 ## the keys the Missing traces report would read, unjoined, so its figures are unchanged, and
 ## the file is not opened again for them. Nothing is written to the project's database.
@@ -120,7 +123,8 @@ type
     reason*: string
     jobCounted*: bool ## the scan was given job count inputs and reduced the files to `jobCounts`
     jobCounts*: JobCountRows
-      ## the selection's keyed rows and fold (`JobCountScan`): empty for a mix or a failure
+      ## the job subtotal (`traces`) after a finished scan. Rows, fold, issues and a spill
+      ## file are not shown, so they are dropped; empty for a mix or a failure
     jobCountsWhy*: string ## why the selection gave no rows, in words ("" for none)
     missingCounted*: bool
       ## the scan was given job count inputs and also counted missing traces from the same open
@@ -913,6 +917,11 @@ proc countPlan(j: ptr JobCountInputsObj): JobCountPlan {.raises: [].} =
     if status: break
   initJobCountPlan(j.logs, roster, status)
 
+proc shownCounts(rows: sink JobCountRows): JobCountRows =
+  ## The preview keeps the job subtotal (`traces`). Rows, fold, issues and a spill file
+  ## are not shown: they are dropped, and the spill file with them.
+  JobCountRows(traces: rows.traces)
+
 proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdits];
     into: ptr QualitySinkObj; cacheDir: string; noise: NoiseSettings;
     forced: Table[string, RecordingKind]; untold: UntoldKind; folderRun: bool;
@@ -1005,7 +1014,7 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
         elif st.jobWhy.len > 0: into.result.jobCountsWhy = st.jobWhy
         else:
           try:
-            into.result.jobCounts = finishJobCountRows(move st.rows, st.plan)
+            into.result.jobCounts = shownCounts(finishJobCountRows(move st.rows, st.plan))
           except CatchableError as e:
             into.result.jobCountsWhy = if e.msg.len > 0: e.msg else: $e.name
         into.result.missingCounted = true
@@ -1062,8 +1071,9 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: Qua
   ## holds their addresses, never a `ref`, and the caller keeps them alive and unchanged until
   ## the work is back (`Jobs.workingOn`; the app's `holdGeometry`). So are `join.survey` and
   ## `sink`: the work fills the sink through its address and touches no `ref` (the app's
-  ## `holdRef`). With `jobCounts.inputs`, the same pass reduces the files to the job's rows
-  ## (`QualityJobResult.jobCounts`), read in place as `sink` is.
+  ## `holdRef`). With `jobCounts.inputs`, the same pass reduces the files to the job's
+  ## subtotal (`QualityJobResult.jobCounts.traces`). Rows, fold, issues and a spill file
+  ## are dropped when the scan finishes; Add counts each file afresh and does not read them.
   let into = sink.addrOf
   result = proc (ctx: JobContext) {.gcsafe.} =
     scanInto(ctx, paths, edits, into, cacheDir, noise, forced, untold, folderRun, relations,

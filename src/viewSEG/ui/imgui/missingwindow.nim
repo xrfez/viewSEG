@@ -44,7 +44,6 @@ type
     running, have, capped: bool
     done, total: int64
     status: string
-    result: MissingJobResult
 
   MissingUi* = object
     file, folder: Scan
@@ -298,7 +297,6 @@ proc finish(ui: var MissingUi; s: var Scan; state: JobState; error: string) =
       elif error.len > 0: error
       else: ScanFailed
     return
-  s.result = s.sink.result.missing
   s.have = true
   s.status = Ready
   ui.sortDirty = true
@@ -425,10 +423,11 @@ proc applySort(ui: var MissingUi) =
   if not ui.sortDirty: return
   ui.sortDirty = false
   for s in [addr ui.file, addr ui.folder]:
-    sortStations(s.result.shot.rows, ui.sort)
-    sortStations(s.result.receiver.rows, ui.sort)
+    if s.sink == nil or not s.have: continue
+    sortStations(s.sink.result.missing.shot.rows, ui.sort)
+    sortStations(s.sink.result.missing.receiver.rows, ui.sort)
 
-proc drawRows(ui: var MissingUi; rows: seq[StationRow]; side: StationSide; key: string;
+proc drawRows(ui: var MissingUi; rows: openArray[StationRow]; side: StationSide; key: string;
     marks: var Marks) =
   let words = filterWords(filterText(ui.filter))
   let next = key & "|" & filterText(ui.filter) & "|" & sortText(ui.sort) & "|" & $rows.len
@@ -440,7 +439,8 @@ proc drawRows(ui: var MissingUi; rows: seq[StationRow]; side: StationSide; key: 
     ui.shownKey = next
   let n = if words.len == 0: rows.len else: ui.shown.len
   if n == 0:
-    igTextDisabled(if rows.len == 0: NothingMissing else: NoRows)
+    let empty = if rows.len == 0: NothingMissing else: NoRows
+    igTextDisabled(empty.cstring)
     marks.mark("missing.norows")
     return
   let names = columnNames(side)
@@ -514,7 +514,9 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
     marks.mark("missing.message " & s.status)
     return
   marks.mark("missing.ready")
-  let r = s.result
+  let scan = if folderTab: addr ui.folder else: addr ui.file
+  if scan.sink == nil: return
+  let r = addr scan.sink.result.missing
   var status = ""
   if s.capped: status = CappedNote
   if status.len > 0: igTextUnformatted(status.cstring, nil)
@@ -544,7 +546,7 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
       igPopTextWrapPos()
       marks.mark("missing.message " & note)
   else:
-    let side = if r.shot.stats.records > 0: r.shot else: r.receiver
+    let side = if r.shot.stats.records > 0: addr r.shot else: addr r.receiver
     marks.mark("missing.sort " & sortText(ui.sort))
     let counts = countsLine(side.stats, folderTab)
     igTextUnformatted(counts.cstring, nil)
@@ -592,7 +594,7 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
   drawPopup("##unmatched", NoneUnmatched, "", unmatchedLines, marks)
   drawPopup("##notchecked", NoneNotChecked, "missing.notcheckedline ", notCheckedLines, marks)
   if r.mixed.len == 0 and (r.shot.stats.records > 0 or r.receiver.stats.records > 0):
-    let side = if r.shot.stats.records > 0: r.shot else: r.receiver
+    let side = if r.shot.stats.records > 0: addr r.shot else: addr r.receiver
     igSetNextItemWidth(-1)
     discard igInputTextWithHint("##filterstations", (IconFilter & "  " & FilterStations).cstring,
       cast[cstring](addr ui.filter[0]), csize_t(ui.filter.len), 0, nil, nil)
@@ -638,8 +640,8 @@ proc drawFolderControls(ui: var MissingUi; st: AppState; marks: var Marks;
   tip(UntoldTip)
 
 proc closed*(ui: var MissingUi; st: var AppState) =
-  ## The window is not open: it lets go of the previews whose scan is over (what it shows
-  ## when it returns is its own copy); a scan still running goes on, as the window's.
+  ## The window is not open: it lets go of the previews whose scan is over. The tab still
+  ## holds the sink, not a second copy of the result; a scan still running goes on.
   for consumer in [jcMissing, jcMissingFolder]:
     if st.jobCounts.previewStatus(consumer) in {psReady, psFailed}:
       st.closeJobCounts(consumer)

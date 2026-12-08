@@ -83,9 +83,12 @@ proc main*() =
       doAssert settle(st, st.jobCounts.previewStatus(jcQuality) == psReady), "the preview did not finish"
       doAssert quality.result.ok and quality.result.jobCounted, quality.result.reason
       doAssert quality.result.jobCountsWhy.len == 0, quality.result.jobCountsWhy
-      doAssert quality.result.jobCounts.issues.len == 1,
-        "the shot, with no X records given, is one unmatched gather: " &
-          $quality.result.jobCounts.issues
+      doAssert quality.result.jobCounts.issues.len == 0 and
+        quality.result.jobCounts.fold.bins.len == 0 and
+        quality.result.jobCounts.ownedReceivers.len == 0,
+        "unshown job rows were kept"
+      doAssert quality.result.receivers.stations.len == 4,
+        "the station table was dropped: " & $quality.result.receivers.stations.len
       doAssert files(fx.dir) == written,
         "the preview writes nothing but its scratch data, gone with the scan: " & $files(fx.dir)
 

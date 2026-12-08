@@ -41,7 +41,6 @@ type
     side: StationSide ## the stations this tab shows when its result holds both sides
     done, total: int64
     status: string
-    result: QualityJobResult
 
   QualityUi* = object
     file, folder: Scan
@@ -234,8 +233,8 @@ proc cancel(s: var Scan; st: var AppState; consumer: JobCountConsumer) =
   st.closeJobCounts(consumer)
   s = Scan()
 
-func reportOf(r: QualityJobResult; side: StationSide): QualityReport =
-  if side == ssReceivers: r.receivers else: r.sources
+func sideReport(r: ptr QualityJobResult; side: StationSide): ptr QualityReport =
+  if side == ssReceivers: addr r.receivers else: addr r.sources
 
 proc finish(ui: var QualityUi; s: var Scan; state: JobState; error: string) =
   s.running = false
@@ -250,10 +249,10 @@ proc finish(ui: var QualityUi; s: var Scan; state: JobState; error: string) =
       elif error.len > 0: error
       else: ScanFailed
     return
-  s.result = s.sink.result
   s.have = true
   s.status = Ready
-  s.side = if s.result.receivers.totals.traces >= s.result.sources.totals.traces: ssReceivers
+  let answered = addr s.sink.result
+  s.side = if answered.receivers.totals.traces >= answered.sources.totals.traces: ssReceivers
     else: ssSources
   ui.sortDirty = true
   ui.shownKey = ["", ""]
@@ -382,20 +381,21 @@ proc applySort(ui: var QualityUi) =
   if not ui.sortDirty: return
   ui.sortDirty = false
   for s in [addr ui.file, addr ui.folder]:
-    sortStations(s.result.receivers.stations, ui.sort)
-    sortStations(s.result.sources.stations, ui.sort)
+    if s.sink == nil or not s.have: continue
+    sortStations(s.sink.result.receivers.stations, ui.sort)
+    sortStations(s.sink.result.sources.stations, ui.sort)
 
-proc drawRows(ui: var QualityUi; report: QualityReport; tab: int; key: string;
+proc drawRows(ui: var QualityUi; report: ptr QualityReport; tab: int; key: string;
     marks: var Marks) =
   let text = filterText(ui.filter[tab])
-  let rows = report.stations
-  let next = key & "|" & text & "|" & sortText(ui.sort) & "|" & $rows.len
+  let next = key & "|" & text & "|" & sortText(ui.sort) & "|" & $report.stations.len
   if next != ui.shownKey[tab]:
-    ui.shown[tab] = filterStations(rows, text)
+    ui.shown[tab] = filterStations(report.stations, text)
     ui.shownKey[tab] = next
   let n = ui.shown[tab].len
   if n == 0:
-    igTextDisabled(if rows.len == 0: NoStations else: NoRows)
+    let empty = if report.stations.len == 0: NoStations else: NoRows
+    igTextDisabled(empty.cstring)
     marks.mark("quality.norows")
     return
   var names = @[ColLine, ColPoint]
@@ -425,7 +425,7 @@ proc drawRows(ui: var QualityUi; report: QualityReport; tab: int; key: string;
   ImGuiListClipper_Begin(clipper, cint(n), -1)
   while ImGuiListClipper_Step(clipper):
     for i in clipper.DisplayStart ..< clipper.DisplayEnd:
-      let r = rows[ui.shown[tab][int(i)]]
+      let r = report.stations[ui.shown[tab][int(i)]]
       igTableNextRow(0, 0)
       igPushID_Int(cint(i))
       numberCell(r.lineText)
@@ -501,7 +501,9 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     igPopTextWrapPos()
     return
   marks.mark("quality.ready")
-  let r = s.result
+  let scan = if folderTab: addr ui.folder else: addr ui.file
+  if scan.sink == nil: return
+  let r = addr scan.sink.result
   if s.capped: igTextUnformatted(CappedNote.cstring, nil)
   if r.mixed.len > 0:
     igPushTextWrapPos(0)
@@ -520,7 +522,6 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     igTextUnformatted(notChecked.cstring, nil)
     igPopTextWrapPos()
     marks.mark("quality.message " & notChecked)
-  let scan = if folderTab: addr ui.folder else: addr ui.file
   if r.receivers.totals.traces > 0 and r.sources.totals.traces > 0:
     if igRadioButton_Bool(ReceiversOption.cstring, scan.side == ssReceivers):
       scan.side = ssReceivers
@@ -535,7 +536,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     marks.mark("quality.side sources")
     marks.mark("quality.side")
   let side = scan.side
-  let report = r.reportOf(side)
+  let report = r.sideReport(side)
   marks.mark("quality.sort " & sortText(ui.sort))
   let counts = countsLine(report.totals, folderTab)
   igTextUnformatted(counts.cstring, nil)
@@ -627,8 +628,8 @@ proc drawFolderControls(ui: var QualityUi; st: AppState; marks: var Marks;
   tip(UntoldTip)
 
 proc closed*(ui: var QualityUi; st: var AppState) =
-  ## The window is not open: it lets go of the previews whose scan is over (what it shows
-  ## when it returns is its own copy); a scan still running goes on, as the window's.
+  ## The window is not open: it lets go of the previews whose scan is over. The tab still
+  ## holds the sink, not a second copy of the result; a scan still running goes on.
   for consumer in [jcQuality, jcQualityFolder]:
     if st.jobCounts.previewStatus(consumer) in {psReady, psFailed}:
       st.closeJobCounts(consumer)
