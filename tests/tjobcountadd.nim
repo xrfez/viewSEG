@@ -54,6 +54,14 @@
 ## fail: with `switchWords` naming a side not chosen as shot gathers have it (what the
 ## Project window showed), "the question said 'Receivers: append.' and a receiver file's add
 ## left 1 traces".
+## A change of the gathers counted gives the switches back to the default when it has taken
+## effect, not when it is asked (`kindChangeEnds`, and the cancelled change in `door`). Seen
+## to fail: with `commitClear` clearing the choice at the submit, "a kind change took the
+## choice before it took effect", and the add after the cancelled change "did not take the
+## chosen switches"; without `ended`'s `run.applied`, "a kind change that failed took the
+## choice"; without `ended` clearing at all, "a kind change that took effect kept the
+## choice"; without `leavePreview` dropping `commitSetsKind`, "a kind change that ended
+## after its project was left took the next project's choice".
 
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG
@@ -426,6 +434,56 @@ proc unsetKind() =
     doAssert chosen or byFilesWords(true) in said[0], "the window's words are not the question's"
     removeDir(dir)
 
+proc kindChangeEnds() =
+  ## A change of the gathers counted gives the switches back to the default when it has
+  ## taken effect: one that failed keeps the kind and the choice, and one that ends after
+  ## its project was left does not take the next project's choice.
+  let dir = tempFolder("tjobcountadd-kind")
+  let path = dir / "job.vsdb"
+  block seed:
+    discard open(path, RecordsAppId, Migrations)
+  proc kindNow(): int64 =
+    let d = open(path, RecordsAppId, Migrations, dmReadOnly)
+    d.scalar("SELECT COUNT(*) FROM job_meta WHERE gather_kind = 'receiver'")
+  for (name, mode, leave) in [("failed", dmReadOnly, false), ("took effect", dmReadWrite, false),
+      ("left", dmReadWrite, true)]:
+    block clean:
+      let d = open(path, RecordsAppId, Migrations)
+      d.exec "UPDATE job_meta SET gather_kind = NULL"
+    var box = initInbox()
+    let th = newStoreThread(box.poster())
+    let store = th.openStore(path, skProject, mode)
+    var jobs = initJobs()
+    var j = JobCountsState()
+    doAssert j.chooseSwitches(true, "overwrite", "") == ""
+    let why = j.commitClear(jobs, RecordsAccess(link: th.link, store: store), path, false, true,
+      0, true, "", true, "receiver")
+    doAssert why == "", why
+    doAssert j.switchChoice.receivers == some(jswOverwrite),
+      "a kind change took the choice before it took effect"
+    var done: seq[JobInfo] = @[]
+    doAssert waitUntil((done.add jobs.takeFinished; done.len > 0)), "the clear did not end"
+    if leave:
+      j.leavePreview(jobs)
+      doAssert j.chooseSwitches(true, "", "append") == ""
+    for f in done: discard j.ended(f, jobs)
+    doAssert not j.writing, name
+    discard jobs.stop()
+    discard th.stop()
+    case name
+    of "failed":
+      doAssert not j.commitRun.applied and kindNow() == 0, "a read-only store took the clear"
+      doAssert j.switchChoice.receivers == some(jswOverwrite),
+        "a kind change that failed took the choice"
+    of "took effect":
+      doAssert j.commitRun.applied and kindNow() == 1, j.commitRun.why
+      doAssert j.switchChoice == JobSwitchChoice(), "a kind change that took effect kept the choice"
+    else:
+      doAssert j.commitRun.applied and kindNow() == 1, j.commitRun.why
+      doAssert j.switchChoice.sources == some(jswAppend),
+        "a kind change that ended after its project was left took the next project's choice"
+  removeDir(dir)
+
 template settled(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
     (discard st.drainInbox(); st.persist(); cond))
@@ -697,14 +755,27 @@ proc door(agent: bool) =
         let db = open(records, RecordsAppId, Migrations)
         db.exec "INSERT OR REPLACE INTO job_receiver(line, point, traces) VALUES" &
           "(10, 1, 1000), (10, 2, 1000), (10, 3, 1000), (10, 4, 1000)"
-      discard st.requestJobCountPreview(jcQuality, laterInputs, "switched", @[later])
-      doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
-        "the switched preview did not finish"
       st.apply Command(kind: ckJobSwitches, jobReceivers: "overwrite")
       let badAt = st.log.nextSerial
       st.apply Command(kind: ckJobSwitches, jobSources: "replace")
       doAssert st.said(badAt, "a switch is append, overwrite or default"),
         "an unknown switch word was taken"
+      # a change of the gathers counted that is cancelled in Jobs keeps the kind and the
+      # choice together: the add after it still takes the chosen switches
+      holdStep(ClearPhase)
+      st.apply Command(kind: ckClearJobCounts, jobConfirmed: true, jobSetKind: true,
+        jobKind: "receiver")
+      doAssert st.settled(inStep(ClearPhase).len == 1), "the kind change was not held"
+      st.apply Command(kind: ckCancelJob, job: st.jobCounts.commitJob)
+      releaseStep(ClearPhase)
+      doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0),
+        "the cancelled kind change did not end"
+      doAssert not st.jobCounts.commitRun.applied, "a cancelled kind change was applied"
+      doAssert st.jobCounts.switchChoice.receivers == some(jswOverwrite),
+        "a cancelled kind change took the choice"
+      discard st.requestJobCountPreview(jcQuality, laterInputs, "switched", @[later])
+      doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+        "the switched preview did not finish"
       st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
       doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0)
       block:
@@ -1079,6 +1150,7 @@ proc main*() =
   parkedRows()
   onceEach()
   unsetKind()
+  kindChangeEnds()
   doors()
   listedAndStatus()
   noLog()

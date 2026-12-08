@@ -71,6 +71,7 @@ type
     commitJob: JobId = NoJob
     commitOn: bool
     commitClearing: bool
+    commitSetsKind: bool                 ## the clear under way changes the gathers counted
     commitSink: CountSink
     lastRun: JobCountRun
     heldSpec: JobGridSpec                ## the grid the last add binned on
@@ -227,6 +228,7 @@ proc leavePreview*(j: var JobCountsState; jobs: Jobs) =
   j.tabs = default(array[CountReport, CountView])
   j.job = CountView()
   j.chosen = JobSwitchChoice()
+  j.commitSetsKind = false # its end must not take the next project's choice
   if j.commitOn and j.commitJob != NoJob: discard jobs.cancel(j.commitJob)
 
 proc readySelection*(j: JobCountsState; consumer: int): tuple[paths: seq[string];
@@ -245,14 +247,15 @@ proc readySelection*(j: JobCountsState; consumer: int): tuple[paths: seq[string]
     if p.status == psReady: return take(i)
 
 proc start(j: var JobCountsState; jobs: Jobs; held, title: string; work: sink JobWork;
-    sink: CountSink; clearing: bool): string =
+    sink: CountSink; clearing: bool; setsKind = false): string =
   ## Retires every preview and submits `work`, which fills `sink`. The exclusive hold
-  ## is the records file.
+  ## is the records file. `setsKind`: a clear that changes the gathers counted.
   for p in j.previews:
     if p.status == psRunning: discard jobs.cancel(p.job)
   j.previews.setLen 0
   j.commitSink = sink
   j.commitClearing = clearing
+  j.commitSetsKind = setsKind
   j.commitOn = true
   var spec = JobSpec(title: title, lane: jlBackground, userWrite: true, auto: true)
   if held.len > 0: spec.exclusive = @[held]
@@ -283,7 +286,8 @@ proc commitClear*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held
     fromAgent, confirmed: bool; askPass: int; inProject: bool; readOnlyWhy: string;
     setKind: bool; kind: string): string =
   ## Starts a clear, or says why not. Unconfirmed from a window returns "" and
-  ## starts nothing. An agent's confirmation is ignored.
+  ## starts nothing. An agent's confirmation is ignored. With `setKind` the switches
+  ## chosen stay until the change has taken effect (`ended`).
   if j.commitOn: return clearRefusal(true, inProject, readOnlyWhy)
   if fromAgent and askPass <= 0: return "a clear is asked first"
   if not fromAgent and not confirmed: return ""
@@ -293,15 +297,15 @@ proc commitClear*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held
   if prepared.why.len > 0: return prepared.why
   if access.isNone: return "the records database is not open"
   let sink = CountSink()
-  result = j.start(jobs, held, ClearJobCountsTitle, clearWork(prepared.clear, access, sink),
-    sink, clearing = true)
-  # a choice made for the other gathers does not carry over to these
-  if result.len == 0 and setKind: j.chosen = JobSwitchChoice()
+  j.start(jobs, held, ClearJobCountsTitle, clearWork(prepared.clear, access, sink), sink,
+    clearing = true, setsKind = setKind)
 
 proc ended*(j: var JobCountsState; job: JobInfo; jobs: Jobs): string =
   ## A finished job. A preview's scan makes the preview ready, or failed with its reason; a
   ## cancelled one retires it. An add or a clear is taken here, and only here: the sentence
   ## says what it came to, and an add that binned on a grid keeps that grid for later scans.
+  ## A change of the gathers counted that took effect gives the switches back to the new
+  ## gathers' defaults; one that was cancelled or failed keeps the kind and the choice.
   ## Any other job, a retired scan's included, changes nothing and returns "".
   discard jobs
   if j.commitOn and job.id != NoJob and job.id == j.commitJob:
@@ -315,6 +319,9 @@ proc ended*(j: var JobCountsState; job: JobInfo; jobs: Jobs): string =
     if not clearing and spec.on and run.applied:
       j.heldSpec = spec
       j.hasHeld = true
+    # a choice made for the other gathers does not carry over to these
+    if clearing and j.commitSetsKind and run.applied: j.chosen = JobSwitchChoice()
+    j.commitSetsKind = false
     j.commitOn = false
     j.commitJob = NoJob
     j.commitSink = nil

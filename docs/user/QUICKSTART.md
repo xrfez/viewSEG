@@ -1431,7 +1431,8 @@ left by the files, and the section says what each kind of files gives it. Append
 rows the gathers own is for data that does not overlap. Overwrite on the other side resets
 each row the files reach and builds it from that add's files only; before the first add
 these two notes name the gathers they would hold for. A choice lasts until the project is
-left or the kind changes, and the add's question names both sides.
+left or a change of kind has taken effect (a change that was cancelled or failed keeps the
+kind and the choice), and the add's question names both sides.
 **Clear job counts...**, there, in the Project menu and under the toolbar's project button,
 asks first, naming the project. It zeros every stored count, error and fold; the survey, the
 shot log and the preplots stay. It is dimmed with no project, in a read-only project and

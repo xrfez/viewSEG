@@ -742,7 +742,8 @@ The **Project** window's collapsed **Job counts** section (only with a project o
 whether counts are stored and of which gathers, and has the receiver and source switches of
 the adds to come (for the session only). Before the first add no kind is set: a side not
 chosen is shown as left to that add's files (**by the files**), which set the kind and that
-side's default. A change of the gather kind and **Clear job counts...**
+side's default. A change of kind that took effect gives the switches back to the new
+gathers' defaults; one cancelled or failed keeps both. A change of the gather kind and **Clear job counts...**
 (also in the Project menu and under the toolbar's project button) are asked first, naming the
 project; each is one transaction (`ckClearJobCounts`).
 
