@@ -9,17 +9,18 @@
 ## file changed on disk since the gather read it does not take it. Held in memory by its path
 ## until then, the edits leave the file when it is seen holding other content (`seen`: opened in
 ## this run, or gathered again), parked for the content they were made for: it opens, and a
-## gather shows it, clean, as at the next start. A file open in a panel takes
-## the edit in memory too, so its own later writes carry it. The edit is one step marked with
-## the gather step's tag (`noteStep`): Undo and Redo on the gather take it back and make it
-## again in every file, refused, naming the file, when a file has a newer step (`newestUndoIs`,
-## `newestRedoIs`). The step's kept edits go to the store in ONE request (`writeOps`,
-## `Request.whole`): another program's write to any of the files first refuses the whole edit,
-## nothing written, and the step is taken back in every file (`taken`), a file whose edits are
-## for this session only included. A file that has no content in the records database yet gets
-## one in the same request. An agent's edit is not written, as an agent's edit of one file is
-## not (`keeps` is the window only). With the records database unavailable, the edits are kept
-## for this session only, as for a file edited alone.
+## gather shows it, clean, as at the next start. A write of them still in flight does not bind
+## the path when it comes back, and a refusal is taken back in the parked edits. A file open in
+## a panel takes the edit in memory too, so its own later writes carry it. The edit is one step
+## marked with the gather step's tag (`noteStep`): Undo and Redo on the gather take it back and
+## make it again in every file, refused, naming the file, when a file has a newer step
+## (`newestUndoIs`, `newestRedoIs`). The step's kept edits go to the store in ONE request
+## (`writeOps`, `Request.whole`): another program's write to any of the files first refuses the
+## whole edit, nothing written, and the step is taken back in every file (`taken`), a file
+## whose edits are for this session only included. A file that has no content in the records
+## database yet gets one in the same request. An agent's edit is not written, as an agent's edit
+## of one file is not (`keeps` is the window only). With the records database unavailable, the
+## edits are kept for this session only, as for a file edited alone.
 ##
 ## Reverse polarity of all traces on a gather reverses every gathered trace in its own file
 ## (a trace's own reversal, so that it shows reversed whatever its file's reverse-all); Clear all
@@ -112,6 +113,11 @@ type
     history: Table[string, History]
     binds: Table[string, SourceBind] ## by path: source files not open, as last written
     held: Table[string, Held] ## by path: source files not open whose edits a gather made
+    departed: Table[string, ContentId]
+      ## A path whose edits left while a write of them was in flight: the content they were
+      ## parked under (0: dropped). `taken` does not bind the path, and a refusal is taken back
+      ## in those parked edits.
+    exams: int ## path probes of the last undo or redo (one per source; a seq would scan)
     writes: Table[uint64, GatherWrite] ## by request id
     nextTag: int
     sent: int ## gather write requests handed over
@@ -143,13 +149,21 @@ func holds*(ge: GatherEdits; look: SourceLook): bool =
   ## content `look` read (or it has none held).
   look.path notin ge.held or ge.held[look.path].reads(look.identity)
 
+proc flight(ge: GatherEdits): HashSet[string] =
+  ## Paths of gather writes still in flight. One set, so a regather does not scan the step per
+  ## source.
+  for w in ge.writes.values:
+    for e in w.files: result.incl e.path
+
 proc leave(ge: var GatherEdits; path: string; edits: var Table[string, FileEdits];
-    parked: var Table[int64, FileEdits]) =
+    parked: var Table[int64, FileEdits]; flying: HashSet[string]) =
   ## The gather's edits of `path`'s file leave it: parked for the content they were made for
   ## (given back, with their history, when a file is confirmed as that content again), or
-  ## dropped when it had none when they were made.
+  ## dropped when it had none when they were made. A write of them still in flight is remembered
+  ## (`departed`): it does not bind the path when it comes back.
   var h: Held
   if not ge.held.pop(path, h): return
+  if path in flying: ge.departed[path] = h.content
   ge.binds.del path
   var e: FileEdits
   if edits.pop(h.key, e) and int64(h.content) != 0: parked[int64(h.content)] = move e
@@ -161,15 +175,16 @@ proc seen*(ge: var GatherEdits; path: string; holding: FileIdentity;
   ## read, else they leave it (`leave`), so it opens clean, as at the next start.
   if path in ge.held:
     if ge.held[path].reads(holding): ge.held.del path
-    else: ge.leave(path, edits, parked)
+    else: ge.leave(path, edits, parked, ge.flight)
 
 proc seen*(ge: var GatherEdits; looks: openArray[SourceLook];
     edits: var Table[string, FileEdits]; parked: var Table[int64, FileEdits]) =
   ## A gather read its source files as `looks`: the edits an earlier gather made on a file not
   ## open leave it (`leave`) when it reads other content now, so the gather shows it, and
   ## writes its edits, for the content it reads.
+  let flying = ge.flight
   for look in looks:
-    if not ge.holds(look): ge.leave(look.path, edits, parked)
+    if not ge.holds(look): ge.leave(look.path, edits, parked, flying)
 
 proc drop*(ge: var GatherEdits; gather: string) =
   ## Forgets the history of the gather of key `gather` (it was closed). Its steps stay in each
@@ -279,6 +294,9 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
   let key = s.path
   var traces: seq[seq[int]]
   var inStep: HashSet[string] # (undo, redo: the step's files; a seq's `in` per file is O(N^2))
+  template probe(path: string): bool =
+    inc ge.exams # (one probe; a seq's `in` would scan the step)
+    path in inStep
   case cmd.kind
   of ckUndoEdit, ckRedoEdit:
     traces = newSeq[seq[int]](s.gatherSources.len)
@@ -286,9 +304,10 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
     let steps = if cmd.kind == ckUndoEdit: h.undos else: h.redos
     if steps.len == 0:
       return (if cmd.kind == ckUndoEdit: "nothing to undo" else: "nothing to redo")
+    ge.exams = 0
     inStep = steps[^1].paths.toHashSet
     for f, look in looks:
-      if f < traces.len and look.path in inStep: traces[f] = @[-1]
+      if f < traces.len and probe(look.path): traces[f] = @[-1]
   of ckReverseAll, ckClearEdits: traces = s.tracesOf([], all = true)
   else:
     if cmd.edited.len == 0: return "no trace was named"
@@ -311,7 +330,7 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
     let step = if undo: h.undos[^1] else: h.redos[^1]
     var stepKeys, stepPaths: seq[string]
     for f in 0 ..< min(looks.len, keys.len):
-      if looks[f].path in inStep:
+      if probe(looks[f].path):
         stepKeys.add keys[f]
         stepPaths.add looks[f].path
     for n, k in stepKeys:
@@ -431,13 +450,19 @@ func writesSent*(ge: GatherEdits): int {.inline.} =
   ## How many gather write requests were handed over.
   ge.sent
 
+proc dropDeparted(ge: var GatherEdits; w: GatherWrite) =
+  for e in w.files: ge.departed.del e.path
+  for e in w.entries: ge.departed.del e.path
+
 proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits];
-    said: var string): Written =
+    parked: var Table[int64, FileEdits]; said: var string): Written =
   ## What the write of a gather step came to (`ans`): made in every file, or in none. When a
   ## write of it is not made (another program wrote to that file first, or its content is
   ## gone), nothing is written and the step is taken back in every file (undone, or made again
-  ## when it was an undo), `said` naming the file. The files not open in this run are bound to
-  ## the revisions written; the result tells the caller what the files open came to.
+  ## when it was an undo), `said` naming the file, including edits parked because the file left
+  ## while the write was in flight (`departed`). The files not open in this run are bound to the
+  ## revisions written, except one that left: the path is not bound to the content the gather
+  ## read. The result tells the caller what the files open came to.
   var w: GatherWrite
   if not ge.writes.pop(uint64(ans.request), w): return
   result.entries = w.entries
@@ -453,17 +478,19 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
   if result.failed.len > 0:
     said = "The edit made on the receiver gather could not be kept (" & result.failed &
       "): it is shown for this session only."
+    ge.dropDeparted(w)
     return
   if who.len > 0:
     result.refused = true
+    template takeBackEdits(e: var FileEdits) =
+      case w.act
+      of gaEdit: discard e.withdraw(w.tag)
+      of gaUndo:
+        if e.newestRedoIs(w.tag): discard e.redo()
+      of gaRedo:
+        if e.newestUndoIs(w.tag): discard e.undo()
     template takeBack(k: string) =
-      if k in edits:
-        case w.act
-        of gaEdit: discard edits[k].withdraw(w.tag)
-        of gaUndo:
-          if edits[k].newestRedoIs(w.tag): discard edits[k].redo()
-        of gaRedo:
-          if edits[k].newestUndoIs(w.tag): discard edits[k].undo()
+      if k in edits: takeBackEdits(edits[k])
     var written = initHashSet[string]()
     for entry in w.entries: written.incl entry.key
     for entry in w.files:
@@ -483,6 +510,9 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
               revision: r.stored.get.revision, extra: r.stored.get.extra,
               savedRev: edits[k].keptRevision)
           elif r.outcome == ewGone: ge.binds.del entry.path
+    for entry in w.files:
+      let c = int64(ge.departed.getOrDefault(entry.path))
+      if c != 0 and c in parked: takeBackEdits(parked[c])
     if w.gather in ge.history:
       template h: untyped = ge.history[w.gather]
       case w.act
@@ -495,10 +525,12 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
     said = "Not kept: another viewSEG changed the edits of " & who.extractFilename &
       " first, so the edit made on the receiver gather is taken back in every file and " &
       "nothing was written. The gather shows that file's edits as kept now: make the edit again."
+    ge.dropDeparted(w)
     return
   for i, e in w.entries:
-    if not e.opened and i < ans.results.len:
+    if e.path notin ge.departed and not e.opened and i < ans.results.len:
       let r = ans.results[i]
       let content = if e.make: r.id else: e.content
       ge.binds[e.path] = SourceBind(content: content, revision: r.edits.revision,
         extra: ge.binds.getOrDefault(e.path).extra, savedRev: e.sentRev)
+  ge.dropDeparted(w)

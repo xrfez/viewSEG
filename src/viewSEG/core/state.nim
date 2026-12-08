@@ -8681,7 +8681,7 @@ proc takeGatherWritten(state: var AppState; ans: Answer) =
   ## What the write of an edit made on a receiver gather came to: the files open in this run
   ## take their part as their own write's (`takeEditsWritten`, `takeMade`); a refusal is said.
   var said = ""
-  let w = state.gatherEdits.taken(ans, state.edits, said)
+  let w = state.gatherEdits.taken(ans, state.edits, state.parked, said)
   if said.len > 0: state.log.add(sevWarning, "receiver gather", said)
   var waiting: seq[int] # (the files made in it: each takes its own content, `takeMade`)
   for i in 0 ..< state.remembered.len:

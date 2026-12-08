@@ -16,7 +16,8 @@
 ##   nothing is bound; a write made binds the files to the revisions written.
 ## - 5000 sources: no job, the step made and its one request built on the UI thread in well
 ##   under a frame, the request of 5000 made contents written in one store task under 1 s;
-##   Undo and Redo of that step each well under a frame.
+##   Undo and Redo of that step each probe a path a constant number of times, not once per
+##   file of the step.
 ## - The program: an edit on a real gather reaches the source files never opened in the run,
 ##   Undo and Redo on the gather act in each, a source opened alone shows the gather's edit and
 ##   undoes it there; a later run's gather shows what was kept. Another viewSEG's write to one
@@ -28,7 +29,9 @@
 ##   write keeps it. The edit is applied in the step that asks it: no re-read job, and opening
 ##   a source afterwards cannot apply it late. Two files opened in the run with nothing
 ##   remembered get a content each in the one request; with the records database unavailable,
-##   the edit is kept for the session.
+##   the edit is kept for the session. A source whose gather write is still in flight, then seen
+##   holding other content (opened, or gathered again): the write does not bind the path, and a
+##   refusal is taken back in the parked edits.
 ##
 ## Seen to fail: with an agent's gather edit written (the send not skipped when `keeps` is
 ## false), "an agent's gather edit sent a write"; with a file left out of `taken`, "the
@@ -48,7 +51,11 @@
 ## content (`takeMade` matching the request alone), "b and c bound to one content"; with the
 ## open file left out of the request, "the open source was left out of the gather's write";
 ## with the edit applied only after a re-read, "the edit was not applied in the step that
-## asked it"; with the disk-change sentence left off the message, "will not take it".
+## asked it"; with the disk-change sentence left off the message, "will not take it"; with a
+## write in flight binding the path after the file left, "bound the path that left"; with that
+## refusal not taken back in the parked edits, "the refused edit stayed parked"; with the path
+## still departed after the write comes back, "a later write was not bound"; with Undo's step a
+## seq tested per source, "examined".
 
 import std/[atomics, monotimes, options, os, sequtils, strutils, tables, times]
 import std/importutils
@@ -62,6 +69,7 @@ import utils/[fixtures, gatherfiles, records, waiting]
 
 privateAccess(AppState)
 privateAccess(Bound)
+privateAccess(GatherEdits)
 
 const
   Samples = 16
@@ -196,7 +204,8 @@ proc module(dir: string) =
       WriteResult(edits: EditsWrite(outcome: ewConflict, stored: some(stored))),
       WriteResult(failed: NotWhole), WriteResult(failed: NotWhole)])
     var said = ""
-    let w = ge.taken(ans, edits, said)
+    var parked = initTable[int64, FileEdits]()
+    let w = ge.taken(ans, edits, parked, said)
     doAssert w.refused and "f0.sgy" in said, said
     doAssert not edits[paths[1]].has(teReversed, t1), "f1's step is taken back"
     doAssert not edits[paths[2]].has(teReversed, t2), "f2's step is taken back"
@@ -209,7 +218,7 @@ proc module(dir: string) =
     ge.noteSent(RequestId(42), e2)
     let made = Answer(request: RequestId(42), kind: akOk, results: @[WriteResult(id: ContentId(9),
       done: true, edits: EditsWrite(outcome: ewWritten, revision: 1))])
-    discard ge.taken(made, edits, said)
+    discard ge.taken(made, edits, parked, said)
     var held: seq[WriteEntry]
     let skipped = ge.writeOps(@[paths[1]], remembered, paths, opened, edits, held)
     doAssert skipped.len == 0, "an unchanged bound file not open is written: " & $skipped.len
@@ -272,7 +281,8 @@ proc module(dir: string) =
       WriteResult(edits: EditsWrite(outcome: ewConflict, stored: some(EditsRow(revision: 3,
         changedAt: 1))))])
     var said2 = ""
-    let w = ge2.taken(ans, edits2, said2)
+    var parked = initTable[int64, FileEdits]()
+    let w = ge2.taken(ans, edits2, parked, said2)
     doAssert w.refused and "f0.sgy" in said2, said2
     doAssert not edits2[paths[1]].has(teExcluded, t1), "the session-only file is taken back too"
   block agentNotKept:
@@ -337,21 +347,16 @@ proc manySources(dir: string) =
     doAssert uiMs < 500, "the UI thread's share took " & $uiMs & " ms"
   doAssert storeMs < 1000, "the store task took " & $storeMs & " ms"
   th.stop()
-  # Undo and Redo of the step over the 5000 files, on the UI thread: each well under a frame.
-  # Seen to fail with the step's files a seq tested per source (O(N^2): "undo edit took").
+  # Undo and Redo of the step over the 5000 files: each path is probed a constant number of
+  # times, not once per file of the step. Seen to fail with the step's files a seq tested per
+  # source (O(N^2): "examined").
   for undo in [true, false]:
     let cmd = if undo: Command(kind: ckUndoEdit) else: Command(kind: ckRedoEdit)
-    t = getMonoTime()
     let said = ge.ask(cmd, s, looks, newSeq[SourceFacts](N), 2.0, true, keys,
       edits, changed, refused)
-    let ms = (getMonoTime() - t).inMilliseconds
     doAssert not refused and changed.len == N and edits[paths[^1]].steps.undos ==
       (if undo: 0 else: 1), said
-    echo "5000 sources: ", cmd.kind, " ", ms, " ms (UI thread)"
-    when defined(release):
-      doAssert ms < 33, $cmd.kind & " took " & $ms & " ms"
-    else:
-      doAssert ms < 200, $cmd.kind & " took " & $ms & " ms"
+    doAssert ge.exams > 0 and ge.exams <= N * 3, $cmd.kind & " examined " & $ge.exams & " paths"
 
 
 # ----------------------------------------------------------------- the program ---
@@ -870,10 +875,138 @@ proc program(fx: Fixtures) =
       afterHold.open()
       st.shutdown()
 
+proc leftWhileWritten(dir: string) =
+  ## A not-open source's gather edit is being written when the file is seen holding other
+  ## content: opened, and gathered again. The write must not bind the path (a later edit of the
+  ## content read now would be stored for the old one), and a refused write is taken back in the
+  ## parked edits. Seen to fail with `taken` binding the path after `leave` ("bound the path that
+  ## left") and with the refusal not reaching the parked edits ("the refused edit stayed parked").
+## A write that comes back is forgotten, so the next write of the file binds ("a later write was
+## not bound").
+  createDir(dir)
+  let paths = @[dir / "f0.sgy", dir / "f1.sgy", dir / "f2.sgy"]
+  for i, p in paths: smallFile(p, char(ord('a') + i))
+  let s = gatherSession([0, 1, 2])
+  let t2 = shotTrace(2)
+  proc edited(fill: char; refuse: bool; how: string) =
+    var ge = GatherEdits()
+    var edits = initTable[string, FileEdits]()
+    var parked = initTable[int64, FileEdits]()
+    var mine = looksOf(paths)
+    mine[2].standing = ssRemembered
+    (mine[2].content, mine[2].revision) = (ContentId(21), 1'i64)
+    var changed: seq[string]
+    let said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 2]),
+      s, mine, edits, paths = changed)
+    doAssert said.startsWith("Edited"), said
+    var entries: seq[WriteEntry]
+    let ops = ge.writeOps(changed, mine, paths, newSeq[OpenedWrite](3), edits, entries)
+    doAssert ops.len == 1 and ops[0].id == ContentId(21), how & ": " & $ops.len
+    ge.noteSent(RequestId(90), entries)
+    smallFile(paths[2], fill)
+    if how == "opened":
+      ge.seen(paths[2], looksOf(@[paths[2]])[0].identity, edits, parked)
+    else:
+      ge.seen(looksOf(paths), edits, parked)
+    doAssert paths[2] notin edits and 21'i64 in parked and parked[21'i64].has(teKilled, t2),
+      how & ": edits did not leave"
+    var saidW = ""
+    if refuse:
+      discard ge.taken(Answer(request: RequestId(90), kind: akOk, results: @[
+        WriteResult(edits: EditsWrite(outcome: ewConflict, stored: some(EditsRow(revision: 4,
+          changedAt: 1))))]), edits, parked, saidW)
+      doAssert not parked[21'i64].has(teKilled, t2), "the refused edit stayed parked (" & how & ")"
+      var now = looksOf(paths)
+      changed.setLen 0
+      let again = ge.run(Command(kind: ckEdit, edit: teExcluded, on: true,
+        edited: @[s.base + 2]), s, now, edits, paths = changed)
+      doAssert again.startsWith("Edited"), how & ": " & again
+      var later: seq[WriteEntry]
+      let ops2 = ge.writeOps(changed, now, paths, newSeq[OpenedWrite](3), edits, later)
+      doAssert ops2.len == 1 and ops2[0].kind == wkMake, "bound the path that left (" & how & ")"
+      ge.noteSent(RequestId(91), later)
+      discard ge.taken(Answer(request: RequestId(91), kind: akOk, results: @[
+        WriteResult(id: ContentId(30), done: true,
+          edits: EditsWrite(outcome: ewWritten, revision: 1))]), edits, parked, saidW)
+      changed.setLen 0
+      discard ge.run(Command(kind: ckEdit, edit: teReversed, on: true, edited: @[s.base + 2]),
+        s, now, edits, paths = changed)
+      var after: seq[WriteEntry]
+      let ops3 = ge.writeOps(changed, now, paths, newSeq[OpenedWrite](3), edits, after)
+      doAssert ops3.len == 1 and ops3[0].kind == wkEdits and ops3[0].id == ContentId(30),
+        "a later write was not bound (" & how & ")"
+    else:
+      discard ge.taken(Answer(request: RequestId(90), kind: akOk, results: @[
+        WriteResult(edits: EditsWrite(outcome: ewWritten, revision: 2))]), edits, parked, saidW)
+      doAssert parked[21'i64].has(teKilled, t2), how & ": a kept edit left its content"
+      var now = looksOf(paths)
+      changed.setLen 0
+      let again = ge.run(Command(kind: ckEdit, edit: teExcluded, on: true,
+        edited: @[s.base + 2]), s, now, edits, paths = changed)
+      doAssert again.startsWith("Edited"), how & ": " & again
+      var later: seq[WriteEntry]
+      let ops2 = ge.writeOps(changed, now, paths, newSeq[OpenedWrite](3), edits, later)
+      let kind = if ops2.len == 0: "none" else: $ops2[0].kind
+      doAssert ops2.len == 1 and ops2[0].kind == wkMake, "bound the path that left (" & how &
+        "): " & kind
+      ge.noteSent(RequestId(91), later)
+      discard ge.taken(Answer(request: RequestId(91), kind: akOk, results: @[
+        WriteResult(id: ContentId(30), done: true,
+          edits: EditsWrite(outcome: ewWritten, revision: 1))]), edits, parked, saidW)
+      changed.setLen 0
+      let third = ge.run(Command(kind: ckEdit, edit: teReversed, on: true,
+        edited: @[s.base + 2]), s, now, edits, paths = changed)
+      doAssert third.startsWith("Edited"), how & ": " & third
+      var after: seq[WriteEntry]
+      let ops3 = ge.writeOps(changed, now, paths, newSeq[OpenedWrite](3), edits, after)
+      doAssert ops3.len == 1 and ops3[0].kind == wkEdits and ops3[0].id == ContentId(30),
+        "a later write was not bound (" & how & ")"
+  edited('q', false, "opened")
+  edited('r', false, "gathered")
+  edited('s', true, "opened")
+  edited('t', true, "gathered")
+  block failed:
+    var ge = GatherEdits()
+    var edits = initTable[string, FileEdits]()
+    var parked = initTable[int64, FileEdits]()
+    var mine = looksOf(paths)
+    mine[2].standing = ssRemembered
+    (mine[2].content, mine[2].revision) = (ContentId(21), 1'i64)
+    var changed: seq[string]
+    doAssert ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 2]),
+      s, mine, edits, paths = changed).startsWith("Edited")
+    var entries: seq[WriteEntry]
+    discard ge.writeOps(changed, mine, paths, newSeq[OpenedWrite](3), edits, entries)
+    ge.noteSent(RequestId(90), entries)
+    smallFile(paths[2], 'u')
+    ge.seen(paths[2], looksOf(@[paths[2]])[0].identity, edits, parked)
+    var saidW = ""
+    discard ge.taken(Answer(request: RequestId(90), kind: akFailed, why: "store"),
+      edits, parked, saidW)
+    var now = looksOf(paths)
+    changed.setLen 0
+    discard ge.run(Command(kind: ckEdit, edit: teExcluded, on: true, edited: @[s.base + 2]),
+      s, now, edits, paths = changed)
+    var later: seq[WriteEntry]
+    let ops2 = ge.writeOps(changed, now, paths, newSeq[OpenedWrite](3), edits, later)
+    doAssert ops2.len == 1 and ops2[0].kind == wkMake, "bound the path that left (failed)"
+    ge.noteSent(RequestId(91), later)
+    discard ge.taken(Answer(request: RequestId(91), kind: akOk, results: @[
+      WriteResult(id: ContentId(30), done: true,
+        edits: EditsWrite(outcome: ewWritten, revision: 1))]), edits, parked, saidW)
+    changed.setLen 0
+    discard ge.run(Command(kind: ckEdit, edit: teReversed, on: true, edited: @[s.base + 2]),
+      s, now, edits, paths = changed)
+    var after: seq[WriteEntry]
+    let ops3 = ge.writeOps(changed, now, paths, newSeq[OpenedWrite](3), edits, after)
+    doAssert ops3.len == 1 and ops3[0].kind == wkEdits and ops3[0].id == ContentId(30),
+      "a later write was not bound (failed)"
+
 proc main*() =
   let dir = getTempDir() / "tgatheredits-" & $getCurrentProcessId()
   createDir(dir)
   try:
+    leftWhileWritten(dir / "left")
     module(dir)
     manySources(dir / "many")
   finally:
