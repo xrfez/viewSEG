@@ -210,11 +210,6 @@ type
     us: int64
     col: int
 
-proc ownShotView*(view: sink ShotView): ref ShotView =
-  ## A shared view. The rows move; they are not copied.
-  new result
-  result[] = move(view)
-
 const FieldRoles* = {low(ColumnRole) .. high(ColumnRole)} -
   {crIgnored, crTime, crGpsMicros, crText}
   ## the system columns a `Shot` holds as a typed field of its own

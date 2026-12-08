@@ -19,7 +19,7 @@ import processSEG/stack/binning
 import viewSEG/core/[filejobs, jobs, missingjobs, qualityjobs, reportdocs, shotfollowtarget, shotlog,
   state]
 import viewSEG/core/app/jobcountsstate
-import utils/[fixtures, waiting]
+import utils/[fixtures, shotinputs, waiting]
 
 proc writeShot(path: string; time: float64; srcPoint = 99.0; receiverGather = false) =
   var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
@@ -69,7 +69,7 @@ proc main*() =
     for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
     let grid = gridBinning(0, 0, 90, crosslineSpacing = 50, inlineSpacing = 50,
       inlines = 4, crosslines = 4, clockwise = false)
-    let inputs = newJobCountInputs(log, false, roster, nil, nil, some(grid), scratch)
+    let inputs = tableInputs(log, roster, nil, nil, some(grid), scratch)
     var st = initAppState()
 
     block both_reports_share_one_scan:
@@ -177,7 +177,7 @@ proc main*() =
       doAssert settle(st, st.sessions.len > 0 and st.jobs.active.len == 0 and
         not st.derivedReceivers.isNil), "the O records were not derived"
       doAssert st.survey.listedLayer(rdReceiver) < 0, "no O file is loaded"
-      let inputs = newJobCountInputs(ShotView(), false, @[], nil, nil)
+      let inputs = tableInputs(ShotView(), @[], nil, nil)
       let preview = st.requestJobCountPreview(jcMissing, inputs, "inputs", @[gather])
       doAssert settle(st, st.jobCounts.previewStatus(jcMissing) == psReady), "the preview did not finish"
       doAssert preview.result.ok and preview.result.missingCounted, preview.result.reason

@@ -183,7 +183,8 @@ import viewSEG/remote/[prompts, protocol, schema, tools]
 import viewSEG/view/maplayers
 import viewSEG/core/store/db
 import viewSEG/core/records/[jobcountread, schema]
-import utils/[fixtures, jobcountfiles, noisefiles, sigfiles, waiting]
+import utils/[fixtures, jobcountfiles, noisefiles, shotinputs, sigfiles,
+  waiting]
 from utils/breakfiles import arrivalMs, customShot
 
 const OverviewBytes = 55_000
@@ -411,7 +412,7 @@ proc agentAdd() =
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
     var roster: seq[StationKey] = @[]
     for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
-    let inputs = newJobCountInputs(ShotView(), false, roster, x, o, some(grid.get),
+    let inputs = tableInputs(ShotView(), roster, x, o, some(grid.get),
       fx.dir / "project")
     st.agentLevel = alKeep
     var applied = false

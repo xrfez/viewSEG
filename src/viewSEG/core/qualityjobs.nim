@@ -149,17 +149,16 @@ type
 
   JobCountInputsObj* = object of RootObj
     ## What a scan reduces job counts against, read in place by the job (`JobCountScan`):
-    ## the shot logs, whether a log has a status column, the survey's receiver stations, the
-    ## relation records that call a shot's receivers (X) and a receiver's shots (O, loaded or
-    ## derived), and the fold grid with the folder its spill file goes in. `logs` and `joined`
-    ## are shared: a scan start does not copy a row or a station. `log` and `roster` are those
-    ## already taken by a caller that built them. The job builds the shot index on its own thread.
-    logs: seq[ref ShotView]
+    ## the shot table, the survey's receiver stations, the relation records that call a
+    ## shot's receivers (X) and a receiver's shots (O, loaded or derived), and the fold grid
+    ## with the folder its spill file goes in. `table` and `joined` are shared: a scan start
+    ## does not copy a row or a station. `log` and `hasStatusColumn` are an add's: the shots
+    ## it read from the records database, in place of a table. The job builds the shot index
+    ## on its own thread.
     table: ref ShotTableView ## the shot table, shared: never changed in place
     joined: JoinedSurvey
     log: ShotView
     hasStatusColumn: bool
-    roster: seq[StationKey]
     shots, receivers: ref SurveyGeometry ## kept for `shotsAt`, `receiversAt`; nil for none
     shotsAt, receiversAt: ptr SurveyGeometry
     fold: bool
@@ -187,35 +186,19 @@ type
 var derivedBuilds*: Atomic[int]
   ## How many times scans derived O records: read only by tests.
 
-proc newJobCountInputs*(logs: sink seq[ref ShotView]; joined: JoinedSurvey;
-    shots, receivers: ref SurveyGeometry; scratchDir = ""): JobCountInputs =
-  ## Job count inputs that share `logs` and `joined`: the job reads the rows and the
-  ## receiver stations on its own thread. Nothing here copies a row or a station. The
-  ## caller keeps both alive until the work is back (the app's `holdRef`).
-  JobCountInputs(logs: logs, joined: joined, shots: shots, receivers: receivers,
-    shotsAt: (if shots.isNil: nil else: addr shots[]),
-    receiversAt: (if receivers.isNil: nil else: addr receivers[]),
-    scratchDir: scratchDir)
-
 proc newJobCountInputs*(table: ref ShotTableView; joined: JoinedSurvey;
-    shots, receivers: ref SurveyGeometry; scratchDir = ""): JobCountInputs =
-  ## Job count inputs that share the shot table's view `table` (nil: no shots) and
-  ## `joined`, as the overload that shares logs: nothing here copies a row or a station.
-  JobCountInputs(table: table, joined: joined, shots: shots, receivers: receivers,
-    shotsAt: (if shots.isNil: nil else: addr shots[]),
-    receiversAt: (if receivers.isNil: nil else: addr receivers[]),
-    scratchDir: scratchDir)
-
-proc newJobCountInputs*(log: sink ShotView; hasStatusColumn: bool;
-    roster: sink seq[StationKey]; shots, receivers: ref SurveyGeometry;
-    grid = none(Binning); scratchDir = ""): JobCountInputs =
-  ## Job count inputs (`JobCountInputsObj`): `shots` holds the X records, `receivers` the O
-  ## records, loaded or derived (nil: none, and every gather of that kind is unmatched). With
-  ## a `grid`, fold is counted too. A side's rows past the in-memory bound, and the fold's
+    shots, receivers: ref SurveyGeometry; grid = none(Binning);
+    scratchDir = ""): JobCountInputs =
+  ## Job count inputs (`JobCountInputsObj`) that share the shot table's view `table` (nil:
+  ## no shots) and `joined`, whose receiver stations the job reads on its own thread:
+  ## nothing here copies a row or a station, and the caller keeps both alive until the work
+  ## is back (the app's `holdRef`). `shots` holds the X records, `receivers` the O records,
+  ## loaded or derived (nil: none, and every gather of that kind is unmatched). With a
+  ## `grid`, fold is counted too. A side's rows past the in-memory bound, and the fold's
   ## identities, spill to a file in `scratchDir` (the project's cache folder, never a data
   ## folder).
-  JobCountInputs(log: log, hasStatusColumn: hasStatusColumn, roster: roster, shots: shots,
-    receivers: receivers, shotsAt: (if shots.isNil: nil else: addr shots[]),
+  JobCountInputs(table: table, joined: joined, shots: shots, receivers: receivers,
+    shotsAt: (if shots.isNil: nil else: addr shots[]),
     receiversAt: (if receivers.isNil: nil else: addr receivers[]), fold: grid.isSome,
     grid: grid.get(Binning()), scratchDir: scratchDir)
 
@@ -819,36 +802,22 @@ func addrOf[T](r: ref T): ptr T {.inline.} =
   if r.isNil: nil else: addr r[]
 
 proc countPlan(j: ptr JobCountInputsObj): JobCountPlan {.raises: [].} =
-  ## The plan the scan reduces against, on the job's thread. Shared logs and a joined
-  ## survey are read in place; the receiver roster is made here, not on the UI thread.
-  let shared = j.logs.len > 0 or not j.table.isNil
-  if j.joined.isNil and not shared:
-    return initJobCountPlan(j.log, j.roster, j.hasStatusColumn)
+  ## The plan the scan reduces against, on the job's thread: the shot table the inputs
+  ## share, or, with none, the shots an add read (`arm`). The joined survey is read in
+  ## place; the receiver roster is made here, not on the UI thread.
   var roster: seq[StationKey] = @[]
   if not j.joined.isNil:
     roster.newSeq(j.joined.stations[prReceiver].stations.len)
     for i, s in j.joined.stations[prReceiver].stations:
       roster[i] = stationKey(s.line, s.point, 0)
-  else:
-    roster = j.roster
-  if not shared:
+  if j.table.isNil:
     return initJobCountPlan(j.log, roster, j.hasStatusColumn)
-  if not j.table.isNil:
-    var status = false
-    for shot in j.table.view.rows:
-      if shot.status.len > 0:
-        status = true
-        break
-    return initJobCountPlan(j.table.view, roster, status)
   var status = false
-  for log in j.logs:
-    if log.isNil: continue
-    for shot in log.rows:
-      if shot.status.len > 0:
-        status = true
-        break
-    if status: break
-  initJobCountPlan(j.logs, roster, status)
+  for shot in j.table.view.rows:
+    if shot.status.len > 0:
+      status = true
+      break
+  initJobCountPlan(j.table.view, roster, status)
 
 proc shownCounts(rows: sink JobCountRows): JobCountRows =
   ## The preview keeps the job subtotal (`traces`). Rows, fold, issues and a spill file
@@ -1162,11 +1131,8 @@ proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: st
     result.inputs = JobCountInputs(kept)
   else:
     let table = if st.shotTableListed: st.shotTableView else: nil
-    result.inputs = newJobCountInputs(table, st.qualityJoin, x, o,
+    result.inputs = newJobCountInputs(table, st.qualityJoin, x, o, grid,
       scratchDir = (if st.indexCache.len > 0: st.indexCache else: getTempDir()))
-    if grid.isSome:
-      result.inputs.fold = true
-      result.inputs.grid = grid.get
     st.keepJobCountInputs(result.key, result.inputs)
 
 proc contentIdOf(ctx: JobContext; access: RecordsAccess; path: string): ContentId =
@@ -1287,9 +1253,9 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   result = QualitySink(st.jobCounts.previewSink(consumer))
 
 proc copyForAdd(shared: JobCountInputs): JobCountInputs =
-  ## The add's own inputs. The preview's fold and grid, and its loaded logs, are not copied.
+  ## The add's own inputs. The preview's fold and grid, and its shot table, are not copied.
   if shared.isNil: return JobCountInputs()
-  JobCountInputs(roster: shared.roster, shots: shared.shots, receivers: shared.receivers,
+  JobCountInputs(shots: shared.shots, receivers: shared.receivers,
     shotsAt: shared.shotsAt, receiversAt: shared.receiversAt, scratchDir: shared.scratchDir,
     joined: shared.joined)
 
@@ -1340,7 +1306,6 @@ proc arm(env: ptr AddEnv; shots: sink ShotView; hasStatus: bool) {.nimcall, gcsa
   let mine = scanOf(env).mine
   mine.log = ensureMove shots
   mine.hasStatusColumn = hasStatus
-  mine.logs.setLen 0
 
 proc prepare(env: ptr AddEnv; stored: Option[Binning]): tuple[spec: JobGridSpec;
     store: bool] {.nimcall, gcsafe.} =

@@ -6,7 +6,7 @@
 ## point, point index) only narrow a time that hit several rows, or stand in
 ## when one side has no usable time.
 ##
-## `buildShotIndex` arranges one or several `ShotView`s once, in order, off the UI thread: the rows
+## `buildShotIndex` arranges one `ShotView` once, off the UI thread: the rows
 ## that have a time, in order of that instant, a table by file number, and a
 ## table by source line and shot point in hundredths (the same `round` to
 ## 1/100 that `stationKey` uses). `match` is then a binary search or a table
@@ -289,9 +289,8 @@ proc byNumbers(ix: ShotIndex; q: ShotQuery): ShotMatch {.raises: [].} =
     if n == 1: return ShotMatch(rule: mrNumbers, row: hit, count: 1)
     if n > 1: return ShotMatch(rule: mrNumbers, row: -1, count: n)
 
-proc indexRows(ix: var ShotIndex; rows: openArray[Shot]; row0: int) =
-  for i, shot in rows:
-    let row = row0 + i
+proc indexRows(ix: var ShotIndex; rows: openArray[Shot]) =
+  for row, shot in rows:
     var b: RowBits
     if shot.fileNumber.isSome:
       b.hasFile = true
@@ -334,22 +333,7 @@ proc buildShotIndex*(view: ShotView): ShotIndex {.raises: [].} =
   ## The lookup for `view`. Rows keep their order; a row with no time is
   ## left out of the time order and can be reached only by its numbers.
   prepareIndex(result, view.rows.len)
-  indexRows(result, view.rows, 0)
-  sortTimes(result)
-
-proc buildShotIndex*(views: openArray[ref ShotView]): ShotIndex {.raises: [].} =
-  ## The lookup for `views`, in order, as one row space. A nil view is skipped.
-  ## The rows are read in place. A row with no time is left out of the time
-  ## order and can be reached only by its numbers.
-  var n = 0
-  for v in views:
-    if not v.isNil: n += v.rows.len
-  prepareIndex(result, n)
-  var row0 = 0
-  for v in views:
-    if v.isNil: continue
-    indexRows(result, v.rows, row0)
-    row0 += v.rows.len
+  indexRows(result, view.rows)
   sortTimes(result)
 
 func rowsAtStation*(ix: ShotIndex; line, point: float64): seq[int] =

@@ -89,7 +89,7 @@ import viewSEG/core/records/[foldread, jobcountread, jobcountswitches, jobcountw
   queries, schema, storeprotocol, storethread]
 import viewSEG/core/store/db
 import viewSEG/remote/tools
-import utils/[jobcountfiles, steps, waiting]
+import utils/[jobcountfiles, shotinputs, steps, waiting]
 
 type
   Count = ref object
@@ -680,7 +680,7 @@ proc door(agent: bool) =
     var roster: seq[StationKey] = @[]
     for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(log, false, roster, x, o, some(grid.get), dir / "scratch")
+    let inputs = tableInputs(log, roster, x, o, some(grid.get), dir / "scratch")
     let sink = st.requestJobCountPreview(jcQuality, inputs, "door", @[shot])
     doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
       "the preview did not finish"
@@ -748,8 +748,8 @@ proc door(agent: bool) =
       let again = st.jobFoldGrid
       doAssert again.isSome, "the later preview has no survey grid"
       let (lx, lo) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-      let laterInputs = newJobCountInputs(ShotView(rows: @[shotlog.Shot(timeUtcUs: some(laterTime),
-        sourceLine: 1, shotPoint: 99)]), false, roster, lx, lo, some(again.get),
+      let laterInputs = tableInputs(ShotView(rows: @[shotlog.Shot(timeUtcUs: some(laterTime),
+        sourceLine: 1, shotPoint: 99)]), roster, lx, lo, some(again.get),
         dir / "scratch")
       let laterSink = st.requestJobCountPreview(jcQuality, laterInputs, "later", @[later])
       doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
@@ -923,7 +923,7 @@ proc noLog() =
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+    let inputs = tableInputs(ShotView(), rosterOf(), x, o, some(grid.get),
       opened.dir / "scratch")
     discard st.requestJobCountPreview(jcQuality, inputs, "nolog", @[shot])
     doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
@@ -947,7 +947,7 @@ proc voidShot() =
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+    let inputs = tableInputs(ShotView(), rosterOf(), x, o, some(grid.get),
       opened.dir / "scratch")
     discard st.requestJobCountPreview(jcQuality, inputs, "void", @[shot])
     doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
@@ -978,7 +978,7 @@ proc flipMovesFold() =
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+    let inputs = tableInputs(ShotView(), rosterOf(), x, o, some(grid.get),
       opened.dir / "scratch")
     discard st.requestJobCountPreview(jcQuality, inputs, "flip", @[shot])
     doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
@@ -1060,7 +1060,7 @@ proc mixedFolder() =
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+    let inputs = tableInputs(ShotView(), rosterOf(), x, o, some(grid.get),
       opened.dir / "scratch")
     discard st.requestJobCountPreview(jcQualityFolder, inputs, "mixed", folder = opened.dir /
       "data",
@@ -1109,7 +1109,7 @@ proc unreadableMiddle() =
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+    let inputs = tableInputs(ShotView(), rosterOf(), x, o, some(grid.get),
       opened.dir / "scratch")
     discard st.requestJobCountPreview(jcQualityFolder, inputs, "unread",
       folder = opened.dir / "data", subfolders = false)
@@ -1213,7 +1213,7 @@ proc listedAndStatus() =
     var roster: seq[StationKey] = @[]
     for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(log, true, roster, x, o, some(grid.get), dir / "scratch")
+    let inputs = tableInputs(log, roster, x, o, some(grid.get), dir / "scratch")
     let sink = st.requestJobCountPreview(jcQuality, inputs, "listed", @[valid, notValid])
     doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
       "the preview did not finish"
@@ -1265,7 +1265,7 @@ proc voidBeforeFill() =
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+    let inputs = tableInputs(ShotView(), rosterOf(), x, o, some(grid.get),
       opened.dir / "scratch")
     discard st.requestJobCountPreview(jcQuality, inputs, "nofill", @[shot])
     doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
@@ -1329,7 +1329,7 @@ proc abandonedVoid() =
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+    let inputs = tableInputs(ShotView(), rosterOf(), x, o, some(grid.get),
       opened.dir / "scratch")
     discard st.requestJobCountPreview(jcQuality, inputs, "left", @[shot])
     doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
