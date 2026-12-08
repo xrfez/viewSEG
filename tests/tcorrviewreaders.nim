@@ -12,6 +12,9 @@
 ## for every trace (`view spectrum time zero 12.0`); a first-break job asked for on a view
 ## (with the view left out of the state's skip: `first breaks were asked for on a view`);
 ## a failed view row with samples in the analysis reader (`a failed view row has 800 samples`).
+## Under AddressSanitizer (`nim asan`), with `counts` declared in the view's branch of
+## record QC (`recordqc.nim`): heap-use-after-free in `numSamples` from `traceAmplitudeInto`.
+## The plain run passes with that bug too: only the sanitizer sees it.
 
 import std/[atomics, locks, math, monotimes, os, times]
 import parseSEG

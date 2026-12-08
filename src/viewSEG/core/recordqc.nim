@@ -559,10 +559,12 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
           for r in failed: unreadRows.add part.a - traces.a + r
           for r in notDecoded: hits[mfUndecodable].traces.add base + part.a + r
           let dt = if view != nil: view.dtMs else: f.index.keys[part.a].intervalUs / 1000
+          # the listen view points at `counts`: it must live as long as `meta`
+          var counts: seq[int] = @[]
           let meta = if view == nil:
               initChunkMeta(f.rowsOf(part), (if dt > 0: dt else: 1.0), 0, failed)
             else:
-              var counts = newSeq[int](listenKeys.len)
+              counts.setLen listenKeys.len
               for i in 0 ..< counts.len: counts[i] = cols
               initChunkMeta(rowsOf(listenKeys, counts), (if dt > 0: dt else: 1.0), 0, failed)
           traceAmplitudeInto(samples, meta, amplitude, amps.toOpenArray(part.a - traces.a,
