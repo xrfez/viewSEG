@@ -8,7 +8,8 @@
 ## last reader's close removed, with the retire at a project's leave removed, with a
 ## cancelled scan left in force, and with the preview key leaving out the edits (the kill is
 ## not in the scan asked for again), and leaving out the choice for files whose kind cannot be
-## told on a file list (a file list applies it as a folder does). With no O file loaded, the
+## told on a file list (a file list applies it as a folder does). Each reader keeps its own
+## preview: seen to fail with `fresh` ignored ("a run reads the files again"). With no O file loaded, the
 ## preview's missing traces mark their receiver side derived from the X records, as the Missing
 ## traces window does: seen to fail with the combined pass marking them not derived.
 
@@ -73,13 +74,13 @@ proc main*() =
 
     block both_reports_share_one_scan:
       let quality = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
-      let gen = st.jobCounts.previewGen
-      doAssert quality != nil and st.jobCounts.previewStatus == psRunning
+      let gen = st.jobCounts.previewGen(jcQuality)
+      doAssert quality != nil and st.jobCounts.previewStatus(jcQuality) == psRunning
       let missing = st.requestJobCountPreview(jcMissing, inputs, "inputs 1", @[shot])
-      doAssert missing == quality and st.jobCounts.previewGen == gen,
+      doAssert missing == quality and st.jobCounts.previewGen(jcQuality) == gen,
         "the same selection and inputs must join the scan in force, not start another"
-      doAssert st.jobCounts.previewConsumers == {jcMissing, jcQuality}
-      doAssert settle(st, st.jobCounts.previewStatus == psReady), "the preview did not finish"
+      doAssert st.jobCounts.previewConsumers(jcQuality) == {jcMissing, jcQuality}
+      doAssert settle(st, st.jobCounts.previewStatus(jcQuality) == psReady), "the preview did not finish"
       doAssert quality.result.ok and quality.result.jobCounted, quality.result.reason
       doAssert quality.result.jobCountsWhy.len == 0, quality.result.jobCountsWhy
       doAssert quality.result.jobCounts.issues.len == 1,
@@ -89,28 +90,48 @@ proc main*() =
         "the preview writes nothing but its scratch data, gone with the scan: " & $files(fx.dir)
 
     block the_other_kind_replaces_it:
-      let before = st.jobCounts.previewGen
+      let before = st.jobCounts.previewGen(jcQuality)
       let other = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[receiver])
-      doAssert st.jobCounts.previewGen > before and other != nil
-      doAssert st.jobCounts.previewConsumers == {jcQuality},
+      doAssert st.jobCounts.previewGen(jcQuality) > before and other != nil
+      doAssert st.jobCounts.previewConsumers(jcQuality) == {jcQuality},
         "a new selection is the asking report's alone"
-      doAssert settle(st, st.jobCounts.previewStatus == psReady)
+      doAssert st.jobCounts.previewStatus(jcMissing) == psReady and
+        st.jobCounts.previewGen(jcMissing) == before,
+        "a report that moves to another selection leaves the other report's preview"
+      doAssert settle(st, st.jobCounts.previewStatus(jcQuality) == psReady)
       doAssert other.result.ok and other.result.jobCounted, other.result.reason
       doAssert files(fx.dir) == written
 
     block the_last_reader_and_the_project_retire_it:
+      discard st.requestJobCountPreview(jcMissing, inputs, "inputs 1", @[receiver])
+      doAssert st.jobCounts.previewConsumers(jcQuality) == {jcMissing, jcQuality}
       st.closeJobCounts(jcMissing)
-      doAssert st.jobCounts.previewStatus == psReady, "another report still reads it"
+      doAssert st.jobCounts.previewStatus(jcQuality) == psReady, "another report still reads it"
       st.closeJobCounts(jcQuality)
-      doAssert st.jobCounts.previewStatus == psNone and st.jobCounts.previewSink == nil,
+      doAssert st.jobCounts.previewStatus(jcQuality) == psNone and st.jobCounts.previewSink(
+          jcQuality) == nil,
         "the last reader's close must retire the preview"
+
+    block a_run_reads_afresh_but_joins_a_scan_under_way:
+      discard st.requestJobCountPreview(jcMissingFolder, inputs, "inputs 1", @[shot],
+        fresh = true)
+      let gen = st.jobCounts.previewGen(jcMissingFolder)
+      discard st.requestJobCountPreview(jcQualityFolder, inputs, "inputs 1", @[shot],
+        fresh = true)
+      doAssert st.jobCounts.previewGen(jcQualityFolder) == gen, "a running scan is joined"
+      doAssert settle(st, st.jobCounts.previewStatus(jcMissingFolder) == psReady)
+      discard st.requestJobCountPreview(jcQualityFolder, inputs, "inputs 1", @[shot],
+        fresh = true)
+      doAssert st.jobCounts.previewGen(jcQualityFolder) > gen, "a run reads the files again"
+      st.closeJobCounts(jcMissingFolder)
+      st.closeJobCounts(jcQualityFolder)
 
     block a_changed_edit_is_not_the_scan_in_force:
       let first = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
-      doAssert settle(st, st.jobCounts.previewStatus == psReady and first.result.ok),
+      doAssert settle(st, st.jobCounts.previewStatus(jcQuality) == psReady and first.result.ok),
         "the preview did not finish"
       doAssert first.result.receivers.totals.killed == 0, $first.result.receivers.totals
-      let before = st.jobCounts.previewGen
+      let before = st.jobCounts.previewGen(jcQuality)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: shot)
       doAssert settle(st, st.sessions.len >= 1 and st.panel(MainPanel).laidOut and
         not st.editsChecking(shot)), "the file was not shown"
@@ -121,24 +142,24 @@ proc main*() =
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base], on: true)
       doAssert st.traceEdits(base) == {teKilled}, "the kill was not taken"
       let again = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
-      doAssert st.jobCounts.previewGen > before and again != first,
+      doAssert st.jobCounts.previewGen(jcQuality) > before and again != first,
         "a changed edit must not reuse the preview"
-      doAssert settle(st, st.jobCounts.previewStatus == psReady and again.result.ok),
+      doAssert settle(st, st.jobCounts.previewStatus(jcQuality) == psReady and again.result.ok),
         again.result.reason
       doAssert again.result.receivers.totals.killed == 1, $again.result.receivers.totals
-      let forcedBefore = st.jobCounts.previewGen
+      let forcedBefore = st.jobCounts.previewGen(jcQuality)
       st.apply Command(kind: ckTreatAs, treatPath: shot, treatKind: "continuous")
       doAssert st.forcedKinds.len == 1, "the forced kind was not taken"
       let forced = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
-      doAssert st.jobCounts.previewGen > forcedBefore and forced != again,
+      doAssert st.jobCounts.previewGen(jcQuality) > forcedBefore and forced != again,
         "a changed forced kind must not reuse the preview"
-      let untoldBefore = st.jobCounts.previewGen
+      let untoldBefore = st.jobCounts.previewGen(jcQuality)
       var settings = st.settings
       settings.quality.untold = if settings.quality.untold == ukShot: ukReceiver else: ukShot
       st.apply Command(kind: ckSettings, settings: settings)
       doAssert st.settings.quality.untold == settings.quality.untold, "the choice was not taken"
       let untold = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
-      doAssert st.jobCounts.previewGen > untoldBefore and untold != forced,
+      doAssert st.jobCounts.previewGen(jcQuality) > untoldBefore and untold != forced,
         "a file list takes untold files as the choice says: a changed choice is another preview"
       st.closeJobCounts(jcQuality)
 
@@ -155,7 +176,7 @@ proc main*() =
       doAssert st.survey.listedLayer(rdReceiver) < 0, "no O file is loaded"
       let inputs = newJobCountInputs(ShotView(), false, @[], nil, nil)
       let preview = st.requestJobCountPreview(jcMissing, inputs, "inputs", @[gather])
-      doAssert settle(st, st.jobCounts.previewStatus == psReady), "the preview did not finish"
+      doAssert settle(st, st.jobCounts.previewStatus(jcMissing) == psReady), "the preview did not finish"
       doAssert preview.result.ok and preview.result.missingCounted, preview.result.reason
       let counted = preview.result.missing
       doAssert counted.ok, counted.reason
@@ -175,23 +196,22 @@ proc main*() =
   block a_late_result_is_not_published:
     let jobs = initJobs()
     var j = JobCountsState()
-    let first = j.requestPreview(jobs, jcQuality, JobCountRequest(key: "a",
-      spec: JobSpec(title: "a"), work: idle(), sink: RootRef()))
-    let second = j.requestPreview(jobs, jcMissing, JobCountRequest(key: "b",
-      spec: JobSpec(title: "b"), work: idle(), sink: RootRef()))
+    proc ask(consumer: JobCountConsumer; key: string): JobId =
+      j.requestPreview(jobs, consumer, JobCountRequest(key: key, spec: JobSpec(title: key),
+        work: idle(), sink: RootRef()))
+    let first = ask(jcQuality, "a")
+    let second = ask(jcQuality, "b") # its only reader moves on: "a" is retired
     doAssert first != NoJob and second != NoJob and first != second
     j.ended(JobInfo(id: first, state: jsDone))
-    doAssert j.previewStatus == psRunning and j.previewKey == "b",
+    doAssert j.previewStatus(jcQuality) == psRunning and j.previewJob(jcQuality) == second,
       "a replaced scan's result must not be published"
     j.ended(JobInfo(id: second, state: jsCancelled))
-    doAssert j.previewStatus == psNone and j.previewKey == "",
-      "a cancelled scan must retire its preview"
-    let third = j.requestPreview(jobs, jcQuality, JobCountRequest(key: "c",
-      spec: JobSpec(title: "c"), work: idle(), sink: RootRef()))
+    doAssert j.previewStatus(jcQuality) == psNone, "a cancelled scan must retire its preview"
+    let third = ask(jcQuality, "c")
     j.ended(JobInfo(id: third, state: jsDone))
-    doAssert j.previewStatus == psReady
+    doAssert j.previewStatus(jcQuality) == psReady
     j.leavePreview(jobs)
-    doAssert j.previewStatus == psNone and j.previewConsumers == {},
+    doAssert j.previewStatus(jcQuality) == psNone and j.previewConsumers(jcQuality) == {},
       "leaving the project must retire the preview"
   echo "tjobcountpreview: ok"
 

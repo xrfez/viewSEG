@@ -34,6 +34,11 @@
 ## is being checked ("its choice waits"): "set as a receiver gather in the Files window" did
 ## not happen.
 ##
+## The Database tab says when there are no counts (before the first, and after they are
+## cleared), lists stored rows of files never opened, takes the shots' percentage from valid
+## shots only, and exports the rows its filter keeps. Seen to fail: with the totals taken from
+## the filtered rows (`jobcounttabs.refresh`), "stored counts appear" did not happen.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
@@ -41,7 +46,7 @@ import parseSEG
 import viewSEG/core/[geometry, jobs, settings, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[missingwords, theme]
-import utils/[fixtures, sigfiles, waiting]
+import utils/[fixtures, jobseed, sigfiles, waiting]
 
 type
   Step = object
@@ -578,6 +583,60 @@ proc main*() =
         $f.markNames("missing.counts")
     step("run again: they are checked as receiver gathers, and it says so", runAgain,
       takenAsReceivers)
+
+    # The Database tab: the stored counts, whatever file is shown or folder run. Their files
+    # are none of those opened here.
+    let dbCsv = fx.dir / "out" / "database.csv"
+    proc dbHas(f: FrameInfo; text: string): bool = f.has("missing.db." & text)
+    proc dbRows(f: FrameInfo): seq[string] = f.markNames("missing.db.row|")
+    proc press(name: string): proc (f: FrameInfo) =
+      result = proc (f: FrameInfo) = f.click(f.markOf(name).centre)
+    step("the Database tab with nothing stored says so", press("missing.tab Database"),
+      proc (f: FrameInfo): bool =
+      if not f.dbHas("receivers") and wait mod 8 == 4:
+        f.click(f.markOf("missing.tab Database").centre)
+      result = f.dbHas("message No job counts yet.")
+      if result: doAssert not f.dbHas("export") and f.dbRows.len == 0)
+    step("stored counts appear, the rows with something missing",
+      proc (f: FrameInfo) = seedJobCounts(f.core.recordsFile),
+      proc (f: FrameInfo): bool =
+      result = f.dbHas("totals Receiver stations: 4   Expected: 30   Loaded: 24   " &
+        "Missing: 6 (20.00%)")
+      if result:
+        doAssert f.dbRows == @["missing.db.row|10|1|-|10|7 \xC2\xB10.5|3 \xC2\xB10.5",
+          "missing.db.row|10|3|-|10|7|3"], $f.dbRows
+        doAssert f.savePng(shots / "missing-database.png"))
+    step("the shots' percentage counts valid shots only", press("missing.db.shots"),
+      proc (f: FrameInfo): bool =
+      result = f.dbHas("totals Valid shots: 3   Expected: 40   Loaded: 35   " &
+        "Missing: 5 (12.50%)") and f.dbRows.len == 1)
+    step("All rows lists the invalid and the unmeasured shots", press("missing.db.allrows"),
+      proc (f: FrameInfo): bool =
+      result = f.dbRows.len == 4
+      if result:
+        doAssert "|void|5|2|-|20|0|-" in f.dbRows[1], $f.dbRows
+        doAssert f.dbRows[3].endsWith("|-|-|-|-|-|-"), $f.dbRows)
+    step("back to the receivers", press("missing.db.receivers"),
+      proc (f: FrameInfo): bool = f.dbRows.len == 4)
+    step("only the rows with missing", press("missing.db.allrows"),
+      proc (f: FrameInfo): bool = f.dbRows.len == 2)
+    step("Export CSV... writes the Database tab's rows as filtered",
+      proc (f: FrameInfo) =
+      answer = @[dbCsv]
+      f.click(f.markOf("missing.db.export").centre),
+      proc (f: FrameInfo): bool =
+      result = fileExists(dbCsv)
+      if result:
+        let lines = readFile(dbCsv).strip.splitLines
+        doAssert lines.len == 4, $lines
+        doAssert lines[0] == "# job counts, receivers, rows with missing", lines[0]
+        doAssert lines[1].startsWith("line,point,planned,expected,loaded,missing,"), lines[1]
+        doAssert lines[2].startsWith("10.0,1.0,,10,7,3,") and
+          lines[3].startsWith("10.0,3.0,,10,7,3,"), $lines)
+    step("cleared counts are said to be none",
+      proc (f: FrameInfo) = clearJobCounts(f.core.recordsFile),
+      proc (f: FrameInfo): bool =
+      result = f.dbHas("message No job counts yet.") and f.dbRows.len == 0)
 
     var at = 0
     var started = false

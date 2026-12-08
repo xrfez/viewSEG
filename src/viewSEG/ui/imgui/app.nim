@@ -1877,6 +1877,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     if missing.exportAsked: ui.ask(dkExportMissing, missing.exportPath)
     if missing.askFolder: ui.ask(dkMissingFolder, missing.askAt, explicit = true)
     if missing.close: ui.windows.hide(awMissing)
+  else:
+    ui.missing.closed(ui.core)
   if ui.windows.shows(awQuality):
     ui.windows.beforeDrawing(awQuality)
     var quality = ui.quality.drawQuality(qualityTitle, ui.core, ui.marks)

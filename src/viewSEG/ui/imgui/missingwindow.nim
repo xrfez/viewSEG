@@ -1,43 +1,44 @@
 ## The Missing traces window: the stations the survey's relation records call
 ## for that a file does not hold, as a table of line, point and how many
-## records lack it, under the figures that sum it up. Two tabs: File, the
-## file shown (computed when the window is drawn), and Folder, the files of a
+## records lack it, under the figures that sum it up. Three tabs: File, the
+## file shown (computed when the window is drawn), Folder, the files of a
 ## folder the user chooses, computed only when Run is pressed (its subfolders
-## only when the box says so). The window closes with its button.
+## only when the box says so), and Database, the whole job from the stored
+## counts (`jobcountpages`). The window closes with its button.
 ##
-## Both are background jobs (`scanMissing`). The window reads a sink only
+## File and Folder read the job counts' shared preview (`requestJobCountPreview`): one
+## scan for a selection Trace quality also looks at. The window reads a sink only
 ## after its job is no longer running, and drops an answer that is no longer
 ## the one asked for (another file shown, another folder or the subfolders tick
-## changed, another survey): the job is cancelled and its result never read.
-## The relation records a job reads are given to it by address, never as a `ref`, and the
-## state keeps them until the job's work is back (`holdGeometry`); so are the sink it fills
-## and the note it sets (`holdRef`).
+## changed, another survey): it stops reading the preview (`closeJobCounts`), which
+## cancels a scan nobody else reads.
 
-import std/[algorithm, os, strutils, tables]
+import std/[algorithm, options, os, strutils, tables]
 import parseSEG
 import imguin/cimgui
-import ../../core/[edits, filejobs, filelist, filesystem, jobs, missingjobs, missingreport,
-  recordingkind, reportdocs, reportside, state]
+import ../../core/[edits, filelist, filesystem, jobs, missingjobs, missingreport,
+  qualityjobs, reportdocs, state]
+import ../../core/app/jobcountexport
 import ../../core/records as filerecs
-import ../../view/missingwords
-import focus, icons, marks, overflow
+import ../../view/[jobcountwords, missingwords]
+import focus, icons, jobcountpages, marks, overflow
 
 type
   MissingTab* = enum
-    mtFile, mtFolder
+    mtFile, mtFolder, mtDatabase
 
   ExportAsk* = object
     rows*: seq[StationRow]
     stats*: MissingStats
-    filter*: string    ## the text that narrowed `rows`; "" for none
-    side*: StationSide ## which stations the rows are: the CSV's header says
+    filter*: string                   ## the text that narrowed `rows`; "" for none
+    side*: StationSide                ## which stations the rows are: the CSV's header says
     withStats*, live*: bool
+    database*: Option[DatabaseExport] ## the Database tab's rows instead of `rows`
 
   Scan = object
     ## One tab's job and what it answered.
     job: JobId = NoJob
-    sink: MissingSink
-    note: ScanNote
+    sink: QualitySink
     key: string ## what the job (or the answer) is for; "" for nothing asked
     running, have, capped: bool
     done, total: int64
@@ -61,6 +62,7 @@ type
     filter: array[128, char]
     shown: seq[int]
     shownKey: string
+    database: DatabaseTab
 
   MissingOutput* = object
     commands*: seq[Command]
@@ -87,14 +89,6 @@ proc surveyKey(st: AppState): string =
   for path, kind in st.forcedKinds: forced.add path & "=" & $kind
   forced.sort()
   if forced.len > 0: result.add "|" & forced.join(";")
-
-proc oRecordsFor(st: AppState): tuple[relations: ref SurveyGeometry; derived: bool] =
-  ## The O records the receiver gathers are checked against: a loaded file's, else those
-  ## derived from the X records (`derivedReceivers`) when they are made, else nil (the
-  ## job derives them).
-  let o = st.survey.listedLayer(rdReceiver)
-  if o >= 0: (st.survey.layers[o].relations, false)
-  else: (st.derivedReceivers, true)
 
 proc shownPath(st: AppState): string =
   ## The disk path of the file shown in the main panel; "" for none.
@@ -284,24 +278,26 @@ func sortText(spec: SortSpec[StationSortColumn]): string =
     parts.add name & (if s.descending: "-" else: "")
   parts.join(",")
 
-proc cancel(s: var Scan; st: AppState) =
-  if s.job != NoJob: discard st.jobs.cancel(s.job)
+proc cancel(s: var Scan; st: var AppState; consumer: JobCountConsumer) =
+  st.closeJobCounts(consumer)
   s = Scan()
 
 proc finish(ui: var MissingUi; s: var Scan; state: JobState; error: string) =
   s.running = false
-  if s.note != nil: s.capped = s.note.capped
+  if s.sink != nil and s.sink.note != nil: s.capped = s.sink.note.capped
   if state == jsCancelled:
     s.status = Stopped
     return
-  let failed = state == jsFailed or s.sink == nil or not s.sink.result.ok
+  let failed = state == jsFailed or s.sink == nil or not s.sink.result.ok or
+    not s.sink.result.missing.ok
   if failed:
     s.status =
       if s.sink != nil and s.sink.result.reason.len > 0: s.sink.result.reason
+      elif s.sink != nil and s.sink.result.missing.reason.len > 0: s.sink.result.missing.reason
       elif error.len > 0: error
       else: ScanFailed
     return
-  s.result = s.sink.result
+  s.result = s.sink.result.missing
   s.have = true
   s.status = Ready
   ui.sortDirty = true
@@ -323,45 +319,35 @@ proc poll(ui: var MissingUi; s: var Scan; st: AppState) =
     ui.finish(s, info.get.state, info.get.error)
     s.job = NoJob
 
-func addrOf(g: ref SurveyGeometry): ptr SurveyGeometry =
-  if g.isNil: nil else: addr g[]
+proc submit(ui: var MissingUi; s: var Scan; st: var AppState; consumer: JobCountConsumer;
+    key: string; paths: seq[string]; folder, title: string; subfolders: bool;
+    untold: UntoldKind) =
+  ## Reads the preview of the file `paths` or of `folder`: the scan already made or running
+  ## for Trace quality of the same selection, else a new one. A folder is run afresh.
+  let (inputs, inputsKey) = st.appJobCountInputs
+  s = Scan(key: key, running: true, status: Scanning)
+  s.sink = st.requestJobCountPreview(consumer, inputs, inputsKey, paths, folder, subfolders,
+    some(untold), title, auto = folder.len == 0, # a file's end is not announced
+    fresh = folder.len > 0)
+  s.job = st.jobCounts.previewJob(consumer)
+  if s.job == NoJob: ui.finish(s, jsDone, "")
 
-proc submitFile(ui: var MissingUi; st: AppState; key, path: string) =
-  let layer = st.relationsLayer
-  let (receivers, derived) = st.oRecordsFor
-  let folder = path.parentDir
-  ui.file = Scan(key: key, running: true, status: Scanning, sink: MissingSink())
-  var spec = missingSpec(folder, @[path])
-  spec.title = "Missing traces in " & path.extractFilename
-  spec.auto = true # started by the window, not by the user: no "is done" line or toast
-  let x = st.survey.layers[layer].relations
-  ui.file.job = st.jobs.submit(spec,
-    scanMissing(folder, @[path], x.addrOf, ui.file.sink, st.indexCache, st.forcedKinds,
-      receivers.addrOf, derived))
-  # the job reads them, and fills the sink, in place: the state keeps them until its work is
-  # back
-  for g in [x, receivers]: st.holdGeometry(ui.file.job, g)
-  st.holdRef(ui.file.job, ui.file.sink)
+proc submitFile(ui: var MissingUi; st: var AppState; key, path: string) =
+  ui.submit(ui.file, st, jcMissing, key, @[path], "",
+    "Missing traces in " & path.extractFilename, false, ukNotChecked)
 
-proc submitFolder(ui: var MissingUi; st: AppState; key: string) =
-  let layer = st.relationsLayer
-  let (receivers, derived) = st.oRecordsFor
+proc submitFolder(ui: var MissingUi; st: var AppState; key: string) =
   let folder = st.settings.missing.folder
-  ui.folder = Scan(key: key, running: true, status: Scanning, sink: MissingSink(),
-    note: ScanNote())
-  let x = st.survey.layers[layer].relations
-  ui.folder.job = st.jobs.submit(missingSpec(folder, @[folder]),
-    folderScan(folder, st.settings.missing.subfolders, st.indexCache, x.addrOf, ui.folder.sink,
-      ui.folder.note, st.forcedKinds, receivers.addrOf, derived, st.settings.missing.untold))
-  for g in [x, receivers]: st.holdGeometry(ui.folder.job, g)
-  for pin in [RootRef(ui.folder.sink), ui.folder.note]: st.holdRef(ui.folder.job, pin)
+  ui.submit(ui.folder, st, jcMissingFolder, key, @[], folder,
+    missingSpec(folder, @[folder]).title, st.settings.missing.subfolders,
+    st.settings.missing.untold)
 
-proc startFile(ui: var MissingUi; st: AppState) =
+proc startFile(ui: var MissingUi; st: var AppState) =
   ## Called while the File tab is on screen: starts the computation for the file shown, after
   ## cancelling the one for a file no longer shown. A vibrator signature file starts none and
   ## says why.
   if ui.wantFile == ui.file.key: return
-  ui.file.cancel(st)
+  ui.file.cancel(st, jcMissing)
   ui.shownKey = ""
   if ui.wantFile.len == 0: return
   if st.shownIsSignature:
@@ -369,7 +355,7 @@ proc startFile(ui: var MissingUi; st: AppState) =
   else:
     ui.submitFile(st, ui.wantFile, st.shownPath)
 
-proc consider(ui: var MissingUi; st: AppState) =
+proc consider(ui: var MissingUi; st: var AppState) =
   ## Polls the jobs, drops an answer that is stale, and notes the file the File
   ## tab wants (`startFile` starts it when the tab is shown). Nothing here lists or
   ## reads a folder unless Run was pressed.
@@ -386,13 +372,11 @@ proc consider(ui: var MissingUi; st: AppState) =
     folder & "|" & $st.settings.missing.subfolders & "|" & $st.settings.missing.untold & "|" &
       survey else: ""
   if ui.folder.key.len > 0 and ui.folder.key != folderKey:
-    ui.folder.cancel(st)
+    ui.folder.cancel(st, jcMissingFolder)
     ui.shownKey = ""
   if ui.runAsked:
     ui.runAsked = false
-    if folderKey.len > 0:
-      ui.folder.cancel(st)
-      ui.submitFolder(st, folderKey)
+    if folderKey.len > 0: ui.submitFolder(st, folderKey)
 
 proc startExport*(ui: var MissingUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown
@@ -407,8 +391,12 @@ proc startExport*(ui: var MissingUi; st: AppState; path: string) =
   if ui.exportJob != NoJob:
     discard st.jobs.cancel(ui.exportJob)
     ui.exportJob = NoJob
-  ui.exportJob = st.jobs.submit(JobSpec(title: "Export missing traces",
-    lane: jlBackground, reads: @[]), proc (ctx: JobContext) {.gcsafe.} =
+  let spec = JobSpec(title: "Export missing traces", lane: jlBackground, reads: @[])
+  if ask.database.isSome:
+    let d = ask.database.get
+    ui.exportJob = st.jobs.submit(spec, jobCountsCsv(d.dbPath, dest, d.head, d.ask))
+    return
+  ui.exportJob = st.jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     writeCsv(dest, stationsCsv(ask.rows, ask.side))
     if ask.withStats: writeCsv(beside, statsCsv(ask.stats, ask.filter)))
@@ -638,7 +626,15 @@ proc drawFolderControls(ui: var MissingUi; st: AppState; marks: var Marks;
     marks.mark("missing.untold " & UntoldNames[choice])
   tip(UntoldTip)
 
-proc drawMissing*(ui: var MissingUi; title: string; st: AppState; marks: var Marks): MissingOutput =
+proc closed*(ui: var MissingUi; st: var AppState) =
+  ## The window is not open: it lets go of the previews whose scan is over (what it shows
+  ## when it returns is its own copy); a scan still running goes on, as the window's.
+  for consumer in [jcMissing, jcMissingFolder]:
+    if st.jobCounts.previewStatus(consumer) in {psReady, psFailed}:
+      st.closeJobCounts(consumer)
+
+proc drawMissing*(ui: var MissingUi; title: string; st: var AppState;
+    marks: var Marks): MissingOutput =
   ## The window titled `title`. Closing it cancels what runs.
   if ui.chosen.len > 0:
     var s = st.settings
@@ -675,13 +671,24 @@ proc drawMissing*(ui: var MissingUi; title: string; st: AppState; marks: var Mar
         ui.drawFolderControls(st, marks, result)
         ui.drawScan(st, true, marks, result)
         igEndTabItem()
+      let databaseOn = igBeginTabItem(DatabaseTabName.cstring, nil, 0)
+      tip(DatabaseTabTip)
+      marks.mark("missing.tab Database")
+      if databaseOn:
+        ui.tab = mtDatabase
+        let asked = ui.database.drawDatabase(st, ctMissing, marks, "missing.db", ExportButton)
+        if asked.isSome:
+          ui.ask = ExportAsk(database: asked, live: true)
+          result.exportAsked = true
+          result.exportPath = st.projectDir / SuggestedName
+        igEndTabItem()
       igEndTabBar()
     marks.markOverflow("missing")
   ui.focus.settle()
   igEnd()
   # Not on screen (a background tab, the Folder tab, collapsed): nothing runs for the file.
-  if not fileShown and ui.file.running: ui.file.cancel(st)
+  if not fileShown and ui.file.running: ui.file.cancel(st, jcMissing)
   if not open:
     result.close = true
-    ui.file.cancel(st)
-    ui.folder.cancel(st)
+    ui.file.cancel(st, jcMissing)
+    ui.folder.cancel(st, jcMissingFolder)

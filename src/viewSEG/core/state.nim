@@ -149,6 +149,7 @@ import app/jobcountsstate
 import app/defaultproject
 import app/crsstate
 import app/jobcountpoll
+import app/jobcounttabs
 import app/[joinreports, surveycount, surveygrids, surveywork]
 import app/refindexask
 import app/relaunch
@@ -170,7 +171,7 @@ export StoreState, ContentId, RecordsAccess
 export command
 export JoinOutcome, JoinReport
 export comparestate
-export jobcountsstate
+export jobcountsstate, jobcounttabs
 export ShotQuestion
 export crsstate except placeOf
 
@@ -1988,6 +1989,16 @@ proc pollJobCounts*(state: var AppState; ask: CountAsk): CountPollAnswer =
   else:
     state.jobCountPoll.poll(state.records, state.recordsStore, ask)
 
+proc refreshCountTab*(state: var AppState; report: CountReport; ask: CountAsk): bool =
+  ## A report's Database tab is on screen and shows `ask` of the records database open now
+  ## (`jobCounts.tabs`). False when this run has no records database.
+  result = state.recordsOn
+  if result: state.jobCounts.tabs[report].refresh(state.records, state.recordsStore, ask)
+
+proc turnCountTab*(state: var AppState; report: CountReport; forward: bool) =
+  ## The next or previous page of a report's Database tab.
+  state.jobCounts.tabs[report].turn(forward)
+
 func remembering*(state: AppState; path: string): tuple[state: RecordState;
     content: int64; identity: FileIdentity; looking: bool] =
   ## Where the file at `path` (opened this run) stands in what is remembered: its state, its
@@ -2521,6 +2532,10 @@ proc requestJobCounts*(state: var AppState; consumer: JobCountConsumer;
   ## `consumer` reads the preview of `request` (`requestPreview`): the id of the scan submitted,
   ## `NoJob` when it joined the preview in force.
   state.jobCounts.requestPreview(state.jobs, consumer, request)
+
+proc keepJobCountInputs*(state: var AppState; key: string; inputs: sink RootRef) =
+  ## `keepInputs` of the job counts.
+  state.jobCounts.keepInputs(key, inputs)
 
 proc closeJobCounts*(state: var AppState; consumer: JobCountConsumer) =
   ## `consumer` no longer reads the preview (`closePreview`).
@@ -7311,6 +7326,9 @@ proc takeRecords(state: var AppState; m: sink Msg) =
         return
   of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
     if m.kind == mkRecordsPage and state.jobCountPoll.take(state.records, m.recAnswer): return
+    if m.kind == mkRecordsPage:
+      for tab in state.jobCounts.tabs.mitems:
+        if tab.take(m.recAnswer): return
     var w: RecWrite
     if not state.recRequests.pop(uint64(m.recAnswer.request), w): return
     var failed = ""
