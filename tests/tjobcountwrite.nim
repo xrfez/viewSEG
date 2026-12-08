@@ -6,7 +6,8 @@
 ## owner skips credits nothing on the other side, row by row and bin by bin. The
 ## reached keys last only through their selection.
 ##
-## Seen to fail: with the commit answered and not applied, "rows, errors, reaches
+## Seen to fail: without Clear forgetting owner links, "the same receiver file added
+## after Clear did not count"; with the commit answered and not applied, "rows, errors, reaches
 ## and bins disagree". Without the transaction, "a failure after the owner side
 ## left rows". With destination rows credited whatever their owner decided, "the
 ## same shot file added again credited its receiver"; with bins added the same way,
@@ -41,7 +42,7 @@ import viewSEG/core/[components, qualityreport]
 from viewSEG/core/relationcheck import JobShotCalls
 from viewSEG/core/shotfollow import queryOfKeys
 from viewSEG/core/shotlog import Shot, ShotView
-import viewSEG/core/records/[jobcountrows, jobcountswitches, queries, schema]
+import viewSEG/core/records/[jobcountrows, jobcountswitches, jobqueries, queries, schema]
 # The module is included, not imported, to reach its private row reader and writer
 # (readRow, writeRow); its public API is not widened for it.
 include viewSEG/core/records/jobcountwrite
@@ -541,6 +542,26 @@ proc main*() =
       let retry = d.commitJobFile(again)
       doAssert retry.again
       doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 4
+      discard d
+
+    block clearCountsAgain:
+      # Clear drops the links, so the same receiver file added again counts.
+      let d = open(dir / "clear-again.vsdb", RecordsAppId, Migrations)
+      let x = d.content(1)
+      d.station(8.0, 9.0)
+      d.shot(1000)
+      doAssert d.commitJobFile(recvOf(1, 0, 1, x, 8.0, 9.0, @[x], figures(2, 1, 1),
+        @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1))])).status == jfsApplied
+      doAssert d.scalar("SELECT expected_sources FROM job_receiver") == 2
+      d.clearShotTable()
+      doAssert d.isNull("SELECT expected_sources FROM job_receiver")
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file") == 0,
+        "Clear kept an owner file link"
+      var again = recvOf(2, 0, 1, x, 8.0, 9.0, @[x], figures(2, 1, 1), @[])
+      again.shotRevision = d.scalar("SELECT shot_revision FROM job_meta WHERE id = 1")
+      doAssert d.commitJobFile(again).status == jfsApplied
+      doAssert d.scalar("SELECT expected_sources FROM job_receiver") == 2,
+        "the same receiver file added after Clear did not count"
       discard d
 
     block skippedCreditsNothing:

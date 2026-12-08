@@ -147,8 +147,9 @@ zeros is not stored); otherwise the receivers keep their counts and carry the es
 errors, and a partial shot's plan moves in its bins with the unknown share in each bin's
 signed balance, which the inverse change takes back. The S rows keep their figures: the
 summaries filter on the current validity. Clear shot log drops every shot's credit
-(`dropShotCredit`): the receivers' counts become unmeasured and the fold bins go; the plans
-and the files a receiver row lists stay. Each move advances the count revision.
+(`dropShotCredit`): the receivers' counts become unmeasured, the fold bins go, and the
+files a row lists go with them, so the same file added again counts; the plans stay.
+Each move advances the count revision.
 
 ## Job counts on a relation change
 

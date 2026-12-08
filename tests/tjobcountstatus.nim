@@ -328,7 +328,7 @@ proc main*() =
 
     block clearAndReopen:
       # Reopening changes nothing and a change after it moves as before; Clear drops
-      # every shot's credit and keeps the plans and the files a receiver row lists.
+      # every shot's credit and the files a receiver row lists, and keeps the plans.
       let path = dir / "clear.vsdb"
       var (d, g) = seeded(path)
       d.exec "UPDATE job_receiver SET template_sources = 3"
@@ -345,8 +345,8 @@ proc main*() =
         "OR loaded_sources IS NOT NULL OR traces IS NOT NULL OR error_clipped IS NOT NULL") == 0,
         "Clear left the receivers' shot counts"
       doAssert d.num("SELECT count(*) FROM job_bin") == 0, "Clear left the fold"
-      doAssert d.num("SELECT count(*) FROM job_owner_file WHERE side = 1") == 1,
-        "Clear dropped the files a receiver row lists"
+      doAssert d.num("SELECT count(*) FROM job_owner_file WHERE side = 1") == 0,
+        "Clear kept the files a receiver row lists"
       doAssert d.rcv(1, "template_sources") == 3, "Clear dropped the plan"
       d.close()
 

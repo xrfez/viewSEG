@@ -603,12 +603,14 @@ proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
 proc dropShotCredit*(db: Database) =
   ## Every shot leaves the table: the R rows' figures, which count valid shots only,
   ## become unmeasured with their errors, and the fold bins go. The plans
-  ## (`template_sources`) and the files a receiver row lists stay. Moves the count
-  ## revision. Caller holds the transaction.
+  ## (`template_sources`) stay. The files a row lists go with the counts they came
+  ## from, so the same file added again counts. Moves the count revision. Caller
+  ## holds the transaction.
   var sql = "UPDATE job_receiver SET expected_sources = NULL, loaded_sources = NULL, " &
     "error_expected = NULL, error_loaded = NULL"
   for m in MovedFigures: sql.add ", " & m.r & " = NULL, " & m.err & " = NULL"
   db.exec sql
   db.exec "DELETE FROM job_receiver_part"
   db.exec "DELETE FROM job_bin"
+  db.exec "DELETE FROM job_owner_file"
   db.exec "UPDATE job_meta SET count_revision = count_revision + 1 WHERE id = 1"

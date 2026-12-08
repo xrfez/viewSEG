@@ -514,7 +514,8 @@ proc mergeShotLog*(db: Database; input: ShotInput; answer: ShotAnswer;
 proc clearShotTable*(db: Database) =
   ## Empties the shot table: every shot with its cells and results, and the column
   ## catalogue. Moves the shot table's revision. No shot counts any more, so the R
-  ## rows and the fold drop what the shots gave them (`dropShotCredit`).
+  ## rows, the fold and the files those counts came from drop what the shots gave
+  ## them (`dropShotCredit`).
   db.alone "clearShotTable":
     db.dropShotCredit()
     db.exec "DELETE FROM job_source"
