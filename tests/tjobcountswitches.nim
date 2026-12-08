@@ -300,7 +300,10 @@ proc main*() =
       for i in order:
         let d = decide(jgkReceiver, switches, held, [X, B], Ids[i], held)
         owner = owner.after(d.owner, days[i].receivers[receiver])
-        for time, counts in days[i].sources:
+        for shot in 1 .. Shots:
+          let time = int64(shot) * 1_000_000
+          if time notin days[i].sources: continue
+          let counts = days[i].sources[time]
           let action = destinationAction(switches.sources, inFile = true,
             reached = time in sources, d.called)
           sources[time] = sources.getOrDefault(time).after(action, counts)
@@ -322,7 +325,10 @@ proc main*() =
       for i in 0 .. 1:
         let d = decide(jgkReceiver, both, [X, B], [X, B], Ids[i], earlier)
         doAssert d.owner == jraKeep and d.destinations
-        for time, counts in days[i].sources:
+        for shot in 1 .. Shots:
+          let time = int64(shot) * 1_000_000
+          if time notin days[i].sources: continue
+          let counts = days[i].sources[time]
           let action = destinationAction(jswOverwrite, inFile = true, reached = time in sources,
             d.called)
           sources[time] = sources.getOrDefault(time).after(action, counts)
