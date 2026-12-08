@@ -5,7 +5,7 @@
 ##
 ## Needs a display.
 
-import std/[math, monotimes, options]
+import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/core/app/mapcounts
 import viewSEG/core/store/db
