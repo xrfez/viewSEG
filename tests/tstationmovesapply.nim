@@ -6,7 +6,8 @@
 ## The Headers window (Trace tab and a trace table sorted by receiver X) shows
 ## the move without the selection changing. A project whose survey cannot be
 ## restored still applies its moves to a file opened after that, and to one
-## opened while the restore was still running.
+## opened while the restore was still running. Those moves are in the project's
+## records database, so that project is made with a records home.
 ##
 ## Seen to fail: with `applyFileMoves` returning 0 before it called `applyMoves`,
 ## `n == 6` (traces changed: 0). With `followInspect` comparing only the join
@@ -201,6 +202,7 @@ proc main*() =
     let job = fx.dir / "Job"
     let survey = fx.surveySps()
     var st = initAppState()
+    st.rememberFilesIn(fx.dir / "config")
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut), "not shown"
     st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
@@ -231,6 +233,7 @@ proc main*() =
       removeFile(job.partOf(SurveyStoreName))
       removeDir(job / "survey")
       var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject and st.project.survey == srFailed),
         "the missing survey did not fail: " & $st.project.survey & " " & st.project.surveyNote
@@ -255,6 +258,7 @@ proc main*() =
       defer: setJobHook(nil)
       holdStep(phase)
       var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject and st.project.survey == srLoading and
         inStep(phase).len > 0), "the restore did not wait"
