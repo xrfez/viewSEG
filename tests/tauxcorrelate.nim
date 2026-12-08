@@ -31,6 +31,8 @@
 ## With plot positions taken from a correlated copy, CF was missing at raw auxiliary position 5.
 ## With plot marks rebuilt each frame, steady lookups allocated for an unmarked record and
 ## for a marked record.
+## With the wait for no job to be active left out, a records look still running in the
+## background counted its allocations: "steady unmarked plot lookups allocated" (2 and 2).
 
 import std/[math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -181,6 +183,8 @@ proc checkSteadyLookup(st: AppState; cache: var AuxPlotCache; source, count: int
     message: string) =
   cache.refreshAuxPlotMarks(st, source, 0)
   doAssert cache.auxPlotMarks.len == count
+  # getAllocStats counts every thread: a job still running (the records look) would count too
+  doAssert waitUntil(st.jobs.active.len == 0)
   let before = getAllocStats()
   for i in 0 ..< 10:
     cache.refreshAuxPlotMarks(st, source, 0)
