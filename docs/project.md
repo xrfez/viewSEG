@@ -175,8 +175,9 @@ after the project accepts it. A later fill of the same survey with no O retains 
 stored counts for surviving receivers. A new survey with no O records clears the
 old counts even if it omits R.
 Clear survey deletes both preplots and those receiver rows in one transaction. Shot-log rows stay and their
-template totals become NULL. A shot log stored
-while a survey is loaded sets `template_receivers` again after its merge. When there is no
+template totals become NULL. A shot-log
+import committed while a survey is loaded sets `template_receivers` again after its merge;
+a save, edit or re-map of a loaded log does not. When there is no
 project, the project has no id, or the project closes before that request is sent, nothing
 is written there. One written by an older version of the program is renamed beside it as
 `records-old-schema-<version>.vsdb` (a free name such as
