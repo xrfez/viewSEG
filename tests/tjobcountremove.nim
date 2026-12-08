@@ -6,11 +6,13 @@
 ##
 ## Seen to fail: with every owner debited, "a file debited an owner it is not
 ## attributed to". With each shot debited a part's `expected` too, "removing one
-## part of a split receiver took the called pairs off its shots".
+## part of a split receiver took the called pairs off its shots". With every
+## destination debited, "a remove debited the calls of a shot another file replaced
+## since".
 
 import std/[os, tables]
 import viewSEG/core/store/db
-import viewSEG/core/qualityreport
+import viewSEG/core/[components, qualityreport]
 import viewSEG/core/records/[jobcountrows, jobcountswitches, jobcountwrite, queries, schema]
 
 proc tempFolder(): string =
@@ -53,6 +55,12 @@ proc figures(expected, loaded, traces: int64; rms = 0.0; weight = 0'i64): JobCou
   result.all.nonKilled = traces
   result.all.rmsSum = rms
   result.all.rmsCount = weight
+
+proc seen(expected, loaded, traces: int64): JobCountRow =
+  ## `figures` with every trace in one named component, as the stored row keeps them.
+  result = figures(expected, loaded, traces)
+  result.components[ckVertical].traces = traces
+  result.components[ckVertical].nonKilled = traces
 
 proc shotFile(token: int64; ordinal, files: int; content: ContentId; time: int64;
     counts: JobCountRow; grid = 0'i64; bins: seq[JobBinDelta] = @[];
@@ -188,6 +196,41 @@ proc main*() =
         "removing the last part left the called pairs"
       doAssert d.scalar("SELECT sum(loaded_receivers) FROM job_source") == 0
       doAssert d.scalar("SELECT expected_sources FROM job_receiver") == 0
+      discard d
+
+    block ownerReplacedSince:
+      # A two-shot file whose second shot another file replaced since: removing it
+      # takes off only the first shot's calls and bins.
+      let d = open(dir / "since.vsdb", RecordsAppId, Migrations)
+      let g = d.grid()
+      let a = d.content(1)
+      let b = d.content(2)
+      d.shot(1000)
+      d.shot(2000)
+      d.station(1.0, 1.0)
+      d.station(2.0, 2.0)
+      var two = shotFile(1, 0, 1, a, 1000, seen(1, 1, 1), g,
+        @[JobBinDelta(bin: 1, fold: 1, owner: 0), JobBinDelta(bin: 2, fold: 1, owner: 1)])
+      two.owners.add JobKeyedRow(shot: 2000, counts: seen(1, 1, 1))
+      two.destinations = @[
+        JobKeyedRow(line: 1.0, point: 1.0, counts: seen(1, 1, 1), bin: 1, owner: 0),
+        JobKeyedRow(line: 2.0, point: 2.0, counts: seen(1, 1, 1), bin: 2, owner: 1)]
+      doAssert d.commitJobFile(two).status == jfsApplied
+      var other = shotFile(2, 0, 1, b, 2000, seen(1, 1, 1), g,
+        @[JobBinDelta(bin: 2, fold: 1)])
+      other.destinations = @[JobKeyedRow(line: 2.0, point: 2.0, counts: seen(1, 1, 1),
+        bin: 2)]
+      doAssert d.commitJobFile(other).status == jfsApplied
+      let gone = d.removeJobFiles(JobFileRemove(grid: g, files: @[take(a, two.owners,
+        destinations = two.destinations, bins = two.bins)]))
+      doAssert gone[0].status == jfsApplied, $gone[0]
+      doAssert d.scalar("SELECT loaded_sources FROM job_receiver WHERE line = 1") == 0
+      doAssert d.scalar("SELECT loaded_sources FROM job_receiver WHERE line = 2") == 1,
+        "a remove debited the calls of a shot another file replaced since"
+      doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = 2000") == 1
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 0
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 2") == 1,
+        "a remove took off the bins of a shot another file replaced since"
       discard d
 
     block notAttributed:

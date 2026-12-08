@@ -10,10 +10,13 @@
 ## selection step again writes nothing. A selection continues at the next step not
 ## yet committed.
 ##
-## A remove debits only owners that table attributes the file to. One part of a
-## split receiver comes off without the called pairs the other part still holds,
-## on the receiver and on each shot it calls: only what that part saw is taken off.
-## A moved copy is the same content. Changed bytes and a file that could not be
+## A replaced owner's old share comes from that owner's row and is spread over its
+## own calls.
+##
+## A remove debits only owners that table attributes the file to, and only their
+## calls and bins. One part of a split receiver comes off without the called pairs
+## the other part still holds, on the receiver and on each shot it calls: only what
+## that part saw is taken off. A moved copy is the same content. Changed bytes and a file that could not be
 ## read are not debited. A destination reset after the file was counted, and a
 ## mixed append, are charged as error instead of subtracted.
 
@@ -471,6 +474,16 @@ proc putBins(db: Database; grid: int64; changes: Table[int, JobBinChange]) =
     st.bindFloat(5, change.error)
     discard st.step()
 
+proc merge(into: var Table[int, JobBinChange]; change: Table[int, JobBinChange]) =
+  for bin, c in change:
+    var sum = into.getOrDefault(bin)
+    sum.fold += c.fold
+    sum.error += c.error
+    if sum.fold == 0 and sum.error == 0:
+      into.del bin
+    else:
+      into[bin] = sum
+
 proc clearBins(db: Database; grid: int64) =
   let st = db.prepare("DELETE FROM job_bin WHERE grid_id = ?1")
   st.bindInt(1, grid)
@@ -568,10 +581,6 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   let rev = db.selectionRev + 1
   let side = sideOf(file.kind)
   let destSide = otherSide(file.kind)
-  var foldAction = jfaSkip
-  var debitOwner = JobStoredRow()
-  var haveDebit = false
-  var oldBins: seq[int] = @[]
   var steps = newSeq[OwnerStep](file.owners.len)
   for k, row in file.owners:
     let id = db.ownerId(side, row)
@@ -584,13 +593,6 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
       earlier, file.freshFold)
     let before = db.readRow(side, id)
     steps[k] = OwnerStep(id: id, decision: decision, before: before)
-    if decision.debit and not haveDebit:
-      debitOwner = before
-      haveDebit = true
-    if decision.fold == jfaReplace or (decision.fold == jfaAdd and foldAction != jfaReplace):
-      foldAction = decision.fold
-      if not haveDebit:
-        debitOwner = before
     if decision.owner != jraKeep:
       let written = applied(before, rowChange(before, decision.owner, row.counts))
       db.writeRow(side, id, written)
@@ -610,6 +612,14 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   if file.failAfter == 1:
     raise newException(StoreError, "injected failure after the owner side")
   let destSwitch = destinationSwitch(file.kind, file.switches)
+  # Each owner's calls, in file order: its old share is spread over them.
+  var oldBins = newSeq[seq[int]](steps.len)
+  var position = newSeq[int](file.destinations.len)
+  for i, row in file.destinations:
+    let k = max(row.owner, 0)
+    if k < steps.len:
+      position[i] = oldBins[k].len
+      oldBins[k].add row.bin
   for i, row in file.destinations:
     let step = steps.stepOf(row.owner)
     # A row follows the decision of the owner that calls it: one that skips the
@@ -621,29 +631,29 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
       continue
     let seen = db.isReached(file.token, destSide, id)
     let action = destinationAction(destSwitch, true, seen, step.decision.called)
-    oldBins.add row.bin
     if action == jraKeep:
       continue
     let before = db.readRow(destSide, id)
     var share = JobShare()
-    if haveDebit and action in {jraAdd, jraAddPart} and file.destinations.len > 0:
-      share = oldShare(debitOwner, file.destinations.len, i)
+    if step.decision.debit and action in {jraAdd, jraAddPart}:
+      share = oldShare(step.before, oldBins[max(row.owner, 0)].len, position[i])
     db.writeRow(destSide, id, applied(before, rowChange(before, action, row.counts, share)))
     if action == jraSet:
       db.setFlag(destSide, id, "reset_rev", rev)
     db.markReached(file.token, destSide, id)
   if file.freshFold and file.ordinal == 0 and file.grid > 0:
     db.clearBins(file.grid)
-  if foldAction != jfaSkip:
-    var bins = oldBins
-    if not haveDebit:
-      bins.setLen(0)
-    var incoming = initTable[int, int64]()
-    for b in file.bins:
-      let step = steps.stepOf(b.owner)
-      if step.id != 0 and step.decision.fold != jfaSkip:
-        incoming[b.bin] = incoming.getOrDefault(b.bin) + b.fold
-    db.putBins(file.grid, foldChange(foldAction, incoming, debitOwner, bins))
+  var incoming = newSeq[Table[int, int64]](steps.len)
+  for b in file.bins:
+    let k = max(b.owner, 0)
+    if k < steps.len:
+      incoming[k][b.bin] = incoming[k].getOrDefault(b.bin) + b.fold
+  var bins = initTable[int, JobBinChange]()
+  for k, step in steps:
+    if step.id != 0 and step.decision.fold != jfaSkip:
+      let replaced = if step.decision.debit: oldBins[k] else: @[]
+      bins.merge foldChange(step.decision.fold, incoming[k], step.before, replaced)
+  db.putBins(file.grid, bins)
   db.writeMeta(file, rev)
   db.recordApplied(file.token, file.ordinal, int64(file.content), rev)
   JobFileResult(status: jfsApplied, revision: rev)
@@ -686,15 +696,25 @@ proc partIncoming(incoming: JobCountRow; others: int): JobCountRow =
   if others > 0:
     result.expected = 0
 
+type RemoveStep = object
+  ## What a remove did to one owner of the file: `taken` when the file was
+  ## attributed to it, with the files it keeps besides, whether it was a mixed
+  ## append and the revision the file was counted at.
+  taken, mixed: bool
+  kept: int
+  rev: int64
+
+func stepOf(steps: openArray[RemoveStep]; owner: int): RemoveStep =
+  let k = max(owner, 0)
+  if k < steps.len: steps[k] else: RemoveStep()
+
 proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult =
   let links = db.linksOf(int64(file.content))
   if links.len == 0:
     return JobFileResult(status: jfsUnknown, why: "the file's bytes are not a counted file")
   let ownerSide = int(links[0].side)
   var debited = false
-  var mixedAny = false
-  var countedRev = high(int64)
-  var kept = newSeq[int](file.owners.len) # the files each owner holds besides this one
+  var steps = newSeq[RemoveStep](file.owners.len)
   for k, row in file.owners:
     let id = db.ownerId(ownerSide, row)
     if id == 0:
@@ -703,14 +723,10 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
     if not link.yes:
       continue
     debited = true
-    if link.rev < countedRev:
-      countedRev = link.rev
     let before = db.readRow(ownerSide, id)
     let mixed = db.flagOf(ownerSide, id, "mixed_append") == 1
-    if mixed:
-      mixedAny = true
     let others = db.storedFiles(ownerSide, id).len - 1
-    kept[k] = others
+    steps[k] = RemoveStep(taken: true, mixed: mixed, kept: others, rev: link.rev)
     if mixed:
       var charged = before
       charge(charged, row.counts)
@@ -730,15 +746,19 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
     return JobFileResult(status: jfsApplied, revision: db.selectionRev)
   let destSide = 1 - ownerSide
   for row in file.destinations:
+    # Only the calls of an owner the file is still attributed to come off: another
+    # file that replaced an owner since took this one's share off its calls then.
+    let step = steps.stepOf(row.owner)
+    if not step.taken:
+      continue
     let id = db.ownerId(destSide, row)
     if id == 0:
       continue
     let reset = db.flagOf(destSide, id, "reset_rev")
     var dest = db.readRow(destSide, id)
     # While the owner keeps another part, the called pairs stay with it.
-    let k = max(row.owner, 0)
-    let part = partIncoming(row.counts, if k < kept.len: kept[k] else: 0)
-    if reset > countedRev or mixedAny:
+    let part = partIncoming(row.counts, step.kept)
+    if reset > step.rev or step.mixed:
       charge(dest, part)
     else:
       dest = subtractOf(dest, part)
@@ -746,7 +766,8 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
   if grid > 0:
     var incoming = initTable[int, int64]()
     for b in file.bins:
-      incoming[b.bin] = -b.fold
+      if steps.stepOf(b.owner).taken:
+        incoming[b.bin] = incoming.getOrDefault(b.bin) - b.fold
     db.putBins(grid, foldChange(jfaAdd, incoming))
   JobFileResult(status: jfsApplied, revision: db.selectionRev)
 

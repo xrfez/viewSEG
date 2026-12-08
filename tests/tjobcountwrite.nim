@@ -9,7 +9,9 @@
 ## and bins disagree". Without the transaction, "a failure after the owner side
 ## left rows". With destination rows credited whatever their owner decided, "the
 ## same shot file added again credited its receiver"; with bins added the same way,
-## "a shot that skipped its file added its bins".
+## "a shot that skipped its file added its bins". With the first replaced shot's
+## share taken for every destination, "a re-exported two-shot file took one shot's
+## share off for both".
 
 import std/[options, os, strutils, tables]
 import viewSEG/core/store/db
@@ -298,6 +300,35 @@ proc main*() =
         "a shot that skipped its file added its bins"
       doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 2") == 1,
         "a replaced shot's bins were not taken off"
+      discard d
+
+    block reexportedTwoShots:
+      # Other bytes for a two-shot file replace each shot, and each shot's old share
+      # comes off the receiver and bin that shot calls, exactly.
+      let d = open(dir / "reexport.vsdb", RecordsAppId, Migrations)
+      let g = d.grid()
+      let a = d.content(1)
+      let a2 = d.content(2)
+      d.shot(1000)
+      d.shot(2000)
+      d.station(1.0, 1.0)
+      d.station(2.0, 2.0)
+      # Shot 2000 calls its receiver and sees nothing there.
+      var file = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 1000, counts: seen(1, 1, 1)),
+        JobKeyedRow(shot: 2000, counts: seen(1, 0, 0))],
+        @[JobKeyedRow(line: 1.0, point: 1.0, counts: seen(1, 1, 1), bin: 1, owner: 0),
+        JobKeyedRow(line: 2.0, point: 2.0, counts: seen(1, 0, 0), bin: 2, owner: 1)],
+        @[JobBinDelta(bin: 1, fold: 1, owner: 0)])
+      doAssert d.commitJobFile(file).status == jfsApplied
+      file.token = 2
+      file.content = a2
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.loadedAt(1.0) == 1 and d.loadedAt(2.0) == 0,
+        "a re-exported two-shot file took one shot's share off for both"
+      doAssert d.scalar("SELECT sum(expected_sources) FROM job_receiver") == 2
+      doAssert d.flt("SELECT sum(error_loaded) FROM job_receiver") == 0.0
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 1
+      doAssert d.scalar("SELECT count(*) FROM job_bin WHERE crossline = 2") == 0
       discard d
   finally:
     removeDir(dir)

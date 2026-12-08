@@ -147,7 +147,9 @@ called shots, four in one file and six in another, expects ten, and each of thos
 expects it once.
 
 When other bytes replace an owner, the old file's share comes off the appended rows and fold
-bins in full, not clamped to what a row holds: exactly where the totals determine it,
+bins in full, not clamped to what a row holds. Each owner's share is its own row's, spread
+over the calls that owner makes, so a file of several shots takes each shot's share off the
+receivers that shot calls: exactly where the totals determine it,
 otherwise as whole units spread over the calls it is given, so those calls add back to the
 owner, with the rate added to the errors. A call with no bin is counted as not binned, not
 dropped. A row keeps a signed estimated balance. Nothing calls it yet.
@@ -159,7 +161,8 @@ each bin names the owner whose call it is, and follows that owner's decision: an
 owner that skips the file (bytes it already holds) credits nothing there, so a
 two-shot file whose one shot is already in adds only the other. The same step sent
 again writes nothing. A selection that stopped continues at the next file not yet committed.
-Removing a file group debits only owners that file is attributed to. One part of
+Removing a file group debits only owners that file is attributed to, and only their
+calls and bins: a shot another file replaced since lost this file's share then. One part of
 a split receiver comes off without the called pairs another part still holds: the
 receiver and each shot it calls keep their `expected`, and lose only what that part
 saw; the last part takes the called pairs with it. A
