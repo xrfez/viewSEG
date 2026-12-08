@@ -1868,7 +1868,7 @@ func storeFor(state: AppState; path: string): StoreId =
   state.recordsStore
 
 const ImportReplaces* =
-  "This computer's edits, kills and marks, Treat as choices, shot table, job counts, survey stations, station moves and trace rules are replaced, including writes still queued and the undo history. They are dropped with the old database, not replayed onto the new one. Open files show the copy's records, with no restart. The project folder is not changed."
+  "This computer's edits, kills and marks, Treat as choices, shot table, job counts, survey stations, the preplots, station moves and trace rules are replaced, including writes still queued and the undo history. They are dropped with the old database, not replayed onto the new one. Open files show the copy's records, with no restart. The project folder is not changed."
 
 proc folderCopyWhy*(state: AppState): string =
   ## Why Import is off, from the folder copy last looked at on the disk thread. "" when

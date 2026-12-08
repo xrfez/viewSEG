@@ -13,6 +13,8 @@
 ## found no database and the import opened the store again (`closeGivesUp`).
 ## With the confirmation naming only edits, kills and marks, the check of what it
 ## names failed, in the window's question and in the one an agent's import parks.
+## With "the preplots" left out of ImportReplaces, namesReplaced failed the same
+## way: "the preplots is not named".
 
 ## Returning after a copy error or stop leaves the import job marked done.
 import std/[atomics, json, options, os, sequtils, strutils, times]
@@ -128,7 +130,7 @@ const Traces = 200
 
 proc namesReplaced(question: string) =
   for held in ["edits, kills and marks", "Treat as choices", "shot table", "job counts",
-      "survey stations", "station moves", "trace rules"]:
+      "survey stations", "the preplots", "station moves", "trace rules"]:
     doAssert held in question, held & " is not named: " & question
 
 proc main*() =
