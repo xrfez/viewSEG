@@ -458,6 +458,28 @@ proc makeLevels(r: FoldResult; ctx: JobContext; maxCells: int): seq[FoldLevel] =
     peak = halved(if factor == 1: base else: peak, cols, rows, diff)
     (cols, rows, factor) = ((cols + 1) div 2, (rows + 1) div 2, factor * 2)
 
+proc levelsOf*(r: FoldResult; maxCells: int): seq[FoldLevel] =
+  ## The levels of `r`, as `makeLevels` makes them, with no job to cancel. A difference
+  ## keeps the value of the largest magnitude of a block and is coloured with `diffRgba`.
+  let diff = r.kind == fkDifference
+  let lut = lutOf(cmViridis)
+  var (cols, rows, factor) = (r.crosslines, r.inlines, 1)
+  var peak: seq[int32] = @[]
+  let base = r.levelOne
+  while true:
+    var l = FoldLevel()
+    if cols <= maxCells and rows <= maxCells:
+      l = FoldLevel(factor: factor, cols: cols, rows: rows, colours: newSeq[uint32](cols * rows))
+      let src = if factor == 1: base else: peak
+      if diff:
+        for k in 0 ..< src.len: l.colours[k] = diffColour(src[k], r.maxFold)
+      else:
+        for k in 0 ..< src.len: l.colours[k] = lut.foldColour(src[k], r.maxFold)
+    result.add move l
+    if cols == 1 and rows == 1: break
+    peak = halved(if factor == 1: base else: peak, cols, rows, diff)
+    (cols, rows, factor) = ((cols + 1) div 2, (rows + 1) div 2, factor * 2)
+
 func bytes*(r: FoldResult): int =
   ## About how much memory the counts and levels of `r` take.
   result = (r.counts.len + r.planned.len + r.totals.len + r.plannedTotals.len) * 4

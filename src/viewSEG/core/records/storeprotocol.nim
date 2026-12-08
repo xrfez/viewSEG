@@ -7,6 +7,7 @@
 ## when the request was made. A shot-log merge is two of them: `joPlanShots` reads
 ## the plan and writes nothing, `joMergeShots` commits the input with the answer.
 ## A page of the stored job counts is `rqJobCountRead` (`jobCountReadRequest`).
+## A page of the stored fold is `rqFoldTiles` (`foldTileRequest`).
 ##
 ## This module sits below `inbox`, which carries the answers as messages, and below
 ## `storethread`, which makes them.
@@ -14,7 +15,7 @@
 import std/options
 import ../store/db
 import ../[edits, treatas]
-import ./[jobcountread, jobcountwrite, jobqueries, queries]
+import ./[foldread, jobcountread, jobcountwrite, jobqueries, queries]
 
 type
   StoreId* = distinct int32
@@ -158,6 +159,9 @@ type
     rqStationAttr
       ## `readStationAttrs` of `attrAsk` for a project's store (interactive); the answer's
       ## `stationPage`
+    rqFoldTiles
+      ## `readFoldTiles` of `foldAsk` for a project's store (interactive); the answer's
+      ## `foldPage`
     rqBackup ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
     rqInspect ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
@@ -177,6 +181,7 @@ type
     job*: JobPayload           ## `rqJob`: the operation and its rows
     countAsk*: CountAsk        ## `rqJobCountRead`
     attrAsk*: AttrAsk          ## `rqStationAttr`
+    foldAsk*: FoldTileAsk      ## `rqFoldTiles`
     chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
     limit*, offset*: int       ## `rqPage`
     seenBefore*: int64         ## `rqPlan`
@@ -211,6 +216,7 @@ type
     jobFiles*: seq[JobFileResult] ## `rqJob` of `joRemoveFiles`
     countPage*: CountPage ## `rqJobCountRead`
     stationPage*: StationPage ## `rqStationAttr`
+    foldPage*: FoldTilePage ## `rqFoldTiles`
 
 const
   NoStore* = StoreId(0)
@@ -386,6 +392,12 @@ func jobCountReadRequest*(store: StoreId; ask: CountAsk): Request =
   ## when that store is no longer open or is the user's own database. Not a bulk read.
   Request(store: store, kind: rqJobCountRead, countAsk: ask)
 
+func foldTileRequest*(store: StoreId; ask: FoldTileAsk): Request =
+  ## A page of stored fold bins of `store` (`readFoldTiles`). Answered
+  ## `akUnavailable`, and nothing read from another database, when that store is no
+  ## longer open or is the user's own database. Not a bulk read.
+  Request(store: store, kind: rqFoldTiles, foldAsk: ask)
+
 func stationAttrRequest*(store: StoreId; ask: AttrAsk): Request =
   ## A page of stored station figures of `store` (`readStationAttrs`). Answered
   ## `akUnavailable`, and nothing read from another database, when that store is no
@@ -485,6 +497,9 @@ func whyInvalid*(req: Request): string =
       return "a station read names no store"
     if req.attrAsk.component notin -1..3:
       return "a component group is -1 (all) or 0..3, not " & $req.attrAsk.component
+  of rqFoldTiles:
+    if req.store == NoStore:
+      return "a fold read names no store"
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
       rqPage, rqPlan:
     discard

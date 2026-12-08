@@ -1,0 +1,173 @@
+## Stored fold bins (`readFoldTiles`, `app/mapfold`).
+##
+## A page is the shown grid, or the counted grid when none is shown. Pages of one
+## bin continue from the cursor and do not repeat. A cursor of another revision is
+## stale. Before counts start the page is empty. A negative count, a bin outside
+## the grid, and a grid of more than four million bins fail the read. Counts past
+## 32 bits share one scale, and the difference keeps its sign. Reopening the file
+## reads the same bins. A fold read that names no store is refused. The copy the
+## map draws places a bin where `binAt` looks, and the difference is planned less
+## recorded.
+##
+## Seen to fail: with the negative check left out, the negative read raised nothing
+## (`expected raising 'StoreError'`). With `counts_started` not read, `empty` failed
+## `state == cpEmpty` ("no counts yet gave bins"). With the cursor's revision not
+## compared, `stale` failed `state == cpStale` ("a stale cursor was followed"). With
+## the cell cap left out, the 3000×2000 read raised nothing. With `grid_id` read
+## instead of `shown_grid_id`, `shown` failed `first.grid.id == shown` ("shown gave
+## the counted grid"). With a raw `int32` cast, `scale` raised `RangeDefect`
+## (5000000000 notin int32). With the outside-grid check left out, that read raised
+## nothing. With no store check, `noStore` answered "the store thread has stopped",
+## not a refusal.
+
+import std/[math, options, os, strutils]
+import viewSEG/core/inbox
+import viewSEG/core/store/db
+import viewSEG/core/app/mapfold
+import viewSEG/core/app/foldcopy
+import viewSEG/core/foldgrid
+import viewSEG/core/records/[foldread, jobcountread, schema, storeprotocol, storethread]
+
+proc tempFolder(): string =
+  result = getTempDir() / ("tfoldread-" & $getCurrentProcessId())
+  removeDir(result)
+  createDir(result)
+
+proc addGrid(d: Database; x0, y0, az, along, across, firstI, firstX: float64;
+    ni, nc: int): int64 =
+  d.exec "INSERT INTO job_grid(projection, x0, y0, azimuth_deg, bin_along, bin_across, " &
+    "first_inline, first_crossline, inlines, crosslines, made_at) VALUES('local', " &
+    $x0 & ", " & $y0 & ", " & $az & ", " & $along & ", " & $across & ", " &
+    $firstI & ", " & $firstX & ", " & $ni & ", " & $nc & ", 1)"
+  d.lastInsertRowId
+
+proc addBin(d: Database; grid, inline, crossline, fold, planned: int64; error: float64) =
+  d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold, planned, error_fold) VALUES(" &
+    $grid & ", " & $inline & ", " & $crossline & ", " & $fold & ", " & $planned & ", " &
+    $error & ")"
+
+proc start(d: Database; counted, shown: int64; rev = 2'i64) =
+  d.exec "UPDATE job_meta SET counts_started = 1, count_revision = " & $rev &
+    ", shot_revision = 1, grid_id = " & $counted & ", shown_grid_id = " & $shown
+
+proc pump(box: var Inbox; c: var MapFold; th: StoreThread; store: StoreId): bool =
+  var msgs: seq[Msg] = @[]
+  for _ in 0 ..< 200:
+    box.drainInto(msgs)
+    for m in msgs.mitems:
+      if m.kind == mkRecordsPage: discard c.take(m.recAnswer)
+    msgs.setLen 0
+    c.follow(th, store, true)
+    if c.finished or c.failed.len > 0: return true
+    sleep(20)
+  false
+
+proc main*() =
+  let dir = tempFolder()
+  try:
+    block pages:
+      var d = open(dir / "fold.vsdb", RecordsAppId, Migrations)
+      let counted = d.addGrid(0, 0, 0, 10, 10, 1, 1, 2, 2)
+      d.addBin(counted, 1, 1, 9, 9, 0)
+      let shown = d.addGrid(1000, 2000, 0, 10, 20, 10, 20, 3, 3)
+      d.addBin(shown, 10, 20, 1, 4, 0.25)
+      d.addBin(shown, 11, 21, 4, 1, 1.5)
+      d.start(counted, shown)
+      let first = d.readFoldTiles(FoldTileAsk(limit: 1))
+      doAssert first.state == cpPage and first.rows.len == 1, "a page of one bin gave " &
+        $first.rows.len
+      doAssert first.grid.id == shown, "shown gave the counted grid"
+      doAssert first.rows[0].fold == 1 and first.rows[0].inline == 0 and
+        first.rows[0].crossline == 0, "the first bin was not survey 10, 20"
+      doAssert first.next.isSome, "a full page had no cursor"
+      let second = d.readFoldTiles(FoldTileAsk(limit: 1, after: first.next.get))
+      doAssert second.state == cpPage and second.rows.len == 1 and second.next.isNone,
+        "the second page was not the last bin"
+      doAssert second.rows[0].fold == 4 and second.rows[0].inline == 1 and
+        second.rows[0].crossline == 1, "the second bin was not survey 11, 21"
+      d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+      doAssert d.readFoldTiles(FoldTileAsk(limit: 1, after: first.next.get)).state == cpStale,
+        "a stale cursor was followed"
+      d.exec "UPDATE job_meta SET counts_started = 0"
+      doAssert d.readFoldTiles(FoldTileAsk()).state == cpEmpty, "no counts yet gave bins"
+      d.exec "UPDATE job_meta SET counts_started = 1, shown_grid_id = NULL"
+      let countedPage = d.readFoldTiles(FoldTileAsk())
+      doAssert countedPage.grid.id == counted and countedPage.rows.len == 1 and
+        countedPage.rows[0].fold == 9, "with no shown grid the counted grid was not read"
+      d.close()
+      d = open(dir / "fold.vsdb", RecordsAppId, Migrations)
+      d.exec "UPDATE job_meta SET shown_grid_id = " & $shown
+      let again = d.readFoldTiles(FoldTileAsk())
+      doAssert again.rows.len == 2 and again.rows[0].fold == 1 and again.rows[1].fold == 4,
+        "reopening did not read the same bins"
+      d.close()
+
+    block bad:
+      var d = open(dir / "bad.vsdb", RecordsAppId, Migrations)
+      let g = d.addGrid(0, 0, 0, 5, 5, 0, 0, 2, 2)
+      d.addBin(g, 0, 0, -1, 1, 0)
+      d.start(g, g, 1)
+      doAssertRaises StoreError:
+        discard d.readFoldTiles(FoldTileAsk())
+      d.exec "DELETE FROM job_bin"
+      d.addBin(g, 9, 0, 1, 1, 0)
+      doAssertRaises StoreError:
+        discard d.readFoldTiles(FoldTileAsk())
+      let huge = d.addGrid(0, 0, 0, 5, 5, 0, 0, 3000, 2000)
+      d.exec "UPDATE job_meta SET shown_grid_id = " & $huge
+      doAssertRaises StoreError:
+        discard d.readFoldTiles(FoldTileAsk())
+      d.close()
+
+    block scale:
+      var d = open(dir / "scale.vsdb", RecordsAppId, Migrations)
+      let g = d.addGrid(0, 0, 0, 5, 5, 0, 0, 1, 1)
+      d.addBin(g, 0, 0, 5_000_000_000, 2_500_000_000, 0)
+      d.start(g, g, 1)
+      let page = d.readFoldTiles(FoldTileAsk())
+      doAssert page.grid.scale > 1, "a count past 32 bits was not scaled"
+      doAssert page.rows[0].fold == int32(5_000_000_000'i64 div page.grid.scale)
+      doAssert page.rows[0].planned == int32(2_500_000_000'i64 div page.grid.scale)
+      doAssert page.rows[0].fold > page.rows[0].planned, "scale lost the sign"
+      d.close()
+
+    block noStore:
+      let gone = StoreThread().ask(foldTileRequest(NoStore, FoldTileAsk()), 1_000)
+      doAssert gone.kind == akFailed and gone.why.startsWith("refused: "), gone.why
+
+    block drawn:
+      var d = open(dir / "draw.vsdb", RecordsAppId, Migrations)
+      let g = d.addGrid(1000, 2000, 0, 10, 20, 10, 20, 3, 3)
+      d.addBin(g, 11, 21, 4, 1, 1.5)
+      d.start(g, g, 3)
+      d.close()
+      var box = initInbox()
+      let th = newStoreThread(box.poster())
+      let project = th.openStore(dir / "draw.vsdb", skProject)
+      var c = MapFold()
+      doAssert pump(box, c, th, project), "the stored fold was not read"
+      doAssert c.finished, c.failed
+      let actual = c.storedResult(fkActual)
+      doAssert not actual.isNil and actual.ok
+      let (i, j) = (1.0, 1.0)
+      let (x, y) = (actual.x0 + j * actual.binAlong * sin(degToRad(actual.azimuthDeg)) +
+        i * actual.binAcross * cos(degToRad(actual.azimuthDeg)),
+        actual.y0 + j * actual.binAlong * cos(degToRad(actual.azimuthDeg)) -
+        i * actual.binAcross * sin(degToRad(actual.azimuthDeg)))
+      let bin = actual[].binAt(x, y)
+      doAssert bin == 1 * 3 + 1, "binAt does not find the stored bin " & $bin
+      doAssert actual.counts[bin] == 4 and actual.planned[bin] == 1
+      let diff = c.storedResult(fkDifference)
+      doAssert diff.counts[bin] == -3, "difference was not planned less recorded"
+      doAssert "short of the plan" notin diff[].foldText(bin)
+      doAssert "more than planned" in diff[].foldText(bin)
+      doAssert c.errorText(bin) == " (error 1.5)"
+      doAssert actual.levels.len > 0 and actual.levels[0].factor == 1
+      doAssert th.stop()
+
+    echo "tfoldread: ok"
+  finally:
+    removeDir(dir)
+
+when isMainModule:
+  main()

@@ -151,6 +151,7 @@ import app/crsstate
 import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
+import app/mapfold
 import app/[joinreports, surveycount, surveygrids, surveywork]
 import app/refindexask
 import app/relaunch
@@ -1026,6 +1027,7 @@ type
     recordsSaid: bool ## that what is remembered cannot be kept was said
     jobCountPoll: JobCountPoll ## the agent's read of the stored job counts
     mapCounts*: MapCounts ## the map's copy of stored station figures (`app/mapcounts`)
+    mapFold*: MapFold ## the map's copy of the stored fold (`app/mapfold`)
     writeSaid: bool ## that a write failed was said (until a write is made)
     shotStoreJobs: seq[JobId]
       ## template totals of the shot table and clears of it still listed
@@ -1998,6 +2000,22 @@ proc followMapCounts*(state: var AppState; by: ColourBy; side, component: int) =
   ## Makes the copy if it does not exist yet, then keeps it in step.
   if state.mapCounts.isNil: state.mapCounts = MapCounts()
   syncMapCounts(state, by, side, component)
+
+proc syncMapFold(state: AppState; on: bool) =
+  if state.mapFold.isNil: return
+  if not state.recordsOn or state.recordsPath == state.userRecordsPath:
+    state.mapFold.noteClosed()
+  else:
+    state.mapFold.follow(state.records, state.recordsStore, on)
+
+proc followMapFold*(state: AppState; on: bool) =
+  ## Keeps an existing stored-fold copy in step. A user database is not read.
+  syncMapFold(state, on)
+
+proc followMapFold*(state: var AppState; on: bool) =
+  ## Makes the copy if it does not exist yet, then keeps it in step.
+  if state.mapFold.isNil: state.mapFold = MapFold()
+  syncMapFold(state, on)
 
 proc pollJobCounts*(state: var AppState; ask: CountAsk): CountPollAnswer =
   ## A page of the stored job counts of the records database open now, for the agent
@@ -7349,6 +7367,8 @@ proc takeRecords(state: var AppState; m: sink Msg) =
   of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
     if m.kind == mkRecordsPage and not state.mapCounts.isNil:
       discard state.mapCounts.take(m.recAnswer)
+    if m.kind == mkRecordsPage and not state.mapFold.isNil:
+      discard state.mapFold.take(m.recAnswer)
     if m.kind == mkRecordsPage and state.jobCountPoll.take(state.records, m.recAnswer): return
     if m.kind == mkRecordsPage:
       for tab in state.jobCounts.tabs.mitems:
@@ -7382,6 +7402,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
   of mkRecordsChanged:
     let ch = m.recChange
     if not state.mapCounts.isNil: state.mapCounts.noteExternal(ch.store)
+    if not state.mapFold.isNil: state.mapFold.noteExternal(ch.store)
     if ch.store == state.recordsStore and state.recordsOn:
       var ids: seq[ContentId] = @[]
       for c in state.bound.keys:

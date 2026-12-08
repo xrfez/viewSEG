@@ -103,7 +103,8 @@ import std/[atomics, locks, monotimes, options, os, times]
 import ../[inbox, log, threads, timedwait]
 import ../filesystem
 import ../store/db
-import ./[jobcountread, jobcountwrite, jobqueries, queries, schema, storeprotocol, travelnames, travelstore]
+import ./[foldread, jobcountread, jobcountwrite, jobqueries, queries, schema, storeprotocol,
+  travelnames, travelstore]
 
 const
   StoreStopWait* = initDuration(seconds = 5)
@@ -299,7 +300,7 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
   of rqBulkWrite:
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
-  of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr:
+  of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr, rqFoldTiles:
     Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
   of rqFence, rqOpen, rqClose, rqBackup, rqInspect:
@@ -583,9 +584,9 @@ proc readFor(w: Worker; q: var Queued) =
     w.d.reply(q, ans)
 
 proc countReadTurn(w: Worker; q: var Queued) =
-  ## A page of the stored job counts, or of station figures, of the store the request
-  ## names. Refused, and nothing read, when that store is gone or is the user's own
-  ## database.
+  ## A page of the stored job counts, of station figures, or of fold bins, of the store
+  ## the request names. Refused, and nothing read, when that store is gone or is the
+  ## user's own database.
   let i = w.find(q.req.store)
   let why = w.whyNot(q.req.store, i, false)
   if why.len > 0:
@@ -597,6 +598,8 @@ proc countReadTurn(w: Worker; q: var Queued) =
     try:
       if q.req.kind == rqStationAttr:
         ans.stationPage = w.slots[i].db.readStationAttrs(q.req.attrAsk)
+      elif q.req.kind == rqFoldTiles:
+        ans.foldPage = w.slots[i].db.readFoldTiles(q.req.foldAsk)
       else:
         ans.countPage = w.slots[i].db.readJobCounts(q.req.countAsk)
     except CatchableError as e:
@@ -871,7 +874,7 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
     of rqInspect:
       w.inspectTurn(batch[i])
       inc i
-    of rqJobCountRead, rqStationAttr:
+    of rqJobCountRead, rqStationAttr, rqFoldTiles:
       w.countReadTurn(batch[i])
       inc i
     else:

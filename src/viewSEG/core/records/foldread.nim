@@ -1,0 +1,141 @@
+## Stored fold bins read as bounded pages (`schema` step 5). The grid is
+## `job_meta.shown_grid_id`, or `grid_id` when that is unset. A page is at most
+## `MaxFoldPage` occupied bins, continued from a `FoldCursor`, bound to the
+## revision it was read at. Counts are checked 64-bit integers and scaled into
+## `int32` by one scale for the whole grid, the same scale for fold and planned,
+## so a difference keeps its sign. A negative count fails the read. A grid of
+## more than `MaxFoldCells` bins is refused: the map does not build a dense copy
+## of it. Not called on the UI thread (`rqFoldTiles`).
+##
+## `job_bin.inline` and `crossline` are the survey numbers. Index 0 is
+## `first_inline` / `first_crossline` (step 1). The first bin's centre is the
+## grid's `(x0, y0)`.
+
+import std/[math, options]
+import ../store/db
+import ./jobcountread
+
+const
+  MaxFoldPage* = 8192       ## the most occupied bins one page holds
+  MaxFoldCells* = 4_000_000 ## the most bins a dense copy may hold
+
+type
+  FoldCursor* = object
+    ## Where the next page starts: after the bin given last. The default is the first page.
+    started*: bool
+    revision*: CountRevision
+    inline*, crossline*: int64 ## the last bin's survey numbers
+
+  FoldTile* = object
+    ## One occupied bin, counts already scaled into `int32`.
+    inline*, crossline*: int ## the bin's place in the grid, from 0
+    fold*, planned*: int32
+    error*: float64          ## `error_fold`, in its own units
+
+  StoredGrid* = object
+    ## The grid the page was read from. `id` 0: none is shown.
+    id*: int64
+    x0*, y0*: float64    ## the centre of the first bin
+    azimuthDeg*: float64 ## degrees clockwise from north: the crossline axis
+    binAlong*, binAcross*: float64
+    firstInline*, firstCrossline*: float64
+    inlines*, crosslines*: int
+    scale*: int64        ## display count = stored count div `scale`; 1 when every count fits
+
+  FoldTilePage* = object
+    ## One page of occupied bins, bound to `revision`.
+    state*: CountState
+    revision*: CountRevision
+    grid*: StoredGrid
+    rows*: seq[FoldTile]
+    next*: Option[FoldCursor]
+
+  FoldTileAsk* = object
+    ## A page of stored bins to read.
+    limit*: int = 2000
+    after*: FoldCursor
+
+proc scaleOf(maxv: int64): int64 =
+  ## The integer every count of a grid is divided by so the largest fits in `int32`.
+  if maxv <= int64(high(int32)): 1
+  else: (maxv + int64(high(int32)) - 1) div int64(high(int32))
+
+proc placeOf(number: int64; first: float64; count: int; what: string): int =
+  let i = number - int64(round(first))
+  if i < 0 or i >= int64(count):
+    raise newException(StoreError, "a stored bin is outside the grid (" & what & ")")
+  int(i)
+
+proc readFoldTiles*(db: Database; ask: FoldTileAsk): FoldTilePage =
+  ## One page of the stored fold, in one read snapshot. Not called inside a
+  ## transaction. A cursor of another revision is `cpStale`. Before the first add
+  ## the page is `cpEmpty`. A negative fold or planned count, or a grid of more
+  ## than `MaxFoldCells` bins, is a `StoreError`.
+  doAssert not db.inTransaction, "readFoldTiles: already in a transaction"
+  db.exec "BEGIN"
+  try:
+    let meta = db.prepare("SELECT counts_started, count_revision, shot_revision, " &
+      "grid_id, shown_grid_id FROM job_meta WHERE id = 1")
+    doAssert meta.step(), "job_meta has no row"
+    result.revision = CountRevision(counts: meta.columnInt(1), shots: meta.columnInt(2))
+    if meta.columnInt(0) == 0:
+      result.state = cpEmpty
+    elif ask.after.started and ask.after.revision != result.revision:
+      result.state = cpStale
+    else:
+      result.state = cpPage
+      let shown = not meta.columnIsNull(4)
+      let counted = not meta.columnIsNull(3)
+      if not shown and not counted: return
+      let gridId = if shown: meta.columnInt(4) else: meta.columnInt(3)
+      let g = db.prepare("SELECT x0, y0, azimuth_deg, bin_along, bin_across, " &
+        "first_inline, first_crossline, inlines, crosslines FROM job_grid WHERE id = ?1")
+      g.bindInt(1, gridId)
+      if not g.step():
+        raise newException(StoreError, "the stored fold grid is missing")
+      let (inlines, crosslines) = (g.columnInt(7), g.columnInt(8))
+      if inlines < 0 or crosslines < 0 or inlines > int64(high(int)) or
+          crosslines > int64(high(int)):
+        raise newException(StoreError, "the stored fold grid is not a size a map can draw")
+      if inlines > 0 and crosslines > MaxFoldCells div inlines:
+        raise newException(StoreError, "the stored grid has more bins than a map may draw")
+      result.grid = StoredGrid(id: gridId, x0: g.columnFloat(0), y0: g.columnFloat(1),
+        azimuthDeg: g.columnFloat(2), binAlong: g.columnFloat(3), binAcross: g.columnFloat(4),
+        firstInline: g.columnFloat(5), firstCrossline: g.columnFloat(6),
+        inlines: int(inlines), crosslines: int(crosslines), scale: 1)
+      let bad = db.prepare("SELECT 1 FROM job_bin WHERE grid_id = ?1 AND " &
+        "(fold < 0 OR planned < 0) LIMIT 1")
+      bad.bindInt(1, gridId)
+      if bad.step():
+        raise newException(StoreError, "a stored fold count is negative")
+      let peak = db.prepare("SELECT MAX(fold), MAX(planned) FROM job_bin WHERE grid_id = ?1")
+      peak.bindInt(1, gridId)
+      var maxv = 0'i64
+      if peak.step():
+        if not peak.columnIsNull(0): maxv = max(maxv, peak.columnInt(0))
+        if not peak.columnIsNull(1): maxv = max(maxv, peak.columnInt(1))
+      result.grid.scale = scaleOf(maxv)
+      let limit = clamp(ask.limit, 1, MaxFoldPage)
+      let st = db.prepare("SELECT inline, crossline, fold, planned, error_fold " &
+        "FROM job_bin WHERE grid_id = ?1 AND (?2 = 0 OR (inline, crossline) > (?3, ?4)) " &
+        "ORDER BY inline, crossline LIMIT ?5")
+      st.bindInt(1, gridId)
+      st.bindInt(2, if ask.after.started: 1 else: 0)
+      st.bindInt(3, ask.after.inline)
+      st.bindInt(4, ask.after.crossline)
+      st.bindInt(5, limit + 1)
+      var last = FoldCursor()
+      while result.rows.len < limit and st.step():
+        let (il, xl) = (st.columnInt(0), st.columnInt(1))
+        result.rows.add FoldTile(
+          inline: placeOf(il, result.grid.firstInline, result.grid.inlines, "inline"),
+          crossline: placeOf(xl, result.grid.firstCrossline, result.grid.crosslines,
+            "crossline"),
+          fold: int32(st.columnInt(2) div result.grid.scale),
+          planned: int32(st.columnInt(3) div result.grid.scale),
+          error: st.columnFloat(4))
+        last = FoldCursor(started: true, revision: result.revision, inline: il, crossline: xl)
+      if result.rows.len == limit and st.step():
+        result.next = some(last)
+  finally:
+    db.rollbackQuietly()
