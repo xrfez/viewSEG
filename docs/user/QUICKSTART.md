@@ -472,8 +472,8 @@ keeps the place you last gave it. It has three tabs.
   not measured, and a figure after ± is its stored error. 200 rows show at a time
   (**Previous**, **Next**); counts that change take the list back to its first page.
   **Export CSV...** on this tab writes every row of the list as chosen, not only the page
-  shown. If the counts change while it writes, nothing is written and it says to export
-  again.
+  shown. It does not write over a file open in viewSEG. If the counts change while it
+  writes, nothing is written and it says to export again.
 
 The File and Folder tabs and Trace quality's measure a selection once: when both windows
 look at the same file or folder with the same choices, one scan serves both.
@@ -484,7 +484,7 @@ records that have no relation record to be checked against, and (Folder tab) **N
 checked** the continuous recordings and the files whose kind is not told. A box narrows the rows by line or point. Click a
 column header to sort by it (again for the other way; Shift-click adds a column).
 **Export CSV...** writes the rows of the table on screen (`receiverLine,receiverPoint,missing`, or `sourceLine,sourcePoint,missing` for receiver gathers): with
-words in the filter box, only the rows they let through. **statistics in a second file**
+words in the filter box, only the rows they let through. It does not write over a file the scan read or one open in viewSEG. **statistics in a second file**
 also writes the figures of the whole result beside it, with `-statistics` before the
 extension and the filter text in its last column.
 

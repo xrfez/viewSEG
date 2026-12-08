@@ -45,6 +45,8 @@ const
   SuggestedName* = "missing-traces.csv"
   Written* = "Wrote the CSV."
   ExportFailed* = "The CSV could not be written."
+  ExportIsData* = "The CSV was not written: that file is one the scan read, or one that is " &
+    "open in viewSEG."
   NoRows* = "Nothing to show."
   NoneSkipped* = "No file was skipped."
   NoneUnmatched* = "No record was left unmatched."

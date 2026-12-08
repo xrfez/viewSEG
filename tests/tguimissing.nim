@@ -36,8 +36,12 @@
 ##
 ## The Database tab says when there are no counts (before the first, and after they are
 ## cleared), lists stored rows of files never opened, takes the shots' percentage from valid
-## shots only, and exports the rows its filter keeps. Seen to fail: with the totals taken from
-## the filtered rows (`jobcounttabs.refresh`), "stored counts appear" did not happen.
+## shots only, and exports the rows its filter keeps. Export CSV onto the open seismic file
+## is refused, on the File tab and on the Database tab, and the file is unchanged. Seen to
+## fail: with the totals taken from the filtered rows (`jobcounttabs.refresh`), "stored counts
+## appear" did not happen; with the File export's open-file check left out, "the File tab
+## does not write the CSV over the file shown" replaced the file; with the Database export's
+## check left out, "the CSV is not written over an open data file" replaced the file.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -243,6 +247,18 @@ proc main*() =
         doAssert f.has("missing.statsbox")
         doAssert f.savePng(shots / "missing-file.png"), "file shot was not written"
     step("the File tab: statistics and the receiver line, point, Missing", showFile, fileStats)
+
+    var fileBytes = ""
+    var fileShown = ""
+    step("the File tab does not write the CSV over the file shown",
+      proc (f: FrameInfo) =
+      fileShown = f.core.sessions[0].diskPath
+      fileBytes = readFile(fileShown)
+      answer = @[fileShown]
+      f.click(f.markOf("missing.export").centre),
+      proc (f: FrameInfo): bool =
+      result = f.has("missing.exported " & ExportIsData) or readFile(fileShown) != fileBytes
+      if result: doAssert readFile(fileShown) == fileBytes, "the data file was replaced")
 
     proc folderTab(f: FrameInfo) = f.click(f.markOf("missing.tab Folder").centre)
     proc folderIdle(f: FrameInfo): bool =
@@ -633,6 +649,17 @@ proc main*() =
         doAssert lines[1].startsWith("line,point,planned,expected,loaded,missing,"), lines[1]
         doAssert lines[2].startsWith("10.0,1.0,,10,7,3,") and
           lines[3].startsWith("10.0,3.0,,10,7,3,"), $lines)
+    var shownBytes = ""
+    var shownFile = ""
+    step("the CSV is not written over an open data file",
+      proc (f: FrameInfo) =
+      shownFile = f.core.sessions[0].diskPath
+      shownBytes = readFile(shownFile)
+      answer = @[shownFile]
+      f.click(f.markOf("missing.db.export").centre),
+      proc (f: FrameInfo): bool =
+      result = f.has("missing.exported " & ExportIsData) or readFile(shownFile) != shownBytes
+      if result: doAssert readFile(shownFile) == shownBytes, "the data file was replaced")
     step("cleared counts are said to be none",
       proc (f: FrameInfo) = clearJobCounts(f.core.recordsFile),
       proc (f: FrameInfo): bool =

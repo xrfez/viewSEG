@@ -34,6 +34,7 @@ type
     side*: StationSide                ## which stations the rows are: the CSV's header says
     withStats*, live*: bool
     database*: Option[DatabaseExport] ## the Database tab's rows instead of `rows`
+    taken*: seq[string]               ## normalised paths an export must not replace
 
   Scan = object
     ## One tab's job and what it answered.
@@ -381,7 +382,8 @@ proc consider(ui: var MissingUi; st: var AppState) =
 proc startExport*(ui: var MissingUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown
   ## then, and the statistics beside it when asked. `path` gains ".csv" when
-  ## it has no extension.
+  ## it has no extension. A file the scan read, or one open in viewSEG, is not
+  ## written: the window says so, and the file is left as it was.
   if not ui.ask.live: return
   let ask = ui.ask
   ui.ask.live = false
@@ -394,10 +396,15 @@ proc startExport*(ui: var MissingUi; st: AppState; path: string) =
   let spec = JobSpec(title: "Export missing traces", lane: jlBackground, reads: @[])
   if ask.database.isSome:
     let d = ask.database.get
-    ui.exportJob = st.jobs.submit(spec, jobCountsCsv(d.dbPath, dest, d.head, d.ask))
+    if normalizedPath(dest) in ask.taken:
+      ui.status = ExportIsData
+    else:
+      ui.exportJob = st.jobs.submit(spec, jobCountsCsv(d.dbPath, dest, d.head, d.ask))
     return
   ui.exportJob = st.jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
+    if normalizedPath(dest) in ask.taken or normalizedPath(beside) in ask.taken:
+      raise newException(IOError, ExportIsData)
     writeCsv(dest, stationsCsv(ask.rows, ask.side))
     if ask.withStats: writeCsv(beside, statsCsv(ask.stats, ask.filter)))
 
@@ -549,8 +556,12 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
       marks.mark("missing.message " & KilledNote)
     if igButton(ExportButton.cstring, ImVec2_c(x: 0, y: 0)):
       let text = filterText(ui.filter)
+      var taken: seq[string] = @[]
+      if s.sink != nil: taken = s.sink.result.paths
+      for session in st.sessions: taken.add normalizedPath($session.diskPath)
       ui.ask = ExportAsk(rows: shownRows(side.rows, text), stats: side.stats,
-        side: side.stats.side, filter: text, withStats: ui.withStats, live: true)
+        side: side.stats.side, filter: text, withStats: ui.withStats, taken: taken,
+        live: true)
       out0.exportAsked = true
       out0.exportPath = (if folderTab and st.settings.missing.folder.len > 0:
         st.settings.missing.folder else: st.shownPath.parentDir) / SuggestedName
@@ -651,7 +662,7 @@ proc drawMissing*(ui: var MissingUi; title: string; st: var AppState;
     marks.markWindow("missing")
     if ui.status.len > 0:
       igTextUnformatted(ui.status.cstring, nil)
-      marks.mark("missing.exported")
+      marks.mark("missing.exported " & ui.status)
     if igBeginTabBar("##missingtabs", tabFlags):
       marks.mark("missing.tab")
       let fileOn = igBeginTabItem(FileTab.cstring, nil, 0)
@@ -678,7 +689,9 @@ proc drawMissing*(ui: var MissingUi; title: string; st: var AppState;
         ui.tab = mtDatabase
         let asked = ui.database.drawDatabase(st, ctMissing, marks, "missing.db", ExportButton)
         if asked.isSome:
-          ui.ask = ExportAsk(database: asked, live: true)
+          var taken: seq[string] = @[]
+          for session in st.sessions: taken.add normalizedPath($session.diskPath)
+          ui.ask = ExportAsk(database: asked, taken: taken, live: true)
           result.exportAsked = true
           result.exportPath = st.projectDir / SuggestedName
         igEndTabItem()
