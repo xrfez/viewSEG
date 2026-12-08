@@ -28,7 +28,8 @@
 ## (an agent's) is refused at once when the map it used has no time.
 
 import std/[options, strutils]
-import ../[command, jobs, log, shotlog, shotlogjobs]
+import ../[command, jobs, log, shotlog, shotlogjobs, stationmoves, survey]
+import shotcalls
 import shottable
 import ../records/[jobqueries, storeprotocol, storethread]
 
@@ -63,6 +64,8 @@ type
       ## the import's own answer to the question (remove or keep); none asks the user
     calls: ShotCallSource  ## where the merge's worker finds a moved shot's calls; held here
                            ## until the import ends
+    survey: ptr Survey     ## positions for those calls' bins; kept alive until the import ends
+    moves: StationMoves
 
   ShotImport* = object
     ## Shot-log imports between their read and their commit: the first is in hand,
@@ -116,11 +119,13 @@ proc importSummary*(name: string; m: ShotMerge): string =
   if m.duplicates.len > 0: result.add " " & leftOutWords(m.duplicates)
 
 proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: ShotMergePlan;
-    merge: bool; sink: StoreSink; src: ShotCallReader): JobWork =
+    merge: bool; sink: StoreSink; src: ShotCallReader; survey: ptr Survey;
+    moves: StationMoves): JobWork =
   ## The plan, or the merge with the answer `remove` to `plan`, asked of `access.store`.
   ## The input is copied here, on the worker. A cancel before the ask sends nothing.
   ## The step is named so the Jobs window shows which ask is in hand. A merge that
-  ## moves measured shots' counts is asked again with their calls, found here in `src`.
+  ## moves measured shots' counts is asked again with their calls, found here in `src`,
+  ## on the stored grid and `survey`'s positions when `src` names none.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled: return
     ctx.setPhase(if merge: "merging the shot log into the shot table"
@@ -141,7 +146,7 @@ proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: Sh
         if merge: sink.merge = a.shotMerge
         else: sink.plan = a.shotPlan
       asking = sink.ok and merge and sink.merge.needCalls.len > 0 and rounds < CallRounds
-      if asking: calls = callsFor(src, sink.merge.needCalls)
+      if asking: calls = callsWithFold(access, src, sink.merge.needCalls, survey, moves)
 
 proc submit(s: var Staged; jobs: var Jobs; merge: bool; remove = false) =
   ## Asks the plan, or the merge. The merge is the user's ordered write: a project
@@ -153,7 +158,7 @@ proc submit(s: var Staged; jobs: var Jobs; merge: bool; remove = false) =
               else: "Compare " & s.name & " with the shot table"
   s.job = jobs.submit(JobSpec(title: title, lane: jlBackground, exclusive: @[s.held],
     auto: true, userWrite: merge), askWork(s.access, s.read.staged, remove, s.plan,
-    merge, s.sink, s.calls.reader))
+    merge, s.sink, s.calls.reader, s.survey, s.moves))
 
 proc startFirst(imp: var ShotImport; jobs: var Jobs) =
   if imp.staged.len > 0 and imp.staged[0].job == NoJob and imp.staged[0].step == isPlan:
@@ -170,7 +175,8 @@ func mappedTime*(map: ShotLogMap): bool =
 
 proc stage*(imp: var ShotImport; read: sink ShotLogJobResult; name, source: string;
     access: RecordsAccess; held: string; jobs: var Jobs; log: var MessageLog;
-    review = false; answer = none(ShotImportAnswer); calls = ShotCallSource()) =
+    review = false; answer = none(ShotImportAnswer); calls = ShotCallSource();
+    survey: ptr Survey = nil; moves = StationMoves()) =
   ## Stages an import read with its staged input (`read.staged`, not nil), for the store
   ## `access` names; `held` is that database's file. Its plan is asked at once, or
   ## after the imports staged before it. With `review`, the column map is shown first
@@ -179,20 +185,22 @@ proc stage*(imp: var ShotImport; read: sink ShotLogJobResult; name, source: stri
   ## not held for the map, and whose map has neither GPSTB nor Time (UTC), is refused,
   ## said in Messages, and nothing is asked. `answer` (remove or keep) is taken at the
   ## question in place of the user's. `calls` is where the merge finds the calls of a
-  ## measured shot whose status it changes.
+  ## measured shot whose status it changes; `survey` and `moves` place them on the stored
+  ## grid. The caller keeps `survey` alive until the import ends.
   doAssert read.staged != nil, "an import without its staged input"
   doAssert answer != some(siaCancel), "an import's own answer is remove or keep"
   let heldMap = review and not (read.usedLast and mappedTime(read.map))
   if heldMap:
     inc imp.reviews
     imp.staged.add Staged(read: read, name: name, source: source, access: access,
-      held: held, step: isMap, review: imp.reviews, answer: answer, calls: calls)
+      held: held, step: isMap, review: imp.reviews, answer: answer, calls: calls,
+      survey: survey, moves: moves)
   elif not mappedTime(read.map):
     log.add(sevError, LogSource, noTime(name))
     return
   else:
     imp.staged.add Staged(read: read, name: name, source: source, access: access, held: held,
-      answer: answer, calls: calls)
+      answer: answer, calls: calls, survey: survey, moves: moves)
   imp.startFirst(jobs)
 
 proc next(imp: var ShotImport; jobs: var Jobs) =

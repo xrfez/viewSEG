@@ -9,7 +9,8 @@
 ##
 ## What a shot calls is found on a worker (`callsFor`): the receivers its template
 ## names at its station, by the X records for a shot-gather job and by the O records
-## for a receiver-gather job, each with its bin on the job's fold grid. The store
+## for a receiver-gather job, each with its bin on the job's fold grid. When the
+## source names no grid, the worker reads the stored one (`callsWithFold`). The store
 ## names the measured shots a write moves (`flipsOf`); a write that does not carry
 ## calls for each of them writes nothing and names them (`missingCalls`).
 ##
@@ -197,6 +198,19 @@ proc callsFor*(src: ShotCallReader; flips: openArray[ShotFlip]): ShotCallSet =
     for shot in result.shots.mitems:
       src.placeBins(shot, shot.viaX)
       src.placeBins(shot, shot.viaO)
+
+proc callsFor*(src: ShotCallReader; flips: openArray[ShotFlip]; grid: int64;
+    binning: Binning; sources, receivers: Table[(float64, float64), Coordinates]): ShotCallSet =
+  ## As `callsFor`, filling the job grid and the survey positions when `src` has none.
+  ## A grid or a position table already on `src` is kept, so a write that named its own
+  ## is not retargeted.
+  var filled = src
+  if filled.grid == 0 and grid > 0:
+    filled.grid = grid
+    filled.binning = binning
+  if filled.sources.len == 0 and sources.len > 0: filled.sources = sources
+  if filled.receivers.len == 0 and receivers.len > 0: filled.receivers = receivers
+  callsFor(filled, flips)
 
 # ----------------------------------------------------------------- store ---
 

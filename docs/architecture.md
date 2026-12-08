@@ -135,7 +135,9 @@ void, or that a merge removes, comes off them, and one turned valid goes back on
 same transaction as the shot-table write (`mergeShotLog`, `editShotCell`). Which
 receivers a shot calls, and their bins on the job's grid, are found on the write's worker
 (`callsFor`: the union of the X records at the shot's station for a shot-gather job, the
-receivers whose O records call that station for a receiver-gather job). The store names
+receivers whose O records call that station for a receiver-gather job). The worker reads the
+job's stored grid and the survey files' positions when the UI source has none (`callsWithFold`),
+so an import, a status edit, and its undo and redo move the fold. The store names
 the measured shots a write moves; a write sent without their calls writes nothing and
 answers `needCalls`, and the worker asks again with them (at most `CallRounds` times).
 The shot's own totals make a move exact (present at every call or at none; a whole

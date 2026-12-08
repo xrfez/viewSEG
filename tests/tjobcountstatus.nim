@@ -8,17 +8,18 @@
 ## leaves nothing. Clearing the shot table drops the shots' credit. A new shot at a
 ## removed one's time starts with no results. Reopening changes nothing.
 ##
-## Seen to fail: without asking for calls, a merge or an edit "a flip without its calls";
+## Seen to fail: without the worker filling the stored grid, "a void did not take the fold off";
+## without asking for calls, a merge or an edit "a flip without its calls";
 ## without the measured check, "removing a never-measured shot asked for calls"; without the
 ## credit check, "a repeated void moved the counts again"; without the station check, "calls
 ## found at another station were taken"; without the never-credited skip, "a receiver never
 ## credited gave a shot back"; without the clamp, "a count went below zero or lost its
 ## deficit"; without the grid check, "calls on another grid moved the fold".
 
-import std/[math, options, os, tables]
+import std/[math, options, os, tables, times]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[inbox, jobs]
+import viewSEG/core/[filekinds, inbox, jobs, stationmoves, survey]
 import viewSEG/core/store/db
 import viewSEG/core/records/[jobqueries, schema, storeprotocol, storethread]
 from viewSEG/core/app/shottable import ShotEditSink, editShotSpec, editShotWork
@@ -346,6 +347,7 @@ proc main*() =
       let path = dir / "job.vsdb"
       var (d, _) = seeded(path)
       let edit = d.statusEdit(1000, "0")
+      let restore = d.statusEdit(1000, "1")
       d.close()
       var box = initInbox()
       let th = newStoreThread(box.poster())
@@ -356,10 +358,18 @@ proc main*() =
         recordIncrement: 1, srcLine: 10, srcPoint: 1, srcIndex: 1, fromChannel: 1,
         toChannel: 2, channelIncrement: 1, rcvLine: 1, fromReceiver: 1, toReceiver: 2,
         rcvIndex: 1)]))
+      var survey = Survey()
+      var b = initSurveyFileBuilder("stations.sps", fkSps, 1, fromUnix(0))
+      b.addPoint(prSource, 10, 1, 1, 0.2, 0.2, 0)
+      b.addPoint(prReceiver, 1, 1, 1, 0.2, 0.2, 0)
+      b.addPoint(prReceiver, 1, 2, 1, 0.2, 9.0, 0)
+      discard survey.add(b.finish())
+      var moves = StationMoves()
+      moves.add StationMove(station: stationKey(1.0, 2.0, 0), x: 0.2, y: 1.8)
       let sink = ShotEditSink()
       let jobs = initJobs()
       let id = jobs.submit(editShotSpec(), editShotWork(RecordsAccess(link: th.link,
-        store: store), edit, sink, ShotCallSource(x: x).reader))
+        store: store), edit, sink, ShotCallSource(x: x).reader, addr survey, moves))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
         "the edit job did not end"
       jobs.stop()
@@ -368,8 +378,64 @@ proc main*() =
       d = open(path, RecordsAppId, Migrations)
       doAssert d.rcv(1, "expected_sources") == 0 and d.rcv(2, "expected_sources") == 1,
         "the edit job did not move the shot with the calls it found"
-      doAssert d.bin(0) == 1, "calls without the job's grid moved the fold"
+      doAssert d.bin(0) == 0 and d.bin(1) == 1, "a void did not take the fold off"
       d.close()
+      var boxBack = initInbox()
+      let thBack = newStoreThread(boxBack.poster())
+      let storeBack = thBack.openStore(path, skProject, dmReadWrite)
+      let back = ShotEditSink()
+      let jobsBack = initJobs()
+      let rid = jobsBack.submit(editShotSpec(), editShotWork(RecordsAccess(link: thBack.link,
+        store: storeBack), restore, back, ShotCallSource(x: x).reader, addr survey, moves))
+      doAssert waitUntil(jobsBack.info(rid).get.state in {jsDone, jsFailed, jsCancelled}),
+        "the restore job did not end"
+      jobsBack.stop()
+      doAssert thBack.stop()
+      doAssert back.asked and back.edited.done, "the restore job did not write: " & back.why
+      d = open(path, RecordsAppId, Migrations)
+      doAssert d.rcv(1, "expected_sources") == 1 and d.bin(0) == 1 and d.bin(1) == 2,
+        "a restore through the edit job did not put the fold back"
+      d.close()
+      # The same worker with no positions attaches the grid and places no bin.
+      var (bare, _) = seeded(dir / "job-bare.vsdb")
+      let bareEdit = bare.statusEdit(1000, "0")
+      bare.close()
+      var box2 = initInbox()
+      let th2 = newStoreThread(box2.poster())
+      let store2 = th2.openStore(dir / "job-bare.vsdb", skProject, dmReadWrite)
+      let sink2 = ShotEditSink()
+      let jobs2 = initJobs()
+      let id2 = jobs2.submit(editShotSpec(), editShotWork(RecordsAccess(link: th2.link,
+        store: store2), bareEdit, sink2, ShotCallSource(x: x).reader))
+      doAssert waitUntil(jobs2.info(id2).get.state in {jsDone, jsFailed, jsCancelled})
+      jobs2.stop()
+      doAssert th2.stop()
+      bare = open(dir / "job-bare.vsdb", RecordsAppId, Migrations)
+      doAssert bare.rcv(1, "expected_sources") == 0 and bare.bin(0) == 1,
+        "calls with no station position moved the fold"
+      bare.close()
+      # A grid the write already named is kept, so the stored grid does not retarget it.
+      var (named, _) = seeded(dir / "job-named.vsdb")
+      let namedEdit = named.statusEdit(1000, "0")
+      named.close()
+      var box3 = initInbox()
+      let th3 = newStoreThread(box3.poster())
+      let store3 = th3.openStore(dir / "job-named.vsdb", skProject, dmReadWrite)
+      var held = ShotCallSource(x: x, grid: 99)
+      held.sources[(10.0, 1.0)] = Coordinates(x: 0.2, y: 0.2)
+      held.receivers[(1.0, 1.0)] = Coordinates(x: 0.2, y: 0.2)
+      held.receivers[(1.0, 2.0)] = Coordinates(x: 0.2, y: 1.8)
+      let sink3 = ShotEditSink()
+      let jobs3 = initJobs()
+      let id3 = jobs3.submit(editShotSpec(), editShotWork(RecordsAccess(link: th3.link,
+        store: store3), namedEdit, sink3, held.reader, addr survey))
+      doAssert waitUntil(jobs3.info(id3).get.state in {jsDone, jsFailed, jsCancelled})
+      jobs3.stop()
+      doAssert th3.stop()
+      named = open(dir / "job-named.vsdb", RecordsAppId, Migrations)
+      doAssert named.rcv(1, "expected_sources") == 0 and named.bin(0) == 1,
+        "a grid the write named was replaced by the stored grid"
+      named.close()
   finally:
     removeDir(dir)
 
