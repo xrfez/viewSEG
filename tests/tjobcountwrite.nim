@@ -11,7 +11,8 @@
 ## same shot file added again credited its receiver"; with bins added the same way,
 ## "a shot that skipped its file added its bins". With the first replaced shot's
 ## share taken for every destination, "a re-exported two-shot file took one shot's
-## share off for both".
+## share off for both". Without the old bins under an overwrite of the other side,
+## "an overwrite of the other side left a replaced shot's bins".
 
 import std/[options, os, strutils, tables]
 import viewSEG/core/store/db
@@ -329,6 +330,29 @@ proc main*() =
       doAssert d.flt("SELECT sum(error_loaded) FROM job_receiver") == 0.0
       doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 1
       doAssert d.scalar("SELECT count(*) FROM job_bin WHERE crossline = 2") == 0
+      discard d
+
+    block oppositeOverwrite:
+      # Other bytes for a shot under R overwrite: the receiver is reset, and the old
+      # file's bins come off the fold.
+      let d = open(dir / "opposite.vsdb", RecordsAppId, Migrations)
+      let g = d.grid()
+      let a = d.content(1)
+      let a2 = d.content(2)
+      d.shot(1000)
+      d.station(1.0, 1.0)
+      let switches = JobSwitches(sources: jswOverwrite, receivers: jswOverwrite)
+      var file = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 1000, counts: seen(1, 1, 1))],
+        @[JobKeyedRow(line: 1.0, point: 1.0, counts: seen(1, 1, 1), bin: 1)],
+        @[JobBinDelta(bin: 1, fold: 1)], switches)
+      doAssert d.commitJobFile(file).status == jfsApplied
+      file.token = 2
+      file.content = a2
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.loadedAt(1.0) == 1
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 1,
+        "an overwrite of the other side left a replaced shot's bins"
+      doAssert d.flt("SELECT error_fold FROM job_bin WHERE crossline = 1") == 0.0
       discard d
   finally:
     removeDir(dir)

@@ -11,7 +11,7 @@
 ## yet committed.
 ##
 ## A replaced owner's old share comes from that owner's row and is spread over its
-## own calls.
+## own calls. Its old bins come off under either switch of the other side.
 ##
 ## A remove debits only owners that table attributes the file to, and only their
 ## calls and bins. One part of a split receiver comes off without the called pairs
@@ -651,8 +651,9 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   var bins = initTable[int, JobBinChange]()
   for k, step in steps:
     if step.id != 0 and step.decision.fold != jfaSkip:
-      let replaced = if step.decision.debit: oldBins[k] else: @[]
-      bins.merge foldChange(step.decision.fold, incoming[k], step.before, replaced)
+      # An overwrite of the other side resets its rows, not the bins: a replaced
+      # owner's old bins come off whatever the switches.
+      bins.merge foldChange(step.decision.fold, incoming[k], step.before, oldBins[k])
   db.putBins(file.grid, bins)
   db.writeMeta(file, rev)
   db.recordApplied(file.token, file.ordinal, int64(file.content), rev)

@@ -147,11 +147,12 @@ called shots, four in one file and six in another, expects ten, and each of thos
 expects it once.
 
 When other bytes replace an owner, the old file's share comes off the appended rows and fold
-bins in full, not clamped to what a row holds. Each owner's share is its own row's, spread
-over the calls that owner makes, so a file of several shots takes each shot's share off the
-receivers that shot calls: exactly where the totals determine it,
+bins in full, not clamped to what a row holds: exactly where the totals determine it,
 otherwise as whole units spread over the calls it is given, so those calls add back to the
-owner, with the rate added to the errors. A call with no bin is counted as not binned, not
+owner, with the rate added to the errors. Each owner's share is its own row's, spread over
+the calls that owner makes, so a file of several shots takes each shot's share off the
+receivers that shot calls. The bins lose it under either switch: an overwrite of the other
+side resets its rows, never the bins. A call with no bin is counted as not binned, not
 dropped. A row keeps a signed estimated balance. Nothing calls it yet.
 
 One file is committed in one transaction: the links from each owner row to that
