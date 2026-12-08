@@ -139,7 +139,7 @@ proc lookWork(access: RecordsAccess; seenBefore: int64; spare: seq[ContentId]; a
   ## Posts `mkRecordsInfo`: the counts and the plan, read again.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var look = RecordsLook(planBefore: seenBefore, auto: auto)
-    ctx.setPhase "counting"
+    ctx.setPhase "counting records"
     let counted = access.link.ask(countsRequest(access.store), LookAskMs)
     if counted.kind == akOk: look.counts = counted.counts
     else: look.countsWhy = failure(counted.why)
