@@ -167,10 +167,15 @@ proc main*() =
       proc (f: FrameInfo): bool =
         why = $f.markNames("shotlog.at ")
         f.markNames("shotlog.at ") == @["shotlog.at 1"])
+    var sortBefore: seq[string] = @[] # the sort mark when the header was clicked
     step("the sort did not follow the table's cells", proc (f: FrameInfo) =
+      sortBefore = f.markNames("shotlog.sort ")
+      tries = 0
       f.click(f.markOf("shotlog.header SourcePoint").centre),
       proc (f: FrameInfo): bool =
-        if f.has("shotlog.sort ") and f.markNames("shotlog.built ").len > 0:
+        # clicked once; again only when no sort began (a click again would reverse one)
+        if f.markNames("shotlog.sort ") == sortBefore and
+            f.markNames("shotlog.sorting").len == 0 and f.markNames("shotlog.built ").len > 0:
           inc tries
           if tries mod 12 == 0: f.click(f.markOf("shotlog.header SourcePoint").centre)
         why = $f.markNames("shotlog.sort ") & " " & $[f.rowY(0), f.rowY(1), f.rowY(2),

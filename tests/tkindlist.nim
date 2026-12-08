@@ -163,6 +163,8 @@ proc main*() =
       # when a join changed the keys the facts were made from
       let i = st.fileList.find(canonical(sliced))
       proc probeSays(st: var AppState; kind: RecordingKind) =
+        # a probe still running would answer after this one and put its own kind back
+        doAssert st.settle(st.kindJob == NoJob), "the kind probe did not end"
         st.mailbox.post Msg(kind: mkKinds, kindsGen: st.fileList.gen,
           kindsVendors: st.vendorGen, kinds: @[KindAnswer(path: canonical(sliced),
           size: st.fileList.entries[i].size, modified: st.fileList.entries[i].modified,

@@ -9,6 +9,8 @@
 ## "an unreadable index asks did not happen"; with its Cancel sending the command to
 ## overwrite, "Cancel changed the folder"; with "Overwrite index" sending it without
 ## `overwriteIndex`, "Overwrite index replaces the index did not happen" (it asked again).
+## With the confirmed delete taken as done when its question closed (before the entry was
+## gone), the next step found `entries.len == 1` false (2) in 2 of 5 runs.
 
 import std/[algorithm, math, monotimes, options, os, strutils]
 import viewSEG/core/[filesystem, geometry, state]
@@ -67,17 +69,31 @@ proc main*() =
 
     proc noop(f: FrameInfo) = discard
 
+    var clickedHere: seq[string] = @[] # the marks this step has clicked: each once
+    var (lastMark, lastCentre, heldFor) = ("", vec2(0, 0), 0)
     proc clickMark(f: FrameInfo; mark: string): bool =
+      ## Clicks `mark` once in a step, once it has stood still for 3 frames; then the
+      ## step waits for the click's effect (a second click could undo it or land on
+      ## what it opened).
+      result = false
       let r = f.markOf(mark)
-      if r.size.x > 0 and wait mod 6 == 3:
-        f.click(r.centre)
-        true
-      else: false
+      if r.size.x > 0 and mark notin clickedHere:
+        let c = r.centre
+        if mark == lastMark and c.x == lastCentre.x and c.y == lastCentre.y: inc heldFor
+        else: (lastMark, lastCentre, heldFor) = (mark, c, 0)
+        if heldFor >= 2:
+          f.click(c)
+          clickedHere.add mark
+          result = true
 
     proc actOnFirst(f: FrameInfo; act: string): bool =
-      ## Selects the first row, then presses the action bar's button `act`.
-      if f.markOf("references.selected").size.x == 0: f.clickMark("references.row.0")
-      else: f.clickMark("references.act." & act)
+      ## Selects the first row, then presses the action bar's button `act` (once). The row is
+      ## clicked every 6 frames until it is selected: a click on a selected row leaves it so.
+      let row = f.markOf("references.row.0")
+      if f.markOf("references.selected").size.x == 0:
+        result = row.size.x > 0 and wait mod 6 == 3
+        if result: f.click(row.centre)
+      else: result = f.clickMark("references.act." & act)
 
     step("the file opens", noop, proc (f: FrameInfo): bool =
       let p = f.core.panels[f.core.findPanel(MainPanel)]
@@ -86,12 +102,9 @@ proc main*() =
 
     step("Analysis > Generate a reference...", proc (f: FrameInfo) =
       f.moveMouse(f.markOf("menu.Analysis").centre), proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.Generate a reference...")
-      let bar = f.markOf("menu.Analysis")
-      if it.size.x == 0:
-        if wait == 2: f.click(bar.centre)
-        elif wait mod 10 == 0: f.click(bar.centre)
-      elif wait mod 6 == 3: f.click(it.centre)
+      if f.markOf("menu.Generate a reference...").size.x == 0:
+        discard f.clickMark("menu.Analysis")
+      else: discard f.clickMark("menu.Generate a reference...")
       result = f.markOf("generate").size.x > 0
       if result and not shotGen: shotGen = f.savePng(shots / "generate-reference.png"))
 
@@ -122,12 +135,10 @@ proc main*() =
           if e.name == "AAA synthetic": found = true
         found)
 
-    step("Analysis > Reference archive...", proc (f: FrameInfo) =
-      f.click(f.markOf("menu.Analysis").centre), proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.Reference archive...")
-      if it.size.x == 0:
-        if wait mod 8 == 0: f.click(f.markOf("menu.Analysis").centre)
-      elif wait mod 6 == 3: f.click(it.centre)
+    step("Analysis > Reference archive...", noop, proc (f: FrameInfo): bool =
+      if f.markOf("menu.Reference archive...").size.x == 0:
+        discard f.clickMark("menu.Analysis")
+      else: discard f.clickMark("menu.Reference archive...")
       result = f.markOf("references").size.x > 0 and f.markOf("references.row.0").size.x > 0 and
         wait > 6
       if result:
@@ -199,7 +210,7 @@ proc main*() =
 
     step("Cancel gives the focus back to the archive", noop, proc (f: FrameInfo): bool =
       if f.markOf("references.confirm").size.x > 0:
-        if wait mod 6 == 3: f.click(f.markOf("references.confirm.cancel").centre)
+        discard f.clickMark("references.confirm.cancel")
       else: result = wait > 4 and archiveFocused(f)
       doAssert f.core.references.entries.len > 0, "Cancel deleted")
 
@@ -207,10 +218,15 @@ proc main*() =
       if f.markOf("references.confirm").size.x == 0: discard f.actOnFirst("delete")
       else: result = wait > 8)
 
-    step("Delete confirms and the archive has the focus", noop, proc (f: FrameInfo): bool =
+    var entriesBefore = 0
+    step("Delete confirms and the archive has the focus", proc (f: FrameInfo) =
+      entriesBefore = f.core.references.entries.len, proc (f: FrameInfo): bool =
       if f.markOf("references.confirm").size.x > 0:
-        if wait mod 6 == 3: f.click(f.markOf("references.confirm.delete").centre)
-      else: result = wait > 4 and archiveFocused(f))
+        discard f.clickMark("references.confirm.delete")
+      else:
+        # the effect: the entry is gone from the archive (the popup closes before that)
+        result = wait > 4 and archiveFocused(f) and
+          f.core.references.entries.len == entriesBefore - 1)
 
     var before: seq[string] = @[]
     let second = GeneratedReference(name: "second", law: rlLinear, f1Hz: 8, f2Hz: 40,
@@ -249,6 +265,7 @@ proc main*() =
       inc wait
       if at >= steps.len: f.stop()
       elif not started:
+        clickedHere.setLen 0
         steps[at].act(f)
         started = true
         since = getMonoTime()

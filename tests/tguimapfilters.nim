@@ -89,6 +89,19 @@ proc runMain() =
     proc ticked(f: MapFilter): proc (f: FrameInfo): bool =
       # (a proc of its own: a closure made in a loop would see the loop's last value)
       result = proc (fr: FrameInfo): bool = f in fr.core.settings.map.filters
+    var lastTick = vec2(-1, -1)
+    var heldFor = 0 # frames the tick has stayed at `lastTick`
+    proc steady(f: MapFilter): proc (f: FrameInfo): bool =
+      # no count running (its result adds a line above the list) and the tick where it
+      # was for 3 frames: the click lands where the mark says
+      result = proc (fr: FrameInfo): bool =
+        let p = fr.markOf("map.filter " & $f).tick
+        if p.x == lastTick.x and p.y == lastTick.y: inc heldFor
+        else: (lastTick, heldFor) = (p, 0)
+        fr.core.recordQc.job == NoJob and heldFor >= 3
+    proc tickWhenSteady(f: MapFilter) =
+      step("steady " & $f, noop, steady(f))
+      step("ticked " & $f, filterTick(f), ticked(f))
 
     step("loaded", noop, proc (f: FrameInfo): bool =
       result = f.core.survey.layers.len == 4 and f.core.sessions.len == 1 and
@@ -99,12 +112,12 @@ proc runMain() =
       result = wait > 3 and f.markOf("map.filter " & $mfDead).size.x > 0
       if result: f.shot("map-filters-opened.png"))
     # (noisy last: its result puts a line of words above the list, moving every row below it)
-    step("ticked " & $mfDead, filterTick(mfDead), ticked(mfDead))
+    tickWhenSteady(mfDead)
     # (the list is longer than the popover now that the Underlays group stands in it: it scrolls)
     step("scrolled", proc (f: FrameInfo) =
       f.scrollWheel(f.markOf("map.filter " & $mfDead).centre, -8), proc (f: FrameInfo): bool =
       wait > 3 and f.markOf("map.filter " & $mfMissing).tick.y < float32(f.windowSize[1]) - 60)
-    for m in [mfMissing, mfNoisy]: step("ticked " & $m, filterTick(m), ticked(m))
+    for m in [mfMissing, mfNoisy]: tickWhenSteady(m)
     step("counted", noop, proc (f: FrameInfo): bool =
       result = f.core.recordQc.job == NoJob and f.core.recordQc.hits[mfDead].state == fsDone and
         wait > 4

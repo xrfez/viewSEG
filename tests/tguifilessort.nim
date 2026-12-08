@@ -232,27 +232,38 @@ proc main*() =
       var since = getMonoTime()
       var at = vec2(0, 0)
       var failed = ""
+      var row = vec2(-1, -1) # where the row's mark was, and for how many frames
+      var heldFor = 0
+      var before = none(FilesOrder) # the book's order when the header was clicked
       proc onFrame(f: FrameInfo) =
         inc wait
         if f.index == 0: f.keepInMainWindow
+        let order = f.core.windows.files.order.get(FilesOrder())
         if overdue(f.index, 3000, since):
-          failed = "stopped before the Name header sorted downwards, stage " & $stage
+          failed = "stopped before the Name header sorted downwards, stage " & $stage &
+            ", the order " & $order.column & (if order.descending: " down" else: "") &
+            ", the header at " & $at
           f.stop()
           return
         case stage
         of 0:
-          if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0:
-            let row = f.markOf("files.row shot.sgy")
-            at = vec2(row.pos.x + 12, row.pos.y - 12)
+          # the listing read and the layout still: the row stays where its mark says
+          let mark = f.markOf("files.row shot.sgy")
+          if mark.pos.x == row.x and mark.pos.y == row.y: inc heldFor
+          else: (row, heldFor) = (mark.pos, 0)
+          if not f.core.fileList.scanning and mark.size.x > 0 and heldFor >= 3:
+            at = vec2(row.x + 12, row.y - 12)
             f.moveMouse(at)
             stage = 1
             wait = 0
             since = getMonoTime()
         of 1, 2:
-          if wait == 3: f.pressMouse(at, true)
+          # one click, then its effect: the order changes
+          if wait == 3:
+            before = f.core.windows.files.order
+            f.pressMouse(at, true)
           if wait == 5: f.pressMouse(at, false)
-          if wait > 8:
-            let order = f.core.windows.files.order.get(FilesOrder())
+          if wait > 5 and f.core.windows.files.order != before:
             if order.column == fscName and order.descending:
               f.flush()
               stage = 3

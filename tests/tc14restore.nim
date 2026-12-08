@@ -64,7 +64,11 @@ proc said(st: AppState; part: string): bool =
     if part in e.text: return true
 
 proc story(st: AppState): string =
-  result = $st.project.survey & " " & st.project.surveyNote
+  ## The survey's state, its layers, the jobs still running and the log, for a failure.
+  result = $st.project.survey & " " & st.project.surveyNote & "\n layers:"
+  for l in st.survey.layers: result.add " " & l.name
+  result.add "\n active jobs:"
+  for j in st.jobs.active: result.add " [" & j.spec.title & " " & $j.state & "]"
   for e in st.log: result.add "\n  " & e.text
 
 proc setNow(st: var AppState; code, words: string) =
@@ -654,7 +658,9 @@ proc main*() =
         doAssert st.crsChoices.chosenFor(bare, picked) and picked.code == "EPSG:4267",
           "unload unlocked the choice"
         st.apply Command(kind: ckClearSurvey)
-        doAssert st.settle(not st.project.doc.hasSurvey), "the survey was not cleared"
+        # the clear's removal and table jobs end before the next step starts
+        doAssert st.settle(not st.project.doc.hasSurvey and st.jobs.active.len == 0),
+          "the survey was not cleared: " & st.story
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare,
           code: "EPSG:4326", byHand: true))
         doAssert st.settle(st.crsChoices.chosenFor(bare, picked) and picked.code == "EPSG:4326"),

@@ -36,6 +36,10 @@
 ## stat after a damaged piece left out (damaged_read); the handles not closed at the end of
 ## the thread (start_stop_100, abandoned_thread_ends); the signal of `take` left out
 ## (back_pressure); the rank ignored in `pick` (priority).
+##
+## Runs alone: it times things: the UI's calls under a hung read (within 500 ms) and `stop`
+## held by it (within its deadline) are the rules themselves, and a stop against a drive
+## that takes 40 ms a piece allows two pieces more than were waiting just before it.
 
 import std/[algorithm, monotimes, os, random, strutils, tempfiles, times]
 import viewSEG/core/[threads, tiffpixels, tiffread, underlaytiles, underlayreader]
