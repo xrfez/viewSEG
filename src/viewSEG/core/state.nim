@@ -6960,13 +6960,12 @@ func recordsPage*(state: AppState): lent RecordsPage {.inline.} =
   ## What the File memory window shows of the records database itself (`ckLookDatabase`).
   state.recordsPage
 
-func inUseContents(state: AppState): seq[int64] =
-  ## The contents open files are, are bound to, are checked against or hold parked edits of:
-  ## a compaction spares them.
-  result = toSeq(state.bound.keys) & toSeq(state.parked.keys)
-  for i in 0 ..< state.remembered.len:
-    result.add int64(state.remembered[i].content)
-    for c in state.remembered[i].candidates: result.add int64(c.id)
+func openContents(state: AppState): seq[OpenContent] =
+  ## What this run remembers of each file, as ids (`spareIds` spares them, with what files
+  ## are bound to and park). Wiring only: the spare list is `recordspage`'s.
+  for r in state.remembered:
+    result.add OpenContent(content: int64(r.content),
+      candidates: r.candidates.mapIt(int64(it.id)))
 
 func fileIdentifying*(state: AppState): bool =
   ## Whether a file open now is still being identified: no content id yet
@@ -7265,7 +7264,8 @@ proc takeRecords(state: var AppState; m: sink Msg) =
       if st.state in {ssReady, ssReadOnly}:
         state.shotTable.loadShotTable(state.jobs, state.tableAccess)
         state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
-          state.settings.recordsAgeDays, state.inUseContents)
+          state.settings.recordsAgeDays, toSeq(state.bound.keys), toSeq(state.parked.keys),
+          state.openContents)
       if st.state == ssUnavailable:
         if not state.recordsSaid:
           state.recordsSaid = true
@@ -16995,10 +16995,12 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckFileMemory: state.listMemory()
   of ckLookDatabase:
     state.recordsPage.look(state.jobs, state.inbox.poster, state.log, state.recordsAccess, cmd,
-      state.settings.recordsAgeDays, state.inUseContents)
+      state.settings.recordsAgeDays, toSeq(state.bound.keys), toSeq(state.parked.keys),
+      state.openContents)
   of ckCompactDatabase:
     state.recordsPage.compact(state.jobs, state.inbox.poster, state.log, state.recordsAccess,
-      cmd, state.inUseContents, state.fileIdentifying)
+      cmd, toSeq(state.bound.keys), toSeq(state.parked.keys), state.openContents,
+      state.fileIdentifying)
   of ckForgetFiles: state.forgetFiles(cmd)
   of ckHover:
     # The UI sends a hover on every move, so one on a trace of a file closed

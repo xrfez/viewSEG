@@ -22,7 +22,8 @@
 ##
 ## Seen to fail: with the refusal taken out of `look` (the job asks a store that is not
 ## there), "a look with no database was not refused"; with no content spared for the
-## files open (`inUseContents` empty), "the open file's content is in the plan"; with the
+## files open (`spareIds` given nothing), "the open file's content is in the plan"; with a
+## candidate left out of `spareIds`, "a content being checked was not spared"; with the
 ## agent's refusal taken out of `compact`, "an agent compacted"; with the plan's revision
 ## not compared, "a compaction of another plan than the one shown ran"; with the write
 ## jobs not looked at, "a compaction ran beside a job that writes"; with an empty plan not
@@ -84,6 +85,11 @@ proc looked(st: var AppState; by = coWindow) =
   doAssert st.settle(not st.recordsPage.looking and st.recordsPage.pageRevision > before + 1)
 
 proc main*() =
+  block spare_ids:
+    let ids = spareIds([1'i64], [2'i64],
+      [OpenContent(content: 3, candidates: @[4'i64])])
+    doAssert ids == @[ContentId(1), ContentId(2), ContentId(3), ContentId(4)],
+      "a content being checked was not spared"
   withFixtures fx:
     let config = fx.dir / "config"
     discard seed(config, 3, getTime())

@@ -12,8 +12,9 @@
 ## in the log and shown in the window, never removed unasked.
 ##
 ## The plan (`compactionPlan`) is every content last seen before the age limit and every
-## content with nothing kept, except the contents files open now are bound to and those
-## a job's file holds. A compaction is refused while a file open now is still being
+## content with nothing kept, except the contents files open now are bound to, park edits
+## of, are, or are checked against (`spareIds`; the caller passes those ids). A compaction
+## is refused while a file open now is still being
 ## identified (no content id yet: `FileIdentifying`), while a job that writes runs (an
 ## import, a backup, a slice, another compaction), for a plan other than the one shown,
 ## and for an agent: what is remembered is the user's. The store thread removes only what
@@ -26,6 +27,14 @@ import std/times
 import ../[command, inbox, jobs, log]
 import ../records/[queries, storeprotocol, storethread]
 from ../writeest import sizeWords
+
+type
+  OpenContent* = object
+    ## A file this run remembers, as ids only: its content, and the contents a check still
+    ## compares it with. The caller passes these; this module does not know how a file is
+    ## remembered.
+    content*: int64
+    candidates*: seq[int64]
 
 const CompactAskMs = 30 * 60 * 1000
   ## how long a job waits for the compaction or the plan (both read or write every row)
@@ -111,8 +120,14 @@ proc ageLimit*(days: int; now = getTime()): int64 =
 proc refuse(log: var MessageLog; cmd: Command; why: string) =
   log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
 
-func spared(inUse: openArray[int64]): seq[ContentId] =
-  for id in inUse: result.add ContentId(id)
+func spareIds*(bound, parked: openArray[int64]; open: openArray[OpenContent]): seq[ContentId] =
+  ## Contents a compaction spares: those open files are bound to, hold parked edits of,
+  ## are, or are still being checked against.
+  for id in bound: result.add ContentId(id)
+  for id in parked: result.add ContentId(id)
+  for o in open:
+    result.add ContentId(o.content)
+    for c in o.candidates: result.add ContentId(c)
 
 func failure(why: string): string =
   if why.len > 0: why else: "no answer in time"
@@ -145,40 +160,42 @@ proc writeJob(jobs: Jobs): string =
     if info.spec.userWrite: return info.spec.title
 
 proc startLook(p: var RecordsPage; jobs: var Jobs; to: Poster; access: RecordsAccess;
-    ageDays: int; inUse: openArray[int64]; auto: bool) =
+    ageDays: int; bound, parked: openArray[int64]; open: openArray[OpenContent]; auto: bool) =
   if access.store != p.store: (p.counted, p.planned, p.store) = (false, false, access.store)
   p.looking = jobs.submit(JobSpec(title: "Count what the records database holds",
-    lane: jlInteractive), lookWork(access, ageLimit(ageDays), spared(inUse), @[], false,
-    auto, to))
+    lane: jlInteractive), lookWork(access, ageLimit(ageDays), spareIds(bound, parked, open),
+    @[], false, auto, to))
   inc p.revision
 
 proc look*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLog;
-    access: RecordsAccess; cmd: Command; ageDays: int; inUse: openArray[int64]) =
+    access: RecordsAccess; cmd: Command; ageDays: int; bound, parked: openArray[int64];
+    open: openArray[OpenContent]) =
   ## `ckLookDatabase`: reads what the records database holds and the compaction plan for
-  ## `ageDays` (0: no age limit, only what keeps nothing), sparing the contents `inUse`, on
-  ## a job. A look asked for while one is under way takes its place: the earlier one's
-  ## answer is dropped.
+  ## `ageDays` (0: no age limit, only what keeps nothing), sparing `bound`, `parked` and
+  ## `open`, on a job. A look asked for while one is under way takes its place: the earlier
+  ## one's answer is dropped.
   if access.store == NoStore:
     log.refuse(cmd, "the records database is not open")
     return
-  p.startLook(jobs, to, access, ageDays, inUse, false)
+  p.startLook(jobs, to, access, ageDays, bound, parked, open, false)
 
 proc autoLook*(p: var RecordsPage; jobs: var Jobs; to: Poster; access: RecordsAccess;
-    ageDays: int; inUse: openArray[int64]) =
+    ageDays: int; bound, parked: openArray[int64]; open: openArray[OpenContent]) =
   ## When the records database has opened: with an age limit (`ageDays` above 0), a look
   ## whose plan, when it holds a file not seen for that long, is said in the log and shown
   ## (`offers`); nothing is removed unless the user confirms it. With 0, nothing at all.
   if ageDays <= 0 or access.store == NoStore: return
-  p.startLook(jobs, to, access, ageDays, inUse, true)
+  p.startLook(jobs, to, access, ageDays, bound, parked, open, true)
 
 const IdentifyingWhy* = FileIdentifying
   ## The window's and the log's words for `FileIdentifying`.
 
 proc compact*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLog;
-    access: RecordsAccess; cmd: Command; inUse: openArray[int64]; identifying: bool) =
+    access: RecordsAccess; cmd: Command; bound, parked: openArray[int64];
+    open: openArray[OpenContent]; identifying: bool) =
   ## `ckCompactDatabase`: removes what is left of the plan shown (`cmd.planRevision`),
-  ## sparing the contents `inUse`, and rebuilds the database in place, on a job of the
-  ## background lane; its outcome is said in the log. Refused for an agent, while a file
+  ## sparing `bound`, `parked` and `open`, and rebuilds the database in place, on a job of
+  ## the background lane; its outcome is said in the log. Refused for an agent, while a file
   ## open now is still being identified (`identifying`: no content id yet), with no
   ## database, for another plan than the last one read, for an empty one (a plan that
   ## could not be read is empty), and while a job that writes is queued or running (this
@@ -206,7 +223,7 @@ proc compact*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLo
   for r in p.look.plan: planned.add r.id
   p.compacting = jobs.submit(JobSpec(title: "Compact the records database",
     lane: jlBackground, userWrite: true), lookWork(access, p.look.planBefore,
-    spared(inUse), planned, true, false, to))
+    spareIds(bound, parked, open), planned, true, false, to))
   inc p.revision
 
 proc sayCompacted(log: var MessageLog; look: RecordsLook; planned: int) =

@@ -1333,8 +1333,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   the folders after it looked at by a new job) and removes those the user confirms
   (`ckForgetFiles`, each said in the log). What the database holds (`ckLookDatabase`) is
   read by a job that asks the store thread (`countsRequest`: `counts`, the job tables' rows
-  together and the file's pages; then `planRequest`: `compactionPlan`, sparing the contents
-  open files are, are bound to, are checked against or park edits of, and `freedBy`, the
+   together and the file's pages; then `planRequest`: `compactionPlan`, sparing the contents
+   open files are, are bound to, are checked against or park edits of (`spareIds` in
+   `recordspage`; state passes those ids), and `freedBy`, the
   free pages after the plan's removal tried in a savepoint rolled back) and kept in
   `core/app/recordspage`. The compaction the user confirms (`ckCompactDatabase`, never an
   agent's, never beside a job that writes, never while a file open now is still being
