@@ -882,17 +882,22 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
     if note.len > 0: result["processingNote"] = %note
   result["positionCount"] = %p.shown.len
   result["positions"] = clipped(p.shown, limit)
+  # how many each edit list below has before `limit` cuts it; 0 with no file shown
+  var killedCount, reversedCount, excludedCount, ruleCount, filterCount = 0
   if i >= 0:
     let e = state.editsOf(k)
     let all = 0 ..< state.sessions[i].len
     # the effective lists: the file's own, with the traces of the gather shown that a project
     # rule edits (`ruleEdits` says which, and since when)
     let eff = state.cachedEffective(k)
-    result["killed"] = clipped(sortedUnion(e.listIn(teKilled, all), eff.killed), limit)
-    result["reversedTraces"] = clipped(sortedUnion(e.listIn(teReversed, all), eff.reversed),
-      limit)
-    result["excludedTraces"] = clipped(sortedUnion(e.listIn(teExcluded, all), eff.excluded),
-      limit)
+    let killed = sortedUnion(e.listIn(teKilled, all), eff.killed)
+    let reversed = sortedUnion(e.listIn(teReversed, all), eff.reversed)
+    let excluded = sortedUnion(e.listIn(teExcluded, all), eff.excluded)
+    (killedCount, reversedCount, excludedCount) = (killed.len, reversed.len, excluded.len)
+    result["killed"] = clipped(killed, limit)
+    result["reversedTraces"] = clipped(reversed, limit)
+    result["excludedTraces"] = clipped(excluded, limit)
+    ruleCount = eff.ruled.len
     var ruled = newJArray()
     for m in eff.ruled:
       if ruled.len >= limit: break
@@ -905,7 +910,9 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
       ruled.add %*{"trace": m.trace, "kinds": kinds}
     result["ruleEdits"] = ruled
     var own = newJArray()
-    for f in e.filtersIn(all):
+    let filters = e.filtersIn(all)
+    filterCount = filters.len
+    for f in filters:
       if own.len >= limit: break
       own.add %*{"trace": f.trace, "place": $f.filter.place, "words": filterWords(f.filter),
         "band": $f.filter.spec.band, "dc": $f.filter.spec.dc,
@@ -923,6 +930,11 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
       "confirmed": r.state == rsConfirmed, "content": r.content,
       "checking": state.editsChecking(state.sessions[i].path),
       "checkingWords": state.checkingWords(state.sessions[i].path)}
+  result["killedCount"] = %killedCount
+  result["reversedTraceCount"] = %reversedCount
+  result["excludedTraceCount"] = %excludedCount
+  result["ruleEditCount"] = %ruleCount
+  result["ownFilterCount"] = %filterCount
 
 proc sweepJson(state: AppState; e: FileEntry): JsonNode =
   ## What the file list knows of a signature file from its header: its trigger (a `.vib`'s start

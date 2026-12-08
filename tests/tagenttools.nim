@@ -91,6 +91,8 @@
 ## With the old offline prompt link, the README check fails.
 ## Bypassing each validation check in turn admits array params, a supplied cursor,
 ## array arguments or extra keys, or raises UnpackDefect for a missing name.
+## Without `killedCount` in the reply, "killedCount with no file shown"; with it taken
+## from the cut list, "killedCount is not the length of the whole killed".
 
 ## With Compare's pane text omitted, "missing or incorrect Compare explanation: signal".
 ## Removing its window check gives "closed Compare has an explanation: signal".
@@ -1943,6 +1945,48 @@ proc main*() =
     discard st.drainInbox()
     p = st.stateReport(fe, """{"parts":["panels"]}""").body["panels"][0]
     doAssert p["killed"].len == 0 and p["ruleEdits"].len == 0, "the first record has no rule"
+    st.shutdown()
+
+  block cutListsOfThePanelsSayHowManyThereAre:
+    # each edit list is cut at `limit`; the count beside it is of the whole list
+    var st = initAppState()
+    let fe = Frontend()
+    var applied = false
+    let land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
+    st.rememberFilesIn(getTempDir() / ("viewseg-agent-cut-" & $getCurrentProcessId()))
+    const Counts = ["killedCount", "reversedTraceCount", "excludedTraceCount",
+      "ruleEditCount", "ownFilterCount"]
+    let empty = st.stateReport(fe, """{"parts":["panels"]}""").body["panels"][0]
+    for key in Counts:
+      doAssert empty.getOrDefault(key) == %0, key & " with no file shown: " & $empty
+    doAssert not st.runCommand(fe, $(%*{"kind": "show file", "path": land}), applied).isError
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    doAssert st.settle(not st.editsChecking(st.sessions[0].path)), "the edits still wait"
+    # a different number in each list, so that no count can pass for another
+    for (edit, traces) in [("killed", @[0, 1, 2, 3, 4, 5, 6]), ("reversed", @[0, 1, 2, 3, 4, 5]),
+        ("excluded", @[10, 11, 12, 13, 14])]:
+      for t in traces:
+        let reply = st.runCommand(fe, $(%*{"kind": "edit traces", "edit": edit,
+          "edited": [t], "on": true}), applied)
+        doAssert applied and not reply.isError, reply
+    for t in 20 .. 23:
+      let reply = st.runCommand(fe, $(%*{"kind": "own filter", "edited": [t], "on": true,
+        "processing": {"band": "band-pass", "f1": 10, "f2": 12, "f3": 55, "f4": 60}}), applied)
+      doAssert applied and not reply.isError, reply
+    for point in 101 .. 103:
+      doAssert not st.runCommand(fe, $(%*{"kind": "trace rule", "ruleLine": 1001,
+        "rulePoint": point, "ruleIndex": 1, "ruleComponent": 12, "ruleKind": "killed",
+        "ruleOn": true}), applied).isError
+    discard st.drainInbox()
+    let whole = st.stateReport(fe, """{"parts":["panels"]}""").body["panels"][0]
+    let few = st.stateReport(fe, """{"parts":["panels"],"limit":2}""").body["panels"][0]
+    for (list, count) in [("killed", "killedCount"), ("reversedTraces", "reversedTraceCount"),
+        ("excludedTraces", "excludedTraceCount"), ("ruleEdits", "ruleEditCount"),
+        ("ownFilters", "ownFilterCount")]:
+      doAssert whole[list].len > 2 and few[list].len == 2, list & ": " & $whole[list]
+      doAssert few.getOrDefault(count) == %whole[list].len and
+        whole.getOrDefault(count) == %whole[list].len,
+        count & " is not the length of the whole " & list & ": " & $few.getOrDefault(count)
     st.shutdown()
 
   jobCountsPart()
