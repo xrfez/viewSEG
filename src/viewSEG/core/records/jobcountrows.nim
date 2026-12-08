@@ -67,6 +67,9 @@ type
     readSource, writeSource, readReceiver, writeReceiver: Statement
 
   HeldRows*[K] = object
+    ## One side's rows of a result, by key (`JobCountRows.sources`, `JobCountRows.receivers`):
+    ## the first `InMemoryRows` in memory, the rest in a scratch file that the result's copies
+    ## share. Read one row with `[]`, ask for a key with `contains`; `len` counts both places.
     live: Table[K, JobCountRow]
     spill: RowSpill
     spilled: int
@@ -627,9 +630,12 @@ proc `[]`*(held: HeldRows[StationKey]; key: StationKey): JobCountRow =
   raise newException(KeyError, "key not found")
 
 proc contains*(held: HeldRows[int64]; shot: int64): bool =
+  ## Whether the shot, by its time, has a row, in memory or in the scratch file.
   shot in held.live or (held.spill != nil and held.spill.readSource(shot).isSome)
 
 proc contains*(held: HeldRows[StationKey]; key: StationKey): bool =
+  ## Whether the receiver (rounded line and point, index zero) has a row, in memory or in the
+  ## scratch file.
   key in held.live or (held.spill != nil and held.spill.readReceiver(key).isSome)
 
 func len*[K](held: HeldRows[K]): int =
