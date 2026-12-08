@@ -112,8 +112,8 @@ type
       ## after `workspace`: fields are destroyed last first, so the statements are
       ## finalised before the connection closes and its file can be removed
     fold: JobFoldReducer
-    folding: bool         ## a grid was given: `fold` reduces the observed traces
-    scratchDir: string    ## where a spilled R/S table's file goes
+    folding: bool ## a grid was given: `fold` reduces the observed traces
+    scratchDir: string ## where a spilled R/S table's file goes
 
 const RepeatedTime = "shot time is repeated in the log"
 
