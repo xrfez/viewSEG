@@ -9623,7 +9623,43 @@ proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
 proc undoShotTableEdit*(state: var AppState): string {.discardable.}
 proc redoShotTableEdit*(state: var AppState): string {.discardable.}
 
+func shotTableListed(state: AppState): bool =
+  ## Whether the project's shot table has shots: the one place a cell edit is written.
+  let table = shotTableView(state)
+  table != nil and table.view.rows.len > 0
+
+proc editCatalogueCell(state: var AppState; cmd: Command) =
+  ## A cell edit with no loaded log: the column is a catalogue index, the shot is named
+  ## by `logTime`. A time column is the shot's key and is not written.
+  let table = shotTableView(state)
+  if table == nil or cmd.logTime.isNone:
+    state.log.add(sevWarning, "shot log", NoShot)
+    return
+  let row = table.view.rowOfTime(cmd.logTime.get)
+  if row < 0 or row >= table.ids.len:
+    state.log.add(sevWarning, "shot log", NoShot)
+    return
+  if cmd.logCol < 0 or cmd.logCol >= table.columns.len:
+    state.log.add(sevWarning, "shot log",
+      "The cell was not changed: that column is not in the shot table.")
+    return
+  let column = table.columns[cmd.logCol]
+  if roleOf(column) in {crTime, crGpsMicros}:
+    state.ignore(cmd, ShotTimeIsKey)
+    return
+  if '\n' in cmd.logCell or '\r' in cmd.logCell:
+    state.ignore(cmd, ShotLogLineBreak)
+    return
+  let role = roleOf(column)
+  editShotTableCell(state, table.ids[row], column,
+    table[].shownCell(row, role, column.name), cmd.logCell)
+
 proc editShotCellCmd(state: var AppState; cmd: Command) =
+  let noLog = cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len
+  if noLog and shotTableListed(state):
+    if state.refuseBelowKeep(cmd): return
+    state.editCatalogueCell(cmd)
+    return
   if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
   if state.shotLogs[cmd.logIndex].map.timeKey(cmd.logCol):
@@ -9652,20 +9688,23 @@ proc editShotCellCmd(state: var AppState; cmd: Command) =
     return
   state.log.add(sevWarning, "shot log", ShotEditNeedsTable)
 
-func shotTableListed(state: AppState): bool =
-  ## Whether the project's shot table has shots: the one place a cell edit is written.
-  let table = shotTableView(state)
-  table != nil and table.view.rows.len > 0
-
 proc undoShotEditCmd(state: var AppState; cmd: Command) =
-  if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
+  let noLog = cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len
+  if noLog and state.shotTableListed:
+    undoShotTableEdit(state)
+    return
+  if not state.shotLogReady(cmd): return
   if state.shotTableListed: undoShotTableEdit(state)
   else: state.log.add(sevWarning, "shot log", ShotEditNeedsTable)
 
 proc redoShotEditCmd(state: var AppState; cmd: Command) =
-  if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
+  let noLog = cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len
+  if noLog and state.shotTableListed:
+    redoShotTableEdit(state)
+    return
+  if not state.shotLogReady(cmd): return
   if state.shotTableListed: redoShotTableEdit(state)
   else: state.log.add(sevWarning, "shot log", ShotEditNeedsTable)
 

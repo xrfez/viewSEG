@@ -2,7 +2,8 @@
 ## Import is Project > Import shot log...; this window opens, docked as a tab,
 ## once a file is chosen, and View shows or hides it. When the project's shot table
 ## has rows, the grid, Follow the plot and the map read that table (one list); the
-## loaded log is still what Columns, problems and the summary describe. One cell can
+## loaded log is still what Columns, problems and the summary describe. With no log
+## loaded, that grid is the table's own columns, edited by the shot's time. One cell can
 ## be edited at a time, and only while Allow editing is ticked. A shot's time cannot
 ## be edited. Follow the plot, off until ticked, shows the row the plot is on.
 
@@ -11,6 +12,7 @@ from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 import parseSEG/survey/sps
 import ../../core/[destwatch, geometry, shotlayout, shotlog, shotlogsps, shotsort, state]
+from ../../core/records/jobqueries import ShotColumn
 import ../../view/[shotlogrows, shotlogwords, theme]
 import chrome, focus, icons, marks, style
 from windows import awShotLog, beginClosable
@@ -1371,6 +1373,172 @@ proc drawProblems(ui: var ShotLogUi; st: AppState; i: int; t: Theme; marks: var 
     ui.problemRow(st, int(d.row), droppedText(int(d.first)), marks)
     igPopID()
 
+func catalogueHeader(c: ShotColumn): string =
+  ## The grid's name for a catalogue column: its own name, or the role's label.
+  if c.name.len > 0: c.name
+  else:
+    let role = roleOf(c)
+    if role == crText: "Column" else: label(role)
+
+func catalogueCell(table: ShotTableView; row, col: int): string =
+  if col < 0 or col >= table.columns.len: return ""
+  let column = table.columns[col]
+  table.shownCell(row, roleOf(column), column.name)
+
+proc commitCatalogue(ui: var ShotLogUi; st: AppState; commands: var seq[Command]) =
+  let text = ui.editText
+  commands.add st.editCommand(-1, ui.editRow, ui.editCol, text)
+  if hasBreak(text):
+    ui.editReason = ShotLogLineBreak
+    ui.armEdit = true
+    return
+  ui.editing = false
+  ui.editReason = ""
+
+proc drawCatalogueEditor(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks;
+    commands: var seq[Command]) =
+  igBeginGroup()
+  if ui.armEdit:
+    igSetKeyboardFocusHere(0)
+    ui.armEdit = false
+  igSetNextItemWidth(-1)
+  let h = igGetTextLineHeight() + igGetStyle().FramePadding.y * 2
+  let flags = ImGui_InputTextFlags_EnterReturnsTrue.cint or
+    ImGui_InputTextFlags_CtrlEnterForNewLine.cint or
+    ImGui_InputTextFlags_AutoSelectAll.cint or
+    ImGui_InputTextFlags_CallbackAlways.cint
+  let entered = igInputTextMultiline("##edit", cast[cstring](addr ui.editBuf[0]),
+    csize_t(ui.editBuf.len), ImVec2_c(x: 0, y: h), flags, selectEditedCell, nil)
+  marks.mark("shotlog.editbox")
+  marks.mark("shotlog.edittext " & ui.editText)
+  let escape = igIsKeyPressed_Bool(ImGui_Key_Escape, false)
+  if entered:
+    ui.commitCatalogue(st, commands)
+  elif escape or igIsItemDeactivated():
+    ui.stopEdit()
+  if ui.editReason.len > 0:
+    wrapped(ui.editReason, t.roles[rlWarning])
+    marks.mark("shotlog.editreason")
+  igEndGroup()
+
+proc drawCatalogue(ui: var ShotLogUi; st: AppState; table: ref ShotTableView; t: Theme;
+    marks: var Marks): seq[Command] =
+  ## The shot table's own grid, when no log is loaded: time and each catalogue column.
+  ## An edit names the shot by its time and the column by its catalogue index.
+  let rows = table.view.rows.len
+  let cols = table.columns.len
+  var line = shotLogSummary("Shot table", rows, cols, 0, whereOf(st))
+  if st.inProject and st.project.readOnly:
+    line.add " · "
+    line.add ReadOnlyShotLog
+  igAlignTextToFramePadding()
+  if ui.allowEditing:
+    igBeginDisabled(gridUndo(st) == 0)
+    if igButton((IconUndo & "##undoshot").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+      result.add Command(kind: ckUndoShotEdit, logIndex: -1)
+    igEndDisabled()
+    marks.mark("shotlog.undo")
+    tip(UndoCellTip)
+    igSameLine(0, -1)
+    igBeginDisabled(gridRedo(st) == 0)
+    if igButton((IconRedo & "##redoshot").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+      result.add Command(kind: ckRedoShotEdit, logIndex: -1)
+    igEndDisabled()
+    marks.mark("shotlog.redo")
+    tip(RedoCellTip)
+    igSameLine(0, -1)
+  igTextUnformatted(line.cstring, nil)
+  marks.mark("shotlog.summary")
+  marks.mark("shotlog.summary " & line)
+  marks.mark("shotlog.catalogue")
+  sameLineIfFits(checkWidth(AllowEditing))
+  var allow = ui.allowEditing
+  if igCheckbox(AllowEditing.cstring, addr allow) and ui.focus.acts:
+    ui.allowEditing = allow
+    if not allow: ui.stopEdit()
+  marks.mark("shotlog.allowbox")
+  if ui.allowEditing: marks.mark("shotlog.allowon")
+  tip(AllowEditingTip)
+  if not igBeginChild_Str("##grid", ImVec2_c(x: 0, y: 0), 0, 0):
+    igEndChild()
+    return
+  marks.markWindow("shotlog.grid")
+  let font = igGetFontSize()
+  let flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_ScrollY.cint or
+    ImGui_TableFlags_ScrollX.cint or ImGui_TableFlags_Resizable.cint or
+    ImGui_TableFlags_BordersInnerV.cint or ImGui_TableFlags_SizingFixedFit.cint
+  if not igBeginTable("shotlog.catalogue".cstring, cint(1 + cols), flags,
+      ImVec2_c(x: 0, y: 0), 0):
+    igEndChild()
+    return
+  igTableSetupScrollFreeze(1, 1)
+  igTableSetupColumn(TimeHeader.cstring, ImGui_TableColumnFlags_WidthFixed.cint, font * 16, 0)
+  for c, column in table.columns:
+    let name = catalogueHeader(column)
+    let w = max(font * 8, textWidth(name) + font * 2)
+    igTableSetupColumn(name.cstring, ImGui_TableColumnFlags_WidthFixed.cint, w,
+      ImGuiID(10 + c))
+  igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
+  if igTableSetColumnIndex(0):
+    igTextUnformatted(TimeHeader.cstring, nil)
+    marks.mark("shotlog.header " & TimeHeader)
+  for c, column in table.columns:
+    if not igTableSetColumnIndex(cint(c + 1)): continue
+    let name = catalogueHeader(column)
+    igTextUnformatted(name.cstring, nil)
+    marks.mark("shotlog.header " & name)
+    marks.mark("shotlog.col " & $c & " " & $roleOf(column))
+  let clipper = ImGuiListClipper_ImGuiListClipper()
+  ImGuiListClipper_Begin(clipper, cint(rows), -1)
+  ImGuiListClipper_IncludeItemByIndex(clipper, cint(0))
+  if ui.editing and ui.editRow in 0 ..< rows:
+    ImGuiListClipper_IncludeItemByIndex(clipper, cint(ui.editRow))
+  while ImGuiListClipper_Step(clipper):
+    for at in clipper.DisplayStart ..< clipper.DisplayEnd:
+      let row = int(at)
+      if row < 0 or row >= rows: continue
+      igTableNextRow(0, 0)
+      let key = table.view.rows[row].timeUtcUs
+      if key.isSome: igPushID_Str(($key.get).cstring)
+      else: igPushID_Int(cint(row))
+      discard igTableNextColumn()
+      let time = if key.isNone: "" else: utcMicrosText(key.get)
+      igPushID_Int(-1)
+      let timeHit = cellBox(time, ui.focus.acts)
+      igPopID()
+      if timeHit.clicked:
+        ui.selected = row
+        ui.selectedCol = -1
+      if row == 0: marks.mark("shotlog.time 0 " & time)
+      marks.mark("shotlog.row " & $row)
+      for c, column in table.columns:
+        discard igTableNextColumn()
+        let text = catalogueCell(table[], row, c)
+        igPushID_Int(cint(c))
+        let editing = ui.editing and ui.editRow == row and ui.editCol == c
+        if editing:
+          ui.drawCatalogueEditor(st, t, marks, result)
+        else:
+          let hit = cellBox(text, ui.focus.acts)
+          let dbl = ui.allowEditing and igIsItemHovered(0) and
+            igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.cint) and ui.focus.acts
+          if hit.clicked:
+            ui.selected = row
+            ui.selectedCol = c
+          if dbl:
+            if roleOf(column) in {crTime, crGpsMicros}:
+              result.add Command(kind: ckEditShotCell, logIndex: -1, logRow: row,
+                logTime: key, logCol: c, logCell: text)
+            else:
+              ui.beginEdit(row, c, text)
+        igPopID()
+        if row == 0: marks.mark("shotlog.cell 0 " & $c & " " & text)
+      igPopID()
+  ImGuiListClipper_End(clipper)
+  ImGuiListClipper_destroy(clipper)
+  igEndTable()
+  igEndChild()
+
 proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
     marks: var Marks): seq[Command] =
   ## The window, titled `title`, while it is open. Edits and a re-map are commands.
@@ -1384,10 +1552,14 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
     let where = whereOf(st)
     let reading = st.shotLogReading() or (i >= 0 and st.shotLogBusy(i))
     if i < 0:
-      let line = if reading: Reading & " " & where else: NoLog & " " & where
-      igTextUnformatted(line.cstring, nil)
-      marks.mark("shotlog.summary " & line)
-      if reading: marks.mark("shotlog.reading")
+      let table = tableView(st)
+      if table != nil:
+        result.add ui.drawCatalogue(st, table, t, marks)
+      else:
+        let line = if reading: Reading & " " & where else: NoLog & " " & where
+        igTextUnformatted(line.cstring, nil)
+        marks.mark("shotlog.summary " & line)
+        if reading: marks.mark("shotlog.reading")
     else:
       let width = st.shotLogWidth(i)
       let n = gridRows(st, i)
@@ -1542,16 +1714,17 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
             ui.drawProblems(st, i, t, marks)
             igEndTabItem()
           igEndTabBar()
-    if i >= 0 and ui.allowEditing and ui.focus.focused and
+    let undoAt = if i >= 0: i else: -1
+    if (i >= 0 or tableView(st) != nil) and ui.allowEditing and ui.focus.focused and
         not igGetIO_Nil().WantTextInput:
       let io = igGetIO_Nil()
       if io.KeyCtrl and igIsKeyPressed_Bool(ImGui_Key_Z, false):
         if io.KeyShift:
-          result.add Command(kind: ckRedoShotEdit, logIndex: i)
+          result.add Command(kind: ckRedoShotEdit, logIndex: undoAt)
         else:
-          result.add Command(kind: ckUndoShotEdit, logIndex: i)
+          result.add Command(kind: ckUndoShotEdit, logIndex: undoAt)
       elif io.KeyCtrl and igIsKeyPressed_Bool(ImGui_Key_Y, false):
-        result.add Command(kind: ckRedoShotEdit, logIndex: i)
+        result.add Command(kind: ckRedoShotEdit, logIndex: undoAt)
     ui.focus.settle()
   else:
     ui.focus.blur()

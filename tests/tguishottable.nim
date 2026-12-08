@@ -19,14 +19,16 @@
 ## file's text not stored, "the file's text is not shown"; with the time's column
 ## compared with the file's text, "an untouched cell is marked edited". With the
 ## rows not followed by time, or the row's widgets keyed by its number, "the editor
-## did not follow its shot".
+## did not follow its shot". With no log loaded, the window still shows the table's
+## shots and columns; an edit by time and its undo change that table. Seen to fail as
+## "the table's own grid was not shown" or "an edit with no log loaded did not land".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, shotlog, state]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[fixtures, records, waiting]
 
 type
   Step = object
@@ -290,6 +292,94 @@ proc main*() =
     doAssert failed.len == 0, failed
     doAssert current == steps.len, "stopped at " & steps[min(current, steps.high)].name
     echo "tguishottable: ", steps.len, " steps with a merge under an open cell"
+
+    # the table's own grid, once the project is closed and opened with no log loaded
+    createDir(fx.dir / "config-reopen")
+    let job = fx.dir / "reopen-job"
+    let againPath = fx.dir / "reopen-shotlog.csv"
+    writeFile(againPath, "shot point,X,Y,UTC microseconds\n" &
+      "1000.0,29.123456789,1," & $at(10) & "\n" &
+      "1001,5,2," & $at(20) & "\n")
+    nextPath = againPath
+    steps.setLen 0
+    proc xCol(f: FrameInfo): int =
+      let v = f.core.shotTableView
+      if v == nil: return -1
+      for i, c in v.columns:
+        if roleOf(c) == crX: return i
+      -1
+    proc shownX(f: FrameInfo): string =
+      let v = f.core.shotTableView
+      if v == nil or f.xCol < 0: ""
+      else: v[].shownCell(0, crX, "")
+    step("the bar again", proc (f: FrameInfo) =
+      f.resizeWindow(1920, 1080)
+      f.keepInMainWindow(),
+      proc (f: FrameInfo): bool = f.markOf("menu.Project").size.x > 0)
+    step("a project", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckNewProject, projectPath: job, projectName: "reopen")),
+      proc (f: FrameInfo): bool =
+        f.core.project.dir == job and f.core.projectOpening.len == 0 and
+          f.core.recordsReady and not f.core.project.readOnly)
+    step("Project again", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
+      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+    step("import the table", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Import shot log...").centre),
+      proc (f: FrameInfo): bool =
+        f.applyShownMap()
+        let v = f.core.shotTableView
+        v != nil and v.view.rows.len == 2)
+    step("close the project", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckCloseProject)),
+      proc (f: FrameInfo): bool =
+        f.core.project.dir != job and f.core.shotLogCount == 0)
+    step("open it again", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOpenProject, projectPath: job)),
+      proc (f: FrameInfo): bool =
+        let v = f.core.shotTableView
+        why = $f.core.shotLogCount & " " & $f.core.project.dir
+        f.core.project.dir == job and f.core.shotLogCount == 0 and v != nil and
+          v.view.rows.len == 2)
+    step("Shot log", proc (f: FrameInfo) =
+      if f.markOf("shotlog").size.x == 0: f.click(f.markOf("menu.View").centre),
+      proc (f: FrameInfo): bool =
+        if f.markOf("shotlog").size.x == 0 and f.markOf("menu.window.shotlog").size.x > 0:
+          f.click(f.markOf("menu.window.shotlog").centre)
+        elif f.markOf("shotlog").size.x == 0 and wait mod 10 == 0:
+          f.click(f.markOf("menu.View").centre)
+        f.markOf("shotlog").size.x > 0)
+    step("room for the table", proc (f: FrameInfo) =
+      f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
+        "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),
+      proc (f: FrameInfo): bool =
+        f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
+          f.has("shotlog.catalogue"))
+    step("the table's own grid was not shown", noop, proc (f: FrameInfo): bool =
+      why = $f.markNames("shotlog.header ") & " " & $f.markNames("shotlog.cell 0 ") &
+        " " & $f.markNames("shotlog.col ")
+      f.core.shotLogCount == 0 and f.xCol >= 0 and f.has("shotlog.col " & $f.xCol & " X") and
+        f.has("shotlog.header X") and f.cellOf(f.xCol) == "29.123456789" and
+        f.shownX == "29.123456789" and f.markOf("shotlog.grid").size.x > 0)
+    step("an edit with no log loaded did not land", proc (f: FrameInfo) =
+      let v = f.core.shotTableView
+      f.apply(Command(kind: ckEditShotCell, logIndex: -1, logCol: f.xCol,
+        logTime: v.view.rows[0].timeUtcUs, logCell: "40")),
+      proc (f: FrameInfo): bool =
+        why = f.cellOf(f.xCol) & " / " & f.shownX
+        f.core.shotLogCount == 0 and f.cellOf(f.xCol) == "40" and f.shownX == "40")
+    step("undo with no log loaded", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckUndoShotEdit, logIndex: -1)),
+      proc (f: FrameInfo): bool =
+        why = f.cellOf(f.xCol) & " / " & f.shownX
+        f.cellOf(f.xCol) == "29.123456789" and f.shownX == "29.123456789")
+
+    (current, wait, started, failed) = (0, 0, false, "")
+    opts.configDir = some(fx.dir / "config-reopen")
+    let reopened = run(opts)
+    doAssert reopened == 0, "run() exit code " & $reopened
+    doAssert failed.len == 0, failed
+    doAssert current == steps.len, "stopped at " & steps[min(current, steps.high)].name
+    echo "tguishottable: ", steps.len, " steps with no log loaded"
 
 when isMainModule:
   main()
