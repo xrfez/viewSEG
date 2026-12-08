@@ -100,7 +100,7 @@ proc main*() =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: rec)
       f.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
     proc bothReady(f: FrameInfo): bool =
-      f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and
+      f.core.shotTableListed and f.core.jobs.active.len == 0 and
         f.core.shownFile(f.core.findPanel(MainPanel)) >= 0
     step("a file and a log", showBoth, bothReady)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),

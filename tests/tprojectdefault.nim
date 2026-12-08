@@ -312,7 +312,7 @@ proc main*() =
       st.openDefaultProject()
       st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
-      doAssert st.shotLogCount == 1, "the shot log imported in the gap was dropped"
+      doAssert st.shotTableListed, "the shot log imported in the gap was dropped"
       st.finish()
     block startGapWaitsForAnUnderlay:
       # An underlay asked while the start's project open is held, from the window or an

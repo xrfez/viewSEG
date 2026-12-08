@@ -539,7 +539,7 @@ proc main*() =
         st.survey.find(layer)].keyOf(prReceiver)), "shown": false})
       st.agent(%*{"kind": "select points", "points": [toJson(point)]})
       # no shot log is loaded here: the command clears the rows chosen, which is what it does
-      st.agent(%*{"kind": "select shot log rows", "shotLogId": 0, "shotRows": [1],
+      st.agent(%*{"kind": "select shot log rows", "shotRows": [1],
         "shotTraces": true})
       st.agent(%*{"kind": "hover points", "points": [toJson(point)]})
       st.agent(%*{"kind": "show points' record", "points": [toJson(point)]})
@@ -612,13 +612,11 @@ proc main*() =
       st.agent(%*{"kind": "project crs"})
       st.agent(%*{"kind": "vibrator profile", "vibProfile": {"harmonics": 7}})
       st.agent(%*{"kind": "vibrator weights", "vibWeights": {"holdDownKg": 1000}})
-      st.agent(%*{"kind": "shot log layout", "slogIndex": 0})
-      st.agent(%*{"kind": "remove shot log", "logIndex": 0})
+      st.agent(%*{"kind": "shot log layout"})
       st.agent(%*{"kind": "clear shot log"})
-      st.agent(%*{"kind": "edit shot log cell", "logIndex": 0, "logRow": 0, "logCol": 0,
-        "logCell": "x"})
-      st.agent(%*{"kind": "undo shot log edit", "logIndex": 0})
-      st.agent(%*{"kind": "redo shot log edit", "logIndex": 0})
+      st.agent(%*{"kind": "edit shot log cell", "logRow": 0, "logCol": 0, "logCell": "x"})
+      st.agent(%*{"kind": "undo shot log edit"})
+      st.agent(%*{"kind": "redo shot log edit"})
       st.agent(%*{"kind": "close project"})
       st.agent(%*{"kind": "open project", "projectPath": fx.dir / "the agent's job"})
       doAssert st.inProject and st.settings.lastProject == fx.dir / "the agent's job"

@@ -43,7 +43,7 @@ const
     ckPlotDisplay, ckPlotCursor, ckClosePlot, ckOpenProject, ckCloseProject,
     ckBackupDatabase, ckImportDatabase,
     ckProjectFolder, ckProjectCrs, ckVibProfile, ckQcLimits, ckVibWeights, ckShotLayout,
-    ckRemoveShotLog, ckClearShotLog, ckEditShotCell, ckUndoShotEdit,
+    ckClearShotLog, ckEditShotCell, ckUndoShotEdit,
     ckRedoShotEdit, ckReopen, ckListReferences, ckReloadVendors, ckVendorMap,
     ckPilotPreview, ckSelectReference, ckViewReference, ckCloseRefView, ckSetCompare,
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
@@ -122,7 +122,7 @@ proc main*() =
         ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckBackupDatabase,
         ckImportDatabase,
         ckProjectFolder, ckProjectCrs,
-        ckVibProfile, ckQcLimits, ckVibWeights, ckShotLayout, ckRemoveShotLog, ckClearShotLog,
+        ckVibProfile, ckQcLimits, ckVibWeights, ckShotLayout, ckClearShotLog,
         ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows,
         ckUpdateSurvey, ckImportShotLog, ckStoreReference, ckGenerateReference,
         ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference}

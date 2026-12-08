@@ -119,13 +119,13 @@ proc main*() =
   block refused_without_file_or_log:
     var st = start(dir)
     let dest = dir / "none.sgd"
-    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: dest)
     doAssert not st.cutRunning and not fileExists(dest)
     doAssert st.said(CutNeedBoth), "the refusal does not say what is missing"
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: rec)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
       "the recording was not shown"
-    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: dest)
     doAssert st.said(CutNeedLog), "the refusal does not say what is missing"
     doAssert not st.cutRunning and not fileExists(dest)
     doAssert st.cutProblem == CutNeedLog
@@ -134,10 +134,10 @@ proc main*() =
   block refused_without_file:
     var st = start(dir)
     st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
       "the log was not read"
     let dest = dir / "nofile.sgd"
-    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: dest)
     doAssert st.said(CutNeedFile), "the refusal does not say what is missing"
     doAssert not st.cutRunning and not fileExists(dest)
     discard st.shutdown()
@@ -148,11 +148,11 @@ proc main*() =
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
       "the recording was not shown"
     st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
       "the log was not read"
     doAssert st.cutProblem == "", st.cutProblem
     let dest = dir / "out" / "rec_slice.sgd"
-    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: dest)
     doAssert st.cutRunning, "the cut did not start"
     doAssert st.cutProblem == CutRunning
     doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0), "the cut did not finish"
@@ -165,7 +165,7 @@ proc main*() =
     doAssert f.len == 6, "records of two components for three shots: " & $f.len
     f.close()
     # A second cut to the same name is refused by the job, and said.
-    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: dest)
     doAssert st.settle(not st.cutRunning and st.cutOutcome.startsWith("The slice failed")),
       "the refusal of a name in use was not said: " & st.cutOutcome
     doAssert st.cutWritten.len == 0
@@ -185,14 +185,14 @@ proc main*() =
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
         "the file was not shown"
       st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
         "the log was not read"
       # what the dialog is told: the file is read as a recording by a job
       st.watchRecording(true)
       doAssert st.settle(st.recordingFacts.ready), "the recording was not described"
       doAssert cutRefusal(st.recordingFacts).startsWith(words), cutRefusal(st.recordingFacts)
       let dest = dir / "out" / (extractFilename(path) & ".sgd")
-      st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+      st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: dest)
       doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0),
         "the cut did not end"
       doAssert st.cutOutcome.startsWith("The slice failed: " & words), st.cutOutcome
@@ -208,10 +208,10 @@ proc main*() =
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
       "the file was not shown"
     st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
       "the log was not read"
     let dest = dir / "out" / "wide_slice.sgd"
-    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: dest)
     doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0), "the cut did not end: " &
       st.cutOutcome
     let why = "No trace follows the one before it: every gap is two or more trace lengths, " &
@@ -231,10 +231,10 @@ proc main*() =
       "the file was not shown"
     st.apply Command(kind: ckTreatAs, treatPath: wide, treatKind: "continuous")
     st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
       "the log was not read"
     let dest = dir / "out" / "wide_chosen.sgd"
-    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: dest)
     doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0), "the cut did not end: " &
       st.cutOutcome
     doAssert "time-sliced" notin st.cutOutcome and fileExists(dest),
@@ -244,7 +244,7 @@ proc main*() =
       st.sessions.anyIt(it.path == canonical(rec))), "the recording was not shown"
     st.apply Command(kind: ckTreatAs, treatPath: rec, treatKind: "shot")
     let refused = dir / "out" / "rec_chosen.sgd"
-    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: refused)
+    st.apply Command(kind: ckCutGather, cutOptions: opts, cutDest: refused)
     doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0), "the cut did not end: " &
       st.cutOutcome
     doAssert st.cutOutcome.startsWith("The slice failed: This file is a shot gather") and

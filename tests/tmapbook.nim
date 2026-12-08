@@ -404,7 +404,7 @@ proc main*() =
       # this project has no database open: the log fills a table for this run only
       doAssert settle(st, st.shotTableView != nil and st.shotTableView.view.rows.len > 0 and
         st.layerPath(loShotLog).len > 0), "the shot log was not read"
-      doAssert st.shotTableState.session and st.shotLogCount == 0
+      doAssert st.shotTableState.session and not st.shotTableListed
       let path = st.layerPath(loShotLog)
       let token = mapFileToken(st.project.dir, path)
       let key = MapLayerKey(kind: mlShotLog, path: path, role: prSource)
@@ -424,7 +424,7 @@ proc main*() =
       doAssert settle(st, not st.inProject and st.jobs.active.len == 0), "the project did not close"
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert settle(st, st.inProject and st.jobs.active.len == 0), "the project did not open"
-      doAssert st.shotLogCount == 0, "reopen loaded a shot log"
+      doAssert not st.shotTableListed, "reopen loaded a shot log"
       st.shutdown()
 
   block sessionTicks:
@@ -537,7 +537,7 @@ proc main*() =
         "the project did not open"
       st.agentLevel = alKeep
       st.apply Command(kind: ckImportShotLog, logPath: sample)
-      doAssert settle(st, st.shotLogCount == 1 and st.jobs.active.len == 0 and
+      doAssert settle(st, st.shotTableListed and st.jobs.active.len == 0 and
         st.shotTableOnMap.layers == 1), "the shot table's layer was not listed"
       let on = st.shotTableOnMap
       doAssert on.layers == 1 and on.points > 0, "layers " & $on.layers & " points " & $on.points
@@ -560,8 +560,8 @@ proc main*() =
       doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key)
       doAssert st.windows.mapAt(ShotTablePath, mbrSource, mbkShotLog) >= 0,
         "the table layer's size was not kept"
-      st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-      doAssert settle(st, st.shotLogCount == 0 and st.jobs.active.len == 0),
+      st.apply Command(kind: ckRemoveShotLog)
+      doAssert settle(st, not st.shotTableListed and st.jobs.active.len == 0),
         "the shot log was not taken off"
       let left = st.shotTableOnMap
       doAssert left.layers == 1 and left.points > 0, "removing the log took the table layer"
@@ -572,7 +572,7 @@ proc main*() =
         "the project did not close"
       st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "JobL")
       doAssert settle(st, st.inProject and st.recordsReady and st.jobs.active.len == 0 and
-        st.shotLogCount == 0 and st.shotTableOnMap.layers == 1 and
+        not st.shotTableListed and st.shotTableOnMap.layers == 1 and
         st.shotTableOnMap.points > 0),
         "reopen did not bring the table layer back without a log"
       doAssert st.layerPath(loShotLog) == "shot table", st.layerPath(loShotLog)

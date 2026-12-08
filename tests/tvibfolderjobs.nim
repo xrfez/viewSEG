@@ -910,7 +910,7 @@ proc main*() =
       writeFile(logPath, "UTC microseconds,file number,source line,shot point\n" &
         $us & ",7001,100.00,1010.00\n" & $(us + 1_000_000_000) & ",7099,100.00,1011.00\n")
       st.apply Command(kind: ckImportShotLog, logPath: logPath)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0), "the log did not load"
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "the log did not load"
       table.rows.withShots(st)
       let hit = rowOf(table, good)
       doAssert hit.shot.found and hit.shot.ffid == "7001", $hit.shot
@@ -939,14 +939,14 @@ proc main*() =
       writeFile(clash, "UTC microseconds,file number,source line,shot point\n" &
         $us & ",8888,200.00,2020.00\n")
       st.apply Command(kind: ckImportShotLog, logPath: blank)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0), "no first log"
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "no first log"
       st.apply Command(kind: ckImportShotLog, logPath: exact)
-      doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0), "no second log"
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "no second log"
       table.rows.withShots(st)
       var hit = rowOf(table, good)
       doAssert hit.shot.found and hit.shot.point == "1010", "the earlier log won: " & $hit.shot
       st.apply Command(kind: ckImportShotLog, logPath: clash)
-      doAssert st.settle(st.shotLogCount == 3 and st.jobs.active.len == 0), "no third log"
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "no third log"
       table.rows.withShots(st)
       hit = rowOf(table, good)
       doAssert not hit.shot.found and hit.shot.ffid.len == 0, $hit.shot

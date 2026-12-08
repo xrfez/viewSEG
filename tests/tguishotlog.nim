@@ -289,7 +289,7 @@ proc main*() =
       , 2000)
       step("plant a cell edit", proc (f: FrameInfo) =
         planted = tablePoint(f, 1)
-        let cmd = Command(kind: ckEditShotCell, logIndex: 0, logRow: 1,
+        let cmd = Command(kind: ckEditShotCell, logRow: 1,
           logCol: pointCol, logCell: "7777")
         f.apply(cmd),
         proc (f: FrameInfo): bool =
@@ -507,11 +507,11 @@ proc main*() =
           f.markNames("shotlog.at " & problemRow).len > 0)
 
       proc removeLogs(f: FrameInfo) =
-        while f.core.shotLogCount > 0:
-          f.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+        while f.core.shotTableListed:
+          f.apply Command(kind: ckRemoveShotLog)
       step("the log removed", removeLogs, proc (f: FrameInfo): bool =
         # the loaded log goes; the table stays, so the window shows it
-        f.core.shotLogCount == 0 and f.markOf("shotlog").size.x > 0 and
+        f.not core.shotTableListed and f.markOf("shotlog").size.x > 0 and
           f.markNames("shotlog.catalogue").len > 0 and
           f.summaryLine.startsWith("Shot table") and f.summaryLine.endsWith("default"))
 
@@ -785,9 +785,9 @@ proc main*() =
           why = f.summaryLine
           if f.markOf("shotlog.import").size.x > 0 and f.markOf("shotlog.apply").size.x > 0 and
               f.markOf("shotlog.rolecombo 1").size.x > 0:
-            doAssert f.core.shotLogCount == 0, "the log was loaded before the map was accepted"
+            doAssert f.not core.shotTableListed, "the log was loaded before the map was accepted"
             next 5
-          doAssert f.core.shotLogCount == 0, "the log was loaded before the map was accepted"
+          doAssert f.not core.shotTableListed, "the log was loaded before the map was accepted"
           doAssert not overdue(wait, 2000, since), "the column map was not shown: " & why
         of 5:
           let combo = f.markOf("shotlog.rolecombo 1")
@@ -810,9 +810,9 @@ proc main*() =
           doAssert not overdue(wait, 400, since), "Apply was not shown after the role"
         of 8:
           why = f.summaryLine
-          if f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and
+          if f.core.shotTableListed and f.core.jobs.active.len == 0 and
               f.markOf("shotlog.import").size.x == 0 and "missed-time" in why:
-            doAssert f.core.shotView(0).rows[0].timeUtcUs.isSome, "the corrected row has no time"
+            doAssert f.core.shotTableView.view.rows[0].timeUtcUs.isSome, "the corrected row has no time"
             f.stop()
           doAssert not overdue(wait, 4000, since), "the corrected log was not imported: " & why
         else: discard

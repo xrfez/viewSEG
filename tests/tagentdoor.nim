@@ -37,6 +37,7 @@ import std/[json, options, os, strutils, times]
 import viewSEG/core/[agentlevels, coords, nif, project, projectnif, references]
 import viewSEG/core/state {.all.}
 import viewSEG/remote/[schema, tools]
+from viewSEG/core/shotlog import crSequence
 import utils/[fixtures, waiting]
 
 proc appIn(dir: string): AppState =
@@ -324,16 +325,17 @@ proc main*() =
       result.apply Command(kind: ckNewProject, projectPath: job)
       doAssert result.settle(result.inProject), result.log[result.log.len - 1].text
       result.apply Command(kind: ckImportShotLog, logPath: ShotSample)
-      doAssert result.settle(result.shotLogCount == 1 and result.first.len > 0 and
+      doAssert result.settle(result.shotTableListed and result.first.len > 0 and
         result.jobs.active.len == 0), "the shot log was not stored"
-    let edit = %*{"kind": "edit shot log cell", "logIndex": 0, "logRow": 0, "logCol": 0,
-      "logCell": "77"}
+    proc editOf(st: AppState): JsonNode =
+      ## The edit of the first shot's sequence, by the table's column of it.
+      %*{"kind": "edit shot log cell", "logRow": 0,
+        "logCol": st.shotTableView[].columnFor(crSequence, ""), "logCell": "77"}
     let asks = [
-      %*{"kind": "remove shot log", "logIndex": 0},
       %*{"kind": "clear shot log"},
-      edit,
-      %*{"kind": "undo shot log edit", "logIndex": 0},
-      %*{"kind": "redo shot log edit", "logIndex": 0}]
+      %*{"kind": "edit shot log cell", "logRow": 0, "logCol": 0, "logCell": "77"},
+      %*{"kind": "undo shot log edit"},
+      %*{"kind": "redo shot log edit"}]
     withFixtures fx:
       # at keep and at write each is admitted, and the shot table changes as the command
       # says; no copy of the log is written into the project
@@ -342,25 +344,22 @@ proc main*() =
         var st = stored(job)
         st.agentLevel = level
         let was = st.first
-        st.admitted(fe, edit)
+        st.admitted(fe, st.editOf)
         doAssert st.settle(st.first == $some(77'i64) and st.jobs.active.len == 0),
           "the cell edit did not change the shot table at " & $level
-        st.admitted(fe, asks[3])
+        st.admitted(fe, asks[2])
         doAssert st.settle(st.first == was and st.jobs.active.len == 0),
           "the undo did not restore the shot table at " & $level
-        st.admitted(fe, asks[4])
+        st.admitted(fe, asks[3])
         doAssert st.settle(st.first == $some(77'i64) and st.jobs.active.len == 0),
           "the redo did not restore the edit at " & $level
-        st.admitted(fe, asks[0])
-        doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
-        doAssert st.first == $some(77'i64), "the remove changed the shot table at " & $level
         doAssert not dirExists(job / "shotlogs"), "a copy was written at " & $level
         st.shutdown()
       block clearAtKeep:
         let job = fx.dir / "cleared"
         var st = stored(job)
-        st.admitted(fe, asks[1])
-        doAssert st.settle(st.shotLogCount == 0 and st.first.len == 0 and
+        st.admitted(fe, asks[0])
+        doAssert st.settle(not st.shotTableListed and st.first.len == 0 and
           st.jobs.active.len == 0), "the clear left the shot table"
         st.shutdown()
       # below keep each is refused with the level sentence and the table is untouched
@@ -381,10 +380,10 @@ proc main*() =
         if level < alKeep:
           st.refused(fe, %*{"kind": "import shot log", "logPath": ShotSample},
             ["needs keep", agentLevelWord(level)])
-          doAssert st.shotLogCount == 1, "an import was applied at " & $level
+          doAssert st.shotTableListed, "an import was applied at " & $level
         else:
           st.admitted(fe, %*{"kind": "import shot log", "logPath": ShotSample})
-          doAssert st.settle(st.shotLogCount > 1 and st.jobs.active.len == 0),
+          doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
             "an import was not applied at " & $level
       st.shutdown()
 
@@ -396,15 +395,15 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
       st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
         "the shot log was not read"
       st.agentLevel = alKeep
       let layout = ShotLayout(columns: @[ShotColumnLayout(name: "sequence", width: 4.0)])
-      st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0, slogLayout: layout)
+      st.apply Command(kind: ckShotLayout, origin: coAgent, slogLayout: layout)
       doAssert st.saved(job).len > 0
       let nif = job / ProjectFileName
       let held = (readFile(nif), getLastModificationTime(nif))
-      st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0, slogLayout: layout)
+      st.apply Command(kind: ckShotLayout, origin: coAgent, slogLayout: layout)
       st.flushFiles()
       doAssert (readFile(nif), getLastModificationTime(nif)) == held,
         "the same layout again rewrote the project file"

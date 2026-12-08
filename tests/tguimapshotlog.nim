@@ -157,7 +157,7 @@ proc runMain() =
       if result:
         doAssert f.core.map.limits.bounds.maxY <= before.maxY + 1,
           "the extent still holds the shots"
-    proc removeLog(f: FrameInfo) = f.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    proc removeLog(f: FrameInfo) = f.apply Command(kind: ckRemoveShotLog)
     step("the log removed", removeLog, removed)
 
     proc onFrame(f: FrameInfo) =

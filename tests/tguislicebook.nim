@@ -68,7 +68,7 @@ proc main*() =
       f.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
       true
     proc logUp(f: FrameInfo): bool =
-      f.core.shotLogCount == 1 and f.core.jobs.active.len == 0
+      f.core.shotTableListed and f.core.jobs.active.len == 0
     step("a log", addLog, logUp)
 
     # the project's layout already keeps a choice, as after an earlier session

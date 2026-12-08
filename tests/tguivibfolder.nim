@@ -585,7 +585,7 @@ proc main*() =
         $(us0 + 2_000_000) & ",7002,100.00,1012.50\n")
       f.apply Command(kind: ckImportShotLog, logPath: logPath)
     proc logMatched(f: FrameInfo): bool =
-      if f.core.shotLogCount == 0 or f.core.jobs.active.len > 0: return false
+      if f.not core.shotTableListed or f.core.jobs.active.len > 0: return false
       if not f.seek(ColSourcePoint) or not f.seek(ColFfid): return false
       if f.markOf("vibfolder.cell " & ColFfid & " good.dat 7001").size.x == 0: return false
       doAssert f.markOf("vibfolder.noshotlog").size.x == 0, "the no-log line stays"

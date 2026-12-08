@@ -154,7 +154,7 @@ proc runMain() =
           logMap: columns())
       else:
         f.answerImport(wait)
-      f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and wait > 8)
+      f.core.shotTableListed and f.core.jobs.active.len == 0 and wait > 8)
     step("the columns as they are", noop, proc (f: FrameInfo): bool =
       result = f.core.survey.findShotLog(ShotTableLogId) >= 0 and wait > 8 and
         f.markNames("shotlog.time 0 2026").len > 0)
@@ -273,7 +273,7 @@ proc runMain() =
           "filtering changed the selection")
 
     proc clearRows(f: FrameInfo) =
-      f.apply Command(kind: ckSelectShotRows, shotLogId: ShotTableLogId, shotRows: @[])
+      f.apply Command(kind: ckSelectShotRows, shotRows: @[])
     step("nothing chosen", clearRows, proc (f: FrameInfo): bool =
       result = wait > 6 and f.has("shotlog.only No rows are selected.")
       if result: f.shot("shotselect-empty.png"))

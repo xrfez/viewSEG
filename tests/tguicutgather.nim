@@ -93,12 +93,12 @@ block the_first_open_takes_the_remembered_length:
   # A new session: the settings hold the length the last session left, and the window
   # starts with it; with nothing remembered it is 10000 ms. A later open keeps what is typed.
   var ui: CutUi
-  ui.open(-1, DefaultRecordMs)
+  ui.open(DefaultRecordMs)
   doAssert ui.recordLengthMs == 10_000.0, "the default length is not 10000"
   var again: CutUi
-  again.open(-1, 4000.5)
+  again.open(4000.5)
   doAssert again.recordLengthMs == 4000.5, "the remembered length was not offered"
-  again.open(-1, 2000.0)
+  again.open(2000.0)
   doAssert again.recordLengthMs == 4000.5, "a later open dropped the length"
 
 proc makeRecording(path: string; offsetS = 0) =
@@ -228,7 +228,7 @@ proc main*() =
       proc addLog(steps: var seq[Step]) =
         proc importLog(f: FrameInfo) =
           f.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
-        proc logged(f: FrameInfo): bool = f.core.shotLogCount == 1
+        proc logged(f: FrameInfo): bool = f.core.shotTableListed
         proc chooseFile(f: FrameInfo) =
           if f.hasMark("cut.chooseFile"): f.click(f.markOf("cut.chooseFile").centre)
         proc counting(f: FrameInfo): bool =
@@ -343,7 +343,7 @@ proc main*() =
     proc logOnly(f: FrameInfo) =
       f.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
     step("a log and no file", logOnly, proc (f: FrameInfo): bool =
-      f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and
+      f.core.shotTableListed and f.core.jobs.active.len == 0 and
         f.core.shownFile(f.core.findPanel(MainPanel)) < 0)
     var at = 0
     var itemClickedAt = -1
@@ -607,7 +607,7 @@ proc main*() =
     step("the sliced file is closed", closeAll,
       proc (f: FrameInfo): bool = f.core.sessions.len == 0)
     step("the log again (making the project closed it)", logOnly, proc (f: FrameInfo): bool =
-      f.core.shotLogCount == 1 and f.core.jobs.active.len == 0)
+      f.core.shotTableListed and f.core.jobs.active.len == 0)
     step("Choose folder", proc (f: FrameInfo) = f.click(f.markOf("cut.chooseFolder").centre),
       proc (f: FrameInfo): bool = f.hasMark("cut.srcFolder " & many))
     proc checked(f: FrameInfo): bool =

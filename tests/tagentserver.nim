@@ -156,7 +156,7 @@ proc exportSpsAnswers() =
       "the default project did not open its shot table"
     st.relaunchOnProjectChange(true)
     st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
       st.shotTableView != nil and st.shotTableView.view.rows.len == 1),
       "the log did not reach the shot table"
     st.agentLevel = alWrite
@@ -191,14 +191,14 @@ proc exportSpsAnswers() =
     doAssert not wrote{"isError"}.getBool and fileExists(dir / "new.sps"), $wrote
     doAssert "Wrote 1 row to new.sps" in wrote["content"][0]["text"].getStr, $wrote
     st.apply Command(kind: ckClearShotLog)
-    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0 and
+    doAssert st.settle(not st.shotTableListed and st.jobs.active.len == 0 and
       (st.shotTableView == nil or st.shotTableView.view.rows.len == 0)),
       "the shot table was not cleared"
     let ignored = ctl.ask(st, fe, c, "command", exportTo(dir / "none.sps"))
     doAssert ignored != nil and "holds no shots" in $ignored,
       "an export that never started was not answered: " & $ignored
     st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
       st.shotTableView != nil and st.shotTableView.view.rows.len == 1),
       "the log did not reach the shot table again"
     install()

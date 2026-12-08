@@ -1,26 +1,17 @@
-## Where a Shot log grid's layout (column order, widths, hidden columns, sort) is kept.
-## A log read again with the same headers gets the layout of the last one that had
-## them from the settings, by column name; a project keeps no log (its shot table is
-## the log's only home), so a close and an open bring back the table and no log. The
-## project keeps the shot table grid's layout, by the table's column names: set on the
-## table (`shot log layout` with no log index) or on a loaded log's grid, it comes back
-## after a reopen and after a restart with other settings, and a log imported again
-## takes it over its own columns. An agent below keep lays the table's grid out for
-## this run only; a keep keeps it; with no project there is no table to lay out. The
-## settings file writes and reads the settings' layouts back; a column the layout does
-## not know is shown at the end, one that is gone is dropped. The layout never changes
-## the log's rows.
+## Where the Shot log grid's layout (column order, widths, hidden columns, sort) is kept.
+## The grid is the shot table's, laid out by the table's column names. With no project the
+## table and its layout are for this run only (nothing reaches the settings, and a project
+## opened later does not take it); a project keeps the layout: it comes back after a reopen
+## and after a restart with other settings, with no import, and an import leaves it as it
+## is. An agent below keep lays the grid out for this run only; a keep keeps it; with no
+## project and no table there is nothing to lay out. The settings file still writes and
+## reads its layouts back; a column the layout does not know is shown at the end, one that
+## is gone is dropped. The layout never changes the table's rows.
 ##
-## Seen to fail: with the settings' layout not taken by an import, "the log read again
-## lost its layout" (`sessionOnly`, the first block to import a log again); with the settings not told, `sessionOnly` found the
-## layout gone after the same log was imported again; with the settings writer
-## leaving the layouts out, `sessionOnly` found none kept. With the widths stored as
-## given, `badWidths` found a NaN width kept. With the settings' layout not used for a log
-## imported into a project, `projectWithoutLayout` found the default layout.
+## Seen to fail: with the run's layout written as a keep, `sessionOnly` found it in the
+## settings; with the widths stored as given, `badWidths` found a NaN width kept.
 ## With the project document not writing `(shotTable ...)`, `tableLayout` found "the
-## reopened project lost the table's layout"; with the table's layout not laid over a
-## log imported again, "the log imported again did not take the table's layout"; with
-## the run-only split removed (an agent below keep kept as a keep), "an agent below
+## reopened project lost the table's layout"; with the run-only split removed (an agent below keep kept as a keep), "an agent below
 ## keep wrote the project's layout"; with the no-project refusal removed, "a layout with
 ## no project was not refused". With a second `(layout)` in `(shotTable)` read over the
 ## first, `projectDocument` found "the second layout was read".
@@ -46,34 +37,33 @@ proc eligibleAll(n: int): seq[bool] =
   for i in 0 ..< n: result[i] = true
 
 proc layoutOf(): ShotLayout =
-  ShotLayout(columns: @[ShotColumnLayout(name: "shot point", width: 12.5),
-    ShotColumnLayout(name: "sequence", hidden: true)],
-    sort: @[(name: "shot point", descending: true)])
+  ## A layout by the shot table's column names: the shot point first and 12.5 wide, the
+  ## sequence hidden, sorted by the shot point down.
+  ShotLayout(columns: @[ShotColumnLayout(name: "SourcePoint", width: 12.5),
+    ShotColumnLayout(name: "SEQ", hidden: true)],
+    sort: @[(name: "SourcePoint", descending: true)])
 
 proc main*() =
   withFixtures fx:
     let root = fx.dir
 
     block sessionOnly:
+      # with no project the table is for this run, and so is its layout: nothing is written
       var st = start(root / "config-a")
       st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-      doAssert st.shotLayout(0).isDefault
-      st.apply Command(kind: ckShotLayout, slogIndex: 0, slogLayout: layoutOf())
-      doAssert st.shotLayout(0) == layoutOf()
-      doAssert st.settings.shotLayouts.len == 1
-      let rows = st.shotView(0).rows.len
-      st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
+      doAssert st.shotLayout.isDefault
+      st.apply Command(kind: ckShotLayout, slogLayout: layoutOf())
+      doAssert st.shotLayout == layoutOf()
+      doAssert st.settings.shotLayouts.len == 0, "a run's layout reached the settings"
+      doAssert st.takeNotKept
+      let keys = st.shotTableView[].catalogueKeys
+      let p = st.shotLayout.places(keys, eligibleAll(keys.len))
+      doAssert keys[p[0].col] == "SourcePoint" and p[0].width == 12.5'f32 and p[1].hidden
+      doAssert p.len == keys.len, "the other columns are not placed"
       st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-      doAssert st.shotLayout(0) == layoutOf(), "the log read again lost its layout"
-      doAssert st.shotView(0).rows.len == rows
-      let keys = st.shotLogKeys(0)
-      let p = st.shotLayout(0).places(keys, eligibleAll(keys.len))
-      doAssert p[0].col == 3 and p[0].width == 12.5'f32 and p[1].hidden
-      doAssert p.len == keys.len and p[2].col == 1, "the others follow in the file's order"
-      st.apply Command(kind: ckShotLayout, slogIndex: 7, slogLayout: layoutOf())
-      doAssert st.shotLayout(7).isDefault
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
+      doAssert st.shotLayout == layoutOf(), "the import again lost the run's layout"
       discard st.shutdown()
 
     block projectReopen:
@@ -82,58 +72,46 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject and st.jobs.active.len == 0)
       st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-      st.apply Command(kind: ckShotLayout, slogIndex: 0, slogLayout: layoutOf())
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
+      st.apply Command(kind: ckShotLayout, slogLayout: layoutOf())
       st.flushFiles()
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
-      # opened again: the shot table, no log; the log imported again takes the settings'
+      doAssert st.shotLayout.isDefault, "a closed project's layout is in effect"
+      # opened again: the shot table and its layout, with no import
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.shotTableView != nil and
-        st.jobs.active.len == 0), "the project did not come back with its shot table"
-      doAssert st.shotLogCount == 0, "reopening loaded a shot log"
+      doAssert st.settle(st.inProject and st.shotTableListed and st.jobs.active.len == 0),
+        "the project did not come back with its shot table"
+      doAssert st.shotLayout == layoutOf(), $st.shotLayout
       st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-      doAssert st.shotLayout(0) == layoutOf(), $st.shotLayout(0)
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
+      doAssert st.shotLayout == layoutOf(), "an import changed the layout: " & $st.shotLayout
       st.flushFiles()
       discard st.shutdown()
-      # another settings folder: the project keeps the layout, laid over the table's
+      # another settings folder: the project keeps the layout
       var other = start(root / "config-c")
       other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.shotTableView != nil and
+      doAssert other.settle(other.inProject and other.shotTableListed and
         other.jobs.active.len == 0)
-      doAssert other.shotLogCount == 0, "reopening loaded a shot log"
-      other.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert other.settle(other.shotLogCount == 1 and other.jobs.active.len == 0)
-      doAssert other.shotLayout(0) == layoutOf(), "the project lost the layout: " &
-        $other.shotLayout(0)
+      doAssert other.shotLayout == layoutOf(), "the project lost the layout: " &
+        $other.shotLayout
       doAssert other.settings.shotLayouts.len == 0
       discard other.shutdown()
 
-    block projectWithoutLayout:
-      # a log imported into a project takes the settings' layout for its headers
+    block runLayoutStaysOut:
+      # a layout set outside a project is not carried into a project's table
       let job = root / "JobNoLayout"
       var st = start(root / "config-e")
+      st.apply Command(kind: ckImportShotLog, logPath: Sample)
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
+      st.apply Command(kind: ckShotLayout, slogLayout: layoutOf())
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject and st.jobs.active.len == 0)
       st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-      doAssert st.shotLayout(0).isDefault
-      st.flushFiles()
-      st.apply Command(kind: ckCloseProject)
-      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
-      # the settings come to hold a layout for these headers, from a log outside a project
-      st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-      st.apply Command(kind: ckShotLayout, slogIndex: 0, slogLayout: layoutOf())
-      doAssert st.settings.shotLayouts.len == 1
-      st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-      st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.shotTableView != nil and st.jobs.active.len == 0)
-      doAssert st.shotLogCount == 0, "reopening loaded a shot log"
-      st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-      doAssert st.shotLayout(0) == layoutOf(), $st.shotLayout(0)
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
+      doAssert st.shotLayout.isDefault, "a run's layout reached the project: " &
+        $st.shotLayout
+      doAssert st.project.doc.shotLayout.isDefault
       discard st.shutdown()
 
     block tableLayout:
@@ -144,33 +122,28 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject and st.jobs.active.len == 0)
       st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.shotTableView != nil and
+      doAssert st.settle(st.shotTableListed and st.shotTableView != nil and
         st.shotTableView.columns.len > 4 and st.jobs.active.len == 0)
       let keys = st.shotTableView[].catalogueKeys
       doAssert "SourcePoint" in keys and "SEQ" in keys and "X" in keys, $keys
       # the shot point first and 12.5 wide, the sequence hidden, sorted by X down
       let table = ShotLayout(columns: @[ShotColumnLayout(name: "SourcePoint", width: 12.5),
         ShotColumnLayout(name: "SEQ", hidden: true)], sort: @[(name: "X", descending: true)])
-      st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-      doAssert st.shotLogCount == 0
-      st.apply Command(kind: ckShotLayout, slogLayout: table) # no log index: the table
-      doAssert st.shotLayout(-1) == table and st.project.doc.shotLayout == table
+      st.apply Command(kind: ckShotLayout, slogLayout: table)
+      doAssert st.shotLayout == table and st.project.doc.shotLayout == table
       st.flushFiles()
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
-      doAssert st.shotLayout(-1).isDefault, "a closed project's layout is in effect"
+      doAssert st.shotLayout.isDefault, "a closed project's layout is in effect"
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject and st.shotTableView != nil and st.jobs.active.len == 0)
-      doAssert st.shotLayout(-1) == table, "the reopened project lost the table's layout: " &
-        $st.shotLayout(-1)
-      # a log imported again takes it over its own columns, by the table's names
+      doAssert st.shotLayout == table, "the reopened project lost the table's layout: " &
+        $st.shotLayout
+      # a log imported again leaves it as it is
       st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-      let onLog = st.shotLayout(0)
-      doAssert onLog.columns.len == 2 and onLog.columns[0].name == "shot point" and
-        onLog.columns[0].width == 12.5'f32 and onLog.columns[1].name == "sequence" and
-        onLog.columns[1].hidden and onLog.sort == @[(name: "X", descending: true)],
-        "the log imported again did not take the table's layout: " & $onLog
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
+      doAssert st.shotLayout == table, "the import again changed the layout: " &
+        $st.shotLayout
       st.flushFiles()
       discard st.shutdown()
       # a restart, with settings of its own: the project brings it back
@@ -178,20 +151,20 @@ proc main*() =
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.settle(again.inProject and again.shotTableView != nil and
         again.jobs.active.len == 0)
-      doAssert again.shotLayout(-1) == table, "the restart lost the table's layout"
+      doAssert again.shotLayout == table, "the restart lost the table's layout"
       # an agent below keep: for this run; a keep: kept
       let agents = ShotLayout(sort: @[(name: "SourcePoint", descending: false)])
       again.agentLevel = alChange
       again.apply Command(kind: ckShotLayout, origin: coAgent, slogLayout: agents)
-      doAssert again.shotLayout(-1) == agents, "the agent's layout is not in effect"
+      doAssert again.shotLayout == agents, "the agent's layout is not in effect"
       doAssert again.project.doc.shotLayout == table,
         "an agent below keep wrote the project's layout"
       doAssert again.takeNotKept and again.said("for this run only")
       again.apply Command(kind: ckAgentLevel, agentLevel: alLook)
-      doAssert again.shotLayout(-1) == table, "dropping the level left the agent's layout"
+      doAssert again.shotLayout == table, "dropping the level left the agent's layout"
       again.agentLevel = alKeep
       again.apply Command(kind: ckShotLayout, origin: coAgent, slogLayout: agents)
-      doAssert again.shotLayout(-1) == agents and again.project.doc.shotLayout == agents
+      doAssert again.shotLayout == agents and again.project.doc.shotLayout == agents
       doAssert not again.takeNotKept
       discard again.shutdown()
 
@@ -235,12 +208,12 @@ proc main*() =
       # layout, its NIF form and the settings file; a good width is kept
       var st = start(root / "config-d")
       st.apply Command(kind: ckImportShotLog, logPath: Sample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
       let bad = ShotLayout(columns: @[ShotColumnLayout(name: "c0", width: NaN),
         ShotColumnLayout(name: "c1", width: Inf), ShotColumnLayout(name: "c2", width: -1),
         ShotColumnLayout(name: "c3", width: 5000), ShotColumnLayout(name: "c4", width: 12.5)])
-      st.apply Command(kind: ckShotLayout, slogIndex: 0, slogLayout: bad)
-      let kept = st.shotLayout(0)
+      st.apply Command(kind: ckShotLayout, slogLayout: bad)
+      let kept = st.shotLayout
       doAssert kept.columns.len == 5
       for i in 0 .. 3:
         doAssert kept.columns[i].width == 0, $kept.columns[i]

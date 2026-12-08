@@ -4,8 +4,7 @@
 ## the project again loads no log (the project keeps no copy) and leaves the rows as
 ## they are; opening it with its database gone leaves the shot table empty (the rows
 ## come from an import, not an open). A second log merges in Keep mode beside the
-## first; removing a loaded log, even the last, leaves the table as it is; Clear shot
-## log empties it.
+## first, and the table (the grid's one list) holds both; Clear shot log empties it.
 ##
 ## An agent's import may give its own answer to the missing-shots question (D477): with
 ## `logAnswer` remove the shots the file lacks go at once and Messages counts them; keep
@@ -15,11 +14,9 @@
 ## cancel refusal left out of `importShotLogCmd`, it rejected "an import's own cancel was
 ## not refused".
 ##
-## Seen to fail: with the store job's answer Remove instead of Keep, `remove_one`
+## Seen to fail: with the store job's answer Remove instead of Keep, `keep_beside`
 ## rejected "the second log removed the first one's shots". With the clear left out
-## of `clearShotLogCmd`, `clear_both` rejected "Clear left job rows". With the table
-## cleared when the last log is removed, `remove_only` rejected "removing the only
-## log emptied the shot table".
+## of `clearShotLogCmd`, `clear_both` rejected "Clear left job rows".
 
 import std/[options, os, strutils]
 import viewSEG/core/state
@@ -80,7 +77,7 @@ proc keepAsked(st: var AppState) =
 proc importBoth(st: var AppState; a, b: string) =
   st.apply Command(kind: ckImportShotLog, logPath: a)
   st.apply Command(kind: ckImportShotLog, logPath: b)
-  doAssert st.settle((st.keepAsked(); st.shotLogCount == 2 and st.jobs.active.len == 0)),
+  doAssert st.settle((st.keepAsked(); st.shotTableListed and st.jobs.active.len == 0)),
     "the logs were not stored"
 
 proc said(st: AppState; words: string): bool =
@@ -103,9 +100,9 @@ proc main*() =
     st.openNew(job)
     let db = st.recordsFile
     st.apply Command(kind: ckImportShotLog, logPath: csvA)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
       "the log was not stored"
-    let rows = int64(st.shotView(0).rows.len)
+    let rows = int64(st.shotTableView.view.rows.len)
     doAssert rows > 0
     doAssert countOf(db, false) == rows, "the save did not store the log"
     doAssert jobCount(db) == rows, "the save stored a different count"
@@ -116,7 +113,7 @@ proc main*() =
     doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0 and
       st.shotTableView != nil and st.shotTableView.view.rows.len == rows),
       "the open did not read the shot table"
-    doAssert st.shotLogCount == 0, "an open loaded a log"
+    doAssert not st.shotTableListed, "an open loaded a log"
     doAssert countOf(db, false) == rows, "an open doubled or dropped the rows"
     doAssert jobCount(db) == rows, "an open changed the count"
     st.apply Command(kind: ckCloseProject)
@@ -127,44 +124,22 @@ proc main*() =
     st.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0),
       "the project did not open"
-    doAssert st.shotLogCount == 0, "an open loaded a log"
+    doAssert not st.shotTableListed, "an open loaded a log"
     doAssert countOf(db, false) == 0, "an open refilled the log's rows"
     doAssert jobCount(db) == 0, "an open stored job rows"
     discard st.shutdown()
 
-  block remove_one:
+  block keep_beside:
     let config = root / "config-remove"
     let job = root / "JobRemove"
     var st = start(config)
     st.openNew(job)
     let db = st.recordsFile
     st.importBoth(csvA, csvB)
-    let rowsA = int64(st.shotView(0).rows.len)
-    let rowsB = int64(st.shotView(1).rows.len)
-    doAssert countOf(db, true) == rowsB, "the second log was not stored"
-    doAssert countOf(db, false) == rowsA, "the second log removed the first one's shots"
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
-      "the log was not removed"
-    doAssert countOf(db, false) == rowsA, "removing one log changed the shot table"
-    doAssert countOf(db, true) == rowsB, "another log's rows were deleted"
-    discard st.shutdown()
-
-  block remove_only:
-    let config = root / "config-remove-only"
-    let job = root / "JobRemoveOnly"
-    var st = start(config)
-    st.openNew(job)
-    let db = st.recordsFile
-    st.apply Command(kind: ckImportShotLog, logPath: csvA)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
-      "the log was not stored"
-    let rows = int64(st.shotView(0).rows.len)
-    doAssert rows > 0 and jobCount(db) == rows, "the log's rows were not stored"
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0),
-      "the log was not removed"
-    doAssert jobCount(db) == rows, "removing the only log emptied the shot table"
+    doAssert st.settle(st.shotTableView.view.rows.len == 5 and st.jobs.active.len == 0),
+      "the grid's table does not hold both logs"
+    doAssert countOf(db, true) == 2, "the second log was not stored"
+    doAssert countOf(db, false) == 3, "the second log removed the first one's shots"
     discard st.shutdown()
 
   block clear_both:
@@ -176,7 +151,7 @@ proc main*() =
     st.importBoth(csvA, csvB)
     doAssert countOf(db, false) > 0 and countOf(db, true) > 0
     st.apply Command(kind: ckClearShotLog)
-    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0),
+    doAssert st.settle(not st.shotTableListed and st.jobs.active.len == 0),
       "the logs were not cleared"
     doAssert jobCount(db) == 0, "Clear left job rows"
     discard st.shutdown()

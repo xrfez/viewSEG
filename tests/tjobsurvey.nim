@@ -334,7 +334,7 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources=6") == 96,
       "the S-only import changed counts from the accepted O file"
     st.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
     st.joinAt(Shots, sps(Land & ".x"), outcomes = {joJoined, joNothing})
     doAssert st.settle(not st.oFileRunning and st.jobs.active.len == 0)
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
@@ -1102,7 +1102,7 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
       "a receiver was not called by 6 sources"
     st.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
       "the log stored after the survey was not kept"
     doAssert cell(db, "SELECT count(*) FROM job_source") == 2
     doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001 " &
@@ -1125,7 +1125,7 @@ proc main*() =
     doAssert again.settle(again.inProject and again.project.survey == srLoaded and
       again.shotTableView != nil and not again.oFileRunning and again.jobs.active.len == 0),
       "the project did not come back with its survey"
-    doAssert again.shotLogCount == 0, "reopening loaded a shot log"
+    doAssert not again.shotTableListed, "reopening loaded a shot log"
     doAssert again.shotTableView.view.rows.len == 2,
       "the shot table did not come back with its 2 shots"
     doAssert again.surveyInEffect, "the survey map was not restored"
@@ -1206,7 +1206,7 @@ proc main*() =
     st.openNew(job)
     let db = st.recordsFile
     st.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
     doAssert cell(db, "SELECT count(*) FROM job_source") == 2
     doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001"),
       "a log stored before the survey got a template total"
@@ -1227,7 +1227,7 @@ proc main*() =
     st.openNew(job)
     let db = st.recordsFile
     st.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
     doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001")
     st.show()
     st.joinStations()

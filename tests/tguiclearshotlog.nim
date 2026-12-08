@@ -73,7 +73,7 @@ proc main*() =
     proc importLog(f: FrameInfo) =
       f.apply Command(kind: ckImportShotLog, logPath: log)
     step("a log", importLog,
-      proc (f: FrameInfo): bool = f.core.shotLogCount == 1 and f.core.jobs.active.len == 0)
+      proc (f: FrameInfo): bool = f.core.shotTableListed and f.core.jobs.active.len == 0)
     var menuShot = false
     step("the menu picture", proc (f: FrameInfo) =
       if not f.hasMark(ItemName): f.click(f.markOf("menu.Project").centre),
@@ -88,7 +88,7 @@ proc main*() =
     step("the item opens the confirmation", menuItem, openItem)
     step("Cancel", proc (f: FrameInfo) = f.click(f.markOf("shotlog.clear.cancel").centre),
       proc (f: FrameInfo): bool =
-      doAssert f.core.shotLogCount == 1, "Cancel cleared the log"
+      doAssert f.core.shotTableListed, "Cancel cleared the log"
       not f.hasMark("shotlog.clear"))
     step("the item opens it again", menuItem, openItem)
     var shot = false
@@ -100,7 +100,7 @@ proc main*() =
       shot = true
     step("the picture", picture, proc (f: FrameInfo): bool = true)
     step("Clear shot log", proc (f: FrameInfo) = f.click(f.markOf("shotlog.clear.confirm").centre),
-      proc (f: FrameInfo): bool = f.core.shotLogCount == 0 and not f.hasMark("shotlog.clear"))
+      proc (f: FrameInfo): bool = f.not core.shotTableListed and not f.hasMark("shotlog.clear"))
     var at = 0
     var started = false
     var failed = ""

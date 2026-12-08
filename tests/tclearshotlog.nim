@@ -1,20 +1,19 @@
 ## Clear shot log in `core`, without a window (`ckClearShotLog`, Project > Clear shot log...):
 ##
 ## - no log loaded: the command is ignored, and the log says so;
-## - outside a project: every loaded log is gone (the count, the map's shot layers), the file it
-##   was read from is the same bytes and still there, and the log said how many were cleared;
+## - outside a project: the table held for this run is gone (its rows, the map's shot layer),
+##   the files read are the same bytes and still there, and the log said it was cleared;
 ## - in a project: the shot table is emptied (no copy under `shotlogs/` is ever written), a
 ##   project saved and opened again has no log and no shots, and the remembered column map is
 ##   left as it was;
-## - several logs are all cleared by one command;
+## - two imports outside a project are one table, cleared by one command;
 ## - a log read while the command comes: the read is cancelled and nothing of it arrives later;
-## - a project opened again loads no log but its shot table has shots: Clear shot log is
-##   allowed and empties the table.
+## - a project opened again reads its shot table, which has shots: Clear shot log is
+##   offered and empties the table.
 ##
 ## Seen to fail: with the table's clear left out, "Clear left the shot table"; with the jobs
 ## under way not cancelled, "a log arrived after Clear"; with the map's layers kept, "the map
-## keeps the shot layer"; with `shotLogsHeld` counting only loaded logs, "the table's shots
-## cannot be cleared".
+## keeps the shot layer".
 
 import std/[os, options, strutils]
 import viewSEG/core/[shotlog, state, survey]
@@ -58,12 +57,12 @@ proc main*() =
     var st = start(root / "config-out")
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
     st.apply Command(kind: ckImportShotLog, logPath: second)
-    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0), "the logs were not read"
-    doAssert st.shotLayers == 2
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "the logs were not read"
+    doAssert st.shotLayers == 1, "two imports are not one table on the map"
     st.apply Command(kind: ckClearShotLog)
-    doAssert st.shotLogCount == 0, "a log was kept"
+    doAssert not st.shotTableListed, "a log was kept"
     doAssert st.shotLayers == 0, "the map keeps the shot layer"
-    doAssert st.said("2 logs"), "the count is not said"
+    doAssert st.said("The shot log was cleared"), "the clear is not said"
     doAssert readFile(Sample) == original and readFile(second) == original,
       "the log file changed"
     doAssert st.cutMenuProblem == CutNeedLog
@@ -76,13 +75,12 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
       st.tableShots > 0), "the import did not reach the shot table"
     doAssert not dirExists(job / "shotlogs"), "a copy was written"
     let remembered = st.project.doc.lastShotMap.isSome
     doAssert remembered, "the import remembered no map"
     st.apply Command(kind: ckClearShotLog)
-    doAssert st.shotLogCount == 0
     doAssert st.settle(st.tableShots == 0 and st.jobs.active.len == 0),
       "Clear left the shot table"
     doAssert st.project.doc.lastShotMap.isSome == remembered, "the remembered map changed"
@@ -92,7 +90,7 @@ proc main*() =
     doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0)
-    doAssert st.shotLogCount == 0 and st.tableShots == 0, "a cleared log came back"
+    doAssert not st.shotTableListed and st.tableShots == 0, "a cleared log came back"
     discard st.shutdown()
 
   block a_read_under_way:
@@ -101,7 +99,7 @@ proc main*() =
     st.apply Command(kind: ckClearShotLog)
     doAssert not st.said("no shot log is loaded"), "a read under way is a log to clear"
     doAssert st.settle(st.jobs.active.len == 0)
-    doAssert st.shotLogCount == 0, "a log arrived after Clear"
+    doAssert not st.shotTableListed, "a log arrived after Clear"
     discard st.shutdown()
 
   block table_after_reopen:
@@ -110,20 +108,19 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and st.tableShots > 0)
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and st.tableShots > 0)
     st.flushFiles()
     st.apply Command(kind: ckCloseProject)
     doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0 and st.tableShots > 0),
       "the shot table was not read"
-    doAssert st.shotLogCount == 0, "an open loaded a log"
-    doAssert st.shotLogsHeld == 1, "the table's shots cannot be cleared"
+    doAssert st.shotTableListed, "the table's shots cannot be cleared"
     st.apply Command(kind: ckClearShotLog)
     doAssert not st.said("no shot log is loaded"), "the table's shots were ignored"
     doAssert st.settle(st.tableShots == 0 and st.jobs.active.len == 0),
       "Clear left the shot table"
-    doAssert st.shotLogsHeld == 0
+    doAssert not st.shotTableListed
     discard st.shutdown()
   echo "tclearshotlog: ok"
 

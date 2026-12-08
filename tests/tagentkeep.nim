@@ -649,15 +649,17 @@ proc main*() =
       var st = appIn(cfg / "shot")
       st.openJob(fx.dir / "shot")
       st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
         "the shot log was not read"
       let project = st.savedFile(fx.dir / "shot")
       let settings = st.settingsText(cfg / "shot")
-      let cell = st.shotCell(0, 0, 0)
+      proc firstCell(st: AppState): string =
+        let v = st.shotTableView
+        v[].shownCell(0, roleOf(v.columns[0]), v.columns[0].name)
+      let cell = st.firstCell
       st.agentLevel = alChange
-      st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0,
-        slogLayout: gridLayout())
-      doAssert st.shotLayout(0) == gridLayout(), "the layout is not in effect"
+      st.apply Command(kind: ckShotLayout, origin: coAgent, slogLayout: gridLayout())
+      doAssert st.shotLayout == gridLayout(), "the layout is not in effect"
       doAssert st.settings.shotLayouts.len == 0, "an agent's layout reached the settings"
       doAssert st.takeNotKept
       doAssert st.said("for this run only")
@@ -665,23 +667,23 @@ proc main*() =
       doAssert st.settingsText(cfg / "shot") == settings, "the settings file changed"
       let windowLayout = ShotLayout(columns: @[
         ShotColumnLayout(name: "sequence", width: 4.0)])
-      st.apply Command(kind: ckShotLayout, slogIndex: 0, slogLayout: windowLayout)
-      doAssert st.shotLayout(0) == windowLayout
-      doAssert st.settings.shotLayouts.len == 1, "the window's layout was not kept"
-      st.apply Command(kind: ckEditShotCell, origin: coAgent, logIndex: 0, logRow: 0,
+      st.apply Command(kind: ckShotLayout, slogLayout: windowLayout)
+      doAssert st.shotLayout == windowLayout
+      doAssert st.project.doc.shotLayout == windowLayout, "the window's layout was not kept"
+      doAssert st.settings.shotLayouts.len == 0, "the window's layout reached the settings"
+      st.apply Command(kind: ckEditShotCell, origin: coAgent, logRow: 0,
         logCol: 0, logCell: "NO")
-      doAssert st.shotCell(0, 0, 0) == cell, "a cell edit below keep was applied"
-      st.apply Command(kind: ckUndoShotEdit, origin: coAgent, logIndex: 0)
-      st.apply Command(kind: ckRedoShotEdit, origin: coAgent, logIndex: 0)
-      st.apply Command(kind: ckRemoveShotLog, origin: coAgent, logIndex: 0)
+      doAssert st.firstCell == cell, "a cell edit below keep was applied"
+      st.apply Command(kind: ckUndoShotEdit, origin: coAgent)
+      st.apply Command(kind: ckRedoShotEdit, origin: coAgent)
       st.apply Command(kind: ckClearShotLog, origin: coAgent)
-      doAssert st.shotLogCount == 1, "a shot log below keep was removed"
+      doAssert st.shotTableListed, "a shot log below keep was removed"
       doAssert st.said("needs keep")
       st.agentLevel = alKeep
       var refusals = 0
       for e in st.log:
         if "needs keep" in e.text: inc refusals
-      st.apply Command(kind: ckEditShotCell, origin: coAgent, logIndex: 0, logRow: 0,
+      st.apply Command(kind: ckEditShotCell, origin: coAgent, logRow: 0,
         logCol: 0, logCell: "KEPT")
       doAssert st.settle(st.jobs.active.len == 0)
       var after = 0
@@ -695,15 +697,14 @@ proc main*() =
       var st = appIn(cfg / "drop-new")
       st.openJob(fx.dir / "drop-new")
       st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
       let four = st.openVib(fx.vibFourSegy())
       st.swapRoles(four)
       st.agentLevel = alChange
       let other = st.openVib(fx.vibOtherFourSegy())
       st.swapRoles(other, coAgent)
       doAssert hasLayout(st.vibRoleChoices, OtherLayout)
-      st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0,
-        slogLayout: gridLayout())
+      st.apply Command(kind: ckShotLayout, origin: coAgent, slogLayout: gridLayout())
       st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
         namePattern: patternOf("Only"))
       st.apply Command(kind: ckVibProfile, origin: coAgent,
@@ -712,7 +713,7 @@ proc main*() =
       doAssert st.agentLevel == alLook
       doAssert not hasLayout(st.vibRoleChoices, OtherLayout), $st.vibRoleChoices
       doAssert hasLayout(st.vibRoleChoices, FourLayout), $st.vibRoleChoices
-      doAssert st.shotLayout(0).isDefault, "dropping below change left the layout"
+      doAssert st.shotLayout.isDefault, "dropping below change left the layout"
       doAssert st.outputPatternsInEffect.len == 0
       doAssert not st.hasVibProfileInEffect
       doAssert not fileHasLayout(st.savedFile(fx.dir / "drop-new"), OtherLayout)

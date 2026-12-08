@@ -1,16 +1,15 @@
-## The command that writes the project's shot table as an SPS file: it needs no loaded
-## log, refuses an empty table (with no project there is none) with the reason and no
-## file name; its job refuses a name in use by a file or a folder (nothing is replaced)
+## The command that writes the shot table as an SPS file: it refuses an empty table with
+## the reason and no file name; its job refuses a name in use by a file or a folder (nothing is replaced)
 ## without a file call on the UI thread, and with a good name starts a job that writes
 ## the file the core writer makes for the table's rows, logs the sentences and keeps the
 ## outcome line, the file's path and the table's revision. A cell edited in the table is
 ## in the file. A row the columns cannot hold is counted and named, not written. With no
-## project there is no shot table, so a cell edit is refused and said (the file is
-## input only).
+## project the import fills a table for this run: a cell edit is refused and said (the
+## file is input only), and the export writes that table.
 ##
 ## Seen to fail: with the failure text numbering rows from 0, "row 0" is in it.
 ## Seen to fail: with the command doing nothing, "the export wrote no file". With
-## the edit refused in silence, "the edit with no shot table was not refused".
+## the edit refused in silence, "the edit of the run's table was not refused".
 ## With the left-out rows left out of the outcome, "the outcome does not say a
 ## row was left out". With the empty table's refusal removed, "an empty table was not
 ## refused". With the export reading the loaded log's rows, "the table's edit is not in
@@ -54,14 +53,11 @@ proc project(st: var AppState; dir: string) =
     "the project did not open"
 
 proc importInto(st: var AppState; path: string; map: ShotLogMap; rows: int) =
-  ## Imports `path` into the project's table and removes the loaded log: the export
-  ## reads the table alone.
+  ## Imports `path` into the project's table, which the export reads.
   st.apply Command(kind: ckImportShotLog, logPath: path, logMap: map, logMapped: true)
-  doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+  doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
     st.shotTableView != nil and st.shotTableView.view.rows.len == rows),
     "the log did not reach the shot table"
-  st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-  doAssert st.shotLogCount == 0
 
 proc main*() =
   withFixtures fx:
@@ -77,18 +73,19 @@ proc main*() =
     block no_project:
       var st = start(dir / "config-a")
       st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
         "the log was not read"
-      # No project, no shot table: an edit of row 0's shot point is refused and said.
-      st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0, logCell: "1500")
-      doAssert st.settle(st.jobs.active.len == 0 and not st.shotLogBusy(0)),
-        "the edit did not finish"
-      doAssert st.said(ShotEditNeedsTable), "the edit with no shot table was not refused"
-      doAssert st.shotView(0).rows[0].shotPoint == 1000.0, "the log's row was changed"
-      # ... and nothing to export, though a log is loaded
-      st.apply Command(kind: ckExportShotSps, spsOptions: opts, spsDest: dir / "none.sps")
-      doAssert not st.spsRunning and st.said(EmptyShotTable), "an empty table was not refused"
-      doAssert not fileExists(dir / "none.sps")
+      # No project: the table is for this run; an edit of row 0's shot point is refused
+      let point = st.shotTableView[].columnFor(crShotPoint, "")
+      st.apply Command(kind: ckEditShotCell, logRow: 0, logCol: point, logCell: "1500")
+      doAssert st.settle(st.jobs.active.len == 0), "the edit did not finish"
+      doAssert st.said(SessionNotEdited), "the edit of the run's table was not refused"
+      doAssert st.shotTableView.view.rows[0].shotPoint == 1000.0, "the log's row was changed"
+      # ... and the export writes the run's table
+      st.apply Command(kind: ckExportShotSps, spsOptions: opts, spsDest: dir / "run.sps")
+      doAssert st.settle(not st.spsRunning and st.jobs.active.len == 0)
+      doAssert fileExists(dir / "run.sps"), "the run's table was not exported"
+      doAssert "1000" in readFile(dir / "run.sps")
       discard st.shutdown()
 
     block export_writes_the_table:
@@ -105,7 +102,7 @@ proc main*() =
       var col = -1
       for i, c in table.columns:
         if roleOf(c) == crShotPoint: col = i
-      st.apply Command(kind: ckEditShotCell, logIndex: -1, logCol: col,
+      st.apply Command(kind: ckEditShotCell, logCol: col,
         logTime: table.view.rows[0].timeUtcUs, logCell: "1500")
       doAssert st.settle(st.jobs.active.len == 0 and st.shotTableView.revision > table.revision),
         "the edit did not reach the table"

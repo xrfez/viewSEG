@@ -2,7 +2,7 @@
 ##
 ## The job refuses a file over 256 MiB without opening it, and a cancel
 ## leaves the sink empty. A failed read is one sentence. With no project a
-## log is kept for the session and not stored; in a project whose database cannot be
+## log fills a shot table for this run only and is not stored; in a project whose database cannot be
 ## opened it is kept for the session too, with a warning. In a project the log reaches the
 ## shot table and nothing else: no copy under `shotlogs/` and no entry in the project
 ## document. A cell edit, its undo and its redo are written to the table; with the
@@ -12,12 +12,12 @@
 ## it when the file has the same columns and, with a header, the same names;
 ## a guess is used otherwise, and the completion sentence is only said when
 ## the remembered map was used. A header name longer than a shot log's name,
-## after trimming, is not remembered and does not match. Removing a log does
-## not clear it. No project remembers nothing.
+## after trimming, is not remembered and does not match. No project remembers nothing:
+## an import with no map there guesses again.
 ##
 ## Seen to fail: with the cap refusal shortened, `over_the_cap` rejected
 ## "big.csv is too large."; with the copy saved again after an import
-## (`keepImported`), `table_edit_survives_reopen` rejected "a copy of the log was
+## (the loaded log's save), `table_edit_survives_reopen` rejected "a copy of the log was
 ## written"; with the stored copies loaded at reopen, it rejected "a log was loaded at
 ## reopen"; with the remembered map not applied, `remembered_map_on_the_job`
 ## rejected `usedLast`; with `decimalComma` left out of the
@@ -62,6 +62,10 @@ proc tableRows(st: AppState): int =
   ## The shots of the project's shot table as last read; 0 before it is read.
   let table = st.shotTableView
   if table == nil: 0 else: table.view.rows.len
+
+proc lastMap(st: AppState): ShotLogMap =
+  ## The column map the project remembers from the last import it took.
+  st.project.doc.lastShotMap.get.map
 
 proc firstType(st: AppState): string =
   ## The source type of the shot table's first shot; "" before it is read.
@@ -166,12 +170,12 @@ proc main*() =
   block no_project:
     var st = start(root / "config")
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the log was not kept for the session"
     doAssert st.said(ShotLogNotStored)
-    doAssert st.shotView(0).rows.len == 200
-    doAssert st.shotView(0).rows[0].shotPoint == 1000.0
-    doAssert st.shotCell(0, 0, 1) == "5000"
+    doAssert st.shotTableView.view.rows.len == 200
+    doAssert st.shotTableView.view.rows[0].shotPoint == 1000.0
+    doAssert st.shotTableView.view.rows[0].fileNumber == some(5000'i64)
     doAssert readFile(Sample) == original
     discard st.shutdown()
 
@@ -186,24 +190,21 @@ proc main*() =
     doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0),
       "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: input)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
       st.tableRows == 200), "the log did not reach the shot table"
-    let map = st.shotLogMap(0)
-    var sourceType, x = -1
-    for c, r in map.roles:
-      if r == crSourceType: sourceType = c
-      if r == crX: x = c
+    let sourceType = st.shotTableView[].columnFor(crSourceType, "")
+    let x = st.shotTableView[].columnFor(crX, "")
     doAssert sourceType >= 0 and x >= 0, "the sample's columns were not guessed"
     let place = (st.shotTableView.view.rows[0].x, st.shotTableView.view.rows[0].y)
     doAssert place[0] == 1000.0 and place[1] == 2000.0, $place
-    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: sourceType,
+    st.apply Command(kind: ckEditShotCell, logRow: 0, logCol: sourceType,
       logCell: "EDITED")
     doAssert st.settle(st.jobs.active.len == 0 and st.firstType == "EDITED"),
       "the edit did not reach the table"
-    st.apply Command(kind: ckUndoShotEdit, logIndex: 0)
+    st.apply Command(kind: ckUndoShotEdit)
     doAssert st.settle(st.jobs.active.len == 0 and st.firstType == "air"),
       "the undo did not reach the table"
-    st.apply Command(kind: ckRedoShotEdit, logIndex: 0)
+    st.apply Command(kind: ckRedoShotEdit)
     doAssert st.settle(st.jobs.active.len == 0 and st.firstType == "EDITED"),
       "the redo did not reach the table"
     st.flushFiles()
@@ -220,7 +221,6 @@ proc main*() =
     doAssert st.firstType == "EDITED", "the edit was lost at reopen: " & st.firstType
     doAssert (st.shotTableView.view.rows[0].x, st.shotTableView.view.rows[0].y) == place,
       "the measured position was lost"
-    doAssert st.shotLogCount == 0, "a log was loaded at reopen"
     doAssert not st.said("could not be read"), "the reopen read a log"
     doAssert st.shotTableOnMap.points > 0, "the map does not show the table's shots"
     discard st.shutdown()
@@ -231,14 +231,15 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and fileExists(job.projectDirOf.documentOf) and
       st.jobs.active.len == 0)
-    doAssert st.shotLogCount == 0
+    doAssert st.tableRows == 0
     st.flushFiles()
     doAssert "shotLogs" notin readFile(job.projectDirOf.documentOf)
     st.apply Command(kind: ckCloseProject)
     doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert st.settle(st.inProject and st.shotLogCount == 0 and st.jobs.active.len == 0),
-      "an old project loaded a shot log"
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0),
+      "the old project did not open again"
+    doAssert st.tableRows == 0, "an old project loaded a shot log"
     doAssert not st.said("could not be read")
     discard st.shutdown()
 
@@ -339,38 +340,34 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the log was not stored"
-    doAssert st.shotLogMap(0).roles[0] == crFileNumber and
-      st.shotLogMap(0).roles[1] == crShotPoint, "the first import did not guess"
+    doAssert st.lastMap.roles[0] == crFileNumber and
+      st.lastMap.roles[1] == crShotPoint, "the first import did not guess"
     doAssert not st.said(ColumnsAsLast), "a guess said the remembered sentence"
-    var changed = st.shotLogMap(0)
+    var changed = st.lastMap
     changed.roles[0] = crText
     changed.roles[1] = crSequence
     # the map is changed by importing the file again with it (a log is not re-mapped)
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
-      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
+      st.lastMap.roles[1] == crSequence), "the import with the changed map did not finish"
     doAssert st.project.doc.lastShotMap.isSome, "the re-map was not remembered"
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0), "the log was kept"
-    doAssert st.project.doc.lastShotMap.isSome, "removing the log cleared the map"
     st.flushFiles()
     let doc = readFile(job.projectDirOf.documentOf)
     doAssert "(lastShotMap" in doc, "the remembered map was not written"
     doAssert "(headerName \"file\")" in doc, "the header names were not written"
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the second import did not finish"
-    doAssert st.shotLogMap(0).roles == @[crText, crSequence, crText, crGpsMicros],
+    doAssert st.lastMap.roles == @[crText, crSequence, crText, crGpsMicros],
       "the remembered roles were not used"
     doAssert st.said(ColumnsAsLast), "the completion sentence was not said"
     let saidOnce = st.timesSaid(ColumnsAsLast)
     st.apply Command(kind: ckImportShotLog, logPath: cased)
-    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the cased import did not finish"
-    doAssert st.shotLogMap(1).roles[1] == crSequence, "capitals and end spaces did not fit"
+    doAssert st.lastMap.roles[1] == crSequence, "capitals and end spaces did not fit"
     doAssert st.timesSaid(ColumnsAsLast) == saidOnce + 1, "the cased import said nothing"
     discard st.shutdown()
 
@@ -386,12 +383,12 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the log was not stored"
-    doAssert st.shotLogMap(0).decimalComma, "the first import did not see a decimal comma"
-    doAssert st.shotView(0).rows[0].sourceDepth == 1.5 and
-      st.shotView(0).rows[1].sourceDepth == 2.25
-    doAssert st.shotView(0).problems.count == 0
+    doAssert st.lastMap.decimalComma, "the first import did not see a decimal comma"
+    doAssert st.shotTableView.view.rows[0].sourceDepth == 1.5 and
+      st.shotTableView.view.rows[1].sourceDepth == 2.25
+    doAssert st.shotTableView.view.problems.count == 0
     st.flushFiles()
     let doc = readFile(job.projectDirOf.documentOf)
     doAssert "(decimalComma true)" in doc, "decimalComma was not written"
@@ -403,13 +400,13 @@ proc main*() =
     doAssert st.project.doc.lastShotMap.isSome and
       st.project.doc.lastShotMap.get.map.decimalComma, "decimalComma did not come back"
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the second import did not finish"
     doAssert st.said(ColumnsAsLast), "the remembered map was not used"
-    doAssert st.shotLogMap(0).decimalComma, "the remembered map lost decimalComma"
-    doAssert st.shotView(0).rows[0].sourceDepth == 1.5, "depth 1,5 was not 1.5"
-    doAssert st.shotView(0).rows[1].sourceDepth == 2.25, "depth 2,25 was not 2.25"
-    doAssert st.shotView(0).problems.count == 0, "the remembered map reported problems"
+    doAssert st.lastMap.decimalComma, "the remembered map lost decimalComma"
+    doAssert st.shotTableView.view.rows[0].sourceDepth == 1.5, "depth 1,5 was not 1.5"
+    doAssert st.shotTableView.view.rows[1].sourceDepth == 2.25, "depth 2,25 was not 2.25"
+    doAssert st.shotTableView.view.problems.count == 0, "the remembered map reported problems"
     discard st.shutdown()
 
   block remembered_map_survives_reopen:
@@ -420,30 +417,27 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the log was not stored"
-    var changed = st.shotLogMap(0)
+    var changed = st.lastMap
     changed.roles[0] = crText
     changed.roles[1] = crSequence
     # the map is changed by importing the file again with it (a log is not re-mapped)
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
-      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
+      st.lastMap.roles[1] == crSequence), "the import with the changed map did not finish"
     st.flushFiles()
     st.apply Command(kind: ckCloseProject)
     doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert st.settle(st.inProject and st.shotLogCount == 0 and st.jobs.active.len == 0),
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and st.tableRows > 0),
       "the project did not reopen"
     doAssert st.project.doc.lastShotMap.isSome, "the remembered map did not come back"
     doAssert st.project.doc.lastShotMap.get.map.roles[1] == crSequence
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the import after reopen did not finish"
-    doAssert st.shotLogMap(0).roles == @[crText, crSequence, crText, crGpsMicros],
+    doAssert st.lastMap.roles == @[crText, crSequence, crText, crGpsMicros],
       "the map was not remembered after reopen"
     doAssert st.said(ColumnsAsLast)
     discard st.shutdown()
@@ -461,35 +455,33 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: exact)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-    var changed = st.shotLogMap(0)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0)
+    var changed = st.lastMap
     changed.roles[1] = crSequence
     # the map is changed by importing the file again with it (a log is not re-mapped)
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     st.apply Command(kind: ckImportShotLog, logPath: exact, logMap: changed, logMapped: true)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
-      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
+      st.lastMap.roles[1] == crSequence), "the import with the changed map did not finish"
     doAssert st.project.doc.lastShotMap.isSome and
       st.project.doc.lastShotMap.get.headers[0] == prefix
     let said = st.timesSaid(ColumnsAsLast)
     st.apply Command(kind: ckImportShotLog, logPath: longer)
-    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the long import did not finish"
-    doAssert st.shotLogMap(1).roles[1] == crShotPoint, "a long header used the remembered map"
+    doAssert st.lastMap.roles[1] == crShotPoint, "a long header used the remembered map"
     doAssert st.timesSaid(ColumnsAsLast) == said, "a long header said the remembered sentence"
-    var longMap = st.shotLogMap(1)
+    var longMap = st.lastMap
     longMap.roles[1] = crFileNumber
     # the map is changed by importing the file again with it (a log is not re-mapped)
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 1)
     st.apply Command(kind: ckImportShotLog, logPath: longer, logMap: longMap, logMapped: true)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 2 and
-      st.shotLogMap(1).roles[1] == crFileNumber), "the import with the changed map did not finish"
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
+      st.lastMap.roles[1] == crFileNumber), "the import with the changed map did not finish"
     doAssert st.project.doc.lastShotMap.get.headers[0] == prefix, "a long header was remembered"
     doAssert st.project.doc.lastShotMap.get.map.roles[1] == crSequence,
       "re-mapping a long header was remembered"
     st.apply Command(kind: ckImportShotLog, logPath: other)
-    doAssert st.settle(st.shotLogCount == 3 and st.jobs.active.len == 0)
-    doAssert st.shotLogMap(2).roles[1] == crShotPoint,
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0)
+    doAssert st.lastMap.roles[1] == crShotPoint,
       "another long header used the remembered map"
     doAssert st.timesSaid(ColumnsAsLast) == said
     discard st.shutdown()
@@ -504,22 +496,19 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-    var changed = st.shotLogMap(0)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0)
+    var changed = st.lastMap
     changed.roles[0] = crText
     changed.roles[1] = crSequence
     # the map is changed by importing the file again with it (a log is not re-mapped)
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
-      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
+      st.lastMap.roles[1] == crSequence), "the import with the changed map did not finish"
     st.apply Command(kind: ckImportShotLog, logPath: wide)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the wide import did not finish"
     doAssert st.shotLogWidth(0) == 5, "the extra column was not read"
-    doAssert st.shotLogMap(0).roles[1] == crShotPoint, "an extra column used the remembered map"
+    doAssert st.lastMap.roles[1] == crShotPoint, "an extra column used the remembered map"
     doAssert not st.said(ColumnsAsLast), "a guess said the remembered sentence"
     discard st.shutdown()
 
@@ -533,21 +522,18 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-    var changed = st.shotLogMap(0)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0)
+    var changed = st.lastMap
     changed.roles[0] = crText
     changed.roles[1] = crSequence
     # the map is changed by importing the file again with it (a log is not re-mapped)
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
-      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
+      st.lastMap.roles[1] == crSequence), "the import with the changed map did not finish"
     st.apply Command(kind: ckImportShotLog, logPath: renamed)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the renamed import did not finish"
-    doAssert st.shotLogMap(0).roles[1] == crShotPoint,
+    doAssert st.lastMap.roles[1] == crShotPoint,
       "a renamed header used the remembered map"
     doAssert not st.said(ColumnsAsLast), "a guess said the remembered sentence"
     discard st.shutdown()
@@ -560,26 +546,25 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-    var changed = st.shotLogMap(0)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0)
+    var changed = st.lastMap
     changed.roles[0] = crText
     changed.roles[1] = crSequence
     # the map is changed by importing the file again with it (a log is not re-mapped)
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
-      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
+      st.lastMap.roles[1] == crSequence), "the import with the changed map did not finish"
     var given = changed
     given.roles = @[crText, crText, crText, crGpsMicros]
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: given, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the given import did not finish"
-    doAssert st.shotLogMap(1).roles == @[crText, crText, crText, crGpsMicros], "the given map was not used"
+    doAssert st.lastMap.roles == @[crText, crText, crText, crGpsMicros], "the given map was not used"
     doAssert not st.said(ColumnsAsLast), "a given map said the remembered sentence"
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 3 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the import after a given map did not finish"
-    doAssert st.shotLogMap(2).roles == @[crText, crText, crText, crGpsMicros],
+    doAssert st.lastMap.roles == @[crText, crText, crText, crGpsMicros],
       "the given map was not remembered"
     doAssert st.said(ColumnsAsLast)
     discard st.shutdown()
@@ -601,8 +586,8 @@ proc main*() =
     doAssert st.project.doc.lastShotMap.isNone
     doAssert not st.said("left out") and not st.said("could not be read")
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-    doAssert st.shotLogMap(0).roles[1] == crShotPoint, "an old project used a remembered map"
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0)
+    doAssert st.lastMap.roles[1] == crShotPoint, "an old project used a remembered map"
     doAssert not st.said(ColumnsAsLast)
     discard st.shutdown()
 
@@ -627,8 +612,8 @@ proc main*() =
     doAssert st.said("the remembered column map is left out"), "the bad role was not said"
     doAssert not st.said("the log is left out"), "a remembered map said a log was left out"
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-    doAssert st.shotLogMap(0).roles[1] == crShotPoint, "a hostile map was used"
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0)
+    doAssert st.lastMap.roles[1] == crShotPoint, "a hostile map was used"
     doAssert not st.said(ColumnsAsLast)
     st.flushFiles()
     st.apply Command(kind: ckCloseProject)
@@ -660,7 +645,7 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
     doAssert st.settle(st.tableRows > 0 and st.jobs.active.len == 0),
       "the log did not fill the table for this run"
-    doAssert st.shotLogCount == 0 and st.shotTableState.session, "the log was loaded"
+    doAssert st.shotTableState.session, "the table is not for this run only"
     doAssert st.timesSaid(ShotLogNotKept) == 1, "no warning that the shot log is not kept"
     for e in st.log:
       if ShotLogNotKept in e.text: doAssert e.severity == sevWarning, $e.severity
@@ -675,21 +660,21 @@ proc main*() =
     writeFile(table, Table)
     var st = start(root / "config-session")
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the log was not kept for the session"
-    var changed = st.shotLogMap(0)
+    var changed = guessMap(Table)
     changed.roles[0] = crText
     changed.roles[1] = crSequence
     # the map is changed by importing the file again with it (a log is not re-mapped)
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
-      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
-    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
-    doAssert st.shotLogCount == 0
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
+      st.shotTableView[].columnFor(crSequence, "") >= 0),
+      "the import with the changed map did not finish"
     st.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-    doAssert st.shotLogMap(0).roles[1] == crShotPoint, "a session remembered a map"
+    doAssert st.settle(st.jobs.active.len == 0 and
+      st.shotTableView[].columnFor(crSequence, "") < 0)
+    doAssert st.shotTableView[].columnFor(crShotPoint, "") >= 0, "a session remembered a map"
+    doAssert st.project.doc.lastShotMap.isNone
     doAssert not st.said(ColumnsAsLast)
     doAssert st.said(ShotLogNotStored)
     discard st.shutdown()

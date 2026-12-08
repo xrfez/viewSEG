@@ -174,10 +174,10 @@ proc main*() =
         if wait == 3: f.pressMouse(a, true)
         if wait in 5 .. 12: f.moveMouse(vec2(a.x + (b.x - a.x) * float32(wait - 4) / 8, a.y))
         if wait == 16: f.pressMouse(b, false)
-        why = $f.headerNames & " " & $f.core.shotLayout(0).columns.len
+        why = $f.headerNames & " " & $f.core.shotLayout.columns.len
         wait > 18 and f.headerNames == @["Time (UTC)", "status", "x (file)", "line",
             "SourcePoint", "GPSTB"] and
-          f.core.shotLayout(0).columns.len == 4 and f.core.shotLayout(0).columns[0].name == "x" and
+          f.core.shotLayout.columns.len == 4 and f.core.shotLayout.columns[0].name == "x" and
           f.markNames("shotlog.headersort SourcePoint 2 down").len > 0
       , 600)
     step("the sort kept through the move", noop, proc (f: FrameInfo): bool =
@@ -188,13 +188,13 @@ proc main*() =
       true)
     step("close the project", proc (f: FrameInfo) = f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool =
-      f.core.project.dir == f.core.defaultProjectDir and f.core.shotLogCount == 0, 2000)
+      f.core.project.dir == f.core.defaultProjectDir and f.not core.shotTableListed, 2000)
     # the shot table is the log's only home: the project brings back its table, no log
     step("open it again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenProject, projectPath: project)),
       proc (f: FrameInfo): bool =
         why = $f.core.shotLogCount & " " & f.markNames("shotlog.summary ").join("|")
-        f.core.project.dir == project and f.core.shotLogCount == 0 and
+        f.core.project.dir == project and f.not core.shotTableListed and
           f.markNames("shotlog.catalogue").len > 0 and
           f.markNames("shotlog.summary Shot table").len > 0 and
           "8 rows" in f.markNames("shotlog.summary ").join("|"), 3000)
@@ -205,7 +205,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.answerImport(wait)
         why = $f.headerNames & " " & f.sortLine & " " & $f.drawnRows
-        f.core.shotLogCount == 1 and
+        f.core.shotTableListed and
           f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint",
             "GPSTB"] and
           f.sortLine == "line, point -" and f.drawnRows == @[1, 5, 3, 7, 0, 4, 2, 6], 3000)
@@ -244,7 +244,7 @@ proc main*() =
       why = $f.headerNames
       f.headerNames == @["Time (UTC)", "status", "line", "SourcePoint", "x (file)",
         "GPSTB"] and
-        f.core.shotLayout(0).sort.len == 0)
+        f.core.shotLayout.sort.len == 0)
 
     var at = 0
     var started = false

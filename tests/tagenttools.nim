@@ -613,7 +613,7 @@ proc main*() =
     doAssert takes(ckMapLayer) == @["mapLayer", "shown", "mapScale"], $takes(ckMapLayer)
     doAssert takes(ckSelectPoints) == @["points", "pointMode", "zoomMap", "jump"], $takes(ckSelectPoints)
     doAssert ckSelectShotRows in Offered and takes(ckSelectShotRows) ==
-      @["shotLogId", "shotRows", "shotTraces"], $takes(ckSelectShotRows)
+      @["shotRows", "shotTraces"], $takes(ckSelectShotRows)
     doAssert takes(ckHoverPoints) == @["points"] and
       takes(ckShowPoints) == @["points", "shotPath"], $takes(ckShowPoints)
     # the geometry join: a user's in a window, in memory, no file written

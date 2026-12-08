@@ -34,7 +34,7 @@ proc main*() =
     var st = start(root / "config-out")
     st.apply Command(kind: ckImportShotLog, logPath: ShotLog)
     st.apply Command(kind: ckLoadSurvey, paths: @[Relations])
-    doAssert st.settle(st.shotLogCount == 1 and st.survey.layers.len > 0 and
+    doAssert st.settle(st.shotTableListed and st.survey.layers.len > 0 and
       st.jobs.active.len == 0), "the shot log and the survey file were not read"
     let read = root / "line" / "one.sgd"
     let taken = exportTaken(st, [read])
@@ -52,7 +52,7 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: ShotLog)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
       "the shot log was not loaded"
     let taken = exportTaken(st)
     doAssert normalizedPath(st.recordsFile) in taken, "the records database can be written over"

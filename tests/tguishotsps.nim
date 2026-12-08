@@ -125,7 +125,7 @@ proc main*() =
     step("import the log", importNext,
       proc (f: FrameInfo): bool =
       f.answerImport(wait)
-      f.core.shotLogCount == 1 and f.markOf("shotlog.exportsps").size.x > 0 and
+      f.core.shotTableListed and f.markOf("shotlog.exportsps").size.x > 0 and
         not f.hasMark("shotlog.exportsps.dim") and not f.hasMark("shotlog.sps.run"))
     step("open the panel", proc (f: FrameInfo) = f.click(f.markOf("shotlog.exportsps").centre),
       proc (f: FrameInfo): bool =
@@ -221,34 +221,33 @@ proc main*() =
       nextLog = second
       f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool =
-        if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 1:
+        if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotTableListed:
           f.click(f.markOf("menu.Import shot log...").centre)
         f.answerImport(wait)
         # the table holds both logs' shots; the file chosen stays chosen
-        f.core.shotLogCount == 2 and f.core.shotTableView != nil and
+        f.core.shotTableListed and f.core.shotTableView != nil and
           f.core.shotTableView.view.rows.len == 5 and
           f.hasMark("shotlog.sps.file " & nextDest) and not f.hasMark("shotlog.exportsps.dim"),
         2000)
     step("the button with no log loaded", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckRemoveShotLog, logIndex: 1))
-      f.apply(Command(kind: ckRemoveShotLog, logIndex: 0)),
+      f.apply(Command(kind: ckRemoveShotLog)),
       proc (f: FrameInfo): bool =
         why = $f.markNames("shotlog.")
-        f.core.shotLogCount == 0 and f.hasMark("shotlog.catalogue") and
+        f.not core.shotTableListed and f.hasMark("shotlog.catalogue") and
           f.hasMark("shotlog.exportsps") and not f.hasMark("shotlog.exportsps.dim") and
           f.hasMark("shotlog.sps.run") and f.hasMark("shotlog.sps.file " & nextDest))
     step("another log, no shot point", proc (f: FrameInfo) =
       nextLog = blank
       f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool =
-        if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 0:
+        if f.markOf("menu.Import shot log...").size.x > 0 and f.not core.shotTableListed:
           f.click(f.markOf("menu.Import shot log...").centre)
         if f.hasMark("shotlog.import"):
           if f.hasMark("shotlog.apply") and wait mod 8 == 0:
             f.click(f.markOf("shotlog.apply").centre)
         elif f.hasMark("shotlog.question.remove") and wait mod 8 == 0:
           f.click(f.markOf("shotlog.question.remove").centre)
-        f.core.shotLogCount == 1 and f.core.shotTableView.view.rows.len == 2 and
+        f.core.shotTableListed and f.core.shotTableView.view.rows.len == 2 and
           f.hasMark("shotlog.exportsps.dim") and
           f.markNames("shotlog.sps.why No shot of the shot table").len > 0, 2000)
 

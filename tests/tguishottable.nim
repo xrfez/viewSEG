@@ -129,13 +129,13 @@ proc main*() =
       why = $f.markNames("shotlog.edited ")
       f.markNames("shotlog.edited ").len == 0)
     step("an edit", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0,
+      f.apply(Command(kind: ckEditShotCell, logRow: 0, logCol: 0,
         logCell: "2000")),
       proc (f: FrameInfo): bool =
         why = $f.markNames("shotlog.cell 0 ")
         f.cellOf(0) == "2000" and f.has("shotlog.edited 0 0"))
     step("undo did not bring the exact text back", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckUndoShotEdit, logIndex: 0)),
+      f.apply(Command(kind: ckUndoShotEdit)),
       proc (f: FrameInfo): bool =
         why = $f.markNames("shotlog.cell 0 ") & $f.markNames("shotlog.edited ")
         f.cellOf(0) == "1000.0" and f.markNames("shotlog.edited ").len == 0)
@@ -349,13 +349,13 @@ proc main*() =
       f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool =
         f.core.project.dir == f.core.defaultProjectDir and f.core.projectOpening.len == 0 and
-          f.core.shotLogCount == 0)
+          f.not core.shotTableListed)
     step("open it again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenProject, projectPath: job)),
       proc (f: FrameInfo): bool =
         let v = f.core.shotTableView
         why = $f.core.shotLogCount & " " & $f.core.project.dir
-        f.core.project.dir == job and f.core.shotLogCount == 0 and v != nil and
+        f.core.project.dir == job and f.not core.shotTableListed and v != nil and
           v.view.rows.len == 2)
     step("Shot log", proc (f: FrameInfo) =
       if f.markOf("shotlog").size.x == 0: f.click(f.markOf("menu.View").centre),
@@ -374,18 +374,18 @@ proc main*() =
     step("the table's own grid was not shown", noop, proc (f: FrameInfo): bool =
       why = $f.markNames("shotlog.header ") & " " & $f.markNames("shotlog.cell 0 ") &
         " " & $f.markNames("shotlog.col ")
-      f.core.shotLogCount == 0 and f.xCol >= 0 and f.has("shotlog.col " & $f.xCol & " X") and
+      f.not core.shotTableListed and f.xCol >= 0 and f.has("shotlog.col " & $f.xCol & " X") and
         f.has("shotlog.header X") and f.cellOf(f.xCol) == "29.123456789" and
         f.shownX == "29.123456789" and f.markOf("shotlog.grid").size.x > 0)
     step("an edit with no log loaded did not land", proc (f: FrameInfo) =
       let v = f.core.shotTableView
-      f.apply(Command(kind: ckEditShotCell, logIndex: -1, logCol: f.xCol,
+      f.apply(Command(kind: ckEditShotCell, logCol: f.xCol,
         logTime: v.view.rows[0].timeUtcUs, logCell: "40")),
       proc (f: FrameInfo): bool =
         why = f.cellOf(f.xCol) & " / " & f.shownX
-        f.core.shotLogCount == 0 and f.cellOf(f.xCol) == "40" and f.shownX == "40")
+        f.not core.shotTableListed and f.cellOf(f.xCol) == "40" and f.shownX == "40")
     step("undo with no log loaded", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckUndoShotEdit, logIndex: -1)),
+      f.apply(Command(kind: ckUndoShotEdit)),
       proc (f: FrameInfo): bool =
         why = f.cellOf(f.xCol) & " / " & f.shownX
         f.cellOf(f.xCol) == "29.123456789" and f.shownX == "29.123456789")
@@ -398,7 +398,7 @@ proc main*() =
           f.core.project.doc.shotLayout.sort == @[(name: "X", descending: false)] and
           f.rowY(1) > 0 and f.rowY(1) < f.rowY(0))
     step("the layout set from outside is not shown", proc (f: FrameInfo) =
-      var l = f.core.shotLayout(-1)
+      var l = f.core.shotLayout
       for c in l.columns.mitems:
         if c.name == "Y": c.hidden = true
       f.apply(Command(kind: ckShotLayout, slogLayout: l)),

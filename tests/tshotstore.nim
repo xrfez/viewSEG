@@ -1,8 +1,8 @@
 ## An imported shot log of a writable project is merged into the shot table by time.
 ##
-## The import is the only writer from a shot log: the save of the loaded log, a cell
-## edit, undo, redo and a re-map write no row, so after an import answered Remove an
-## old log still loaded cannot bring the removed shots or its own columns back.
+## The import is the only writer from a shot log: no log stays loaded beside the table, so
+## after an import answered Remove the grid shows the table's shots and nothing brings
+## the removed shots or an older file's columns back.
 ## A project with no id and no project write no job row. A close while the store
 ## job is still queued writes nothing, and does not log a refusal. A refused ask is
 ## logged once, with the store's words, and not asked again.
@@ -122,6 +122,10 @@ proc said(st: AppState; words: string): bool =
 proc lastSaid(st: AppState): string =
   for e in st.log: result = e.text
 
+proc imported(st: AppState): int =
+  ## The imports the shot table took (each says so once in Messages).
+  st.timesSaid(" imported into the shot table: ")
+
 proc timesSaid(st: AppState; words: string): int =
   for e in st.log:
     if words in e.text: inc result
@@ -173,14 +177,12 @@ proc textCount(path, value: string; row: int): int64 =
   n
 
 proc headerCol(st: AppState; header: string): int =
-  result = -1
-  for c in 0 ..< st.shotLogWidth(0):
-    if st.shotLogColumn(0, c) == header: return c
+  ## The shot table's column of the user column `header`, or -1.
+  if st.shotTableView == nil: -1 else: st.shotTableView[].columnFor(crText, header)
 
 proc roleCol(st: AppState; role: ColumnRole): int =
-  result = -1
-  for c, r in st.shotLogMap(0).roles:
-    if r == role: return c
+  ## The shot table's column of `role`, or -1 (a time is never one: it is the key).
+  if st.shotTableView == nil: -1 else: st.shotTableView[].columnFor(role, "")
 
 proc storeQueued(st: AppState; path: string): bool =
   for id in st.jobs.queued(jlBackground):
@@ -219,7 +221,7 @@ proc main*() =
     let db = st.recordsFile
     doAssert jobCount(db) == 0, "job rows before a save"
     st.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0),
       "the log was not stored"
     doAssert jobCount(db) == 3, "a saved log did not store three rows"
     doAssert not st.said("is in the file more than once"), "a clean save reported a repeat"
@@ -241,7 +243,7 @@ proc main*() =
       "SELECT count(*) FROM job_source WHERE loaded_receivers IS NOT NULL") == 0
     let note = st.headerCol("note")
     doAssert note >= 0, "the note column was not kept"
-    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: note,
+    st.apply Command(kind: ckEditShotCell, logRow: 0, logCol: note,
       logCell: "EDITED")
     doAssert st.settle(textCount(db, "EDITED", 0) == 1 and st.jobs.active.len == 0),
       "the edit did not reach the table"
@@ -261,12 +263,12 @@ proc main*() =
     writeFile(first, Head & "1300000010000000,a\n1300000020000000,b\n")
     writeFile(later, Head & "1300000020000000,B\n1300000030000000,c\n")
     st.apply Command(kind: ckImportShotLog, logPath: first)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: later)
     doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
     st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
       shotAnswer: siaRemove)
-    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0)
+    doAssert st.settle(st.imported == 2 and st.jobs.active.len == 0)
     let revision = cellInt(db, ShotRevision)
     proc holdsLater(db: string; revision: int64): bool =
       jobCount(db) == 2 and cellInt(db, NoteSql & "'B'") == 1 and
@@ -274,25 +276,27 @@ proc main*() =
         cellInt(db, NoteSql & "'b'") == 0 and cellInt(db, ShotRevision) == revision
     doAssert holdsLater(db, revision), "the Remove import did not leave B and c"
     let note = st.headerCol("note")
-    doAssert note >= 0 and st.shotCell(0, 0, note) == "a", "the first log is not loaded"
+    doAssert note >= 0 and st.shotTableView[].shownCell(0, crText, "note") == "B",
+      "the grid does not show the table's first shot"
     discard st.shutdown()
 
   block time_cell_is_refused:
-    # the GPSTB cell is the shot's key: a window's and an agent's edit are refused
+    # the shot's time (GPSTB or UTC) is its key: the table holds no cell for it, so no
+    # window's or agent's edit of any column changes it
     var st = start(root / "config-time")
+    st.openNew(root / "JobTimeCell")
     st.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
-    let gps = st.roleCol(crGpsMicros)
-    doAssert gps >= 0, "no GPSTB column"
-    let time = st.shotCell(0, 0, gps)
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0)
+    doAssert st.roleCol(crGpsMicros) < 0 and st.roleCol(crTime) < 0, "the time is a cell"
+    let time = st.shotTableView.view.rows[0].timeUtcUs
+    doAssert time.isSome
     for origin in [coWindow, coAgent]:
-      let before = st.timesSaid(ShotTimeIsKey)
-      st.apply Command(kind: ckEditShotCell, origin: origin, logIndex: 0, logRow: 0,
-        logCol: gps, logCell: "1300000009000000")
-      doAssert st.timesSaid(ShotTimeIsKey) == before + 1,
-        "a time cell edit was not refused (" & $origin & ")"
-      doAssert st.settle(st.jobs.active.len == 0)
-      doAssert st.shotCell(0, 0, gps) == time, "the time cell was edited"
+      for col in 0 ..< st.shotTableView.columns.len:
+        st.apply Command(kind: ckEditShotCell, origin: origin, logRow: 0, logCol: col,
+          logCell: "1300000009000000")
+        doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.shotTableView.view.rows[0].timeUtcUs == time,
+        "the time was edited (" & $origin & ")"
     discard st.shutdown()
 
   block catalogue_edit_checks:
@@ -339,19 +343,19 @@ proc main*() =
     proc point(time: int64): int64 =
       cellInt(db, "SELECT shot_point FROM job_source WHERE time_utc_us = " & $time)
     # row 0 was the shot at ...270 before the early shot came in
-    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0,
-      logTime: some(1709251270000000'i64), logCol: 0, logCell: "70")
+    st.apply Command(kind: ckEditShotCell, logRow: 0,
+      logTime: some(1709251270000000'i64), logCol: st.roleCol(crShotPoint), logCell: "70")
     doAssert st.settle(st.jobs.active.len == 0 and point(1709251270000000'i64) == 70),
       "the shot at that time was not edited"
     doAssert point(1709251210000000'i64) == 1, "another shot was written"
     # Revert cell is the same command with the file's text
-    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0,
-      logTime: some(1709251270000000'i64), logCol: 0, logCell: "7")
+    st.apply Command(kind: ckEditShotCell, logRow: 0,
+      logTime: some(1709251270000000'i64), logCol: st.roleCol(crShotPoint), logCell: "7")
     doAssert st.settle(st.jobs.active.len == 0 and point(1709251270000000'i64) == 7),
       "the revert did not reach its shot"
     doAssert point(1709251210000000'i64) == 1
-    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0,
-      logTime: some(5'i64), logCol: 0, logCell: "99")
+    st.apply Command(kind: ckEditShotCell, logRow: 0,
+      logTime: some(5'i64), logCol: st.roleCol(crShotPoint), logCell: "99")
     doAssert st.settle(st.jobs.active.len == 0)
     doAssert st.said(NoShot), "a shot not in the table was not refused"
     doAssert point(1709251210000000'i64) == 1, "a shot not in the table wrote row 0"
@@ -360,8 +364,9 @@ proc main*() =
   block no_project:
     var st = start(root / "config-none")
     st.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert st.settle(st.shotLogCount == 1 and st.recordsReady and st.jobs.active.len == 0)
-    doAssert st.said(ShotLogNotStored)
+    doAssert st.settle(st.shotTableView != nil and st.recordsReady and
+      st.jobs.active.len == 0)
+    doAssert st.said(ShotLogNotStored) and st.shotTableState.session and st.imported == 0
     doAssert jobCount(recordsFileIn(root / "config-none")) == 0
     doAssert not st.said("does not hold job rows")
     discard st.shutdown()
@@ -390,7 +395,7 @@ proc main*() =
     # it keeps no table: the import fills one for this run only
     doAssert again.settle(again.jobs.active.len == 0 and again.shotTableState.session and
       again.shotTableView.view.rows.len > 0), "the import did not fill the table for this run"
-    doAssert again.said(ShotLogNotKept) and again.shotLogCount == 0
+    doAssert again.said(ShotLogNotKept) and again.imported == 0
     doAssert jobCount(again.recordsFile) == 0, "a project with no id wrote the user database"
     doAssert jobCount(projectDb) == 0, "a project with no id wrote the project database"
     doAssert not again.said("does not hold job rows")
@@ -442,7 +447,7 @@ proc main*() =
     st.openNew(job)
     let db = st.recordsFile
     st.apply Command(kind: ckImportShotLog, logPath: skip)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0),
       "the log was not stored"
     doAssert jobCount(db) == 2, "the table does not hold the first two rows only"
     doAssert st.timesSaid("imported into the shot table") == 1,
@@ -460,16 +465,16 @@ proc main*() =
     writeFile(two, Head & "1300000010000000,a\n1300000020000000,b\n")
     writeFile(three, Head & "1300000010000000,a\n1300000020000000,b\n1300000030000000,c\n")
     st.apply Command(kind: ckImportShotLog, logPath: two)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: three)
-    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
+    doAssert st.settle(st.imported == 2 and st.jobs.active.len == 0),
       "a grown log was not merged at once"
     doAssert not st.said("The import waits"), "a grown log asked"
     doAssert st.said("grow-three imported into the shot table: 1 new, 3 total."),
       st.lastSaid
     doAssert jobCount(db) == 3
     st.apply Command(kind: ckImportShotLog, logPath: three)
-    doAssert st.settle(st.shotLogCount == 3 and st.jobs.active.len == 0)
+    doAssert st.settle(st.imported == 3 and st.jobs.active.len == 0)
     doAssert st.said("grow-three imported into the shot table: 0 new, 3 total.")
     discard st.shutdown()
 
@@ -484,14 +489,14 @@ proc main*() =
       writeFile(first, Head & "1300000010000000,a\n1300000020000000,b\n")
       writeFile(later, Head & "1300000020000000,B\n1300000030000000,c\n")
       st.apply Command(kind: ckImportShotLog, logPath: first)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+      doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0)
       st.apply Command(kind: ckImportShotLog, logPath: later)
       doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0),
         "a log lacking a stored time did not ask"
       let q = st.shotImportQuestion
       doAssert q.missing == 1 and q.name == "ask-later", $q
       doAssert st.said(importQuestion("ask-later", 1))
-      doAssert jobCount(db) == 2 and st.shotLogCount == 1, "the import wrote before the answer"
+      doAssert jobCount(db) == 2 and st.imported == 1, "the import wrote before the answer"
       doAssert cellInt(db, NoteSql & "'c'") == 0
       st.apply Command(kind: ckAnswerShotImport, shotAsked: q.asked + 1, shotAnswer: answer)
       doAssert st.said("that shot-log question is not open"), "a stale answer was taken"
@@ -502,15 +507,15 @@ proc main*() =
       case answer
       of siaKeep:
         doAssert st.said("ask-later imported into the shot table: 1 new, 3 total.")
-        doAssert jobCount(db) == 3 and st.shotLogCount == 2
+        doAssert jobCount(db) == 3 and st.imported == 2
         doAssert cellInt(db, NoteSql & "'a'") == 1 and cellInt(db, NoteSql & "'B'") == 1
       of siaRemove:
         doAssert st.said("ask-later imported into the shot table: 1 new, 2 total, 1 removed.")
-        doAssert jobCount(db) == 2 and st.shotLogCount == 2
+        doAssert jobCount(db) == 2 and st.imported == 2
         doAssert cellInt(db, NoteSql & "'a'") == 0, "the removed shot kept its cell"
       of siaCancel:
         doAssert st.said("The import of ask-later was cancelled")
-        doAssert jobCount(db) == 2 and st.shotLogCount == 1
+        doAssert jobCount(db) == 2 and st.imported == 1
         doAssert cellInt(db, ShotRevision) == revision, "a cancel moved the revision"
         doAssert cellInt(db, NoteSql & "'c'") == 0
       discard st.shutdown()
@@ -525,7 +530,7 @@ proc main*() =
     writeFile(first, Head & "1300000010000000,a\n1300000020000000,b\n")
     writeFile(later, Head & "1300000020000000,b\n1300000030000000,c\n")
     st.apply Command(kind: ckImportShotLog, logPath: first)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: later)
     doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
     let q = st.shotImportQuestion
@@ -540,7 +545,7 @@ proc main*() =
     doAssert jobCount(db) == 3, "a stale answer wrote"
     st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
       shotAnswer: siaRemove)
-    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0)
+    doAssert st.settle(st.imported == 2 and st.jobs.active.len == 0)
     doAssert st.said("changed-later imported into the shot table: 1 new, 2 total, 2 removed.")
     discard st.shutdown()
 
@@ -553,16 +558,16 @@ proc main*() =
     writeFile(first, Head & "1300000010000000,a\n1300000020000000,b\n")
     writeFile(later, Head & "1300000030000000,c\n")
     st.apply Command(kind: ckImportShotLog, logPath: first)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: later)
     doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
     let q = st.shotImportQuestion
     st.apply Command(kind: ckClearShotLog)
-    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
+    doAssert st.settle(not st.shotTableListed and st.jobs.active.len == 0)
     doAssert st.shotImportQuestion.asked == 0, "Clear shot log left the question open"
     st.apply Command(kind: ckAnswerShotImport, shotAsked: q.asked, shotAnswer: siaKeep)
     doAssert st.settle(st.jobs.active.len == 0)
-    doAssert jobCount(db) == 0 and st.shotLogCount == 0, "a dropped import was merged"
+    doAssert jobCount(db) == 0 and st.imported == 1, "a dropped import was merged"
     discard st.shutdown()
 
   block no_time_is_refused:
@@ -574,7 +579,7 @@ proc main*() =
     doAssert st.settle(st.said("flat was not imported") and st.jobs.active.len == 0),
       "a log without a time was not refused"
     doAssert st.said(noTime("flat"))
-    doAssert st.shotLogCount == 0 and jobCount(st.recordsFile) == 0
+    doAssert st.imported == 0 and jobCount(st.recordsFile) == 0
     discard st.shutdown()
 
   block map_before_write:
@@ -586,7 +591,7 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: held, logShowMap: true)
     doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
       "the map was not held before the write"
-    doAssert st.shotLogCount == 0 and jobCount(db) == 0,
+    doAssert st.imported == 0 and jobCount(db) == 0,
       "the import wrote before the map was accepted"
     doAssert not st.said("was not imported")
     let offer = st.shotImportMapping
@@ -596,11 +601,11 @@ proc main*() =
     doAssert st.shotImportMapping.open
     st.apply Command(kind: ckImportShotLog, logAcceptMap: true, logReview: offer.review,
       logMap: offer.map)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0),
       "an accepted map was not imported"
     doAssert jobCount(db) == 1
     st.apply Command(kind: ckImportShotLog, logPath: held, logShowMap: true)
-    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
+    doAssert st.settle(st.imported == 2 and st.jobs.active.len == 0),
       "a remembered map with a time did not import"
     doAssert not st.shotImportMapping.open, "a remembered map with a time opened the dialog"
     doAssert st.said(ColumnsAsLast)
@@ -616,7 +621,7 @@ proc main*() =
     doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
       "a missed time did not open the map"
     doAssert not st.said("was not imported"), "a missed time was refused before the map"
-    doAssert st.shotLogCount == 0 and jobCount(db) == 0
+    doAssert st.imported == 0 and jobCount(db) == 0
     var map = st.shotImportMapping.map
     var ticks = -1
     for c in 0 ..< st.shotImportMapping.log.width:
@@ -626,10 +631,10 @@ proc main*() =
     map.roles[ticks] = crGpsMicros
     st.apply Command(kind: ckImportShotLog, logAcceptMap: true,
       logReview: st.shotImportMapping.review, logMap: map)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0),
       "a corrected time was not imported"
     doAssert jobCount(db) == 1
-    doAssert st.shotView(0).rows[0].timeUtcUs.isSome, "the corrected row has no time"
+    doAssert st.shotTableView.view.rows[0].timeUtcUs.isSome, "the corrected row has no time"
     discard st.shutdown()
 
   block cancel_map_writes_nothing:
@@ -648,7 +653,7 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logDropMap: true, logReview: review)
     doAssert st.settle(not st.shotImportMapping.open and st.jobs.active.len == 0)
     doAssert st.said("The import of cancel-map was cancelled")
-    doAssert st.shotLogCount == 0 and jobCount(db) == 0
+    doAssert st.imported == 0 and jobCount(db) == 0
     doAssert cellInt(db, ShotRevision) == revision, "a cancelled map moved the revision"
     discard st.shutdown()
 
@@ -668,7 +673,7 @@ proc main*() =
       logMap: offer.map)
     doAssert st.settle(st.said(noTime("accept-flat")) and st.jobs.active.len == 0),
       "an accepted map without a time was not refused"
-    doAssert st.shotLogCount == 0 and jobCount(db) == 0
+    doAssert st.imported == 0 and jobCount(db) == 0
     doAssert cellInt(db, ShotRevision) == revision, "a refused map moved the revision"
     discard st.shutdown()
 
@@ -678,7 +683,7 @@ proc main*() =
     let diag = root / "diag.csv"
     writeFile(diag, Head & "1300000010000000,a\n,b\n1300000020000000,c\n1300000010000000,d\n1300000020000000,e\n")
     st.apply Command(kind: ckImportShotLog, logPath: diag)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0)
     doAssert st.said("diag imported into the shot table: 2 new, 2 total. 1 row was " &
       "skipped: the time could not be read. Time 2021-03-17 "), st.lastSaid
     doAssert st.said(".000000 UTC is in the file more than once: row 1 was kept and row 4 " &
@@ -885,7 +890,7 @@ proc main*() =
     doAssert st.settle(quiet() and cellNow() == "X6")
     doAssert st.shotTableState.undoCount == 1
     st.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert st.settle(quiet() and st.shotLogCount == 2)
+    doAssert st.settle(quiet() and st.imported == 2)
     doAssert st.shotTableState.undoCount == 0, "the history outlived an import"
     st.editShotTableCell(id, ShotColumn(name: "note"), "alpha", "X7")
     doAssert st.settle(quiet() and st.shotTableState.undoCount == 1)
@@ -937,22 +942,14 @@ proc main*() =
     doAssert v[].shownCell(3, crShotPoint, "") == "MISS", v[].shownCell(3, crShotPoint, "")
     doAssert textCount(st.recordsFile, "1,5", 0) == 1, "the stored cell was rewritten"
     let sort = newSortBuild(v.view.rows.len, [RowKey(col: col, kind: rkNumber)])
-    doAssert st.shotSortStep(-1, sort, v.view.rows.len)
+    doAssert st.shotSortStep(sort, v.view.rows.len)
     doAssert sort.order == @[0'i32, 2, 4, 1, 3], $sort.order
     # descending puts text first and an empty cell last: only this tells the first
     # import's sentinel, an empty cell, from a text cell
     let down = newSortBuild(v.view.rows.len,
       [RowKey(col: col, kind: rkNumber, descending: true)])
-    doAssert st.shotSortStep(-1, down, v.view.rows.len)
+    doAssert st.shotSortStep(down, v.view.rows.len)
     doAssert down.order == @[1'i32, 4, 2, 0, 3], "descending: " & $down.order
-    # the grid of the loaded point log over the table's rows: its station column is the
-    # shot point, and it is read with the point log's map only where no key is stored
-    let last = st.shotLogCount - 1
-    doAssert last >= 0, "no log is loaded"
-    let shown = newSortBuild(v.view.rows.len,
-      [RowKey(col: 1, kind: rkNumber, descending: true)])
-    doAssert st.shotSortStep(last, shown, v.view.rows.len)
-    doAssert shown.order == @[1'i32, 4, 2, 0, 3], "loaded log's grid: " & $shown.order
     discard st.shutdown()
 
   removeDir(root)

@@ -97,10 +97,10 @@ proc logMap(): ShotLogMap =
   result.dateTimePattern = EpochMicros
 
 proc layerOf(st: AppState): SurveyLayer =
-  st.survey.layers[st.survey.findShotLog(st.shotLogId(0))]
+  st.survey.layers[st.survey.findShotLog(ShotTableLogId)]
 
 proc rowsAt(st: AppState; p: PointRef): seq[int] =
-  st.layerOf.rowsAtPoint(p.point, st.shotIndexOf(st.shotLogId(0)))
+  st.layerOf.rowsAtPoint(p.point, st.shotIndexOf(ShotTableLogId))
 
 proc pointWithX(st: AppState; x: float64): PointRef =
   let l = st.layerOf
@@ -113,7 +113,7 @@ proc openBoth(st: var AppState; sliced, log: string) =
   st.apply Command(kind: ckOpen, paths: @[sliced])
   doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0), "the file did not open"
   st.apply Command(kind: ckImportShotLog, logPath: log, logMap: logMap(), logMapped: true)
-  doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+  doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
     st.survey.layers.len >= 1), "the log did not load"
 
 proc main*() =
@@ -160,7 +160,7 @@ proc main*() =
     let p = st.pointWithX(1010)
     doAssert st.rowsAt(p) == @[1, 4], $st.rowsAt(p)
     st.apply Command(kind: ckSelectPoints, points: @[p], pointMode: smReplace)
-    doAssert st.shotRowsChosen.log == st.shotLogId(0) and st.shotRowsChosen.rows == @[1, 4],
+    doAssert st.shotRowsChosen.log == ShotTableLogId and st.shotRowsChosen.rows == @[1, 4],
       $st.shotRowsChosen.rows
     let once = st.pointWithX(1030)
     st.apply Command(kind: ckSelectPoints, points: @[once], pointMode: smReplace)
@@ -223,7 +223,7 @@ proc main*() =
     doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0 and
       st.survey.layers.len == 1)
     st.apply Command(kind: ckImportShotLog, logPath: log, logMap: logMap(), logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
       st.survey.layers.len == 2)
     var src: PointRef
     let own = st.survey.layers[st.survey.find(st.survey.layers[0].id)]
@@ -246,7 +246,7 @@ proc main*() =
       "10,1e13,1000,2000,1\n10,2e13,1010,2000,2\n,,1000,2000,3\n10,100,1000,2000,4\n")
     var st = initAppState()
     st.apply Command(kind: ckImportShotLog, logPath: odd, logMap: logMap(), logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
       st.survey.layers.len == 1)
     var seen: seq[seq[int]]
     for p in 0 ..< st.layerOf.points[prSource].len:
@@ -264,20 +264,20 @@ proc main*() =
     block another_shot_at_once:
       var st = initAppState()
       st.openBoth(sliced, log)
-      let id = st.shotLogId(0)
+      let id = ShotTableLogId
       st.apply Command(kind: ckSelectPoints, points: @[st.pointWithX(1010)],
         pointMode: smReplace)
-      st.apply Command(kind: ckSelectShotRows, shotLogId: id, shotRows: @[3], shotTraces: true)
+      st.apply Command(kind: ckSelectShotRows, shotRows: @[3], shotTraces: true)
       doAssert st.settle(st.jobs.active.len == 0 and st.tracesNow == @[3]), "only the second " &
         "shot's traces: " & $st.tracesNow
 
     block a_row_clicked_in_the_grid_meanwhile:
       var st = initAppState()
       st.openBoth(sliced, log)
-      let id = st.shotLogId(0)
+      let id = ShotTableLogId
       st.apply Command(kind: ckSelectPoints, points: @[st.pointWithX(1010)],
         pointMode: smReplace)
-      st.apply Command(kind: ckSelectShotRows, shotLogId: id, shotRows: @[3], shotTraces: false)
+      st.apply Command(kind: ckSelectShotRows, shotRows: @[3], shotTraces: false)
       doAssert st.settle(st.jobs.active.len == 0)
       doAssert st.shotRowsChosen.rows == @[3] and st.tracesNow.len == 0,
         "the first click's traces came after a row was chosen in the grid: " & $st.tracesNow
@@ -325,10 +325,10 @@ proc main*() =
     st.apply Command(kind: ckSelectPoints, points: @[st.pointWithX(1010)], pointMode: smReplace)
     doAssert st.settle(st.selection.selected.len == 2 and st.jobs.active.len == 0)
     let before = st.shotRowsChosen.revision
-    st.apply Command(kind: ckSelectShotRows, shotLogId: 999, shotRows: @[1], shotTraces: true)
+    st.apply Command(kind: ckSelectShotRows, shotRows: @[1], shotTraces: true)
     doAssert st.shotRowsChosen.revision == before and st.selection.selected.len == 2,
       "a log that is not loaded changed the choice"
-    st.apply Command(kind: ckSelectShotRows, shotLogId: st.shotLogId(0), shotRows: @[500],
+    st.apply Command(kind: ckSelectShotRows), shotRows: @[500],
       shotTraces: true)
     doAssert st.shotRowsChosen.rows.len == 0 and st.selection.selected.len == 0 and
       st.selection.points.len == 0, "rows out of range left traces or points selected"
@@ -337,7 +337,7 @@ proc main*() =
   block unmatched_says_why:
     var st = initAppState()
     st.apply Command(kind: ckImportShotLog, logPath: log, logMap: logMap(), logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
       st.survey.layers.len == 1), "the log did not load"
     st.apply Command(kind: ckSelectPoints, points: @[st.pointWithX(1010)],
       pointMode: smReplace)
@@ -352,7 +352,7 @@ proc main*() =
     var st = initAppState()
     st.apply Command(kind: ckImportShotLog, logPath: plain, logMap: logMap(),
       logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
       st.survey.layers.len == 1), "the log did not load"
     # rows 1 and 4 are at the same place (x 1010, y 2000): one source point
     doAssert st.rowsAt(st.pointWithX(1010)) == @[1, 4],
@@ -376,12 +376,12 @@ proc main*() =
   block explicit_rows_and_clear:
     var st = initAppState()
     st.openBoth(sliced, log)
-    let id = st.shotLogId(0)
-    st.apply Command(kind: ckSelectShotRows, shotLogId: id, shotRows: @[4, 2, 4, 99],
+    let id = ShotTableLogId
+    st.apply Command(kind: ckSelectShotRows, shotRows: @[4, 2, 4, 99],
       shotTraces: false)
     doAssert st.shotRowsChosen.rows == @[2, 4], $st.shotRowsChosen.rows
     doAssert st.selection.points.len == 2
-    st.apply Command(kind: ckSelectShotRows, shotLogId: id, shotRows: @[])
+    st.apply Command(kind: ckSelectShotRows, shotRows: @[])
     doAssert st.shotRowsChosen.log == -1 and st.shotRowsChosen.rows.len == 0
     discard st.shutdown()
 
