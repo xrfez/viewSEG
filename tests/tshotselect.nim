@@ -25,6 +25,10 @@
 ## Carrying a choice does not walk the table: 200 carries of one row in 100,000
 ## shots take far under half a second. Seen to fail: with every shot of the newer
 ## view hashed on each carry, "carrying walked the table".
+##
+## Rows past the shot table's end choose nothing. Seen to fail: with the rows not
+## checked against the table's length, "rows out of range left traces or points
+## selected".
 
 import std/[algorithm, monotimes, options, os, strutils, times]
 import parseSEG

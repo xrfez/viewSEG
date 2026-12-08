@@ -21,7 +21,8 @@
 ## Seen to fail: with the row 0 time left unmarked, "row 0 time was @[]".
 ## With editing left on (no tick), "a double-click opened a box while editing
 ## was off". With Ctrl+Z still taken while the tick was off, "Ctrl+Z undid a
-## shot edit while editing was off".
+## shot edit while editing was off". With Allow editing kept through a new import, "import
+## a bad row did not happen" (the tick stayed on).
 ## With follow applied while the tick was off, "a hover moved the grid while
 ## follow was off: edge 196 line Trace under the pointer: row 181, by time on 0".
 ## With the jump not scrolling, "the matched row was not shown: edge 30 line

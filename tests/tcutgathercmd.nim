@@ -1,5 +1,5 @@
-## The command that cuts the shown continuous recording at the shots of a
-## loaded shot log: refused with no file or no log (and says which is
+## The command that cuts the shown continuous recording at the shots of the
+## shot table: refused with no file or no shots in the table (and says which is
 ## missing), and with both it starts the cut job, writes the new file, logs the
 ## job's result sentences and keeps the outcome line and the file's path.
 ##
@@ -9,7 +9,9 @@
 ## log". With the outcome line not kept, "the outcome line was not kept". With a
 ## wide-gap file read as continuous, the command wrote it ("the cut wrote no file"
 ## was the passing line, and the file existed). With the command leaving the options'
-## `treatKind` empty, "the chosen kind was not used".
+## `treatKind` empty, "the chosen kind was not used". With the refusal of a slice
+## while the shot table holds no shot left out (`cutProblem`), the command read the
+## missing table and the test crashed (SIGSEGV in `cutGatherCmd`).
 
 import std/[os, sequtils, sets, strutils]
 import parseSEG

@@ -12,6 +12,8 @@
 ## not published again for a new table, newer_import_is_the_table kept the older
 ## revision. With a time cell, time_cell_edit_is_refused said "a time cell edit moved the
 ## answer".
+## With the shot table's index not kept for follow when the table is read
+## (`adoptShotTable`), pointer_matches_row got source none.
 
 import std/[math, options, os, strutils, times]
 import parseSEG
