@@ -176,10 +176,10 @@ proc main*() =
         rcvIndex: 1)]), rdReceiver)
       let grid = gridBinning(x0 = 0.5, y0 = 0.5, azimuthDeg = 90, crosslineSpacing = 1,
         inlineSpacing = 1, inlines = 4, crosslines = 4)
-      let src = ShotCallSource(x: x, o: o, grid: 7, binning: grid)
+      var src = ShotCallSource(x: x, o: o, grid: 7, binning: grid)
       src.sources[(10.0, 1.0)] = Coordinates(x: 0, y: 0)
       for p in 1 .. 3: src.receivers[(1.0, p.float64)] = Coordinates(x: 2.0 * p.float64, y: 0)
-      let found = src.callsFor([ShotFlip(time: 5, line: 10, point: 1),
+      let found = src.reader.callsFor([ShotFlip(time: 5, line: 10, point: 1),
         ShotFlip(time: 6, line: NaN, point: NaN)])
       doAssert found.grid == 7 and found.shots.len == 2
       var points: seq[float64] = @[]
@@ -192,7 +192,7 @@ proc main*() =
       doAssert found.shots[0].viaO.len == 1 and found.shots[0].viaO[0].point == 7,
         "the O calls of the shot's station were not found"
       doAssert found.shots[1].viaX.len == 0 and found.shots[1].viaO.len == 0
-      doAssert ShotCallSource(nil).callsFor([ShotFlip(time: 5, line: 10, point: 1)]).
+      doAssert ShotCallSource().reader.callsFor([ShotFlip(time: 5, line: 10, point: 1)]).
         shots[0].viaX.len == 0
 
     block editUndoRedo:
@@ -359,7 +359,7 @@ proc main*() =
       let sink = ShotEditSink()
       let jobs = initJobs()
       let id = jobs.submit(editShotSpec(), editShotWork(RecordsAccess(link: th.link,
-        store: store), edit, sink, ShotCallSource(x: x)))
+        store: store), edit, sink, ShotCallSource(x: x).reader))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
         "the edit job did not end"
       jobs.stop()

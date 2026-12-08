@@ -6,7 +6,7 @@
 ## A refused ask is logged once, with the store's words, and not asked again.
 ## The shot log supplies the rows of `job_source`.
 
-import std/[math, options, sets, tables, times]
+import std/[hashes, math, options, sets, tables, times]
 import parseSEG
 import inbox, jobs, log, relationcheck
 import records/[jobqueries, storeprotocol, storethread]
@@ -79,6 +79,70 @@ proc templateOf*(g: ptr SurveyGeometry; ctx: JobContext): tuple[
     result.totals.add TemplateReceivers(line: src[0], point: src[1],
       receivers: int64(recs.len))
 
+proc identityOf*(g: ptr SurveyGeometry; domain: RelationDomain): string =
+  ## The content identity of `g`'s relation records of `domain` (X: `rdSource`, O:
+  ## `rdReceiver`): the same records give the same identity whatever file holds
+  ## them; "" when there are none.
+  if g == nil or g[].relationCount(domain) == 0: return
+  var h: Hash = 0
+  var runs = 0
+  for rec in g[].records(domain):
+    for run in g[].relationRuns(rec, domain):
+      inc runs
+      h = h !& hash(run.fixed.line) !& hash(run.fixed.point) !& hash(run.stations)
+      for i in 0 ..< run.stations:
+        let st = run.station(i)
+        h = h !& hash(st.line) !& hash(st.point)
+  result = $runs & "-" & $cast[uint](!$h)
+
+proc callsAt(g: ptr SurveyGeometry; domain: RelationDomain; line, point: float64):
+    HashSet[(float64, float64)] =
+  ## The stations the records of `domain` fixed at `line`, `point` call, index dropped.
+  let key = stationKey(line, point, 0)
+  for rec in g[].recordsAt(key, domain):
+    for run in g[].relationRuns(rec, domain):
+      if run.fixed.line == key.line and run.fixed.point == key.point:
+        for i in 0 ..< run.stations:
+          let st = run.station(i)
+          if finitePair(st.line, st.point):
+            let k = stationKey(st.line, st.point, 0)
+            result.incl (k.line, k.point)
+
+proc sideOf(old, now: ptr SurveyGeometry; domain: RelationDomain; ctx: JobContext):
+    RelationSide =
+  result.identity = identityOf(now, domain)
+  if result.identity.len == 0 or old == nil or identityOf(old, domain) == result.identity:
+    result.compared = old != nil
+    return
+  result.compared = true
+  var fixedLost = initTable[(float64, float64), int64]()
+  var calledLost = initTable[(float64, float64), int64]()
+  var seen = initHashSet[(float64, float64)]()
+  var n = 0
+  for rec in old[].records(domain):
+    for run in old[].relationRuns(rec, domain):
+      inc n
+      if n mod 256 == 0 and ctx.cancelled: return RelationSide()
+      let k = stationKey(run.fixed.line, run.fixed.point, 0)
+      if finitePair(k.line, k.point) and not seen.containsOrIncl((k.line, k.point)):
+        let now = if now == nil: initHashSet[(float64, float64)]()
+                  else: callsAt(now, domain, k.line, k.point)
+        for called in callsAt(old, domain, k.line, k.point):
+          if called notin now:
+            inc fixedLost.mgetOrPut((k.line, k.point), 0)
+            inc calledLost.mgetOrPut(called, 0)
+  var fixed, called: seq[StationChange] = @[]
+  for k, lost in fixedLost: fixed.add StationChange(line: k[0], point: k[1], removed: lost)
+  for k, lost in calledLost: called.add StationChange(line: k[0], point: k[1], removed: lost)
+  if domain == rdSource: (result.sources, result.receivers) = (fixed, called)
+  else: (result.receivers, result.sources) = (fixed, called)
+
+proc relationChangeOf*(old, now: ptr SurveyGeometry; ctx: JobContext): RelationChange =
+  ## What an accepted survey `now` changes of the relation records `old` (nil: not in
+  ## memory) on each side: its identity and, with both plans here, the calls each
+  ## station lost (D438). A side `now` lacks is left as it is.
+  RelationChange(x: sideOf(old, now, rdSource, ctx), o: sideOf(old, now, rdReceiver, ctx))
+
 proc noteSurvey(to: Poster; job: JobId; text: string) =
   if text.len == 0: return
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
@@ -113,12 +177,14 @@ proc fillSurveySpec*(held: string): JobSpec =
     ordered: true, cancellable: false)
 
 proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
-    to: Poster; preplot: ptr SurveyPreplot = nil): JobWork =
+    to: Poster; preplot: ptr SurveyPreplot = nil; old: ptr SurveyGeometry = nil): JobWork =
   ## Builds the rows and counts from the retained `geo` in one request.
   ## With `keep`, a surviving station keeps a stored count when the fill supplies
   ## no O records. O records replace the counts, including zeros. Sends nothing
   ## when cancelled before the ask. A refusal is logged once.
-  ## The caller keeps the geometry and preplot alive until the job ends.
+  ## The caller keeps the geometries and preplot alive until the job ends. `old` is the
+  ## survey last filled (nil: none this session): the stored counts' errors take what
+  ## the new relation records change of it (`relationChangeOf`, D438).
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or geo == nil or access.isNone: return
     let sources = if geo[].relationCount(rdReceiver) > 0: geo else: nil
@@ -131,9 +197,11 @@ proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
       reportConflicts(preplot[], to, ctx)
       if ctx.cancelled: return
       stations = some(preplot[])
+    let change = relationChangeOf(old, geo, ctx)
+    if ctx.cancelled: return
     let answer = access.link.ask(jobRequest(access.store,
       replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep, stations,
-        hasReceiverTemplate = sources != nil)), jobAskMs)
+        hasReceiverTemplate = sources != nil, relations = change)), jobAskMs)
     if ctx.cancelled: return
     if answer.kind != akOk: noteSurvey(to, ctx.id, answer.why)
 

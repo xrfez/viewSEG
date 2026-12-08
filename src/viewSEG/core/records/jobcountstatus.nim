@@ -81,26 +81,35 @@ type
     shots*: seq[ShotCalls]
     failAfter*: int
 
-  ShotCallSource* = ref object
-    ## What a worker reads to find calls; shared, and not changed once made. `x` and
-    ## `o` are the project's relation records (nil: none). `grid` is the
-    ## `job_grid.id` of `binning` (0: no fold), and `sources`, `receivers` the
-    ## station positions in its basis, by line and point.
+  ShotCallSource* = object
+    ## What a write's worker finds calls in, held on the UI thread until the job ends:
+    ## the project's relation records (`x`, `o`; nil: none), shared and not changed,
+    ## and the fold grid's `job_grid.id` with its `binning` and the station positions in
+    ## its basis, by line and point (`grid` 0: no fold). A job reads it through
+    ## `reader`, so it shares no `ref` with the UI thread.
     x*, o*: ref SurveyGeometry
     grid*: int64
     binning*: Binning
     sources*, receivers*: Table[(float64, float64), Coordinates]
 
-  Moved = object
-    ## A figure that follows a shot: its S column, R column and R error column.
-    s, r, err: string
-    real: bool
+  ShotCallReader* = object
+    ## A `ShotCallSource` as a job reads it: the relation records by address.
+    x, o: ptr SurveyGeometry
+    grid: int64
+    binning: Binning
+    sources, receivers: Table[(float64, float64), Coordinates]
+
+  Moved* = object
+    ## A measured figure of a row: its S column, R column and error column (the
+    ## same name on both sides).
+    s*, r*, err*: string
+    real*: bool
 
 const
   CallRounds* = 3
     ## How many times a worker asks a write, the later times with the calls the
     ## store named (`needCalls`), before it gives up.
-  MovedFigures = [
+  MovedFigures* = [
     Moved(s: "traces", r: "traces", err: "error_traces"),
     Moved(s: "unusable", r: "unusable", err: "error_unusable"),
     Moved(s: "non_killed", r: "non_killed", err: "error_non_killed"),
@@ -133,13 +142,19 @@ func sameCoordinate(a, b: float64): bool {.inline.} =
 
 # ---------------------------------------------------------------- worker ---
 
+func reader*(src: ShotCallSource): ShotCallReader =
+  ## `src` for a job; the caller keeps `src` alive until the job ends.
+  ShotCallReader(x: (if src.x.isNil: nil else: addr src.x[]),
+    o: (if src.o.isNil: nil else: addr src.o[]), grid: src.grid, binning: src.binning,
+    sources: src.sources, receivers: src.receivers)
+
 proc addCall(into: var seq[CalledStation]; seen: var HashSet[(float64, float64)];
     line, point: float64) =
   if hasStation(line, point):
     let k = keyOf(line, point)
     if not seen.containsOrIncl(k): into.add CalledStation(line: k[0], point: k[1])
 
-proc placeBins(src: ShotCallSource; shot: ShotCalls; calls: var seq[CalledStation]) =
+proc placeBins(src: ShotCallReader; shot: ShotCalls; calls: var seq[CalledStation]) =
   let s = src.sources.getOrDefault(keyOf(shot.line, shot.point),
     Coordinates(x: NaN, y: NaN))
   for c in calls.mitems:
@@ -147,13 +162,12 @@ proc placeBins(src: ShotCallSource; shot: ShotCalls; calls: var seq[CalledStatio
     if abs(s.x) < Inf and abs(s.y) < Inf and abs(r.x) < Inf and abs(r.y) < Inf:
       c.bin = src.binning.binAt(s.x * 0.5 + r.x * 0.5, s.y * 0.5 + r.y * 0.5)
 
-proc callsFor*(src: ShotCallSource; flips: openArray[ShotFlip]): ShotCallSet =
+proc callsFor*(src: ShotCallReader; flips: openArray[ShotFlip]): ShotCallSet =
   ## The calls of each of `flips` at its station, on the worker: the union of the X
   ## records' receivers there (index dropped, as the template totals count them), and
   ## the receivers whose O records call that station, each with its bin when `src`
-  ## has a grid and both positions. A nil `src`, or a flip without a station, finds
-  ## no call.
-  result.grid = if src.isNil: 0 else: src.grid
+  ## has a grid and both positions. A flip without a station finds no call.
+  result.grid = src.grid
   var at = initTable[(float64, float64), seq[int]]()
   var seenX, seenO: seq[HashSet[(float64, float64)]] = @[]
   for f in flips:
@@ -162,7 +176,7 @@ proc callsFor*(src: ShotCallSource; flips: openArray[ShotFlip]): ShotCallSet =
     seenO.add initHashSet[(float64, float64)]()
     if hasStation(f.line, f.point):
       at.mgetOrPut(keyOf(f.line, f.point), @[]).add result.shots.high
-  if src.isNil or at.len == 0: return
+  if at.len == 0: return
   if src.x != nil:
     for rec in src.x[].records(rdSource):
       for run in src.x[].relationRuns(rec, rdSource):

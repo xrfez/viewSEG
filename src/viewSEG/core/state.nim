@@ -9690,12 +9690,14 @@ proc submitSurveyFill(state: var AppState; geo: ref SurveyGeometry;
   let access = state.recordsAccess
   if access.isNone or access.store != state.recordsStore: return
   let keep = state.surveyCount.sameWritten(identity)
-  let job = state.jobs.submit(fillSurveySpec(state.recordsPath),
-    fillSurveyWork(access, addr geo[], keep, state.inbox.poster, addr preplot[]))
+  let old = state.surveyCount.writtenGeometry
+  let job = state.jobs.submit(fillSurveySpec(state.recordsPath), fillSurveyWork(access,
+    addr geo[], keep, state.inbox.poster, addr preplot[], if old.isNil: nil else: addr old[]))
+  state.holdGeometry(job, old)
   state.holdRef(job, preplot)
   state.holdGeometry(job, geo)
   state.surveyDbJobs.add job
-  state.surveyCount.noteWritten(identity)
+  state.surveyCount.noteWritten(identity, geo)
 
 proc submitSurveyClear(state: var AppState) =
   ## One background clear of the survey's job rows. Nothing is submitted when the

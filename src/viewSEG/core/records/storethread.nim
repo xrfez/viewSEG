@@ -743,7 +743,7 @@ proc applyJob(db: Database; job: sink JobPayload; ans: var Answer) =
   of joTemplateReceivers: db.setTemplateReceivers(job.totals, job.hasTemplate)
   of joReplaceSurvey:
     db.replaceSurvey(job.receivers, job.totals, job.hasTemplate, job.keepSources, job.preplot,
-      job.hasReceiverTemplate)
+      job.hasReceiverTemplate, job.relations)
   of joClearSurvey: db.clearSurveyRows()
   of joCommitFile: ans.jobFile = db.commitJobFile(job.fileCommit)
   of joRemoveFiles: ans.jobFiles = db.removeJobFiles(job.fileRemove)

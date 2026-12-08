@@ -584,6 +584,14 @@ The cleanup keeps recorded copies and known survey inputs, skips links, and leav
 published survey as it stands. Failed removals are reported in Messages and work continues.
 Updating X drops its previous generated O and the counts from that O. New counts arrive after
 the replacement O is accepted.
+Replacing the X or O records re-judges nothing already counted (D438): the stored counts,
+expectations, RMS and fold keep their values, and only the errors beside them grow, by what
+the old calls the new records no longer make (calls A,B replaced by B,C lose one call). Only
+the side the project counts by is charged (X for shot gathers, O for receiver gathers), once
+per set of records: the same records restored, or older ones arriving again, charge nothing,
+and the first records of a side are taken as they are. When the old records are not in
+memory (the project was reopened), every counted row is charged for its plan. Files added
+afterwards count against the records then in force.
 Update is available once the current copy has finished. An original that
 is gone is no problem: the copy stands for it, and the Project window says the original
 was not found.

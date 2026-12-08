@@ -24,9 +24,9 @@
 import std/[algorithm, hashes, options, sets, tables]
 import ../store/db
 import ../shotsort
-import ./jobcountstatus
+import ./[jobcountrelation, jobcountstatus]
 
-export jobcountstatus
+export jobcountrelation, jobcountstatus
 
 type
   ShotField* = enum
@@ -848,8 +848,11 @@ proc writePreplot(db: Database; kind: PreplotKind; stations: openArray[PreplotSt
 
 proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false;
-    preplot = none(SurveyPreplot); hasReceiverTemplate = false) =
+    preplot = none(SurveyPreplot); hasReceiverTemplate = false;
+    relations = RelationChange()) =
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
+  ## In the same transaction, an accepted relation change (`relations`) charges the
+  ## stored counts' errors before the new totals are written (`chargeRelations`).
   ## Replaces each supplied preplot in the same transaction, keeping the first
   ## position per station. Every supplied number must be finite. When the import
   ## supplies neither R nor CSV receiver membership, only counts on existing receivers can change.
@@ -858,8 +861,8 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
   ## to zero before setting those supplied in `rows`. With no O counts, `keep`
   ## preserves stored counts, and a partial fill with `keep` false clears them.
   ## A non-finite line or point in either list is refused
-  ## and nothing is written. Does not write `loaded_*`, a fault, error, component or
-  ## `content_id` column.
+  ## and nothing is written. Does not write `loaded_*`, a fault, component or
+  ## `content_id` column, nor an error but those `chargeRelations` charges.
   for row in rows:
     needFinite("replaceSurvey: line", row.line)
     needFinite("replaceSurvey: point", row.point)
@@ -868,6 +871,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
       needFinite("replaceSurvey: template line", total.line)
       needFinite("replaceSurvey: template point", total.point)
   db.alone "replaceSurvey":
+    db.chargeRelations(relations)
     if preplot.isSome:
       for kind in preplot.get.supplied:
         db.writePreplot(kind, preplot.get.stations[kind])

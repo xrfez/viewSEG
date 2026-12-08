@@ -147,6 +147,18 @@ summaries filter on the current validity. Clear shot log drops every shot's cred
 (`dropShotCredit`): the receivers' counts become unmeasured and the fold bins go; the plans
 and the files a receiver row lists stay. Each move advances the count revision.
 
+## Job counts on a relation change
+
+`core/records/jobcountrelation` charges an accepted relation change to the stored counts'
+errors only (D438), in the survey fill's transaction (`replaceSurvey`, before the new plan
+totals are written). The fill's worker (`jobsurvey.relationChangeOf`) compares the survey
+last filled this session (`surveycount`) with the new one: a side's identity is a hash of
+its relation records' content, and each station's loss is the old calls the new records no
+longer make. The store remembers every identity it accepted (`meta`, `relations-x:` and
+`relations-o:`) and charges a side only when its identity is new, a side was held before,
+and it is the side the project counts by; without the old plans every counted row is charged
+for its stored plan total. Each charge advances the count revision.
+
 ## Job count switches
 
 `core/records/jobcountswitches` says what one file does to the stored rows and gives the

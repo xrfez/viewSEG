@@ -148,8 +148,9 @@ type
     hasReceiverTemplate*: bool
       ## `joReplaceSurvey`: O records supply the counts, including zeros for omissions.
     keepSources*: bool
-      ## `joReplaceSurvey`: a station that remains keeps a stored count when the
-      ## rows bring none
+    relations*: RelationChange ## `joReplaceSurvey`
+                                 ## `joReplaceSurvey`: a station that remains keeps a stored count when the
+                                 ## rows bring none
     fileCommit*: JobFileCommit ## `joCommitFile`
     fileRemove*: JobFileRemove ## `joRemoveFiles`
     countClear*: JobCountClear ## `joClearCounts`
@@ -418,14 +419,16 @@ func templateReceiversPayload*(totals: sink seq[TemplateReceivers];
 
 func replaceSurveyPayload*(receivers: sink seq[JobReceiverRow];
     totals: sink seq[TemplateReceivers]; hasTemplate: bool;
-    keepSources = false; preplot = none(SurveyPreplot); hasReceiverTemplate = false): JobPayload =
+    keepSources = false; preplot = none(SurveyPreplot); hasReceiverTemplate = false;
+    relations = RelationChange()): JobPayload =
   ## Replaces the supplied preplots, receiver stations and template totals in one transaction.
   ## With `hasTemplate` false, every source total becomes NULL and `totals` is ignored.
   ## With `hasReceiverTemplate`, a partial fill resets omitted receiver counts to zero.
   ## With no O counts and `keepSources`, a station that remains keeps its stored count.
+  ## `relations` is the accepted relation change the stored counts' errors take.
   JobPayload(op: joReplaceSurvey, receivers: receivers, totals: totals,
     hasTemplate: hasTemplate, hasReceiverTemplate: hasReceiverTemplate,
-    keepSources: keepSources, preplot: preplot)
+    keepSources: keepSources, preplot: preplot, relations: relations)
 
 func clearSurveyPayload*(): JobPayload =
   ## Empties the preplots and receiver results, and clears every shot template total.
