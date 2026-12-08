@@ -82,6 +82,13 @@
 ## `MaxShotLogColumns` columns or header names, or a header name that cannot be used is
 ## said and the node is left out.
 ##
+## How the shot table's grid is laid out is `(shotTable (layout (sort "SourcePoint" desc)
+## (col "SourcePoint" 12.5) (col "SEQ" 0 hidden) ...))`, by the table's column names (a
+## system column's role, a user defined column's name; `core/shotlayout`): the sort's
+## keys first first, then the columns in the order shown with their width in font sizes
+## (0 the default) and `hidden`. Absent means the default layout; what cannot be used is
+## left out; a child this version does not know is kept and written back.
+##
 ## An output file's name is `(outputPatterns (pattern "Line" (separator "_")
 ## (part "srcLine" (pad 5)) (part "text" (text "abc"))))` and
 ## `(outputPattern "Line")`, the label in use. A separator is written only
@@ -165,7 +172,8 @@ import std/[algorithm, math, options, sequtils, strutils, times, unicode]
 import parseSEG
 import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
     outputtext, processing, project, settings,
-  qclimits, sensors, settingsnif, shotlog, stationindex, stationmoves, survey, tracerules,
+  qclimits, sensors, settingsnif, shotlayout, shotlog, stationindex, stationmoves, survey,
+      tracerules,
       underlays,
   vendormaps, vibprofile
 
@@ -483,6 +491,14 @@ proc writeLastShotMap(w: var NifWriter; remembered: LastShotMap) =
   for n in remembered.later: w.add n
   w.close
 
+proc writeShotTable(w: var NifWriter; d: ProjectDoc) =
+  ## How the shot table's grid is laid out; a field this version does not know is
+  ## written back.
+  w.open "shotTable"
+  w.writeLayout d.shotLayout
+  for n in d.shotTableLater: w.add n
+  w.close
+
 proc writeVibWeights(w: var NifWriter; m: VibJobWeights) =
   ## The job's vibrator weights, in kilograms. One not set is left out; a field
   ## this version does not know is written back. Not a file header's weights.
@@ -711,6 +727,7 @@ proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWri
   if d.auxMarks.len > 0 or d.auxMarksLater.len > 0: w.writeAuxMarks(d)
   if d.hasBreakModel: w.writeBreakModel(d.breakModel)
   if d.lastShotMap.isSome: w.writeLastShotMap(d.lastShotMap.get)
+  if not d.shotLayout.isDefault or d.shotTableLater.len > 0: w.writeShotTable(d)
   for n in d.later: w.add n
   w.close
   w
@@ -1567,6 +1584,20 @@ proc lastShotMap(r: var Reading; n: NifNode; d: var ProjectDoc) =
   d.lastShotMap = some(LastShotMap(map: s.map, headers: headers,
     mapLater: s.mapLater, later: later))
 
+proc shotTable(r: var Reading; n: NifNode; d: var ProjectDoc) =
+  ## How the shot table's grid is laid out (`readLayout`, which leaves out what it
+  ## cannot use). A child this version does not know is kept and written back.
+  var sawLayout = false
+  for k in n.kids:
+    if k.kind != nkTree:
+      r.problem(k, "(shotTable) holds trees")
+    elif k.tag == "layout" and not sawLayout:
+      sawLayout = true
+      d.shotLayout = readLayout(k)
+    elif k.tag == "layout":
+      r.problem(k, "(layout) is given twice in (shotTable); the first counts")
+    else: d.shotTableLater.add k
+
 proc vibWeights(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## The job's weights. A field this version does not know is kept and written back.
   for c in n.kids:
@@ -2215,6 +2246,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         result.vendorChoice = if name.len == 0: VendorChoice(mode: vmNone)
                               else: VendorChoice(mode: vmNamed, name: name)
       of "lastShotMap": r.lastShotMap(c, result)
+      of "shotTable": r.shotTable(c, result)
       else: result.later.add c
   for c in r.crsNodes: r.surveyCrs(c, result)
   r.settleChoice(result, choiceNode, sawChoice)

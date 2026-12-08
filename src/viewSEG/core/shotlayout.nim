@@ -1,10 +1,13 @@
 ## How the Shot log grid is laid out: which columns are shown, in which order and how
-## wide, and what the rows are sorted by. Kept by column name (the header's fitted name,
-## "Column N" where there is none), so a log read again with the same headers gets its
-## layout back; a column the layout does not know goes to the end, shown. The layout is
-## stored with the log's map in the project, and, for every log, in the settings as the
-## last layout for that set of headers. A layout never changes the log, its rows or
-## their numbers.
+## wide, and what the rows are sorted by. Kept by column name, so a grid read again with
+## the same columns gets its layout back; a column the layout does not know goes to the
+## end, shown. The shot table's grid keeps one layout with the project, by the names of
+## the table's columns (a system column's role, a user column's name); a loaded log's
+## grid takes it over its own columns (`renamed`), and a change made there is laid back
+## over the table's (`merged`). For every log the settings also keep the last layout for
+## its set of headers (the header's fitted name, "Column N" where there is none), which a
+## log takes outside a project or while the table's layout is the default. A layout
+## never changes the log, the table, their rows or their numbers.
 
 import nif
 
@@ -87,6 +90,39 @@ func layoutFrom*(placed: openArray[ColumnPlace]; keys: openArray[string];
   for s in sort:
     if result.sort.len < MaxLayoutSort:
       result.sort.add (name: keys[s.col], descending: s.descending)
+
+func renamed*(l: ShotLayout; fromKeys, toKeys: openArray[string]): ShotLayout =
+  ## `l` with a column or sort key named `fromKeys[c]` named `toKeys[c]` instead (each
+  ## name taking the first `c` of that name not taken yet): one grid's layout laid over
+  ## another's columns. A name `fromKeys` does not hold, or whose `toKeys` is "", is
+  ## left out.
+  var used = newSeq[bool](fromKeys.len)
+  for lc in l.columns:
+    for c in 0 ..< min(fromKeys.len, toKeys.len):
+      if not used[c] and fromKeys[c] == lc.name:
+        used[c] = true
+        if toKeys[c].len > 0:
+          result.columns.add ShotColumnLayout(name: toKeys[c], hidden: lc.hidden,
+            width: lc.width)
+        break
+  used = newSeq[bool](fromKeys.len)
+  for k in l.sort:
+    for c in 0 ..< min(fromKeys.len, toKeys.len):
+      if not used[c] and fromKeys[c] == k.name:
+        used[c] = true
+        if toKeys[c].len > 0: result.sort.add (name: toKeys[c], descending: k.descending)
+        break
+
+func merged*(l, base: ShotLayout): ShotLayout =
+  ## `l` (its columns and its sort), then the columns of `base` that `l` does not name,
+  ## in `base`'s order: the layout of some of a grid's columns laid over the whole
+  ## grid's, so the others keep their width and whether they are hidden.
+  result = l
+  for bc in base.columns:
+    var named = false
+    for lc in l.columns:
+      if lc.name == bc.name: named = true
+    if not named and result.columns.len < MaxLayoutColumns: result.columns.add bc
 
 func remember*(saved: var seq[SavedShotLayout]; headers: string; layout: ShotLayout) =
   ## Keeps `layout` as the last for `headers`, the newest first; the oldest go when there

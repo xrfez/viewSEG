@@ -535,10 +535,13 @@ proc clickSort(spec: var seq[tuple[col: int, descending: bool]]; col: int; shift
 
 proc syncLayout(ui: var ShotLogUi; st: AppState; i, width, rev: int) =
   ## Works the layout out for the log on show, or the shot table (`i` -1): when the log
-  ## changes it is the one kept for it; a new revision (another map, or columns the
-  ## table gained) places the same layout over its columns.
-  if ui.layoutId == ui.currentId and ui.layoutRev == rev and ui.layoutCols == width: return
-  if ui.layoutId != ui.currentId: ui.layout = st.shotLayout(i)
+  ## changes, or the layout kept for it is changed (by an agent), it is the one kept; a
+  ## new revision (another map, or columns the table gained) places the same layout
+  ## over its columns.
+  let kept = st.shotLayout(i)
+  if ui.layoutId == ui.currentId and ui.layoutRev == rev and ui.layoutCols == width and
+      kept == ui.layout: return
+  ui.layout = kept
   ui.layoutId = ui.currentId
   ui.layoutRev = rev
   ui.layoutCols = width

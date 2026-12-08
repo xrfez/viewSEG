@@ -68,6 +68,8 @@ type
     era: int ## moves when the history is cleared: a step asked before is not kept
     undo, redo: seq[ShotStep]
     after: seq[JobId] ## merges and clears: when one ends, the table is read again
+    runLayout: ShotLayout ## the grid's layout for this run only, while `runOnly`
+    runOnly: bool ## an agent below keep laid the grid out: not what the project keeps
 
 const
   ShotEditCap* = 1000 ## steps of the edit history
@@ -89,6 +91,10 @@ const
     "the log file and import the file again"
     ## why an edit of a GPSTB or Time (UTC) cell is ignored (a re-map drops the undo
     ## history, so no undo or redo reaches one)
+  NoShotTable* = "there is no shot table: open a project"
+    ## why the table's grid layout is not set with no project open
+  EmptyShotTable* = "the shot table holds no shots: import a shot log first"
+    ## why an SPS export is refused when the table has no shot
 
 func nanOf(v: Option[float64]): float64 {.inline.} =
   if v.isSome: v.get else: NaN
@@ -146,6 +152,28 @@ func undoCount*(t: ShotTable): int {.inline.} =
 func redoCount*(t: ShotTable): int {.inline.} =
   ## Steps redo can write again.
   t.redo.len
+
+func gridLayout*(t: ShotTable; kept: ShotLayout): ShotLayout =
+  ## How the table's grid is laid out: `kept` (what the project keeps), or the layout
+  ## an agent below keep set for this run.
+  if t.runOnly: t.runLayout else: kept
+
+proc dropRunLayout*(t: var ShotTable) =
+  ## The grid's layout goes back to what the project keeps.
+  t.runOnly = false
+  t.runLayout = ShotLayout()
+
+proc layOut*(t: var ShotTable; kept: var ShotLayout; layout: ShotLayout; keep: bool): bool =
+  ## Lays the table's grid out as `layout`: kept (written into `kept`, and a layout for
+  ## this run only is dropped) when `keep`, else for this run only, `kept` unchanged.
+  ## True when `kept` changed.
+  if keep:
+    result = kept != layout
+    kept = layout
+    t.dropRunLayout()
+  else:
+    t.runLayout = layout
+    t.runOnly = true
 
 func editing*(t: ShotTable): bool {.inline.} =
   ## Whether a cell edit, undo or redo is being written.

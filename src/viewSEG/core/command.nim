@@ -305,8 +305,8 @@ type
     ckUndoShotEdit = "undo shot log edit"
       ## put back the text a cell of a loaded shot log had before the last edit
     ckShotLayout = "shot log layout"
-      ## keep how a loaded shot log's grid is laid out (its columns' order, widths and
-      ## visibility, and its sort); a writable project stores it with the log
+      ## keep how the shot table's grid, or a loaded shot log's, is laid out (its columns'
+      ## order, widths and visibility, and its sort); a writable project keeps it
     ckRedoShotEdit = "redo shot log edit"
       ## apply again a shot-log cell edit that was undone
     ckAddLeap = "add leap second"
@@ -444,7 +444,9 @@ type
       placeName*: string ## the picker's stable name
       placePath*: string ## the folder it was used in
     of ckShotLayout:
-      slogIndex*: int ## which loaded shot log
+      slogIndex*: int = -1
+        ## which loaded shot log; -1 (the default) the shot table's grid, kept with the
+        ## project
       slogLayout*: ShotLayout ## how its grid shows it
     of ckLayout: arrangement*: string ## the toolkit's layout text
     of ckSaveLayout: layoutName*: string

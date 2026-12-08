@@ -27,10 +27,16 @@
 ## the open asked in the same frame as the close.
 ##
 ## With no log loaded the table's grid is the log grid's: a header click sorts the
-## table's rows; the filter lists the matching shots; a click on a row chooses the
-## table's shot on the map. Seen to fail: with the table's grid drawn without the log
-## grid's header (the earlier table grid), "sort the table by X did not happen"; with the
-## row click not posting the choice, "choose a table row did not happen".
+## table's rows and the project keeps the sort; a layout set from outside the window
+## (as the agent's `shot log layout` does) is shown at once; the filter lists the
+## matching shots; a click on a row chooses the table's shot on the map; after the
+## project is closed and opened again the sort and the hidden column are still there.
+## Seen to fail: with the table's grid drawn without the log grid's header (the earlier
+## table grid), "sort the table by X did not happen"; with the window not taking a
+## layout changed outside it, "the layout set from outside is not shown"; with the row
+## click not posting the choice, "choose a table row did not happen"; with the table's
+## layout not read back from the project, "the layout after opening again did not
+## happen".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -387,8 +393,19 @@ proc main*() =
     step("sort the table by X", proc (f: FrameInfo) =
       f.click(f.markOf("shotlog.header X").centre),
       proc (f: FrameInfo): bool =
-        why = $f.markNames("shotlog.sort ")
-        f.has("shotlog.sort X") and f.rowY(1) > 0 and f.rowY(1) < f.rowY(0))
+        why = $f.markNames("shotlog.sort ") & " " & $f.core.project.doc.shotLayout
+        f.has("shotlog.sort X") and
+          f.core.project.doc.shotLayout.sort == @[(name: "X", descending: false)] and
+          f.rowY(1) > 0 and f.rowY(1) < f.rowY(0))
+    step("the layout set from outside is not shown", proc (f: FrameInfo) =
+      var l = f.core.shotLayout(-1)
+      for c in l.columns.mitems:
+        if c.name == "Y": c.hidden = true
+      f.apply(Command(kind: ckShotLayout, slogLayout: l)),
+      proc (f: FrameInfo): bool =
+        why = $f.markNames("shotlog.header ")
+        f.has("shotlog.header X") and not f.has("shotlog.header Y") and
+          f.has("shotlog.sort X"))
     step("filter the table", proc (f: FrameInfo) = f.click(f.markOf("shotlog.filter").centre),
       proc (f: FrameInfo): bool =
       why = $f.markNames("shotlog.filtered ")
@@ -400,6 +417,19 @@ proc main*() =
         why = $f.core.shotRowsChosen.rows & " " & $f.core.shotRowsChosen.log
         f.core.shotRowsChosen.log == ShotTableLogId and f.core.shotRowsChosen.rows == @[0] and
           f.markNames("shotlog.chosen ").len > 0)
+    step("close the project again", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckCloseProject)),
+      proc (f: FrameInfo): bool =
+        f.core.project.dir == f.core.defaultProjectDir and f.core.projectOpening.len == 0)
+    step("the layout after opening again", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOpenProject, projectPath: job)),
+      proc (f: FrameInfo): bool =
+        let v = f.core.shotTableView
+        why = $f.markNames("shotlog.header ") & " " & $f.markNames("shotlog.sort ")
+        f.core.project.dir == job and v != nil and v.view.rows.len == 2 and
+          f.has("shotlog.catalogue") and f.has("shotlog.sort X") and
+          f.has("shotlog.header X") and not f.has("shotlog.header Y"))
+
     (current, wait, started, failed) = (0, 0, false, "")
     opts.configDir = some(fx.dir / "config-reopen")
     let reopened = run(opts)

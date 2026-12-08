@@ -1408,6 +1408,7 @@ proc dropHeld(state: var AppState; follow = true; roles = false) =
     if loaded.layoutSplit:
       loaded.layout = loaded.layoutKept
       loaded.layoutSplit = false
+  state.shotTable.dropRunLayout()
   let moves = state.moveOverlay.on
   let rules = state.ruleOverlay.on
   state.moveOverlay.on = false
@@ -3132,8 +3133,13 @@ func shotLogMap*(state: AppState; i: int): ShotLogMap {.inline.} =
   state.shotLogs[i].map
 
 func shotLayout*(state: AppState; i: int): ShotLayout =
-  ## How loaded shot log `i`'s grid is laid out (the default when it was never changed).
-  if i < 0 or i >= state.shotLogs.len: ShotLayout() else: state.shotLogs[i].layout
+  ## How loaded shot log `i`'s grid is laid out (the default when it was never changed);
+  ## for `i` -1, the shot table's grid, as the project keeps it or as set for this run.
+  if i == -1:
+    state.shotTable.gridLayout(if state.inProject: state.project.doc.shotLayout
+      else: ShotLayout())
+  elif i < 0 or i >= state.shotLogs.len: ShotLayout()
+  else: state.shotLogs[i].layout
 
 proc shotLogKeys*(state: AppState; i: int): seq[string] =
   ## The names a layout keeps loaded shot log `i`'s columns under (`columnKey`).
@@ -9575,14 +9581,24 @@ proc remapShotLogCmd(state: var AppState; cmd: Command) =
   state.shotWork.add ShotLogWork(job: job, kind: sjRemap, id: loaded.id, sink: sink,
     name: loaded.name, source: loaded.source, map: cmd.logMap)
 
+proc layOutShotTable(state: var AppState; layout: ShotLayout; storing: bool) =
+  ## Lays the shot table's grid out: kept with a writable project when `storing`, else for
+  ## this run only.
+  if state.shotTable.layOut(state.project.doc.shotLayout, layout,
+      storing and state.inProject and not state.project.readOnly): state.projectChanged()
+
 proc shotLayoutCmd(state: var AppState; cmd: Command) =
-  ## Keeps a grid layout as the settings' last layout for the log's headers (a log read
-  ## again gets it).
-  if cmd.slogIndex < 0 or cmd.slogIndex >= state.shotLogs.len:
+  ## Lays a grid out: the shot table's (`slogIndex` -1), kept with the project; a loaded
+  ## log's, kept as the settings' last layout for the log's headers (a log read again
+  ## gets it) and, in a project, laid over the table's by the table's column names.
+  let toTable = cmd.slogIndex == -1
+  if not toTable and cmd.slogIndex notin 0 ..< state.shotLogs.len:
     state.ignore(cmd, "no such shot log")
     return
-  let loaded = state.shotLogs[cmd.slogIndex]
-  if loaded.log == nil:
+  if toTable and not state.inProject:
+    state.ignore(cmd, NoShotTable)
+    return
+  if not toTable and state.shotLogs[cmd.slogIndex].log == nil:
     state.ignore(cmd, "the shot log is not loaded")
     return
   if state.refuseLook(cmd): return
@@ -9593,13 +9609,22 @@ proc shotLayoutCmd(state: var AppState; cmd: Command) =
   if layout.columns.len > MaxLayoutColumns: layout.columns.setLen MaxLayoutColumns
   if layout.sort.len > MaxLayoutSort: layout.sort.setLen MaxLayoutSort
   let storing = cmd.origin == coWindow or state.agentLevel >= alKeep
+  if not storing: state.log.add(sevInfo, "shot log", "The grid layout is for this run only.")
+  if toTable:
+    if not storing or state.project.readOnly: state.notKept = true
+    state.layOutShotTable(layout, storing)
+    return
+  let loaded = state.shotLogs[cmd.slogIndex]
+  if state.inProject:
+    let names = columnNames(loaded.log, loaded.map, loaded.log.width)
+    state.layOutShotTable(layout.renamed(state.shotLogKeys(cmd.slogIndex),
+      logTableKeys(names, loaded.map)).merged(state.shotLayout(-1)), storing)
   if not storing:
     if not loaded.layoutSplit:
       loaded.layoutKept = loaded.layout
       loaded.layoutSplit = true
     loaded.layout = layout
     state.notKept = true
-    state.log.add(sevInfo, "shot log", "The grid layout is for this run only.")
     return
   if loaded.layoutSplit: loaded.layoutSplit = false
   loaded.layout = layout
@@ -9745,6 +9770,9 @@ proc keepImported(state: var AppState; name, source: string; r: sink ShotLogJobR
   var names: seq[string] = @[]
   for c in 0 ..< r.log.width: names.add columnKey(r.log.columnName(c), c)
   loaded.layout = state.settings.shotLayouts.layoutFor(headerKey(names))
+  if state.inProject and not state.shotLayout(-1).isDefault: # the table's, by its names
+    loaded.layout = state.shotLayout(-1).renamed(logTableKeys(
+      columnNames(r.log, r.map, r.log.width), r.map), names)
   inc state.nextShotId
   state.shotLogs.add loaded
   state.follow.keep(loaded.id, r.index)

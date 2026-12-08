@@ -226,6 +226,11 @@ type
       ## the document says nothing
     lastShotMap*: Option[LastShotMap]
       ## the column map used last; absent in an older document is none
+    shotLayout*: ShotLayout
+      ## how the shot table's grid is laid out (its sort, column order, widths, hidden
+      ## columns), by the table's column names (`tableKey`); the default when absent
+    shotTableLater*: seq[NifNode]
+      ## children of `(shotTable)` this version does not know, written back
     later*: seq[NifNode]
       ## what the document holds that this version does not know (a later
       ## version's), written back as it was
