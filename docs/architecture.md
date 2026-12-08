@@ -152,6 +152,16 @@ otherwise as whole units spread over the calls it is given, so those calls add b
 owner, with the rate added to the errors. A call with no bin is counted as not binned, not
 dropped. A row keeps a signed estimated balance. Nothing calls it yet.
 
+One file is committed in one transaction: the links from each owner row to that
+file, the rows on the other side, each field error, the keys reached in the
+selection, the fold bins and the count revision. The same step sent again writes
+nothing. A selection that stopped continues at the next file not yet committed.
+Removing a file group debits only owners that file is attributed to. One part of
+a split receiver comes off without the called pairs another part still holds. A
+moved copy is the same content. Changed bytes, and a file that could not be read,
+are not debited. Where a later reset or a mixed append means the old share cannot
+be taken back exactly, the amount is charged as error instead of subtracted.
+
 ## Trace panels and their roles
 
 `AppState.panels` is a list of trace panels (`core/panels`); the Seismic window is panel 1
