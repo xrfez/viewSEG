@@ -119,6 +119,7 @@ const
   LengthNames: array[LengthUnit, string] = ["inch", "cm"]
   MapInfoNames: array[MapInfo, string] = ["popup", "strip"]
   MapLengthNames: array[MapLengths, string] = ["survey", "metres", "feet", "usFeet"]
+  ColourByNames: array[ColourBy, string] = ["off", "faults", "rms"]
   MapGroupNames: array[MapGroup, string] = ["preplot", "recorded", "underlays"]
   TemplateShapeNames: array[TemplateShape, string] = ["patch", "box"]
   MapFilterNames: array[MapFilter, string] = ["dead", "undecodable", "killed", "noisy",
@@ -504,6 +505,10 @@ proc settingsDocument*(s: Settings): string =
   if s.map.foldLayer: w.value("foldLayer", true)
   if s.map.foldActual: w.value("foldActual", true)
   if s.map.foldDifference: w.value("foldDifference", true)
+  if s.map.foldStored: w.value("foldStored", true)
+  if s.map.colourBy != cbOff: w.choice("colourBy", ColourByNames[s.map.colourBy])
+  if s.map.colourSide != 0: w.value("colourSide", s.map.colourSide)
+  if s.map.colourComponent >= 0: w.value("colourComponent", s.map.colourComponent)
   if s.map.foldAlong > 0: w.value("foldAlong", s.map.foldAlong)
   if s.map.foldAcross > 0: w.value("foldAcross", s.map.foldAcross)
   if s.map.foldOffsets.len > 0: w.value("foldOffsets", s.map.foldOffsets)
@@ -1240,6 +1245,10 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
           elif k.isTree("foldLayer"): r.flag(k, result.map.foldLayer)
           elif k.isTree("foldActual"): r.flag(k, result.map.foldActual)
           elif k.isTree("foldDifference"): r.flag(k, result.map.foldDifference)
+          elif k.isTree("foldStored"): r.flag(k, result.map.foldStored)
+          elif k.isTree("colourBy"): r.choice(k, ColourByNames, result.map.colourBy)
+          elif k.isTree("colourSide"): r.integer(k, 0, 1, result.map.colourSide)
+          elif k.isTree("colourComponent"): r.integer(k, -1, 3, result.map.colourComponent)
           elif k.isTree("foldAlong"): r.number(k, 1e-6, 1e12, result.map.foldAlong)
           elif k.isTree("foldAcross"): r.number(k, 1e-6, 1e12, result.map.foldAcross)
           elif k.isTree("foldOffsets"):

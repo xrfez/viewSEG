@@ -12,14 +12,17 @@
 ## the copy was dropped when the read began, and stage 7 found it gone). A clear of the
 ## shot table through the program's own store thread reads the copy again (broken
 ## once: only another connection's commit was reported, and stage 8 never saw a new
-## generation). Then the project is opened again with no file listed: Stored fold is
-## not ticked (not a saved setting); ticked, it reads the stored grid.
+## generation). Last, Colour by is set to faults, sources, vertical in the Layers list. Then
+## the program is started again on the same settings, with no file listed: Stored fold is
+## still ticked and Colour by as left, and both read the store with nothing clicked (broken
+## once: the settings file's tick was not read back; and once: Colour by's choices were
+## never sent as settings).
 ##
 ## Needs a display.
 
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[foldjobs, geometry, state]
-import viewSEG/core/app/mapfold
+import viewSEG/core/app/[mapcounts, mapfold]
 import viewSEG/core/store/db
 import viewSEG/core/records/[schema, storeprotocol, storethread]
 import viewSEG/ui/imgui/app
@@ -31,6 +34,14 @@ proc click(f: FrameInfo; p: Vec2) =
   f.moveMouse(p)
   f.pressMouse(p, true)
   f.pressMouse(p, false)
+
+proc pick(f: FrameInfo; box, item: string; wait: int) =
+  ## One step towards choosing `item` of the Layers list's `box`, opening what is shut.
+  if wait mod 12 != 1: return
+  for name in [item, box, "map.layers"]:
+    if f.markOf(name).size.x > 0:
+      f.click(f.markOf(name).centre)
+      return
 
 proc says(f: FrameInfo; text: string): bool =
   for line in f.mapWindow.pointTexts:
@@ -205,7 +216,17 @@ proc main*() =
       of 11:
         if wait > 2 and f.core.mapFold.finished and f.core.mapFold.generation != gen:
           next()
+      of 12:
+        if f.core.settings.map.colourBy == cbFaults: next()
+        else: f.pick("map.colour by", "map.colour by faults", wait)
+      of 13:
+        if f.core.settings.map.colourSide == 1: next()
+        else: f.pick("map.colour side", "map.colour side sources", wait)
+      of 14:
+        if f.core.settings.map.colourComponent == 1:
+          next()
           f.stop()
+        else: f.pick("map.colour component", "map.colour component 1", wait)
       else:
         f.stop()
     let code = run(RunOptions(openPaths: @[sps.s, sps.r, xps], windowSize: (1600, 1000),
@@ -214,10 +235,9 @@ proc main*() =
       logDir: some(fx.dir / "logs"), project: some(proj), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
-    doAssert stage == 12, "stopped at stage " & $stage
+    doAssert stage == 15, "stopped at stage " & $stage
 
-    # The project opened again, with no file listed: the stored grid is read again once
-    # Stored fold is ticked (it is not a saved setting).
+    # Started again, with no file listed: both come back, and read the store unasked.
     stage = 0
     (wait, since) = (0, getMonoTime())
     proc reopened(f: FrameInfo) =
@@ -226,35 +246,21 @@ proc main*() =
         return
       f.keepInMainWindow()
       inc wait
+      let m = f.core.settings.map
       if overdue(wait, 800, since):
         discard f.savePng(".scratch/fold-stored-reopen-fail.png")
-        failed = "reopened, stage " & $stage & " did not happen (status \"" &
-          f.core.mapFold.status & "\", gen " & $f.core.mapFold.generation & ")"
+        failed = "reopened: stored " & $m.foldStored & ", colour by " & $m.colourBy &
+          ", side " & $m.colourSide & ", component " & $m.colourComponent & ", status \"" &
+          f.core.mapFold.status & "\", gen " & $f.core.mapFold.generation
         f.stop()
         return
-      template next() =
-        inc stage
-        (wait, since) = (0, getMonoTime())
-      proc due(): bool = wait == 1 or wait mod 12 == 0
-      case stage
-      of 0:
-        if f.markOf("map.layers").size.x > 0 and wait > 10:
-          doAssert f.core.mapFold.generation == 0 and f.core.mapFold.status == "",
-            "Stored fold was on after the reopen"
-          next()
-      of 1:
-        if f.markOf("map.fold stored").size.x > 0: next()
-        elif due(): f.click(f.markOf("map.layers").centre)
-      of 2:
-        if wait == 1: f.click(f.markOf("map.fold stored").centre)
-        if f.core.mapFold.finished and f.core.mapFold.hasGrid:
-          doAssert f.core.mapFold.gridOf.id == grid, "the reopened project read another grid"
-          doAssert f.core.mapFold.tiles[].len == 2, "the reopened project read " &
-            $f.core.mapFold.tiles[].len & " bins"
-          doAssert f.core.sessions.len == 0, "a seismic file was open"
-          next()
-          f.stop()
-      else:
+      if m.foldStored and f.core.mapFold.finished and f.core.mapFold.hasGrid and
+          f.core.mapCounts.readyFor(cbFaults, 1, 1):
+        doAssert f.core.mapFold.gridOf.id == grid, "the reopened project read another grid"
+        doAssert f.core.mapFold.tiles[].len == 2, "the reopened project read " &
+          $f.core.mapFold.tiles[].len & " bins"
+        doAssert f.core.sessions.len == 0, "a seismic file was open"
+        stage = 1
         f.stop()
     let again = run(RunOptions(windowSize: (1600, 1000), theme: forceDark,
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
@@ -262,7 +268,7 @@ proc main*() =
       project: some(proj), onFrame: reopened))
     doAssert again == 0, "the reopen's run() exit code " & $again
     doAssert failed.len == 0, failed
-    doAssert stage == 3, "the reopen stopped at stage " & $stage
+    doAssert stage == 1, "the reopen stopped at stage " & $stage
 
 when isMainModule:
   main()

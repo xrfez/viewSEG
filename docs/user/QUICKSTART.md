@@ -1486,19 +1486,19 @@ session, like the layer's tick. A selected or hovered point is never drawn small
 items it marks.
 
 **Colour by**, at the top of the Layers list, colours each survey station from the project's
-stored figures. It is for this window only, and is not a saved setting. **Off** leaves the
-theme's colours. **Faults** colours the stations by the stored fault count, **Mean RMS** by
-the mean RMS (the summed RMS divided by the number of samples). **Receivers** or **Sources**,
-and **All traces** or one component (Hydrophone, Vertical, Inline, Crossline), choose which
-figure. A station with no stored count stays the labelled no-data colour. The legend in the
-top-left runs from 0 to the highest value, with a no-data swatch. Point at a station and the
-description adds "faults 8 (error 0.5)" or "mean RMS 2.5 (4 samples)", or "no stored count".
-Another connection's commit recolours the stations, and so does this program's own write to
-the project's job tables (a shot log stored, the shot table cleared, the survey's rows filled);
-the colours drawn stay until the new figures are read. Hiding a layer or the Preplot hides
-its coloured stations, and a survey loaded later is coloured as it comes. The frame that draws
-them does not read the store. Colour by is not kept with the project: after the project is
-opened again, choose it again.
+stored figures. **Off** leaves the theme's colours. **Faults** colours the stations by the
+stored fault count, **Mean RMS** by the mean RMS (the summed RMS divided by the number of
+samples). **Receivers** or **Sources**, and **All traces** or one component (Hydrophone,
+Vertical, Inline, Crossline), choose which figure. A station with no stored count stays the
+labelled no-data colour. The legend in the top-left runs from 0 to the highest value, with a
+no-data swatch. Point at a station and the description adds "faults 8 (error 0.5)" or "mean
+RMS 2.5 (4 samples)", or "no stored count". Another connection's commit recolours the
+stations, and so does this program's own write to the project's job tables (a shot log
+stored, the shot table cleared, the survey's rows filled); the colours drawn stay until the
+new figures are read. Hiding a layer or the Preplot hides its coloured stations, and a
+survey loaded later is coloured as it comes. The frame that draws them does not read the
+store. Colour by is remembered with the map's other choices in your settings: after a
+restart it comes back with the same figure, side and component.
 
 When the shot table has shots with positions, the map shows them as one layer under
 **Shot log** (on when the table has rows): its shots, as diamonds, on their own tick. See [Import a shot log](#import-a-shot-log).
@@ -1588,8 +1588,8 @@ four million bins is refused. It is read in the background and drawn from that c
 does not read the store. The map of it is made in the background too ("Draw the stored fold
 on the map" in the Jobs window). It is read again when another connection commits, or this
 program writes the project's job tables; the map drawn stays until the new one is made, and
-the line under the ticks adds "Reading it again...". Like Colour by, Stored fold is for this
-window only and is not a saved setting: after the project is opened again, tick it again.
+the line under the ticks adds "Reading it again...". Like Colour by, the Stored fold tick is
+remembered in your settings and comes back after a restart.
 
 Under the bin sizes, **Offsets** and **Azimuth sectors** restrict the fold layers to one class
 of offsets or one sector of bearings. Type the edges of the offset classes in the survey's

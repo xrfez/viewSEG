@@ -6,15 +6,12 @@
 ## colours drawn stay until the new read is complete.
 
 import std/[math, options, strutils, tables]
-import ../geometry
+import ../[geometry, mapkinds]
 import ../records/[jobcountread, storeprotocol, storethread]
 
-type
-  ColourBy* = enum
-    cbOff = "off"
-    cbFaults = "faults"
-    cbRms = "mean RMS"
+export ColourBy
 
+type
   StationLook* = object
     ## What Colour by says of one station.
     found*: bool

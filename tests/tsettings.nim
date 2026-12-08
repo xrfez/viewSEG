@@ -66,7 +66,8 @@ proc everyFieldSet(): Settings =
     map: MapOptions(info: miStrip, lengths: dlUsFeet, hiddenGroups: {mgRecorded, mgUnderlays},
       templateBox: true, spreadTemplate: TemplateSpec(shape: tsBox, lines: 12, channels: 240,
       inlineHalf: 2500.5, crosslineHalf: 750), folderShots: false, foldLayer: true,
-      foldActual: true, foldDifference: true, foldAlong: 25.5, foldAcross: 12.25,
+      foldActual: true, foldDifference: true, foldStored: true, colourBy: cbRms, colourSide: 1,
+      colourComponent: 2, foldAlong: 25.5, foldAcross: 12.25,
       foldOffsets: "0, 1000, 2000.5", foldOffsetClass: 2, foldSectors: 8, foldSector: 3,
       filters: {mfNoisy, mfClipped, mfMissing, mfSpreadDiffers, mfPositionOff, mfBreakOffModel,
         mfBreakOffNeighbours},
@@ -170,7 +171,9 @@ proc main*() =
     doAssert s.map.info == miPopup and s.map.lengths == dlSurvey and s.map.hiddenGroups == {} and
       not s.map.templateBox and s.map.spreadTemplate == TemplateSpec() and s.map.folderShots and
       s.map.filters == {} and not s.map.foldLayer and not s.map.foldActual and
-      not s.map.foldDifference and s.map.foldAlong == 0 and s.map.foldOffsets == "" and
+      not s.map.foldDifference and not s.map.foldStored and s.map.colourBy == cbOff and
+      s.map.colourSide == 0 and s.map.colourComponent == -1 and s.map.foldAlong == 0 and
+          s.map.foldOffsets == "" and
       s.map.foldOffsetClass == 0 and s.map.foldSectors == 0 and s.map.foldSector == 0 and
       s.map.positionTolerance == 0, "the map's settings take their defaults"
     doAssert s.join == JoinOptions(), "the join's options take their defaults"
@@ -231,6 +234,14 @@ proc main*() =
     let c = cleaned(Settings(map: MapOptions(spreadTemplate: TemplateSpec(lines: -3,
       inlineHalf: NaN))))[0]
     doAssert c.map.spreadTemplate == TemplateSpec(lines: 1), $c.map.spreadTemplate
+
+  block: # Colour by's choices outside their values keep the defaults, each with a problem
+    # (broken once: the side's bound, then the component's, widened to 9)
+    var problems: seq[string] = @[]
+    let s = readSettings("(settings (version 1) (map (colourBy loud) (colourSide 2) " &
+      "(colourComponent 4)))", "settings.nif", Settings(), problems)
+    doAssert s.map.colourBy == cbOff and s.map.colourSide == 0 and s.map.colourComponent == -1 and
+      problems.len == 3, $s.map.colourSide & " " & $s.map.colourComponent & " " & $problems
 
   block foldRestriction:
     # The fold layers' restriction: edges that do not ascend, a class or sector count out of

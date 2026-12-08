@@ -148,6 +148,15 @@ type
       ## the fold of the traces recorded in the files the Files window lists, and the
       ## difference (planned less recorded), drawn in place of the pre-plot's: one fold layer
       ## at a time (off by default)
+    foldStored*: bool
+      ## the fold layers draw the project's stored fold, not a count of the files (off by
+      ## default)
+    colourBy*: ColourBy
+      ## what the survey's stations are coloured by (off by default)
+    colourSide*: int ## the stations coloured: 0 receivers, 1 sources
+    colourComponent*: int = -1
+      ## the component whose figure colours them: -1 all traces, else 0..3 (Hydrophone,
+      ## Vertical, Inline, Crossline)
     foldAlong*, foldAcross*: float64
       ## its bin sizes along the receiver lines and across them, in the survey's
       ## unit; 0: the natural bin (half the receiver interval, half the source interval)

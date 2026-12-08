@@ -240,13 +240,9 @@ type
     foldSplitFor: tuple[offsets: string; sectors: int] ## the settings the text boxes show
     foldSplitSet: bool
     foldSplitError: tuple[offsets, sectors: string]
-    foldStored: bool ## draw the stored fold, for this window only (not a saved setting)
     stored: StoredFold ## the stored copy as the layer drawn, made on a job
     diffWhy: string ## why the stored difference cannot be drawn (`differenceWhy`)
     storedSaid: string ## the line under the fold ticks while Stored fold is on
-    colourBy: ColourBy ## Colour by, for this window only (not a saved setting)
-    colourSide: int ## 0 receivers, 1 sources
-    colourComponent: int = -1 ## -1 all traces, else 0..3
     colourBuilt: ColourKey ## what the discs last uploaded were made from
     colourPts: seq[MapPoint]
     colourInk: seq[Rgba]
@@ -732,7 +728,7 @@ proc foldWords(mu: var MapUi; st: AppState; kind: FoldKind): string =
   ## The line of fold layer `kind` in the Layers popover.
   let name = FoldNames[kind]
   if not st.settings.map.foldOn(kind): return name
-  if mu.foldStored and kind != fkPreplot: # (the stored pre-plot is the survey's layer)
+  if st.settings.map.foldStored and kind != fkPreplot: # (stored pre-plot: the survey's layer)
     if st.mapFold.failed.len > 0 or mu.stored.failed.len > 0 or mu.stored.why.len > 0:
       return name
     let stored = mu.stored.shown
@@ -905,7 +901,7 @@ func storedKind(st: AppState): FoldKind =
 proc foldNow(mu: var MapUi; st: AppState): ref FoldResult =
   ## The fold map drawn this frame: the stored map when that is on (the last one made
   ## while the next is; its pre-plot is the survey's), else the file follower's.
-  if mu.foldStored and st.storedKind != fkPreplot:
+  if st.settings.map.foldStored and st.storedKind != fkPreplot:
     if mgPreplot in st.settings.map.hiddenGroups: return nil
     return mu.stored.shown
   if mu.fold.showing and st.settings.map.foldAny and
@@ -918,9 +914,9 @@ proc foldTick(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutput;
   ## The tick of fold layer `kind`, dim with the reason when it cannot be made. Ticking one
   ## layer unticks the others. A stored fold does not need the files; its pre-plot and its
   ## difference need the survey's pre-plot fold, the difference on the stored grid.
-  var reason = if mu.foldStored and kind == fkActual: "" else: st.survey.foldReason
+  var reason = if st.settings.map.foldStored and kind == fkActual: "" else: st.survey.foldReason
   if reason.len == 0 and kind != fkPreplot:
-    reason = if not mu.foldStored: actualReason(st)
+    reason = if not st.settings.map.foldStored: actualReason(st)
              elif kind == fkDifference: mu.diffWhy
              else: ""
   var s = st.settings
@@ -948,13 +944,12 @@ proc drawFoldRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutp
   ## difference (one is drawn at a time), each dim with the reason when the survey or the
   ## files cannot give one; the bin sizes and the totals under them once one is ticked.
   ## Stored fold draws the project's bins instead, and does not follow the files.
-  var stored = mu.foldStored
+  var stored = st.settings.map.foldStored
   if igCheckbox("Stored fold###foldstored".cstring, addr stored):
-    mu.foldStored = stored
-    if stored and not st.settings.map.foldAny:
-      var turned = st.settings
-      turned.map.foldActual = true
-      res.commands.add Command(kind: ckSettings, settings: turned)
+    var turned = st.settings
+    turned.map.foldStored = stored
+    if stored and not turned.map.foldAny: turned.map.foldActual = true
+    res.commands.add Command(kind: ckSettings, settings: turned)
   marks.mark("map.fold stored")
   tip("The project's stored fold, not a count of the files: the folder, the bin size and " &
     "the azimuth do not change its bins. Pre-plot fold is the survey's; Fold difference is " &
@@ -990,7 +985,7 @@ proc drawFoldRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutp
     igTextUnformatted(unit.cstring, nil)
     if changed: res.commands.add Command(kind: ckSettings, settings: s)
     mu.drawSplitRows(st, marks, res)
-    if mu.foldStored:
+    if st.settings.map.foldStored:
       if mu.storedSaid.len > 0: wrapped(mu.storedSaid)
     else:
       case mu.fold.status
@@ -1145,35 +1140,37 @@ proc colourPick(id, mark, now: string; items, itemMarks: openArray[string]; pick
 func colourRole(side: int): PointRole =
   if side == 1: prSource else: prReceiver
 
-proc drawColourBy(mu: var MapUi; st: AppState; marks: var Marks) =
+proc drawColourBy(st: AppState; marks: var Marks; res: var MapOutput) =
   ## Colour by stored faults or mean RMS, in the Layers list, before the groups.
   igAlignTextToFramePadding()
   igTextUnformatted("Colour by", nil)
   igSameLine(0, 8)
+  var s = st.settings
   const byItems = ["Off", "Faults", "Mean RMS"]
-  let by = colourPick("##map.colour.by", "map.colour by", $mu.colourBy, byItems,
-    ["map.colour by off", "map.colour by faults", "map.colour by mean"], ord(mu.colourBy),
+  let by = colourPick("##map.colour.by", "map.colour by", $s.map.colourBy, byItems,
+    ["map.colour by off", "map.colour by faults", "map.colour by mean"], ord(s.map.colourBy),
     marks)
-  if by >= 0: mu.colourBy = ColourBy(by)
+  if by >= 0: s.map.colourBy = ColourBy(by)
   tip("Colour each survey station by its stored faults, or by its mean RMS. " &
     "Unmeasured stations stay a labelled no-data colour.")
-  if mu.colourBy != cbOff:
+  if s.map.colourBy != cbOff:
     igSameLine(0, 8)
     const sides = ["Receivers", "Sources"]
-    let side = colourPick("##map.colour.side", "map.colour side", sides[mu.colourSide],
-      sides, ["map.colour side receivers", "map.colour side sources"], mu.colourSide, marks)
-    if side >= 0: mu.colourSide = side
+    let side = colourPick("##map.colour.side", "map.colour side", sides[s.map.colourSide],
+      sides, ["map.colour side receivers", "map.colour side sources"], s.map.colourSide, marks)
+    if side >= 0: s.map.colourSide = side
     igSameLine(0, 8)
     const comps = ["All traces", "Hydrophone", "Vertical", "Inline", "Crossline"]
-    let compAt = mu.colourComponent + 1
+    let compAt = s.map.colourComponent + 1
     let comp = colourPick("##map.colour.component", "map.colour component", comps[compAt],
       comps, ["map.colour component all", "map.colour component 0", "map.colour component 1",
         "map.colour component 2", "map.colour component 3"], compAt, marks)
-    if comp >= 0: mu.colourComponent = comp - 1
+    if comp >= 0: s.map.colourComponent = comp - 1
     let note = st.mapCounts.status
     if note.len > 0:
       igTextUnformatted(note.cstring, nil)
       marks.mark("map.colour status")
+  if s.map != st.settings.map: res.commands.add Command(kind: ckSettings, settings: s)
 
 proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; marks: var Marks;
     res: var MapOutput; hits: array[MapFilter, FilterHits]; t: Theme) =
@@ -1190,7 +1187,7 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("map.units disagree")
-  mu.drawColourBy(st, marks)
+  drawColourBy(st, marks, res)
   for g in MapGroup:
     var on = g notin st.settings.map.hiddenGroups
     let label = $g & (case g
@@ -2006,7 +2003,7 @@ func markStyle(t: Theme; f: MapFilter; ink: MapInk; scale: float32): MapStyle =
 
 func foldStamp(mu: MapUi; st: AppState): int =
   ## Changes whenever the fold map drawn (`foldNow`) does: a stored map has its own.
-  if mu.foldStored and st.storedKind != fkPreplot: 1_000_000_003 + mu.stored.revision
+  if st.settings.map.foldStored and st.storedKind != fkPreplot: 1_000_000_003 + mu.stored.revision
   else: mu.fold.revision
 
 proc foldFrame(mu: var MapUi; st: AppState; area: Bounds; perPixel: float64): FoldDraw =
@@ -2083,25 +2080,36 @@ proc drawFoldLegend(mu: var MapUi; st: AppState; pos, size: ImVec2_c;
     high.cstring, nil)
   marks.markRect("map.fold legend", lo, hi)
 
-proc colourKey(mu: MapUi; st: AppState; layers: openArray[MapLayerView]): ColourKey =
+func colourReady(st: AppState): bool =
+  ## Whether Colour by is on and the copy drawn answers it.
+  template m: untyped = st.settings.map
+  m.colourBy != cbOff and st.mapCounts.readyFor(m.colourBy, m.colourSide, m.colourComponent)
+
+template followColour(st: AppState) =
+  ## Asks for the stored figures Colour by draws.
+  st.followMapCounts(st.settings.map.colourBy, st.settings.map.colourSide,
+    st.settings.map.colourComponent)
+
+proc colourKey(st: AppState; layers: openArray[MapLayerView]): ColourKey =
   ## What the Colour by discs are made from: the copy, the survey, the question and the
   ## survey layers of the coloured side drawn now (a layer or its group hidden drops it).
-  let role = colourRole(mu.colourSide)
+  let role = colourRole(st.settings.map.colourSide)
   result = ColourKey(gen: st.mapCounts.generation, survey: st.survey.revision,
-    by: mu.colourBy, side: mu.colourSide, component: mu.colourComponent)
+    by: st.settings.map.colourBy, side: st.settings.map.colourSide,
+    component: st.settings.map.colourComponent)
   for l in layers:
     if l.shown and l.key.kind == mlSurveyFile and l.role == role: result.layers.add int(l.layer)
 
 proc uploadColour(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]) =
   ## Uploads the station-colour discs when anything they are made from changed
   ## (`colourKey`). No-data where unmeasured.
-  let key = mu.colourKey(st, layers)
+  let key = colourKey(st, layers)
   if mu.colourBuilt == key: return
   mu.colourBuilt = key
   mu.colourPts.setLen 0
   mu.colourInk.setLen 0
-  let role = colourRole(mu.colourSide)
-  if mu.colourBy != cbOff and st.mapCounts.readyFor(mu.colourBy, mu.colourSide, mu.colourComponent):
+  let role = colourRole(st.settings.map.colourSide)
+  if st.colourReady:
     for l in layers:
       if not l.shown or l.key.kind != mlSurveyFile or l.role != role: continue
       let i = st.survey.find(l.layer)
@@ -2119,10 +2127,9 @@ proc uploadColour(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]) 
     mu.renderer.setColourPoints(origin, mu.colourPts, mu.colourInk)
 
 func stationTip(st: AppState; mu: MapUi; p: PointRef): string =
-  if mu.colourBy == cbOff or not st.mapCounts.readyFor(mu.colourBy, mu.colourSide,
-      mu.colourComponent): return ""
+  if not st.colourReady: return ""
   let i = st.survey.find(p.layer)
-  if i < 0 or p.role != colourRole(mu.colourSide): return ""
+  if i < 0 or p.role != colourRole(st.settings.map.colourSide): return ""
   if st.survey.layers[i].origin != loSurveyFile: return ""
   if p.point notin 0 ..< st.survey.layers[i].points[p.role].len: return ""
   let station = st.survey.layers[i].points[p.role].station[p.point]
@@ -2130,10 +2137,9 @@ func stationTip(st: AppState; mu: MapUi; p: PointRef): string =
 
 proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; marks: var Marks) =
   ## The Colour by bar in the plot's top-left: 0 to the highest value, and a no-data swatch.
-  if mu.colourBy == cbOff or not st.mapCounts.readyFor(mu.colourBy, mu.colourSide,
-      mu.colourComponent): return
+  if not st.colourReady: return
   let dl = igGetWindowDrawList()
-  let title = if mu.colourBy == cbFaults: "Faults" else: "Mean RMS"
+  let title = if st.settings.map.colourBy == cbFaults: "Faults" else: "Mean RMS"
   let peak = st.mapCounts.maxValue
   var high = formatFloat(peak, ffDecimal, 1)
   while high.len > 1 and high[^1] == '0': high.setLen(high.len - 1)
@@ -2237,8 +2243,8 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
     mu.plot = Rect(pos: vec2((pos.x - origin.x) * fb.x, (pos.y - origin.y) * fb.y),
       size: vec2(size.x * fb.x, size.y * fb.y))
     if mu.gpuError.len == 0 and mu.started and next.isSet:
-      st.followMapCounts(mu.colourBy, mu.colourSide, mu.colourComponent)
-      st.followMapFold(mu.foldStored)
+      st.followColour()
+      st.followMapFold(st.settings.map.foldStored)
       mu.followHighlight(st, view, not st.map.shown(HighlightKey))
       mu.followMarks(st)
       let s = fb.x
@@ -2283,9 +2289,8 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       for f in MapFilter: # (in the order `followMarks` gives their sets)
         if f in st.settings.map.filters: frame.marks.add markStyle(t, f, ink, s)
       frame.marked = mu.marksRev
-      let colourOn = mu.colourBy != cbOff and st.mapCounts.readyFor(mu.colourBy,
-        mu.colourSide, mu.colourComponent)
-      let coloured = colourRole(mu.colourSide)
+      let colourOn = st.colourReady
+      let coloured = colourRole(st.settings.map.colourSide)
       var colourDisc = MaxMarker
       for l in layers:
         if colourOn and l.shown and l.key.kind == mlSurveyFile and l.role == coloured:
@@ -2479,8 +2484,8 @@ proc pollGridFolders*(mu: var MapUi; st: var AppState) =
   ## Handles grid job results while the Map window or its chooser is closed, and keeps
   ## the station-colour copy moving.
   mu.unders.pollGridFolders(st)
-  st.followMapCounts(mu.colourBy, mu.colourSide, mu.colourComponent)
-  st.followMapFold(mu.foldStored)
+  st.followColour()
+  st.followMapFold(st.settings.map.foldStored)
 
 proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Marks): MapOutput =
   ## The map window, titled "Map" with the ImGui ID `id` (`"###" & id`),
@@ -2507,7 +2512,7 @@ proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Mark
     let map = st.settings.map
     let along = if map.foldAlong > 0: map.foldAlong else: NaN
     let across = if map.foldAcross > 0: map.foldAcross else: NaN
-    if mu.foldStored:
+    if st.settings.map.foldStored:
       # the stored pre-plot and difference take the survey's pre-plot fold, counted while
       # Stored fold is on so the difference's tick can say beforehand why it is not drawn
       let kind = st.storedKind

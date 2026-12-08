@@ -47,6 +47,12 @@ import parseSEG
 export StationKey
 
 type
+  ColourBy* = enum
+    ## What the map colours each survey station by, from the project's stored figures.
+    cbOff = "off"
+    cbFaults = "faults"
+    cbRms = "mean RMS"
+
   MapGroup* = enum
     ## A group of the map's layers.
     mgPreplot = "Preplot"
