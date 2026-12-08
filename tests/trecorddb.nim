@@ -12,8 +12,7 @@
 ## lookup, "confirmed: another modification time was confirmed"; with `dropIfBare`
 ## never removing, "bare: the content stayed"; with the job tables left out of `counts`,
 ## "job rows: 0"; with `compact` removing the plan as given (not what the plan still
-## holds), it removed 199, not 198 (`compact(...) == 198` failed); with `freedBy`
-## releasing its savepoint instead of rolling it back, "freedBy removed what it only tried".
+## holds), it removed 199, not 198 (`compact(...) == 198` failed).
 ##
 ## Travel meta: with the write bumping `changeSeq`, "seq: a meta write bumped changeSeq"; with `aheadOf` always false, "ahead: an edit write is not ahead".
 
@@ -306,9 +305,9 @@ proc main*() =
         $getFileSize(dir / "jobs.vsdb") & " on disk"
 
     block compaction:
-      # 200 contents with large edits, last seen at 100: all in the plan at 500; what removing
-      # them frees, tried and rolled back; then the plan shown removed after one was seen
-      # again and with one kept: those two stay. The file is not rebuilt: the freelist grows,
+      # 200 contents with large edits, last seen at 100: all in the plan at 500; then the plan
+      # shown removed after one was seen again and with one kept: those two stay. The file is
+      # not rebuilt: the freelist grows,
       # and a later write of the same size reuses those pages (the file does not grow by them)
       let d = newDb(dir, "compact.vsdb")
       var ids: seq[ContentId] = @[]
@@ -319,10 +318,8 @@ proc main*() =
           ids.add id
       let shown = d.compactionPlan(500, []).mapIt(it.id)
       doAssert shown.len == 200
-      let freed = d.freedBy(shown)
-      doAssert freed > 200 * 4000, "freed: " & $freed
       doAssert d.counts.contents == 200 and d.counts.withEdits == 200,
-        "freedBy removed what it only tried"
+        "the plan removed contents before the removal"
       d.writing ch:
         d.touch(ch, [ids[0]], 1000) # seen again since the plan was shown
       d.exec "PRAGMA wal_checkpoint(TRUNCATE)"

@@ -582,9 +582,6 @@ proc readFor(w: Worker; q: var Queued) =
         ans.rows = w.slots[i].db.listContents(max(q.req.limit, 0), max(q.req.offset, 0))
       of rqPlan:
         ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids)
-        var ids = newSeqOfCap[ContentId](ans.rows.len)
-        for r in ans.rows: ids.add r.id
-        ans.freed = w.slots[i].db.freedBy(ids)
       of rqShots: ans.shotTable = w.slots[i].db.readShotTable()
       of rqCounts: ans.counts = w.slots[i].db.counts()
       else: discard

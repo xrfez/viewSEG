@@ -2081,7 +2081,7 @@ rows of its job tables (sources, receivers, preplot, shots, grids and counts) to
 the size of its file with the free part of it (later writes reuse that part). Under that,
 what removing old records would take: every file not seen for the age limit with what is
 kept of it, and every file that keeps nothing, but never a file open now nor one a job's
-file holds, and the space that frees. **Remove old records** lists those that keep
+file holds. **Remove old records** lists those that keep
 something (by name, with what is kept) and asks first; confirming then removes what the
 plan still names (a file opened or edited since stays). The file keeps its size and reuses
 the space; Messages says how many files were forgotten, never that the file was made

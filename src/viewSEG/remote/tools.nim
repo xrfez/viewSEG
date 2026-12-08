@@ -1859,7 +1859,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
         "placesSeen": c.sightings, "setApart": c.apart, "jobRows": c.jobRows,
         "bytes": c.bytes, "freeBytes": c.freeBytes, "compacting": page.compacting,
         "plan": {"planned": page.planned, "files": page.plan.len, "keeping": page.plan.countIt(
-          it.keepsSomething), "frees": page.planFrees, "why": page.planWhy}}}
+          it.keepsSomething), "why": page.planWhy}}}
   textResult($r)
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =

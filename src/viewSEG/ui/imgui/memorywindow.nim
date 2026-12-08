@@ -136,7 +136,7 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     marks.markWindow("memory.compact.confirm")
     let page = st.recordsPage
     if page.planRevision != ui.compactPlan: igCloseCurrentPopup()
-    igTextWrapped("%s", planWords(page.plan, page.planFrees, page.planBefore).cstring)
+    igTextWrapped("%s", planWords(page.plan, page.planBefore).cstring)
     let names = planNames(page.plan, rows)
     let shownNames = min(names.len, 12)
     for j in 0 ..< shownNames: igBulletText("%s", names[j].cstring)
@@ -216,7 +216,7 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       elif page.lookWhy.len > 0: "What the database holds cannot be read: " & page.lookWhy
       else: "Counting what the database holds..."
     let planned = if page.compacting: "Removing old records..."
-      elif page.planned: planWords(page.plan, page.planFrees, page.planBefore)
+      elif page.planned: planWords(page.plan, page.planBefore)
       elif page.planWhy.len > 0: "What removing old records would take cannot be read: " &
         page.planWhy
       else: "Planning which old records would go..."

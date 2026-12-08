@@ -38,11 +38,12 @@
 ## those not opened for 90 days: remove did not happen" (it removed the
 ## gone file's entry, the row that had moved under it); with the window not
 ## asking what the database holds (`ckLookDatabase` left out), "what the
-## database holds shown did not happen"; with Compact... sending the command at once
-## (no confirmation), "Compact... did not happen" (no confirmation came); with the window
-## not opening on an offer, "File memory opens by itself on the plan did not happen"; with
-## Compact... left enabled while a file is still being identified, "Compact... dimmed while
-## a file is being identified did not happen"; with the project's branch of `aboutWords`
+## database holds shown did not happen"; with Remove old records sending the command at
+## once (no confirmation), "Remove old records did not happen" (no confirmation came); with
+## the window not opening on an offer, "File memory opens by itself on the plan did not
+## happen"; with Remove old records left enabled while a file is still being identified,
+## "Remove old records dimmed while identifying did not happen"; with the
+## project's branch of `aboutWords`
 ## left out (the database named only), "where it is kept said" failed on the words.
 ##
 ## With `VIEWSEG_SCREENSHOTS=<dir>`, the Edit menu, the window and a
@@ -111,7 +112,7 @@ proc main*() =
       initTime(1_577_836_800, 0), oldEdits))
     let goneKey = recordKey(seed(db, 7000, 2, "gone.sgy", fx.dir / "gone.sgy",
       getTime() - initDuration(days = 2), goneEdits))
-    # one that keeps nothing: only a compaction removes it
+    # one that keeps nothing: only the removal of old records removes it
     let bare = seedBare(db, 3000, 4, fx.dir / "bare.sgy", getTime() - initDuration(days = 3))
 
     var steps: seq[Step]
@@ -216,7 +217,7 @@ proc main*() =
     step("the file is still being identified", noop, proc (f: FrameInfo): bool =
       f.core.sessions.len == 1 and f.core.recordState(path) == rsReading and
         inStep(phase).len == 1)
-    step("Compact... dimmed while a file is being identified", noop, proc (f: FrameInfo): bool =
+    step("Remove old records dimmed while identifying", noop, proc (f: FrameInfo): bool =
       if f.core.recordState(path) != rsReading or inStep(phase).len == 0: return false
       if f.markOf("memory").size.x == 0:
         if f.markOf("menu.File memory...").size.x > 0 and not itemClicked:
@@ -311,16 +312,16 @@ proc main*() =
       let page = f.core.recordsPage
       wait > 3 and not page.looking and page.planned and page.plan.len == 1 and
         page.plan[0].id == bare and f.markOf("memory.plan").size.x > 0)
-    clickOn("Compact...", "memory.compact", proc (f: FrameInfo): bool =
+    clickOn("Remove old records", "memory.compact", proc (f: FrameInfo): bool =
       result = f.markOf("memory.compact.confirm").size.x > 0 and wait > 4
       if result and shots.len > 0: doAssert f.savePng(shots / "file-memory-compact.png"))
-    step("Compact... asks first", noop, proc (f: FrameInfo): bool =
+    step("Remove old records asks first", noop, proc (f: FrameInfo): bool =
       result = wait > 3
       if result: doAssert stored(recordKey(bare)), "the compaction did not ask first")
-    clickOn("Compact: confirmed", "memory.compact.go", proc (f: FrameInfo): bool =
+    clickOn("Remove old records: confirmed", "memory.compact.go", proc (f: FrameInfo): bool =
       f.markOf("memory.compact.confirm").size.x == 0 and f.core.recordsPage.compactions == 1 and
         not f.core.recordsPage.compacting)
-    step("compacted", noop, proc (f: FrameInfo): bool =
+    step("removed", noop, proc (f: FrameInfo): bool =
       result = not stored(recordKey(bare)) and f.core.recordsPage.plan.len == 0
       if result:
         doAssert f.messages.anyIt("Removed old records: 1 file forgotten" in it.text))

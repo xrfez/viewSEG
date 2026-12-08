@@ -2769,8 +2769,8 @@ each one. Below the list it says what the records database holds: how many files
 with edits kept, those with a choice made), the places they were seen, the edit sets set
 apart, the rows of the project's job tables, and its size on disk with the free part
 (later writes reuse it), and what removing old records would take (files not seen for the
-age limit with what is kept of them, and files that keep nothing; never a file open now)
-and the space that frees. **Remove old records** lists it and asks first, then deletes it
+age limit with what is kept of them, and files that keep nothing; never a file open now).
+**Remove old records** lists it and asks first, then deletes it
 in one step. The file keeps its size and reuses the space; Messages says how many went,
 never that the file was made smaller. It stays dimmed
 while a file open now is still being identified. The age limit (365

@@ -721,18 +721,6 @@ proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): in
   need(db, ch)
   db.dropContents(ids)
 
-proc freedBy*(db: Database; ids: openArray[ContentId]): int64 =
-  ## The free pages removing the contents `ids` leaves, which the file reuses (it is not
-  ## rebuilt, so it does not get smaller): found by removing them in a savepoint that is
-  ## rolled back, so nothing changes. Not inside a write of the caller's.
-  db.exec "SAVEPOINT freed"
-  try:
-    discard db.dropContents(ids)
-    result = db.pragmaInt("freelist_count") * db.pragmaInt("page_size")
-  finally:
-    db.exec "ROLLBACK TO freed"
-    db.exec "RELEASE freed"
-
 proc compact*(db: Database; ch: ChangeSeq; planned: openArray[ContentId]; seenBefore: int64;
     keep: openArray[ContentId]): int64 =
   ## Removes the contents of `planned` (a plan the user was shown) that

@@ -6,7 +6,7 @@
 ##   reads too;
 ## - with nothing remembered in the run, the look is refused in words;
 ## - the look's compaction plan holds the contents not seen for the age limit (365 days) and
-##   says what it frees; the file open now, whose content keeps nothing (seen in a run
+##   lists them; the file open now, whose content keeps nothing (seen in a run
 ##   before), is not in it;
 ## - a removal is refused for an agent, for a plan other than the one shown, while a
 ##   job that writes runs or another removal is under way, for an empty plan, with no
@@ -153,7 +153,7 @@ proc main*() =
       doAssert page.dbCounts.withEdits == 5, "the open file's content keeps something"
       doAssert open notin page.plan.mapIt(it.id), "the open file's content is in the plan"
       doAssert page.plan.mapIt(it.id) == old, $page.plan.mapIt(it.id)
-      doAssert page.planFrees >= 0 and page.planBefore > 0 # (two small rows free no page)
+      doAssert page.planBefore > 0
 
       proc refused(st: var AppState; cmd: Command; words, failure: string; left = 6) =
         st.apply cmd

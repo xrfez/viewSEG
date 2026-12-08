@@ -1,6 +1,6 @@
 ## The File memory window's look at the records database itself: what it holds and
 ## what removing old records would take (`ckLookDatabase`: its files, edits, job rows and
-## size, including the free part, and the plan with the space it frees), and the removal
+## size, including the free part, and the plan of what would go), and the removal
 ## the user confirms (`ckCompactDatabase`: what is left of the plan shown is deleted in one
 ## write). The file is not rebuilt: it keeps its size and a later write reuses the freed
 ## pages (D484). A look is a job that asks the store thread; the removal is sent to the
@@ -88,10 +88,6 @@ func planWhy*(p: RecordsPage): string {.inline.} =
   ## Why the last plan could not be made; "" when it was.
   p.look.planWhy
 
-func planFrees*(p: RecordsPage): int64 {.inline.} =
-  ## The bytes the plan gives back at least.
-  p.look.freed
-
 func planBefore*(p: RecordsPage): int64 {.inline.} =
   ## The plan's age limit: what was last seen before it (Unix ns; 0 for none) goes.
   p.look.planBefore
@@ -148,7 +144,7 @@ proc lookWork(access: RecordsAccess; seenBefore: int64; spare: seq[ContentId]; a
     else: look.countsWhy = failure(counted.why)
     ctx.setPhase "planning"
     let plan = access.link.ask(planRequest(access.store, seenBefore, spare), LookAskMs)
-    if plan.kind == akOk: (look.plan, look.freed) = (plan.rows, plan.freed)
+    if plan.kind == akOk: look.plan = plan.rows
     else: look.planWhy = failure(plan.why)
     to.post Msg(job: ctx.id, kind: mkRecordsInfo, recordsLook: look)
 

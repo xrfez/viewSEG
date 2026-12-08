@@ -309,7 +309,7 @@ type
       ## automatic, from the cores
     recordsAgeDays*: int = 365
       ## the records database's age limit (D150): a file not seen for this many days is in
-      ## File memory's compaction plan, and at each open of the database a plan holding one
+      ## File memory's plan of old records, and at each open of the database a plan holding one
       ## is shown (never removed unasked); 0: no age limit and nothing automatic
     spectrum*: SpectrumOptions ## the spectrum windows' display
     plotOptions*: PlotOptions

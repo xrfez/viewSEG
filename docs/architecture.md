@@ -1335,8 +1335,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   read by a job that asks the store thread (`countsRequest`: `counts`, the job tables' rows
    together and the file's pages; then `planRequest`: `compactionPlan`, sparing the contents
    open files are, are bound to, are checked against or park edits of (`spareIds` in
-   `recordspage`; state passes those ids), and `freedBy`, the
-  free pages after the plan's removal tried in a savepoint rolled back) and kept in
+   `recordspage`; state passes those ids) and kept in
   `core/app/recordspage`. The removal the user confirms (`ckCompactDatabase`, never an
   agent's, never beside a job that writes, never while a file open now is still being
   identified) is sent as `compactRequest` in the step that confirms it, never by a job

@@ -213,7 +213,6 @@ type
     countsWhy*: string ## why the counts could not be read; "" when they were
     plan*: seq[ContentRow] ## what a compaction would remove, the oldest first
     planBefore*: int64 ## the plan's age limit: contents last seen before it (Unix ns; 0: none)
-    freed*: int64 ## the bytes the plan gives back at least
     planWhy*: string ## why the plan could not be made; "" when it was
     auto*: bool ## the look the opening of the database asked for, with the age limit
 
@@ -248,7 +247,6 @@ type
     shotTable*: StoredShotTable ## `rqShots`
     shotEdited*: ShotEdited ## `rqJob` of `joEditShot`
     counts*: Counts ## `rqCounts`
-    freed*: int64 ## `rqPlan`: the free pages the plan's removal leaves, which the file reuses (`freedBy`)
     compacted*: Compacted ## `rqCompact`
 
 const
@@ -556,7 +554,7 @@ func countsRequest*(store: StoreId): Request =
 func compactRequest*(store: StoreId; planned: seq[ContentId]; seenBefore: int64;
     spare: seq[ContentId]): Request =
   ## Removes what is left of the plan `planned` (made with `seenBefore`), sparing `spare`,
-  ## then vacuums `store` in place (`compact`, `vacuum`).
+  ## then deletes them in one transaction (`compact`); the file is not rebuilt.
   Request(store: store, kind: rqCompact, ids: planned, seenBefore: seenBefore, spare: spare)
 
 func shotsRequest*(store: StoreId): Request =

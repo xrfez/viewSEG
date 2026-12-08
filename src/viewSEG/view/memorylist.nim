@@ -59,9 +59,9 @@ func countsWords*(c: Counts): string =
     counted(c.jobRows, "job row", "job rows") & ": " & sizeText(c.bytes) & " on disk, " &
     sizeText(c.freeBytes) & " of it free (later writes reuse it)."
 
-proc planWords*(plan: openArray[ContentRow]; freed, before: int64): string =
+proc planWords*(plan: openArray[ContentRow]; before: int64): string =
   ## What removing the old records in `plan` takes (its age limit `before`, Unix ns; 0 for
-  ## none) and the free space that leaves, in a sentence. The file keeps its size.
+  ## none), in a sentence. The file keeps its size.
   var kept = 0
   for r in plan:
     if r.keepsSomething: inc kept
@@ -71,8 +71,7 @@ proc planWords*(plan: openArray[ContentRow]; freed, before: int64): string =
   "Removing old records takes " & counted(plan.len, "file", "files") & ": " &
     (if before == 0: "" else: $kept & " not seen since " &
       timeOfNs(before).local.format("yyyy-MM-dd") & " with what is kept of them, and ") &
-    $(plan.len - kept) & " that keep nothing; it frees at least " & sizeText(freed) &
-    ". The file keeps its size and reuses the space."
+    $(plan.len - kept) & " that keep nothing. The file keeps its size and reuses the space."
 
 proc planNames*(plan: openArray[ContentRow]; rows: openArray[MemoryRow]): seq[string] =
   ## The plan's contents that keep edits or a choice, by the name File memory lists them
