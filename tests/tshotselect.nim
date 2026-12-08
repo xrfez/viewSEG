@@ -319,17 +319,12 @@ proc main*() =
         "the traces of the shot taken out stayed: " & $st.tracesNow
       discard st.shutdown()
 
-  block stale_ids_and_empty_rows:
+  block rows_out_of_range:
     var st = initAppState()
     st.openBoth(sliced, log)
     st.apply Command(kind: ckSelectPoints, points: @[st.pointWithX(1010)], pointMode: smReplace)
     doAssert st.settle(st.selection.selected.len == 2 and st.jobs.active.len == 0)
-    let before = st.shotRowsChosen.revision
-    st.apply Command(kind: ckSelectShotRows, shotRows: @[1], shotTraces: true)
-    doAssert st.shotRowsChosen.revision == before and st.selection.selected.len == 2,
-      "a log that is not loaded changed the choice"
-    st.apply Command(kind: ckSelectShotRows), shotRows: @[500],
-      shotTraces: true)
+    st.apply Command(kind: ckSelectShotRows, shotRows: @[500], shotTraces: true)
     doAssert st.shotRowsChosen.rows.len == 0 and st.selection.selected.len == 0 and
       st.selection.points.len == 0, "rows out of range left traces or points selected"
     discard st.shutdown()

@@ -118,7 +118,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.answerImport(wait)
         why = f.markNames("shotlog.summary ").join("|")
-        "sortlog.csv" in why and "8 rows" in why
+        "Shot table" in why and "8 rows" in why
       , 2000)
     step("room", proc (f: FrameInfo) =
       f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
@@ -188,13 +188,13 @@ proc main*() =
       true)
     step("close the project", proc (f: FrameInfo) = f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool =
-      f.core.project.dir == f.core.defaultProjectDir and f.not core.shotTableListed, 2000)
+      f.core.project.dir == f.core.defaultProjectDir and not f.core.shotTableListed, 2000)
     # the shot table is the log's only home: the project brings back its table, no log
     step("open it again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenProject, projectPath: project)),
       proc (f: FrameInfo): bool =
-        why = $f.core.shotLogCount & " " & f.markNames("shotlog.summary ").join("|")
-        f.core.project.dir == project and f.not core.shotTableListed and
+        why = f.markNames("shotlog.summary ").join("|")
+        f.core.project.dir == project and f.core.shotTableListed and
           f.markNames("shotlog.catalogue").len > 0 and
           f.markNames("shotlog.summary Shot table").len > 0 and
           "8 rows" in f.markNames("shotlog.summary ").join("|"), 3000)

@@ -173,7 +173,6 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: path, logMap: map, logMapped: true)
     doAssert st.settle(st.entries.len == 1), "no layer"
     st.apply Command(kind: ckClearShotLog)
-    st.apply Command(kind: ckRemoveShotLog)
     doAssert st.entries.len == 0 and st.survey.layers.len == 0 and st.survey.bounds.isEmpty
     discard st.shutdown()
 

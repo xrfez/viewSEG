@@ -392,7 +392,7 @@ proc main*() =
   block shotLogName:
     # The project keeps no copy of a shot log: the layout names no outside path (here the
     # project has no database, so the log fills a table for this run, named by the table's
-    # stable name). Opening the project again loads no log.
+    # stable name). Opening the project again brings no table for this run back.
     let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
     withFixtures fx:
       let field = fx.dir / "field"
@@ -404,7 +404,7 @@ proc main*() =
       # this project has no database open: the log fills a table for this run only
       doAssert settle(st, st.shotTableView != nil and st.shotTableView.view.rows.len > 0 and
         st.layerPath(loShotLog).len > 0), "the shot log was not read"
-      doAssert st.shotTableState.session and not st.shotTableListed
+      doAssert st.shotTableState.session and st.shotTableListed
       let path = st.layerPath(loShotLog)
       let token = mapFileToken(st.project.dir, path)
       let key = MapLayerKey(kind: mlShotLog, path: path, role: prSource)
@@ -424,7 +424,7 @@ proc main*() =
       doAssert settle(st, not st.inProject and st.jobs.active.len == 0), "the project did not close"
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert settle(st, st.inProject and st.jobs.active.len == 0), "the project did not open"
-      doAssert not st.shotTableListed, "reopen loaded a shot log"
+      doAssert not st.shotTableListed, "the table for this run came back after a reopen"
       st.shutdown()
 
   block sessionTicks:
@@ -524,8 +524,7 @@ proc main*() =
   block unloadedShotLog:
     # The map's shot layer is the project's shot table, not a copy of the imported file.
     # The book names it "shot table": its size and tick are kept with the project and come
-    # back after a close and open and after a restart. Removing the loaded log leaves the
-    # layer.
+    # back after a close and open and after a restart.
     let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
     withFixtures fx:
       let field = fx.dir / "field"
@@ -560,21 +559,14 @@ proc main*() =
       doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key)
       doAssert st.windows.mapAt(ShotTablePath, mbrSource, mbkShotLog) >= 0,
         "the table layer's size was not kept"
-      st.apply Command(kind: ckRemoveShotLog)
-      doAssert settle(st, not st.shotTableListed and st.jobs.active.len == 0),
-        "the shot log was not taken off"
-      let left = st.shotTableOnMap
-      doAssert left.layers == 1 and left.points > 0, "removing the log took the table layer"
-      doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key),
-        "removing the log forgot the session size or tick"
       st.apply Command(kind: ckCloseProject)
       doAssert settle(st, not st.inProject and st.jobs.active.len == 0),
         "the project did not close"
       st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "JobL")
       doAssert settle(st, st.inProject and st.recordsReady and st.jobs.active.len == 0 and
-        not st.shotTableListed and st.shotTableOnMap.layers == 1 and
+        st.shotTableListed and st.shotTableOnMap.layers == 1 and
         st.shotTableOnMap.points > 0),
-        "reopen did not bring the table layer back without a log"
+        "reopen did not bring the table and its layer back"
       doAssert st.layerPath(loShotLog) == "shot table", st.layerPath(loShotLog)
       doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key),
         "the table layer's size did not survive reopen"

@@ -8,7 +8,7 @@
 ## - The layer is drawn (the diamonds' colour is found at a shot), and the map's
 ##   limits, which fit shows, include the shots.
 ## - Unticking the layer takes the diamonds off the map; ticking it brings them back.
-## - Removing the log takes the layer and its entry away.
+## - Clear shot log takes the layer and its entry away.
 ##
 ## Seen to fail: with the layer never put in the survey, "the shot log layer was not
 ## listed"; with `drawn` taking the layer's tick as set, "the shots were still drawn
@@ -54,15 +54,16 @@ proc runMain() =
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     let logPath = fx.dir / "shots.csv"
     const NorthOf = 1400.0 # metres north of the survey's receiver line
-    var text = "line,point,x,y,file\n"
+                           # a shot log must have a time: each shot a second after the last
+    var text = "line,point,x,y,file,utc\n"
     for i in 0 ..< 5:
       text.add "7," & $(100 + i) & "," & $(OriginX + 200.0 * float64(i)) & "," & $(OriginY +
-          NorthOf) & "," &
-        $(900 + i) & "\n"
+          NorthOf) & "," & $(900 + i) & "," & $(1_709_251_200_000_000 + i * 1_000_000) & "\n"
     writeFile(logPath, text)
     var map = initShotLogMap()
     map.hasHeader = true
-    map.roles = @[crSourceLine, crShotPoint, crX, crY, crFileNumber]
+    map.dateTimePattern = EpochMicros
+    map.roles = @[crSourceLine, crShotPoint, crX, crY, crFileNumber, crTime]
     var steps: seq[Step]
     var at = 0
     var started = false
@@ -157,8 +158,8 @@ proc runMain() =
       if result:
         doAssert f.core.map.limits.bounds.maxY <= before.maxY + 1,
           "the extent still holds the shots"
-    proc removeLog(f: FrameInfo) = f.apply Command(kind: ckRemoveShotLog)
-    step("the log removed", removeLog, removed)
+    proc removeLog(f: FrameInfo) = f.apply Command(kind: ckClearShotLog)
+    step("the log cleared", removeLog, removed)
 
     proc onFrame(f: FrameInfo) =
       if f.index == 0: f.moveMouse(vec2(4, 4))

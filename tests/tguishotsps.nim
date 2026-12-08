@@ -6,9 +6,7 @@
 ## written and left out; another log merged into the table keeps the file chosen; a
 ## name taken after the window looked at it is refused by the export's job, the panel
 ## says so and the file is kept; the window's thread makes no file call through any
-## of it; a table with no shot point leaves the button dim, with its reason. With no
-## log loaded (the log removed: the table stays) the button is there and the panel
-## writes the table.
+## of it; a table with no shot point leaves the button dim, with its reason.
 ## A later log that lacks the shots the table holds asks Remove, Keep or Cancel in
 ## its dialog; the steps answer Keep with its button, and Remove for the log with no
 ## shot point. A menu import whose columns are not remembered stops on the column map
@@ -16,8 +14,7 @@
 ## not happen".
 ##
 ## Seen to fail: with the options left out of the command, "the file is not what the
-## core writes for the panel's options". With the button drawn only while a log is
-## loaded, "the button with no log loaded did not happen". With the open panel's Export
+## core writes for the panel's options". With the open panel's Export
 ## not refused for a table with no shot point, "another log, no shot point did not
 ## happen".
 ## Seen to fail: with the button's dim state left off, "the button was not dim for
@@ -229,18 +226,13 @@ proc main*() =
           f.core.shotTableView.view.rows.len == 5 and
           f.hasMark("shotlog.sps.file " & nextDest) and not f.hasMark("shotlog.exportsps.dim"),
         2000)
-    step("the button with no log loaded", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckRemoveShotLog)),
-      proc (f: FrameInfo): bool =
-        why = $f.markNames("shotlog.")
-        f.not core.shotTableListed and f.hasMark("shotlog.catalogue") and
-          f.hasMark("shotlog.exportsps") and not f.hasMark("shotlog.exportsps.dim") and
-          f.hasMark("shotlog.sps.run") and f.hasMark("shotlog.sps.file " & nextDest))
+    var chosen = false # the menu item is clicked once: the table already has shots
     step("another log, no shot point", proc (f: FrameInfo) =
       nextLog = blank
       f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool =
-        if f.markOf("menu.Import shot log...").size.x > 0 and f.not core.shotTableListed:
+        if f.markOf("menu.Import shot log...").size.x > 0 and not chosen:
+          chosen = true
           f.click(f.markOf("menu.Import shot log...").centre)
         if f.hasMark("shotlog.import"):
           if f.hasMark("shotlog.apply") and wait mod 8 == 0:

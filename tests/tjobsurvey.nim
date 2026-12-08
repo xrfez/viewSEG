@@ -1121,11 +1121,10 @@ proc main*() =
       d.exec "UPDATE job_source SET valid=0"
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
-    # the shot table is the log's only home (D386): no log is loaded, the table is read
+    # the shot table is the log's only home (D386): the open reads the table
     doAssert again.settle(again.inProject and again.project.survey == srLoaded and
       again.shotTableView != nil and not again.oFileRunning and again.jobs.active.len == 0),
       "the project did not come back with its survey"
-    doAssert not again.shotTableListed, "reopening loaded a shot log"
     doAssert again.shotTableView.view.rows.len == 2,
       "the shot table did not come back with its 2 shots"
     doAssert again.surveyInEffect, "the survey map was not restored"

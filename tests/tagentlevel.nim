@@ -142,7 +142,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 37 and counts[nWrite] == 7 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 36 and counts[nWrite] == 7 and
       counts[nNever] == 16 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

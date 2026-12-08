@@ -113,7 +113,6 @@ proc main*() =
     doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0 and
       st.shotTableView != nil and st.shotTableView.view.rows.len == rows),
       "the open did not read the shot table"
-    doAssert not st.shotTableListed, "an open loaded a log"
     doAssert countOf(db, false) == rows, "an open doubled or dropped the rows"
     doAssert jobCount(db) == rows, "an open changed the count"
     st.apply Command(kind: ckCloseProject)

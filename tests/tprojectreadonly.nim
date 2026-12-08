@@ -64,7 +64,7 @@ proc checkSession(st: var AppState; log, dir: string; words: string) =
     "the import did not fill the table for this run: " & $st.sessionRows
   doAssert st.sessionRows == @["1000.0", "1001.0", "1002.0"], $st.sessionRows
   doAssert st.said(words), "the import did not say the log is not kept"
-  doAssert not st.shotTableListed, "the import was loaded as a log"
+  doAssert st.shotTableListed, "the table for this run is not what the readers list"
   doAssert not dirExists(st.projectDir / "shotlogs"), "a copy of the log was written"
   let v = st.shotTableView
   let column = ShotColumn(name: "note")

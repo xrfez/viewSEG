@@ -159,9 +159,9 @@ Cancel writes nothing. A file that only adds times is merged at once. Messages
 then gives the new, total and removed shots, the rows skipped for an unreadable time, and
 the first time the file holds twice with its kept and left-out rows. One import is in hand
 at a time; a later one waits for it. Closing or switching the project, Clear shot log and
-Database > Import drop an import still waiting. With no project open the log is loaded for
-the session as before and not refused. Where the project keeps no table (it is read-only, or
-its database cannot be opened: it is locked or damaged) the import is not refused: it fills a shot table for this run only, made in memory
+Database > Import drop an import still waiting. With no project open, or where the project
+keeps no table (it is read-only, or its database cannot be opened: it is locked or damaged),
+the import is not refused: it fills a shot table for this run only, made in memory
 from the file (its first row of each time, in time order), which the grid, the map and Export
 SPS read as they read the project's; nothing is written, a cell edit, undo and redo are
 refused ("The cell was not changed: this shot table is for this run only (the project cannot
@@ -169,23 +169,28 @@ keep it), and it is not edited."), the next such import replaces it, and it is g
 project closes or another opens. A log whose map has no GPSTB and no Time (UTC) is refused as
 for the merge. Messages says, as a warning, "The project is open read-only: the shot log is
 shown for this run only and not kept." or "The shot log is shown for this run only and not
-kept: the project's database is not open.", and the Shot log window's top line ends "for this run only, not kept".
+kept: the project's database is not open.", or with no project "The shot log is shown for this
+run only and not kept: no project is open.", and the Shot log window's top line ends "for this
+run only, not kept". A time its file holds twice is said as for the merge.
 An import made while the project's database is still opening waits and is written to it once
 the open finishes; when that open then fails, the import is refused with the reason ("shotlog
 was not imported: open ...") and nothing is loaded. The table for this run applies when the
 database is already known not to open.
 The shot log lives in the project's database only: the shot table. No copy is kept under
-`shotlogs/`, and the document does not name a log. A user can no longer switch or remove
-logs by name, keep the file's original row order, re-map a stored log offline, or restore
-a cell to the archived file's value. Importing again overwrites edits in the columns the
-file supplies; a column the file omits keeps its value. Removing a loaded log leaves the
-table as it is, and Clear shot log empties it. When a survey is loaded, a committed
-import sets the template totals of the shots again. When the table has rows, the Shot log window's grid, Follow the plot and
-the map's shot layer read that one list (one immutable view per revision); a cell edit, undo
-and redo write it through the store, and a shot's time is not edited. The loaded logs remain
-what the problems list and the summary line describe.
-Export SPS writes the shot table (with its cell edits), with or without a loaded log; an
-empty table, and no project, is refused with the reason.
+`shotlogs/`, the document does not name a log, and there is no list of loaded logs beside
+the table. A user can no longer switch or remove logs by name, keep the file's original row
+order, re-map a stored log offline, or restore a cell to the archived file's value. Importing
+again overwrites edits in the columns the file supplies; a column the file omits keeps its
+value. Clear shot log empties the table. When a survey is loaded, a committed import sets the
+template totals of the shots again. The Shot log window's grid, its sort and layout, Follow
+the plot, the map's shot layer and its tooltip, the row choice, slicing, Export SPS and the
+job counts read that one table (one immutable view per revision); a cell edit, undo and redo
+write it through the store, and a shot's time is not edited. The grid's problems are the last
+import's: what its reader found, on the table's row of that time, and the rows it left out for
+a repeated time; they stay until the next import or Clear shot log, and a reopened project
+has none. The import job reads and stages the file and builds nothing else.
+Export SPS writes the shot table (with its cell edits); an empty table is refused with the
+reason.
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
 `template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
 NULL when the survey has no X records, 0 when it has X records and the station is

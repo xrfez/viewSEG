@@ -197,7 +197,9 @@ proc main*() =
       st.apply Command(kind: ckHover, trace: st.sessions[0].base)
       let a = st.followAnswer()
       doAssert a.source == sfPointer
-      doAssert a.match.row == 1, "matched row " & $a.match.row & " (0 is keys.time)"
+      let want = st.shotTableView.view.rowOfTime(zero.get)
+      doAssert want >= 0 and a.match.row == want,
+        "matched row " & $a.match.row & " (" & $want & " is time zero, not keys.time)"
       st.shutdown()
 
     block whole_second_matches_within_the_second:
@@ -236,7 +238,8 @@ proc main*() =
       st.apply Command(kind: ckHover, trace: st.sessions[0].base)
       let a = st.followAnswer()
       doAssert a.source == sfPointer, $a.source
-      doAssert a.match.row == 1, "row " & $a.match.row & " rule " & $a.match.rule
+      doAssert a.match.row == st.shotTableView.view.rowOfTime(zero), "row " & $a.match.row &
+        " rule " & $a.match.rule
       doAssert a.match.rule == mrTime, $a.match.rule
       st.shutdown()
 
@@ -300,25 +303,29 @@ proc main*() =
       st.importLog(path)
       st.apply Command(kind: ckHover, trace: st.sessions[landAt].base + other)
       let pointed = st.followAnswer()
-      doAssert pointed.source == sfPointer and pointed.match.row == 1, $pointed.source &
+      let otherRow = st.shotTableView.view.rowOfTime(otherUs)
+      doAssert pointed.source == sfPointer and pointed.match.row == otherRow, $pointed.source &
         " row " & $pointed.match.row
       st.apply Command(kind: ckHover, trace: -1)
       let stayed = st.followAnswer()
-      doAssert stayed.source == sfPointer and stayed.match.row == 1, $stayed.source &
+      doAssert stayed.source == sfPointer and stayed.match.row == otherRow, $stayed.source &
         " row " & $stayed.match.row
       doAssert stayed.revision == pointed.revision, "leaving the plot bumped the revision"
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: st.sessions[landAt].path)
       doAssert st.settle(st.fileList.chosen == st.sessions[landAt].path)
       let filed = st.followAnswer()
-      doAssert filed.source == sfFile and filed.match.row == 0, $filed.source &
+      doAssert filed.source == sfFile and
+        filed.match.row == st.shotTableView.view.rowOfTime(first), $filed.source &
         " row " & $filed.match.row
       st.shutdown()
 
     block several_rows:
       var st = initAppState()
       st.openLand()
+      # one table keeps one shot per time: two shots half a millisecond apart, both inside
+      # the time's tolerance, are the rows that match
       let us = timeZeroOf(st, 0)
-      let path = writeLog(fx.dir, "many.csv", [row(us, 1, 1, 1), row(us, 1, 1, 1)])
+      let path = writeLog(fx.dir, "many.csv", [row(us, 1, 1, 1), row(us + 500, 1, 1, 1)])
       st.importLog(path)
       st.apply Command(kind: ckHover, trace: st.sessions[0].base)
       let a = st.followAnswer()
@@ -417,13 +424,11 @@ proc main*() =
       # the new table's, under the same id, at a new revision
       var st = initAppState()
       st.openLand()
-      let later = laterTrace(st)
       let first = timeZeroOf(st, 0)
-      let other = timeZeroOf(st, later)
-      doAssert first != other
       let older = writeLog(fx.dir, "older.csv", [row(first, 1, 1, 1)])
+      # a shot a minute earlier: the table, in time order, holds the hovered shot at row 1
       let newer = writeLog(fx.dir, "newer.csv", [
-        row(other, 9, 9, 9), row(first, 1, 1, 1)])
+        row(first - 60_000_000, 9, 9, 9), row(first, 1, 1, 1)])
       st.importLog(older)
       st.apply Command(kind: ckHover, trace: st.sessions[0].base)
       let old = st.followAnswer()

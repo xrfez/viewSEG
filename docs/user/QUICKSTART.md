@@ -508,7 +508,7 @@ measured unless the box is ticked; changing the folder or the box drops the answ
 **Run** measures again. A run is a background job with its progress bar and **Stop**.
 When Missing traces is running the same scan, **Stop** ends it for both.
 
-With a shot log loaded, the File and Folder tabs also say how many of the traces measured
+With shots in the shot table, the File and Folder tabs also say how many of the traces measured
 match the shot log and the survey (the **job subtotal**); the figures and the table are of
 every trace measured.
 
@@ -654,8 +654,8 @@ full path is in its tooltip), Electronics number, Vibrator number, Time (UTC) (t
 time), FFID, Source line and Source point from the shot log, then Kind, Pair, the verdict, the
 sentence, the measures, the polarity, the warnings and any problem. A `.vib` takes its `.dat`'s
 electronics number, vibrator number and time. FFID and the source line and point come from the
-loaded shot logs, matched with the sweep as the Shot log window matches a signature; a sweep no
-log has stays empty, and with no shot log loaded the window says so above the table. The File
+shot table, matched with the sweep as the Shot log window matches a signature; a sweep the
+table does not have stays empty, and with no shots in the table the window says so above it. The File
 column fits the names shown. The sentence column takes the width left in the window; a cell
 that is still cut off shows its full text when the pointer rests on it. Click a row to read its
 sentence, warnings and problem on the lines under the table. A file that could not be judged
@@ -1486,10 +1486,8 @@ its coloured stations, and a survey loaded later is coloured as it comes. The fr
 them does not read the store. Colour by is not kept with the project: after the project is
 opened again, choose it again.
 
-When the project holds a shot table with positions, the map shows that table's shots as one
-layer (on when the table has rows) instead of a layer for each loaded log. Otherwise a shot
-log whose columns include an X and a Y adds **Shot log** to the list: its shots, as diamonds,
-on their own tick (on when the log is loaded). See [Import a shot log](#import-a-shot-log).
+When the shot table has shots with positions, the map shows them as one layer under
+**Shot log** (on when the table has rows): its shots, as diamonds, on their own tick. See [Import a shot log](#import-a-shot-log).
 
 Under the Preplot, **Template box** (off until you tick it) draws the box round the spread
 planned for the record on show (dark, with its X record and how many receivers it plans)
@@ -1921,8 +1919,9 @@ top line say it is not kept. With a project open, the window names the project.
 
 In a project the log goes into the project's shot table, in the database only, matched by
 each shot's time: a time already there takes the file's values, a new time is added. There
-is no copy of the file in the project, and reopening does not load it again. A user can no
-longer switch or remove logs by name, keep the file's original row order, re-map a stored
+is no copy of the file in the project and no list of loaded logs: the table is the one shot
+log, and reopening the project reads it again. A user can no longer switch or remove logs by
+name, keep the file's original row order, re-map a stored
 log offline, or restore a cell to the archived file's value. Importing again overwrites
 edits in the columns the file supplies; a column it does not supply keeps its value. Before anything is written,
 the column map is shown, on the file just read: the delimiter, lines to skip, whether the
@@ -2064,8 +2063,8 @@ With no project open, nothing is remembered.
 
 **Shots on the map.** When the project holds a shot table with positions, the Map shows
 that table's shots as one layer, "Shots of Shot table", as diamonds, under **Layers >
-Shot log**. Removing a loaded log leaves the layer. With no table, a log whose columns
-include X and Y is shown for the run, and removing it takes the layer off. Rows with no
+Shot log**; with no project the table for this run is shown the same way, and **Clear shot
+log** takes the layer off. Rows with no
 X, or at (0, 0), are left off. Hover a shot to see its line, point and the row's
 identifying columns. Edit an X or Y cell and the shot moves.
 
@@ -2098,15 +2097,14 @@ trace under the pointer in the plot is **Follow the plot**'s); with it off the g
 only the chosen rows.
 
 The grid has one row per shot. When the project holds a shot table, the grid, Follow the plot
-and a click on a row read that table (shots in time order), not each loaded log. The first
+and a click on a row read that table (shots in time order). The first
 column is the time in UTC, to the microsecond,
 worked out from the time columns. A narrow column marks a row that has a problem; the
 tooltip says what is wrong. The other columns are the table's own, with the header name
 and, under it, what the column means. A click selects a row. Ctrl+C copies the row. A
 right-click copies one cell. **Allow editing**, beside **Problems only**, starts unticked
-and is unticked again when another log is loaded or the log is removed: until it is ticked,
-a double-click or F2 opens no text box, the undo and redo buttons are not shown, revert is
-not offered, and Ctrl+Z still undoes an edit of the file the Seismic window shows. A
+and is unticked again when another log is imported or the log is cleared: until it is ticked,
+a double-click or F2 opens no text box, the undo and redo buttons are not shown, and Ctrl+Z still undoes an edit of the file the Seismic window shows. A
 double-click on a cell, or F2 on the selected cell, turns that one cell into a text box.
 Enter keeps the text. Escape leaves the cell as it was.
 Tab keeps the text and moves to the next cell. An edit goes to the shot whose cell was
@@ -2148,8 +2146,8 @@ a header opens a menu: **Hide this column**, **Clear sort** (the file's order ag
 that shows or hides each column. A column mapped to Ignore is not in the grid or in this
 list. A column the layout does not know is shown at the end.
 
-**The layout is kept with the project.** A project keeps no log, so a project opened again
-shows the shot table itself, with no log loaded: the same grid, over the table's own columns
+**The layout is kept with the project.** A project opened again shows its shot table: the
+same grid, over the table's own columns
 (every column the imports brought, named as the Columns dialog names them: `SourcePoint`,
 `X`, a user defined column by its name), with the same sort, header menu, column drag and
 widths, **Filter**, **Problems only**, **Only selected**, **Allow editing**, the follow lines
@@ -2169,14 +2167,14 @@ hidden by **Filter** or **Problems only** stays hidden; the line says it is
 hidden by the filter. A click in the grid still selects that row until what is
 followed changes. The tick does not turn on editing.
 
-**Export SPS...** writes the project's shot table as an SPS file of source points, with the
-cell edits made here, whether a log is loaded or not (a project opened again shows it too). It
+**Export SPS...** writes the shot table as an SPS file of source points, with the cell edits
+made here (a project opened again shows it too; with no project, the table for this run). It
 is dim, with a tooltip saying why, while a log is read or when no shot of the table has a
-shot point; with no project there is no shot table and nothing to export. It opens a panel: the revision (2.1 or 1.0), the line to use
+shot point. It opens a panel: the revision (2.1 or 1.0), the line to use
 where a row has none (empty for none), the point index to use where a row has none, a point
 code of up to two characters, and **Write the time** (day of year and time of day, in UTC;
 SPS has no year, and the fraction of a second is dropped). **Choose file...** asks for the
-file (first offered beside the loaded log, or in the project's folder); the file chosen stays
+file (first offered beside the shot-log file read last, or in the project's folder); the file chosen stays
 chosen while the table changes. **Export** stays dim until one is chosen, and an existing
 file or folder is never replaced: choose a new name. The file is written on a job, which also
 refuses a name taken since it was chosen, and the panel says so. Messages and the panel say how many rows
@@ -2184,21 +2182,21 @@ were written, and which were left out and why (the first few are named, the rest
 a value that does not fit its columns, such as a missing easting, is not rounded or guessed.
 
 The window stays open if the log is read again, if a project is opened or closed, or if
-the log is removed. `samples/land/shotlog.csv` is a small table of this kind.
+the log is cleared. `samples/land/shotlog.csv` is a small table of this kind.
 
 **Project > Clear shot log...** empties the project's shot table. The Shot log window
 empties, the map loses the shots, and the project brings none back when it is opened.
 The log files on disk are never opened for writing or removed. The item is dim, with a
-tooltip saying why, while no log is loaded and the table has no shots. A project that
+tooltip saying why, while the table has no shots. A project that
 cannot be written is not opened, so its table is not changed. Edits to cells are not
 kept, and there is no undo.
 
 ### Slice by shot log
 
 A node records for days without stopping. **Project > Slice by shot log...** slices the recording
-the Seismic window shows at the times of a loaded shot log: one record per shot, holding the
+the Seismic window shows at the times of the shot table: one record per shot, holding the
 recording's components, written to a new file. The item is dim, with a tooltip saying what is
-missing, until a log is loaded; no file need be shown, since the window has a **Choose file...**
+missing, until the shot table has shots; no file need be shown, since the window has a **Choose file...**
 button for the recording to slice, and says so until one is shown.
 
 The window asks for the shot log (the one the Shot log window shows to begin with), the record

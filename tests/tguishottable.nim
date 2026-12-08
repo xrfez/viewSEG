@@ -2,12 +2,12 @@
 ## a log with a repeated time, so the table has one row fewer. The top line counts
 ## the table's rows and one problem more for the row left out. A problem mark,
 ## Problems only and a Problems entry's button name the shot with that problem, not
-## the row of the same number; the row left out is listed and its button shows
-## nothing. A column sort orders the table's rows by their own cells.
+## the file's row of the same number; the row left out is listed by its file row and the
+## row it repeats, and its button shows nothing. A column sort orders the table's rows by
+## their own cells.
 ##
-## A cell shows the text as stored ("1000.0", every decimal of "29.123456789") and
-## is marked edited only when it is not the file's; an edit and its undo bring the
-## exact text back.
+## A cell shows the text as stored ("1000.0", every decimal of "29.123456789"); an edit
+## and its undo bring the exact text back.
 ##
 ## A merge that inserts shots before an open cell leaves the editor open on its own
 ## shot, and the text typed is written there.
@@ -16,17 +16,17 @@
 ## mark is not on the shot with the bad X"; with the sort reading the log's cells,
 ## "the sort did not follow the table's cells"; with the dropped rows left out of
 ## the summary and the list, "the top line did not count the table". With the
-## file's text not stored, "the file's text is not shown"; with the time's column
-## compared with the file's text, "an untouched cell is marked edited". With the
+## file's text not stored, "the file's text is not shown". With the left-out rows
+## not listed, "the Problems tab" did not happen. With the
 ## rows not followed by time, or the row's widgets keyed by its number, "the editor
-## did not follow its shot". With no log loaded, the window still shows the table's
+## did not follow its shot". After a reopen, the window shows the table's
 ## shots and columns; an edit by time and its undo change that table. Seen to fail as
-## "the table's own grid was not shown" or "an edit with no log loaded did not land".
+## "the table's own grid was not shown" or "an edit after a reopen did not land".
 ## Close starts the default project's open, and an open asked before it ends is
 ## refused: seen to fail as "open it again: 0 <the default project's folder>" with
 ## the open asked in the same frame as the close.
 ##
-## With no log loaded the table's grid is the log grid's: a header click sorts the
+## After a reopen the table's grid is the one grid: a header click sorts the
 ## table's rows and the project keeps the sort; a layout set from outside the window
 ## (as the agent's `shot log layout` does) is shown at once; the filter lists the
 ## matching shots; a click on a row chooses the table's shot on the map; after the
@@ -125,20 +125,17 @@ proc main*() =
     step("the file's text is not shown", noop, proc (f: FrameInfo): bool =
       why = $f.markNames("shotlog.cell 0 ")
       f.cellOf(0) == "1000.0" and f.cellOf(1) == "29.123456789")
-    step("an untouched cell is marked edited", noop, proc (f: FrameInfo): bool =
-      why = $f.markNames("shotlog.edited ")
-      f.markNames("shotlog.edited ").len == 0)
     step("an edit", proc (f: FrameInfo) =
       f.apply(Command(kind: ckEditShotCell, logRow: 0, logCol: 0,
         logCell: "2000")),
       proc (f: FrameInfo): bool =
         why = $f.markNames("shotlog.cell 0 ")
-        f.cellOf(0) == "2000" and f.has("shotlog.edited 0 0"))
+        f.cellOf(0) == "2000")
     step("undo did not bring the exact text back", proc (f: FrameInfo) =
       f.apply(Command(kind: ckUndoShotEdit)),
       proc (f: FrameInfo): bool =
-        why = $f.markNames("shotlog.cell 0 ") & $f.markNames("shotlog.edited ")
-        f.cellOf(0) == "1000.0" and f.markNames("shotlog.edited ").len == 0)
+        why = $f.markNames("shotlog.cell 0 ")
+        f.cellOf(0) == "1000.0")
     step("the top line did not count the table", noop, proc (f: FrameInfo): bool =
       why = f.summary
       "4 rows" in why and "2 problems" in why)
@@ -159,14 +156,14 @@ proc main*() =
       proc (f: FrameInfo): bool =
         if f.markNames("shotlog.problem ").len == 0:
           f.click(f.markOf("shotlog.tab Problems").centre)
-        why = $f.markNames("shotlog.problemat ")
-        f.has("shotlog.problemat 2 1") and f.has("shotlog.problemat 1 -1"))
+        why = $f.markNames("shotlog.problemat ") & $f.markNames("shotlog.leftout ")
+        f.has("shotlog.problemat 1 1") and f.has("shotlog.leftout 2 1"))
     step("the row left out shows nothing", proc (f: FrameInfo) =
-      f.click(f.markOf("shotlog.problem 1").centre),
-      proc (f: FrameInfo): bool = f.markOf("shotlog.problem 1").size.x > 0 and
+      f.click(f.markOf("shotlog.leftout 2 1").centre),
+      proc (f: FrameInfo): bool = f.markOf("shotlog.leftout 2 1").size.x > 0 and
         f.markOf("shotlog.grid").size.x == 0)
     step("Show this row", proc (f: FrameInfo) =
-      f.click(f.markOf("shotlog.problem 2").centre),
+      f.click(f.markOf("shotlog.problem 1").centre),
       proc (f: FrameInfo): bool =
         why = $f.markNames("shotlog.at ")
         f.markNames("shotlog.at ") == @["shotlog.at 1"])
@@ -178,7 +175,7 @@ proc main*() =
           if tries mod 12 == 0: f.click(f.markOf("shotlog.header SourcePoint").centre)
         why = $f.markNames("shotlog.sort ") & " " & $[f.rowY(0), f.rowY(1), f.rowY(2),
           f.rowY(3)]
-        f.has("shotlog.sort shot point") and f.markNames("shotlog.sorting").len == 0 and
+        f.has("shotlog.sort SourcePoint") and f.markNames("shotlog.sorting").len == 0 and
           f.rowY(3) < f.rowY(0) and f.rowY(0) < f.rowY(1) and f.rowY(1) < f.rowY(2))
 
     let hook = proc (kind: DialogKind; location: string): seq[string] =
@@ -248,7 +245,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.applyShownMap()
         why = f.summary
-        f.rows == 4 and "open-shotlog.csv" in why and f.markOf("shotlog.grid").size.x > 0)
+        f.rows == 4 and "Shot table" in why and f.markOf("shotlog.grid").size.x > 0)
     step("room again", proc (f: FrameInfo) =
       f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
         "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),
@@ -274,17 +271,17 @@ proc main*() =
         f.markOf("shotlog.editbox").size.x > 0 and f.typing)
     step("shots come in before it", proc (f: FrameInfo) =
       # the other log imported again, timed by its early column: two earlier shots
-      var map = f.core.shotLogMap(0)
-      map.roles[1] = crText
-      map.roles[2] = crTime
+      var map = initShotLogMap()
+      map.hasHeader = true
+      map.dateTimePattern = EpochMicros
+      map.roles = @[crShotPoint, crText, crTime]
       f.apply(Command(kind: ckImportShotLog, logPath: other, logMap: map, logMapped: true)),
       proc (f: FrameInfo): bool =
         f.applyShownMap()
         why = $f.rows
         f.rows == 6)
     step("the editor did not follow its shot", noop, proc (f: FrameInfo): bool =
-      # an import loads its log and the window shows that one, which closes the editor
-      # while the loaded logs are listed: then no shot is written
+      # the import merges into the table and moves the rows; the editor stays on its shot
       doAssert f.pointAt(at(1)) != 4242.0, "the editor wrote another shot"
       if not typed and f.markOf("shotlog.editbox").size.x == 0:
         return f.pointAt(at(20)) == 100.0 and f.pointAt(at(1)) == 1.0
@@ -308,7 +305,7 @@ proc main*() =
     doAssert current == steps.len, "stopped at " & steps[min(current, steps.high)].name
     echo "tguishottable: ", steps.len, " steps with a merge under an open cell"
 
-    # the table's own grid, once the project is closed and opened with no log loaded
+    # the table's grid, once the project is closed and opened again
     createDir(fx.dir / "config-reopen")
     let job = fx.dir / "reopen-job"
     let againPath = fx.dir / "reopen-shotlog.csv"
@@ -349,13 +346,13 @@ proc main*() =
       f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool =
         f.core.project.dir == f.core.defaultProjectDir and f.core.projectOpening.len == 0 and
-          f.not core.shotTableListed)
+          not f.core.shotTableListed)
     step("open it again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenProject, projectPath: job)),
       proc (f: FrameInfo): bool =
         let v = f.core.shotTableView
-        why = $f.core.shotLogCount & " " & $f.core.project.dir
-        f.core.project.dir == job and f.not core.shotTableListed and v != nil and
+        why = $f.core.shotTableListed & " " & $f.core.project.dir
+        f.core.project.dir == job and f.core.shotTableListed and v != nil and
           v.view.rows.len == 2)
     step("Shot log", proc (f: FrameInfo) =
       if f.markOf("shotlog").size.x == 0: f.click(f.markOf("menu.View").centre),
@@ -374,17 +371,17 @@ proc main*() =
     step("the table's own grid was not shown", noop, proc (f: FrameInfo): bool =
       why = $f.markNames("shotlog.header ") & " " & $f.markNames("shotlog.cell 0 ") &
         " " & $f.markNames("shotlog.col ")
-      f.not core.shotTableListed and f.xCol >= 0 and f.has("shotlog.col " & $f.xCol & " X") and
+      not f.core.shotTableListed and f.xCol >= 0 and f.has("shotlog.col " & $f.xCol & " X") and
         f.has("shotlog.header X") and f.cellOf(f.xCol) == "29.123456789" and
         f.shownX == "29.123456789" and f.markOf("shotlog.grid").size.x > 0)
-    step("an edit with no log loaded did not land", proc (f: FrameInfo) =
+    step("an edit after a reopen did not land", proc (f: FrameInfo) =
       let v = f.core.shotTableView
       f.apply(Command(kind: ckEditShotCell, logCol: f.xCol,
         logTime: v.view.rows[0].timeUtcUs, logCell: "40")),
       proc (f: FrameInfo): bool =
         why = f.cellOf(f.xCol) & " / " & f.shownX
-        f.not core.shotTableListed and f.cellOf(f.xCol) == "40" and f.shownX == "40")
-    step("undo with no log loaded", proc (f: FrameInfo) =
+        not f.core.shotTableListed and f.cellOf(f.xCol) == "40" and f.shownX == "40")
+    step("undo after a reopen", proc (f: FrameInfo) =
       f.apply(Command(kind: ckUndoShotEdit)),
       proc (f: FrameInfo): bool =
         why = f.cellOf(f.xCol) & " / " & f.shownX
@@ -436,7 +433,7 @@ proc main*() =
     doAssert reopened == 0, "run() exit code " & $reopened
     doAssert failed.len == 0, failed
     doAssert current == steps.len, "stopped at " & steps[min(current, steps.high)].name
-    echo "tguishottable: ", steps.len, " steps with no log loaded"
+    echo "tguishottable: ", steps.len, " steps after a reopen"
 
 when isMainModule:
   main()

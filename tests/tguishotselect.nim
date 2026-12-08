@@ -307,7 +307,7 @@ proc runMain() =
           inc at
           started = false
         elif overdue(wait, 600, since):
-          failed = steps[at].name & " did not happen (shot logs " & $f.core.shotLogCount &
+          failed = steps[at].name & " did not happen (table listed " & $f.core.shotTableListed &
             ", layers " & $f.core.survey.layers.len & ", only " & $f.markNames("shotlog.only") &
             ", map marks " & $f.markNames("map") & ")"
           f.shot("shotselect-failed.png")

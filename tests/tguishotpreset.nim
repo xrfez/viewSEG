@@ -79,17 +79,17 @@ proc main*() =
             if c == 1: stampCol = c
         why = f.markNames("shotlog.summary ").join("|")
         f.markOf("shotlog.import").size.x > 0 and stampCol == 1 and
-          f.markOf("shotlog.rolecombo 1").size.x > 0 and f.not core.shotTableListed
+          f.markOf("shotlog.rolecombo 1").size.x > 0 and not f.core.shotTableListed
       , 2000)
     step("no time is read yet", noop, proc (f: FrameInfo): bool =
-      f.not core.shotTableListed and f.markOf("shotlog.import").size.x > 0)
+      not f.core.shotTableListed and f.markOf("shotlog.import").size.x > 0)
     step("Time (UTC) for the column", proc (f: FrameInfo) =
       f.click(f.markOf("shotlog.rolecombo 1").centre),
       proc (f: FrameInfo): bool =
         let item = f.markOf("shotlog.roleitem 1 Time (UTC)")
         if item.size.x > 0 and wait == 4: f.click(item.centre)
         why = f.patternText
-        f.patternText == "epoch microseconds" and f.not core.shotTableListed)
+        f.patternText == "epoch microseconds" and not f.core.shotTableListed)
     step("open the pick-list", proc (f: FrameInfo) = f.click(f.markOf("shotlog.presets").centre),
       proc (f: FrameInfo): bool =
       if f.markOf("shotlog.presetitem Unix seconds").size.x == 0 and wait mod 10 == 0:
@@ -120,7 +120,7 @@ proc main*() =
       elif f.markOf("shotlog.apply").size.x > 0 and wait mod 10 == 0:
         f.click(f.markOf("shotlog.apply").centre)
       why = f.markNames("shotlog.summary ").join("|")
-      f.core.shotTableListed and "unixlog.csv" in why and "2 rows" in why and
+      f.core.shotTableListed and "Shot table" in why and "2 rows" in why and
         f.core.shotTableView.view.rows[0].timeUtcUs == some(1_709_251_200_000_000'i64) and
         f.core.shotTableView.view.rows[1].timeUtcUs == some(1_709_251_210_000_000'i64)
     , 2000)

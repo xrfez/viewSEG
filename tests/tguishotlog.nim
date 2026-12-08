@@ -4,8 +4,8 @@
 ## does not undo a planted cell edit; ticked, a cell can be edited, escaped, and
 ## undone and redone; the shot table, once it has rows, is the grid, the follow
 ## and the map layer (each run keeps its own project database); a filter and
-## Problems only narrow the rows; another log clears the tick; removing the log
-## leaves the window up, showing the shot table.
+## Problems only narrow the rows; another log clears the tick; Clear shot log
+## leaves the window up, showing the emptied shot table.
 ## A generated log of 100 000 rows is then scrolled, and those frames stay
 ## under the budget the other GUI tests use.
 ## Follow the plot starts unticked: a hover (the command the plot sends for the
@@ -82,6 +82,15 @@ proc roleCol(f: FrameInfo; label: string): int =
     let sp = rest.find(' ')
     if sp > 0 and rest[sp + 1 .. ^1] == label:
       return parseInt(rest[0 ..< sp])
+
+proc shotCell(st: AppState; row, col: int): string =
+  ## Row `row` of the shot table in its column `col` as the grid shows it, with the shot's
+  ## time: "" when there is no such cell.
+  let v = st.shotTableView
+  if v == nil or col < 0 or col >= v.columns.len or row < 0 or row >= v.view.rows.len:
+    return ""
+  v[].shownCell(row, roleOf(v.columns[col]), v.columns[col].name) & " at " &
+    $v.view.rows[row].timeUtcUs
 
 proc edgeRow(f: FrameInfo): int =
   result = -1
@@ -238,10 +247,10 @@ proc main*() =
             return false
           let line = f.summaryLine
           let point = roleCol(f, "SourcePoint")
-          if "shotlog.csv" in line and "200 rows" in line:
+          if "Shot table" in line and "200 rows" in line:
             doAssert f.markNames("shotlog.time 0 2024-03-01 00:00:00.000000").len > 0,
               "row 0 time was " & $f.markNames("shotlog.time 0 ")
-          result = "shotlog.csv" in line and "200 rows" in line and "22 columns" in line and
+          result = "Shot table" in line and "200 rows" in line and "20 columns" in line and
             line.endsWith("default") and point >= 0 and
             f.windowPlace("shotlog").inSight and
             ("shotlog.cell 0 " & $point & " 1000") in f.markNames("shotlog.cell 0 ") and
@@ -393,7 +402,7 @@ proc main*() =
       step("double-click the time cell", proc (f: FrameInfo) =
         timeCol = roleCol(f, "GPSTB")
         timeAt = f.cellAt(timeCol).centre
-        timeText = f.core.shotCell(0, 0, timeCol)
+        timeText = f.core.shotCell(0, timeCol)
         said = f.refusals
         f.moveMouse(timeAt),
         proc (f: FrameInfo): bool =
@@ -401,7 +410,7 @@ proc main*() =
           f.doubleClick(timeAt, wait)
           if f.markOf("shotlog.editbox").size.x > 0:
             doAssert false, "a double-click opened a box on the time cell"
-          wait > 12 and f.refusals > said and f.core.shotCell(0, 0, timeCol) == timeText)
+          wait > 12 and f.refusals > said and f.core.shotCell(0, timeCol) == timeText)
       step("F2 on the time cell", proc (f: FrameInfo) =
         said = f.refusals
         f.pressKey(skF2, true),
@@ -415,7 +424,7 @@ proc main*() =
       var tabbed = -1
       step("Tab passes over the time cell", proc (f: FrameInfo) =
         indexAt = f.cellAt(timeCol - 1).centre
-        indexText = f.core.shotCell(0, 0, timeCol - 1)
+        indexText = f.core.shotCell(0, timeCol - 1)
         said = f.refusals
         tabbed = -1
         f.moveMouse(indexAt),
@@ -472,7 +481,7 @@ proc main*() =
             f.finishImport(wait)
             return false
           let line = f.summaryLine
-          "bad-shotlog.csv" in line and "202 rows" in line and "1 problems" in line and
+          "Shot table" in line and "202 rows" in line and "1 problems" in line and
             line.endsWith("default") and f.markNames("shotlog.allowon").len == 0 and
             f.markOf("shotlog.allowbox").size.x > 0
         , 2000)
@@ -506,14 +515,12 @@ proc main*() =
         f.markOf("shotlog.grid").size.x > 0 and
           f.markNames("shotlog.at " & problemRow).len > 0)
 
-      proc removeLogs(f: FrameInfo) =
-        while f.core.shotTableListed:
-          f.apply Command(kind: ckRemoveShotLog)
-      step("the log removed", removeLogs, proc (f: FrameInfo): bool =
-        # the loaded log goes; the table stays, so the window shows it
-        f.not core.shotTableListed and f.markOf("shotlog").size.x > 0 and
-          f.markNames("shotlog.catalogue").len > 0 and
-          f.summaryLine.startsWith("Shot table") and f.summaryLine.endsWith("default"))
+      step("the log cleared", proc (f: FrameInfo) = f.apply(Command(kind: ckClearShotLog)),
+        proc (f: FrameInfo): bool =
+        # the table is emptied; the window stays up and shows it
+        not f.core.shotTableListed and f.markOf("shotlog").size.x > 0 and
+          f.summaryLine.startsWith("Shot table · 0 rows") and
+          f.summaryLine.endsWith("default"))
 
       var at = 0
       var started = false
@@ -660,7 +667,7 @@ proc main*() =
               if s.timeUtcUs.isNone: continue
               if s.timeUtcUs.get == times[2]: matched = i
               elif s.timeUtcUs.get == times[1]: twoRow = i
-          if "follow-shotlog.csv" in line and "219 rows" in line and "3 problems" in line and
+          if "Shot table" in line and "219 rows" in line and "3 problems" in line and
               matched >= 0 and twoRow >= 0 and f.core.shotTableFollow and
               f.markOf("shotlog.grid").size.x > 0 and f.markOf("shotlog.followbox").size.x > 0:
             want = "Trace under the pointer: row " & $(matched + 1) & ", by time"
@@ -785,9 +792,9 @@ proc main*() =
           why = f.summaryLine
           if f.markOf("shotlog.import").size.x > 0 and f.markOf("shotlog.apply").size.x > 0 and
               f.markOf("shotlog.rolecombo 1").size.x > 0:
-            doAssert f.not core.shotTableListed, "the log was loaded before the map was accepted"
+            doAssert not f.core.shotTableListed, "the log was loaded before the map was accepted"
             next 5
-          doAssert f.not core.shotTableListed, "the log was loaded before the map was accepted"
+          doAssert not f.core.shotTableListed, "the log was loaded before the map was accepted"
           doAssert not overdue(wait, 2000, since), "the column map was not shown: " & why
         of 5:
           let combo = f.markOf("shotlog.rolecombo 1")

@@ -10,8 +10,8 @@
 ## never comes; with `open` ignoring its argument, "the remembered length was not offered".
 ## With the menu item still dim for a missing file, "the dialog opened with no file shown" never
 ## comes. With the menu item always enabled, "the dialog opened with no
-## file and no log". With the summary counting the row without a time, "the
-## summary names the wrong shots". With the summary counting every timed shot, including two
+## file and no log". The row without a time is not in the shot table. With the summary
+## counting the shots of a row without a time, "the summary names the wrong shots". With the summary counting every timed shot, including two
 ## whose record starts outside the recording, that same check (it said "5 shots" and did not
 ## say they are left out; the traces written were not that count). With the length sentence
 ## not marked, "the cut
@@ -379,8 +379,9 @@ proc main*() =
       doAssert f.hasMark("cut.format SEG-D Rev 3.on"), "the Format entry is not SEG-D Rev 3"
       doAssert f.hasMark("cut.order"), "the Trace order entry is not drawn"
       doAssert f.core.settings.cutGather.recordMs == 10_000.0, "the default length is not 10000"
-      doAssert s.startsWith("3 shots (1 row has no time and is left out) " &
-        "(2 shots start outside the file and are left out), 2 components, about "),
+      # the row without a time is not in the shot table, so the summary does not name it
+      doAssert s.startsWith("3 shots (2 shots start outside the file and are left out), " &
+        "2 components, about "),
         "the summary names the wrong shots: " & s
       let sp = s.find(' ')
       doAssert sp > 0, s

@@ -919,40 +919,36 @@ proc main*() =
       doAssert not miss.shot.found and miss.shot.ffid.len == 0 and miss.shot.point.len == 0,
         "a guess for a sweep the log does not have: " & $miss.shot
 
-    block twoShotLogs:
-      ## With two logs loaded, a match by the sweep's time in any log wins over a match
-      ## by numbers in an earlier one; two logs that match by time with different rows
-      ## give nothing and the row says so. Seen to fail when the first log with any hit
-      ## won (the earlier log's row without a time beat the later exact time).
+    block laterImportOfOneTime:
+      ## One shot table: a later import that holds the sweep's time again replaces that
+      ## shot's columns, and the row reads the newer ones, with no warning. Seen to fail
+      ## with the row read from the first import's rows: "the earlier import won".
       var st = started()
       defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       let files = @[listed(good)]
       var table = runJob(files, ask).table
       let us = files[0].info.triggerNs div 1000
-      let blank = fx.dir / "shots-blank.csv"
-      writeFile(blank, "UTC microseconds,file number,source line,shot point\n" &
-        ",7001,100.00,5.00\n")
       let exact = fx.dir / "shots-exact.csv"
       writeFile(exact, "UTC microseconds,file number,source line,shot point\n" &
         $us & ",7001,100.00,1010.00\n")
-      let clash = fx.dir / "shots-clash.csv"
-      writeFile(clash, "UTC microseconds,file number,source line,shot point\n" &
+      let later = fx.dir / "shots-later.csv"
+      writeFile(later, "UTC microseconds,file number,source line,shot point\n" &
         $us & ",8888,200.00,2020.00\n")
-      st.apply Command(kind: ckImportShotLog, logPath: blank)
-      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "no first log"
       st.apply Command(kind: ckImportShotLog, logPath: exact)
-      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "no second log"
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "no first import"
       table.rows.withShots(st)
       var hit = rowOf(table, good)
-      doAssert hit.shot.found and hit.shot.point == "1010", "the earlier log won: " & $hit.shot
-      st.apply Command(kind: ckImportShotLog, logPath: clash)
-      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "no third log"
+      doAssert hit.shot.found and hit.shot.point == "1010", $hit.shot
+      st.apply Command(kind: ckImportShotLog, logPath: later)
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
+        st.shotTableView.view.rows.len == 1 and
+        st.shotTableView.view.rows[0].fileNumber == some(8888'i64)), "no second import"
       table.rows.withShots(st)
       hit = rowOf(table, good)
-      doAssert not hit.shot.found and hit.shot.ffid.len == 0, $hit.shot
-      doAssert TwoShotLogs in hit.warnings, $hit.warnings
-      table.rows.withShots(st)
-      doAssert timesOf(rowOf(table, good).warnings, TwoShotLogs) == 1, "the warning piled up"
+      doAssert hit.shot.found and hit.shot.ffid == "8888" and hit.shot.point == "2020",
+        "the earlier import won: " & $hit.shot
+      for w in hit.warnings:
+        doAssert "shot log" notin w.toLowerAscii, "a warning about the shot log: " & w
 
   echo "tvibfolderjobs: ok"
 

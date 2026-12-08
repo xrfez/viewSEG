@@ -9,10 +9,10 @@ SEG-D or SEG-Y. The recording is never changed.
 - A recording shown in the **Seismic** window: a seismic file of nodes, with a trace for each
   segment of each component. Not a correlated view (show the file itself) and not a vibrator
   signature file.
-- A shot log loaded: **Project > Import shot log...** (see the shot log section of the
-  [quick start](QUICKSTART.md)). Only rows with a time are sliced.
+- Shots in the shot table: **Project > Import shot log...** fills it (see the shot log section
+  of the [quick start](QUICKSTART.md)). The table holds only rows with a time.
 
-Until a log is loaded the menu item is dim, and its tooltip says so. The window opens with no
+Until the shot table has shots the menu item is dim, and its tooltip says so. The window opens with no
 file shown: it says to choose one, and **Choose file...** opens the recording in the Seismic
 window; **Slice** stays dim until a recording is shown. Only one slice runs at a time.
 
@@ -118,8 +118,8 @@ and shown again, even when the Jobs list no longer has it. A later opening keeps
 From the top:
 
 - **Source:** the recording that is sliced, the file the Seismic window shows.
-- **Shot log:** the log to slice by, from the logs loaded. It starts as the one the Shot log
-  window shows.
+- **Shot log:** the shot table, the one shot log there is ("Shot table"; "none" while it has
+  no shots).
 - **Record length (ms):** how long each record is. It starts at 10000. It must be a whole
   number of samples; the window says when it is not, and what the interval is.
 - Every record **begins at the shot's time**, so there is no start to set. The length must be
@@ -148,10 +148,9 @@ From the top:
 
 Under the fields, one line sums up what will be written once the options are right: the
 number of shots whose record starts inside the recording (the ones the slice writes), how many
-rows of the log have no time and are left out, how many timed shots start outside the file
-and are left out, the number of components, and about how much disk those shots will take
-("5 shots (2 rows have no time and are left out) (3 shots start outside the file and are
-left out), 3 components, about 1.2 MB to write."). The size is an estimate, in decimal units,
+shots start outside the file and are left out, the number of components, and about how much
+disk those shots will take ("5 shots (3 shots start outside the file and are left out), 3
+components, about 1.2 MB to write."). The size is an estimate, in decimal units,
 for the shots that will be written. The count is made in the background when the shot log,
 the record length or the alignment changes, and again when the recording's headers are read
 again; the window does not recompute it every frame. A second line says how the records will
@@ -167,7 +166,7 @@ While it runs, the window says so. When it ends, the window gives the outcome, a
 ## A whole folder
 
 **Choose folder...**, beside **Choose file...**, slices every recording of a folder in one
-run. It needs a loaded shot log and a destination **Folder** (the one the single slice uses; as
+run. It needs shots in the shot table and a destination **Folder** (the one the single slice uses; as
 there, it cannot be the folder of a recording or of an open file). The folder's files are
 listed by name, not those of its subfolders, and each is checked in the background before you
 slice: the window says how many of its files can be sliced and how many shots they hold ("2
