@@ -303,7 +303,7 @@ proc take*(ge: var GatherEdits; job: JobId; m: Msg; looks: openArray[SourceLook]
   ## one step each, `paths` getting the files changed (none: nothing changed). `looks` are the
   ## gather's source files, `keys` their keys in `edits`.
   var p: Planned
-  if not ge.planned.pop(int64(job), p): return ""
+  if not ge.planned.pop(int64(job), p) or looks.len == 0: return "" # (the gather was closed)
   if m.gatherChanged.len > 0:
     return "Not edited: " & names(m.gatherChanged) & (if m.gatherChanged.len == 1: ": " &
       m.gatherWhy[0] else: ": they have changed on disk since the gather read them") &

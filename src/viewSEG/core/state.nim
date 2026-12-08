@@ -8664,10 +8664,17 @@ proc takeGatherWritten(state: var AppState; ans: Answer) =
   var said = ""
   let w = state.gatherEdits.taken(ans, state.edits, said)
   if said.len > 0: state.log.add(sevWarning, "receiver gather", said)
+  var waiting: seq[int] # (the files made in it: each takes its own content, `takeMade`)
+  for i in 0 ..< state.remembered.len:
+    if state.remembered[i].making == ans.request: waiting.add i
   for n, e in w.entries:
-    let failed = if w.results[n].failed.len > 0: w.results[n].failed else: w.failed
     let one = Answer(store: ans.store, request: ans.request, kind: ans.kind,
-      results: @[w.results[n]])
+      results: if n < w.results.len: @[w.results[n]] else: @[])
+    let failed = if one.results.len > 0 and one.results[0].failed.len > 0:
+      one.results[0].failed else: w.failed
+    for i in waiting:
+      state.remembered[i].making = if state.keyOf(state.remembered[i].path) == e.key and
+        state.remembered[i].making in [ans.request, NoRequest]: ans.request else: NoRequest
     if e.opened and failed == NotWhole:
       for x in state.remembered.mitems:
         if x.making == ans.request: x.making = NoRequest

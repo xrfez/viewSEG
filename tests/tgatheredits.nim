@@ -17,8 +17,9 @@
 ##   Undo and Redo on the gather act in each, a source opened alone shows the gather's edit and
 ##   undoes it there; a later run's gather shows what was kept. Another viewSEG's write to one
 ##   source first refuses the whole edit and the gather says which file; a source rewritten on
-##   disk refuses the edit, naming it; with the records database unavailable, the edit is kept
-##   for the session.
+##   disk refuses the edit, naming it; two files opened in the run with nothing remembered get
+##   a content each in the one request; with the records database unavailable, the edit is
+##   kept for the session.
 ##
 ## Seen to fail: with every gather edit refused as before (`GatherReadOnly` in `editTraces`),
 ## the program's first edit on the gather, "the gather's edit controls are on while its edit
@@ -29,7 +30,9 @@
 ## "ssChanged", "ssUnread" and "changed on disk since the gather read it"; with no refusal while
 ## an edit is checked, "a second edit while one is checked is refused"; with `withdraw` not
 ## called in `taken`, "f1's step is taken back"; with the gather's request not `whole`, "a's
-## exclusion was written though b's write was refused"; with `editsWaitTip` not asking the
+## exclusion was written though b's write was refused"; with every made file taking the
+## request's first content (`takeMade` matching the request alone), "b and c bound to one
+## content"; with `editsWaitTip` not asking the
 ## gather, "the gather's edit controls are on while its edit is checked".
 
 import std/[monotimes, options, os, sequtils, strutils, tables, times]
@@ -402,6 +405,25 @@ proc program(fx: Fixtures) =
       "changed on disk" in st.lastText, st.lastText
     doAssert st.editsAt(a).keptOf(AtStation) == {teKilled, teReversed}, "nothing changed in a"
     st.shutdown()
+  block newFiles:
+    # two files opened in this run with nothing remembered: each gets its own content, made
+    # in the gather's one request
+    let fresh = fx.dir / "config-fresh"
+    var st = start(fresh)
+    st.openFile(b)
+    st.openFile(c)
+    st.openFile(d)
+    st.joinSurvey(fx)
+    var g = st.gather(dir)
+    doAssert st.remembering(b).state == rsNew and st.remembering(c).state == rsNew
+    st.onGather(g, teKilled, true, ["b-shot2.sgy", "c-shot3.sgy"])
+    let (cb, cc) = (st.remembering(b).content, st.remembering(c).content)
+    doAssert cb != 0 and cc != 0 and cb != cc, "b and c bound to one content: " & $cb & " " & $cc
+    st.shutdown()
+    var o = start(fresh)
+    o.openFile(c)
+    doAssert o.editsAt(c).has(teKilled, AtStation), "c's kill was not kept with c"
+    o.shutdown()
   block unavailable:
     let locked = fx.dir / "config-locked"
     createDir(locked / "records")
