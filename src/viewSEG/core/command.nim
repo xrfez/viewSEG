@@ -345,8 +345,9 @@ type
       ## given twice or a list over 64 is refused in words and nothing of that command is
       ## taken. A file outside the project is not written
     ckAddJobCounts = "add job counts"
-      ## add the selection staged from the preview to the open project's job counts.
-      ## An overwrite is asked first; an append is not. An agent cannot confirm it itself
+      ## add the selected files of a ready preview to the open project's job counts,
+      ## each counted once as it is when pressed. Every add is asked first, an append as
+      ## an overwrite. An agent cannot confirm it itself
     ckClearJobCounts = "clear job counts"
       ## clear the open project's job counts in one transaction. Survey stations, the
       ## shot log and the preplots stay. Asked first. An agent cannot confirm it itself

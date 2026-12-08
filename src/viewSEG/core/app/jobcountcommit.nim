@@ -58,7 +58,7 @@ const
   ClearPhase* = "clearing the job counts"    ## the clear's phase before its ask
 
 func jobCountQuestion*(clearing: bool): string =
-  ## What a destructive commit asks. An append is not asked.
+  ## What a clear, or an add, asks first. Every add is asked, an append as an overwrite.
   if clearing:
     "Clear the project's job counts? Survey stations, the shot log and the preplots stay."
   else:
@@ -70,7 +70,7 @@ func askApplied*(kind: AnswerKind; wrote: bool): bool =
   kind == akTimeout or (kind == akOk and wrote)
 
 func overwrites*(kind: JobGatherKind; switches: JobSwitches): bool =
-  ## Whether `switches` replace the side `kind` owns. An append is not asked.
+  ## Whether `switches` replace the side `kind` owns.
   let own = if kind == jgkReceiver: switches.receivers else: switches.sources
   own == jswOverwrite
 

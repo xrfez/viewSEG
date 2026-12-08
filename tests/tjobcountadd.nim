@@ -1,29 +1,32 @@
-## Add and clear job counts through the worker and the store (`jobcountcommit`,
-## `jobcountsstate`, `ckAddJobCounts`, `ckClearJobCounts`). A refused selection is
-## not asked. A cancel before the ask sends nothing. A cancel after a file was
-## sent keeps that file. A raised ask does not mark that file applied. A timeout
-## after the ask was handed counts as applied. An unconfirmed overwrite and an
-## agent's own confirmation start nothing. A confirmed add or clear is ordered
-## writing, so leaving asks, and an import, a shot log, a survey update and a
-## join are refused while it runs. A clear that lands drops the staged selection.
+## Add and clear job counts through the worker and the store (`jobcountadd`,
+## `jobcountcommit`, `jobcountpark`, `jobcountsstate`, `ckAddJobCounts`, `ckClearJobCounts`).
+## An add is built when it is pressed, from the selection of the preview on screen: it reads
+## the job tables' generation, shot revision and grid once, counts each file once and parks
+## its rows, then asks the store file by file. A refused selection is not asked. A cancel
+## before the ask sends nothing. A cancel after a file was sent keeps that file. A raised
+## ask does not mark that file applied. A timeout after the ask was handed counts as
+## applied. An unconfirmed window press and an agent's own confirmation start nothing. A
+## confirmed add or clear is ordered writing, so leaving asks, and an import, a shot log, a
+## survey update and a join are refused while it runs.
 ##
-## The map's copy of the stored fold holds the preview's bins on its pre-plot grid. The
-## capture reads the generation and shot revision (a project past 0 takes the add); a clear
-## between the capture and the commit refuses the file; job tables it cannot read stage nothing.
-## An add after a landed add captures its own preview; two copies of a remembered file are
-## one content, the second found by its hash (`findContent`).
+## The map's copy of the stored fold holds the preview's bins on its pre-plot grid. An add
+## after a landed add counts the selection then on screen, not the landed one; a clear that
+## lands between the add's read of the job tables and its ask refuses the file; job tables
+## the add cannot read write nothing. Two copies of a remembered file are one content, the
+## second found by its hash (`findContent`). With no loaded log the shot table's row is
+## counted; a void shot credits no fold; a folder of both kinds writes nothing; a file in
+## the middle that cannot be read is skipped and the files after it are asked.
 ##
 ## Seen to fail: with `surveyFoldGrid` returning none, "no survey fold grid". With
 ## `specOf` storing first inline and crossline 0, "stored first inline 0.0, crossline 0.0
 ## is not the survey grid's 1.0, 1.0"; with `putBins` writing the cell index, the fold
-## read's "a stored bin is outside the grid (inline)". With the capture's generation and
+## read's "a stored bin is outside the grid (inline)". With the add's generation and
 ## shot revision 0, "the window add did not land" ("the shot table changed since the file
-## was read"); without its `held.read` check, "a capture that could not read the job tables
-## was not refused". With the landed add's selection kept staged, "the add after a landed
-## add committed that selection again"; with `findContent` making a content without its
-## lookup and hash, "a copy of a remembered file was made another content". Without
-## `beginAdd`'s busy check, "an add during a capture was not refused"; without
-## `ensureGrid` reusing the stored grid, "the later commit's bins are not on the stored grid".
+## was read"); without its `held.read` check, "an add that could not read the job tables
+## was not refused". With `findContent` making a content without its lookup and hash, "a
+## copy of a remembered file was made another content". Without `startAdd`'s busy check
+## (`commitOn`), "an add during an add was not refused"; without `ensureGrid` reusing the
+## stored grid, "the later commit's bins are not on the stored grid".
 ## Without the agent's add ask, "an agent confirmed the add itself".
 ## Without the agent's clear ask, "an agent confirmed the clear itself".
 ## Without the cancel check before each ask (`runAdd`), "a cancel after the ask
@@ -611,22 +614,22 @@ proc door(agent: bool) =
       doAssert kept.bins == stored.bins + laterBins, "the later commit's bins are not on the " &
         "stored grid: " & $kept.bins & " not " & $stored.bins & " + " & $laterBins
       doAssert foldFinds(records, kept.id), "the later fold was not found"
-      # two copies of `later` after that add landed: the add captures them, not the landed
+      # two copies of `later` after that add landed: the add counts them, not the landed
       # selection again, and the second copy is found by its hash as the first's content
       let twins = @[dir / "data" / "twin.sgd", dir / "data" / "twin2.sgd"]
       for t in twins: copyFile(later, t)
       discard st.requestJobCountPreview(jcQuality, laterInputs, "twins", twins)
       doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
         "the copies' preview did not finish"
-      # held while it hashes the first copy: another add is refused, not a second capture
+      # held while it hashes the first copy: another add is refused, not a second add
       holdStep("reading every byte")
       st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
-      doAssert st.settled(inStep("reading every byte").len == 1), "the capture did not hash"
+      doAssert st.settled(inStep("reading every byte").len == 1), "the add did not hash"
       let busy = st.log.nextSerial
       st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
       let refused = st.said(busy, "job counts are being committed")
       releaseStep("reading every byte")
-      doAssert refused, "an add during a capture was not refused"
+      doAssert refused, "an add during an add was not refused"
       doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0 and
         st.jobCounts.commitRun.outcomes.len > 0 and
         st.jobCounts.commitRun.outcomes[0].path != later),
@@ -649,8 +652,8 @@ proc door(agent: bool) =
         "the clear did not land"
       let left = storedGrid(records)
       doAssert left.rows == 1 and left.id == gridId, "the clear removed the fold grid"
-      # the clear dropped the staged selection: a new preview's add captures again, and
-      # another program's clear landing between that capture and the commit is refused
+      # another program's clear landing between the add's read of the job tables and its
+      # ask is refused
       discard st.requestJobCountPreview(jcQuality, laterInputs, "stale", @[later])
       doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
         "the preview after the clear did not finish"
@@ -665,7 +668,7 @@ proc door(agent: bool) =
       doAssert not stale.applied and stale.outcomes.len == 1 and
         "cleared since the file was read" in stale.outcomes[0].why,
         "a stale generation was not refused: " & $stale.outcomes
-      # job tables the capture cannot read (a counted grid with no row): it stages nothing
+      # job tables the add cannot read (a counted grid with no row): it writes nothing
       st.apply Command(kind: ckClearJobCounts, jobConfirmed: true)
       doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0 and
         st.jobCounts.commitRun.applied), "the second clear did not land"
@@ -681,7 +684,7 @@ proc door(agent: bool) =
       doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0),
         "the unread add did not end"
       doAssert st.said(unread, "the job tables could not be read"),
-        "a capture that could not read the job tables was not refused"
+        "an add that could not read the job tables was not refused"
   finally:
     discard st.shutdown()
     removeDir(dir)
