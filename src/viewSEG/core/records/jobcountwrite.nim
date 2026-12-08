@@ -281,6 +281,18 @@ proc bindFaultErr(st: Statement; at: var int; faults: array[Finding, float64]) =
     st.bindFloat(at, faults[f])
     inc at
 
+func countsClear(c: JobTraceCounts): bool =
+  if c.traces != 0 or c.unusable != 0 or c.rmsCount != 0 or c.rmsSum != 0: return false
+  for f in Faults:
+    if c.faults[f] != 0: return false
+  true
+
+func errorsClear(e: JobTraceErrors): bool =
+  if e.traces != 0 or e.unusable != 0 or e.rmsCount != 0 or e.rmsSum != 0: return false
+  for f in Faults:
+    if e.faults[f] != 0: return false
+  true
+
 proc writeRow(db: Database; side, id: int64; row: JobStoredRow) =
   let expected = if side == 0: "expected_receivers" else: "expected_sources"
   let loaded = if side == 0: "loaded_receivers" else: "loaded_sources"
@@ -333,8 +345,7 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow) =
   for i, kind in CompKinds:
     let c = row.counts.components[kind]
     let e = row.errors.components[kind]
-    if c.traces == 0 and c.unusable == 0 and c.rmsCount == 0 and e.traces == 0 and
-        e.rmsCount == 0:
+    if countsClear(c) and errorsClear(e):
       continue
     ins.reset()
     var p = 1

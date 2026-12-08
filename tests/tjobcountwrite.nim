@@ -19,6 +19,9 @@
 ## check, "a receiver gather was counted in a shot project"; without the revision
 ## check, "a file read against an older shot table was counted". Without the
 ## aggregate non-killed column, "a re-exported unclassified shot doubled its fold".
+## Without a fault, an RMS balance or an error in the part-row skip, "a fault-only
+## component part was skipped", "an RMS balance part was skipped" or "an error-only
+## component part was skipped".
 
 import std/[options, os, sets, strutils, tables]
 import parseSEG
@@ -514,6 +517,54 @@ proc main*() =
       doAssert d.scalar("SELECT fault_clipped FROM job_receiver_part WHERE component = 1") == 1
       doAssert d.flt("SELECT rms_sum FROM job_receiver_part WHERE component = 1") == 3.0
       doAssert d.scalar("SELECT fold FROM job_bin WHERE inline = 0 AND crossline = 1") == 1
+      discard d
+
+    block partKept:
+      # A part row stays when a fault, an RMS balance or an error is its only figure.
+      let d = open(dir / "part.vsdb", RecordsAppId, Migrations)
+      let a = d.content(1)
+      let a2 = d.content(2)
+      d.shot(1000)
+      d.station(1.0, 1.0)
+      d.station(2.0, 2.0)
+      var owner = JobCountRow(expected: 2)
+      owner.components[ComponentKind.ckHydrophone].unusable = 1
+      owner.components[ComponentKind.ckVertical].faults[qfClipped] = 1
+      owner.components[ComponentKind.ckInline].rmsSum = 1.5
+      let empty = JobCountRow(expected: 1)
+      var file = fileOf(1, 0, 1, a, 0, @[JobKeyedRow(shot: 1000, counts: owner)],
+        @[JobKeyedRow(line: 1.0, point: 1.0, counts: empty),
+          JobKeyedRow(line: 2.0, point: 2.0, counts: empty)], @[])
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.scalar("SELECT count(*) FROM job_source_part WHERE component = 1") == 1,
+        "a fault-only component part was skipped"
+      doAssert d.scalar("SELECT fault_clipped FROM job_source_part WHERE component = 1") == 1
+      doAssert d.scalar("SELECT count(*) FROM job_source_part WHERE component = 2") == 1,
+        "an RMS balance part was skipped"
+      doAssert d.flt("SELECT rms_sum FROM job_source_part WHERE component = 2") == 1.5
+      doAssert d.scalar("SELECT count(*) FROM job_source_part WHERE component = 3") == 0,
+        "an empty component part was stored"
+      file.token = 2
+      file.content = a2
+      file.owners[0].counts = JobCountRow()
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.scalar("SELECT count(*) FROM job_receiver_part WHERE receiver_id = " &
+        "(SELECT id FROM job_receiver WHERE line = 1) AND component = 1") == 1,
+        "an error-only component part was skipped"
+      doAssert d.flt("SELECT error_clipped FROM job_receiver_part WHERE component = 1 " &
+        "AND receiver_id = (SELECT id FROM job_receiver WHERE line = 1)") == 0.5
+      doAssert d.scalar("SELECT fault_clipped FROM job_receiver_part WHERE component = 1 " &
+        "AND receiver_id = (SELECT id FROM job_receiver WHERE line = 1)") == 0
+      doAssert d.scalar("SELECT count(*) FROM job_receiver_part WHERE component = 0 " &
+        "AND receiver_id = (SELECT id FROM job_receiver WHERE line = 1)") == 1,
+        "an error-only unusable part was skipped"
+      doAssert d.flt("SELECT error_unusable FROM job_receiver_part WHERE component = 0 " &
+        "AND receiver_id = (SELECT id FROM job_receiver WHERE line = 1)") == 0.5
+      doAssert d.scalar("SELECT count(*) FROM job_receiver_part WHERE component = 2 " &
+        "AND receiver_id = (SELECT id FROM job_receiver WHERE line = 1)") == 1,
+        "an error-only RMS part was skipped"
+      doAssert d.flt("SELECT error_rms_sum FROM job_receiver_part WHERE component = 2 " &
+        "AND receiver_id = (SELECT id FROM job_receiver WHERE line = 1)") == 0.75
       discard d
 
     block inputsChecked:
