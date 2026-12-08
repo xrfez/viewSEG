@@ -66,7 +66,7 @@
 ## the keys the Missing traces report would read, unjoined, so its figures are unchanged, and
 ## the file is not opened again for them. Nothing is written to the project's database.
 
-import std/[atomics, math, options, os, sets, sequtils, strutils, tables]
+import std/[algorithm, atomics, math, options, os, sets, sequtils, strutils, tables]
 import parseSEG
 import processSEG/core/pool
 import processSEG/qc/amplitude
@@ -1068,6 +1068,14 @@ proc relationsKey(st: AppState; domain: RelationDomain): string =
   elif not made.isNil and made[].relationCount(domain) > 0: "template " & $st.spreads.revision
   else: "none"
 
+proc forcedKindsKey(st: AppState): string =
+  ## The kinds the user set (`forcedKinds`), sorted by path, so a change of them names a
+  ## different preview. The same words the Trace quality window uses.
+  var forced: seq[string] = @[]
+  for path, kind in st.forcedKinds: forced.add path & "=" & $kind
+  forced.sort()
+  forced.join(";")
+
 proc qualityInputsKey*(st: AppState): string =
   ## Names everything a scan's figures depend on apart from its files and their edits, cheaply
   ## enough for every frame: the noise exclusion and amplitude limits in effect (the project's
@@ -1083,17 +1091,23 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   ## A report's entry to the job counts' shared preview (`requestJobCounts`): the files `paths`,
   ## or the seismic files of `folder` (its subfolders only when `subfolders`), scanned once with
   ## the report's inputs as the Trace quality tabs scan them, and reduced against `inputs`
-  ## (named by `inputsKey`, which changes with them). The same open counts missing traces
-  ## (`QualityJobResult.missing`, unjoined keys) when relation records are loaded. The Missing traces report asks with
-  ## `jcMissing` and reads the rows; the Trace quality report with `jcQuality`. A selection and
-  ## inputs already previewed are joined, not scanned again; others replace the preview. The
-  ## sink of the preview in force, filled when its scan is done; nil for an empty selection.
+  ## (named by `inputsKey`, which changes with them). The key also names the trace edits
+  ## (`editsRevision`), the kinds the user forced, the shot log's revision and the template's
+  ## (`spreads.revision`). The survey and the relation records are in `qualityInputsKey`. A
+  ## change of any of them replaces the preview; a changed edit is not the scan in force. The
+  ## same open counts missing traces (`QualityJobResult.missing`, unjoined keys) when relation
+  ## records are loaded. The Missing traces report asks with `jcMissing` and reads the rows; the
+  ## Trace quality report with `jcQuality`. A selection and inputs already previewed are joined,
+  ## not scanned again; others replace the preview. The sink of the preview in force, filled
+  ## when its scan is done; nil for an empty selection.
   if paths.len == 0 and folder.len == 0:
     st.closeJobCounts(consumer)
     return nil
   let selection = if folder.len > 0: folder & "|" & $subfolders & "|" & $st.settings.quality.untold
     else: paths.mapIt(it.normalizedPath).join(";")
-  let key = selection & "|" & st.qualityInputsKey & "|" & inputsKey
+  let key = selection & "|" & st.qualityInputsKey & "|" & inputsKey & "|e " &
+    $st.editsRevision & "|f " & forcedKindsKey(st) & "|logs " & $st.shotLogsRevision &
+    "|grid " & $st.spreads.revision
   let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
   let joined = st.qualityJoin
   let sink = QualitySink()

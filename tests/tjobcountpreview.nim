@@ -1,11 +1,13 @@
 ## The job counts' shared preview: Missing and Quality asking for one selection share one scan,
 ## another kind of gather replaces it, a retired scan's late result is never published, and the
 ## preview goes with its last reader and with the project. Nothing outside the preview's own
-## scratch folder is written, and that is empty once the scan is back.
+## scratch folder is written, and that is empty once the scan is back. A changed trace edit,
+## and a kind the user forced, replace the preview: the scan in force is not read again.
 ## Seen to fail with the join of a request of the same key removed (a second scan), with the
 ## generation check of a finished job removed (a late result published), with the retire at the
-## last reader's close removed, with the retire at a project's leave removed, and with a
-## cancelled scan left in force.
+## last reader's close removed, with the retire at a project's leave removed, with a
+## cancelled scan left in force, and with the preview key leaving out the edits (the kill is
+## not in the scan asked for again).
 
 import std/[math, options, os, strutils, tables]
 import parseSEG
@@ -98,6 +100,35 @@ proc main*() =
       st.closeJobCounts(jcQuality)
       doAssert st.jobCounts.previewStatus == psNone and st.jobCounts.previewSink == nil,
         "the last reader's close must retire the preview"
+
+    block a_changed_edit_is_not_the_scan_in_force:
+      let first = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
+      doAssert settle(st, st.jobCounts.previewStatus == psReady and first.result.ok),
+        "the preview did not finish"
+      doAssert first.result.receivers.totals.killed == 0, $first.result.receivers.totals
+      let before = st.jobCounts.previewGen
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: shot)
+      doAssert settle(st, st.sessions.len >= 1 and st.panel(MainPanel).laidOut and
+        not st.editsChecking(shot)), "the file was not shown"
+      var base = -1
+      for s in st.sessions:
+        if s.path == shot: base = s.base
+      doAssert base >= 0, "the shot was not opened"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base], on: true)
+      doAssert st.traceEdits(base) == {teKilled}, "the kill was not taken"
+      let again = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
+      doAssert st.jobCounts.previewGen > before and again != first,
+        "a changed edit must not reuse the preview"
+      doAssert settle(st, st.jobCounts.previewStatus == psReady and again.result.ok),
+        again.result.reason
+      doAssert again.result.receivers.totals.killed == 1, $again.result.receivers.totals
+      let forcedBefore = st.jobCounts.previewGen
+      st.apply Command(kind: ckTreatAs, treatPath: shot, treatKind: "continuous")
+      doAssert st.forcedKinds.len == 1, "the forced kind was not taken"
+      let forced = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
+      doAssert st.jobCounts.previewGen > forcedBefore and forced != again,
+        "a changed forced kind must not reuse the preview"
+      st.closeJobCounts(jcQuality)
 
   block a_late_result_is_not_published:
     let jobs = initJobs()
