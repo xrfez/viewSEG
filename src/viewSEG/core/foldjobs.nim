@@ -65,7 +65,7 @@
 ## the parts it read as plain data in the sink; the follower wraps them in `ref`s on the UI
 ## thread once the job is done.
 
-import std/[algorithm, math, options, strutils, tables, times]
+import std/[algorithm, math, options, strutils, tables]
 import parseSEG
 import std/options
 import colourmaps, geometry
