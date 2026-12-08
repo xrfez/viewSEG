@@ -34,9 +34,6 @@ on open, close, quit or a timer. Import is off while that copy is still being ch
 while the folder does not answer; the check is not on the window's thread. A close that
 does not answer is given up, so the database stays open (or is opened again if the close
 finishes later). Import never writes the project folder.
-Jobs shows the reason when survey Import, Update, restore, project Open, or database Backup
-or Import fails. The row shows the first line, and hovering over the job title shows the
-full reason. Messages shows the project's error once.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 
@@ -493,6 +490,10 @@ wrong size, it starts the rebuild directly. If a running restore job rejects the
 Messages explains the rebuild and Jobs shows the failed restore and its reason. The rebuilt
 store is written to a temporary file that is flushed and synced to the disk before it is
 renamed, so a full disk or a power loss never leaves a cut-short `survey.bin` in place.
+
+Jobs shows the reason when survey Import, Update, restore, project Open, or database Backup
+or Import fails. The row shows the first line, and hovering over the job title shows the
+full reason. Messages shows the project's error once.
 
 **While the survey is being copied in.** The import's files (their originals), options
 and units are written to `project.nif` at once, as `(importing ...)`, and Messages says
