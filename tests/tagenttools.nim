@@ -225,7 +225,8 @@ proc jobCountsPart() =
     doAssert mine["state"].getStr == "unavailable" and
       "belong to a project" in mine["why"].getStr, $mine
     st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
-    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project did not open"
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and st.shotTableView != nil),
+      "project did not open"
     let jobsBefore = st.jobs.list.len
     let empty = st.jobCounts(ask)
     doAssert empty["state"].getStr == "empty" and "No job counts yet" in empty["why"].getStr,
