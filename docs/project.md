@@ -158,10 +158,10 @@ then gives the new, total and removed shots, the rows skipped for an unreadable 
 the first time the file holds twice with its kept and left-out rows. One import is in hand
 at a time; a later one waits for it. Closing or switching the project, Clear shot log and
 Database > Import drop an import still waiting. With no writable project with an id the log
-is loaded for the session as before and not refused. In a writable project whose database is not open
-(it cannot be opened, being locked or damaged, or is not open yet), the log is loaded for the
-session too, and the log says, as a warning: "The shot log is not kept: the project's database
-is not open."
+is loaded for the session as before and not refused. An import made while the project's database
+is still opening waits and is written to it once the open finishes. In a writable project whose
+database cannot be opened (it is locked or damaged), the log is loaded for the session too, and
+the log says, as a warning: "The shot log is not kept: the project's database is not open."
 The shot log lives in the project's database only: the shot table. No copy is kept under
 `shotlogs/`, and the document does not name a log. A user can no longer switch or remove
 logs by name, keep the file's original row order, re-map a stored log offline, or restore
