@@ -5,8 +5,10 @@
 ## sort is made once, not every frame. A header dragged onto another takes its place. Closed (into
 ## the default project) and opened again, the project brings back its shot table and no log (the
 ## table is the log's only home), and the window shows the table's own grid. The layout (order,
-## sort) is kept in the settings for the log's headers: the log imported again shows it. The
-## header's menu clears the sort and resets the columns, which brings back the file's order.
+## sort) is kept with the project: the log imported again shows it. The header's menu clears
+## the sort and resets the columns, which brings back the table's order (its own columns, line
+## and x, before the mapped SourcePoint). GPSTB is the shot's time, the table's key: it is the
+## leading Time (UTC) column, not a column of its own.
 ##
 ## A menu import in a project stops on the column map before the log is loaded, and a log
 ## with neither GPSTB nor Time (UTC) is not imported. This log has a GPSTB column, and the
@@ -128,7 +130,7 @@ proc main*() =
           $f.markOf("shotlog.header SourcePoint")
         f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
           f.markOf("shotlog.header SourcePoint").size.x > 0 and
-          f.markNames("shotlog.header ").len == 6)
+          f.markNames("shotlog.header ").len == 5)
     step("the file's order", noop, proc (f: FrameInfo): bool =
       why = $f.drawnRows
       f.drawnRows == @[0, 1, 2, 3, 4, 5, 6, 7] and f.sortLine == "")
@@ -143,7 +145,7 @@ proc main*() =
       # line first, then point; ties (rows 1 and 5, rows 0 and 4) in file order
       result = f.markNames("shotlog.headersort line 1 up").len > 0 and
         f.markNames("shotlog.headersort SourcePoint 2 up").len > 0 and
-        f.drawnRows == @[3, 1, 5, 2, 0, 4, 7, 6] and f.sortLine == "line, point"
+        f.drawnRows == @[3, 1, 5, 2, 0, 4, 7, 6] and f.sortLine == "line, SourcePoint"
       if result:
         doAssert f.savePng(sortedShot), "the sorted screenshot was not written")
     step("Shift-click point again", proc (f: FrameInfo) = f.shiftClick("SourcePoint"),
@@ -174,15 +176,16 @@ proc main*() =
         if wait == 3: f.pressMouse(a, true)
         if wait in 5 .. 12: f.moveMouse(vec2(a.x + (b.x - a.x) * float32(wait - 4) / 8, a.y))
         if wait == 16: f.pressMouse(b, false)
-        why = $f.headerNames & " " & $f.core.shotLayout.columns.len
+        why = $f.headerNames & " " & $f.core.shotLayout.columns & " " &
+          $f.markNames("shotlog.headersort ")
         wait > 18 and f.headerNames == @["Time (UTC)", "status", "x (file)", "line",
-            "SourcePoint", "GPSTB"] and
-          f.core.shotLayout.columns.len == 4 and f.core.shotLayout.columns[0].name == "x" and
+            "SourcePoint"] and
+          f.core.shotLayout.columns.len == 3 and f.core.shotLayout.columns[0].name == "x (file)" and
           f.markNames("shotlog.headersort SourcePoint 2 down").len > 0
       , 600)
     step("the sort kept through the move", noop, proc (f: FrameInfo): bool =
       why = $f.drawnRows
-      f.drawnRows == @[1, 5, 3, 7, 0, 4, 2, 6] and f.sortLine == "line, point -")
+      f.drawnRows == @[1, 5, 3, 7, 0, 4, 2, 6] and f.sortLine == "line, SourcePoint -")
     step("a shot", noop, proc (f: FrameInfo): bool =
       doAssert f.savePng(movedShot), "the rearranged screenshot was not written"
       true)
@@ -206,9 +209,8 @@ proc main*() =
         f.answerImport(wait)
         why = $f.headerNames & " " & f.sortLine & " " & $f.drawnRows
         f.core.shotTableListed and
-          f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint",
-            "GPSTB"] and
-          f.sortLine == "line, point -" and f.drawnRows == @[1, 5, 3, 7, 0, 4, 2, 6], 3000)
+          f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint"] and
+          f.sortLine == "line, SourcePoint -" and f.drawnRows == @[1, 5, 3, 7, 0, 4, 2, 6], 3000)
     step("the header menu", proc (f: FrameInfo) =
       let at = f.markOf("shotlog.header line").centre
       f.moveMouse(at)
@@ -225,8 +227,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
       why = f.sortLine & " " & $f.drawnRows
       f.sortLine == "" and f.drawnRows == @[0, 1, 2, 3, 4, 5, 6, 7] and
-        f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint",
-          "GPSTB"])
+        f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint"])
     step("the header menu again", proc (f: FrameInfo) =
       let at = f.markOf("shotlog.header line").centre
       f.moveMouse(at)
@@ -242,8 +243,7 @@ proc main*() =
     step("Reset columns", proc (f: FrameInfo) = f.click(f.markOf("shotlog.menu.reset").centre),
       proc (f: FrameInfo): bool =
       why = $f.headerNames
-      f.headerNames == @["Time (UTC)", "status", "line", "SourcePoint", "x (file)",
-        "GPSTB"] and
+      f.headerNames == @["Time (UTC)", "status", "line", "x (file)", "SourcePoint"] and
         f.core.shotLayout.sort.len == 0)
 
     var at = 0

@@ -4,8 +4,9 @@
 ## does not undo a planted cell edit; ticked, a cell can be edited, escaped, and
 ## undone and redone; the shot table, once it has rows, is the grid, the follow
 ## and the map layer (each run keeps its own project database); a filter and
-## Problems only narrow the rows; another log clears the tick; Clear shot log
-## leaves the window up, showing the emptied shot table.
+## Problems only narrow the rows; another log clears the tick and keeps the filter (the
+## grid stays on the one table); Clear shot log leaves the window up, saying no shot log
+## is loaded.
 ## A generated log of 100 000 rows is then scrolled, and those frames stay
 ## under the budget the other GUI tests use.
 ## Follow the plot starts unticked: a hover (the command the plot sends for the
@@ -40,17 +41,20 @@
 ## misses is chosen as GPSTB and then imported. With the log loaded before Apply,
 ## "the log was loaded before the map was accepted".
 ##
-## The GPSTB cell is the shot's key: with editing allowed, a double-click and F2 open no
-## box and Messages says why; Tab from the column before it passes it over (the box moves
-## to a column right of the window's edge, so only the time box's absence is seen). Seen to fail:
+## The time is the shot's key: the table holds it as the row's time, not as a column, so the
+## grid has no GPSTB or Time (UTC) column of its own; with editing allowed, a double-click
+## and F2 on the leading Time (UTC) cell open no box and the time stays. Seen to fail:
 ## with the double-click opening the editor, "a double-click opened a box on the time
-## cell"; with F2 opening it, "F2 opened a box on the time cell"; with Tab not passing
-## over the time column, "Tab opened the time cell".
+## cell"; with F2 opening it, "F2 opened a box on the time cell".
+##
+## The table lists its own columns before the mapped ones: the test lays SEQ, FFID,
+## SourceLine and SourcePoint out first (as a user drags them) to edit them in sight.
 import std/[algorithm, math, monotimes, options, os, strutils, times]
 import parseSEG
-import viewSEG/core/[geometry, recordtime, shotlog, state]
+import viewSEG/core/[geometry, recordtime, shotlayout, shotlog, state]
 import utils/records
 import viewSEG/ui/imgui/app
+from viewSEG/view/shotlogwords import NoLog
 import utils/[fixtures, waiting]
 
 type
@@ -101,11 +105,6 @@ proc cellAt(f: FrameInfo; col: int): Rect =
   ## Where row 0's cell of column `col` was drawn.
   for n in f.markNames("shotlog.cell 0 " & $col & " "):
     return f.markOf(n)
-
-proc refusals(f: FrameInfo): int =
-  ## How many times Messages said a time cell cannot be edited.
-  for e in f.core.log:
-    if ShotTimeIsKey in e.text: inc result
 
 proc summaryLine(f: FrameInfo): string =
   for n in f.markNames("shotlog.summary "):
@@ -246,17 +245,18 @@ proc main*() =
             f.finishImport(wait)
             return false
           let line = f.summaryLine
-          let point = roleCol(f, "SourcePoint")
           if "Shot table" in line and "200 rows" in line:
             doAssert f.markNames("shotlog.time 0 2024-03-01 00:00:00.000000").len > 0,
               "row 0 time was " & $f.markNames("shotlog.time 0 ")
+          # the table's own columns come first, the mapped ones after them: SourcePoint
+          # is checked in the catalogue here and in the grid once laid out first below
+          let point = f.core.shotTableMap.roles.find(crShotPoint)
+          let pointText = f.core.shotCell(0, point)
           result = "Shot table" in line and "200 rows" in line and "20 columns" in line and
             line.endsWith("default") and point >= 0 and
-            f.windowPlace("shotlog").inSight and
-            ("shotlog.cell 0 " & $point & " 1000") in f.markNames("shotlog.cell 0 ") and
+            f.windowPlace("shotlog").inSight and pointText.startsWith("1000 at ") and
             f.markNames("shotlog.time 0 2024-03-01 00:00:00.000000").len > 0
           if result:
-            pointCol = point
             doAssert asked == @[dkShotLog], "asked for " & $asked
             doAssert f.windowPlace("shotlog").docked, "the Shot log is not docked"
             doAssert f.savePng(dockedShot), "the docked screenshot was not written"
@@ -265,10 +265,18 @@ proc main*() =
       step("room for the controls", proc (f: FrameInfo) =
         # the pane under the plot is low: the window is floated to reach its controls
         f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
-          "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),
+          "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n")
+        # the mapped columns first, as a user drags them: the grid shows them in sight
+        var l = f.core.shotLayout
+        for key in ["SEQ", "FFID", "SourceLine", "SourcePoint"]:
+          l.columns.add ShotColumnLayout(name: key)
+        f.apply(Command(kind: ckShotLayout, slogLayout: l)),
         proc (f: FrameInfo): bool =
+          pointCol = roleCol(f, "SourcePoint")
+          why = $f.markNames("shotlog.role ")
           f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
-            f.markOf("shotlog.exportsps").size.x > 0)
+            f.markOf("shotlog.exportsps").size.x > 0 and pointCol >= 0 and
+            ("shotlog.cell 0 " & $pointCol & " 1000") in f.markNames("shotlog.cell 0 "))
 
       var pointAt = vec2(0, 0)
       var fileCol = -1
@@ -342,8 +350,7 @@ proc main*() =
           if wait < 8: return false
           let cell = "shotlog.cell 0 " & $pointCol & " 4242"
           cell in f.markNames("shotlog.cell 0 ") and
-            tablePoint(f, 0) == 4242.0 and
-            f.markNames("shotlog.edited 0 " & $pointCol).len > 0
+            tablePoint(f, 0) == 4242.0
       , 2000)
       step("open another cell", proc (f: FrameInfo) =
         fileCol = roleCol(f, "FFID")
@@ -353,7 +360,7 @@ proc main*() =
           if fileCol < 0: return false
           f.doubleClick(fileAt, wait)
           if f.markOf("shotlog.editbox").size.x > 0 and
-              f.markNames("shotlog.edited 0 " & $pointCol).len > 0 and
+              tablePoint(f, 0) == 4242.0 and
               f.markNames("shotlog.allowon").len > 0:
             doAssert f.savePng(editShot), "the edit screenshot was not written"
             doAssert f.savePng(allowShot), "the allow-editing screenshot was not written"
@@ -395,55 +402,35 @@ proc main*() =
           ("shotlog.cell 0 " & $pointCol & " 4242") in f.markNames("shotlog.cell 0 ") and
             tablePoint(f, 0) == 4242.0
       , 2000)
-      var timeCol = -1
       var timeAt = vec2(0, 0)
       var timeText = ""
-      var said = 0
+      # the table keeps a shot's time as its key, not as a column (`FieldRoles`): the
+      # grid's only time is its leading Time (UTC) column, which opens no box
       step("double-click the time cell", proc (f: FrameInfo) =
-        timeCol = roleCol(f, "GPSTB")
-        timeAt = f.cellAt(timeCol).centre
-        timeText = f.core.shotCell(0, timeCol)
-        said = f.refusals
+        doAssert roleCol(f, "GPSTB") < 0 and roleCol(f, "Time (UTC)") < 0,
+          "a time column among the table's columns"
+        for n in f.markNames("shotlog.time 0 "):
+          timeText = n
+          timeAt = f.markOf(n).centre
         f.moveMouse(timeAt),
         proc (f: FrameInfo): bool =
-          doAssert timeCol >= 0 and timeText.len > 0, "no GPSTB column"
+          doAssert timeText.len > 0, "no time cell"
           f.doubleClick(timeAt, wait)
           if f.markOf("shotlog.editbox").size.x > 0:
             doAssert false, "a double-click opened a box on the time cell"
-          wait > 12 and f.refusals > said and f.core.shotCell(0, timeCol) == timeText)
+          wait > 12 and f.markNames("shotlog.allowon").len > 0 and
+            timeText in f.markNames("shotlog.time 0 "))
       step("F2 on the time cell", proc (f: FrameInfo) =
-        said = f.refusals
         f.pressKey(skF2, true),
         proc (f: FrameInfo): bool =
           if wait == 3: f.pressKey(skF2, false)
           if f.markOf("shotlog.editbox").size.x > 0:
             doAssert false, "F2 opened a box on the time cell"
-          wait > 12 and f.refusals > said)
-      var indexAt = vec2(0, 0)
-      var indexText = ""
-      var tabbed = -1
-      step("Tab passes over the time cell", proc (f: FrameInfo) =
-        indexAt = f.cellAt(timeCol - 1).centre
-        indexText = f.core.shotCell(0, timeCol - 1)
-        said = f.refusals
-        tabbed = -1
-        f.moveMouse(indexAt),
+          wait > 12 and timeText in f.markNames("shotlog.time 0 "))
+      step("open a cell again", proc (f: FrameInfo) = f.moveMouse(pointAt),
         proc (f: FrameInfo): bool =
-          if tabbed < 0:
-            f.doubleClick(indexAt, wait)
-            if wait > 8 and f.typing and
-                ("shotlog.edittext " & indexText) in f.markNames("shotlog.edittext "):
-              f.pressKey(skTab, true)
-              tabbed = wait
-            return false
-          if wait == tabbed + 1: f.pressKey(skTab, false)
-          let open = f.markNames("shotlog.edittext ")
-          why = $tabbed & " " & $open
-          if ("shotlog.edittext " & timeText) in open:
-            doAssert false, "Tab opened the time cell"
-          # the next column is right of the window's edge: its box is not drawn
-          wait > tabbed + 12 and ("shotlog.edittext " & indexText) notin open and
-            f.refusals == said)
+        f.doubleClick(pointAt, wait)
+        f.markOf("shotlog.editbox").size.x > 0 and f.typing)
       step("editing off and on ends that edit", proc (f: FrameInfo) =
         f.click(f.markOf("shotlog.allowbox").centre),
         proc (f: FrameInfo): bool =
@@ -485,6 +472,18 @@ proc main*() =
             line.endsWith("default") and f.markNames("shotlog.allowon").len == 0 and
             f.markOf("shotlog.allowbox").size.x > 0
         , 2000)
+      # the grid stays on the one table through an import, and so does its filter: it
+      # is emptied by hand before Problems only
+      step("the filter emptied", proc (f: FrameInfo) =
+        doAssert "shotlog.filtered 1" in f.markNames("shotlog.filtered "),
+          "the import dropped the filter: " & $f.markNames("shotlog.filtered ")
+        f.click(f.markOf("shotlog.filter").centre),
+        proc (f: FrameInfo): bool =
+          if wait == 6: f.pressKey(skEnd, true)
+          if wait == 7: f.pressKey(skEnd, false)
+          if wait in 8 .. 23: f.pressKey(skBackspace, wait mod 2 == 0)
+          wait > 30 and f.markNames("shotlog.filtered ").len == 0 and
+            "shotlog.listed 202" in f.markNames("shotlog.listed "))
       step("Problems only", proc (f: FrameInfo) =
         f.click(f.markOf("shotlog.problemsbox").centre),
         proc (f: FrameInfo): bool =
@@ -517,9 +516,9 @@ proc main*() =
 
       step("the log cleared", proc (f: FrameInfo) = f.apply(Command(kind: ckClearShotLog)),
         proc (f: FrameInfo): bool =
-        # the table is emptied; the window stays up and shows it
+        # the table is emptied; the window stays up and says no shot log is loaded
         not f.core.shotTableListed and f.markOf("shotlog").size.x > 0 and
-          f.summaryLine.startsWith("Shot table · 0 rows") and
+          f.summaryLine.startsWith(NoLog) and
           f.summaryLine.endsWith("default"))
 
       var at = 0
@@ -818,7 +817,8 @@ proc main*() =
         of 8:
           why = f.summaryLine
           if f.core.shotTableListed and f.core.jobs.active.len == 0 and
-              f.markOf("shotlog.import").size.x == 0 and "missed-time" in why:
+              f.markOf("shotlog.import").size.x == 0 and
+              why.startsWith("Shot table · 2 rows") and why.endsWith("mapjob"):
             doAssert f.core.shotTableView.view.rows[0].timeUtcUs.isSome, "the corrected row has no time"
             f.stop()
           doAssert not overdue(wait, 4000, since), "the corrected log was not imported: " & why

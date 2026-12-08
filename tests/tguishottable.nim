@@ -21,7 +21,7 @@
 ## rows not followed by time, or the row's widgets keyed by its number, "the editor
 ## did not follow its shot". After a reopen, the window shows the table's
 ## shots and columns; an edit by time and its undo change that table. Seen to fail as
-## "the table's own grid was not shown" or "an edit after a reopen did not land".
+## "the table's own grid did not happen" or "an edit after a reopen did not land".
 ## Close starts the default project's open, and an open asked before it ends is
 ## refused: seen to fail as "open it again: 0 <the default project's folder>" with
 ## the open asked in the same frame as the close.
@@ -259,7 +259,10 @@ proc main*() =
       f.markNames("shotlog.allowon").len > 0)
     step("open the first cell", proc (f: FrameInfo) =
       tries = 0
-      cell = f.markOf("shotlog.cell 0 0 100").centre
+      # the table lists its own column (early) before the mapped SourcePoint
+      let point = f.core.shotTableMap.roles.find(crShotPoint)
+      doAssert point >= 0, "no SourcePoint column in the table"
+      cell = f.markOf("shotlog.cell 0 " & $point & " 100").centre
       f.moveMouse(cell),
       proc (f: FrameInfo): bool =
         inc tries
@@ -368,10 +371,10 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
           f.has("shotlog.catalogue"))
-    step("the table's own grid was not shown", noop, proc (f: FrameInfo): bool =
+    step("the table's own grid", noop, proc (f: FrameInfo): bool =
       why = $f.markNames("shotlog.header ") & " " & $f.markNames("shotlog.cell 0 ") &
         " " & $f.markNames("shotlog.col ")
-      not f.core.shotTableListed and f.xCol >= 0 and f.has("shotlog.col " & $f.xCol & " X") and
+      f.core.shotTableListed and f.xCol >= 0 and f.has("shotlog.col " & $f.xCol & " X") and
         f.has("shotlog.header X") and f.cellOf(f.xCol) == "29.123456789" and
         f.shownX == "29.123456789" and f.markOf("shotlog.grid").size.x > 0)
     step("an edit after a reopen did not land", proc (f: FrameInfo) =
@@ -380,7 +383,7 @@ proc main*() =
         logTime: v.view.rows[0].timeUtcUs, logCell: "40")),
       proc (f: FrameInfo): bool =
         why = f.cellOf(f.xCol) & " / " & f.shownX
-        not f.core.shotTableListed and f.cellOf(f.xCol) == "40" and f.shownX == "40")
+        f.core.shotTableListed and f.cellOf(f.xCol) == "40" and f.shownX == "40")
     step("undo after a reopen", proc (f: FrameInfo) =
       f.apply(Command(kind: ckUndoShotEdit)),
       proc (f: FrameInfo): bool =

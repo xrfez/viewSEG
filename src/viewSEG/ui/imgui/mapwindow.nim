@@ -1236,7 +1236,7 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
   if shotLogs:
     igTextUnformatted("Shot log".cstring, nil)
     marks.mark("map.shotlogs")
-    tip("The shots of a loaded shot log whose columns give positions")
+    tip("The shot table's shots, when its columns give positions")
     igIndent(0)
     for i, l in layers:
       if l.key.kind == mlShotLog: layerRow(l, i, st.project.dir, marks, res)

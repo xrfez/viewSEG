@@ -250,7 +250,7 @@ func layerTip*(kind: MapLayerKind; role: PointRole): string =
       " trace headers give (or a join made), as rings round the survey's discs: where they" &
       " agree each disc sits in its ring. Tick to show or hide them"
   of mlShotLog:
-    "The shots of a loaded shot log, as diamonds. Tick to show or hide them"
+    "The shot table's shots, as diamonds. Tick to show or hide them"
   of mlHighlight:
     "The points of the trace under the pointer in the plot, and of the selection. Tick to" &
       " show or hide them"

@@ -520,7 +520,10 @@ proc shownColumns(st: AppState; width: int): seq[int] =
     if c >= map.roles.len or map.roles[c] != crIgnored: result.add c
 
 proc rowHits(st: AppState; row: int; shown: openArray[int]; needle: string): bool =
-  ## Whether a shown cell of `row` holds `needle`. An ignored column is not searched.
+  ## Whether the time or a shown cell of `row` holds `needle`, as the grid shows them.
+  ## An ignored column is not searched.
+  let us = st.shotTime(row)
+  if us.isSome and needle in utcMicrosText(us.get).toLowerAscii: return true
   for c in shown:
     let cell = gridCell(st, row, c)
     if cell.len >= needle.len and needle in cell.toLowerAscii: return true
@@ -1113,7 +1116,7 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       discard igInputText("##filter", cast[cstring](addr ui.filter[0]),
         csize_t(ui.filter.len), 0, nil, nil)
       marks.mark("shotlog.filter")
-      tip("Show rows whose cells hold this text")
+      tip("Show rows whose time or cells hold this text")
       let typed = bufText(ui.filter).strip
       if typed != ui.filterText:
         ui.filterText = typed

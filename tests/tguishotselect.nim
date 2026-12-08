@@ -28,7 +28,9 @@
 ## Seen to fail: with the click choosing the clicked point's own row alone, "the twice-taken
 ## shot chose rows [40]"; with the grid scrolling whatever the option, "the grid scrolled
 ## with Follow the pointer off"; with Only selected ignoring the filter, "the filter did not
-## narrow the selected rows: shotlog.listed 2".
+## narrow the selected rows: shotlog.listed 2"; with the filter not searching the shot
+## table's time column (the time is the row's key, not one of its columns), "the filter
+## narrows the selected rows did not happen" (only "No rows are selected." listed).
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves shotselect-*.png there.

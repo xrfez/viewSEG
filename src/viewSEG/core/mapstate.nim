@@ -30,7 +30,7 @@ type
   MapLayerKind* = enum
     mlSurveyFile = "survey file" ## an SPS or P1 file's points
     mlTraces = "traces"          ## an open file's own positions
-    mlShotLog = "shot log"       ## the shots of a loaded shot log
+    mlShotLog = "shot log"       ## the shot table's shots
     mlHighlight = "highlight"    ## the hovered and selected points
 
   MapLayerKey* = object

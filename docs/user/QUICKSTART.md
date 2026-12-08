@@ -2110,17 +2110,17 @@ Enter keeps the text. Escape leaves the cell as it was.
 Tab keeps the text and moves to the next cell. An edit goes to the shot whose cell was
 opened: when shots come into the table or leave it meanwhile, the text box moves with its
 shot, or closes when that shot is gone. The time column and the status column are
-not edited, and neither is a cell of the GPSTB or Time (UTC) column: the time is the
-shot's key. A double-click or F2 there opens no text box and Messages says to correct the
-time in the log file and import it again; Tab passes over that column. A cell shows its text
-as it was written ("1000.0" stays "1000.0", no decimals are rounded away). A cell whose text
-is not the file's is marked, and the tooltip shows the
-file's own text. While that file is loaded, a right-click on a marked cell can set it
-back to the file's text. There is no archived copy, so that restore is not there once the
-log is not loaded. Two
+not edited: the time is the shot's key, so the table keeps the GPSTB or Time (UTC) column
+the import read as the time column, not as a column of its own. A double-click or F2 there
+opens no text box; to correct a time, correct it in the log file and import it again. A cell
+shows its text as it was written ("1000.0" stays "1000.0", no decimals are rounded away).
+The table keeps no copy of the file (only the table is kept), so an edited cell is not
+compared with the file's text: the next import of the file writes the file's text over it.
+The table lists its own named columns first and the mapped ones (SourceLine, SourcePoint, X,
+...) after them; drag a header to change the order. Two
 buttons in the top line, and Ctrl+Z and Ctrl+Y while the window has the focus, undo and
 redo cell edits (up to 1000). Elsewhere, Ctrl+Z still undoes an edit of the file the
-Seismic window shows. An edit is written to the shot table in the project's database. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose cells hold the text typed.
+Seismic window shows. An edit is written to the shot table in the project's database. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose time or cells hold the text typed.
 **Problems only** keeps rows that have a problem. The **Problems** list names each
 problem by its row of the table; a click shows that row's shot in the grid. A row the last
 import left out because an earlier row of its file has the same time is listed there too,

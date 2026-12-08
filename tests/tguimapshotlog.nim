@@ -3,8 +3,9 @@
 ## are open; a shot log whose X and Y columns place five shots north of the
 ## survey is imported.
 ##
-## - The Layers popover lists "Shot log" with the log's layer under it; with no
-##   shot log loaded it has no such entry.
+## - The Layers popover lists "Shot log" with the shot table's layer under it, by
+##   the table's own name "Shot table" (not the imported file's); with no shots in
+##   the table it has no such entry.
 ## - The layer is drawn (the diamonds' colour is found at a shot), and the map's
 ##   limits, which fit shows, include the shots.
 ## - Unticking the layer takes the diamonds off the map; ticking it brings them back.
@@ -132,22 +133,22 @@ proc runMain() =
       result = wait > 3 and f.popoverOpen("map.shotlogs")
       if result:
         let head = f.markOf("map.shotlogs")
-        let own = f.markOf("map.layer shots sources")
+        let own = f.markOf("map.layer Shot table sources")
         doAssert own.size.x > 0, "the shot log layer was not listed"
         doAssert own.pos.y > head.pos.y and own.pos.x > head.pos.x, "under its heading"
         f.shot("map-shotlog-popover.png"))
 
     step("unticked", proc (f: FrameInfo) =
-      f.click(f.markOf("map.layer shots sources").tick), proc (f: FrameInfo): bool =
+      f.click(f.markOf("map.layer Shot table sources").tick), proc (f: FrameInfo): bool =
       not f.shotEntries(ink)[0].own)
     step("hidden", closePopover, proc (f: FrameInfo): bool =
       result = f.closed
       if result: doAssert f.drawn == 0, "the shots were still drawn after the layer was unticked")
     step("the popover again", proc (f: FrameInfo) =
       f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
-      wait > 3 and f.popoverOpen("map.layer shots sources"))
+      wait > 3 and f.popoverOpen("map.layer Shot table sources"))
     step("ticked", proc (f: FrameInfo) =
-      f.click(f.markOf("map.layer shots sources").tick), proc (f: FrameInfo): bool =
+      f.click(f.markOf("map.layer Shot table sources").tick), proc (f: FrameInfo): bool =
       f.shotEntries(ink)[0].own)
     step("shown again", closePopover, proc (f: FrameInfo): bool =
       result = f.closed
