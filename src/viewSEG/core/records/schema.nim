@@ -315,6 +315,13 @@ CREATE TABLE job_applied(
   PRIMARY KEY(token, ordinal)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX job_applied_content ON job_applied(content_id);
+
+CREATE TRIGGER job_source_files AFTER DELETE ON job_source BEGIN
+  DELETE FROM job_owner_file WHERE side = 0 AND owner_id = OLD.id;
+END;
+CREATE TRIGGER job_receiver_files AFTER DELETE ON job_receiver BEGIN
+  DELETE FROM job_owner_file WHERE side = 1 AND owner_id = OLD.id;
+END;
 """]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -341,14 +348,16 @@ CREATE INDEX job_applied_content ON job_applied(content_id);
   ## `rms_count`, each with its `error_*` in its own units; the owned content
   ## (`content_id`, and `owned`, which does not depend on a count being zero),
   ## `mixed_append`, and the revisions `contribution_rev` and `reset_rev`.
-    ## `job_source_part` and `job_receiver_part` hold the same figures per component
-    ## group (0 hydrophone, 1 vertical, 2 inline, 3 crossline). A NULL count is
-    ## unmeasured, a 0 is measured. `job_owner_file` is the files an owner row was
-    ## counted from (`side` 0 is a shot, 1 a receiver; `owner_id` is that row), so
-    ## one owner lists every content and a content lists every owner. `job_reached`
-    ## is a selection's first reach of a row, kept only while that selection runs
-    ## (dropped when it ends or another starts), and `job_applied` the file each
-    ## selection step committed. `job_grid` is a fold grid's definition and
+  ## `job_source_part` and `job_receiver_part` hold the same figures per component
+  ## group (0 hydrophone, 1 vertical, 2 inline, 3 crossline). A NULL count is
+  ## unmeasured, a 0 is measured. `job_owner_file` is the files an owner row was
+  ## counted from (`side` 0 is a shot, 1 a receiver; `owner_id` is that row), so
+  ## one owner lists every content and a content lists every owner; deleting an
+  ## owner row (the shot table cleared, a survey replaced) deletes its links
+  ## (`job_source_files`, `job_receiver_files`). `job_reached` is a selection's
+  ## first reach of a row, kept only while that selection runs (dropped when it
+  ## ends or another starts), and `job_applied` the file each selection step
+  ## committed. `job_grid` is a fold grid's definition and
   ## `job_bin` its totals per occupied bin, with the error and the signed balance
   ## an inverse change carries. `job_meta` is one row: the gather kind, whether
   ## counts have started, the count and shot-table revisions, the accepted X and
@@ -356,5 +365,6 @@ CREATE INDEX job_applied_content ON job_applied(content_id);
   ## of files in the selection and whether it completed (`selection_files` is its
   ## total, `selection_complete` 1 once every file of it is committed; a rebuild cut
   ## off part way is 0), the grid counted on and the grid shown. A database from
-  ## before step 4 is set aside whole on its first writable open (`storethread`),
-  ## never migrated.
+  ## before step 4, or one of step 4 that lacks a table, column, index or trigger
+  ## of it, is set aside whole on its first writable open (`storethread`), never
+  ## migrated.

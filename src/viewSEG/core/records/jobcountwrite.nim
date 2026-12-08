@@ -66,9 +66,11 @@ type
 
   JobFileCommit* = object
     ## One file of one selection. `ordinal` counts from 0. `files` is the
-    ## selection's length. `failAfter` 1 raises after the owner side, before the
-    ## fold, so a test can see the rollback.
+    ## selection's length. `shotRevision` is the shot table's revision
+    ## (`job_meta.shot_revision`) the file's rows were keyed against. `failAfter` 1
+    ## raises after the owner side, before the fold, so a test can see the rollback.
     token*: int64
+    shotRevision*: int64
     ordinal*: int
     files*: int
     kind*: JobGatherKind
@@ -509,8 +511,25 @@ proc lastOrdinal(db: Database; token: int64): tuple[has: bool; ordinal: int] =
       not st.columnIsNull(1):
     result = (true, int(st.columnInt(1)))
 
+func kindName(kind: JobGatherKind): string =
+  if kind == jgkShot: "shot" else: "receiver"
+
+proc heldInputs(db: Database): tuple[kind: string; shotRevision: int64] =
+  ## The gather kind the project counts ("" before the first commit) and the shot
+  ## table's revision.
+  let st = db.prepare("SELECT gather_kind, shot_revision FROM job_meta WHERE id = 1")
+  if st.step():
+    let kind = if st.columnIsNull(0): "" else: st.columnText(0)
+    result = (kind, st.columnInt(1))
+
+proc bumpRevision(db: Database): int64 =
+  result = db.selectionRev + 1
+  let st = db.prepare("UPDATE job_meta SET count_revision = ?1 WHERE id = 1")
+  st.bindInt(1, result)
+  discard st.step()
+
 proc writeMeta(db: Database; file: JobFileCommit; rev: int64) =
-  let kind = if file.kind == jgkShot: "shot" else: "receiver"
+  let kind = kindName(file.kind)
   let done = if file.ordinal + 1 >= file.files: 1 else: 0
   let st = db.prepare("UPDATE job_meta SET gather_kind = ?1, counts_started = 1, " &
     "count_revision = ?2, selection_token = ?3, selection_file = ?4, " &
@@ -589,6 +608,13 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
       revision: db.selectionRev)
   else:
     db.pruneReached(file.token, others = true)
+  let held = db.heldInputs
+  if held.kind.len > 0 and held.kind != kindName(file.kind):
+    return JobFileResult(status: jfsRejected, why: "the project counts " & held.kind &
+      " gathers", revision: db.selectionRev)
+  if held.shotRevision != file.shotRevision:
+    return JobFileResult(status: jfsRejected, why: "the shot table changed since the " &
+      "file was read", revision: db.selectionRev)
   let rev = db.selectionRev + 1
   let side = sideOf(file.kind)
   let destSide = otherSide(file.kind)
@@ -675,7 +701,9 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
 proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
   ## Commits `file` in one transaction. A failure after the owner side and before
   ## the fold leaves nothing. The same token, step and content sent again does not
-  ## count twice. Not called from inside a transaction.
+  ## count twice. A file of the other gather kind than the project counts, or read
+  ## against another revision of the shot table, is rejected. Not called from
+  ## inside a transaction.
   doAssert not db.inTransaction, "commitJobFile: already in a transaction"
   let why = jobFileProblem(file)
   if why.len > 0:
@@ -783,11 +811,12 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
       if steps.stepOf(b.owner).taken:
         incoming[b.bin] = incoming.getOrDefault(b.bin) - b.fold
     db.putBins(grid, foldChange(jfaAdd, incoming))
-  JobFileResult(status: jfsApplied, revision: db.selectionRev)
+  JobFileResult(status: jfsApplied, revision: db.bumpRevision)
 
 proc removeJobFiles*(db: Database; group: JobFileRemove): seq[JobFileResult] =
   ## Takes each file of `group` off in its own transaction. Only owners
-  ## `job_owner_file` attributes the file to are debited. An unreadable file and
+  ## `job_owner_file` attributes the file to are debited, and a file that debits
+  ## one moves the count revision. An unreadable file and
   ## bytes that are not a counted file change nothing. Not called from inside a
   ## transaction.
   doAssert not db.inTransaction, "removeJobFiles: already in a transaction"

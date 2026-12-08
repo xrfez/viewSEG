@@ -15,7 +15,9 @@
 ## share off for both". Without the old bins under an overwrite of the other side,
 ## "an overwrite of the other side left a replaced shot's bins". Without the prune at
 ## a selection's end, "a finished selection kept its reaches"; without it at a new
-## token, "a new selection kept an earlier selection's reaches".
+## token, "a new selection kept an earlier selection's reaches". Without the kind
+## check, "a receiver gather was counted in a shot project"; without the revision
+## check, "a file read against an older shot table was counted".
 
 import std/[options, os, strutils, tables]
 import viewSEG/core/store/db
@@ -143,6 +145,7 @@ proc main*() =
       doAssert d.scalar("SELECT count(*) FROM job_owner_file") == 0 and
         d.scalar("SELECT count(*) FROM job_bin") == 0 and
         d.scalar("SELECT count_revision FROM job_meta") == 0 and
+        d.scalar("SELECT count(*) FROM job_reached") == 0 and
         d.isNull("SELECT loaded_receivers FROM job_source"),
         "a failure after the owner side left rows"
       discard d
@@ -385,6 +388,30 @@ proc main*() =
       doAssert d.commitJobFile(last).status == jfsApplied
       doAssert d.scalar("SELECT count(*) FROM job_reached") == 0,
         "a finished selection kept its reaches"
+      discard d
+
+    block inputsChecked:
+      # The project's gather kind and the shot table's revision at commit.
+      let d = open(dir / "inputs.vsdb", RecordsAppId, Migrations)
+      let a = d.content(1)
+      let b = d.content(2)
+      d.shot(1000)
+      d.station(8.0, 9.0)
+      doAssert d.commitJobFile(fileOf(1, 0, 1, a, 0,
+        @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1))], @[], @[])).status == jfsApplied
+      let other = d.commitJobFile(recvOf(2, 0, 1, b, 8.0, 9.0, @[b], figures(1, 1, 1), @[]))
+      doAssert other.status == jfsRejected and other.why.find("shot gathers") >= 0,
+        "a receiver gather was counted in a shot project: " & $other
+      d.exec "UPDATE job_meta SET shot_revision = 5"
+      var stale = fileOf(3, 0, 1, b, 0, @[JobKeyedRow(shot: 1000, counts: figures(1, 2, 2))],
+        @[], @[])
+      let late = d.commitJobFile(stale)
+      doAssert late.status == jfsRejected and late.why.find("shot table changed") >= 0,
+        "a file read against an older shot table was counted: " & $late
+      doAssert d.loadedOf(1000) == 1
+      stale.shotRevision = 5
+      doAssert d.commitJobFile(stale).status == jfsApplied
+      doAssert d.loadedOf(1000) == 2
       discard d
   finally:
     removeDir(dir)

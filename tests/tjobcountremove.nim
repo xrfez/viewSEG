@@ -8,7 +8,7 @@
 ## attributed to". With each shot debited a part's `expected` too, "removing one
 ## part of a split receiver took the called pairs off its shots". With every
 ## destination debited, "a remove debited the calls of a shot another file replaced
-## since".
+## since". Without the revision moved, "a remove did not move the count revision".
 
 import std/[os, tables]
 import viewSEG/core/store/db
@@ -102,6 +102,8 @@ proc main*() =
       moved.bins = @[JobBinDelta(bin: 1, fold: 3)]
       let gone = d.removeJobFiles(JobFileRemove(grid: g, files: @[moved]))
       doAssert gone.len == 1 and gone[0].status == jfsApplied, $gone[0]
+      doAssert gone[0].revision == 3 and d.scalar("SELECT count_revision FROM job_meta") == 3,
+        "a remove did not move the count revision"
       doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = 1000") == 0
       doAssert d.scalar("SELECT traces FROM job_source WHERE time_utc_us = 1000") == 0
       doAssert d.flt("SELECT rms_sum FROM job_source WHERE time_utc_us = 1000") == 0.0
@@ -116,6 +118,7 @@ proc main*() =
       doAssert again[0].status == jfsUnknown, $again[0]
       doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = 2000") == 1,
         "repeating a remove changed the file that stayed"
+      doAssert d.scalar("SELECT count_revision FROM job_meta") == 3
       discard d
 
     block disjointReceivers:

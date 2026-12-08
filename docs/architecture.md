@@ -155,22 +155,25 @@ receivers that shot calls. The bins lose it under either switch: an overwrite of
 side resets its rows, never the bins. A call with no bin is counted as not binned, not
 dropped. A row keeps a signed estimated balance. Nothing calls it yet.
 
-One file is committed in one transaction: the links from each owner row to that
-file, the rows on the other side, each field error, the keys reached in the
-selection (kept only while it runs: dropped when it ends or another starts), the fold
-bins and the count revision. Each row on the other side and
-each bin names the owner whose call it is, and follows that owner's decision: an
-owner that skips the file (bytes it already holds) credits nothing there, so a
-two-shot file whose one shot is already in adds only the other. The same step sent
-again writes nothing. A selection that stopped continues at the next file not yet committed.
-Removing a file group debits only owners that file is attributed to, and only their
-calls and bins: a shot another file replaced since lost this file's share then. One part of
-a split receiver comes off without the called pairs another part still holds: the
-receiver and each shot it calls keep their `expected`, and lose only what that part
-saw; the last part takes the called pairs with it. A
-moved copy is the same content. Changed bytes, and a file that could not be read,
-are not debited. Where a later reset or a mixed append means the old share cannot
-be taken back exactly, the amount is charged as error instead of subtracted.
+One file is committed in one transaction: the links from each owner row to that file, the
+rows on the other side, each field error, the keys reached in the selection (kept only while
+it runs: dropped when it ends or another starts), the fold bins and the count revision. Each
+row on the other side and each bin names the owner whose call it is, and follows that
+owner's decision: an owner that skips the file (bytes it already holds) credits nothing
+there, so a two-shot file whose one shot is already in adds only the other. A file of the
+other gather kind than the project counts, or read against another revision of the shot
+table, is refused. The same step sent again writes nothing. A selection that stopped
+continues at the next file not yet committed.
+
+Removing a file group debits only owners that file is attributed to, and only their calls
+and bins: a shot another file replaced since lost this file's share then. One part of a
+split receiver comes off without the called pairs another part still holds: the receiver
+and each shot it calls keep their `expected`, and lose only what that part saw; the last
+part takes the called pairs with it. A moved copy is the same content. Changed bytes, and a
+file that could not be read, are not debited. Where a later reset or a mixed append means
+the old share cannot be taken back exactly, the amount is charged as error instead of
+subtracted. A remove that debits moves the count revision. Deleting a shot or receiver row
+(the shot table cleared, a survey replaced) deletes the file links it held.
 
 ## Trace panels and their roles
 

@@ -7,7 +7,8 @@
 ## cells and parts; deleting a catalogued column removes its cells; deleting a grid
 ## removes its bins. Four components, fractional errors, a count above 32 bits, a
 ## negative time and NULL against zero read back as written. `schemaGaps` names a
-## table and a column of the current steps a database lacks.
+## table and a column of the current steps a database lacks. Deleting an owner row
+## deletes its file links.
 ##
 ## Seen to fail: with no second migration step, a new database has no
 ## `job_source` (`SELECT count(*) FROM sqlite_schema WHERE name = 'job_source'`
@@ -19,7 +20,9 @@
 ## 0/1 check on `selection_complete` removed a flag of 2 committed; without `NOT NULL`
 ## on `selection_files` or on `selection_complete` a NULL committed. Without
 ## `job_owner_file` "job_owner_file is absent or not strict". Without the column
-## check of `schemaGaps`, "a missing column was not named".
+## check of `schemaGaps`, "a missing column was not named". Without the trigger on
+## `job_source`, "a cleared shot table left its shots' file links"; without the one on
+## `job_receiver`, "a removed receiver left its file links".
 
 import std/[options, os, strutils]
 import viewSEG/core/store/db
@@ -335,6 +338,13 @@ proc main*() =
         "a removed content left its owner link"
       doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE content_id = " & $a) == 1,
         "removing one content dropped another owner's file"
+      d.clearShotTable()
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE side = 0") == 0,
+        "a cleared shot table left its shots' file links"
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE side = 1") == 1
+      d.exec "DELETE FROM job_receiver WHERE id = " & $station
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file") == 0,
+        "a removed receiver left its file links"
 
     block lacking:
       # what the current steps define and a database lacks, by name
