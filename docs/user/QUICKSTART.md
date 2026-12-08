@@ -1471,6 +1471,17 @@ from 0.25 to 8, and right-click it for the automatic size again. The size is kep
 session, like the layer's tick. A selected or hovered point is never drawn smaller than the
 items it marks.
 
+**Colour by**, at the top of the Layers list, colours each survey station from the project's
+stored figures. It is for this window only, and is not a saved setting. **Off** leaves the
+theme's colours. **Faults** colours the stations by the stored fault count, **Mean RMS** by
+the mean RMS (the summed RMS divided by the number of samples). **Receivers** or **Sources**,
+and **All traces** or one component (Hydrophone, Vertical, Inline, Crossline), choose which
+figure. A station with no stored count stays the labelled no-data colour. The legend in the
+top-left runs from 0 to the highest value, with a no-data swatch. Point at a station and the
+description adds "faults 8 (error 0.5)" or "mean RMS 2.5 (4 samples)", or "no stored count".
+Another connection's commit recolours the stations. The frame that draws them does not read
+the store.
+
 A shot log whose columns include an X and a Y adds **Shot log** to the list: its shots, as
 diamonds, on their own tick (on when the log is loaded). See [Import a shot log](#import-a-shot-log).
 
@@ -1540,6 +1551,16 @@ others came to is kept, within the memory the fold maps may take); while it runs
 counted last stays, with "updating..." beside the tick, in the legend and in the line under the
 ticks, so a folder still being recorded keeps its map. It goes at once for another survey,
 other bin sizes or another folder.
+
+**Stored fold**, above those ticks, draws the project's stored fold instead of counting the
+files. It uses the grid the project shows, or the grid the counts were made on when none is
+shown, and the folder, the bin size and the azimuth do not change these bins. With no fold
+layer ticked it draws the recorded fold. The legend and the description are that layer's, and
+a bin whose stored error is not zero adds it: "recorded 1 (planned 4) at inline 11, crossline
+21 (error 1.5)", or "3 short of the plan" on the difference. A count past 32 bits is divided
+by one scale for the whole grid, the same scale for the planned and the recorded fold, so the
+difference keeps its sign. A grid of more than four million bins is refused. It is read in
+the background and drawn from that copy; a frame does not read the store.
 
 Under the bin sizes, **Offsets** and **Azimuth sectors** restrict the fold layers to one class
 of offsets or one sector of bearings. Type the edges of the offset classes in the survey's
