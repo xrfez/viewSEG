@@ -9385,14 +9385,9 @@ const
   ReadOnlyShotLog* = "The project is open read-only: the shot log is not saved."
   ShotLogNotStored* = "The shot log is not stored: no project is open."
   ShotLogNotKept* = "The shot log is not kept: the project's database is not open."
-  ShotLogLineBreak* = "The cell was not changed: it cannot hold a line break."
   ShotEditNeedsTable* = "The cell was not changed: a shot log's cells are edited in the " &
     "project's shot table, which holds no shots now."
     ## a cell edit, undo or redo with no shot table to write: the file is input only
-  ShotTimeIsKey* = "a shot's time cannot be edited: it is the shot's key. Correct it in " &
-    "the log file and import the file again"
-    ## why an edit of a GPSTB or Time (UTC) cell is ignored (a re-map drops the undo
-    ## history, so no undo or redo reaches one)
   ColumnsAsLast* = "Columns set as in the last shot log."
 
 proc findShot(state: AppState; id: int): int =
@@ -9633,30 +9628,13 @@ func shotTableListed(state: AppState): bool =
   table != nil and table.view.rows.len > 0
 
 proc editCatalogueCell(state: var AppState; cmd: Command) =
-  ## A cell edit with no loaded log: the column is a catalogue index, the shot is named
-  ## by `logTime`. A time column is the shot's key and is not written.
+  ## A cell edit with no loaded log, checked by `catalogueEdit`.
   let table = shotTableView(state)
-  if table == nil or cmd.logTime.isNone:
-    state.log.add(sevWarning, "shot log", NoShot)
-    return
-  let row = table.view.rowOfTime(cmd.logTime.get)
-  if row < 0 or row >= table.ids.len:
-    state.log.add(sevWarning, "shot log", NoShot)
-    return
-  if cmd.logCol < 0 or cmd.logCol >= table.columns.len:
-    state.log.add(sevWarning, "shot log",
-      "The cell was not changed: that column is not in the shot table.")
-    return
-  let column = table.columns[cmd.logCol]
-  if roleOf(column) in {crTime, crGpsMicros}:
-    state.ignore(cmd, ShotTimeIsKey)
-    return
-  if '\n' in cmd.logCell or '\r' in cmd.logCell:
-    state.ignore(cmd, ShotLogLineBreak)
-    return
-  let role = roleOf(column)
-  editShotTableCell(state, table.ids[row], column,
-    table[].shownCell(row, role, column.name), cmd.logCell)
+  let e = if table == nil: CatalogueEdit(why: NoShot)
+          else: table[].catalogueEdit(cmd.logTime, cmd.logCol, cmd.logCell)
+  if e.refused: state.ignore(cmd, e.why)
+  elif e.why.len > 0: state.log.add(sevWarning, "shot log", e.why)
+  else: editShotTableCell(state, e.shot, e.column, e.before, cmd.logCell)
 
 proc editShotCellCmd(state: var AppState; cmd: Command) =
   let noLog = cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len
@@ -9684,8 +9662,7 @@ proc editShotCellCmd(state: var AppState; cmd: Command) =
     let (role, name) = state.tableColumn(cmd.logIndex, cmd.logCol)
     let column = table[].columnOf(role, name)
     if column.role.len == 0 and column.name.len == 0:
-      state.log.add(sevWarning, "shot log",
-        "The cell was not changed: that column is not in the shot table.")
+      state.log.add(sevWarning, "shot log", NoTableColumn)
       return
     editShotTableCell(state, table.ids[row], column, table[].shownCell(row, role, name),
       cmd.logCell)

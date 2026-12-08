@@ -69,6 +69,12 @@
 ## writes no other shot, and a time the table lacks writes nothing. Seen to fail:
 ## with `logTime` not looked at, "the shot at that time was not edited"; with the
 ## refusal left out, "a shot not in the table was not refused".
+##
+## With no loaded log, a cell edit names its column by the table's catalogue and its shot
+## by time (`catalogueEdit`). Seen to fail, each check removed alone: the time's absence
+## (UnpackDefect), a time the table lacks and a column past the catalogue (IndexDefect),
+## the time's column ("a time column was edited"), the line break ("a line break was
+## written").
 
 import std/[math, options, os, strutils]
 import std/importutils
@@ -311,6 +317,28 @@ proc main*() =
     doAssert st.timesSaid(ShotTimeIsKey) == before + 1, "a Time (UTC) cell edit was not refused"
     doAssert st.settle(st.jobs.active.len == 0 and st.shotCell(0, 0, note) == "alpha")
     discard st.shutdown()
+
+  block catalogue_edit_checks:
+    # a cell edit with no loaded log names its column by the catalogue and its shot by
+    # time (`catalogueEdit`): each check alone
+    var v = ShotTableView(ids: @[11'i64, 22], columns: @[ShotColumn(role: $crGpsMicros),
+      ShotColumn(role: $crTime), ShotColumn(name: "note")])
+    v.view.rows = @[Shot(timeUtcUs: some(100'i64), texts: @["", "", "alpha"]),
+      Shot(timeUtcUs: some(200'i64), texts: @["", "", "beta"])]
+    let ok = v.catalogueEdit(some(200'i64), 2, "gamma")
+    doAssert ok.why.len == 0 and not ok.refused and ok.shot == 22 and
+      ok.column.name == "note" and ok.before == "beta", "the edit was not asked: " & ok.why
+    doAssert v.catalogueEdit(none(int64), 2, "x").why == NoShot, "an edit without a time"
+    doAssert v.catalogueEdit(some(150'i64), 2, "x").why == NoShot, "a time the table lacks"
+    for col in [-1, 3]:
+      let e = v.catalogueEdit(some(100'i64), col, "x")
+      doAssert e.why == NoTableColumn and not e.refused, "column " & $col & ": " & e.why
+    for col in [0, 1]:
+      let e = v.catalogueEdit(some(100'i64), col, "x")
+      doAssert e.why == ShotTimeIsKey and e.refused, "a time column was edited: " & e.why
+    for cell in ["a\nb", "a\rb"]:
+      let e = v.catalogueEdit(some(100'i64), 2, cell)
+      doAssert e.why == ShotLogLineBreak and e.refused, "a line break was written: " & e.why
 
   block edit_by_time:
     # a command names its shot by time: a row number gone stale writes nothing else

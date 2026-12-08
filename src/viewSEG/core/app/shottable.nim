@@ -83,6 +83,12 @@ const
   EditBusy* = "The last cell edit is still being written."
   NoShot* = "The cell was not changed: the shot is no longer in the shot table."
   CellBreak* = "The cell was not changed: it cannot hold a line break or a tab."
+  NoTableColumn* = "The cell was not changed: that column is not in the shot table."
+  ShotLogLineBreak* = "The cell was not changed: it cannot hold a line break."
+  ShotTimeIsKey* = "a shot's time cannot be edited: it is the shot's key. Correct it in " &
+    "the log file and import the file again"
+    ## why an edit of a GPSTB or Time (UTC) cell is ignored (a re-map drops the undo
+    ## history, so no undo or redo reaches one)
 
 func nanOf(v: Option[float64]): float64 {.inline.} =
   if v.isSome: v.get else: NaN
@@ -257,6 +263,32 @@ func shownCell*(v: ShotTableView; row: int; role: ColumnRole; name: string): str
   let col = v.columnFor(role, name)
   if col >= 0 and col < shot.texts.len and shot.texts[col].len > 0: return shot.texts[col]
   fieldText(shot, role)
+
+type CatalogueEdit* = object
+  ## A cell edit with no loaded log, checked against one view (`catalogueEdit`): the
+  ## shot, the column and the cell as shown, or why nothing is asked.
+  why*: string ## "" when the edit can be asked
+  refused*: bool ## `why` refuses the command: a time column or a line break
+  shot*: int64
+  column*: ShotColumn
+  before*: string
+
+func catalogueEdit*(v: ShotTableView; time: Option[int64]; col: int;
+    cell: string): CatalogueEdit =
+  ## The edit of `cell` into catalogue column `col` (an index into `columns`) of the
+  ## shot whose time is `time`. `NoShot` without a time or with one the table does not
+  ## hold; `NoTableColumn` past the catalogue. A time column is the shot's key
+  ## (`ShotTimeIsKey`) and a cell holds no line break (`ShotLogLineBreak`): both refuse.
+  if time.isNone: return CatalogueEdit(why: NoShot)
+  let row = v.view.rowOfTime(time.get)
+  if row < 0 or row >= v.ids.len: return CatalogueEdit(why: NoShot)
+  if col < 0 or col >= v.columns.len: return CatalogueEdit(why: NoTableColumn)
+  let column = v.columns[col]
+  let role = roleOf(column)
+  if role in {crTime, crGpsMicros}: return CatalogueEdit(why: ShotTimeIsKey, refused: true)
+  if '\n' in cell or '\r' in cell:
+    return CatalogueEdit(why: ShotLogLineBreak, refused: true)
+  CatalogueEdit(shot: v.ids[row], column: column, before: v.shownCell(row, role, column.name))
 
 type TableRows = object
   table: ref ShotTableView
