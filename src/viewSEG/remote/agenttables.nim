@@ -1,8 +1,8 @@
 ## `state`'s table parts for an agent, paged so that an answer stays small: the
 ## first-break picks and the geometry of the record shown, as tables of numbers
 ## (`picks` and `geometry`: a row per trace, as the program holds the values,
-## with a `summary`), and the flagged survey stations. Nothing here changes the
-## state or reads a file.
+## with a `summary`), the flagged survey stations, and the trace rules and station
+## moves in effect. Nothing here changes the state or reads a file.
 ##
 ## The row builders (`picksTable`, `geometryTable`) take plain data; `picksPart`
 ## and `geometryPart` take the values from the `AppState`, or say in a sentence why
@@ -29,11 +29,17 @@
 ## The part `flaggedStations` (`flaggedStationsPart`) pages the station lines the latest
 ## Import survey report flags, in report order, with the same paging fields and the number
 ## of rows of each survey file.
+##
+## The parts `traceRules` (`traceRulesPart`) and `stationMoves` (`stationMovesPart`) page the
+## project's two lists in the order it holds them (station first), with the same paging
+## fields. `kept` says whether the list is "kept" in the project, "not kept" (its last write
+## failed) or "session only", and `notes` why.
 
 import std/[algorithm, hashes, json, math, options, strutils]
 import parseSEG
-import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, session, state]
-import ../core/app/jobcountpoll
+import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, rulewords, session,
+  state, stationmoves, tracerules]
+import ../core/app/[jobcountpoll, listsync]
 from ../core/numbertext import toFloatGuarded
 import ../core/records/jobcountread
 
@@ -159,6 +165,69 @@ func flaggedStationsPart*(report: JoinReport; page: Page): JsonNode =
     $total & " rows)"
   result = %*{"files": files, "rows": rows, "revision": report.serial, "notes": notes}
   for k, v in paging(total, page, rows.len).pairs: result[k] = v
+
+# ------------------------------------------- trace rules, station moves --
+
+proc listPart(state: AppState; part: ListPart; total: int; changed: bool; page: Page;
+    rows: JsonNode): JsonNode =
+  ## The fields the two list parts share. `changed`: the list in effect is not the project's.
+  var kept = "session only"
+  var notes: seq[string] = @[]
+  let unkept = state.listSync.unkept(part)
+  let noId = noIdNotice(state.project.doc.id, state.inProject and not state.project.readOnly)
+  if unkept.len > 0:
+    kept = "not kept"
+    notes.add "these " & $part & " were not kept in the project (" & unkept &
+      "): they hold for this run, and the next change tries again"
+  elif not state.inProject:
+    notes.add "no project is open: these " & $part & " hold for this run only"
+  elif state.project.readOnly:
+    notes.add "the project is read-only: a change of its " & $part & " holds for this run only"
+  elif noId.len > 0: notes.add noId
+  elif changed:
+    notes.add "changes made below the keep level are in this list for this run only: the " &
+      "project's own " & $part & " are without them"
+  else: kept = "kept"
+  if state.listSync.opening: notes.add StillOpeningWords
+  if total > 0 and page.limit == 0:
+    notes.add "no rows are given unless the part is named in `parts`"
+  elif total > 0 and rows.len == 0:
+    notes.add "offset " & $page.offset & " is past the last row (" & $total & " rows)"
+  result = %*{"kept": kept, "rows": rows, "notes": notes}
+  for k, v in paging(total, page, rows.len).pairs: result[k] = v
+
+proc traceRulesPart*(state: AppState; page: Page): JsonNode =
+  ## The trace rules in effect, `page` of them, a row each as the Trace rules window words it
+  ## (`from`: UTC seconds, null for all records), with the paging fields, `kept` and `notes`.
+  ## A page limit of 0 gives no rows.
+  let rules = state.traceRules
+  var rows = newJArray()
+  for i in pageOf(rules.len, page):
+    let r = rules[i]
+    rows.add %*{"line": r.station.line, "point": r.station.point, "index": int(r.station.index),
+      "station": stationWords(r.station), "component": r.component, "kind": $r.kind,
+      "on": r.on, "always": r.always, "from": (if r.always: newJNull() else: %r.fromTime),
+      "rule": ruleWords(r), "applies": appliesWords(r)}
+  state.listPart(lpRules, rules.len, rules != state.project.doc.traceRules, page, rows)
+
+proc stationMovesPart*(state: AppState; page: Page): JsonNode =
+  ## The station moves in effect, `page` of them, a row each with what the Project window
+  ## shows: the receiver station, from when it holds (`from`: UTC seconds, null for every
+  ## trace), the position moved to (`x`, `y` and `elev` in `unit`; `elev` null when not
+  ## given) and the note. Then the paging fields, `kept` and `notes`. A page limit of 0 gives
+  ## no rows.
+  let moves = state.stationMoves
+  let unit = state.stationMoveUnit.abbreviation
+  var rows = newJArray()
+  for i in pageOf(moves.len, page):
+    let m = moves[i]
+    rows.add %*{"line": m.station.line, "point": m.station.point,
+      "index": int(m.station.index), "station": stationWords(m.station),
+      "from": (if m.fromTime.isSome: %m.fromTime.get else: newJNull()),
+      "applies": (if m.fromTime.isSome: "from " & utcWords(m.fromTime.get) else: "every trace"),
+      "x": m.x, "y": m.y, "elev": (if m.elev.isSome: %m.elev.get else: newJNull()),
+      "unit": unit, "note": m.note}
+  state.listPart(lpMoves, moves.len, moves != state.project.doc.stationMoves, page, rows)
 
 # ---------------------------------------------------------------- picks --
 

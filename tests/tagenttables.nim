@@ -44,6 +44,12 @@
 ## With the flagged stations given every row from the offset whatever the page's limit, the
 ## overview check; with any of their three `notes` left out, the check of that reply.
 ##
+## The trace rule and station move parts, seen to fail: without them, "parts: each is one of";
+## with the list in the `project` part again, "the project part still lists the rules"; with
+## each branch of `kept` and its note removed in turn (a failed write, no project, read-only,
+## no id, a change below keep, still opening), the check of that case; without the past-the-end note or the
+## named-in-parts note, the check of that reply.
+##
 ## The stored job counts (`jobCounts`): pending, unavailable and failed say so in words;
 ## an empty table says no counts yet, a stale cursor says to start again; a page gives the
 ## CSV's columns and values, its revision, the summary and a `next` that binds the question
@@ -64,7 +70,7 @@
 ## that one lands: without it, "a call made while its read was under way had no read after
 ## it".
 
-import std/[atomics, json, math, monotimes, options, os, sequtils, strutils]
+import std/[atomics, importutils, json, math, monotimes, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
@@ -74,9 +80,11 @@ import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
+import viewSEG/core/[agentlevel, tracerules]
+import viewSEG/core/app/listsync
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
-import utils/[breakfiles, fixtures, waiting]
+import utils/[breakfiles, fixtures, listprojects, waiting]
 
 const
   FirstBreakGuide = staticRead("../docs/user/prompts/check-first-breaks.md")
@@ -248,6 +256,116 @@ proc jobCountTables() =
   doAssert chained.reading, "a call made while its read was under way had no read after it"
   doAssert chained.landed(th, box)
   doAssert th.stop()
+
+proc listParts() =
+  ## The `traceRules` and `stationMoves` parts: rows only when named, paged, and what is
+  ## kept of the list.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    st.rememberFilesIn(config)
+    proc ask(arguments: string): JsonNode =
+      let answer = st.stateReport(Frontend(), arguments)
+      doAssert not answer.isError, answer
+      answer.body
+    proc part(name: string; more = ""): JsonNode =
+      ask("{\"parts\":[\"" & name & "\"]" & more & "}")[name]
+    proc move(line: float64; origin = coWindow) =
+      st.apply Command(kind: ckStationMove, origin: origin, moveLine: line, movePoint: 1,
+        moveX: 10 * line, moveY: 2)
+    proc rule(line: float64) =
+      st.apply Command(kind: ckTraceRule, ruleLine: line, rulePoint: 1, ruleComponent: 2,
+        ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
+    const Names = ["traceRules", "stationMoves"]
+
+    # no project open
+    for name in Names:
+      let p = part(name)
+      doAssert p["total"] == %0 and p["rows"].len == 0 and p["kept"] == %"session only" and
+        "no project is open" in $p["notes"], name & " with no project: " & $p
+    doAssert not ask("""{"parts":["project"]}""")["project"].hasKey("traceRules"),
+      "the project part still lists the rules"
+
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
+    for i in 1 .. 3:
+      move(float64(i))
+      rule(float64(i))
+    st.apply Command(kind: ckStationMove, moveLine: 3, movePoint: 1, moveX: 31, moveY: 4,
+      moveHasFrom: true, moveFrom: 1_772_323_200, moveHasElev: true, moveElev: 7,
+      moveNote: "re-laid")
+    let all = ask("{}")
+    for (name, total) in [("traceRules", 3), ("stationMoves", 4)]:
+      let o = all[name]
+      doAssert o["total"] == %total and o["rows"].len == 0 and o["returned"] == %0 and
+        o["kept"] == %"kept" and "named in `parts`" in $o["notes"] and o["next"].kind == JNull,
+        name & " in the overview: " & $o
+      let first = part(name, ",\"rows\":2")
+      doAssert first["rows"].len == 2 and first["next"] == %2 and first["total"] == %total and
+        first["limit"] == %2 and first["notes"].len == 0, name & ": " & $first
+      let second = part(name, ",\"rows\":2,\"offset\":2")
+      doAssert second["rows"][0]["line"] == %3.0, name & " the second page: " & $second
+      let past = part(name, ",\"offset\":9")
+      doAssert past["rows"].len == 0 and "past the last row" in $past["notes"], $past
+      doAssert part(name)["limit"] == %DefaultRows
+    let r = part("traceRules")["rows"][0]
+    doAssert r == %*{"line": 1.0, "point": 1.0, "index": 0, "station": "1/1", "component": 2,
+      "kind": $rkKilled, "on": true, "always": true, "from": nil, "rule": "Killed",
+      "applies": "All records"}, $r
+    let moves = part("stationMoves")["rows"]
+    doAssert moves[2] == %*{"line": 3.0, "point": 1.0, "index": 0, "station": "3/1",
+      "from": nil, "applies": "every trace", "x": 30.0, "y": 2.0, "elev": nil, "unit": "",
+      "note": ""}, $moves[2]
+    doAssert moves[3] == %*{"line": 3.0, "point": 1.0, "index": 0, "station": "3/1",
+      "from": 1_772_323_200.0, "applies": "from " & utcWords(1_772_323_200), "x": 31.0,
+      "y": 4.0, "elev": 7.0, "unit": "", "note": "re-laid"}, $moves[3]
+
+    # an agent's move below keep is in effect for the run, and not the project's
+    st.agentLevel = alChange
+    move(8, coAgent)
+    let held = part("stationMoves")
+    doAssert held["total"] == %5 and held["kept"] == %"session only" and
+      "below the keep level" in $held["notes"], "an agent's move at change: " & $held
+    doAssert part("traceRules")["kept"] == %"kept", "the rules were not touched"
+
+    # a write that fails marks the list it was of
+    st.apply Command(kind: ckCloseProject)
+    st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "not opened again"
+    var other = lockWrites(st.recordsFile)
+    move(9)
+    doAssert st.settle(st.listSync.unkept(lpMoves).len > 0), "the write did not fail"
+    let failed = part("stationMoves")
+    doAssert failed["kept"] == %"not kept" and "were not kept in the project" in
+      $failed["notes"], "a failed write: " & $failed
+    doAssert ask("{}")["stationMoves"]["kept"] == %"not kept"
+    doAssert part("traceRules")["kept"] == %"kept", "a failed moves write marked the rules"
+    unlockWrites(other)
+    st.apply Command(kind: ckCloseProject)
+
+    # a project with no id, and a read-only one
+    makeIdless(fx.dir / "idless", fx.dir / "idlessConfig")
+    st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "idless")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "the id-less one"
+    for name in Names:
+      let p = part(name)
+      doAssert p["kept"] == %"session only" and NoIdKept in p["notes"].elems.mapIt(it.getStr),
+        name & " of an id-less project: " & $p
+    privateAccess(AppState)
+    st.project.readOnly = true
+    for name in Names:
+      let p = part(name)
+      doAssert p["kept"] == %"session only" and "read-only" in $p["notes"],
+        name & " of a read-only project: " & $p
+    # while the database is still opening, the lists are not read yet
+    st.project.readOnly = false
+    st.lists.restart(StoreId(99), project = true)
+    for name in Names:
+      let p = part(name)
+      doAssert StillOpeningWords in p["notes"].elems.mapIt(it.getStr),
+        name & " while opening: " & $p
+    st.shutdown()
 
 proc main*() =
   let page = Page(offset: 0, limit: 100)
@@ -1025,6 +1143,7 @@ proc main*() =
       doAssert again.positionWhy.len == 0 and again.positionOff == 0 and again.movedAgree == 1,
         "the filter on again: " & $again
 
+  listParts()
   jobCountTables()
   echo "tagenttables: ok"
 

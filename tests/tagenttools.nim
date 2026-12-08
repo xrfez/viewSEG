@@ -68,7 +68,9 @@
 ## "accepted {\"rows\":5}"; counting the parts of a call that names none, the same; without the
 ## refusal of an offset over two tables, "accepted" that call. With the shortcuts list left in
 ## every reply, "the overview lists the shortcuts". With the flagged stations given a page in the
-## overview, or the picks and geometry, the overview passes its byte bound.
+## overview, or the picks and geometry, the overview passes its byte bound. With the two list parts not table parts, "refused" a
+## call that pages one. With a list part left out of the descriptions of `rows` and `offset`,
+## "State does not say that ..."; out of the tool's description, "State does not describe".
 ## Without the remove-job annotation, cancel job advertised and decoded queuedOnly.
 ## Without the waiting removal check, remove job at Change removed shot-log saves and
 ## output writes with either queuedOnly value.
@@ -633,6 +635,11 @@ proc main*() =
         for key in ["offset", "rows"]:
           doAssert "`flaggedStations`" in props[key]["description"].getStr,
             "State does not say that " & key & " pages the flagged stations"
+          for part in ["`traceRules`", "`stationMoves`"]:
+            doAssert part in props[key]["description"].getStr,
+              "State does not say that " & key & " pages " & part
+        for part in ["`traceRules`", "`stationMoves`"]:
+          doAssert part in t["description"].getStr, "State does not describe " & part
         let description = t["description"].getStr
         doAssert "paged the same way" in description and "`path`" in description and
           "shortcutCount" in description, "State does not describe the flagged station reply"
@@ -1485,11 +1492,14 @@ proc main*() =
     for bad in ["""{"rows":5}""", """{"offset":0}""", """{"parts":["survey"],"rows":5}""",
         """{"parts":["survey"],"offset":1}""",
         """{"parts":["picks","flaggedStations"],"offset":1}""",
-        """{"parts":["geometry","picks"],"offset":1}"""]:
+        """{"parts":["geometry","picks"],"offset":1}""",
+        """{"parts":["traceRules","stationMoves"],"offset":1}"""]:
       doAssert st.stateReport(fe, bad).isError, "accepted " & bad
     for good in ["""{"parts":["flaggedStations"],"offset":1,"rows":5}""",
         """{"parts":["survey","geometry"],"offset":1}""",
-        """{"parts":["picks","flaggedStations"],"offset":0,"rows":5}"""]:
+        """{"parts":["picks","flaggedStations"],"offset":0,"rows":5}""",
+        """{"parts":["traceRules"],"offset":1,"rows":2000}""",
+        """{"parts":["stationMoves"],"offset":1,"rows":2000}"""]:
       doAssert not st.stateReport(fe, good).isError, "refused " & good
     let overview = st.stateReport(fe, "{}").body["program"]
     doAssert not overview.hasKey("shortcuts"), "the overview lists the shortcuts"

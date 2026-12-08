@@ -1,5 +1,5 @@
 ## The words a trace rule is listed in: the edit, and where it applies. The Trace rules
-## window's cells and the agent's `project` state say it the same way.
+## window's cells and the agent's `traceRules` state say it the same way.
 
 import std/strutils
 import processing, state, tracerules

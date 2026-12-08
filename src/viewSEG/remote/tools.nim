@@ -31,7 +31,7 @@ import std/[algorithm, base64, json, math, monotimes, os, sequtils, sets, struti
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
   mapunits, optiondocs,
-  pickstrip, properties, reportdocs, rulewords, shortcuts, shotlogsps, state, traceorder,
+  pickstrip, properties, reportdocs, shortcuts, shotlogsps, state, traceorder,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/jobcountcommit import NothingSelected, clearRefusal, jobCountQuestion
@@ -82,8 +82,7 @@ const
     StatePart(name: "plots",
       about: "The analysis windows (New plot), with their settings and numbers.", args: @["limit"]),
     StatePart(name: "project",
-      about: "The open project, its data folders and survey, the trace rules and the grid " &
-        "folders."),
+      about: "The open project, its data folders and survey, and the grid folders."),
     StatePart(name: "properties",
       about: "The properties of the file the Seismic window shows."),
     StatePart(name: "compare",
@@ -102,6 +101,12 @@ const
       args: @["panel", "only"], table: true),
     StatePart(name: "flaggedStations",
       about: "The stations the last Import survey report flags, a row per station line.",
+      table: true),
+    StatePart(name: "traceRules",
+      about: "The project's trace rules, a row per rule, and whether the list is kept.",
+      table: true),
+    StatePart(name: "stationMoves",
+      about: "The project's station moves, a row per move, and whether the list is kept.",
       table: true),
     StatePart(name: "agent",
       about: "The agent level, what each class of command may do and the writes waiting for an " &
@@ -315,8 +320,11 @@ proc toolList*(): string =
         "`summary`, and a sentence in place of rows when there are none to give. " &
         "`flaggedStations` is a table of the stations the last Import survey report flags, " &
         "paged the same way: each row gives the survey file's imported `path` and the station " &
-        "line as `words`, and `files` each file's number of rows. All parts unless some are " &
-        "named. `picks`, `geometry` and `flaggedStations` give their rows only when named; " &
+        "line as `words`, and `files` each file's number of rows. `traceRules` and " &
+        "`stationMoves` are tables of the project's trace rules and station moves in effect, " &
+        "paged the same way, each with `kept` (\"kept\", \"not kept\" or \"session only\") " &
+        "and `notes` saying why. All parts unless some are named. `picks`, `geometry`, " &
+        "`flaggedStations`, `traceRules` and `stationMoves` give their rows only when named; " &
         "`rows` and `offset` are refused when none of them is named, and a non-zero `offset` " &
         "when more than one is. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
@@ -343,11 +351,11 @@ proc toolList*(): string =
          "description": "for `picks` and `geometry`: the panel whose record they are of " &
            "(default 1)"},
        "offset": {"type": "integer", "minimum": 0,
-         "description": "for `picks`, `geometry` and `flaggedStations`: the first row of " &
-           "the page (default 0)"},
+         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules` and " &
+           "`stationMoves`: the first row of the page (default 0)"},
        "rows": {"type": "integer", "minimum": 1, "maximum": MaxRows,
-         "description": "for `picks`, `geometry` and `flaggedStations`: the rows in a page " &
-           "(default " &
+         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules` and " &
+           "`stationMoves`: the rows in a page (default " &
            $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
        "only": {"type": "string", "enum": allFilters,
          "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
@@ -1528,15 +1536,8 @@ proc projectJson(state: AppState; limit: int): JsonNode =
     for c in state.earlierOf(state.sessions[shown].path):
       earlier.add %*{"key": c.doc, "kept": keptWords(c.edits), "traces": c.traces,
         "opened": $c.opened, "unconfirmed": c.unconfirmed}
-  var kept = newJArray() # the trace rules, as the Trace rules window lists them
-  for r in state.traceRules:
-    kept.add %*{"line": r.station.line, "point": r.station.point, "index": int(r.station.index),
-      "station": stationWords(r.station), "component": r.component, "kind": $r.kind,
-      "on": r.on, "always": r.always, "from": (if r.always: newJNull() else: %r.fromTime),
-      "rule": ruleWords(r), "applies": appliesWords(r)}
   if not state.inProject:
-    return %*{"open": false, "opening": state.projectOpening, "earlierOutputs": earlier,
-      "traceRules": kept}
+    return %*{"open": false, "opening": state.projectOpening, "earlierOutputs": earlier}
   var folders = newJArray()
   for i, d in p.doc.data:
     let look = if i < p.folders.len: p.folders[i] else: PlaceLook()
@@ -1558,7 +1559,7 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       "restoreMs": p.restoreMs, "missingGrids": state.missingGridsJson},
     "displayPresets": (if p.doc.hasPresets: p.doc.displayPresets.len else: -1),
     "filters": p.doc.hasProcessing, "opening": state.projectOpening,
-    "earlierOutputs": earlier, "traceRules": kept, "gridFolders": state.gridFolders}
+    "earlierOutputs": earlier, "gridFolders": state.gridFolders}
 
 proc vendorMapsJson(state: AppState): JsonNode =
   ## The `vendorMaps` part: the folders maps are loaded from, in order of
@@ -1861,6 +1862,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "geometry" in wanted: r["geometry"] = state.geometryPart(table)
   if "flaggedStations" in wanted:
     r["flaggedStations"] = flaggedStationsPart(state.surveyImportReport, table.page)
+  if "traceRules" in wanted: r["traceRules"] = state.traceRulesPart(table.page)
+  if "stationMoves" in wanted: r["stationMoves"] = state.stationMovesPart(table.page)
   if "jobCounts" in wanted:
     r["jobCounts"] =
       if counts != nil: counts
@@ -1890,8 +1893,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   textResult($r)
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
-  ## The `state` tool. Its table parts (picks, geometry, flaggedStations) give rows, paged,
-  ## only when named; the shortcuts list is given only when `program` is named.
+  ## The `state` tool. Its table parts (picks, geometry, flaggedStations, traceRules,
+  ## stationMoves) give rows, paged, only when named; the shortcuts list is given only when `program` is named.
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
