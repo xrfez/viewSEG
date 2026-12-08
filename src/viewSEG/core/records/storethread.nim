@@ -628,6 +628,7 @@ proc applyJob(db: Database; job: sink JobPayload; ans: var Answer) =
       job.hasReceiverTemplate)
   of joClearSurvey: db.clearSurveyRows()
   of joCommitFile: ans.jobFile = db.commitJobFile(job.fileCommit)
+  of joRemoveFiles: ans.jobFiles = db.removeJobFiles(job.fileRemove)
 
 proc jobTurn(w: var Worker; q: var Queued) =
   ## One job-table write for the store the request names. Refused, and nothing

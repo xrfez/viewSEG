@@ -1,11 +1,17 @@
-## Commits one file's job counts through an open `Database`. `commitJobFile` is
-## one transaction (`BEGIN IMMEDIATE`, then `COMMIT`; an exception rolls it back).
-## Do not call it from inside a transaction.
+## Commits one file's job counts, and takes a file group off, through an open
+## `Database`. Each exported proc is one transaction (`BEGIN IMMEDIATE`, then
+## `COMMIT`; an exception rolls it back). Do not call one from inside a transaction.
 ##
 ## A commit writes the owner and content links, the opposite-side rows, each field
 ## error, the reached keys, the fold bins and the count revision together. `decide`
 ## reads the stored file set from `job_owner_file`. Sending the same selection step
 ## again writes nothing. A selection continues at the next step not yet committed.
+##
+## A remove debits only owners that table attributes the file to. One part of a
+## split receiver comes off without the called pairs the other part still holds.
+## A moved copy is the same content. Changed bytes and a file that could not be
+## read are not debited. A destination reset after the file was counted, and a
+## mixed append, are charged as error instead of subtracted.
 
 import std/[sets, tables]
 import ../store/db
@@ -62,6 +68,20 @@ type
     bins*: seq[JobBinDelta]
     failAfter*: int
 
+  JobRemoveFile* = object
+    ## One file of a group to take off. `path` is not its identity: a moved copy
+    ## keeps `content`. `readable` false debits nothing.
+    content*: ContentId
+    readable*: bool
+    path*: string
+    owners*: seq[JobKeyedRow]
+    destinations*: seq[JobKeyedRow]
+    bins*: seq[JobBinDelta]
+
+  JobFileRemove* = object
+    grid*: int64
+    files*: seq[JobRemoveFile]
+
 const
   CompKinds = [ckHydrophone, ckVertical, ckInline, ckCrossline]
   Faults = [qfHeaderDead, qfAllZero, qfConstant, qfClipped, qfSpiky, qfDcOffset,
@@ -99,6 +119,18 @@ func jobFileProblem*(file: JobFileCommit): string =
   for row in file.destinations:
     if file.kind == jgkShot and (notFinite(row.line) or notFinite(row.point)):
       return "a destination station is not finite"
+
+func jobRemoveProblem*(group: JobFileRemove): string =
+  ## Why `group` is not a whole remove; "" when it is.
+  for file in group.files:
+    if file.readable and int64(file.content) == 0:
+      return "a file has no content"
+    for row in file.owners:
+      if notFinite(row.line) or notFinite(row.point):
+        return "an owner station is not finite"
+    for row in file.destinations:
+      if notFinite(row.line) or notFinite(row.point):
+        return "a destination station is not finite"
 
 proc sourceId(db: Database; time: int64): int64 =
   let st = db.prepare("SELECT id FROM job_source WHERE time_utc_us = ?1")
@@ -319,6 +351,14 @@ proc addLink(db: Database; side, owner, content, rev: int64) =
   st.bindInt(4, rev)
   discard st.step()
 
+proc dropLink(db: Database; side, owner, content: int64) =
+  let st = db.prepare("DELETE FROM job_owner_file WHERE side = ?1 AND owner_id = ?2 " &
+    "AND content_id = ?3")
+  st.bindInt(1, side)
+  st.bindInt(2, owner)
+  st.bindInt(3, content)
+  discard st.step()
+
 proc markReached(db: Database; token: int64; side, owner: int64) =
   let st = db.prepare("INSERT OR IGNORE INTO job_reached(token, side, owner_id) " &
     "VALUES(?1, ?2, ?3)")
@@ -436,6 +476,40 @@ proc writeMeta(db: Database; file: JobFileCommit; rev: int64) =
   st.bindInt(7, file.grid)
   discard st.step()
 
+proc charge(stored: var JobStoredRow; incoming: JobCountRow) =
+  stored.errors.expected += abs(incoming.expected.float64)
+  stored.errors.loaded += abs(incoming.loaded.float64)
+  proc one(err: var JobTraceErrors; c: JobTraceCounts) =
+    err.traces += abs(c.traces.float64)
+    err.unusable += abs(c.unusable.float64)
+    err.nonKilled += abs(c.nonKilled.float64)
+    for f in Faults:
+      err.faults[f] += abs(c.faults[f].float64)
+    err.rmsSum += abs(c.rmsSum)
+    err.rmsCount += abs(c.rmsCount.float64)
+  one(stored.errors.all, incoming.all)
+  for kind in CompKinds:
+    one(stored.errors.components[kind], incoming.components[kind])
+
+proc negated(row: JobCountRow): JobCountRow =
+  result = row
+  result.expected = -row.expected
+  result.loaded = -row.loaded
+  proc one(c: var JobTraceCounts) =
+    c.traces = -c.traces
+    c.unusable = -c.unusable
+    c.nonKilled = -c.nonKilled
+    for f in Faults:
+      c.faults[f] = -c.faults[f]
+    c.rmsSum = -c.rmsSum
+    c.rmsCount = -c.rmsCount
+  one(result.all)
+  for kind in CompKinds:
+    one(result.components[kind])
+
+proc subtractOf(stored: JobStoredRow; incoming: JobCountRow): JobStoredRow =
+  applied(stored, rowChange(stored, jraAdd, negated(incoming)))
+
 proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   let prior = db.appliedContent(file.token, file.ordinal)
   if prior.found:
@@ -535,3 +609,107 @@ proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
     return JobFileResult(status: jfsRejected, why: why)
   db.transaction:
     result = db.commitInside(file)
+
+type OwnerLink = object
+  side, owner, rev: int64
+
+proc linksOf(db: Database; content: int64): seq[OwnerLink] =
+  let st = db.prepare("SELECT side, owner_id, contribution_rev FROM job_owner_file " &
+    "WHERE content_id = ?1")
+  st.bindInt(1, content)
+  while st.step():
+    result.add OwnerLink(side: st.columnInt(0), owner: st.columnInt(1),
+      rev: st.nOr0(2))
+
+proc attributed(db: Database; content, side, owner: int64): tuple[yes: bool; rev: int64] =
+  let st = db.prepare("SELECT contribution_rev FROM job_owner_file WHERE content_id = ?1 " &
+    "AND side = ?2 AND owner_id = ?3")
+  st.bindInt(1, content)
+  st.bindInt(2, side)
+  st.bindInt(3, owner)
+  if st.step():
+    (true, st.nOr0(0))
+  else:
+    (false, 0)
+
+proc partIncoming(incoming: JobCountRow; others: int): JobCountRow =
+  result = incoming
+  if others > 0:
+    result.expected = 0
+
+proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult =
+  let links = db.linksOf(int64(file.content))
+  if links.len == 0:
+    return JobFileResult(status: jfsUnknown, why: "the file's bytes are not a counted file")
+  let ownerSide = int(links[0].side)
+  var debited = false
+  var mixedAny = false
+  var countedRev = high(int64)
+  for row in file.owners:
+    let id = db.ownerId(ownerSide, row)
+    if id == 0:
+      continue
+    let link = db.attributed(int64(file.content), ownerSide, id)
+    if not link.yes:
+      continue
+    debited = true
+    if link.rev < countedRev:
+      countedRev = link.rev
+    let before = db.readRow(ownerSide, id)
+    let mixed = db.flagOf(ownerSide, id, "mixed_append") == 1
+    if mixed:
+      mixedAny = true
+    let others = db.storedFiles(ownerSide, id).len - 1
+    if mixed:
+      var charged = before
+      charge(charged, row.counts)
+      db.writeRow(ownerSide, id, charged)
+    else:
+      let incoming = partIncoming(row.counts, others)
+      db.writeRow(ownerSide, id, subtractOf(before, incoming))
+    db.dropLink(ownerSide, id, int64(file.content))
+    if others <= 0:
+      db.setFlag(ownerSide, id, "owned", 0)
+      db.setContent(ownerSide, id, 0)
+    else:
+      let left = db.storedFiles(ownerSide, id)
+      if left.len > 0:
+        db.setContent(ownerSide, id, int64(left[0]))
+  if not debited:
+    return JobFileResult(status: jfsApplied, revision: db.selectionRev)
+  let destSide = 1 - ownerSide
+  for row in file.destinations:
+    let id = db.ownerId(destSide, row)
+    if id == 0:
+      continue
+    let reset = db.flagOf(destSide, id, "reset_rev")
+    var dest = db.readRow(destSide, id)
+    if reset > countedRev or mixedAny:
+      charge(dest, row.counts)
+    else:
+      dest = subtractOf(dest, row.counts)
+    db.writeRow(destSide, id, dest)
+  if grid > 0:
+    var incoming = initTable[int, int64]()
+    for b in file.bins:
+      incoming[b.bin] = -b.fold
+    db.putBins(grid, foldChange(jfaAdd, incoming))
+  JobFileResult(status: jfsApplied, revision: db.selectionRev)
+
+proc removeJobFiles*(db: Database; group: JobFileRemove): seq[JobFileResult] =
+  ## Takes each file of `group` off in its own transaction. Only owners
+  ## `job_owner_file` attributes the file to are debited. An unreadable file and
+  ## bytes that are not a counted file change nothing. Not called from inside a
+  ## transaction.
+  doAssert not db.inTransaction, "removeJobFiles: already in a transaction"
+  for file in group.files:
+    if not file.readable:
+      result.add JobFileResult(status: jfsUnreadable, why: "the file could not be read")
+      continue
+    if int64(file.content) == 0:
+      result.add JobFileResult(status: jfsRejected, why: "a file has no content")
+      continue
+    var one: JobFileResult
+    db.transaction:
+      one = db.removeInside(file, group.grid)
+    result.add one

@@ -307,6 +307,48 @@ proc main*() =
         "a resumed selection recounted a committed file"
       doAssert r2.th.stop()
 
+    block removeOneFile:
+      var d = open(dir / "remove.vsdb", RecordsAppId, Migrations)
+      d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+        "VALUES(1, 1, 1, 1, 0)"
+      let a = ContentId(d.lastInsertRowId)
+      d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+        "VALUES(2, 2, 1, 1, 0)"
+      let b = ContentId(d.lastInsertRowId)
+      d.exec "INSERT INTO job_source(time_utc_us, valid, status_text, status_known, " &
+        "source_type, source_id) VALUES(1000, 1, '', 0, '', '')"
+      d.exec "INSERT INTO job_source(time_utc_us, valid, status_text, status_known, " &
+        "source_type, source_id) VALUES(2000, 1, '', 0, '', '')"
+      d.close()
+      var prep = open(dir / "remove.vsdb", RecordsAppId, Migrations)
+      doAssert prep.commitJobFile(JobFileCommit(token: 3, ordinal: 0, files: 1,
+        kind: jgkShot, switches: defaultSwitches(jgkShot), content: a,
+        owners: @[JobKeyedRow(shot: 1000, counts: figures(4, 2, 2))])).status == jfsApplied
+      doAssert prep.commitJobFile(JobFileCommit(token: 4, ordinal: 0, files: 1,
+        kind: jgkShot, switches: defaultSwitches(jgkShot), content: b,
+        owners: @[JobKeyedRow(shot: 2000, counts: figures(5, 1, 1))])).status == jfsApplied
+      prep.close()
+      var r = newRig()
+      let st = r.opened(dir / "remove.vsdb")
+      var one = JobRemoveFile(content: a, readable: true,
+        owners: @[JobKeyedRow(shot: 1000, counts: figures(4, 2, 2))])
+      let gone = r.th.ask(jobRequest(st, removeFilesPayload(JobFileRemove(files: @[one]))),
+        30_000)
+      doAssert gone.kind == akOk and gone.jobFiles.len == 1 and
+        gone.jobFiles[0].status == jfsApplied, gone.why
+      doAssert intOf(dir / "remove.vsdb",
+        "SELECT loaded_receivers FROM job_source WHERE time_utc_us = 1000") == 0
+      doAssert intOf(dir / "remove.vsdb",
+        "SELECT loaded_receivers FROM job_source WHERE time_utc_us = 2000") == 1,
+        "the store thread's remove changed the file that stayed"
+      one.content = b
+      one.path = "/moved/b.sgy"
+      one.owners = @[JobKeyedRow(shot: 2000, counts: figures(5, 1, 1))]
+      let moved = r.th.ask(jobRequest(st, removeFilesPayload(JobFileRemove(files: @[one]))),
+        30_000)
+      doAssert moved.kind == akOk and moved.jobFiles[0].status == jfsApplied, moved.why
+      doAssert r.th.stop()
+
     block commitRefused:
       var r = newRig()
       let path = dir / "commit-bad.vsdb"

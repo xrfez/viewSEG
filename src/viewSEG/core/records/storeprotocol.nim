@@ -117,6 +117,7 @@ type
     joReplaceSurvey     ## `replaceSurvey` of `receivers` and `totals`, one transaction
     joClearSurvey       ## `clearSurveyRows`
     joCommitFile        ## `commitJobFile` of `fileCommit`, one transaction
+    joRemoveFiles       ## `removeJobFiles` of `fileRemove`, one transaction a file
 
   JobPayload* = object
     ## One job-table operation and the rows it writes. The fields an operation does
@@ -135,6 +136,7 @@ type
       ## `joReplaceSurvey`: a station that remains keeps a stored count when the
       ## rows bring none
     fileCommit*: JobFileCommit ## `joCommitFile`
+    fileRemove*: JobFileRemove ## `joRemoveFiles`
 
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
@@ -187,10 +189,10 @@ type
     request*: RequestId
     kind*: AnswerKind
     why*: string
-    lookups*: seq[Lookup]      ## `rqLookup`
-    rows*: seq[ContentRow]     ## `rqContents`, `rqPage`, `rqPlan`
-    sightings*: seq[Sighting]  ## `rqSightings`: those of each content in turn, the latest first
-    results*: seq[WriteResult] ## `rqWrite`; `rqBulkWrite`: the chunk `chunk`'s
+    lookups*: seq[Lookup]         ## `rqLookup`
+    rows*: seq[ContentRow]        ## `rqContents`, `rqPage`, `rqPlan`
+    sightings*: seq[Sighting]     ## `rqSightings`: those of each content in turn, the latest first
+    results*: seq[WriteResult]    ## `rqWrite`; `rqBulkWrite`: the chunk `chunk`'s
     chunk*: int
       ## `rqBulkWrite`: the chunk `results` is of (from 0); the last answer of the request
       ## has `final` set and `chunk` the number of chunks done
@@ -199,6 +201,7 @@ type
     shotPlan*: ShotMergePlan ## `rqJob` of `joPlanShots`
     shotMerge*: ShotMerge ## `rqJob` of `joMergeShots`
     jobFile*: JobFileResult ## `rqJob` of `joCommitFile`
+    jobFiles*: seq[JobFileResult] ## `rqJob` of `joRemoveFiles`
     countPage*: CountPage ## `rqJobCountRead`
 
 const
@@ -357,6 +360,10 @@ func commitFilePayload*(file: sink JobFileCommit): JobPayload =
   ## `commitJobFile` of `file`: one file, one transaction.
   JobPayload(op: joCommitFile, fileCommit: file)
 
+func removeFilesPayload*(group: sink JobFileRemove): JobPayload =
+  ## `removeJobFiles` of `group`.
+  JobPayload(op: joRemoveFiles, fileRemove: group)
+
 func jobRequest*(store: StoreId; job: sink JobPayload): Request =
   ## The job-table write `job` for `store`, the project store's id captured at
   ## submit. Refused, not applied to another database, when that store is no longer
@@ -425,6 +432,8 @@ func whyJob(job: JobPayload): string =
     discard
   of joCommitFile:
     return jobFileProblem(job.fileCommit)
+  of joRemoveFiles:
+    return jobRemoveProblem(job.fileRemove)
 
 func whyInvalid*(req: Request): string =
   ## Why the thread would refuse the request, in words; "" when it is whole. Checked
