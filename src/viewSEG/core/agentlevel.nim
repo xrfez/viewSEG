@@ -173,8 +173,10 @@ const NeedOf*: array[CommandKind, Need] = [
     ckExportShotSps: nWrite,
     ckUnderlay: nChange,
     ckWindows: nKeep,
+    ckAddJobCounts: nKeep,
+    ckClearJobCounts: nKeep,
     ckAgentLevel: nNever,
-]
+  ]
   ## The floor of every command kind. A kind that is not named does not compile.
   ## A housekeeping write (the index cache, a records touch, a project's lock and
   ## owner note, the program's own temp files) is not a class: it rides with the

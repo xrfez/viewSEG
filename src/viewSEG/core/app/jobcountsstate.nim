@@ -6,10 +6,16 @@
 ## (`closePreview`) leaves the other readers' previews alone: a preview is retired when its
 ## last reader leaves, when its scan is cancelled and when the project is left
 ## (`leavePreview`); a retired scan's late result is never published. The Database tabs' pages
-## of the stored counts are kept here too (`core/app/jobcounttabs`). Nothing here writes the
-## project's database. Session only, not saved.
+## of the stored counts are kept here too (`core/app/jobcounttabs`). A commit of a staged
+## selection, or a clear, is asked of the store thread on a job (`commitAdd`, `commitClear`);
+## `ended` is the one place a finished commit or clear is taken, so a map refresh of stored
+## counts hooks there. Session only, not saved.
 
 import ../jobs, jobcounttabs
+import ../records/storethread
+import jobcountcommit
+
+export JobCountPlan, JobCountRun, jobCountQuestion
 
 type
   JobCountConsumer* = enum
@@ -41,12 +47,19 @@ type
     consumers: set[JobCountConsumer]
 
   JobCountsState* = object
-    ## The previews in force with their readers, and the Database tabs.
+    ## The previews in force with their readers, the Database tabs, and a staged commit.
     gen: uint64                          ## bumps at each new preview
     previews: seq[Preview]               ## each has a reader
     inputs: RootRef                      ## the job inputs captured last (`keepInputs`)
     inputsKey: string
     tabs*: array[CountReport, CountView] ## the Database tab of each report
+    commitJob: JobId = NoJob
+    commitOn: bool
+    commitClearing: bool
+    commitSink: CountSink
+    staged: JobCountPlan
+    hasStaged: bool
+    lastRun: JobCountRun
 
 func find(j: JobCountsState; consumer: JobCountConsumer): int =
   for i, p in j.previews:
@@ -83,6 +96,22 @@ func previewConsumers*(j: JobCountsState;
   ## The readers of the preview `consumer` reads, itself included; empty for none.
   let i = j.find(consumer)
   if i < 0: {} else: j.previews[i].consumers
+
+func writing*(j: JobCountsState): bool {.inline.} =
+  ## Whether a commit or a clear is queued or still running.
+  j.commitOn
+
+func commitJob*(j: JobCountsState): JobId {.inline.} =
+  ## The commit or clear while it runs; `NoJob` otherwise.
+  if j.commitOn: j.commitJob else: NoJob
+
+func needsConfirm*(j: JobCountsState): bool {.inline.} =
+  ## Whether the staged selection overwrites, and so must be confirmed.
+  j.hasStaged and j.staged.needsConfirm
+
+func commitRun*(j: JobCountsState): lent JobCountRun {.inline.} =
+  ## The last finished commit or clear.
+  j.lastRun
 
 func keptInputs*(j: JobCountsState; key: string): RootRef =
   ## The job inputs kept under `key` (`keepInputs`); nil when none are.
@@ -130,19 +159,102 @@ proc requestPreview*(j: var JobCountsState; jobs: Jobs; consumer: JobCountConsum
     sink: request.sink, consumers: {consumer})
 
 proc leavePreview*(j: var JobCountsState; jobs: Jobs) =
-  ## The project is left: every preview is retired, whoever reads it, and what was read of
-  ## the project is dropped.
+  ## The project is left: every preview is retired, whoever reads it, what was read of the
+  ## project is dropped, and a commit still running is cancelled.
   for p in j.previews:
     if p.status == psRunning: discard jobs.cancel(p.job)
   j.previews.setLen 0
   j.inputs = nil
   j.inputsKey = ""
   j.tabs = default(array[CountReport, CountView])
+  if j.commitOn and j.commitJob != NoJob: discard jobs.cancel(j.commitJob)
 
-proc ended*(j: var JobCountsState; job: JobInfo) =
-  ## A finished job: a preview's scan makes the preview ready, or failed with its reason; a
-  ## cancelled one retires it. Any other job, a retired scan's included, changes nothing.
-  if job.id == NoJob: return
+proc stage*(j: var JobCountsState; plan: sink JobCountPlan): string =
+  ## Captures `plan` for the next add. Refused, and the capture kept, while a commit runs.
+  if j.commitOn: return "job counts are being committed"
+  j.staged = plan
+  j.hasStaged = true
+  ""
+
+proc start(j: var JobCountsState; jobs: Jobs; held, title: string; work: sink JobWork;
+    sink: CountSink; clearing: bool): string =
+  ## Retires every preview and submits `work`, which fills `sink`. The exclusive hold
+  ## is the records file.
+  for p in j.previews:
+    if p.status == psRunning: discard jobs.cancel(p.job)
+  j.previews.setLen 0
+  j.commitSink = sink
+  j.commitClearing = clearing
+  j.commitOn = true
+  var spec = JobSpec(title: title, lane: jlBackground, userWrite: true, auto: true)
+  if held.len > 0: spec.exclusive = @[held]
+  try:
+    j.commitJob = jobs.submit(spec, work)
+  except CatchableError as e:
+    j.commitOn = false
+    j.commitSink = nil
+    return e.msg
+  ""
+
+proc commitAdd*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held: string;
+    fromAgent, confirmed: bool; askPass: int; inProject: bool; readOnlyWhy: string): string =
+  ## Starts the staged add, or says why not. An unconfirmed overwrite from a window
+  ## returns "" and starts nothing. An agent's confirmation is ignored.
+  if j.commitOn: return "job counts are being committed"
+  let ask = j.needsConfirm
+  if fromAgent and ask and askPass <= 0: return "an add is asked first"
+  if not fromAgent and ask and not confirmed: return ""
+  if not inProject: return "no project is open"
+  if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
+  if not j.hasStaged: return "no selection is staged"
+  let why = refuse(j.staged)
+  if why.len > 0: return why
+  if access.isNone: return "the records database is not open"
+  let sink = CountSink()
+  j.start(jobs, held, AddJobCountsTitle, addWork(j.staged, access, sink),
+    sink, clearing = false)
+
+proc commitClear*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held: string;
+    fromAgent, confirmed: bool; askPass: int; inProject: bool; readOnlyWhy: string;
+    setKind: bool; kind: string): string =
+  ## Starts a clear, or says why not. Unconfirmed from a window returns "" and
+  ## starts nothing. An agent's confirmation is ignored.
+  if j.commitOn: return "job counts are being committed"
+  if fromAgent and askPass <= 0: return "a clear is asked first"
+  if not fromAgent and not confirmed: return ""
+  if not inProject: return "no project is open"
+  if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
+  let prepared = preparedClear(setKind, kind)
+  if prepared.why.len > 0: return prepared.why
+  if access.isNone: return "the records database is not open"
+  let sink = CountSink()
+  let holdBefore = j.hasStaged and j.staged.holdBefore
+  let holdAfter = j.hasStaged and j.staged.holdAfter
+  j.start(jobs, held, ClearJobCountsTitle,
+    clearWork(prepared.clear, access, sink, holdBefore, holdAfter),
+    sink, clearing = true)
+
+proc ended*(j: var JobCountsState; job: JobInfo): string =
+  ## A finished job. A preview's scan makes the preview ready, or failed with its reason; a
+  ## cancelled one retires it. A commit or a clear is taken here, and only here: the sentence
+  ## says what it came to, and a clear that was applied drops the staged selection. Any other
+  ## job, a retired scan's included, changes nothing and returns "".
+  if j.commitOn and job.id != NoJob and job.id == j.commitJob:
+    let clearing = j.commitClearing
+    var run = if j.commitSink == nil: JobCountRun() else: j.commitSink.run
+    if job.state == jsCancelled and not run.applied and run.why.len == 0:
+      run.why = "cancelled before the ask"
+    elif job.state == jsFailed and run.why.len == 0:
+      run.why = if job.error.len > 0: job.error else: "the job failed"
+    if clearing and run.applied:
+      j.hasStaged = false
+      j.staged = JobCountPlan()
+    j.commitOn = false
+    j.commitJob = NoJob
+    j.commitSink = nil
+    j.lastRun = run
+    return outcome(run, clearing)
+  if job.id == NoJob: return ""
   for i in 0 ..< j.previews.len:
     if j.previews[i].job == job.id and j.previews[i].status == psRunning:
       case job.state
@@ -155,4 +267,5 @@ proc ended*(j: var JobCountsState; job: JobInfo) =
         j.previews.delete(i)
       else:
         discard
-      return
+      return ""
+  ""

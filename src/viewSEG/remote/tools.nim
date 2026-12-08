@@ -34,6 +34,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   pickstrip, properties, reportdocs, rulewords, shortcuts, shotlogsps, state, traceorder,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
+from ../core/app/jobcountcommit import jobCountQuestion
 from ../core/app/relaunch import startsAgainWords
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
@@ -645,6 +646,16 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   if kind == ckImportDatabase and state.inProject:
     # No project: nothing can be replaced, so core refuses in words and nothing is asked.
     let door = state.considerAsk(c, state.importQuestion())
+    case door.door
+    of wdRefuse: return refused([door.why])
+    of wdAsked:
+      return textResult($(%*{"status": "asked", "ask": door.id, "words": door.words}))
+    of wdApply:
+      inc state.askPass
+      passed = true
+  elif kind in {ckAddJobCounts, ckClearJobCounts} and state.inProject and
+      (kind == ckClearJobCounts or state.jobCounts.needsConfirm):
+    let door = state.considerAsk(c, jobCountQuestion(kind == ckClearJobCounts))
     case door.door
     of wdRefuse: return refused([door.why])
     of wdAsked:

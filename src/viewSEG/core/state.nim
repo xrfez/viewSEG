@@ -174,7 +174,8 @@ export StoreState, ContentId, RecordsAccess
 export command
 export JoinOutcome, JoinReport
 export comparestate
-export jobcountsstate, jobcounttabs, recordspage
+export jobcountsstate except JobCountPlan, JobCountRun
+export jobcounttabs, recordspage
 export ShotQuestion
 export shottable
 export crsstate except placeOf
@@ -2548,6 +2549,10 @@ proc keepJobCountInputs*(state: var AppState; key: string; inputs: sink RootRef)
 proc closeJobCounts*(state: var AppState; consumer: JobCountConsumer) =
   ## `consumer` no longer reads the preview (`closePreview`).
   state.jobCounts.closePreview(state.jobs, consumer)
+
+proc stageJobCounts*(state: var AppState; plan: sink JobCountPlan): string =
+  ## Captures `plan` for the next add (`stage`).
+  state.jobCounts.stage(plan)
 
 func compareA*(state: AppState): lent CompareSlot {.inline.} =
   ## Compare slot A. Its copy does not follow the plot or the file.
@@ -9305,7 +9310,14 @@ proc dropShotLogs(state: var AppState) =
   if state.shotTable.session: state.dropShotTableView()
   inc state.shotLogsRev
 
+proc busyJobCounts(state: var AppState; cmd: Command): bool =
+  ## True when a job-count commit is running: `cmd` is ignored and not applied.
+  if not state.jobCounts.writing: return false
+  state.ignore(cmd, "job counts are being committed")
+  true
+
 proc importShotLogCmd(state: var AppState; cmd: Command) =
+  if state.busyJobCounts(cmd): return
   if cmd.logDropMap:
     let why = state.shotImport.cancelMap(cmd.logReview, state.jobs, state.log)
     if why.len > 0: state.ignore(cmd, why)
@@ -13089,7 +13101,8 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.shotTableEnded(job): return
   if state.takeCorrelate(job): return
   state.compare.ended(job, state.jobs, state.inbox, state.log)
-  state.jobCounts.ended(job)
+  let said = state.jobCounts.ended(job)
+  if said.len > 0: state.log.add(sevInfo, "job counts", said)
   if state.endProjectWork(job): return
   if state.endMapWork(job): return
   if state.endBreaksWork(job): return
@@ -16217,9 +16230,26 @@ proc finishImport(state: var AppState; entry: sink LogEntry) =
   state.askFolderCopy()
   state.log.add(entry)
 
+proc readOnlyWhy(state: AppState): string =
+  if state.inProject and state.project.readOnly:
+    if state.project.whyReadOnly.len > 0: state.project.whyReadOnly else: "it is read-only"
+  else: ""
+
+proc addJobCounts(state: var AppState; cmd: Command) =
+  let why = state.jobCounts.commitAdd(state.jobs, state.recordsAccess, state.recordsPath,
+    cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject, state.readOnlyWhy)
+  if why.len > 0: state.ignore(cmd, why)
+
+proc clearJobCounts(state: var AppState; cmd: Command) =
+  let why = state.jobCounts.commitClear(state.jobs, state.recordsAccess, state.recordsPath,
+    cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject, state.readOnlyWhy,
+    cmd.jobSetKind, cmd.jobKind)
+  if why.len > 0: state.ignore(cmd, why)
+
 proc importDatabase(state: var AppState; cmd: Command) =
   ## `ckImportDatabase`: replace the local records database with the folder's copy.
   ## Unconfirmed does nothing and is not logged. An agent is asked first (`askPass`).
+  if state.busyJobCounts(cmd): return
   if cmd.origin != coAgent and not cmd.confirmed: return
   if cmd.origin == coAgent and state.askPass <= 0:
     state.ignore(cmd, "an import is asked first")
@@ -16658,6 +16688,7 @@ proc applyCmdTheme(state: var AppState; cmd: Command) =
     state.change(cmd.origin, s): s.theme = cmd.theme
 
 proc applyCmdUpdateSurvey(state: var AppState; cmd: Command) =
+  if state.busyJobCounts(cmd): return
   template p: untyped = state.project
   if not state.inProject: state.ignore(cmd, "no project is open")
   elif p.readOnly: state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
@@ -16744,6 +16775,7 @@ proc applyCmdHoverPoints(state: var AppState; cmd: Command) =
     state.selection.setHoverPoints(points, traces)
 
 proc applyCmdJoin(state: var AppState; cmd: Command) =
+  if state.busyJobCounts(cmd): return
   var i = state.findSession(cmd.joinFile)
   var blocked = false
   if i >= 0 and state.sessions[i].derived:
@@ -17123,6 +17155,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckExportShotSps: state.exportShotSpsCmd(cmd)
   of ckUnderlay: state.underlayCommand(cmd)
   of ckWindows: state.applyCmdWindows(cmd)
+  of ckAddJobCounts: state.addJobCounts(cmd)
+  of ckClearJobCounts: state.clearJobCounts(cmd)
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")

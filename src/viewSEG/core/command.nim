@@ -344,6 +344,12 @@ type
       ## stays. A map layer's scale outside 0.25 to 8, one that is not a number, a layer
       ## given twice or a list over 64 is refused in words and nothing of that command is
       ## taken. A file outside the project is not written
+    ckAddJobCounts = "add job counts"
+      ## add the selection staged from the preview to the open project's job counts.
+      ## An overwrite is asked first; an append is not. An agent cannot confirm it itself
+    ckClearJobCounts = "clear job counts"
+      ## clear the open project's job counts in one transaction. Survey stations, the
+      ## shot log and the preplots stay. Asked first. An agent cannot confirm it itself
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level
@@ -892,6 +898,13 @@ type
         ## ckWindows: which window
       windowPatch*: WindowPatch
         ## ckWindows: the settings that window keeps
+    of ckAddJobCounts, ckClearJobCounts:
+      jobConfirmed*: bool
+        ## ckAddJobCounts, ckClearJobCounts: the person confirmed it; an agent is asked instead, and this is ignored
+      jobSetKind*: bool
+        ## ckClearJobCounts: also set the project's gather kind in that clear
+      jobKind*: string
+        ## ckClearJobCounts: the gather kind to set, "shot" or "receiver"
     of ckAgentLevel:
       agentLevel*: AgentLevel
         ## the level agent control runs at from now on
