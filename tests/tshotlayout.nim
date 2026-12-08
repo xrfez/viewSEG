@@ -1,17 +1,17 @@
 ## Where a Shot log grid's layout (column order, widths, hidden columns, sort) is kept.
-## With a project open it is stored with the log and comes back after a close and an
-## open, by column name; a log read again with the same headers gets the layout of
-## the last one that had them from the settings, which also keep it for a log that is
-## not stored; the settings file writes and reads it back; a column the layout does
-## not know is shown at the end, one that is gone is dropped; a read-only project does
-## not write it. The layout never changes the log's rows.
+## A log read again with the same headers gets the layout of the last one that had
+## them from the settings, by column name, in a project too; a project keeps no log
+## (its shot table is the log's only home), so a close and an open bring back the
+## table and no log, and the project alone does not bring the layout back; the
+## settings file writes and reads it back; a column the layout does not know is shown
+## at the end, one that is gone is dropped. The layout never changes the log's rows.
 ##
-## Seen to fail: with the project's copy of the layout left unwritten, `projectReopen`
-## read the default layout; with the settings not told, `sessionOnly` found the
+## Seen to fail: with the settings' layout not taken by an import, "the log read again
+## lost its layout" (`sessionOnly`, the first block to import a log again); with the settings not told, `sessionOnly` found the
 ## layout gone after the same log was imported again; with the settings writer
 ## leaving the layouts out, `sessionOnly` found none kept. With the widths stored as
-## given, `badWidths` found a NaN width kept. With the settings' layout not used for a stored
-## log that has none, `projectWithoutLayout` found the default layout.
+## given, `badWidths` found a NaN width kept. With the settings' layout not used for a log
+## imported into a project, `projectWithoutLayout` found the default layout.
 
 import std/[os, strutils]
 import viewSEG/core/[filesystem, project, settings, settingsnif, shotlayout, shotlog, state]
@@ -69,18 +69,31 @@ proc main*() =
       st.flushFiles()
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
-      # another settings folder: the project alone brings the layout back
+      # opened again: the shot table, no log; the log imported again takes the settings'
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.shotTableView != nil and
+        st.jobs.active.len == 0), "the project did not come back with its shot table"
+      doAssert st.shotLogCount == 0, "reopening loaded a shot log"
+      st.apply Command(kind: ckImportShotLog, logPath: Sample)
+      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+      doAssert st.shotLayout(0) == layoutOf(), $st.shotLayout(0)
+      st.flushFiles()
       discard st.shutdown()
+      # another settings folder: the project keeps no layout
       var other = start(root / "config-c")
       other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.shotLogCount == 1 and
+      doAssert other.settle(other.inProject and other.shotTableView != nil and
         other.jobs.active.len == 0)
-      doAssert other.shotLayout(0) == layoutOf(), $other.shotLayout(0)
+      doAssert other.shotLogCount == 0, "reopening loaded a shot log"
+      other.apply Command(kind: ckImportShotLog, logPath: Sample)
+      doAssert other.settle(other.shotLogCount == 1 and other.jobs.active.len == 0)
+      doAssert other.shotLayout(0).isDefault, "the project kept a layout: " &
+        $other.shotLayout(0)
       doAssert other.settings.shotLayouts.len == 0
       discard other.shutdown()
 
     block projectWithoutLayout:
-      # a stored log with no layout of its own takes the settings' layout for its headers
+      # a log imported into a project takes the settings' layout for its headers
       let job = root / "JobNoLayout"
       var st = start(root / "config-e")
       st.apply Command(kind: ckNewProject, projectPath: job)
@@ -98,7 +111,10 @@ proc main*() =
       doAssert st.settings.shotLayouts.len == 1
       st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.shotLogCount == 1 and st.jobs.active.len == 0)
+      doAssert st.settle(st.inProject and st.shotTableView != nil and st.jobs.active.len == 0)
+      doAssert st.shotLogCount == 0, "reopening loaded a shot log"
+      st.apply Command(kind: ckImportShotLog, logPath: Sample)
+      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
       doAssert st.shotLayout(0) == layoutOf(), $st.shotLayout(0)
       discard st.shutdown()
 

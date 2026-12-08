@@ -1,14 +1,15 @@
 ## The command that writes a loaded shot log as an SPS file: it refuses an
 ## unknown log, no file name and a name in use (the file keeps its bytes), and
 ## with a good name starts a job that writes the file the core writer makes for
-## the same rows, with the edits made in the log, logs the sentences and keeps
-## the outcome line and the file's path. A row the columns cannot hold is
-## counted and named, not written.
+## the same rows, logs the sentences and keeps the outcome line and the file's
+## path. A row the columns cannot hold is counted and named, not written. With no
+## project there is no shot table, so a cell edit is refused and said (the file is
+## input only), and the file written holds the rows as read.
 ##
 ## Seen to fail: with the failure text numbering rows from 0, "row 0" is in it.
 ## Seen to fail: with the command doing nothing, "the export wrote no file". With
-## the name in use not refused, "the name in use was not refused". With the rows
-## taken from the file instead of the edited log, "the edit is not in the file".
+## the name in use not refused, "the name in use was not refused". With the edit
+## refused in silence, "the edit with no shot table was not refused".
 ## With the left-out rows left out of the outcome, "the outcome does not say a
 ## row was left out".
 
@@ -54,11 +55,12 @@ proc main*() =
     doAssert not st.spsRunning and st.said("no such shot log")
     st.apply Command(kind: ckExportShotSps, spsLog: 0, spsOptions: opts, spsDest: "")
     doAssert not st.spsRunning and st.said("no file name")
-    # Edit row 0's shot point; the file must carry the edit.
+    # No project, no shot table: an edit of row 0's shot point is refused and said.
     st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0, logCell: "1500")
     doAssert st.settle(st.jobs.active.len == 0 and not st.shotLogBusy(0)),
       "the edit did not finish"
-    doAssert st.shotView(0).rows[0].shotPoint == 1500.0, "the edit was not made"
+    doAssert st.said(ShotEditNeedsTable), "the edit with no shot table was not refused"
+    doAssert st.shotView(0).rows[0].shotPoint == 1000.0, "the log's row was changed"
     st.apply Command(kind: ckExportShotSps, spsLog: 0, spsOptions: opts, spsDest: dest)
     doAssert st.spsRunning, "the export did not start"
     doAssert st.settle(not st.spsRunning and st.spsOutcome.len > 0),
@@ -68,8 +70,8 @@ proc main*() =
     let want = toSps(st.shotView(0), opts)
     doAssert readFile(dest) == want.text, "the file is not what the core writes"
     let back = readSps(dest, SpsOptions(revision: sps21))
-    doAssert back.points.len == 2 and back.points[0].point == 1500.0,
-      "the edit is not in the file"
+    doAssert back.points.len == 2 and back.points[0].point == 1000.0,
+      "the file does not hold the rows as read"
     doAssert "Wrote 2 rows to shots.sps" in st.spsOutcome, st.spsOutcome
     doAssert "1 row was left out" in st.spsOutcome and "row 3 easting is missing" in st.spsOutcome,
       "the outcome does not say a row was left out: " & st.spsOutcome
