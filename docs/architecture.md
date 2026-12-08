@@ -108,6 +108,12 @@ cache folder, else the program's; never a data folder, and never one SQLite pick
 file. The result holds row totals,
 measured opportunities and diagnostic counts for the file.
 
+`finishJobFileRows` splits one file's build by owner for a commit: each shot (or sliced
+receiver) the file owns, each of its called pairs as a destination row naming that owner,
+and the fold of its placed traces per bin; an invalid shot's calls keep no counts and no
+bin. `core/app/jobcountplan` turns a counted selection, file by file, into the store's
+`JobFileCommit`s of one plan: every owner names all the files of the selection that hold it,
+and a plan whose inputs differ from those it was counted from is marked changed and refused.
 ## Job count errors
 
 `core/records/jobcounterrors` holds the arithmetic for the error kept beside each stored job

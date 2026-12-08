@@ -1,0 +1,171 @@
+## A counted selection becomes the plan of one commit (`jobcountplan.capturePlan`), each
+## file's rows split by owner (`jobcountrows.finishJobFileRows`). Two shot-gather files,
+## one with an invalid shot, are counted as one selection is counted, then committed file
+## by file through the plan: the database's receiver and shot rows and its fold equal the
+## selection's rows. The invalid shot's calls carry no bin and credit no fold. A plan
+## whose inputs changed after the count, or of the other kind than the project counts,
+## is refused and asks nothing.
+##
+## Seen to fail: with a call's pair counted, or its traces tallied, whatever the shot's
+## validity (finishJobFileRows), "the invalid shot credited a receiver". Without the
+## `changed` mark, "a changed selection was not refused"; without the plan taking the
+## project's kind, "a receiver project took shot gathers".
+
+import std/[options, os, strutils, tables]
+import parseSEG
+import processSEG/stack/binning
+import viewSEG/core/[components, relationcheck, shotfollow, shotlog]
+import viewSEG/core/app/[jobcountcommit, jobcountplan]
+import viewSEG/core/records/[jobcountrows, jobcountswitches, jobcountwrite, queries, schema]
+import viewSEG/core/store/db
+
+const
+  A = 1000'i64 # valid shot of file 1
+  B = 2000'i64 # valid shot of file 2
+  V = 3000'i64 # void shot of file 1
+
+proc tempFolder(): string =
+  result = getTempDir() / ("tjobcountplan-" & $getCurrentProcessId())
+  removeDir(result)
+  createDir(result)
+
+proc scalar(d: Database; sql: string): int64 =
+  let st = d.prepare(sql)
+  doAssert st.step(), sql
+  st.columnInt(0)
+
+proc trace(point, shotPoint: float64; component = 2'u8): JobTraceObservation =
+  JobTraceObservation(keys: TraceKeys(srcLine: 5.0, srcPoint: shotPoint, rcvLine: 20.0,
+    rcvPoint: point, status: tsLive, sensorType: 2, component: component),
+    rms: some(1.0), source: Coordinates(x: 20.0, y: 20.0),
+    receiver: Coordinates(x: 20.0 + point, y: 20.0))
+
+proc calls(record: int; points: openArray[float64]): JobShotCalls =
+  result = JobShotCalls(record: record)
+  for p in points: result.receivers.incl((20.0, p))
+
+proc shotQuery(time: int64; file: int; shotPoint: float64): ShotQuery =
+  queryOfKeys(some(time), true, float64(file), 5.0, shotPoint, 0)
+
+proc feedFile1(b: var JobCountBuild; plan: jobcountrows.JobCountPlan) =
+  b.addShotGather(plan, shotQuery(A, 1, 1.0), calls(1, [1.0, 2.0]),
+    [trace(1.0, 1.0), trace(2.0, 1.0)])
+  b.addShotGather(plan, shotQuery(V, 3, 3.0), calls(3, [1.0, 2.0]), [trace(1.0, 3.0)])
+
+proc feedFile2(b: var JobCountBuild; plan: jobcountrows.JobCountPlan) =
+  b.addShotGather(plan, shotQuery(B, 2, 2.0), calls(2, [1.0, 2.0]),
+    [trace(1.0, 2.0), trace(1.0, 2.0, component = 3'u8)])
+
+proc main*() =
+  let dir = tempFolder()
+  defer: removeDir(dir)
+  let log = ShotView(rows: @[
+    Shot(timeUtcUs: some(A), sourceLine: 5.0, shotPoint: 1.0, fileNumber: some(1'i64)),
+    Shot(timeUtcUs: some(B), sourceLine: 5.0, shotPoint: 2.0, fileNumber: some(2'i64)),
+    Shot(timeUtcUs: some(V), sourceLine: 5.0, shotPoint: 3.0, fileNumber: some(3'i64),
+      status: "void")])
+  let plan = initJobCountPlan(log, [stationKey(20.0, 1.0, 0), stationKey(20.0, 2.0, 0)], true)
+  let grid = gridBinning(20, 20, 90, crosslineSpacing = 10, inlineSpacing = 10,
+    inlines = 2, crosslines = 4, clockwise = false)
+
+  # The selection counted as the preview counts it: one reduction of both files.
+  var whole = initJobCountBuild("the selection", grid, dir)
+  whole.feedFile1(plan)
+  whole.feedFile2(plan)
+  let preview = finishJobCountRows(move whole, plan)
+  doAssert preview.fold.bins.len > 0, "the fixture placed no trace in the grid"
+
+  # The same files, each on its own and split by owner.
+  var one = initJobCountBuild("one.sgy", grid, dir)
+  one.feedFile1(plan)
+  let first = finishJobFileRows(move one, plan, shotGathers = true)
+  var two = initJobCountBuild("two.sgy", grid, dir)
+  two.feedFile2(plan)
+  let second = finishJobFileRows(move two, plan, shotGathers = true)
+  doAssert first.owners.len == 2 and second.owners.len == 1, $first.owners.len
+  for call in first.calls:
+    if call.shot == V:
+      doAssert call.counts.expected == 0 and call.counts.all.traces == 0,
+        "the invalid shot credited a receiver"
+      doAssert call.bin < 0, "the invalid shot's call carries a bin"
+    else:
+      doAssert call.bin >= 0, "a valid call has no bin"
+  for b in first.bins:
+    doAssert first.owners[b.owner].shot != V, "the invalid shot added fold"
+
+  let path = dir / "job.vsdb"
+  let d = open(path, RecordsAppId, Migrations)
+  for t in [A, B, V]:
+    d.exec "INSERT INTO job_source(time_utc_us, valid, status_text, status_known, " &
+      "source_type, source_id) VALUES(" & $t & ", 1, '', 0, '', '')"
+  for p in [1, 2]:
+    d.exec "INSERT INTO job_receiver(line, point) VALUES(20, " & $p & ")"
+  d.exec "INSERT INTO job_grid(projection, x0, y0, azimuth_deg, bin_along, bin_across, " &
+    "first_inline, first_crossline, inlines, crosslines, made_at) VALUES('t', 20, 20, 90, " &
+    "10, 10, 1, 1, 2, 4, 1)"
+  let gridId = d.lastInsertRowId
+  var contents: seq[ContentId] = @[]
+  for n in 1..2:
+    d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) VALUES(" &
+      $n & ", " & $n & ", 1, 1, 0)"
+    contents.add ContentId(d.lastInsertRowId)
+  let counted = CountedSelection(kind: jgkShot, inputs: "files|log 1|survey 1|shot",
+    grid: gridId, files: @[
+      CountedFile(path: "one.sgy", content: contents[0], readable: true, rows: first),
+      CountedFile(path: "two.sgy", content: contents[1], readable: true, rows: second)])
+
+  block changed:
+    let moved = capturePlan(counted, "files|log 2|survey 1|shot", 5, defaultSwitches(jgkShot))
+    doAssert refuse(moved) == "the selection changed since it was prepared",
+      "a changed selection was not refused"
+    var asked = 0
+    let run = runAdd(moved, proc (f: JobFileCommit): tuple[applied: bool; why: string]
+        {.gcsafe.} = (inc asked; (true, "")), proc (): bool {.gcsafe.} = false)
+    doAssert asked == 0 and not run.applied and "changed since" in run.why
+  block wrongKind:
+    let other = capturePlan(counted, counted.inputs, 6, defaultSwitches(jgkShot),
+      heldKind = "receiver")
+    doAssert refuse(other) == "a file is not a receiver gather",
+      "a receiver project took shot gathers"
+
+  let plan7 = capturePlan(counted, counted.inputs, 7, defaultSwitches(jgkShot))
+  doAssert refuse(plan7) == "", refuse(plan7)
+  doAssert plan7.members.len == 2 and plan7.members[1].commit.ordinal == 1
+  for m in plan7.members: doAssert jobFileProblem(m.commit) == "", jobFileProblem(m.commit)
+  let ask = proc (f: JobFileCommit): tuple[applied: bool; why: string] {.gcsafe.} =
+    {.cast(gcsafe).}:
+      let r = d.commitJobFile(f)
+      result = (r.status == jfsApplied, r.why)
+  let run = runAdd(plan7, ask, proc (): bool {.gcsafe.} = false)
+  doAssert run.applied and run.outcomes.len == 2, outcome(run, false)
+  for o in run.outcomes: doAssert o.applied, o.why
+
+  # The database holds what the selection's one reduction counted.
+  for p in [1.0, 2.0]:
+    let want = preview.receivers[stationKey(20.0, p, 0)]
+    let at = " FROM job_receiver WHERE line = 20 AND point = " & $p
+    doAssert d.scalar("SELECT coalesce(expected_sources, 0)" & at) == want.expected,
+      "receiver " & $p & " expected"
+    doAssert d.scalar("SELECT coalesce(loaded_sources, 0)" & at) == want.loaded,
+      "receiver " & $p & " loaded"
+    doAssert d.scalar("SELECT coalesce(traces, 0)" & at) == want.all.traces,
+      "receiver " & $p & " traces"
+  for t in [A, B, V]:
+    let want = preview.sources[t]
+    let at = " FROM job_source WHERE time_utc_us = " & $t
+    doAssert d.scalar("SELECT coalesce(expected_receivers, 0)" & at) == want.expected,
+      "shot " & $t & " expected"
+    doAssert d.scalar("SELECT coalesce(loaded_receivers, 0)" & at) == want.loaded,
+      "shot " & $t & " loaded"
+    doAssert d.scalar("SELECT coalesce(traces, 0)" & at) == want.all.traces,
+      "shot " & $t & " traces"
+  var stored = initTable[int, int64]()
+  let bins = d.prepare("SELECT inline, crossline, fold FROM job_bin WHERE grid_id = " & $gridId)
+  while bins.step():
+    if bins.columnInt(2) != 0:
+      stored[int(bins.columnInt(0) * 4 + bins.columnInt(1))] = bins.columnInt(2)
+  doAssert stored == preview.fold.bins, "fold " & $stored & " is not " & $preview.fold.bins
+  echo "tjobcountplan: ok"
+
+when isMainModule:
+  main()

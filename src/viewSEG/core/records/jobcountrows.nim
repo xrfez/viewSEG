@@ -5,7 +5,7 @@
 ## distinguishes the component. A build given a grid also reduces the called traces
 ## to fold at their joined survey positions (`jobcountfold`, D440).
 
-import std/[math, options, sets, tables]
+import std/[algorithm, math, options, sequtils, sets, tables]
 import parseSEG
 import processSEG/qc/amplitude
 import processSEG/stack/binning
@@ -117,6 +117,43 @@ type
     fold: JobFoldReducer
     folding: bool ## a grid was given: `fold` reduces the observed traces
     scratchDir: string ## where a spilled R/S table's file goes
+
+type
+  JobOwner* = object
+    ## A gather the file owns: a shot (`shot`, its time) of a shot gather, or a
+    ## receiver (`receiver`) of a sliced receiver gather, with its row as the file's
+    ## rows count it.
+    shot*: int64
+    receiver*: StationKey
+    counts*: JobCountRow
+
+  JobCall* = object
+    ## One called shot/receiver pair of a file, as a destination row of the owner that
+    ## calls it: the other side's share of that pair alone, counted as the file's rows
+    ## count it (a shot gather credits a receiver only from a valid shot). `bin` is the
+    ## grid bin of the pair's traces (the lowest when its components fall in several);
+    ## -1 when none was placed, so always for an invalid shot.
+    owner*: int ## index in `JobFileRows.owners`
+    shot*: int64
+    receiver*: StationKey
+    counts*: JobCountRow
+    bin*: int = -1
+
+  JobOwnerBin* = object
+    ## The fold one owner adds in one grid bin.
+    owner*: int ## index in `JobFileRows.owners`
+    bin*: int
+    fold*: int64
+
+  JobFileRows* = object
+    ## One file's rows split by owner (`finishJobFileRows`), for a commit of that file:
+    ## each owner's row, each of its calls and the fold of its traces per bin. The calls'
+    ## counts add up to the file's destination rows, and the bins to its fold.
+    rows*: JobCountRows ## the file's rows, as `finishJobCountRows` gives them
+    shotGathers*: bool ## the owners are shots; else receivers
+    owners*: seq[JobOwner]
+    calls*: seq[JobCall]
+    bins*: seq[JobOwnerBin]
 
 const RepeatedTime = "shot time is repeated in the log"
 
@@ -733,3 +770,71 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
         row.noteMissing(receiverPlan - seen, receiverKinds)
   if duplicates > 0:
     result.issues[(jciDuplicate, "repeated shot, receiver and component")] = duplicates
+
+proc finishJobFileRows*(b: sink JobCountBuild; plan: JobCountPlan;
+    shotGathers: bool): JobFileRows =
+  ## Consume a build fed with ONE file's gathers, all shot gathers (`shotGathers`) or all
+  ## receiver gathers, and split its rows by owner (`JobFileRows`): the owners are the
+  ## shots the file matched, or the receivers whose gathers it holds; each called pair is
+  ## a call of its owner. A shot gather's call credits its receiver only when the shot is
+  ## valid and the receiver is in the roster, as `finishJobCountRows` credits it; an
+  ## invalid shot's calls are kept, with no counts and no bin, so a replace can take that
+  ## shot's earlier share off. Fold is split by the owner of each placed trace. Raises as
+  ## `finishJobCountRows`.
+  result.shotGathers = shotGathers
+  var callAt = initTable[StationPair, int]()
+  var ownerBins = initTable[(int, int), int64]()
+  var ownedShots: seq[int64] = @[]
+  block: # its statements are finalised before the workspace closes
+    let owned = b.workspace.prepare("SELECT shot FROM owned ORDER BY shot")
+    while owned.step(): ownedShots.add owned.columnInt(0)
+    let calls = b.workspace.prepare(
+      "SELECT shot, line, point, seen FROM calls ORDER BY shot, line, point")
+    while calls.step():
+      let pair = calls.columnPair()
+      callAt[pair] = result.calls.len
+      var call = JobCall(shot: pair.shot, receiver: pair.receiver)
+      if not shotGathers:
+        call.counts.countPair(calls.columnInt(3))
+      elif plan.stateOf(pair.shot).valid and pair.receiver in plan.receivers:
+        call.counts.countPair(calls.columnInt(3))
+      result.calls.add call
+    let observations = b.workspace.prepare("""
+      SELECT shot, line, point, component, kind, non_killed, unusable, faults, rms,
+        noisy_tested, noisy, weak_tested, weak
+      FROM observations ORDER BY rowid
+      """)
+    while observations.step():
+      let pair = observations.columnPair()
+      if pair in callAt and (not shotGathers or plan.stateOf(pair.shot).valid):
+        let m = observations.columnMeasurement()
+        result.calls[callAt[pair]].counts.tally(m.kind, m)
+  let placed = if b.folding: b.fold.placedBins.toSeq else: @[]
+  result.rows = finishJobCountRows(move b, plan)
+  var ownerAt = initTable[StationPair, int]()
+  if shotGathers:
+    for shot in ownedShots:
+      ownerAt[(shot, StationKey())] = result.owners.len
+      result.owners.add JobOwner(shot: shot, counts: result.rows.sources[shot])
+  else:
+    var keys = result.rows.ownedReceivers.toSeq
+    keys.sort(proc (a, b: StationKey): int = cmp((a.line, a.point), (b.line, b.point)))
+    for key in keys:
+      ownerAt[(0'i64, key)] = result.owners.len
+      result.owners.add JobOwner(receiver: key, counts: result.rows.receivers[key])
+  template ownerOf(shot: int64; receiver: StationKey): StationPair =
+    if shotGathers: (shot, StationKey()) else: (0'i64, receiver)
+  for call in result.calls.mitems:
+    call.owner = ownerAt.getOrDefault(ownerOf(call.shot, call.receiver), -1)
+  for p in placed:
+    let pair = (p.shot, p.receiver)
+    if pair in callAt:
+      let at = callAt[pair]
+      if result.calls[at].bin < 0 or p.bin < result.calls[at].bin:
+        result.calls[at].bin = p.bin
+    let owner = ownerAt.getOrDefault(ownerOf(p.shot, p.receiver), -1)
+    if owner >= 0:
+      ownerBins.mgetOrPut((owner, p.bin), 0'i64) += 1
+  for key, fold in ownerBins:
+    result.bins.add JobOwnerBin(owner: key[0], bin: key[1], fold: fold)
+  result.bins.sort(proc (a, b: JobOwnerBin): int = cmp((a.owner, a.bin), (b.owner, b.bin)))

@@ -111,6 +111,19 @@ proc previousPlacement(r: JobFoldReducer; id: TraceIdentity): Placement =
   result = if s.step(): Placement(bin: s.columnInt(0).int, row: s.columnInt(1).int)
            else: Placement(bin: Unseen)
 
+iterator placedBins*(r: JobFoldReducer): tuple[shot: int64; receiver: StationKey; bin: int] =
+  ## Each identity the reduction placed in a grid bin, with that bin: one per count in
+  ## `foldCounts.bins`. An identity outside the grid or without coordinates is not given.
+  ## The order is not defined.
+  if r.spill.isOpen:
+    let s = r.spill.prepare("SELECT shot, line, point, placement FROM seen WHERE placement >= 0")
+    while s.step():
+      yield (s.columnInt(0), StationKey(line: s.columnFloat(1), point: s.columnFloat(2)),
+        s.columnInt(3).int)
+  else:
+    for id, placement in r.seen:
+      if placement.bin >= 0: yield (id.shot, id.receiver, placement.bin)
+
 func better(a, b: Placement): bool =
   ## Whether placement `a` replaces `b`: a bin before a midpoint outside the grid, that
   ## before missing coordinates; of two bins, the receiver record listed first.
