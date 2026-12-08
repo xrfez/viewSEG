@@ -26,6 +26,12 @@
 ## With two rows scrolling to row 0, "two rows did not leave the grid: edge 30
 ## held 195 line [2 rows at this time]".
 ##
+## On a loaded log, Columns... has the Time pattern helps: choosing Time (UTC) for a column
+## of Unix microseconds fills in `epoch microseconds`, and an item of the pick-list fills
+## the box. Seen to fail: with the role choice not filling the pattern, "Time (UTC) on the
+## loaded log did not happen"; with the pick-list's item not filling the box, "Unix seconds
+## on the loaded log did not happen".
+##
 ## An ignored column is not searched by the filter, and a name too long for the
 ## name box is cut between characters. Seen to fail: with the filter reading every
 ## column, "an ignored column is not filtered did not happen"; with the box cut
@@ -179,8 +185,9 @@ proc main*() =
     let sample = root / "samples" / "land" / "shotlog.csv"
     let bad = fx.dir / "bad-shotlog.csv"
     let big = fx.dir / "big-shotlog.csv"
-    writeFile(bad, "shot point,X,Y,gpstb\n1,10,20,1300000001000000\n" &
-      "2,not-a-number,21,1300000002000000\n")
+    writeFile(bad, "shot point,X,Y,gpstb,stamp\n" &
+      "1,10,20,1300000001000000,1709251200000000\n" &
+      "2,not-a-number,21,1300000002000000,1709251210000000\n")
     writeBig(big, 100_000)
     let segd = fx.dir / "follow.sgd"
     let followLog = fx.dir / "follow-shotlog.csv"
@@ -601,6 +608,42 @@ proc main*() =
         why = "at " & problemRow & " grid " & $f.markOf("shotlog.grid").size.x
         f.markOf("shotlog.grid").size.x > 0 and
           f.markNames("shotlog.at " & problemRow).len > 0)
+
+      const StampCol = 4 # the bad log's column of Unix microseconds
+      proc patternText(f: FrameInfo): string =
+        for n in f.markNames("shotlog.patterntext "):
+          return n["shotlog.patterntext ".len .. ^1]
+        "(none)"
+      step("Columns for the pattern", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.columns").centre),
+        proc (f: FrameInfo): bool =
+          if f.markOf("shotlog.guess").size.x == 0 and wait mod 8 == 0:
+            f.click(f.markOf("shotlog.columns").centre)
+          why = f.patternText & " " & $f.markNames("shotlog.role " & $StampCol & " ")
+          wait > 12 and f.patternText == "" and
+            f.markNames("shotlog.role " & $StampCol & " User defined").len > 0 and
+            f.markOf("shotlog.rolecombo " & $StampCol).size.x > 0)
+      step("Time (UTC) on the loaded log", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.rolecombo " & $StampCol).centre),
+        proc (f: FrameInfo): bool =
+          let item = f.markOf("shotlog.roleitem " & $StampCol & " Time (UTC)")
+          if item.size.x > 0 and wait == 4: f.click(item.centre)
+          why = f.patternText
+          f.patternText == "epoch microseconds")
+      step("Unix seconds on the loaded log", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.presets").centre),
+        proc (f: FrameInfo): bool =
+          let item = f.markOf("shotlog.presetitem Unix seconds")
+          if item.size.x == 0 and f.patternText != "epoch seconds" and wait mod 10 == 0:
+            f.click(f.markOf("shotlog.presets").centre)
+          if item.size.x > 0 and wait mod 10 == 3: f.click(item.centre)
+          why = f.patternText
+          f.patternText == "epoch seconds")
+      step("Cancel the pattern", proc (f: FrameInfo) = f.click(f.markOf("shotlog.cancel").centre),
+        proc (f: FrameInfo): bool =
+        if f.markOf("shotlog.cancel").size.x > 0 and wait mod 8 == 0:
+          f.click(f.markOf("shotlog.cancel").centre)
+        f.markOf("shotlog.grid").size.x > 0 and f.markOf("shotlog.guess").size.x == 0)
 
       proc removeLogs(f: FrameInfo) =
         while f.core.shotLogCount > 0:
