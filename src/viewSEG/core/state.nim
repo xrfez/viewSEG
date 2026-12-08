@@ -10645,7 +10645,8 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     ".")
   state.askFolderCopy()
   state.log.sayCarried(carried.len, carriedRules.len, droppedMoves, droppedRules,
-    p.doc.fileMoves, p.doc.fileRules, p.readOnly)
+    p.doc.fileMoves, p.doc.fileRules, p.readOnly,
+    not p.readOnly and not isProjectId(p.doc.id))
   var missing: seq[string] = @[]
   var first = ""
   for i, f in p.folders:

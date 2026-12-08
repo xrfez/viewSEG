@@ -253,16 +253,22 @@ proc drawMoves(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   let moves = st.stationMoves
   if moves.len == 0:
     let unkept = st.listSync.unkept(lpMoves)
+    let notice = noIdNotice(st.project.doc.id, st.inProject and not st.project.readOnly)
     if unkept.len > 0:
       t.dim("These moves were not kept in the project (" & unkept & "): they hold for this " &
         "run, and the next change tries again.")
       marks.mark("project.moves.unkept")
+    elif notice.len > 0:
+      t.dim(notice)
+      marks.mark("project.moves.session")
     t.dim("No receiver station is moved. Right-click a trace in the Seismic window and choose " &
       "a move under Map.")
   else:
     let unkept = st.listSync.unkept(lpMoves)
+    let notice = noIdNotice(st.project.doc.id, st.inProject and not st.project.readOnly)
     t.dim((if unkept.len > 0: "These moves were not kept in the project (" & unkept & "): " &
       "they hold for this run, and the next change tries again"
+      elif notice.len > 0: notice
       elif st.inProject: "Moves are kept in the project" else:
       "No project is open: these moves hold for this run only") & ". They change a station's " &
       "position on the map, in the checks and in written output; they never change the survey " &

@@ -12,10 +12,11 @@
 ##   readable (`unkept`, and per list) until a later write is kept. An older write's kept
 ##   answer leaves a newer write's lists owed. The edit stays in effect for the run.
 ## - At the open, what an older project file held and the database did not take, and what
-##   was made before the project, is said (`sayCarried`).
+##   was made before the project, is said (`sayCarried`). A writable project with no id is
+##   told its lists are kept for this session only.
 
 import ../log
-import ../records/[storeprotocol, storethread]
+import ../records/[storeprotocol, storethread, travelnames]
 import ../[stationmoves, tracerules]
 
 type
@@ -36,6 +37,10 @@ type
 
 const BothLists* = {lpMoves, lpRules} ## what a carry into a new project writes
 
+const NoIdKept* = "this project has no id: its station moves and trace rules are kept " &
+  "for this session only"
+  ## Said at open, and in both list windows, when a writable project has no id.
+
 const StillOpeningWords* = "the project is still opening: its station moves and trace " &
   "rules are being read"
   ## why an edit of the lists is refused while `opening`
@@ -47,6 +52,10 @@ func partWords(parts: set[ListPart]): string =
   if parts == {lpMoves}: $lpMoves
   elif parts == {lpRules}: $lpRules
   else: $lpMoves & " and " & $lpRules
+
+func noIdNotice*(id: string; writable: bool): string =
+  ## The session-only notice for a writable project with no id; "" otherwise.
+  if writable and not isProjectId(id): NoIdKept else: ""
 
 func opening*(s: ListSync): bool {.inline.} =
   ## Whether a project's records database is open and its lists are not read yet.
@@ -118,10 +127,11 @@ proc written*(s: var ListSync; ans: Answer; failed: string; log: var MessageLog)
   if current: s.unkept = failed
 
 proc sayCarried*(log: var MessageLog; carriedMoves, carriedRules, droppedMoves,
-    droppedRules, fileMoves, fileRules: int; readOnly: bool) =
+    droppedRules, fileMoves, fileRules: int; readOnly: bool; sessionOnly = false) =
   ## At an open: the lists made before the project and kept in it (`carried...`, dropped when
   ## it is `readOnly`), those made with no project open and dropped (`dropped...`), and those
   ## an older project file holds that its records database does not take (`file...`).
+  ## `sessionOnly`: a writable project with no id, whose lists are kept for this run only.
   if carriedMoves > 0:
     log.add(sevInfo, "project", plural(carriedMoves, "station move") & " made before the " &
       "project " & (if carriedMoves == 1: "is" else: "are") & (if readOnly: " not kept in " &
@@ -144,3 +154,4 @@ proc sayCarried*(log: var MessageLog; carriedMoves, carriedRules, droppedMoves,
     log.add(sevWarning, "project", parts & " in this project's file " &
       (if fileMoves + fileRules == 1: "was" else: "were") & " not carried over: a project " &
       "keeps them in its records database, and the next save leaves them out of the file.")
+  if sessionOnly: log.add(sevWarning, "project", NoIdKept)

@@ -27,7 +27,10 @@
 ## with it left out of the Trace rules window, "the empty rules list does not mark a failed
 ## write". With a failed moves write marking every list, "a moves failure marked the rules".
 ## With an older kept answer clearing `owed`, "an older kept answer cleared the newer write's
-## owed list".
+## owed list". With the session-only notice not said at open, "the notice was not said";
+## with it said for a project that has an id, "a project with an id was said to keep lists
+## for this session"; with the window line left out, "does not say the session-only
+## notice".
 
 import std/[importutils, json, os, sequtils, strutils, tables]
 import viewSEG/core/[agentlevels, log, project, stationmoves, tracerules]
@@ -165,6 +168,46 @@ proc emptyBranchMarks() =
   doAssert "were not kept in the project" in rulesRest,
     "the empty rules list does not mark a failed write"
 
+proc cutId(text: var string) =
+  let at = text.find("(id ")
+  doAssert at >= 0, text
+  let ending = text.find(')', at)
+  doAssert ending > at, text
+  text.delete(at .. ending)
+
+proc noIdProject(job, config: string) =
+  ## A writable project whose file has no id says, at each open, that its lists are kept
+  ## for this session only, and an edit of a move is gone at the next open.
+  doAssert noIdNotice("", true) == NoIdKept
+  doAssert noIdNotice("", false) == "", "a project that is not writable was given the notice"
+  doAssert noIdNotice("0123456789abcdef0123456789abcdef", true) == "",
+    "a project with an id was given the notice"
+  var st = start(config)
+  st.apply Command(kind: ckNewProject, projectPath: job)
+  doAssert st.listsRead(), "the project was not made"
+  doAssert st.said(NoIdKept) == 0, "a project with an id was said to keep lists for this session"
+  st.shutdown()
+  var text = readFile(documentOf(job))
+  cutId(text)
+  writeFile(documentOf(job), text)
+  var again = start(config)
+  again.apply Command(kind: ckOpenProject, projectPath: job)
+  doAssert again.listsRead(), "the id-less project was not opened"
+  again.apply moveCmd(7)
+  doAssert again.stationMoves.len == 1, "the move was not made"
+  doAssert again.said(NoIdKept) == 1, "the notice was not said"
+  again.shutdown()
+  var third = start(config)
+  third.apply Command(kind: ckOpenProject, projectPath: job)
+  doAssert third.listsRead(), "the id-less project was not opened again"
+  doAssert third.said(NoIdKept) == 1, "the notice was not said again"
+  doAssert third.stationMoves.len == 0, "a session-only move was kept"
+  third.shutdown()
+  let root = currentSourcePath().parentDir.parentDir / "src" / "viewSEG" / "ui" / "imgui"
+  for name in ["projectwindow.nim", "ruleswindow.nim"]:
+    let src = readFile(root / name)
+    doAssert "noIdNotice(" in src, name & " does not say the session-only notice"
+
 proc oldNodes(job, config: string) =
   var st = start(config)
   st.apply Command(kind: ckNewProject, projectPath: job)
@@ -242,6 +285,9 @@ proc main*() =
       lastMoveMarked(fx.dir / "empty", fx.dir / "config4")
       olderKept()
       emptyBranchMarks()
+
+    block noId:
+      noIdProject(fx.dir / "noid", fx.dir / "config5")
 
 when isMainModule:
   main()

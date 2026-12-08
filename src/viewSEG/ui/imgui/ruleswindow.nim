@@ -77,11 +77,15 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     ui.focus.watch()
     marks.markWindow("rules")
     let unkept = st.listSync.unkept(lpRules)
+    let notice = noIdNotice(st.project.doc.id, st.inProject and not st.project.readOnly)
     if ui.rows.len == 0:
       if unkept.len > 0:
         igTextUnformatted(cstring("These rules were not kept in the project (" & unkept &
           "): they hold for this run, and the next change tries again."), nil)
         marks.mark("rules.unkept")
+      elif notice.len > 0:
+        igTextUnformatted(notice.cstring, nil)
+        marks.mark("rules.session")
       igTextUnformatted(EmptyWords.cstring, nil)
       marks.mark("rules.empty")
     else:
@@ -91,6 +95,9 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
         igTextUnformatted(cstring("These rules were not kept in the project (" & unkept &
           "): they hold for this run, and the next change tries again."), nil)
         marks.mark("rules.unkept")
+      elif notice.len > 0:
+        igTextUnformatted(notice.cstring, nil)
+        marks.mark("rules.session")
       const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_ScrollY.cint or
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint or
         ImGui_TableFlags_SizingStretchProp.cint or ImGui_TableFlags_Sortable.cint
