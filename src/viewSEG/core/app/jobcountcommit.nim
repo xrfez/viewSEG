@@ -2,9 +2,11 @@
 ## thread. The policy decides before any ask. A cancel before the ask sends
 ## nothing. After the ask is handed, a timeout counts as applied: the store still
 ## runs a request it was given. A failure of one file is recorded and the later
-## files are still asked.
+## files are still asked. The worker names its phase before the first ask
+## (`CommitPhase`, `ClearPhase`) and after each file's (`FileSentPhase`), so a job
+## hook can hold it there; nothing in the plan does.
 
-import std/[os, strutils]
+import std/strutils
 import ../jobs
 import ../records/[jobcountswitches, jobcountwrite, storeprotocol, storethread]
 
@@ -18,16 +20,13 @@ type
   JobCountPlan* = object
     ## The selection captured for one commit. `kind` is "shot" or "receiver".
     ## `generation` and `shotRevision` are what the files were read at. `changed`
-    ## is set when an input moved after the capture. `holdBefore` waits until
-    ## cancelled and asks nothing; `holdAfter` asks, then waits until cancelled.
+    ## is set when an input moved after the capture.
     kind*: string
     mixed*: bool
     changed*: bool
     generation*: int64
     shotRevision*: int64
     members*: seq[JobCountMember]
-    holdBefore*: bool
-    holdAfter*: bool
 
   FileOutcome* = object
     ## What one file of a commit came to.
@@ -49,6 +48,7 @@ type
   ClearAsk* = proc (clear: JobCountClear): tuple[applied: bool,
     generation: int64, kind, why: string] {.gcsafe.}
   StopAsk* = proc (): bool {.gcsafe.}
+  SentNote* = proc () {.gcsafe.}
 
   CountSink* = ref object
     ## What the worker fills. The UI thread reads it after the job has ended.
@@ -57,6 +57,9 @@ type
 const
   AddJobCountsTitle* = "Add the job counts"
   ClearJobCountsTitle* = "Clear the job counts"
+  CommitPhase* = "committing the job counts" ## the add's phase before its first ask
+  FileSentPhase* = "a file was sent"         ## the add's phase after each file's ask
+  ClearPhase* = "clearing the job counts"    ## the clear's phase before its ask
 
 func jobCountQuestion*(clearing: bool): string =
   ## What a destructive commit asks. An append is not asked.
@@ -105,15 +108,14 @@ proc preparedClear*(setKind: bool; kind: string): tuple[clear: JobCountClear, wh
   elif kind == "receiver": result.clear = JobCountClear(setKind: true, kind: jgkReceiver)
   else: result.why = "the gather kind is neither shot nor receiver"
 
-proc runAdd*(plan: JobCountPlan; ask: FileAsk; stop: StopAsk): JobCountRun {.gcsafe.} =
+proc runAdd*(plan: JobCountPlan; ask: FileAsk; stop: StopAsk;
+    sentNote: SentNote = nil): JobCountRun {.gcsafe.} =
   ## Asks each readable file, in order, unless `plan` is refused or a cancel
   ## arrives before that file's ask. An unreadable file is recorded and skipped.
-  ## A raise from `ask` does not mark that file applied.
+  ## A raise from `ask` does not mark that file applied. `sentNote` is called
+  ## after each file's ask.
   let why = refuse(plan)
   if why.len > 0: return JobCountRun(why: why)
-  if plan.holdBefore:
-    while not stop(): sleep 1
-    return JobCountRun(why: "cancelled before the ask")
   var sent = false
   for m in plan.members:
     if not m.readable:
@@ -133,16 +135,10 @@ proc runAdd*(plan: JobCountPlan; ask: FileAsk; stop: StopAsk): JobCountRun {.gcs
     result.outcomes.add FileOutcome(path: m.path, ordinal: m.commit.ordinal,
       applied: one.applied, why: one.why)
     if one.applied: result.applied = true
-    if plan.holdAfter:
-      while not stop(): sleep 1
-      return
+    if sentNote != nil: sentNote()
 
-proc runClear*(clear: JobCountClear; ask: ClearAsk; stop: StopAsk;
-    holdBefore, holdAfter: bool): JobCountRun {.gcsafe.} =
+proc runClear*(clear: JobCountClear; ask: ClearAsk; stop: StopAsk): JobCountRun {.gcsafe.} =
   ## Asks one clear, unless cancelled first. A raise does not mark it applied.
-  if holdBefore:
-    while not stop(): sleep 1
-    return JobCountRun(why: "cancelled before the ask")
   if stop(): return JobCountRun(why: "cancelled before the ask")
   var one: tuple[applied: bool, generation: int64, kind, why: string]
   try:
@@ -153,8 +149,6 @@ proc runClear*(clear: JobCountClear; ask: ClearAsk; stop: StopAsk;
   result.generation = one.generation
   result.kind = one.kind
   result.why = one.why
-  if holdAfter:
-    while not stop(): sleep 1
 
 proc fileAsk*(access: RecordsAccess): FileAsk =
   ## The ask a worker hands to the store thread. Unavailable was not sent.
@@ -191,18 +185,19 @@ proc addOnWorker(ctx: JobContext; plan: JobCountPlan;
   ## Runs the add on the worker. The stop callback lives only for this call, so
   ## the job closure does not carry it beside the store link.
   proc stopped(): bool {.gcsafe.} = ctx.cancelled
+  proc sentNote() {.gcsafe.} = ctx.setPhase(FileSentPhase)
   try:
-    ctx.setPhase("committing the job counts")
-    result = runAdd(plan, fileAsk(access), stopped)
+    ctx.setPhase(CommitPhase)
+    result = runAdd(plan, fileAsk(access), stopped, sentNote)
   except CatchableError as e:
     if not result.applied and result.why.len == 0: result.why = e.msg
 
-proc clearOnWorker(ctx: JobContext; clear: JobCountClear; access: RecordsAccess;
-    holdBefore, holdAfter: bool): JobCountRun {.gcsafe.} =
+proc clearOnWorker(ctx: JobContext; clear: JobCountClear;
+    access: RecordsAccess): JobCountRun {.gcsafe.} =
   proc stopped(): bool {.gcsafe.} = ctx.cancelled
   try:
-    ctx.setPhase("clearing the job counts")
-    result = runClear(clear, clearAsk(access), stopped, holdBefore, holdAfter)
+    ctx.setPhase(ClearPhase)
+    result = runClear(clear, clearAsk(access), stopped)
   except CatchableError as e:
     if not result.applied and result.why.len == 0: result.why = e.msg
 
@@ -215,10 +210,11 @@ proc addWork*(plan: JobCountPlan; ask: FileAsk; sink: CountSink): JobWork =
   let box = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     proc stopped(): bool {.gcsafe.} = ctx.cancelled
+    proc sentNote() {.gcsafe.} = ctx.setPhase(FileSentPhase)
     var run = JobCountRun()
     try:
-      ctx.setPhase("committing the job counts")
-      run = runAdd(kept, asking, stopped)
+      ctx.setPhase(CommitPhase)
+      run = runAdd(kept, asking, stopped, sentNote)
     except CatchableError as e:
       if not run.applied and run.why.len == 0: run.why = e.msg
     box.run = run
@@ -230,29 +226,25 @@ proc addWork*(plan: JobCountPlan; access: RecordsAccess; sink: CountSink): JobWo
   result = proc (ctx: JobContext) {.gcsafe.} =
     sink.run = addOnWorker(ctx, plan, access)
 
-proc clearWork*(clear: JobCountClear; ask: ClearAsk; sink: CountSink;
-    holdBefore, holdAfter: bool): JobWork =
+proc clearWork*(clear: JobCountClear; ask: ClearAsk; sink: CountSink): JobWork =
   ## The job that runs `runClear` against a test ask.
   let clearing = clear
   let asking = ask
-  let before = holdBefore
-  let after = holdAfter
   let box = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     proc stopped(): bool {.gcsafe.} = ctx.cancelled
     var run = JobCountRun()
     try:
-      ctx.setPhase("clearing the job counts")
-      run = runClear(clearing, asking, stopped, before, after)
+      ctx.setPhase(ClearPhase)
+      run = runClear(clearing, asking, stopped)
     except CatchableError as e:
       if not run.applied and run.why.len == 0: run.why = e.msg
     box.run = run
 
-proc clearWork*(clear: JobCountClear; access: RecordsAccess; sink: CountSink;
-    holdBefore, holdAfter: bool): JobWork =
+proc clearWork*(clear: JobCountClear; access: RecordsAccess; sink: CountSink): JobWork =
   ## The job that runs `runClear` against the records database.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    sink.run = clearOnWorker(ctx, clear, access, holdBefore, holdAfter)
+    sink.run = clearOnWorker(ctx, clear, access)
 
 func named(o: FileOutcome): string =
   if o.path.len > 0: o.path else: "file " & $o.ordinal

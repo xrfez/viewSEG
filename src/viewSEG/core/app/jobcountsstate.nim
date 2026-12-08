@@ -228,10 +228,7 @@ proc commitClear*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held
   if prepared.why.len > 0: return prepared.why
   if access.isNone: return "the records database is not open"
   let sink = CountSink()
-  let holdBefore = j.hasStaged and j.staged.holdBefore
-  let holdAfter = j.hasStaged and j.staged.holdAfter
-  j.start(jobs, held, ClearJobCountsTitle,
-    clearWork(prepared.clear, access, sink, holdBefore, holdAfter),
+  j.start(jobs, held, ClearJobCountsTitle, clearWork(prepared.clear, access, sink),
     sink, clearing = true)
 
 proc ended*(j: var JobCountsState; job: JobInfo): string =

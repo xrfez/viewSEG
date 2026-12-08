@@ -9,8 +9,9 @@
 ##
 ## Seen to fail: without the agent's add ask, "an agent confirmed the add itself".
 ## Without the agent's clear ask, "an agent confirmed the clear itself".
-## Without the hold before the ask, the leave was not asked. Without the
-## cancel-after check, "a cancel after the ask asked the next file". Without
+## Without the cancel check before each ask (`runAdd`), "a cancel after the ask
+## asked the next file", and the held add "sent a file" after its cancel. The test
+## holds the add in its phases through the job hook (`utils/steps`). Without
 ## `askApplied` treating a timeout as applied, "a timed-out ask was not applied".
 ## Without the per-file catch, the ask's "disk" error is not caught. With
 ## `userWrite` off the commit, "the add is not named". Without the import, shot
@@ -24,7 +25,7 @@ import viewSEG/core/records/[jobcountswitches, jobcountwrite, queries,
   schema, storeprotocol, storethread]
 import viewSEG/core/store/db
 import viewSEG/remote/tools
-import utils/waiting
+import utils/[steps, waiting]
 
 type
   Count = ref object
@@ -47,9 +48,9 @@ proc member(path: string; kind: JobGatherKind; ordinal: int; readable = true;
       generation: generation, shotRevision: shotRevision))
 
 proc planOf(kind: string; members: seq[JobCountMember]; mixed = false;
-    changed = false; holdBefore = false; holdAfter = false): JobCountPlan =
+    changed = false): JobCountPlan =
   JobCountPlan(kind: kind, members: members, mixed: mixed, changed: changed,
-    generation: 0, shotRevision: 0, holdBefore: holdBefore, holdAfter: holdAfter)
+    generation: 0, shotRevision: 0)
 
 proc counting(c: Count; failAt = 0): FileAsk =
   result = proc (file: JobFileCommit): tuple[applied: bool; why: string] {.gcsafe.} =
@@ -104,7 +105,7 @@ proc policy() =
   doAssert unread.applied
 
   calls = Count()
-  let early = runAdd(planOf("shot", @[shot], holdBefore = true), counting(calls),
+  let early = runAdd(planOf("shot", @[shot]), counting(calls),
     proc (): bool {.gcsafe.} = true)
   doAssert calls.n == 0, "a cancel before the ask sent a file"
   doAssert early.why == "cancelled before the ask"
@@ -126,29 +127,40 @@ proc policy() =
 
   let cleared = runClear(JobCountClear(), proc (clear: JobCountClear): tuple[applied: bool;
       generation: int64; kind, why: string] {.gcsafe.} = (true, 2, "receiver", ""),
-    neverStop, false, false)
+    neverStop)
   doAssert cleared.applied and cleared.generation == 2
   doAssert "receiver" in outcome(cleared, true)
 
 proc workerHold() =
+  ## The job hook holds the add after its first file's ask; a cancel then stops it
+  ## before the second file (`runAdd`'s check before each ask).
   var jobs = initJobs()
   defer: discard jobs.stop()
   let flag = Asked()
+  let asks = Count()
   let sink = CountSink()
   let ask = proc (file: JobFileCommit): tuple[applied: bool; why: string] {.gcsafe.} =
+    inc asks.n
     flag.n.store(true)
     (true, "")
+  holdStep(FileSentPhase)
   let id = jobs.submit(JobSpec(title: AddJobCountsTitle, lane: jlBackground,
     userWrite: true, auto: true),
-    addWork(planOf("shot", @[member("a.sgy", jgkShot, 0)], holdAfter = true), ask, sink))
+    addWork(planOf("shot", @[member("a.sgy", jgkShot, 0), member("b.sgy", jgkShot, 1)]),
+      ask, sink))
   doAssert waitUntil(flag.n.load), "the ask was not handed"
+  doAssert waitUntil(inStep(FileSentPhase).len == 1), "the add was not held after its ask"
   var named = false
   for info in jobs.list:
     if info.id == id and info.spec.userWrite and info.spec.title == AddJobCountsTitle:
       named = true
   doAssert named, "the add is not named"
   doAssert jobs.cancel(id)
-  doAssert waitUntil(sink.run.applied), "a cancel after the ask dropped the file"
+  releaseStep(FileSentPhase)
+  doAssert waitUntil(cameBack(id)), "the add did not come back"
+  doAssert sink.run.applied, "a cancel after the ask dropped the file"
+  doAssert asks.n == 1, "a cancel after the ask asked the next file"
+  doAssert sink.run.why == "cancelled after a file was sent", sink.run.why
 
 proc scalar(d: Database; sql: string): int64 =
   let st = d.prepare(sql)
@@ -187,7 +199,7 @@ proc storeReplay() =
   let th = newStoreThread(box.poster())
   let store = th.openStore(path, skProject, dmReadWrite)
   let access = RecordsAccess(link: th.link, store: store)
-  let cleared = runClear(JobCountClear(), clearAsk(access), neverStop, false, false)
+  let cleared = runClear(JobCountClear(), clearAsk(access), neverStop)
   doAssert cleared.applied, cleared.why
   doAssert cleared.generation == 1, "the clear did not advance the generation"
   let stale = runAdd(planOf("shot", @[JobCountMember(path: "old.sgy", readable: true,
@@ -258,7 +270,8 @@ proc windowed() =
       work: proc (ctx: JobContext) {.gcsafe.} = ctx.setPhase("scanning")))
     doAssert st.settled(st.jobCounts.previewStatus(jcMissing) == psReady),
       "the preview did not finish"
-    doAssert st.stageJobCounts(planOf("shot", @[shot], holdBefore = true)).len == 0
+    doAssert st.stageJobCounts(planOf("shot", @[shot])).len == 0
+    holdStep(CommitPhase)
     let runAt = st.log.nextSerial
     st.apply Command(kind: ckAddJobCounts, jobConfirmed: true)
     doAssert st.settled(st.jobCounts.writing), "the confirmed add did not start"
@@ -283,6 +296,7 @@ proc windowed() =
     doAssert st.settled(st.leaveAsking), "the add is not named"
     st.answerLeave(goOn = false)
     doAssert st.jobs.cancel(st.jobCounts.commitJob)
+    releaseStep(CommitPhase)
     doAssert st.settled(not st.jobCounts.writing), "the add did not end"
     doAssert st.said(runAt, "cancelled before the ask"), "a cancel before the ask sent a file"
     doAssert st.stageJobCounts(planOf("shot", @[shot])).len == 0
@@ -297,6 +311,7 @@ proc windowed() =
     removeDir(dir)
 
 proc main*() =
+  installSteps()
   policy()
   workerHold()
   storeReplay()
