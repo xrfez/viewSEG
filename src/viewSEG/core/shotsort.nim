@@ -27,6 +27,10 @@
 ## of equal value tie, then the next key decides, then the file order, so the sort is
 ## stable and the order is total (transitive and antisymmetric).
 ##
+## A cell of the shot table that was written with a stored key sorts by that key, the
+## number format of the import or edit that wrote it, not by the map passed to the sort.
+## A cell with no key is read with that map, as a loaded log's cells are.
+##
 ## A `SortBuild` reads the keys' cells a batch of rows at a time, so a long log never
 ## holds a frame; the last batch sorts. It is kept by its caller, which makes a new one
 ## when the log, its revision or the sort changes.
@@ -46,6 +50,18 @@ type
 
   CellClass = enum
     ccNumber, ccText, ccEmpty
+
+  CellSort* = object
+    ## How a stored cell sorts, fixed by the import or edit that wrote it. `known`
+    ## false: no key was stored, so the text is read with the map in force. `missing`
+    ## true: a blank, a sentinel or nan, which sorts last. `number` true: `value` is
+    ## the float and `exact` the digit string when an exact compare is needed.
+    ## Otherwise the cell sorts as text.
+    known*: bool
+    missing*: bool
+    number*: bool
+    value*: float64
+    exact*: string
 
   SortBuild* = ref object
     ## A sort under way.
@@ -165,10 +181,44 @@ func cmpExact(a, b: string): int =
   if c == 0: c = cmp(a, b)
   if na: -c else: c
 
-func isMissing(text: string; map: ShotLogMap): bool =
+func isMissing(text: string; sentinels: openArray[string]): bool =
   if text.strip.len == 0: return true
-  for s in map.sentinels:
+  for s in sentinels:
     if text == s: return true
+
+proc cellSortKey*(text: string; decimalComma: bool; sentinels: openArray[string]): CellSort =
+  ## How `text` sorts with `decimalComma` and `sentinels`: the key an import or an
+  ## edit stores beside the cell, so a later map does not read it again.
+  result.known = true
+  if isMissing(text, sentinels):
+    result.missing = true
+    return
+  let t = text.strip
+  var v = 0.0
+  if readNumber(t, decimalComma, v):
+    result.number = true
+    result.value = v
+    if abs(v) >= ExactFrom:
+      if isWhole(t): result.exact = exactInt(t)
+      elif abs(v) != Inf: result.exact = exactOfFloat(v)
+  elif cmpIgnoreCase(t, "nan") == 0:
+    result.missing = true
+
+proc applySort(b: SortBuild; i, r: int; text: string; key: CellSort) =
+  ## Classifies row `r` of key `i` from a stored `key`. `text` is what a text cell
+  ## compares by; a number compares by `key.value` and `key.exact`.
+  if key.missing:
+    b.classes[i][r] = ccEmpty
+  elif key.number:
+    b.classes[i][r] = ccNumber
+    b.nums[i][r] = key.value
+    if key.exact.len > 0:
+      if b.exact[i].len == 0: b.exact[i] = newSeq[string](b.rows)
+      b.exact[i][r] = key.exact
+  else:
+    b.classes[i][r] = ccText
+    if b.texts[i].len == 0: b.texts[i] = newSeq[string](b.rows)
+    b.texts[i][r] = text
 
 proc cmpExactValues(b: SortBuild; i: int; x, y: int32): int =
   ## The order of two number cells of key `i` whose float64 values are equal, by exact
@@ -223,42 +273,26 @@ proc finish(b: SortBuild) =
   b.done = true
 
 proc readCell(b: SortBuild; i, r: int; text: string; map: ShotLogMap) =
-  ## Classifies cell `text` of row `r` for key `i` and keeps what its class compares by.
-  if isMissing(text, map):
-    b.classes[i][r] = ccEmpty
-  else:
-    let t = text.strip
-    var v = 0.0
-    if readNumber(t, map.decimalComma, v):
-      b.classes[i][r] = ccNumber
-      b.nums[i][r] = v
-      if abs(v) >= ExactFrom:
-        if isWhole(t):
-          if b.exact[i].len == 0: b.exact[i] = newSeq[string](b.rows)
-          b.exact[i][r] = exactInt(t)
-        elif abs(v) != Inf:
-          # computed once here, not at every tie: the float64's exact expansion
-          if b.exact[i].len == 0: b.exact[i] = newSeq[string](b.rows)
-          b.exact[i][r] = exactOfFloat(v)
-    elif cmpIgnoreCase(t, "nan") == 0:
-      b.classes[i][r] = ccEmpty # a missing number, like an empty cell
-    else:
-      b.classes[i][r] = ccText
-      if b.texts[i].len == 0: b.texts[i] = newSeq[string](b.rows)
-      b.texts[i][r] = text
+  ## Classifies cell `text` of row `r` for key `i` as `map` reads it.
+  b.applySort(i, r, text, cellSortKey(text, map.decimalComma, map.sentinels))
 
 proc advanceFrom*[S](b: SortBuild; source: S; map: ShotLogMap; batch: int):
     bool {.discardable.} =
   ## Reads the cells of the next `batch` rows of `source`, which gives
-  ## `sortCell(source, row, col)` and `sortTime(source, row)`; true once the sort is
-  ## done. The last batch sorts.
-  mixin sortCell, sortTime
+  ## `sortCell(source, row, col)`, `sortTime(source, row)` and `sortKey(source, row,
+  ## col)`; true once the sort is done. A known key sorts the cell; otherwise the
+  ## cell is read as `map` says. The last batch sorts.
+  mixin sortCell, sortTime, sortKey
   if b.done: return true
   let stop = min(b.rows, b.at + max(1, batch))
   for r in b.at ..< stop:
     for i, key in b.keys:
       case key.kind
-      of rkNumber, rkText: b.readCell(i, r, source.sortCell(r, key.col), map)
+      of rkNumber, rkText:
+        let text = source.sortCell(r, key.col)
+        let prepared = source.sortKey(r, key.col)
+        if prepared.known: b.applySort(i, r, text, prepared)
+        else: b.readCell(i, r, text, map)
       of rkInstant:
         let us = source.sortTime(r)
         if us.isSome:
@@ -273,6 +307,10 @@ type LogRows = object
   view: ptr ShotView
 
 proc sortCell(s: LogRows; row, col: int): string = s.log.cell(row, col)
+
+proc sortKey(s: LogRows; row, col: int): CellSort =
+  ## A loaded log stores no key: its cells are read with the log's map.
+  if row < 0 or col < 0 or s.log == nil: return
 
 proc sortTime(s: LogRows; row: int): Option[int64] =
   if row < s.view.rows.len: s.view.rows[row].timeUtcUs else: none(int64)

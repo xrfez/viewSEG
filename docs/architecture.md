@@ -1202,8 +1202,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   revision) and its treat parts (`treat`, a column and a time each). The same file
   also holds the job tables (`job_source`, the project's one shot table, one row per shot
   keyed by its time in UTC microseconds; `shot_column`, the columns a shot-log file brought,
-  a system one by role and a user defined one by name; `job_source_text`, a shot's cells by
-  column; `job_receiver`, one row per receiver station; `job_source_part` and
+   a system one by role and a user defined one by name; `job_source_text`, a shot's cells by
+   column, with the sort key of the import that wrote each cell; `job_receiver`, one
+   row per receiver station; `job_source_part` and
   `job_receiver_part`, the counts per component group; `job_grid` and `job_bin`, a fold
   grid and its occupied bins; `job_meta`, one row of the job's kind, revisions and grid).
   The tables `preplot_receiver` and `preplot_source` each hold one placed position

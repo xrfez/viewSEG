@@ -27,6 +27,9 @@ type
     ids*: seq[int64]
     columns*: seq[ShotColumn]
     columnIds*: seq[int64]
+    sorts*: seq[seq[CellSort]]
+      ## per row, parallel to `columns`: the key stored with that cell. Unknown when
+      ## the cell has none (the sort reads the shown text with the map in force).
     view*: ShotView
     index*: ref ShotIndex ## `buildShotIndex` of `view`, for follow
     layer*: ref SurveyLayer ## the shots with a position; nil when none has one
@@ -43,6 +46,9 @@ type
     column*: ShotColumn
     columnId*: int64
     before*, after*: string
+    beforeSort*, afterSort*: CellSort
+      ## how `before` and `after` sorted when the step was asked, so undo and redo
+      ## write that key back and do not read the text with a later map
 
   ShotEditSink* = ref object
     ## Filled by an edit job; read once it has ended.
@@ -114,7 +120,9 @@ proc toShotTableView*(table: sink StoredShotTable): ShotTableView =
   result = ShotTableView(revision: table.revision, ids: move table.ids,
     columns: move table.columns, columnIds: move table.columnIds)
   result.view.rows = newSeq[Shot](table.rows.len)
+  result.sorts = newSeq[seq[CellSort]](table.rows.len)
   for i in 0 ..< table.rows.len:
+    result.sorts[i] = move table.rows[i].sorts
     result.view.rows[i] = toShot(move table.rows[i])
   new result.index
   result.index[] = buildShotIndex(result.view)
@@ -354,6 +362,7 @@ func catalogueEdit*(v: ShotTableView; time: Option[int64]; col: int;
 type TableRows = object
   table: ref ShotTableView
   columns: seq[tuple[role: ColumnRole; name: string]] ## per column of the grid
+  at: seq[int] ## catalogue column of each grid column; -1 when the table has none
 
 proc sortCell(s: TableRows; row, col: int): string =
   if col notin 0 ..< s.columns.len or row >= s.table.view.rows.len: return ""
@@ -366,21 +375,37 @@ proc sortCell(s: TableRows; row, col: int): string =
 proc sortTime(s: TableRows; row: int): Option[int64] =
   if row < s.table.view.rows.len: s.table.view.rows[row].timeUtcUs else: none(int64)
 
+proc sortKey(s: TableRows; row, col: int): CellSort =
+  ## The key stored with this cell, or unknown when the shot has none.
+  if s.table == nil or row < 0 or row >= s.table.sorts.len: return
+  if col < 0 or col >= s.at.len: return
+  let c = s.at[col]
+  if c < 0 or c >= s.table.sorts[row].len: return
+  s.table.sorts[row][c]
+
+proc tableRows(table: ref ShotTableView;
+    columns: seq[tuple[role: ColumnRole; name: string]]): TableRows =
+  result = TableRows(table: table, columns: columns, at: newSeq[int](columns.len))
+  for i, c in columns:
+    result.at[i] = if table == nil: -1 else: table[].columnFor(c.role, c.name)
+
 proc advanceTableSort*(sort: SortBuild; table: ref ShotTableView; map: ShotLogMap;
     batch: int): bool =
   ## Reads `batch` more rows of `table` into `sort`, a sort of its rows by catalogue
-  ## columns (a key's column is an index into `columns`), read as `map` says
-  ## (`catalogueMap`); true once the sort is done.
+  ## columns (a key's column is an index into `columns`). A cell with a stored key
+  ## sorts by that key; any other cell is read as `map` says (`catalogueMap`). True
+  ## once the sort is done.
   var columns = newSeq[tuple[role: ColumnRole; name: string]](table.columns.len)
   for i, c in table.columns: columns[i] = (roleOf(c), c.name)
-  sort.advanceFrom(TableRows(table: table, columns: columns), map, batch)
+  sort.advanceFrom(tableRows(table, columns), map, batch)
 
 proc advanceTableSort*(sort: SortBuild; table: ref ShotTableView;
     columns: seq[tuple[role: ColumnRole; name: string]]; map: ShotLogMap;
     batch: int): bool =
   ## As above, by the columns of a loaded log's grid over the table's rows (`columns`:
-  ## what each shows, as `shownCell` takes it, read as the log's `map` says).
-  sort.advanceFrom(TableRows(table: table, columns: columns), map, batch)
+  ## what each shows, as `shownCell` takes it). A stored key sorts the cell; otherwise
+  ## it is read as the log's `map` says.
+  sort.advanceFrom(tableRows(table, columns), map, batch)
 
 func keptReal(x: float64): Option[float64] {.inline.} =
   if x == x and abs(x) != Inf: some(x) else: none(float64)
@@ -391,7 +416,8 @@ proc typedEdit*(shot: int64; column: ShotColumn; text: string;
   ## field it carries too, read from `text` as an import with `map`'s sentinels,
   ## decimal comma and length unit reads it (a blank is missing). The time's column
   ## is not an edit (`TimeNotEditable`): the caller refuses it first.
-  result = ShotEdit(shot: shot, column: column, value: text)
+  result = ShotEdit(shot: shot, column: column, value: text,
+    sort: cellSortKey(text, map.decimalComma, map.sentinels))
   let role = roleOf(column)
   if role in {crText, crIgnored, crTime, crGpsMicros}: return
   var one = map
@@ -445,14 +471,30 @@ proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ShotEditSink): J
     else:
       sink.why = if answer.why.len > 0: answer.why else: $answer.kind
 
+proc storedSort(v: ShotTableView; shot: int64; column: ShotColumn): CellSort =
+  ## The key stored with `column` of `shot`, or unknown when the shot has none.
+  var row = -1
+  for i, id in v.ids:
+    if id == shot:
+      row = i
+      break
+  if row < 0 or row >= v.sorts.len: return
+  let col = v.columnFor(roleOf(column), column.name)
+  if col < 0 or col >= v.sorts[row].len: return
+  v.sorts[row][col]
+
 proc submitStep(t: var ShotTable; jobs: Jobs; access: RecordsAccess; step: ShotStep;
     text: string; kind: StepKind; map: ShotLogMap) =
   t.asking = step
   t.editKind = kind
   t.editEra = t.era
   t.editSink = ShotEditSink()
-  t.editJob = jobs.submit(editShotSpec(),
-    editShotWork(access, typedEdit(step.shot, step.column, text, map), t.editSink))
+  var edit = typedEdit(step.shot, step.column, text, map)
+  let kept = case kind
+    of skUndo: step.beforeSort
+    of skEdit, skRedo: step.afterSort
+  if kept.known: edit.sort = kept
+  t.editJob = jobs.submit(editShotSpec(), editShotWork(access, edit, t.editSink))
 
 proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: int64;
     column: ShotColumn; before, after: string; map: ShotLogMap): string =
@@ -465,8 +507,10 @@ proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: i
   if t.editJob != NoJob: return EditBusy
   if access.isNone: return "The shot table is not open."
   if before == after: return ""
+  let beforeSort = if t.current == nil: CellSort() else: t.current[].storedSort(shot, column)
+  let afterSort = cellSortKey(after, map.decimalComma, map.sentinels)
   t.submitStep(jobs, access, ShotStep(shot: shot, column: column, before: before,
-    after: after), after, skEdit, map)
+    after: after, beforeSort: beforeSort, afterSort: afterSort), after, skEdit, map)
 
 proc undoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
     map: ShotLogMap): string =

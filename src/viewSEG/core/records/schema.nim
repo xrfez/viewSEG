@@ -202,6 +202,9 @@ CREATE TABLE job_source_text(
   source_id INTEGER NOT NULL REFERENCES job_source(id) ON DELETE CASCADE,
   column_id INTEGER NOT NULL REFERENCES shot_column(id) ON DELETE CASCADE,
   value TEXT NOT NULL,
+  sort_class INTEGER,
+  sort_num REAL,
+  sort_exact TEXT,
   PRIMARY KEY(source_id, column_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX job_source_text_column ON job_source_text(column_id);
@@ -343,8 +346,11 @@ END;
   ## `shot_column` names each column a shot-log file brought: a system column by
   ## its mapped `role`, a user defined one by its resolved unique `name`.
   ## `job_source_text` holds a shot's cells by `(source_id, column_id)` and goes
-  ## with the shot. The result columns of `job_source` and `job_receiver` (the
-  ## latter keeps step 2's and gains the rest): planned (`template_*`), counted
+  ## with the shot. `sort_class` (0 empty, 1 a number, 2 text; NULL when no key was
+  ## stored), `sort_num` and `sort_exact` are how the import or edit that wrote the
+  ## cell read it for sorting; the stored text is not rewritten. The result columns
+  ## of `job_source` and `job_receiver` (the latter keeps step 2's and gains the
+  ## rest): planned (`template_*`), counted
   ## expectation (`expected_*`), loaded, traces, unusable, the aggregate seen
   ## non-killed count (`non_killed`, including unclassified traces) and seen
   ## non-killed traces per component group (`comp_*`), the seven fault counts, RMS

@@ -2133,7 +2133,7 @@ for the direction and, with more than one key, the key's place (1, 2 ...). Time 
 GPSTB sort by instant; in any other column each cell that reads as a number (`12`, `-3.5`,
 `1e3`, `inf`, `-inf`) sorts by its value (`inf` above every finite number, `-inf` below), and the cells that do not (`n/a`, dates) follow the numbers as
 text without regard to case, so one cell of text no longer turns the column into text; rows
-that tie keep the grid's own order (time order for the shot table); an empty cell (or `nan`) comes last whichever way the key goes. The sort only changes the
+that tie keep the grid's own order (time order for the shot table); an empty cell (or `nan`) comes last whichever way the key goes. A cell of the shot table keeps the number reading of the import that wrote it, so a comma decimal stays a number after a later import that uses a point, and a missing-value mark of that import still sorts as empty. The sort only changes the
 order shown: a row keeps its own place in the log, so a selection, an edit, a Problems entry,
 **Only selected**, **Filter**, **Follow the plot**, the map's selection and Tab to the next cell
 all go by the row, not by its place in the list. A sort of a long log is read a few thousand

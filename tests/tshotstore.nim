@@ -38,6 +38,9 @@
 ## A GPSTB or Time (UTC) cell is the shot's key: a window's or an agent's edit of it is
 ## refused with a message and changes nothing. Seen to fail: with the time-column check
 ## left out of `editShotCellCmd`, "a time cell edit was not refused (a window)".
+## Seen to fail: with a cell sorted by the map in force instead of its stored key,
+## `writer_format_sort` ordered the shot points `@[2, 4, 1, 0, 3]` (2, 4.5, 10, 1.5,
+## empty) instead of `@[0, 2, 4, 1, 3]`.
 ## Seen to fail, each guard removed alone: the refusal ("a log without a time was not
 ## refused"), the merge at once when nothing is missing (`import_edit_remap`: "the log
 ## was not stored"), the question's number ("a stale answer was taken"), the committed
@@ -79,7 +82,7 @@
 import std/[math, options, os, strutils]
 import std/importutils
 from parseSEG import SurveyGeometry, initSurveyGeometry
-import viewSEG/core/[command, jobs, shotlog, shotlogstore, state]
+import viewSEG/core/[command, jobs, shotlog, shotlogstore, shotsort, state]
 import viewSEG/core/app/[shotimport, shottable]
 import viewSEG/core/records/[jobqueries, schema, storeprotocol]
 from viewSEG/core/records/storethread import ask, jobAskMs
@@ -913,6 +916,53 @@ proc main*() =
     doAssert st.settle(quiet())
     doAssert st.shotTableState.undoCount == 0, "the history outlived the project"
     doAssert v == nil or v.view.rows.len == 0, "the old project's table stayed"
+
+  block writer_format_sort:
+    # a comma decimal written by one import still sorts as a number after a later
+    # import whose map uses a point, and that import's sentinel still sorts as empty
+    let comma = root / "comma.csv"
+    writeFile(comma, "gpstb;shot point\n" &
+      "1300000001000000;1,5\n" &
+      "1300000002000000;10\n" &
+      "1300000003000000;2\n" &
+      "1300000004000000;MISS\n")
+    let point = root / "point.csv"
+    writeFile(point, "ticks,station,depth\n1300000005000000,4.5,other\n")
+    proc withMap(decimalComma: bool; roles: seq[ColumnRole]; sentinel: string): ShotLogMap =
+      result = initShotLogMap()
+      result.delimiter = if decimalComma: dlSemicolon else: dlComma
+      result.decimalComma = decimalComma
+      result.hasHeader = true
+      result.roles = roles
+      result.sentinels = if sentinel.len > 0: @[sentinel] else: @[]
+    var st = start(root / "config-sort")
+    st.openNew(root / "JobSort")
+    st.apply Command(kind: ckImportShotLog, logPath: comma, logMapped: true,
+      logMap: withMap(true, @[crGpsMicros, crShotPoint], "MISS"))
+    doAssert st.settle(st.shotTableView != nil and st.shotTableView.view.rows.len == 4 and
+      st.jobs.active.len == 0), "the comma log was not stored: " & st.lastSaid
+    st.apply Command(kind: ckImportShotLog, logPath: point, logMapped: true,
+      logMap: withMap(false, @[crGpsMicros, crShotPoint, crText], "-999.25"))
+    doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0),
+      "the point log did not ask Keep: " & st.lastSaid
+    st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
+      shotAnswer: siaKeep)
+    doAssert st.settle(st.shotTableView.view.rows.len == 5 and st.jobs.active.len == 0),
+      "the point log was not kept: " & st.lastSaid
+    let v = st.shotTableView
+    doAssert not st.shotTableMap.decimalComma, "the last map still has a decimal comma"
+    doAssert "MISS" notin st.shotTableMap.sentinels
+    var col = -1
+    for i, c in v.columns:
+      if c.role == $crShotPoint: col = i
+    doAssert col >= 0, "shot point was not catalogued"
+    doAssert v[].shownCell(0, crShotPoint, "") == "1,5", v[].shownCell(0, crShotPoint, "")
+    doAssert v[].shownCell(3, crShotPoint, "") == "MISS", v[].shownCell(3, crShotPoint, "")
+    doAssert textCount(st.recordsFile, "1,5", 0) == 1, "the stored cell was rewritten"
+    let sort = newSortBuild(v.view.rows.len, [RowKey(col: col, kind: rkNumber)])
+    doAssert st.shotSortStep(-1, sort, v.view.rows.len)
+    doAssert sort.order == @[0'i32, 2, 4, 1, 3], $sort.order
+    discard st.shutdown()
 
   removeDir(root)
   echo "tshotstore: ok"

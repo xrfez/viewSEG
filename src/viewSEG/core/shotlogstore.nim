@@ -15,7 +15,7 @@
 
 import std/[math, options, times]
 import parseSEG
-import inbox, jobrows, jobs, jobsurvey, log, shotlog
+import inbox, jobrows, jobs, jobsurvey, log, shotlog, shotsort
 import records/[jobqueries, storeprotocol, storethread]
 
 func keptReal(x: float64): Option[float64] =
@@ -74,12 +74,18 @@ proc shotInput*(view: ShotView; map: ShotLogMap; headers: seq[string]): ShotInpu
       x: keptReal(shot.x), y: keptReal(shot.y), z: keptReal(shot.z),
       uphole: keptReal(shot.uphole),
       sourceType: shot.sourceType, sourceId: shot.sourceId,
-      cells: newSeq[string](result.columns.len))
+      cells: newSeq[string](result.columns.len),
+      sorts: newSeq[CellSort](result.columns.len))
     for t in 0 ..< min(shot.texts.len, cols.len):
       row.cells[t] = shot.texts[t]
+      if shot.texts[t].len > 0:
+        row.sorts[t] = cellSortKey(shot.texts[t], map.decimalComma, map.sentinels)
     while kept < view.verbatim.len and view.verbatim[kept].row == int32(i):
       let at = columnOf[view.verbatim[kept].role] - 1
-      if at >= 0: row.cells[at] = view.verbatim[kept].text
+      if at >= 0:
+        row.cells[at] = view.verbatim[kept].text
+        if row.cells[at].len > 0:
+          row.sorts[at] = cellSortKey(row.cells[at], map.decimalComma, map.sentinels)
       inc kept
     result.rows.add row
 

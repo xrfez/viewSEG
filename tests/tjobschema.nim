@@ -45,7 +45,7 @@ const
     "error_non_killed", "error_hydrophone", "error_vertical", "error_inline",
     "error_crossline"] &
     @FaultErrors & @["error_rms_sum", "error_rms_count"]
-  TextCols = ["source_id", "column_id", "value"]
+  TextCols = ["source_id", "column_id", "value", "sort_class", "sort_num", "sort_exact"]
   ColumnCols = ["id", "role", "name"]
   ReceiverCols = @[
     "id", "line", "point", "template_sources", "loaded_sources",

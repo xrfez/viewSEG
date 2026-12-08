@@ -94,7 +94,9 @@ Land 2026/                  the project folder: this is what is opened
 not there, not in the project folder. This file also holds the job tables. A project has one
 shot table, `job_source`, one row per shot keyed by the shot's time (UTC microseconds since
 1970), with the shot's cells by column (`job_source_text`, the columns named in
-`shot_column`) and its stored job counts. A database written before the shot table was keyed
+`shot_column`) and its stored job counts. A cell's text is kept as the file wrote it; beside
+that text the sort stores how the import that wrote the cell read it as a number, so a later
+import's decimal point does not re-read it. A database written before the shot table was keyed
 by time is set aside once, as for any older version (below), and a new one starts. The two preplot tables,
 `preplot_receiver` and `preplot_source`, hold easting, northing and elevation keyed
 by line and point. Import survey and Update survey fill these tables from the copies they

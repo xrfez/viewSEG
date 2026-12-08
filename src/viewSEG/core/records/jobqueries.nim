@@ -23,6 +23,7 @@
 
 import std/[algorithm, hashes, options, sets, tables]
 import ../store/db
+import ../shotsort
 
 type
   ShotField* = enum
@@ -56,6 +57,9 @@ type
     sourceType*: string
     sourceId*: string
     cells*: seq[string] ## one per `ShotInput.columns`, in order; "" clears the cell
+    sorts*: seq[CellSort]
+      ## one per cell when the writer stored a key; empty, or shorter than `cells`,
+      ## means those cells have no key and are read again with the map in force
 
   ShotInput* = object
     ## A staged shot-log file: the typed fields and the columns of cells it supplies,
@@ -143,6 +147,30 @@ proc bindOptInt(st: Statement; i: int; v: Option[int64]) =
 proc bindOptText(st: Statement; i: int; v: string) =
   if v.len > 0: st.bindText(i, v) else: st.bindNull(i)
 
+proc bindCellSort(st: Statement; i: int; key: CellSort) =
+  ## Binds `key` at `i` as `sort_class`, `sort_num`, `sort_exact`. Unknown is NULL.
+  if not key.known:
+    st.bindNull(i)
+    st.bindNull(i + 1)
+    st.bindNull(i + 2)
+  else:
+    let kind = if key.missing: 0 elif key.number: 1 else: 2
+    st.bindInt(i, int64(kind))
+    if key.number: st.bindFloat(i + 1, key.value) else: st.bindNull(i + 1)
+    if key.exact.len > 0: st.bindText(i + 2, key.exact) else: st.bindNull(i + 2)
+
+proc readCellSort(st: Statement; classCol, numCol, exactCol: int): CellSort =
+  ## The key in columns `classCol`, `numCol` and `exactCol`; unknown when the class
+  ## is NULL.
+  if st.columnIsNull(classCol): return
+  result.known = true
+  let kind = st.columnInt(classCol)
+  if kind == 0: result.missing = true
+  elif kind == 1:
+    result.number = true
+    if not st.columnIsNull(numCol): result.value = st.columnFloat(numCol)
+    if not st.columnIsNull(exactCol): result.exact = st.columnText(exactCol)
+
 proc once(st: Statement) =
   discard st.step()
   st.reset()
@@ -177,6 +205,7 @@ CREATE TEMP TABLE shot_col_in(col INTEGER PRIMARY KEY, column_id INTEGER NOT NUL
   ShotCellTempSql = """
 CREATE TEMP TABLE shot_cell_in(
   time_utc_us INTEGER NOT NULL, col INTEGER NOT NULL, value TEXT NOT NULL,
+  sort_class INTEGER, sort_num REAL, sort_exact TEXT,
   PRIMARY KEY(time_utc_us, col))"""
   InsertShotSql = """
 INSERT INTO shot_in(time_utc_us, source_line, shot_point, point_index, valid,
@@ -203,8 +232,8 @@ WHERE column_id IN (SELECT column_id FROM shot_col_in)
   AND source_id IN (
     SELECT s.id FROM job_source s JOIN shot_in i ON i.time_utc_us = s.time_utc_us)"""
   InsertCellsSql = """
-INSERT INTO job_source_text(source_id, column_id, value)
-SELECT s.id, c.column_id, t.value
+INSERT INTO job_source_text(source_id, column_id, value, sort_class, sort_num, sort_exact)
+SELECT s.id, c.column_id, t.value, t.sort_class, t.sort_num, t.sort_exact
 FROM shot_cell_in t
 JOIN shot_col_in c ON c.col = t.col
 JOIN job_source s ON s.time_utc_us = t.time_utc_us"""
@@ -242,6 +271,9 @@ func shotInputProblem*(input: ShotInput): string =
     if row.cells.len != input.columns.len:
       return "row " & $row.inputRow & " has " & $row.cells.len & " cells for " &
         $input.columns.len & " columns"
+    if row.sorts.len > 0 and row.sorts.len != row.cells.len:
+      return "row " & $row.inputRow & " has " & $row.sorts.len & " sort keys for " &
+        $row.cells.len & " cells"
 
 proc stage(input: ShotInput): Staging =
   ## Drops unreadable times and repeated ones (the first is kept). An input with a
@@ -275,7 +307,11 @@ func digestOf*(input: ShotInput): Hash =
       hash(row.sequence) !& hash(row.fileNumber) !& hash(row.sailLine) !&
       hash(row.sourceDepth) !& hash(row.waterDepth) !& hash(row.x) !& hash(row.y) !&
       hash(row.z) !& hash(row.uphole) !& hash(row.sourceType) !& hash(row.sourceId)
-    for cell in row.cells: h = h !& hash(cell)
+    for c, cell in row.cells:
+      h = h !& hash(cell)
+      if c < row.sorts.len and row.sorts[c].known:
+        let s = row.sorts[c]
+        h = h !& hash(s.missing) !& hash(s.number) !& hash(s.value) !& hash(s.exact)
   !$h
 
 proc shotRevision(db: Database): int64 =
@@ -397,7 +433,8 @@ proc writeShots(db: Database; input: ShotInput; s: Staging; remove: bool) =
     col.bindInt(2, id)
     col.once()
   let ins = db.prepare(InsertShotSql)
-  let cell = db.prepare("INSERT INTO shot_cell_in(time_utc_us, col, value) VALUES(?1, ?2, ?3)")
+  let cell = db.prepare("INSERT INTO shot_cell_in(time_utc_us, col, value, " &
+    "sort_class, sort_num, sort_exact) VALUES(?1, ?2, ?3, ?4, ?5, ?6)")
   for i in s.kept:
     let row = input.rows[i]
     ins.bindShot(row, input.fields)
@@ -407,6 +444,8 @@ proc writeShots(db: Database; input: ShotInput; s: Staging; remove: bool) =
         cell.bindInt(1, row.timeUtcUs.get)
         cell.bindInt(2, int64(c))
         cell.bindText(3, value)
+        let key = if c < row.sorts.len: row.sorts[c] else: CellSort()
+        cell.bindCellSort(4, key)
         cell.once()
   if remove: db.exec RemoveMissingSql
   db.exec upsertSql(input.fields)
@@ -478,7 +517,8 @@ SELECT id, time_utc_us, source_line, shot_point, point_index, valid, status_text
   source_type, source_id
 FROM job_source ORDER BY time_utc_us"""
   ReadColumnsSql = "SELECT id, role, name FROM shot_column ORDER BY id"
-  ReadCellsSql = "SELECT source_id, column_id, value FROM job_source_text ORDER BY source_id, column_id"
+  ReadCellsSql = "SELECT source_id, column_id, value, sort_class, sort_num, sort_exact " &
+    "FROM job_source_text ORDER BY source_id, column_id"
 
 proc optReal(st: Statement; i: int): Option[float64] {.inline.} =
   if st.columnIsNull(i): none(float64) else: some(st.columnFloat(i))
@@ -513,7 +553,8 @@ proc readShotTable*(db: Database): StoredShotTable =
         sourceDepth: st.optReal(10), waterDepth: st.optReal(11), x: st.optReal(12),
         y: st.optReal(13), z: st.optReal(14), uphole: st.optReal(15),
         sourceType: st.optText(16), sourceId: st.optText(17),
-        cells: newSeq[string](result.columns.len))
+        cells: newSeq[string](result.columns.len),
+        sorts: newSeq[CellSort](result.columns.len))
     # cells come by (source_id, column_id), the key's order: a shot's cells are one
     # run, so its row is looked up once per shot, not once per cell
     let cells = db.prepare(ReadCellsSql)
@@ -524,7 +565,9 @@ proc readShotTable*(db: Database): StoredShotTable =
         id = at
         r = rowAt.getOrDefault(at, -1)
       let c = colAt.getOrDefault(cells.columnInt(1), -1)
-      if r >= 0 and c >= 0: result.rows[r].cells[c] = cells.columnText(2)
+      if r >= 0 and c >= 0:
+        result.rows[r].cells[c] = cells.columnText(2)
+        result.rows[r].sorts[c] = cells.readCellSort(3, 4, 5)
 
 type
   ShotEdit* = object
@@ -536,6 +579,7 @@ type
     value*: string ## the cell; "" clears it
     fields*: set[ShotField] ## at most one: the field `value` carries; none for a user column
     typed*: ShotRow ## that field's value, as an import gives it
+    sort*: CellSort ## how `value` sorts, from the map that wrote it; unknown parses again
 
   ShotEdited* = object
     ## What `editShotCell` did. When `done` is false the shot is no longer in the
@@ -548,8 +592,11 @@ const
   ShotExistsSql = "SELECT 1 FROM job_source WHERE id = ?1"
   DropCellSql = "DELETE FROM job_source_text WHERE source_id = ?1 AND column_id = ?2"
   PutCellSql = """
-INSERT INTO job_source_text(source_id, column_id, value) VALUES(?1, ?2, ?3)
-ON CONFLICT(source_id, column_id) DO UPDATE SET value = excluded.value"""
+INSERT INTO job_source_text(source_id, column_id, value, sort_class, sort_num, sort_exact)
+VALUES(?1, ?2, ?3, ?4, ?5, ?6)
+ON CONFLICT(source_id, column_id) DO UPDATE SET
+  value = excluded.value, sort_class = excluded.sort_class,
+  sort_num = excluded.sort_num, sort_exact = excluded.sort_exact"""
 
 func shotEditProblem*(edit: ShotEdit): string =
   ## Why `edit` cannot be written, in words; "" when it can: a column with both or
@@ -589,7 +636,9 @@ proc editShotCell*(db: Database; edit: ShotEdit): ShotEdited =
       let cell = db.prepare(if edit.value.len == 0: DropCellSql else: PutCellSql)
       cell.bindInt(1, edit.shot)
       cell.bindInt(2, result.columnId)
-      if edit.value.len > 0: cell.bindText(3, edit.value)
+      if edit.value.len > 0:
+        cell.bindText(3, edit.value)
+        cell.bindCellSort(4, edit.sort)
       cell.once()
       if edit.fields.len > 0:
         var sets: seq[string] = @[]
