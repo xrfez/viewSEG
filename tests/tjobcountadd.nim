@@ -10,6 +10,8 @@
 ## The map's copy of the stored fold holds the preview's bins on its pre-plot grid. The
 ## capture reads the generation and shot revision (a project past 0 takes the add); a clear
 ## between the capture and the commit refuses the file; job tables it cannot read stage nothing.
+## An add after a landed add captures its own preview; two copies of a remembered file are
+## one content, the second found by its hash (`findContent`).
 ##
 ## Seen to fail: with `surveyFoldGrid` returning none, "no survey fold grid". With
 ## `specOf` storing first inline and crossline 0, "stored first inline 0.0, crossline 0.0
@@ -17,7 +19,9 @@
 ## read's "a stored bin is outside the grid (inline)". With the capture's generation and
 ## shot revision 0, "the window add did not land" ("the shot table changed since the file
 ## was read"); without its `held.read` check, "a capture that could not read the job tables
-## was not refused".
+## was not refused". With the landed add's selection kept staged, "the add after a landed
+## add committed that selection again"; with `findContent` making a content without its
+## lookup and hash, "a copy of a remembered file was made another content".
 ## Without the agent's add ask, "an agent confirmed the add itself".
 ## Without the agent's clear ask, "an agent confirmed the clear itself".
 ## Without the cancel check before each ask (`runAdd`), "a cancel after the ask
@@ -550,6 +554,30 @@ proc door(agent: bool) =
       doAssert kept.rows == 1 and kept.id == gridId, "a later commit stored another grid"
       doAssert kept.bins > 0, "the later commit wrote no bins"
       doAssert foldFinds(records, kept.id), "the later fold was not found"
+      # two copies of `later` after that add landed: the add captures them, not the landed
+      # selection again, and the second copy is found by its hash as the first's content
+      let twins = @[dir / "data" / "twin.sgd", dir / "data" / "twin2.sgd"]
+      for t in twins: copyFile(later, t)
+      discard st.requestJobCountPreview(jcQuality, laterInputs, "twins", twins)
+      doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+        "the copies' preview did not finish"
+      st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+      doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0 and
+        st.jobCounts.commitRun.outcomes.len > 0 and
+        st.jobCounts.commitRun.outcomes[0].path != later),
+        "the add after a landed add committed that selection again: " &
+        $st.jobCounts.commitRun.outcomes
+      doAssert st.jobCounts.commitRun.outcomes.len == 2, $st.jobCounts.commitRun.outcomes
+      block:
+        let db = open(records, RecordsAppId, Migrations, dmReadOnly)
+        var ids: seq[int64] = @[]
+        for t in twins:
+          let seen = db.prepare("SELECT content_id FROM sighting WHERE path = ?1")
+          seen.bindText(1, t)
+          doAssert seen.step(), t & " was not seen"
+          ids.add seen.columnInt(0)
+        doAssert ids[0] == ids[1], "a copy of a remembered file was made another content " &
+          "(" & $ids & "), not found by its hash"
       st.apply Command(kind: ckClearJobCounts, jobConfirmed: true)
       doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0 and
         st.jobCounts.commitRun.applied and st.jobCounts.commitRun.generation > 0),

@@ -199,58 +199,80 @@ proc importEditsWork*(path: string; traces: int; to: Poster): JobWork =
     clearCycleRoots()
     to.post move msg
 
+type ContentFound* = object
+  ## Which content of the records database a file is (`findContent`).
+  content*: Option[ContentId] ## none when none is confirmed, found or made
+  identity*: FileIdentity     ## the file's quick identity, and its full hash when taken
+  modified*: Time
+  needsHash*: bool            ## contents of its size and ends are remembered; no hash taken
+  failure*: string            ## why the records database could not be read or written
+
+proc findContent*(ctx: JobContext; access: RecordsAccess; path: string;
+    hashing: bool): ContentFound =
+  ## The content the file at `path` is, on a worker: the one its stamp confirms, else the
+  ## one its hash of every byte is, else a new one, made here; a found one is marked seen at
+  ## `path`. The hash is taken only with `hashing`, and only when contents of the file's
+  ## size and ends are remembered and none is confirmed by the stamp; without `hashing`
+  ## nothing is made then and `needsHash` says so. Raises `IOError` or `OSError` when the
+  ## file cannot be read.
+  result = ContentFound(content: none(ContentId))
+  var id = quickIdentity(path, result.modified)
+  let stamp = stampOf(id, result.modified)
+  result.identity = id
+  let found = access.link.ask(lookupRequest(access.store,
+    @[LookupItem(path: path, stamp: stamp)]), jobAskMs)
+  if found.kind != akOk:
+    result.failure = "what is remembered cannot be read (" & found.why & ")"
+    return
+  let l = found.lookups[0]
+  var content = confirmedOf(l)
+  var make = content.isNone
+  if content.isNone and l.contents.len > 0:
+    if not hashing:
+      result.needsHash = true
+      make = false
+    else:
+      ctx.setPhase "reading every byte"
+      id.full = fullHash(path, proc (done, total: int64): bool = ctx.progress(done, total))
+      id.fullKnown = true
+      result.identity = id
+      for c in l.contents:
+        if c.full.isSome and c.full.get == id.full: content = some(c.id)
+      make = content.isNone
+  let now = nsOf(getTime())
+  var ops: seq[WriteOp] = @[]
+  if make:
+    ops.add makeOp(id.size, id.quick, (if id.fullKnown: some(id.full) else:
+      none(uint64)), 0, now, path, path.extractFilename, stamp.modified)
+  elif content.isSome:
+    ops.add sightingOp(content.get, path, path.extractFilename, stamp.modified, now)
+  if ops.len > 0:
+    let w = access.link.ask(writeRequest(access.store, ops), jobAskMs)
+    if w.kind != akOk or w.results.len == 0:
+      result.failure = "what is remembered cannot be written (" & w.why & ")"
+    elif w.results[0].failed.len > 0:
+      result.failure = "what is remembered cannot be written (" & w.results[0].failed & ")"
+    elif make:
+      content = some(w.results[0].id)
+  result.content = content
+
 proc treatWork*(path: string; access: RecordsAccess; hashing: bool; to: Poster): JobWork =
   ## Posts `mkTreated`: the content of the records database that keeps what the user forces
-  ## for the file at `path`: the one its stamp confirms, else the one its hash of every byte
-  ## is, else a new one, seen at `path` (made here). The hash is taken only with `hashing`
-  ## (the lane of hashes), and only when contents of the file's size and ends are remembered
-  ## and none is confirmed by the stamp; without `hashing` the message then asks for it
-  ## (`treatHash`). The treat parts themselves are written by the UI thread.
+  ## for the file at `path` (`findContent`): the one its stamp confirms, else the one its hash
+  ## of every byte is, else a new one, seen at `path` (made here). The hash is taken only with
+  ## `hashing` (the lane of hashes), and only when contents of the file's size and ends are
+  ## remembered and none is confirmed by the stamp; without `hashing` the message then asks
+  ## for it (`treatHash`). The treat parts themselves are written by the UI thread.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "looking up what is remembered"
     var msg = Msg(job: ctx.id, kind: mkTreated, treatPath: path)
     try:
-      var modified: Time
-      var id = quickIdentity(path, modified)
-      msg.treatModified = modified
-      let stamp = stampOf(id, modified)
-      let found = access.link.ask(lookupRequest(access.store,
-        @[LookupItem(path: path, stamp: stamp)]), jobAskMs)
-      if found.kind != akOk:
-        msg.treatFailure = "what is remembered cannot be read (" & found.why & ")"
-      else:
-        let l = found.lookups[0]
-        var content = confirmedOf(l)
-        var make = content.isNone
-        if content.isNone and l.contents.len > 0:
-          if not hashing:
-            msg.treatHash = true
-            make = false
-          else:
-            ctx.setPhase "reading every byte"
-            id.full = fullHash(path, proc (done, total: int64): bool = ctx.progress(done, total))
-            id.fullKnown = true
-            for c in l.contents:
-              if c.full.isSome and c.full.get == id.full: content = some(c.id)
-            make = content.isNone
-        let now = nsOf(getTime())
-        var ops: seq[WriteOp] = @[]
-        if make:
-          ops.add makeOp(id.size, id.quick, (if id.fullKnown: some(id.full) else:
-            none(uint64)), 0, now, path, path.extractFilename, stamp.modified)
-        elif content.isSome:
-          ops.add sightingOp(content.get, path, path.extractFilename, stamp.modified, now)
-        if ops.len > 0:
-          let w = access.link.ask(writeRequest(access.store, ops), jobAskMs)
-          if w.kind != akOk or w.results.len == 0:
-            msg.treatFailure = "what is remembered cannot be written (" & w.why & ")"
-          elif w.results[0].failed.len > 0:
-            msg.treatFailure = "what is remembered cannot be written (" & w.results[0].failed &
-              ")"
-          elif make:
-            content = some(w.results[0].id)
-        if content.isSome: msg.treatContent = content.get
-      msg.treatIdentity = id
+      let found = findContent(ctx, access, path, hashing)
+      msg.treatModified = found.modified
+      msg.treatFailure = found.failure
+      msg.treatHash = found.needsHash
+      if found.content.isSome: msg.treatContent = found.content.get
+      msg.treatIdentity = found.identity
     except IOError, OSError:
       msg.treatFailure = getCurrentExceptionMsg()
     clearCycleRoots()

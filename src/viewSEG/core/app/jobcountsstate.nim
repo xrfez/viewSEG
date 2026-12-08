@@ -341,7 +341,7 @@ proc ended*(j: var JobCountsState; job: JobInfo; jobs: Jobs): string =
   ## A finished job. A preview's scan makes the preview ready, or failed with its reason; a
   ## cancelled one retires it. A capture stages its plan and commits it. A commit or a clear
   ## is taken here, and only here: the sentence says what it came to, and a clear that was
-  ## applied drops the staged selection. Any other job, a retired scan's included, changes
+  ## applied, or an add that asked every file, drops the staged selection. Any other job, a retired scan's included, changes
   ## nothing and returns "".
   if j.captureOn and job.id != NoJob and job.id == j.captureJob:
     j.captureOn = false
@@ -368,7 +368,10 @@ proc ended*(j: var JobCountsState; job: JobInfo; jobs: Jobs): string =
       run.why = "cancelled before the ask"
     elif job.state == jsFailed and run.why.len == 0:
       run.why = if job.error.len > 0: job.error else: "the job failed"
-    if clearing and run.applied:
+    # a clear that landed, or an add that asked every file, is done with the selection: the
+    # next add captures a preview again. A cancelled add keeps it, so it can go on.
+    if (clearing and run.applied) or (not clearing and job.state == jsDone and
+        run.why.len == 0):
       j.hasStaged = false
       j.staged = JobCountPlan()
     j.commitOn = false

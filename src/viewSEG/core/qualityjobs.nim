@@ -71,12 +71,12 @@ import parseSEG
 import processSEG/core/pool
 import processSEG/qc/amplitude
 import processSEG/stack/binning
-import identity
 import records/[foldread, jobcountrows, jobcountswitches, jobcountwrite, queries,
   storeprotocol, storethread]
 import app/jobcountplan
 import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
-  foldjobs, itempool, jobs, join, noisearea, qualityreport, qualitysamples, recordingkind, recordqc,
+  foldjobs, itempool, jobs, join, memoryjobs, noisearea, qualityreport, qualitysamples,
+      recordingkind, recordqc,
   relationside, reportside, session, settings, shotfollow, shotfollowtarget, shotlog, state,
   stationmoves, surveyjobs, threads, tracerules
 from missingjobs import MissingFile, MissingJobResult, MissingRun, NoSurvey, finishMissingRun,
@@ -1248,18 +1248,13 @@ proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: st
     st.keepJobCountInputs(result.key, result.inputs)
 
 proc contentIdOf(ctx: JobContext; access: RecordsAccess; path: string): ContentId =
-  ## The content of `path`, made or found. `ContentId(0)` when it cannot be read or written.
+  ## The content of `path` (`findContent`, with the hash of every byte when it is needed):
+  ## confirmed, found by its hash, or made. `ContentId(0)` when it cannot be read or written.
   result = ContentId(0)
   if access.isNone: return
   try:
-    var modified: times.Time
-    let id = quickIdentity(path, modified)
-    let stamp = stampOf(id, modified)
-    let now = nsOf(getTime())
-    let asked = access.link.ask(writeRequest(access.store, @[makeOp(id.size, id.quick,
-      none(uint64), 0, now, path, path.extractFilename, stamp.modified)]), jobAskMs)
-    if asked.kind == akOk and asked.results.len > 0 and asked.results[0].failed.len == 0:
-      result = asked.results[0].id
+    let found = findContent(ctx, access, path, hashing = true)
+    if found.failure.len == 0 and found.content.isSome: result = found.content.get
   except IOError, OSError:
     result = ContentId(0)
 
