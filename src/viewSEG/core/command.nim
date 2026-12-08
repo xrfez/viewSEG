@@ -271,7 +271,7 @@ type
       ## keep these amplitude limits, this noise exclusion, or this header-position
       ## tolerance in the project, or give a named group back to the program. A part
       ## not named is left as stored. Giving a group back drops its fields, as if
-      ## never set
+      ## never set. The reply to a change says, in `sentence`, that stored job counts stay
     ckVibWeights = "vibrator weights"
       ## keep these as the project's vibrator QC job weights
     ckStationMove = "station move"

@@ -161,6 +161,9 @@
 ##
 ## Job counts, seen to fail: without the refusal before the ask, "a clear to no gather kind
 ## was asked"; without the project check, "switches with no project".
+##
+## QC limits, seen to fail: with the sentence in every `qc limits` reply, "a rejected
+## value"; without it, "a set said nothing".
 
 import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
@@ -470,6 +473,40 @@ proc agentJobCounts() =
     st.project.readOnly = false
     doAssert clearRefusal(true, true, "") == "job counts are being committed"
     doAssert clearRefusal(false, false, "") == "no project is open"
+
+proc agentLimits() =
+  ## The agent's `qc limits` reply says that stored counts stay, only when the project's
+  ## own limits changed: a set and a give-back, not a group already given back, a rejected
+  ## value or a request below keep.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project did not open"
+    st.agentLevel = alKeep
+    var applied = false
+    proc run(st: var AppState; command: JsonNode): string =
+      st.runCommand(Frontend(), $command, applied)
+    const Note = "Changing a limit leaves stored job counts and earlier reports as they were."
+    let set = st.run(%*{"kind": "qc limits", "qcSetTolerance": true,
+      "qcPositionTolerance": 12.5})
+    doAssert set.body{"sentence"}.getStr == Note, "a set said nothing: " & set
+    let rejected = st.run(%*{"kind": "qc limits", "qcSetTolerance": true,
+      "qcPositionTolerance": -1})
+    doAssert rejected.isError and Note notin rejected, "a rejected value: " & rejected
+    let same = st.run(%*{"kind": "qc limits", "qcSetTolerance": true,
+      "qcPositionTolerance": 12.5})
+    doAssert not same.isError and Note notin same, "the value already kept: " & same
+    st.agentLevel = alChange
+    let below = st.run(%*{"kind": "qc limits", "qcClearTolerance": true})
+    doAssert below.isError and Note notin below and
+      st.project.doc.qcLimits.hasPositionTolerance, "below keep: " & below
+    st.agentLevel = alKeep
+    let back = st.run(%*{"kind": "qc limits", "qcClearTolerance": true})
+    doAssert back.body{"sentence"}.getStr == Note, "a give-back said nothing: " & back
+    let again = st.run(%*{"kind": "qc limits", "qcClearTolerance": true})
+    doAssert not again.isError and Note notin again, "already given back: " & again
 
 proc main*() =
 
@@ -2086,6 +2123,7 @@ proc main*() =
   jobCountsOverview()
   agentAdd()
   agentJobCounts()
+  agentLimits()
   echo "tagenttools: ok"
 
 when isMainModule:

@@ -485,6 +485,8 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   t.dim("A limit set here is this project's: every count and report made from now on uses " &
     "it. Noise fields and other groups left unset use the program's values.")
   marks.mark("project.qc.note")
+  t.dim(LimitsKeepCounts)
+  marks.mark("project.qc.counts:" & LimitsKeepCounts)
   igBeginDisabled(readOnly)
   var typed = 0.0
   let a = st.amplitudeInEffect

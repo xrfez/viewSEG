@@ -29,6 +29,9 @@
 ## save wrote the number). With an unknown child of amplitude kept on the limits' own later
 ## list, "unknown child stays inside amplitude". With a clear that does not drop the group,
 ## "amplitude clear is not the file before the set".
+##
+## Seen to fail: with a limits change clearing the job counts, "a limits change moved the
+## stored job counts".
 
 import std/[monotimes, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -39,7 +42,9 @@ import viewSEG/core/[displaypresets, edits, geometryqc, jobs, join, nif, outputb
   optiondocs,
   qualityreport, recordingkind, reportside, sensors, stationindex,
   state, stationmoves, surveyunit, tracerules, underlays]
-import utils/[fixtures, waiting]
+import viewSEG/core/records/schema
+import viewSEG/core/store/db
+import utils/[fixtures, jobseed, waiting]
 
 proc nodeCount(text: string): int =
   nifProblem(text, "x", high(int)).nodes
@@ -115,6 +120,20 @@ proc fillRest(d: var ProjectDoc) =
         b.entries.add BinaryEntry(field: info.name, value: "7")
     d.outputBinaries.add b
   d.hasOutputBinaries = true
+
+proc jobRows(path: string): seq[string] =
+  ## Every stored job count and error figure that `seedJobCounts` wrote, as text.
+  var d = db.open(path, RecordsAppId, Migrations, dmReadOnly)
+  block:
+    for sql in ["SELECT quote(expected_sources) || quote(loaded_sources) || quote(traces) " &
+        "|| quote(unusable) || quote(fault_spiky) || quote(error_loaded) FROM job_receiver " &
+        "ORDER BY id", "SELECT quote(valid) || quote(status_text) || " &
+        "quote(expected_receivers) || quote(loaded_receivers) FROM job_source ORDER BY id",
+        "SELECT quote(counts_started) || quote(count_revision) || quote(generation) " &
+        "FROM job_meta"]:
+      let st = d.prepare(sql)
+      while st.step(): result.add st.columnText(0)
+  d.close()
 
 proc main*() =
 
@@ -392,6 +411,12 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
       let before = st.project.doc.qcLimits
+      # stored job counts and their errors, to be found as they were after the changes
+      doAssert st.settle(st.recordsStatus.state == ssReady and st.jobs.active.len == 0)
+      let records = st.recordsFile
+      seedJobCounts(records)
+      let counted = jobRows(records)
+      doAssert counted.len > 0
       for bad in [-1.0, NaN, 0.0]:
         var amp = library
         amp.spikeFactor = bad
@@ -421,6 +446,11 @@ proc main*() =
       tight.spikeFactor = 10
       st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: tight)
       doAssert spikyOf(spike, st.amplitudeInEffect) == 1
+      st.apply Command(kind: ckQcLimits, qcClearNoise: true, qcClearTolerance: true)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert jobRows(records) == counted, "a limits change moved the stored job counts"
+      st.apply Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: noise,
+        qcSetTolerance: true, qcPositionTolerance: 12.5)
       st.flushFiles()
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject and st.jobs.active.len == 0)

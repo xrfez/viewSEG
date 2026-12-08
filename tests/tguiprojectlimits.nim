@@ -14,7 +14,8 @@
 ##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
-## Seen to fail: with the section not drawn, "the section is there, collapsed" did not happen.
+## Seen to fail: without the sentence, "the section does not say the stored counts stay".
+## With the section not drawn, "the section is there, collapsed" did not happen.
 ## With the old 28-font-height default, the Project window did not reach 85% of the work area.
 ## With the 85% cap removed, the Project window exceeded 85% of the work area.
 ## With no button beside a project's group, "the button is only
@@ -161,6 +162,9 @@ proc main*() =
         @["project.qc.noise source Noise settings come from the program."],
         "Project omitted the program source"
       doAssert f.markOf("project.qc.tolerance program").size.x > 0
+      doAssert f.markNames("project.qc.counts:") == @["project.qc.counts:Changing a limit " &
+        "leaves stored job counts and earlier reports as they were."],
+        "the section does not say the stored counts stay"
       doAssert not f.core.project.doc.qcLimits.stored
       true)
     show("project", "project.qc.spikeFactor", "1-program")

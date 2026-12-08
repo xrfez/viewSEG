@@ -35,6 +35,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/jobcountcommit import NothingSelected, clearRefusal, jobCountQuestion
+from ../core/qclimits import LimitsKeepCounts
 from ../core/app/jobcountsstate import readySelection
 from ../core/app/relaunch import startsAgainWords
 from ../core/records/jobcountread import MaxCountPage, crAll
@@ -689,6 +690,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   let before = state.log.nextSerial
   let restarting = state.relaunchWanted
   let preparing = state.relaunchPreparation
+  let limits = state.project.doc.qcLimits
   try:
     if kind == ckView and fe.showView != nil and fe.showView(c.panel, c.view):
       discard # the frontend moves its plot next frame and reports the view (ckView)
@@ -706,6 +708,9 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
       if e.source == "commands" and e.severity >= sevWarning: ignored = true
     var done = %*{"command": $kind, "ignored": ignored, "messages": said}
     if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
+    # said only when the project's own limits are now others: not for a refusal or a no-op
+    if kind == ckQcLimits and state.project.doc.qcLimits != limits:
+      done["sentence"] = %LimitsKeepCounts
     if kind == ckMapFilters: done["filters"] = state.mapFilterResults(DefaultListed)
     if state.takeNotKept: done["kept"] = %false
     if state.relaunchWanted and not restarting:
