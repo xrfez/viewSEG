@@ -328,6 +328,51 @@ END;
 CREATE TRIGGER job_receiver_files AFTER DELETE ON job_receiver BEGIN
   DELETE FROM job_owner_file WHERE side = 1 AND owner_id = OLD.id;
 END;
+
+CREATE TABLE station_move(
+  n INTEGER PRIMARY KEY,
+  line REAL NOT NULL,
+  point REAL NOT NULL,
+  idx INTEGER NOT NULL,
+  has_from INTEGER NOT NULL CHECK(has_from IN (0, 1)),
+  from_s REAL,
+  x REAL NOT NULL,
+  y REAL NOT NULL,
+  has_elev INTEGER NOT NULL CHECK(has_elev IN (0, 1)),
+  elev REAL,
+  note TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE trace_rule(
+  n INTEGER PRIMARY KEY,
+  line REAL NOT NULL,
+  point REAL NOT NULL,
+  idx INTEGER NOT NULL,
+  component INTEGER NOT NULL,
+  kind INTEGER NOT NULL,
+  on_rule INTEGER NOT NULL CHECK(on_rule IN (0, 1)),
+  always INTEGER NOT NULL CHECK(always IN (0, 1)),
+  from_s REAL NOT NULL,
+  place INTEGER NOT NULL,
+  dc INTEGER NOT NULL,
+  band INTEGER NOT NULL,
+  f1 REAL NOT NULL,
+  f2 REAL NOT NULL,
+  f3 REAL NOT NULL,
+  f4 REAL NOT NULL,
+  raw INTEGER NOT NULL CHECK(raw IN (0, 1)),
+  aux INTEGER NOT NULL CHECK(aux IN (0, 1))
+) STRICT;
+
+CREATE TABLE trace_rule_notch(
+  rule_n INTEGER NOT NULL REFERENCES trace_rule(n) ON DELETE CASCADE,
+  n INTEGER NOT NULL,
+  hz REAL NOT NULL,
+  width_hz REAL NOT NULL,
+  harmonics INTEGER NOT NULL,
+  on_notch INTEGER NOT NULL CHECK(on_notch IN (0, 1)),
+  PRIMARY KEY(rule_n, n)
+) STRICT, WITHOUT ROWID;
 """]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -376,7 +421,9 @@ END;
   ## O identities, the last committed selection token and file ordinal, the number
   ## of files in the selection and whether it completed (`selection_files` is its
   ## total, `selection_complete` 1 once every file of it is committed; a rebuild cut
-  ## off part way is 0), the grid counted on and the grid shown. A database from
+  ## off part way is 0), the grid counted on and the grid shown. `station_move` is
+  ## one corrected receiver position, `trace_rule` one trace rule and
+  ## `trace_rule_notch` a notch of a filter rule (`liststore`). A database from
   ## before step 4, or one of step 4 that lacks a table, column, index or trigger
-  ## of it, is set aside whole on its first writable open (`storethread`), never
-  ## migrated.
+  ## of it (these three included), is set aside whole on its first writable open
+  ## (`storethread`), never migrated.

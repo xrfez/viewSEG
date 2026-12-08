@@ -102,11 +102,11 @@
 ## another program holds: every other database's requests wait meanwhile.
 
 import std/[atomics, locks, monotimes, options, os, times]
-import ../[inbox, log, threads, timedwait]
+import ../[inbox, log, stationmoves, threads, timedwait, tracerules]
 import ../filesystem
 import ../store/db
-import ./[foldread, jobcountread, jobcountwrite, jobqueries, queries, schema, storeprotocol,
-  travelnames, travelstore]
+import ./[foldread, jobcountread, jobcountwrite, jobqueries, liststore, queries, schema,
+  storeprotocol, travelnames, travelstore]
 
 const
   StoreStopWait* = initDuration(seconds = 5)
@@ -140,6 +140,7 @@ const
   ClosingWrite = "the database is closing, so this write is not kept"
   UserJobWrite = "the user's own database does not hold job rows"
   UserCountRead = "the user's own database holds no job counts: they belong to a project"
+  UserLists = "the user's own database does not hold station moves or trace rules"
 
 type
   Waiter = object
@@ -288,9 +289,11 @@ proc await(w: ptr Waiter; deadline: MonoTime; late: sink Answer): Answer =
 
 # ------------------------------------------------------------------ worker ---
 
-proc status(w: Worker; s: Slot) =
+proc status(w: Worker; s: Slot; hasLists = false; moves = StationMoves();
+    rules = TraceRules()) =
   w.d.poster.post Msg(kind: mkRecordsState, recStatus: StoreStatus(store: s.id,
-    path: s.path, kind: s.kind, state: s.state, why: s.why))
+    path: s.path, kind: s.kind, state: s.state, why: s.why, hasLists: hasLists,
+    stationMoves: moves, traceRules: rules))
 
 proc answerFor(q: Queued; kind = akOk; why = ""): Answer =
   Answer(store: q.req.store, request: q.id, kind: kind, why: why)
@@ -303,10 +306,10 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
   of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr, rqFoldTiles, rqShots,
-      rqCounts:
+      rqCounts, rqListsRead:
     Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
-  of rqFence, rqOpen, rqClose, rqBackup, rqInspect, rqCompact:
+  of rqFence, rqOpen, rqClose, rqBackup, rqInspect, rqCompact, rqListsWrite:
     Msg(kind: mkRecordsDone, recAnswer: ans)
 
 proc reply(d: ptr StoreObj; q: var Queued; ans: sink Answer) =
@@ -466,22 +469,33 @@ proc openStore(w: var Worker; q: Queued) =
         break
   if opened:
     opened = w.retireIncomplete(s, q.req.mode, code)
+  var moves = StationMoves()
+  var rules = TraceRules()
+  var hasLists = false
   if opened:
     s.state = if q.req.mode == dmReadOnly: ssReadOnly else: ssReady
     s.why = ""
     try:
       s.lastVersion = s.db.dataVersion
       s.lastSeq = s.db.currentSeq
+      if s.state == ssReady and s.kind == skProject:
+        let read = s.db.readLists()
+        moves = read.moves
+        rules = read.rules
+        hasLists = true
     except CatchableError as e:
-      s.db.close()
+      if s.db.isOpen: s.db.close()
       s.state = ssUnavailable
       s.why = e.msg
+      moves = StationMoves()
+      rules = TraceRules()
+      hasLists = false
   else:
     s.state = ssUnavailable
   let at = w.find(s.id)
   if at >= 0:
     w.slots.delete at # the id was used twice: the newer open replaces the older
-  w.status(s)
+  w.status(s, hasLists, moves, rules)
   w.slots.add move(s)
 
 proc finishClose(w: var Worker; i: int) =
@@ -539,7 +553,7 @@ proc writesWaiting(w: Worker; id: StoreId): bool =
     return true
   withLock w.d.lock:
     for q in w.d.inter:
-      if q.req.store == id and q.req.kind in {rqWrite, rqJob, rqBulkWrite}:
+      if q.req.store == id and q.req.kind in {rqWrite, rqJob, rqBulkWrite, rqListsWrite}:
         return true
     for q in w.d.bulk:
       if q.req.store == id and q.req.kind == rqBulkWrite:
@@ -588,6 +602,59 @@ proc readFor(w: Worker; q: var Queued) =
     except CatchableError as e:
       ans = q.answerFor(akFailed, e.msg)
     w.d.reply(q, ans)
+
+proc listsReadTurn(w: Worker; q: var Queued) =
+  ## The lists of a file at `path`, or of the open project store. A missing file
+  ## is two empty lists. The user's database is not read.
+  if q.req.path.len > 0:
+    var ans = q.answerFor()
+    ans.listsRead = true
+    ans.projectId = q.req.projectId
+    try:
+      let read = readListsAt(q.req.path)
+      ans.stationMoves = read.moves
+      ans.traceRules = read.rules
+    except CatchableError as e:
+      ans = q.answerFor(akFailed, e.msg)
+      ans.listsRead = true
+      ans.projectId = q.req.projectId
+    w.d.reply(q, ans)
+    return
+  let i = w.find(q.req.store)
+  let why = w.whyNot(q.req.store, i, false)
+  if why.len > 0:
+    w.d.reply(q, q.answerFor(akUnavailable, why))
+  elif w.slots[i].kind == skUser:
+    w.d.reply(q, q.answerFor(akUnavailable, UserLists))
+  else:
+    var ans = q.answerFor()
+    ans.listsRead = true
+    ans.projectId = q.req.projectId
+    try:
+      let read = w.slots[i].db.readLists()
+      ans.stationMoves = read.moves
+      ans.traceRules = read.rules
+    except CatchableError as e:
+      ans = q.answerFor(akFailed, e.msg)
+      ans.listsRead = true
+      ans.projectId = q.req.projectId
+    w.d.reply(q, ans)
+
+proc listsWriteTurn(w: Worker; q: var Queued) =
+  ## Replaces both lists of the project store the request names. Refused, and
+  ## nothing written, when that store is gone, read-only, or the user's own.
+  let i = w.find(q.req.store)
+  let why = w.whyNot(q.req.store, i, true)
+  if why.len > 0:
+    w.d.reply(q, q.answerFor(akUnavailable, why))
+  elif w.slots[i].kind == skUser:
+    w.d.reply(q, q.answerFor(akUnavailable, UserLists))
+  else:
+    try:
+      w.slots[i].db.writeLists(q.req.stationMoves, q.req.traceRules)
+      w.d.reply(q, q.answerFor())
+    except CatchableError as e:
+      w.d.reply(q, q.answerFor(akFailed, e.msg))
 
 proc countReadTurn(w: Worker; q: var Queued) =
   ## A page of the stored job counts, of station figures, or of fold bins, of the store
@@ -914,6 +981,12 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqJobCountRead, rqStationAttr, rqFoldTiles:
       w.countReadTurn(batch[i])
+      inc i
+    of rqListsRead:
+      w.listsReadTurn(batch[i])
+      inc i
+    of rqListsWrite:
+      w.listsWriteTurn(batch[i])
       inc i
     else:
       w.readFor(batch[i])

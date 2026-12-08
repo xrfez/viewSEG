@@ -111,7 +111,8 @@ proc main*() =
     block present:
       for table in ["job_source", "job_source_text", "shot_column", "job_receiver",
           "job_source_part", "job_receiver_part", "job_grid", "job_bin", "job_meta",
-          "job_owner_file", "job_reached", "job_applied"]:
+          "job_owner_file", "job_reached", "job_applied", "station_move", "trace_rule",
+          "trace_rule_notch"]:
         doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
           table & "' AND strict = 1") == 1, table & " is absent or not strict"
       for table in ["preplot_receiver", "preplot_source"]:

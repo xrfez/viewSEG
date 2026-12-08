@@ -8,13 +8,14 @@
 ## the plan and writes nothing, `joMergeShots` commits the input with the answer.
 ## A page of the stored job counts is `rqJobCountRead` (`jobCountReadRequest`).
 ## A page of the stored fold is `rqFoldTiles` (`foldTileRequest`).
+## Station moves and trace rules are `rqListsRead` and `rqListsWrite` (`liststore`).
 ##
 ## This module sits below `inbox`, which carries the answers as messages, and below
 ## `storethread`, which makes them.
 
 import std/options
 import ../store/db
-import ../[edits, treatas]
+import ../[edits, stationmoves, tracerules, treatas]
 import ./[foldread, jobcountread, jobcountwrite, jobqueries, queries]
 
 type
@@ -42,7 +43,10 @@ type
     path*: string
     kind*: StoreKind
     state*: StoreState
-    why*: string ## `ssUnavailable`: the reason, in words
+    why*: string                ## `ssUnavailable`: the reason, in words
+    hasLists*: bool             ## a project database was opened and its lists were read
+    stationMoves*: StationMoves ## with `hasLists`: the moves stored there
+    traceRules*: TraceRules     ## with `hasLists`: the rules stored there
 
   StoreChange* = object
     ## Another connection (another program, or a second window) changed contents.
@@ -179,12 +183,19 @@ type
     rqPage ## `listContents` (bulk); the answer is `rows`
     rqPlan ## `compactionPlan` (bulk); the answer is `rows`
     rqShots ## `readShotTable` (interactive); the answer is `shotTable`
+    rqListsRead
+      ## `readLists` of the open project store, or of `path` when that is set
+      ## (interactive). The answer has `listsRead` and the two lists
+    rqListsWrite
+      ## `writeLists` of `stationMoves` and `traceRules` for the project store
+      ## named at submit, one transaction (interactive). Refused on the user's
+      ## database. Not a bulk write
 
   Request* = object
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
     store*: StoreId
     kind*: RequestKind
-    path*: string              ## `rqOpen`
+    path*: string              ## `rqOpen`; `rqListsRead`: a file to read, else the open store
     storeKind*: StoreKind      ## `rqOpen`
     mode*: DatabaseMode        ## `rqOpen`
     items*: seq[LookupItem]    ## `rqLookup`
@@ -199,7 +210,11 @@ type
     limit*, offset*: int       ## `rqPage`
     seenBefore*: int64         ## `rqPlan`, `rqCompact`
     spare*: seq[ContentId]     ## `rqCompact`: the contents kept whatever the plan says
-    projectId*: string         ## `rqBackup`, `rqInspect`: the project the copy must belong to
+    projectId*: string
+      ## `rqBackup`, `rqInspect`: the project the copy must belong to.
+      ## `rqListsRead`: the project the lists are for, copied onto the answer
+    stationMoves*: StationMoves ## `rqListsWrite`
+    traceRules*: TraceRules    ## `rqListsWrite`
     truncateWal*: bool         ## `rqClose`: checkpoint TRUNCATE before the connection goes
     dropClose*: bool           ## `rqClose`: give up a close still held; the connection stays
 
@@ -251,6 +266,10 @@ type
     shotEdited*: ShotEdited ## `rqJob` of `joEditShot`
     counts*: Counts ## `rqCounts`
     compacted*: Compacted ## `rqCompact`
+    listsRead*: bool ## `rqListsRead`: the lists below were asked for
+    stationMoves*: StationMoves ## `rqListsRead`
+    traceRules*: TraceRules ## `rqListsRead`
+    projectId*: string ## `rqListsRead`: the project the request named
 
 const
   NoStore* = StoreId(0)
@@ -544,8 +563,11 @@ func whyInvalid*(req: Request): string =
   of rqFoldTiles:
     if req.store == NoStore:
       return "a fold read names no store"
+  of rqListsWrite:
+    if req.store == NoStore:
+      return "a lists write names no store"
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
-      rqPage, rqPlan, rqShots, rqCounts, rqCompact:
+      rqPage, rqPlan, rqShots, rqCounts, rqCompact, rqListsRead:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =
@@ -567,3 +589,16 @@ func compactRequest*(store: StoreId; planned: seq[ContentId]; seenBefore: int64;
 func shotsRequest*(store: StoreId): Request =
   ## The whole shot table of `store`, one revision (`readShotTable`).
   Request(store: store, kind: rqShots)
+
+func listsReadRequest*(store: StoreId; path = ""; projectId = ""): Request =
+  ## The station moves and trace rules of the open project store, or of the file
+  ## at `path` when that is set (the store may be `NoStore`). `projectId` is
+  ## copied onto the answer so a late one can be dropped. Not a bulk read.
+  Request(store: store, kind: rqListsRead, path: path, projectId: projectId)
+
+func listsWriteRequest*(store: StoreId; moves: StationMoves; rules: TraceRules): Request =
+  ## Replaces both lists of `store`, the project store's id captured at submit,
+  ## one transaction. Refused, not applied to another database, when that store
+  ## is no longer open, is read-only, or is the user's own database.
+  doAssert store != NoStore, "a lists write names no store"
+  Request(store: store, kind: rqListsWrite, stationMoves: moves, traceRules: rules)
