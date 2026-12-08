@@ -80,7 +80,7 @@
 
 import std/[atomics, locks, os, sequtils, sets, strutils]
 import parseSEG
-import viewSEG/core/[components, edits, filesystem, jobs, receivergather, session, state,
+import viewSEG/core/[components, cutfile, edits, filesystem, jobs, receivergather, session, state,
   stationmoves, tracerules]
 import utils/[fixtures, waiting]
 
@@ -90,6 +90,7 @@ const
   Station = (line: 100.0, point: 105.0) ## channel 5 of a record the X file lists
 
 var gate: Gate
+var cutGatherMaps: int
 var reached: Atomic[bool]
 var keyTouched: Atomic[bool] ## a file system call named a gather's key
 var touchLock: Lock
@@ -890,6 +891,43 @@ proc main*() =
         lone.sessions[0].gathered), lone.lastSaid
       doAssert lone.sessions[0].len == 5, $lone.sessions[0].len & ": " & lone.lastSaid
       lone.shutdown()
+
+    block cutShortWhileRead:
+      ## The gather's source is truncated after it is opened. The first sample
+      ## read returns a zero tail unless the gather asks `cutShort`.
+      ## Seen to fail: with that ask taken out, the file's samples were shown.
+      ## Windows will not shrink a mapped file.
+      when not defined(windows):
+        let cutDir = fx.dir / "cut-shots"
+        createDir(cutDir)
+        let cutPath = cutDir / "cut-shot.sgy"
+        shotFile(cutPath, 1, Time0 + 300)
+        st.apply Command(kind: ckBrowse, paths: @[cutDir])
+        doAssert st.settle(not st.fileList.scanning and st.fileList.folder == cutDir)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
+        doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
+        cutGatherMaps = 0
+        setFsHook(proc (op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+          {.cast(gcsafe).}:
+            # The open maps the file three times. The next mapped read is the
+            # sample read, after the file is open.
+            if op != foMapped or not path.endsWith("cut-shot.sgy"): return
+            inc cutGatherMaps
+            if cutGatherMaps != 4: return
+            try:
+              let bytes = readFile(path)
+              writeFile(path, bytes[0 ..< max(1, bytes.len * 3 div 5)])
+            except IOError as e:
+              raise newException(OSError, e.msg))
+        st.ask()
+        doAssert st.settle(st.jobs.active.len == 0), "the gather did not finish"
+        setFsHook(nil)
+        let said = st.lastSaid
+        doAssert "cut-shot.sgy" in said, said
+        doAssert cutWords(false) in said, said
+        doAssert st.sessions.len == 1 and not st.sessions[0].gathered, said
+        st.apply Command(kind: ckBrowse, paths: @[dir])
+        doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
 
     block surveyRestored:
       # An ordered restore finishes after a request to cancel its individual job.

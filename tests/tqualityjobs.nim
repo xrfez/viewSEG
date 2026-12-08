@@ -32,7 +32,8 @@
 import std/[os, strutils, tables]
 import parseSEG
 import processSEG/qc/amplitude
-import viewSEG/core/[edits, jobs, noisearea, qualityjobs, qualityreport, recordingkind,
+import viewSEG/core/[cutfile, edits, filesystem, jobs, noisearea, qualityjobs, qualityreport,
+  recordingkind,
   reportside, settings, state]
 import utils/[faultyfs, fixtures, noisefiles, waiting]
 
@@ -194,6 +195,7 @@ proc stopOnReport(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raise
 
 var measuringId: JobId
 var wideReads: int
+var cutQualityMaps: int
 
 proc noteMeasuring(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
   # the scan's id, and the reads of its file counted from its measuring phase on
@@ -778,6 +780,53 @@ proc main*() =
     let report = got.sink.result.sources
     doAssert report.stations.len == 3 and report.totals.traces == 3, $report.totals
     doAssert stationAt(report.stations, 80, 2).seen == 1
+
+  block cut_while_open_is_named_and_not_counted:
+    ## A folder file truncated after it is mapped. First breaks must not pick
+    ## on the zero tail, and the scan must name the file.
+    ## Seen to fail: with the cut not raised out of the record's first breaks,
+    ## the file was counted and not listed unread for a cut.
+    ## Windows will not shrink a mapped file.
+    when not defined(windows):
+      let path = dir / "open-cut.sgy"
+      var w = openSeismicWriter(path, SegyOutputOptions())
+      var samples = newSeq[float32](64)
+      for i in 0 ..< samples.len: samples[i] = float32(i + 1)
+      for n in 1 .. 4:
+        var k = initTraceKeys()
+        k.record = 1
+        k.channel = float64(n)
+        k.srcLine = 1
+        k.srcPoint = 1
+        k.rcvLine = 10
+        k.rcvPoint = 1
+        k.intervalUs = 2000
+        k.component = 1
+        k.status = tsLive
+        k.offset = float64(n) * 100
+        w.writeTrace(k, samples)
+      doAssert w.close().len == 0
+      cutQualityMaps = 0
+      setFsHook(proc (op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+        {.cast(gcsafe).}:
+          # The open maps the file three times. The next mapped read is the
+          # sample read, after the file is open.
+          if op != foMapped or not path.endsWith("open-cut.sgy"): return
+          inc cutQualityMaps
+          if cutQualityMaps != 4: return
+          try:
+            let bytes = readFile(path)
+            writeFile(path, bytes[0 ..< max(1, bytes.len * 3 div 5)])
+          except IOError as e:
+            raise newException(OSError, e.msg))
+      let got =
+        try: run(@[path], none)
+        finally: setFsHook(nil)
+      doAssert got.st == jsDone, got.error & " / " & got.sink.result.reason
+      let why = unreadWhy(got.sink.result.unread, path)
+      doAssert cutWords(false) in why, why
+      doAssert path.extractFilename in why, why
+      doAssert got.sink.result.receivers.totals.traces == 0, $got.sink.result.receivers.totals
 
   block the_progress_reads_as_files_and_a_share:
     # the job counts 1000 units a file: 1450 of 3000 is in the second file of three

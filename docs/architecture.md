@@ -655,8 +655,10 @@ for, let the user go on, and quit.
   rows blank and says so once in Messages; a failed read of the seam, or a drive that
   fails a mapped file for good (`readFailed`), leaves the plot with its picture and a
   Retry, which opens a mapped file again (`UnreadCause` tells a drive from a cut). The
-  other readers (the Headers window, FFT and analysis, compare and reference jobs) ask
-  `cutShort` first and say it in a sentence (`core/cutfile`).
+  other readers (the Headers window, FFT and analysis, compare and reference jobs,
+  Output, a receiver gather and first breaks) ask `cutShort` and say it in a sentence
+  (`core/cutfile`). Output removes the part file it had written. A receiver gather and
+  first breaks name the file and show or pick nothing from the zero tail.
 - **Slow drives.** Each tile says how long its reader waited for the samples
   (`Tile.readTime`, on `fs.now`); a panel whose reads wait 30 ms or more for 64 traces
   (`SlowPer64`, smoothed) reads `SlowReadAhead` (3) views ahead, keeps `SlowKeepAhead`

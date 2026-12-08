@@ -30,7 +30,7 @@ import std/[math, os, strutils]
 import parseSEG
 import processSEG/core/[types, workspace]
 import processSEG/qc/firstbreak
-import viewSEG/core/[breakmodel, displaypresets, firstbreakjobs, firstbreaks, join]
+import viewSEG/core/[breakmodel, cutfile, displaypresets, firstbreakjobs, firstbreaks, join]
 import viewSEG/core/state {.all.}
 import utils/[breakfiles, fixtures, waiting]
 
@@ -576,6 +576,49 @@ proc main*() =
       # a display preset does not carry the overlay
       doAssert not asPreset(st.panel(MainPanel).layers[0].display).firstBreaks
       st.shutdown()
+
+  block cutShortStopsThePicks:
+    ## A file truncated mid-trace after it was opened. The first read returns
+    ## a zero tail and no error unless the picker asks `cutShort`.
+    ## Seen to fail: with that ask taken out, the result was `bkDone` and a
+    ## pick was finite. Windows will not shrink a mapped file.
+    when not defined(windows):
+      withFixtures fx:
+        let path = fx.shotSegy("cut-open.sgy", gHeaderOffset)
+        var f = openSeismic(path, keys = true)
+        let last = f.len - 1
+        let earlier = f.traceEntry(last - 1)
+        let tail = f.traceEntry(last)
+        let earlierData = earlier.offset + int64(earlier.headerBytes)
+        let span = tail.offset - earlierData
+        doAssert span mod int64(earlier.numSamples) == 0
+        let sampleBytes = span div int64(earlier.numSamples)
+        let data = tail.offset + int64(tail.headerBytes)
+        let cutAt = data + (int64(tail.numSamples) div 2) * sampleBytes
+        writeFile(path, readFile(path)[0 ..< int(cutAt)])
+        let b = breaksOfRecord(addr f, path, 0 ..< f.len, [])
+        doAssert b.state == bkFailed, "a cut file was picked: " & $b.state & " " & b.why
+        doAssert cutWords(false) in b.why, b.why
+        doAssert path.extractFilename in b.why, b.why
+        doAssert b.picked == 0, "picks kept: " & $b.picked
+        for i in 0 ..< b.pickMs.len:
+          doAssert b.pickMs[i].isNaN, "trace " & $i & " was picked"
+        doAssert b.statusWords.startsWith("First breaks: "), b.statusWords
+        f.close()
+        let shown = fx.shotSegy("cut-shown.sgy", gHeaderOffset)
+        var st = initAppState()
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: shown)
+        doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
+        let full = readFile(shown)
+        writeFile(shown, full[0 ..< full.len div 2])
+        var d = st.panel(MainPanel).layers[0].display
+        d.firstBreaks = true
+        st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+        doAssert st.settle(st.jobs.active.len == 0 and st.firstBreaks.len == 1)
+        doAssert st.firstBreaks[0].state == bkFailed, st.firstBreaks[0].why
+        doAssert cutWords(false) in st.firstBreaks[0].why, st.firstBreaks[0].why
+        doAssert shown.extractFilename in st.firstBreaks[0].why, st.firstBreaks[0].why
+        st.shutdown()
 
   echo "tfirstbreaks: ok"
 

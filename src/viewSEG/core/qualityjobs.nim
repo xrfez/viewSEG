@@ -12,7 +12,8 @@
 ## record whole). A trace whose samples
 ## could not be read is not a note: it is an unread row naming the file,
 ## the trace and the reader's reason. A file whose walk stopped short is
-## unread as cut short; its other traces still count. Each file is closed
+## unread as cut short; its other traces still count. A file cut short while
+## it is open is unread in the shared words and counts nothing. Each file is closed
 ## when it is measured. A path already scanned (compared
 ## normalised) is not scanned again and is not unread. A file that cannot
 ## be opened, or that is not seismic, is one unread row and the scan goes
@@ -77,7 +78,7 @@ import processSEG/stack/binning
 import records/[foldread, jobcountrows, jobcountwrite, queries,
   storeprotocol, storethread]
 import app/[jobcountadd, jobcountcommit]
-import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
+import components, cutfile, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
   foldjobs, itempool, jobs, join, joinedsurvey, memoryjobs, noisearea, qualityreport,
       qualitysamples, recordingkind, recordqc,
   relationside, reportside, session, settings, shotfollow, shotfollowtarget, shotlog, state,
@@ -298,6 +299,9 @@ proc judgeRecord(f: ptr SeismicFile; path: string; traces: Slice[int];
   try:
     {.cast(gcsafe).}:
       br = breaksOfRecord(f, path, traces, off, tick, shared = workers)
+      if br.state == bkFailed and
+          (cutWords(false) in br.why or cutWords(true) in br.why):
+        raise newException(IOError, br.why)
       result = true
       let summary = noiseOfRecord(f[], traces, amps, unread, outside, br, noise, amplitude)
       for i in 0 ..< traces.len:
@@ -458,6 +462,10 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
     let last = min(n - 1, first + QcChunk - 1)
     let part = first .. last
     let measured = measureSampleBlock(f[], path, part, killed, amplitude)
+    # A cut returns an error or a zero tail. Either way the file is not counted.
+    let cut = cutWhy(f[])
+    if cut.len > 0:
+      raise newException(IOError, extractFilename(path) & ": " & cut)
     for failure in measured.failures:
       missedAll.incl failure.trace
       unread.add (path: path, why: readWhy(failure.trace, failure.message))
@@ -699,13 +707,19 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
           raise
         except CatchableError as e:
           # (a file that fails part-way counts nothing)
-          result.measureWhy = if e.msg.len > 0: e.msg else: $e.name
+          let cut = cutWhy(s.file)
+          result.measureWhy = if cut.len > 0: extractFilename(path) & ": " & cut
+                              elif e.msg.len > 0: e.msg
+                              else: $e.name
   except SegCancelledError:
     raise newException(JobCancelledError, "cancelled")
   except JobCancelledError:
     raise
   except CatchableError as e:
-    result.why = if e.msg.len > 0: e.msg else: $e.name
+    let cut = if s != nil: cutWhy(s.file) else: ""
+    result.why = if cut.len > 0: extractFilename(path) & ": " & cut
+                 elif e.msg.len > 0: e.msg
+                 else: $e.name
     if a.job != nil and a.round == 0 and a.shotTemplate != nil and not result.missingDone and
         (a.shotTemplate[].relationCount(rdSource) > 0 or
           a.shotTemplate[].relationCount(rdReceiver) > 0):

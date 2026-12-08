@@ -28,7 +28,8 @@ import parseSEG
 import parseSEG/model/traceindex
 import processSEG/pipeline
 import processSEG/core/[basic, rows, types, workspace]
-import viewSEG/core/[edits, filekinds, filesystem, jobs, outputjobs, panels, processing, sorting, state]
+import viewSEG/core/[cutfile, edits, filekinds, filesystem, jobs, outputjobs, panels, processing,
+    sorting, state]
 import utils/[faultyfs, sigfiles, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -925,6 +926,38 @@ proc main*() =
     doAssert revisionChoices(ofSegd, {fkSegy}) == @[orSame, orSegd30, orSegd31]
     doAssert revisionChoices(ofSegd, {fkSegy, fkSegd}) == @[orSame]
     doAssert revisionChoices(ofSegd, {fkDat}) == @[orSame]
+
+  block cutShortDuringTheWrite:
+    ## A file truncated mid-trace after it was opened. The first read of that
+    ## trace returns a zero tail and no error unless the write asks `cutShort`.
+    ## Seen to fail: with that ask taken out, the job finished and left a file.
+    ## Windows will not shrink a mapped file.
+    when not defined(windows):
+      let cutPath = dir / "cut-while-open.sgy"
+      writeSynthetic(cutPath, false, SegyRevision(major: 1, minor: 0))
+      var src = openSeismic(cutPath, keys = true)
+      let last = src.len - 1
+      let earlier = src.traceEntry(last - 1)
+      let tail = src.traceEntry(last)
+      let earlierData = earlier.offset + int64(earlier.headerBytes)
+      let span = tail.offset - earlierData
+      doAssert span mod int64(earlier.numSamples) == 0
+      let sampleBytes = span div int64(earlier.numSamples)
+      let data = tail.offset + int64(tail.headerBytes)
+      let cutAt = data + (int64(tail.numSamples) div 2) * sampleBytes
+      doAssert cutAt > data and cutAt < getFileSize(cutPath)
+      writeFile(cutPath, readFile(cutPath)[0 ..< int(cutAt)])
+      let outDir = getTempDir() / ("viewseg-cutout-" & $getCurrentProcessId())
+      createDir(outDir)
+      let dest = outDir / "cut-while-open-out.sgy"
+      let got = runJob(src, cutPath, dest, OutputOptions(), FileEdits(), @[cutPath])
+      doAssert got.st == jsFailed, "a cut file was written: " & got.wrote.reason
+      doAssert got.wrote.reason.startsWith(cutWords(false) & "."), got.wrote.reason
+      doAssert got.wrote.removed, got.wrote.reason
+      doAssert not fileExists(dest), "the finished name was left"
+      src.close()
+      try: removeDir(outDir)
+      except OSError: discard
 
   doAssert readFile(segy) == srcBytes and readFile(segd) == sgdBytes
   dropDirLink(dir / "linked-folder")

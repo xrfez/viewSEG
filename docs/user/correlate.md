@@ -100,9 +100,10 @@ What is written:
   or cut to that length. With none marked, the file is refused: "the file has no seismic traces
   and no auxiliary trace is marked for correlation." The Correlate button's tooltip and the
   status line then say to right-click an auxiliary trace and mark it for correlation.
-- **An unreadable trace fails the file.** A trace that cannot be read (the file is cut short,
-  the drive fails) fails that file, with the reason in its row of the results, and the part
-  of the file already written is removed. The other files of the run go on.
+- **An unreadable trace fails the file.** A trace that cannot be read (the file is cut short
+  while it is open, the drive fails) fails that file, with the reason in its row of the results, and the part
+  of the file already written is removed. A plain write, with the tick off, stops the same way.
+  The other files of the run go on.
 - **A vibrator signature file** in the run is written as it would be without the tick, and
   its notes say "A signature file is written uncorrelated."
 - A SEG-D record with an auxiliary trace at another sample interval is written with that

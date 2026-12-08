@@ -307,7 +307,9 @@ in the background, so the window stays responsive however slow the drive is.
 - **A file cut short while it is open** (another program truncates it, or writes it
   again): viewSEG goes on. The traces before the cut are drawn as they were; those past
   it are drawn blank, and Messages says once, in words, that the file was cut short and
-  that opening it again shows what it holds now. The Headers window, an FFT window and the
+  that opening it again shows what it holds now. Output of that file stops and removes
+  the part it had written. A receiver gather and first breaks name the file and show or
+  pick nothing from it. The Headers window, an FFT window and the
   other windows that read the file say the same for what they could not read, and the
   folder's watch opens the file again once it stops changing.
 - **Quitting** never waits for a drive: the window closes within about a second, whatever

@@ -19,6 +19,8 @@
 ## destination, and fails without touching it when that name exists by then.
 ## A cancel or a failure drops the writer and removes only the part file
 ## (and the writer's own temporary file); the destination name is not touched.
+## A file cut short while it is open, or whose read fails, stops the write
+## in the shared words (`cutWhy`) and that part file is removed.
 ##
 ## With no option on, samples are the source's decoded samples and headers
 ## are the writer's template (`like:`). When a survey join or a station move
@@ -63,7 +65,7 @@ import std/[algorithm, math, options, os, random, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
-import correlatejobs, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
+import correlatejobs, cutfile, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
     outputrevision,
   outputbinary, outputtext, panels, plancache, processing, reader, references, session, signatures, sorting,
   tracerules, vendorlines, vendormaps, writeest
@@ -1191,6 +1193,11 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           readLog = DiagLog()
           let x = if correlating: file[].readTraces(t .. t, readLog)
                   else: file[].readTraces(t .. t)
+          # The first read past a cut returns a zero tail and no error.
+          # `cutWhy` asks `cutShort` (one fstat) and those samples are not written.
+          let cut = cutWhy(file[])
+          if cut.len > 0:
+            abort(sink, dest, part, claimed, cut & ".", false)
           if correlating and readLog.len > 0:
             # The correlation job refuses the whole file, in these words.
             let why = unreadWhy(file[])

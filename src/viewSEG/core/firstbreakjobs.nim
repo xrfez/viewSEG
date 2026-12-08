@@ -58,14 +58,14 @@
 ## The job is posted as `mkFirstBreaks`; the state drops an answer whose job
 ## it no longer waits for.
 
-import std/[algorithm, cpuinfo, math, sequtils, tables]
+import std/[algorithm, cpuinfo, math, os, sequtils, tables]
 import parseSEG
 import processSEG/core/[pool, rows, types, workspace]
 import processSEG/pipeline
 import processSEG/filter/[design, iir]
 import processSEG/qc/[firstbreak, shotfit]
 import processSEG/stack/stack
-import breakmodel, correlateread, filesystem, firstbreaks, inbox, jobs, relationside, session,
+import breakmodel, correlateread, cutfile, filesystem, firstbreaks, inbox, jobs, relationside, session,
   threads
 
 const
@@ -135,6 +135,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   ## The first breaks of the record `traces` of `file` (at `path`), the
   ## traces in `killed` (file trace numbers, ascending) left out. Reads
   ## the record in place; raises `JobCancelledError` when `progress` says stop.
+  ## A file cut short while it is open (`cutShort`) is `bkFailed`: `why` names
+  ## the file in the shared words, and no pick is kept.
   ##
   ## - The sample interval is the first seismic trace's that has one, as
   ##   the plot's reader takes it; a trace with another interval is not live.
@@ -238,7 +240,19 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   let pool = if shared == nil: addr own else: shared
   let passes = if guide.given: 3 else: 2
   let total = n * passes
+  var cutStop = ""
   type Guided = tuple[params: FirstBreakParams; rows: seq[bool]]
+  template stopIfCut() =
+    ## A file cut short while open: no pick is kept, and the result names the file.
+    if cutStop.len > 0:
+      result.state = bkFailed
+      result.why = cutStop
+      result.picked = 0
+      for i in 0 ..< n:
+        result.pickMs[i] = NaN
+        result.modelMs[i] = NaN
+        result.confidence[i] = NaN
+      return
   proc runPass(guides: seq[Guided]; dst: var seq[FirstBreakPick]; doneBefore: int;
       smooth: bool) =
     ## Picks the rows each guide names with its parameters into `dst` (the others stay), the
@@ -266,6 +280,11 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
         for r in viewWs.failed:
           failed.add r
           leave(part.a + r - traces.a, srUnreadable)
+      # The first read past a cut returns a zero tail and no error.
+      let cut = cutWhy(f)
+      if cut.len > 0:
+        cutStop = extractFilename(path) & ": " & cut
+        return
       for r in dead:
         if r + traces.a in part: failed.add r + traces.a - part.a
       let own = if view == nil: f.rowsOf(part) else: default(typeof(f.rowsOf(part)))
@@ -324,6 +343,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   var everyRow = newSeq[bool](n)
   for i in 0 ..< n: everyRow[i] = true
   runPass(@[(FirstBreakParams(windowMs: FirstPassWindowMs), everyRow)], picks, 0, false)
+  stopIfCut()
   dead.sort()
   dead = deduplicate(dead, isSorted = true)
   for i in 0 ..< n:
@@ -511,6 +531,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   var final = firstTrim
   if firstTrim.tr.trusted:
     let again = guidedBy(firstTrim.fit.fitModel, picks, n, firstW)
+    stopIfCut()
     let secondTrim = trimOf(again)
     if secondTrim.tr.trusted:
       (fitted, final) = (again, secondTrim)
@@ -529,6 +550,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   if guide.given:
     shownW = guideWindowMs(final.tr.sigmaMs)
     shown = guidedBy(guide, picks, 2 * n, shownW)
+    stopIfCut()
     result.twoPass = true
   if result.twoPass: # the picks shown are the guided passes'
     result.pickWindowMs = GuidedWindowMs

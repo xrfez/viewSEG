@@ -18,7 +18,8 @@
 ## agent's) names the kind of sensor, or asks for any component. The sentence counts the
 ## traces taken by their kind whose number is not the one asked for. A file with traces at
 ## the station that are not taken is named with why, from all of them, not counted as having
-## none.
+## none. A file cut short while it is open is left out in the shared words (`cutWhy`):
+## none of its samples, including a zero tail, are shown.
 ##
 ## Each file is read with its default reading, as the recorded fold reads it. The survey that
 ## places the traces is the one the recorded fold uses: the survey files loaded on the map, in
@@ -79,7 +80,7 @@ import std/[algorithm, atomics, math, os, sequtils, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
-import components, filejobs, filesystem, identity, inbox, itempool, jobs, join, memoryjobs, session,
+import components, cutfile, filejobs, filesystem, identity, inbox, itempool, jobs, join, memoryjobs, session,
   stationmoves, survey, surveyjobs, threads
 import app/gathersources
 import records/storethread
@@ -394,8 +395,15 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
           if i >= ask.maxTraces or bytes > ask.maxBytes:
             result.traces.setLen i # more than the gather can take: the rest is not read
             break
+          if not file[].inMemory: fs.mappedRead(path)
           var log: DiagLog
           let block1 = file[].readTraces([trace], 0 ..< count, log)
+          # A cut returns a zero tail and no error on the first read. Ask
+          # `cutShort` and leave the file out; those samples are not copied.
+          let cut = cutWhy(file[])
+          if cut.len > 0:
+            result = GatherPart(skip: cut)
+            break
           if log.hasErrors:
             result = GatherPart(skip: "a trace could not be read")
             break
