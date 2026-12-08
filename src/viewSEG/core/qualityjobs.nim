@@ -213,8 +213,9 @@ proc newJobCountInputs*(log: sink ShotView; hasStatusColumn: bool;
     grid = none(Binning); scratchDir = ""): JobCountInputs =
   ## Job count inputs (`JobCountInputsObj`): `shots` holds the X records, `receivers` the O
   ## records, loaded or derived (nil: none, and every gather of that kind is unmatched). With
-  ## a `grid`, fold is counted too, its spill file in `scratchDir` (the project's cache
-  ## folder, never a data folder).
+  ## a `grid`, fold is counted too. A side's rows past the in-memory bound, and the fold's
+  ## identities, spill to a file in `scratchDir` (the project's cache folder, never a data
+  ## folder).
   JobCountInputs(log: log, hasStatusColumn: hasStatusColumn, roster: roster, shots: shots,
     receivers: receivers, shotsAt: (if shots.isNil: nil else: addr shots[]),
     receiversAt: (if receivers.isNil: nil else: addr receivers[]), fold: grid.isSome,

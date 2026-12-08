@@ -506,6 +506,23 @@ proc main*() =
       "a non-killed observation establishes the fold numerator even in an unusable tie"
     doAssert r.all.faults[qfHeaderDead] == 0, "quality keeps the first equally unusable copy"
 
+  block rows_past_the_bound_spill:
+    # Seen to fail when every source was kept in the table (memorySources == n) or the
+    # spilled key could not be read back.
+    let dir = getTempDir() / "viewSEG-jobrows-spill"
+    createDir(dir)
+    const n = 16_384 + 2
+    var b = initJobCountBuild("spill.sgy", dir)
+    for i in 0 ..< n:
+      b.addCalledPair(int64(i), stationKey(1, 1, 0))
+    let r = b.finishJobCountRows(initJobCountPlan(ShotView(), [], false))
+    doAssert r.sources.len == n and r.memorySources == 16_384,
+      "rows past the bound spill as they arrive: " & $r.sources.len & " held " & $r.memorySources
+    doAssert r.sources[0].expected == 1 and r.sources[int64(n - 1)].expected == 1
+    let copy = r
+    doAssert copy.sources[int64(n - 1)].expected == 1, "a copied result shares the spill file"
+    doAssert r.receivers.len == 0
+
   block overflowingRms:
     var b = initJobCountBuild("rms.sgy", scratch)
     var a = trace(1)

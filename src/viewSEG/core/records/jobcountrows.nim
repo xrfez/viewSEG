@@ -52,14 +52,31 @@ type
   JobCountIssue* = enum ## What was excluded, or why two trace copies competed.
     jciUnmatched, jciUnplaced, jciUnlisted, jciDuplicate
 
+const
+  InMemoryRows = 16_384
+    ## Rows of one side kept in memory. Past this, further rows spill to a scratch file.
+
+type
+  RowSpill = ref object
+    ## The spilled rows of one result. A `ref` so a copied result (the preview sink, a
+    ## report that keeps the answer) shares the file; it is removed when the last copy goes.
+    db: Database
+    readSource, writeSource, readReceiver, writeReceiver: Statement
+
+  HeldRows*[K] = object
+    live: Table[K, JobCountRow]
+    spill: RowSpill
+    spilled: int
+
   JobCountRows* = object                           ## A file's measured rows and diagnostic counts.
     path*: string ## The recording path carried with row contributions and diagnostics.
-    sources*: Table[int64, JobCountRow]            ## Shot time, UTC microseconds since 1970.
-    receivers*: Table[StationKey, JobCountRow]     ## Rounded line and point, index zero.
+    sources*: HeldRows[int64]                      ## Shot time, UTC microseconds since 1970.
+    receivers*: HeldRows[StationKey]               ## Rounded line and point, index zero.
     ownedSources*: HashSet[int64]                  ## Matched shot times, including measured zero.
     ownedReceivers*: HashSet[StationKey]           ## Matched sliced receiver gathers.
     issues*: Table[(JobCountIssue, string), int64] ## Counts by category and reason.
     fold*: JobFoldCounts ## Fold of the called traces of valid shots; empty without a grid.
+    spill: RowSpill                                ## nil until a side passes `InMemoryRows`
 
   JobCountPlan* = object        ## Timed shots of one log, found by time, and the receiver roster.
     index: ShotIndex
@@ -96,6 +113,7 @@ type
       ## finalised before the connection closes and its file can be removed
     fold: JobFoldReducer
     folding: bool         ## a grid was given: `fold` reduces the observed traces
+    scratchDir: string    ## where a spilled R/S table's file goes
 
 const RepeatedTime = "shot time is repeated in the log"
 
@@ -126,9 +144,10 @@ proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
   ## database file in `scratchDir`, the open project's cache folder, else the
   ## program's; never a data folder. A folder that cannot take the file raises
   ## StoreError, and a later StoreError invalidates the build. Discard the build
-  ## to release the workspace and remove its file.
+  ## to release the workspace and remove its file. Past `InMemoryRows` on a side,
+  ## the rows spill to a scratch file in `scratchDir` too.
   result = JobCountBuild(rows: JobCountRows(path: path),
-    workspace: openScratch(scratchDir, "jobcount"))
+    workspace: openScratch(scratchDir, "jobcount"), scratchDir: scratchDir)
   # The database lives for one file's reduction, so its pages can spill without a
   # rollback journal.
   result.workspace.exec("""
@@ -397,16 +416,6 @@ func componentPlan[K](present: Table[K, ComponentSet]): ComponentSet =
     if n >= 2 and n >= present.len - n:
       result.incl component
 
-proc countMissingComponents[K](rows: var Table[K, JobCountRow];
-    population: ComponentPopulation[K]; expected: ComponentSet) =
-  for key, seen in population.present:
-    for component in expected - seen:
-      inc rows[key].all.missingComponents
-      let kinds = population.kinds[component]
-      for kind in ckHydrophone .. ckCrossline:
-        if kinds == {kind}:
-          inc rows[key].components[kind].missingComponents
-
 func sourceComponentPlan(sources: ComponentPopulation[int64]; plan: JobCountPlan): ComponentSet =
   var stations: Table[StationKey, ComponentSet]
   for time, seen in sources.present:
@@ -437,16 +446,184 @@ proc columnMeasurement(stmt: Statement): Measurement =
   result.weakTested = stmt.columnInt(11) != 0
   result.weak = stmt.columnInt(12) != 0
 
+proc rowBytes(row: JobCountRow): array[sizeof(JobCountRow), byte] =
+  copyMem(addr result[0], unsafeAddr row, sizeof(row))
+
+proc rowFrom(bytes: openArray[byte]): JobCountRow =
+  if bytes.len != sizeof(result):
+    raise newException(StoreError, "a spilled job row has the wrong size")
+  if bytes.len > 0: copyMem(addr result, unsafeAddr bytes[0], sizeof(result))
+
+proc startSpill(dir: string): RowSpill =
+  var db = openScratch(dir, "jobrows")
+  db.exec "PRAGMA cache_size = -1024; PRAGMA journal_mode = OFF; " &
+    "CREATE TABLE sources(shot INTEGER PRIMARY KEY, row BLOB NOT NULL) WITHOUT ROWID; " &
+    "CREATE TABLE receivers(line REAL, point REAL, idx INTEGER, row BLOB NOT NULL, " &
+    "PRIMARY KEY(line, point, idx)) WITHOUT ROWID; BEGIN"
+  result = RowSpill(db: move(db))
+  result.readSource = result.db.prepare("SELECT row FROM sources WHERE shot = ?1")
+  result.writeSource = result.db.prepare(
+    "INSERT INTO sources(shot, row) VALUES (?1, ?2) " &
+    "ON CONFLICT(shot) DO UPDATE SET row = excluded.row")
+  result.readReceiver = result.db.prepare(
+    "SELECT row FROM receivers WHERE line = ?1 AND point = ?2 AND idx = ?3")
+  result.writeReceiver = result.db.prepare(
+    "INSERT INTO receivers(line, point, idx, row) VALUES (?1, ?2, ?3, ?4) " &
+    "ON CONFLICT(line, point, idx) DO UPDATE SET row = excluded.row")
+
+proc openSpill(rows: var JobCountRows; dir: string) =
+  if rows.spill != nil: return
+  rows.spill = startSpill(dir)
+  rows.sources.spill = rows.spill
+  rows.receivers.spill = rows.spill
+
+proc readSource(s: RowSpill; shot: int64): Option[JobCountRow] =
+  let q {.cursor.} = s.readSource
+  defer: q.reset()
+  q.bindInt(1, shot)
+  if q.step():
+    q.withColumnBlob(0, bytes):
+      result = some(rowFrom(bytes))
+
+proc writeSource(s: RowSpill; shot: int64; row: JobCountRow) =
+  let q {.cursor.} = s.writeSource
+  defer: q.reset()
+  q.bindInt(1, shot)
+  q.bindBlob(2, rowBytes(row))
+  discard q.step()
+
+proc readReceiver(s: RowSpill; key: StationKey): Option[JobCountRow] =
+  let q {.cursor.} = s.readReceiver
+  defer: q.reset()
+  q.bindFloat(1, key.line)
+  q.bindFloat(2, key.point)
+  q.bindInt(3, key.index.int64)
+  if q.step():
+    q.withColumnBlob(0, bytes):
+      result = some(rowFrom(bytes))
+
+proc writeReceiver(s: RowSpill; key: StationKey; row: JobCountRow) =
+  let q {.cursor.} = s.writeReceiver
+  defer: q.reset()
+  q.bindFloat(1, key.line)
+  q.bindFloat(2, key.point)
+  q.bindInt(3, key.index.int64)
+  q.bindBlob(4, rowBytes(row))
+  discard q.step()
+
+template editSource(rows: var JobCountRows; shot: int64; dir: string; body: untyped) =
+  block:
+    var spillBuf: JobCountRow
+    var onSpill = false
+    if shot notin rows.sources.live:
+      if rows.spill != nil:
+        let found = rows.spill.readSource(shot)
+        if found.isSome:
+          spillBuf = found.get
+          onSpill = true
+        elif rows.sources.live.len >= InMemoryRows:
+          onSpill = true
+          inc rows.sources.spilled
+        else:
+          rows.sources.live[shot] = JobCountRow()
+      elif rows.sources.live.len >= InMemoryRows:
+        openSpill(rows, dir)
+        onSpill = true
+        inc rows.sources.spilled
+      else:
+        rows.sources.live[shot] = JobCountRow()
+    if onSpill:
+      block:
+        template row: var JobCountRow {.inject.} = spillBuf
+        body
+      rows.spill.writeSource(shot, spillBuf)
+    else:
+      block:
+        template row: var JobCountRow {.inject.} = rows.sources.live[shot]
+        body
+
+template editReceiver(rows: var JobCountRows; key: StationKey; dir: string; body: untyped) =
+  block:
+    var spillBuf: JobCountRow
+    var onSpill = false
+    if key notin rows.receivers.live:
+      if rows.spill != nil:
+        let found = rows.spill.readReceiver(key)
+        if found.isSome:
+          spillBuf = found.get
+          onSpill = true
+        elif rows.receivers.live.len >= InMemoryRows:
+          onSpill = true
+          inc rows.receivers.spilled
+        else:
+          rows.receivers.live[key] = JobCountRow()
+      elif rows.receivers.live.len >= InMemoryRows:
+        openSpill(rows, dir)
+        onSpill = true
+        inc rows.receivers.spilled
+      else:
+        rows.receivers.live[key] = JobCountRow()
+    if onSpill:
+      block:
+        template row: var JobCountRow {.inject.} = spillBuf
+        body
+      rows.spill.writeReceiver(key, spillBuf)
+    else:
+      block:
+        template row: var JobCountRow {.inject.} = rows.receivers.live[key]
+        body
+
+proc `[]`*(held: HeldRows[int64]; shot: int64): JobCountRow =
+  ## The shot's row, from memory or the scratch file.
+  if shot in held.live: return held.live[shot]
+  if held.spill != nil:
+    let found = held.spill.readSource(shot)
+    if found.isSome: return found.get
+  raise newException(KeyError, "key not found")
+
+proc `[]`*(held: HeldRows[StationKey]; key: StationKey): JobCountRow =
+  ## The receiver's row, from memory or the scratch file.
+  if key in held.live: return held.live[key]
+  if held.spill != nil:
+    let found = held.spill.readReceiver(key)
+    if found.isSome: return found.get
+  raise newException(KeyError, "key not found")
+
+proc contains*(held: HeldRows[int64]; shot: int64): bool =
+  shot in held.live or (held.spill != nil and held.spill.readSource(shot).isSome)
+
+proc contains*(held: HeldRows[StationKey]; key: StationKey): bool =
+  key in held.live or (held.spill != nil and held.spill.readReceiver(key).isSome)
+
+func len*[K](held: HeldRows[K]): int =
+  ## Rows of this side, in memory and in the scratch file.
+  held.live.len + held.spilled
+
+func memorySources*(rows: JobCountRows): int {.inline.} =
+  ## Source rows still in memory. At most `InMemoryRows` once a side has spilled.
+  rows.sources.live.len
+
+func memoryReceivers*(rows: JobCountRows): int {.inline.} =
+  ## Receiver rows still in memory.
+  rows.receivers.live.len
+
+proc addCalledPair*(b: var JobCountBuild; shot: int64; receiver: StationKey) =
+  ## Record one called shot/receiver pair, for a scale check of the row spill.
+  discard b.call.runPair((shot, receiver))
+
 proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRows =
   ## Consume the file's workspace and return keyed row contributions. Only
   ## R applies validity. Raises ValueError if a finite RMS sum overflows and
-  ## StoreError if the scratch workspace cannot be read.
+  ## StoreError if the scratch workspace cannot be read. A side past
+  ## `InMemoryRows` spills further rows to a scratch file in the build's folder
+  ## as they are accumulated, not after the whole table is in memory.
+  let dir = b.scratchDir
   result = move(b.rows)
   if b.folding: result.fold = b.fold.foldCounts
   for shot in result.ownedSources:
-    discard result.sources.mgetOrPut(shot, JobCountRow())
+    editSource(result, shot, dir): discard
   for receiver in result.ownedReceivers:
-    discard result.receivers.mgetOrPut(receiver, JobCountRow())
+    editReceiver(result, receiver, dir): discard
   var sources: ComponentPopulation[int64]
   var receivers: ComponentPopulation[StationKey]
   var duplicates = 0'i64
@@ -456,9 +633,11 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
     while calls.step():
       let pair = calls.columnPair()
       let present = calls.columnInt(3)
-      result.sources.mgetOrPut(pair.shot, JobCountRow()).countPair(present)
+      editSource(result, pair.shot, dir):
+        row.countPair(present)
       if plan.stateOf(pair.shot).valid and pair.receiver in plan.receivers:
-        result.receivers.mgetOrPut(pair.receiver, JobCountRow()).countPair(present)
+        editReceiver(result, pair.receiver, dir):
+          row.countPair(present)
     # Rowid keeps the first occurrence order, including keys whose copy was replaced.
     let observations = b.workspace.prepare("""
       SELECT shot, line, point, component, kind, non_killed, unusable, faults, rms,
@@ -469,13 +648,29 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
       let pair = observations.columnPair()
       let m = observations.columnMeasurement()
       let component = ComponentId(observations.columnInt(3))
-      result.sources[pair.shot].tally(m.kind, m)
+      editSource(result, pair.shot, dir):
+        row.tally(m.kind, m)
       sources.noteComponent(pair.shot, component, m.kind)
       if plan.stateOf(pair.shot).valid:
-        result.receivers[pair.receiver].tally(m.kind, m)
+        editReceiver(result, pair.receiver, dir):
+          row.tally(m.kind, m)
         receivers.noteComponent(pair.receiver, component, m.kind)
       inc duplicates, observations.columnInt(13)
   if duplicates > 0:
     result.issues[(jciDuplicate, "repeated shot, receiver and component")] = duplicates
-  result.sources.countMissingComponents(sources, sources.sourceComponentPlan(plan))
-  result.receivers.countMissingComponents(receivers, componentPlan(receivers.present))
+  let sourcePlan = sources.sourceComponentPlan(plan)
+  for key, seen in sources.present:
+    editSource(result, key, dir):
+      for component in sourcePlan - seen:
+        inc row.all.missingComponents
+        let kinds = sources.kinds[component]
+        for kind in ckHydrophone .. ckCrossline:
+          if kinds == {kind}: inc row.components[kind].missingComponents
+  let receiverPlan = componentPlan(receivers.present)
+  for key, seen in receivers.present:
+    editReceiver(result, key, dir):
+      for component in receiverPlan - seen:
+        inc row.all.missingComponents
+        let kinds = receivers.kinds[component]
+        for kind in ckHydrophone .. ckCrossline:
+          if kinds == {kind}: inc row.components[kind].missingComponents
