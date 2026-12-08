@@ -16379,7 +16379,8 @@ proc cutGatherCmd(state: var AppState; cmd: Command) =
     cutGatherWork(s.filePtr, s.diskPath, dest, shots, opts, state.cutSink, others))
 
 proc exportShotSpsCmd(state: var AppState; cmd: Command) =
-  ## Starts the write of a loaded shot log's source points as an SPS file.
+  ## Starts the write of a loaded shot log's source points as an SPS file. The job
+  ## refuses a destination that exists; the drive is not asked here.
   if state.spsJob != NoJob:
     state.ignore(cmd, "an SPS export is already running")
     return
@@ -16390,9 +16391,6 @@ proc exportShotSpsCmd(state: var AppState; cmd: Command) =
     state.ignore(cmd, "no file name was given")
     return
   let dest = canonical(cmd.spsDest)
-  if fs.fileExists(dest) or fs.dirExists(dest):
-    state.ignore(cmd, extractFilename(dest) & " already exists; choose a new name")
-    return
   state.spsSink = SpsSink(dest: dest)
   state.spsLogId = state.shotLogs[cmd.spsLog].id
   state.spsOutcome = ""

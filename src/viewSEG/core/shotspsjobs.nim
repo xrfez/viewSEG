@@ -1,6 +1,7 @@
 ## Writes a shot log's source points as an SPS file on a job
 ## (`spsExportWork`), and says what was written and what was left out
-## (`spsSentences`). The file is new: an existing one is never replaced.
+## (`spsSentences`). The file is new: an existing file or
+## folder is never replaced.
 
 import std/[os, strutils]
 import jobs, shotlog, shotlogsps

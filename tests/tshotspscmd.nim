@@ -1,5 +1,6 @@
 ## The command that writes a loaded shot log as an SPS file: it refuses an
-## unknown log, no file name and a name in use (the file keeps its bytes), and
+## unknown log and no file name, its job refuses a name in use by a file or a
+## folder (nothing is replaced) without a file call on the UI thread, and
 ## with a good name starts a job that writes the file the core writer makes for
 ## the same rows, logs the sentences and keeps the outcome line and the file's
 ## path. A row the columns cannot hold is counted and named, not written. With no
@@ -12,12 +13,15 @@
 ## refused in silence, "the edit with no shot table was not refused".
 ## With the left-out rows left out of the outcome, "the outcome does not say a
 ## row was left out".
+## Seen to fail: with the job passing `replace = true`, "an existing file was
+## replaced". With the command asking the drive whether the name is taken, the
+## list of file calls on the UI thread is not empty.
 
 import std/[os, strutils]
 import parseSEG
-import viewSEG/core/[shotlog, shotlogsps]
+import viewSEG/core/[shotlog, shotlogsps, threads]
 import viewSEG/core/state {.all.}
-import utils/waiting
+import utils/[faultyfs, waiting]
 
 proc said(st: AppState; text: string): bool =
   for e in st.log:
@@ -76,12 +80,28 @@ proc main*() =
     doAssert "1 row was left out" in st.spsOutcome and "row 3 easting is missing" in st.spsOutcome,
       "the outcome does not say a row was left out: " & st.spsOutcome
     doAssert st.said("Wrote 2 rows"), "the sentences are not in the log"
-    # A second export to the same name is refused and the file is kept.
+    # The job refuses a name in use, a file's or a folder's, and keeps what is there.
     let before = readFile(dest)
-    st.apply Command(kind: ckExportShotSps, spsLog: 0, spsOptions: initShotSpsOptions(),
-      spsDest: dest)
-    doAssert not st.spsRunning and st.said("already exists"), "the name in use was not refused"
-    doAssert readFile(dest) == before, "an existing file was replaced"
+    let folder = dir / "folder.sps"
+    createDir(folder)
+    writeFile(folder / "inside", "kept")
+    install()
+    markUiThread()
+    for taken in [dest, folder]:
+      st.apply Command(kind: ckExportShotSps, spsLog: 0, spsOptions: initShotSpsOptions(),
+        spsDest: taken)
+      doAssert st.settle(not st.spsRunning and st.spsOutcome.len > 0)
+      doAssert readFile(dest) == before, "an existing file was replaced"
+      doAssert st.spsOutcome == "The SPS export failed: " & taken.canonical & " already exists",
+        st.spsOutcome
+      doAssert st.spsWritten.len == 0 and st.said(st.spsOutcome)
+    doAssert uiCalls().len == 0, "the UI thread called the file system: " & $uiCalls()
+    setFsHook(nil)
+    setIoHook(nil)
+    doAssert dirExists(folder) and readFile(folder / "inside") == "kept",
+      "an existing folder was replaced"
+    for kind, path in walkDir(dir):
+      doAssert not path.endsWith(".tmp"), "a temporary file was left: " & path
     discard st.shutdown()
 
   block nothing_to_write:

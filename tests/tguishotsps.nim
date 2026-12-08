@@ -3,7 +3,9 @@
 ## opens the panel; Export is refused until a file is chosen and while the chosen
 ## file exists (and says why); with a new name Export writes the file the core
 ## writes for the log, and the outcome line says how many rows were written and
-## left out; a log with no shot point leaves the button dim, with its reason.
+## left out; a name taken after the window looked at it is refused by the export's
+## job, the panel says so and the file is kept; the window's thread makes no file
+## call through any of it; a log with no shot point leaves the button dim, with its reason.
 ## A later log that lacks the shots the table holds asks Remove, Keep or Cancel in
 ## its dialog; the steps answer Keep with its button. A menu import whose columns are not
 ## remembered stops on the column map first; the steps click Apply. Seen to fail: without
@@ -15,7 +17,9 @@
 ## Seen to fail: with the button's dim state left off, "the button was not dim for
 ## a log with no shot point". With the name in use not refused, "Export was not
 ## refused for a file that exists". With the chosen name never reaching the
-## command, "the SPS file was not written".
+## command, "the SPS file was not written". With the command asking the drive whether
+## the name is taken, "the UI thread called the file system". With the job
+## passing `replace = true`, "a file made after the check was replaced".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -196,6 +200,17 @@ proc main*() =
     step("the drive answers", proc (f: FrameInfo) = release(fx.dir / "slow"),
       proc (f: FrameInfo): bool =
       not f.hasMark("shotlog.sps.why") and f.hasMark("shotlog.sps.file " & nextDest))
+    let late = fx.dir / "slow" / "late.sps"
+    step("the name is taken after the check", proc (f: FrameInfo) =
+      writeFile(late, "keep me\n") # past the seam: the window has not looked again
+      f.click(f.markOf("shotlog.sps.run").centre),
+      proc (f: FrameInfo): bool =
+        why = f.core.spsOutcome
+        if f.core.spsRunning or not f.hasMark("shotlog.sps.outcome The SPS export failed"):
+          return false
+        doAssert readFile(late) == "keep me\n", "a file made after the check was replaced"
+        doAssert f.core.spsOutcome.endsWith("late.sps already exists"), f.core.spsOutcome
+        true, 2000)
     step("another log, with a shot point", proc (f: FrameInfo) =
       nextLog = second
       f.click(f.markOf("menu.Project").centre),
@@ -248,6 +263,8 @@ proc main*() =
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    doAssert uiCalls().len == 0, "the UI thread called the file system:\n" &
+      uiCalls().join("\n")
     echo "tguishotsps: ", steps.len, " steps"
 
 when isMainModule:

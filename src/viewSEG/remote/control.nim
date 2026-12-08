@@ -10,7 +10,9 @@
 ## (what a job that ended meanwhile posted is then taken in) or its time is
 ## up. A `headers` call or project Open command is kept while its job reads
 ## the trace or checks the folder. A pending Open check is cancelled when
-## the call expires or agent control is turned off.
+## the call expires or agent control is turned off. An `export SPS` that
+## started is kept until its job has said how it ended; turning agent control
+## off drops the reply, not the export.
 ##
 ## What agents do goes to the log (source `agent`) without burying the
 ## user's own messages: every command, with what it said, and every
@@ -61,6 +63,7 @@ type
     queue: seq[Call] ## taken, not answered yet
     waits: seq[Waiting]
     opening: Option[tuple[call: Call; ask: CommandCall]] ## Open checking a project folder
+    exporting: seq[tuple[call: Call; ask: CommandCall]] ## `export SPS` not yet ended
     reading: seq[tuple[call: Call; ask: HeaderCall; written: bool]]
       ## `headers` calls whose trace is being read
     calls: seq[Call] ## scratch
@@ -176,6 +179,7 @@ proc stop*(c: var AgentControl; state: var AppState; deadline = getMonoTime() + 
       state.cancelOpenCheck()
     c.opening = none(typeof(c.opening.get))
     c.reading.setLen 0
+    c.exporting.setLen 0
     c.names.clear()
     c.announced.clear()
     c.countsDue(state, getMonoTime(), all = true)
@@ -299,7 +303,8 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
       if applied: c.commandFrame = c.frame
       let answer = state.commandAnswer(ask)
       if answer.len > 0: c.respond(state, call, answer)
-      else: c.opening = some((call, ask))
+      elif ask.job != NoJob: c.opening = some((call, ask))
+      else: c.exporting.add (call, ask)
     of "state": c.respond(state, call, state.stateReport(fe, call.arguments), written)
     of "headers":
       var ask = state.askTraceHeaders(call.arguments)
@@ -321,6 +326,14 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
           initDuration(milliseconds = int(seconds * 1000)))
     else:
       c.respond(state, call, textResult("no tool " & call.tool, isError = true), written)
+  var x = 0
+  while x < c.exporting.len:
+    let answer = state.commandAnswer(c.exporting[x].ask)
+    if answer.len > 0:
+      c.respond(state, c.exporting[x].call, answer)
+      c.exporting.delete x
+    else:
+      inc x
   var r = 0
   while r < c.reading.len:
     if state.headersAnswer(c.reading[r].ask):

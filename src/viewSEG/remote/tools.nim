@@ -574,10 +574,12 @@ func correlateSentence(state: AppState): string =
   "Showing the correlated record."
 
 type CommandCall* = object
-  ## A command reply, possibly waiting for a project folder inspection.
+  ## A command reply, possibly waiting for a project folder inspection or an SPS export.
   answer: string
   job*: JobId = NoJob ## the inspection awaiting a reply, if any
   reply: JsonNode
+  exporting: bool     ## an `export SPS` started and its reply waits for the job
+  exportFrom: int     ## then: the first message that can say how it ended
 
 func restartingAnswer(dir: string): string =
   startsAgainWords(dir) & ": the socket connection ends."
@@ -682,6 +684,9 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     if state.takeNotKept: done["kept"] = %false
     if state.relaunchWanted and not restarting:
       done["restarting"] = %restartingAnswer(state.relaunchProject)
+    if kind == ckExportShotSps and not ignored:
+      call.exporting = true
+      call.exportFrom = before
     call.reply = done
     result = textResult($done, isError = ignored)
   finally:
@@ -690,15 +695,26 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
 proc startCommand*(state: var AppState; fe: Frontend; arguments: string;
     applied: var bool): CommandCall =
   ## Applies the admitted command. Poll `commandAnswer` after draining the inbox
-  ## to get its reply once any Open inspection has finished. The caller must
+  ## to get its reply once any Open inspection or SPS export has finished. The caller must
   ## complete a checked Open with `finishOpenReply` after queuing its answer.
-  ## Call `cancelOpenCheck` if the request expires with an empty command answer.
+  ## Call `cancelOpenCheck` if an Open request expires with an empty command answer.
   result.job = NoJob
   result.answer = state.applyCommand(fe, arguments, applied, result)
   if result.job != NoJob: state.replyBeforeOpen(result.job)
 
+proc exportAnswer(state: AppState; call: CommandCall): string =
+  ## The reply of an `export SPS` once its job's message is in, else "". An
+  ## export that wrote no file is answered as a refused command.
+  for e in state.log.since(call.exportFrom):
+    if e.source == "export SPS":
+      let failed = e.severity >= sevWarning
+      call.reply["ignored"] = %failed
+      call.reply["messages"].add %*{"severity": $e.severity, "source": e.source, "text": e.text}
+      return textResult($call.reply, isError = failed)
+
 proc commandAnswer*(state: AppState; call: CommandCall): string =
-  ## The reply, or "" while the job still checks the folder.
+  ## The reply, or "" while a job still checks the folder or writes the SPS file.
+  if call.exporting: return state.exportAnswer(call)
   if call.job == NoJob: return call.answer
   if state.relaunchWanted:
     return refused(["The project open was stopped."])
@@ -714,7 +730,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     applied: var bool): string =
   ## Applies a command as an agent at the live level. Sets `applied` on dispatch
   ## and returns the immediate reply and messages. The socket uses `startCommand`
-  ## and `commandAnswer` to wait for an Open inspection before replying.
+  ## and `commandAnswer` to wait for an Open inspection or an SPS export before replying.
   var call: CommandCall
   result = state.applyCommand(fe, arguments, applied, call)
 

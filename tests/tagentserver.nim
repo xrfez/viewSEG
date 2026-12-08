@@ -56,9 +56,16 @@
 ## With the claim that every call is logged separately, the handshake wording check failed.
 ## Without prompt dispatch, "bridge prompts/list" and "socket prompts/list" fail.
 ## With the old startup paragraph, the guide's offline bridge wording check fails.
+## With `export SPS` answered at once, "a name in use was not refused". With a failed
+## export not marked as an error, the same. With the held exports kept when the server
+## stops, "an old export answered a new call".
+## With an ignored export held for a job, "an export that never started was not
+## answered". With a held export put in the Open's place, "the Open's answer or the
+## export's was lost".
 
 import std/[atomics, json, monotimes, options, os, posix, strutils, times]
-import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
+import viewSEG/core/[agentask, agentlevels, filesystem, jobs, project, projectnif, state]
+import viewSEG/core/shotlog except Shot
 import viewSEG/remote/[client, control, prompts, protocol, server]
 from viewSEG/remote/tools import Picture
 from viewSEG/core/geometry import Rgba
@@ -123,7 +130,120 @@ proc hammer(path: string) {.thread.} =
     answered.atomicInc
   c.close()
 
+proc exportSpsAnswers() =
+  ## An agent's `export SPS` is answered when its job has ended, with how it ended.
+  withFixtures fx:
+    let dir = canonical(fx.dir / "sps")
+    createDir(dir / "folder.sps")
+    writeFile(dir / "taken.sps", "keep me\n")
+    let log = dir / "shots.csv"
+    writeFile(log, "point,line,x,y\n1000,10,500.5,2000.5\n")
+    var map = initShotLogMap()
+    map.hasHeader = true
+    map.roles = @[crShotPoint, crSourceLine, crX, crY]
+    var st = initAppState()
+    # In a project, an agent's Open is answered after its check, as the program restarts.
+    st.keepDefaultProjectIn(dir / "config")
+    st.openDefaultProject()
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+    st.relaunchOnProjectChange(true)
+    st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    st.agentLevel = alWrite
+    let path = socketPath(fx, "sps.sock")
+    let fe = Frontend()
+    var ctl: AgentControl
+    var c: AgentClient
+    template restartControl() =
+      doAssert ctl.start(st, path, "test")
+      c = connectAgent(path)
+      doAssert c.fd >= 0 and c.initialize() != nil
+    template exportTo(dest: string): JsonNode =
+      %*{"kind": "export SPS", "spsLog": 0, "spsDest": dest,
+        "spsOptions": {"revision": "2.1"}}
+    restartControl()
+    defer:
+      c.close()
+      ctl.stop(st)
+      st.shutdown()
+    let asked = ctl.ask(st, fe, c, "command", exportTo(dir / "first.sps"))
+    let id = parseJson(asked["content"][0]["text"].getStr)["ask"].getStr
+    doAssert st.answer(id, aaRun) == ""
+    doAssert ctl.pump(st, fe, proc (): bool = fileExists(dir / "first.sps") and
+      not st.spsRunning), "the allowed export did not write: " & st.spsOutcome
+    for dest in [dir / "taken.sps", dir / "folder.sps"]:
+      let refused = ctl.ask(st, fe, c, "command", exportTo(dest))
+      doAssert refused{"isError"}.getBool, "a name in use was not refused: " & $refused
+      let reply = parseJson(refused["content"][0]["text"].getStr)
+      doAssert reply["ignored"].getBool and
+        "The SPS export failed: " & dest & " already exists" in $reply["messages"], $reply
+    doAssert readFile(dir / "taken.sps") == "keep me\n" and dirExists(dir / "folder.sps")
+    let wrote = ctl.ask(st, fe, c, "command", exportTo(dir / "new.sps"))
+    doAssert not wrote{"isError"}.getBool and fileExists(dir / "new.sps"), $wrote
+    doAssert "Wrote 1 row to new.sps" in wrote["content"][0]["text"].getStr, $wrote
+    let ignored = ctl.ask(st, fe, c, "command",
+      %*{"kind": "export SPS", "spsLog": 5, "spsDest": dir / "none.sps"})
+    doAssert ignored != nil and "no such shot log" in $ignored,
+      "an export that never started was not answered"
+    install()
+    defer:
+      setFsHook(nil)
+      setIoHook(nil)
+    template send(callId, tool: string; arguments: JsonNode) =
+      doAssert c.sendRaw($(%*{"jsonrpc": "2.0", "id": callId, "method": "tools/call",
+        "params": {"name": tool, "arguments": arguments}}) & "\n")
+    var line = ""
+    template answerTo(callId: string): bool =
+      ctl.pump(st, fe, proc (): bool =
+        line = c.readLine(initDuration(milliseconds = 2))
+        line.len > 0 and parseJson(line){"id"}.getStr == callId)
+    # An export sent while an Open waits for its check does not take the Open's place.
+    createDir(dir / "Bad")
+    let doc = dir / "Bad" / ProjectFileName
+    writeFile(doc, "not a project\n")
+    fault(doc, fkHang, {foRead})
+    st.agentLevel = alKeep
+    send("open", "command", %*{"kind": "open project", "projectPath": dir / "Bad"})
+    doAssert ctl.pump(st, fe, proc (): bool = hung() > 0), "Open did not reach inspection"
+    st.agentLevel = alWrite
+    # the run's grant ends with a project change only, so this is not asked again
+    send("export", "command", exportTo(dir / "during.sps"))
+    for _ in 1 .. 20: # taken while the Open is held; its job may wait for the Open's
+      ctl.serve(st, fe)
+      sleep 5
+    release(doc)
+    var got: seq[string]
+    doAssert ctl.pump(st, fe, proc (): bool =
+      let next = c.readLine(initDuration(milliseconds = 2))
+      if next.len > 0: got.add next
+      got.len == 2), "the Open's answer or the export's was lost: " & $got
+    doAssert "Wrote 1 row to during.sps" in $got and "did not answer in time" notin $got,
+      "the Open's answer or the export's was lost: " & $got
+    # Agent control turned off with an export unanswered: the answer is not kept for
+    # a later connection, whose calls are numbered from the start again.
+    c.close()
+    ctl.stop(st)
+    restartControl()
+    let stuck = dir / "late.sps"
+    fault(stuck, fkHang, {foWrite})
+    send("export", "command", exportTo(stuck))
+    doAssert ctl.pump(st, fe, proc (): bool = hung() > 0), "the export did not reach the drive"
+    doAssert c.readLine(initDuration(milliseconds = 100)) == "",
+      "the export was answered before it ended"
+    c.close()
+    ctl.stop(st)
+    restartControl()
+    send("next", "wait", newJObject())
+    for _ in 1 .. 20:
+      ctl.serve(st, fe)
+      sleep 5
+    release(stuck)
+    doAssert answerTo("next"), "wait was not answered"
+    doAssert "export SPS" notin line, "an old export answered a new call: " & line
+
 proc main*() =
+
+  exportSpsAnswers()
 
   var descriptors = newJArray()
   for guide in promptItems():

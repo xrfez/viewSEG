@@ -2164,8 +2164,9 @@ when no row has a shot point. It opens a panel: the revision (2.1 or 1.0), the l
 where a row has none (empty for none), the point index to use where a row has none, a point
 code of up to two characters, and **Write the time** (day of year and time of day, in UTC;
 SPS has no year, and the fraction of a second is dropped). **Choose file...** asks for the
-file; **Export** stays dim until one is chosen, and an existing file is never replaced:
-choose a new name. The file is written on a job. Messages and the panel say how many rows
+file; **Export** stays dim until one is chosen, and an existing file or folder is never
+replaced: choose a new name. The file is written on a job, which also refuses a name taken
+since it was chosen, and the panel says so. Messages and the panel say how many rows
 were written, and which were left out and why (the first few are named, the rest counted):
 a value that does not fit its columns, such as a missing easting, is not rounded or guessed.
 
