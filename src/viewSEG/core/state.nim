@@ -6279,8 +6279,10 @@ proc identify(state: var AppState; s: Session) =
   ## identified before in this run and the same since (its size and time) is known already
   ## (one whose check could not read it is checked again). One that changed loses the edits
   ## made on it first (`detach`). A derived view is not a file on disk: its origin was
-  ## identified when it was opened. When the records database cannot be reached, the stamp is
-  ## still read before its edits are kept for the session (`lookUp = false`).
+  ## identified when it was opened. With no records database at all, nothing is read or looked
+  ## up: the file's edits are kept for the session at once (`rsSession`). When the records
+  ## database cannot be reached, the stamp is still read before its edits are kept for the
+  ## session (`lookUp = false`).
   if s.derived: return
   var i = state.rememberedAt(s.path)
   if i >= 0 and state.remembered[i].size == s.size and
@@ -6308,6 +6310,10 @@ proc identify(state: var AppState; s: Session) =
     openModified: s.modified, modified: s.modified, opened: getTime(),
     identity: FileIdentity(size: s.size), state: rsReading)
   template r: untyped = state.remembered[i]
+  if state.records.isNone:
+    # no records database at all: nothing to remember, so the edits are the session's now
+    r.state = rsSession
+    return
   if not state.recordsOn:
     # the stamp alone, so a later gather can tell a rewrite from the content the edits were
     # made on; edits wait until it is read (`rsReading`)

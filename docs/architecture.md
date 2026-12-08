@@ -1380,7 +1380,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   content removed meanwhile is made again once by the file's stamp (`ewGone`). Another
   program's write is also seen by the store thread's poll (`mkRecordsChanged`): the contents
   bound here are read again and merged the same way. A database that cannot be opened is
-  `ssUnavailable` (said once): edits are then kept for the session only. A receiver gather
+  `ssUnavailable` (said once): edits are then kept for the session only, the stamp still read
+  first. With no records database at all (`records.isNone`, a run that keeps none) no stamp is
+  read: the file's edits are kept for the session at once. A receiver gather
   compares each such file's quick identity with the one read at open (`showsOpen`) and does not
   show those edits when it differs, saying the file changed on disk. **Offers**: a lookup
   also gives the other contents with edits seen at the file's path (earlier outputs of its
