@@ -444,31 +444,32 @@ const ShotIdentity = [crSailLine, crSourceLine, crShotPoint, crPointIndex, crFil
   crSequence, crGpsMicros, crTime, crStatus]
   ## the columns that say which shot a row is, as the column map names them
 
-func shotLogRows(st: AppState; l: SurveyLayer; point: int): seq[string] =
-  ## The identifying cells of the first row at `point` of shot log layer `l`, as
-  ## "column: value" (the column's header, or its role's name when it has none).
-  for i in 0 ..< st.shotLogCount:
-    if st.shotLogId(i) == l.shotLog:
-      for row in l.shotRows(point):
-        let map = st.shotLogMap(i)
-        for role in ShotIdentity:
-          for col, r in map.roles:
-            let cell = st.shotCell(i, row, col)
-            if r == role and cell.len > 0:
-              let name = st.shotLogColumn(i, col)
-              result.add (if name.len > 0: name else: $role) & ": " & cell
-        return
+proc shotLogRows(st: AppState; l: SurveyLayer; point: int): seq[string] =
+  ## The identifying cells of the first row at `point` of the shot table's layer `l`, as
+  ## "column: value" (the column's role name), as the table's grid shows them.
+  let table = st.shotTableView
+  if table == nil or l.shotLog != ShotTableLogId: return
+  for row in l.shotRows(point):
+    if row notin 0 ..< table.view.rows.len: return
+    for role in ShotIdentity:
+      let us = table.view.rows[row].timeUtcUs
+      let cell = if role == crTime: (if us.isSome: utcMicrosText(us.get) else: "")
+                 else: table[].shownCell(row, role, "")
+      if cell.len > 0: result.add label(role) & ": " & cell
+    return
 
 proc shotTakes(st: AppState; l: SurveyLayer; point: int): seq[string] =
-  ## For a shot taken more than once ("Taken 2 times"), when each was: the log's times.
-  let rows = l.rowsAtPoint(point, st.shotIndexOf(l.shotLog))
-  let i = st.findShotLog(l.shotLog)
-  if rows.len < 2 or i < 0: return
+  ## For a shot taken more than once ("Taken 2 times"), when each was: the table's times.
+  let table = st.shotTableView
+  if table == nil or l.shotLog != ShotTableLogId: return
+  let rows = l.rowsAtPoint(point, table.index)
+  if rows.len < 2: return
   result.add "Taken " & $rows.len & " times"
   var times: seq[string]
   for row in rows:
-    let us = st.shotView(i).rows[row].timeUtcUs
-    if us.isSome: times.add utcMicrosText(us.get)
+    if row in 0 ..< table.view.rows.len:
+      let us = table.view.rows[row].timeUtcUs
+      if us.isSome: times.add utcMicrosText(us.get)
   if times.len > 0: result.add "At " & times.join(", ")
 
 proc pointInfo*(st: AppState; p: PointRef; units: string): PointInfo =

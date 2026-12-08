@@ -84,6 +84,7 @@ type
     runLayout: ShotLayout ## the grid's layout for this run only, while `runOnly`
     runOnly: bool ## an agent below keep laid the grid out: not what the project keeps
     session: bool ## the view is an import's for this run only: no database holds it
+    read: seq[string] ## the shot-log files imports read for this table, each once
 
 const
   ShotEditCap* = 1000 ## steps of the edit history
@@ -142,6 +143,15 @@ proc toShotTableView*(table: sink StoredShotTable): ShotTableView =
 func session*(t: ShotTable): bool {.inline.} =
   ## Whether the view in force is an import's for this run only, which no database holds.
   t.session
+
+proc noteRead*(t: var ShotTable; path: string) =
+  ## Remembers that an import read the shot-log file `path` for this table.
+  if path.len > 0 and path notin t.read: t.read.add path
+
+func readFiles*(t: ShotTable): lent seq[string] {.inline.} =
+  ## The shot-log files imports read for this table (`noteRead`), until it is forgotten:
+  ## an export never writes over one of them.
+  t.read
 
 func view*(t: ShotTable): ref ShotTableView {.inline.} =
   ## The view in force; nil before the first load has ended. Never changed in

@@ -272,10 +272,10 @@ proc submitQc(ui: var VibFolderUi; st: AppState) =
     reference = config.reference, choices = choices))
 
 proc refreshShots(ui: var VibFolderUi; st: AppState): string =
-  ## Matches the rows with the loaded shot logs again when the logs changed, whichever
-  ## tab is drawn, so a copy or an export is current. In memory: no file is read.
-  ## Returns the logs' key.
-  result = $st.shotLogCount & "|" & $st.shotLogsRevision
+  ## Matches the rows with the shot table again when it changed, whichever tab is
+  ## drawn, so a copy or an export is current. In memory: no file is read.
+  ## Returns the table's key.
+  result = $st.shotLogsRevision
   if result != ui.shotKey:
     ui.shotKey = result
     ui.table.rows.withShots(st)
@@ -515,7 +515,7 @@ proc drawResults(ui: var VibFolderUi; st: AppState; marks: var Marks;
     igTextDisabled(NoRows.cstring)
     return
   ui.ensureView(st)
-  if st.shotLogCount == 0:
+  if not st.shotTableListed:
     igTextUnformatted(NoShotLog.cstring, nil)
     marks.mark("vibfolder.noshotlog")
   let names = headers()

@@ -8,7 +8,6 @@ from sigtypes import SignatureKind, SweepInfo, VibWeights, groupDigits
 import shotfollow, shotfollowtarget, shotlog, sigjudge, units, vibjudge
 
 const
-  TwoShotLogs* = "Two shot logs match this sweep."
   ListingPhase* = "Listing the folder."
   CannotListFolder* = "The folder could not be listed."
 

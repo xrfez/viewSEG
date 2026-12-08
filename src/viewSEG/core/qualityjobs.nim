@@ -175,6 +175,7 @@ type
     ## are shared: a scan start does not copy a row or a station. `log` and `roster` are those
     ## already taken by a caller that built them. The job builds the shot index on its own thread.
     logs: seq[ref ShotView]
+    table: ref ShotTableView ## the shot table, shared: never changed in place
     joined: JoinedSurvey
     log: ShotView
     hasStatusColumn: bool
@@ -222,6 +223,15 @@ proc newJobCountInputs*(logs: sink seq[ref ShotView]; joined: JoinedSurvey;
   ## receiver stations on its own thread. Nothing here copies a row or a station. The
   ## caller keeps both alive until the work is back (the app's `holdRef`).
   JobCountInputs(logs: logs, joined: joined, shots: shots, receivers: receivers,
+    shotsAt: (if shots.isNil: nil else: addr shots[]),
+    receiversAt: (if receivers.isNil: nil else: addr receivers[]),
+    scratchDir: scratchDir)
+
+proc newJobCountInputs*(table: ref ShotTableView; joined: JoinedSurvey;
+    shots, receivers: ref SurveyGeometry; scratchDir = ""): JobCountInputs =
+  ## Job count inputs that share the shot table's view `table` (nil: no shots) and
+  ## `joined`, as the overload that shares logs: nothing here copies a row or a station.
+  JobCountInputs(table: table, joined: joined, shots: shots, receivers: receivers,
     shotsAt: (if shots.isNil: nil else: addr shots[]),
     receiversAt: (if receivers.isNil: nil else: addr receivers[]),
     scratchDir: scratchDir)
@@ -871,7 +881,8 @@ func addrOf[T](r: ref T): ptr T {.inline.} =
 proc countPlan(j: ptr JobCountInputsObj): JobCountPlan {.raises: [].} =
   ## The plan the scan reduces against, on the job's thread. Shared logs and a joined
   ## survey are read in place; the receiver roster is made here, not on the UI thread.
-  if j.joined.isNil and j.logs.len == 0:
+  let shared = j.logs.len > 0 or not j.table.isNil
+  if j.joined.isNil and not shared:
     return initJobCountPlan(j.log, j.roster, j.hasStatusColumn)
   var roster: seq[StationKey] = @[]
   if not j.joined.isNil:
@@ -880,8 +891,15 @@ proc countPlan(j: ptr JobCountInputsObj): JobCountPlan {.raises: [].} =
       roster[i] = stationKey(s.line, s.point, 0)
   else:
     roster = j.roster
-  if j.logs.len == 0:
+  if not shared:
     return initJobCountPlan(j.log, roster, j.hasStatusColumn)
+  if not j.table.isNil:
+    var status = false
+    for shot in j.table.view.rows:
+      if shot.status.len > 0:
+        status = true
+        break
+    return initJobCountPlan(j.table.view, roster, status)
   var status = false
   for log in j.logs:
     if log.isNil: continue
@@ -1155,8 +1173,8 @@ proc qualityInputsKey*(st: AppState): string =
 
 proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: string] =
   ## The job count inputs of what is loaded now, with the name of what they were made from:
-  ## every loaded shot log, shared, the survey's receiver stations, read by the job, and its
-  ## relation records, and no fold grid. A row is not copied here. Kept until the logs or the
+  ## the shot table's view, shared, the survey's receiver stations, read by the job, and its
+  ## relation records, and no fold grid. A row is not copied here. Kept until the table or the
   ## survey change.
   let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
   result.key = $st.shotLogsRevision & "|" & st.qualityJoinKey & "|x " &
@@ -1165,10 +1183,8 @@ proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: st
   if kept of JobCountInputs:
     result.inputs = JobCountInputs(kept)
   else:
-    var logs: seq[ref ShotView] = @[]
-    for i in 0 ..< st.shotLogCount:
-      logs.add st.shotViewRef(i)
-    result.inputs = newJobCountInputs(logs, st.qualityJoin, x, o,
+    let table = if st.shotTableListed: st.shotTableView else: nil
+    result.inputs = newJobCountInputs(table, st.qualityJoin, x, o,
       scratchDir = (if st.indexCache.len > 0: st.indexCache else: getTempDir()))
     st.keepJobCountInputs(result.key, result.inputs)
 

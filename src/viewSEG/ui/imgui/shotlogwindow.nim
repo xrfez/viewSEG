@@ -30,9 +30,6 @@ type
   ShotLogUi* = object
     ## The window's own state between frames.
     focus: FocusClicks
-    haveSeen: bool                    ## a loaded log has been followed
-    seenMax: int                      ## the highest id followed
-    currentId: int                    ## the log on show
     filter: array[FilterRoom, char]
     filterText: string
     needle: string
@@ -59,12 +56,9 @@ type
     pending: bool                     ## Tab committed: open the next cell next frame
     pendingRow: int
     pendingCol: int
-    bound: bool
-    boundId: int
-    boundRev: int
-    followSeen: bool                  ## an answer has been applied for the log on show
+    bound: bool                       ## `boundTable` is set
+    followSeen: bool                  ## an answer has been applied
     followRev: int
-    followId: int
     faultRows: seq[int]               ## grid rows with a problem
     faultText: Table[int, string]
     boundTable: int64                 ## the shot table's revision bound; -1 for none
@@ -87,9 +81,8 @@ type
     spsKey: int64
     spsHaveRows: bool
     layout: ShotLayout ## how the grid is laid out, as the user has it
-    layoutId: int ## the log `placed` and `sortCols` are worked out for
+    layoutSet: bool ## `placed` and `sortCols` are worked out
     layoutCols: int ## ... and its column count
-    layoutRev: int
     keys: seq[string] ## the log's columns' names, as a layout keeps them
     placed: seq[ColumnPlace] ## every column but the ignored, in the order shown
     visible: seq[int] ## the shown columns of `placed`, as log columns, in order
@@ -105,10 +98,6 @@ type
     sorted: seq[int] ## the listed rows in the sort's order (not for lmAll)
     sortedFrom: seq[int] ## the rows `sorted` is of
     sortedStamp: int
-
-func shownId*(ui: ShotLogUi): int {.inline.} =
-  ## The id of the log the window shows; -1 when there is none.
-  ui.currentId
 
 proc hidden*(ui: var ShotLogUi) =
   ## The window is not drawn: it has no focus.
@@ -207,11 +196,10 @@ proc countSpsRows(ui: var ShotLogUi; st: AppState) =
     ui.spsKey = key
     ui.spsHaveRows = true
 
-proc drawSps(ui: var ShotLogUi; st: AppState; i: int; t: Theme;
-    marks: var Marks): seq[Command] =
+proc drawSps(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks): seq[Command] =
   ## The Export SPS panel: the options, the file, and the button that posts the command.
-  ## It writes the shot table; the file is first offered beside loaded log `i`, or in the
-  ## project's folder.
+  ## It writes the shot table; the file is first offered beside the shot-log file read
+  ## last, or in the project's folder.
   igSeparator()
   igSetNextItemWidth(igGetFontSize() * 6)
   if igBeginCombo((SpsRevisionLabel & "##sps").cstring,
@@ -256,13 +244,12 @@ proc drawSps(ui: var ShotLogUi; st: AppState; i: int; t: Theme;
   igSameLine(0, -1)
   if igButton((SpsChooseFile & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
     ui.spsAsk = true
+    let read = st.shotTableState.readFiles
     ui.spsAskAt = if ui.spsDest.len > 0: ui.spsDest
-      elif i >= 0:
-        st.shotLogSource(i).parentDir / (st.shotLogSource(i).splitFile.name & ".sps")
+      elif read.len > 0: read[^1].parentDir / (read[^1].splitFile.name & ".sps")
       else: st.project.dir / "shots.sps"
   marks.mark("shotlog.sps.choose")
   let why = if st.spsRunning: SpsRunning
-            elif i >= 0 and st.shotLogBusy(i): SpsReading
             elif ui.spsRows == 0: NoSpsRows
             elif ui.spsDest.len == 0: SpsNeedFile
             elif ui.spsTaken.pending: SpsChecking
@@ -304,32 +291,10 @@ proc sameLineIfFits(need: float32) =
   let edge = igGetCursorScreenPos().x + igGetContentRegionAvail().x
   if edge - igGetItemRectMax().x >= need + igGetStyle().ItemSpacing.x: igSameLine(0, -1)
 
-proc follow(ui: var ShotLogUi; st: AppState) =
-  ## The newest import, or the newest log when the one on show is gone.
-  var maxId = -1
-  for i in 0 ..< st.shotLogCount:
-    let id = st.shotLogId(i)
-    if id > maxId: maxId = id
-  if maxId < 0:
-    ui.currentId = -1
-    return
-  if not ui.haveSeen or maxId > ui.seenMax:
-    ui.haveSeen = true
-    ui.seenMax = maxId
-    ui.currentId = maxId
-  elif st.findShotLog(ui.currentId) < 0:
-    ui.currentId = maxId
-
 proc resetScan(ui: var ShotLogUi) =
   ui.scanAt = 0
   ui.matches.setLen 0
   ui.filterDone = ui.needle.len == 0
-
-proc clearFilter(ui: var ShotLogUi) =
-  setText(ui.filter, "")
-  ui.filterText = ""
-  ui.needle = ""
-  ui.resetScan()
 
 proc stopEdit(ui: var ShotLogUi) =
   ui.editing = false
@@ -366,38 +331,20 @@ proc selectEditedCell(data: ptr ImGuiInputTextCallbackData): cint {.cdecl, raise
 proc hasBreak(s: string): bool =
   '\n' in s or '\r' in s
 
-proc gridRowOf(st: AppState; i, logRow: int): int =
-  ## The grid row that is row `logRow` of loaded log `i`: the log's own row, or the
-  ## shot table's when that is the list; -1 when the table does not take the row. For
-  ## `i` -1 (the table's own grid) a row of the table.
-  let v = tableView(st)
-  if v == nil or i < 0: logRow else: tableRowOf(v.view, st.shotView(i), logRow)
+proc gridProblems(st: AppState): ProblemList =
+  ## The problems of the shot table (one with shots).
+  tableView(st).view.problems
 
-proc gridProblems(st: AppState; i: int): ProblemList =
-  ## The problems of loaded log `i`, or of the shot table for `i` -1 (with a table).
-  if i < 0: tableView(st).view.problems else: st.shotView(i).problems
+proc gridMap(st: AppState): ShotLogMap =
+  ## How the grid reads its columns: the shot table's catalogue (`shotTableMap`).
+  st.shotTableMap
 
-proc gridMap(st: AppState; i: int): ShotLogMap =
-  ## How the grid reads its columns: loaded log `i`'s map, or for `i` -1 the shot
-  ## table's catalogue (`shotTableMap`).
-  if i < 0: st.shotTableMap else: st.shotLogMap(i)
+proc gridWidth(st: AppState): int =
+  if tableView(st) != nil: tableView(st).columns.len else: 0
 
-proc gridWidth(st: AppState; i: int): int =
-  if i >= 0: st.shotLogWidth(i)
-  elif tableView(st) != nil: tableView(st).columns.len
-  else: 0
-
-proc gridNames(st: AppState; i: int; map: ShotLogMap; width: int): seq[string] =
-  ## Each column's name in the header: the log's (`shotLogNames`), or the table's.
-  if i >= 0: st.shotLogNames(i, map, width)
-  elif tableView(st) != nil: tableView(st)[].catalogueKeys
-  else: newSeq[string](width)
-
-proc gridKeys(st: AppState; i: int): seq[string] =
-  ## The names a layout keeps the grid's columns under.
-  if i >= 0: st.shotLogKeys(i)
-  elif tableView(st) != nil: tableView(st)[].catalogueKeys
-  else: @[]
+proc gridKeys(st: AppState): seq[string] =
+  ## The names a layout keeps the grid's columns under, which its header shows.
+  if tableView(st) != nil: tableView(st)[].catalogueKeys else: @[]
 
 proc shotTime(st: AppState; row: int): Option[int64] =
   ## The time that names the shot of grid row `row`, when the grid shows the shot
@@ -429,54 +376,31 @@ proc followShots(ui: var ShotLogUi; st: AppState) =
     ui.pendingRow = at(ui.pendingTime)
     if ui.pendingRow < 0: ui.pending = false
 
-proc cacheFaults(ui: var ShotLogUi; st: AppState; i: int) =
+proc cacheFaults(ui: var ShotLogUi; st: AppState) =
   ui.faultRows.setLen 0
   ui.faultText.clear()
-  if i < 0 and tableView(st) == nil: return
-  for p in st.gridProblems(i).items:
-    if p.row < 0: continue
-    let row = st.gridRowOf(i, p.row)
-    if row < 0: continue
-    if ui.faultText.hasKey(row):
-      ui.faultText[row].add "; "
-      ui.faultText[row].add p.text
-    else:
-      ui.faultText[row] = p.text
-      ui.faultRows.add row
+  if tableView(st) == nil: return
+  for p in st.gridProblems.items:
+    if p.row >= 0:
+      if ui.faultText.hasKey(p.row):
+        ui.faultText[p.row].add "; "
+        ui.faultText[p.row].add p.text
+      else:
+        ui.faultText[p.row] = p.text
+        ui.faultRows.add p.row
   ui.faultRows.sort()
 
-proc bindLog(ui: var ShotLogUi; st: AppState; i, rev: int) =
-  ## Drops a filter when the log on show changes, and rebuilds
-  ## the problem rows when the view does, or the shot table.
+proc bindTable(ui: var ShotLogUi; st: AppState) =
+  ## Rebuilds the problem rows and scans the filter again when the shot table's view
+  ## changes; the selected row, an open editor and a scroll follow their shots.
   let table = tableView(st)
   let tableRev = if table != nil: table.revision else: -1'i64
-  let newTable = tableRev != ui.boundTable
+  if ui.bound and tableRev == ui.boundTable: return
+  ui.bound = true
   ui.boundTable = tableRev
-  if not ui.bound or ui.boundId != ui.currentId:
-    ui.bound = true
-    ui.boundId = ui.currentId
-    ui.boundRev = rev
-    ui.layoutId = -1
-    ui.sortKey = ""
-    ui.haveOrder = false
-    ui.sortBuild = nil
-    ui.allowEditing = false
-    ui.selected = -1
-    ui.selectedCol = -1
-    ui.scrollTo = -1
-    ui.followSeen = false
-    ui.stopEdit()
-    ui.clearFilter()
-    ui.cacheFaults(st, i)
-  elif ui.boundRev != rev:
-    ui.boundRev = rev
-    ui.resetScan()
-    ui.cacheFaults(st, i)
-    ui.stopEdit()
-  elif newTable:
-    ui.resetScan()
-    ui.cacheFaults(st, i)
-  if newTable: ui.followShots(st)
+  ui.resetScan()
+  ui.cacheFaults(st)
+  ui.followShots(st)
 
 proc sortText(ui: ShotLogUi): string =
   ## The sort as the header marks say it: the columns' names in order, a minus after a
@@ -494,9 +418,9 @@ proc placeVisible(ui: var ShotLogUi) =
   for p in ui.placed:
     if not p.hidden: ui.visible.add p.col
 
-proc eligible(ui: ShotLogUi; st: AppState; i: int): seq[bool] =
+proc eligible(ui: ShotLogUi; st: AppState): seq[bool] =
   ## Which columns the grid may show: all but those mapped to Ignore.
-  let map = st.gridMap(i)
+  let map = st.gridMap
   result = newSeq[bool](ui.keys.len)
   for c in 0 ..< result.len:
     result[c] = c >= map.roles.len or map.roles[c] != crIgnored
@@ -516,27 +440,24 @@ proc clickSort(spec: var seq[tuple[col: int, descending: bool]]; col: int; shift
     spec.setLen 0
     spec.add (col: col, descending: false)
 
-proc syncLayout(ui: var ShotLogUi; st: AppState; i, width, rev: int) =
-  ## Works the layout out for the log on show, or the shot table (`i` -1): when the log
-  ## changes, or the layout kept for it is changed (by an agent), it is the one kept; a
-  ## new revision (another map, or columns the table gained) places the same layout
+proc syncLayout(ui: var ShotLogUi; st: AppState; width: int) =
+  ## Works the shot table's layout out: the first time, or when the layout kept is changed
+  ## (by an agent), it is the one kept; columns the table gained place the same layout
   ## over its columns.
-  let kept = st.shotLayout(i)
-  if ui.layoutId == ui.currentId and ui.layoutRev == rev and ui.layoutCols == width and
-      kept == ui.layout: return
+  let kept = st.shotLayout
+  if ui.layoutSet and ui.layoutCols == width and kept == ui.layout: return
   ui.layout = kept
-  ui.layoutId = ui.currentId
-  ui.layoutRev = rev
+  ui.layoutSet = true
   ui.layoutCols = width
-  ui.keys = st.gridKeys(i)
-  ui.placed = ui.layout.places(ui.keys, ui.eligible(st, i))
+  ui.keys = st.gridKeys
+  ui.placed = ui.layout.places(ui.keys, ui.eligible(st))
   ui.sortCols = ui.layout.sortColumns(ui.keys)
   ui.placeVisible()
   inc ui.gridGen
 
-proc ensureOrder(ui: var ShotLogUi; st: AppState; i, n, rev: int) =
-  ## The sort's order of the rows: read a batch of rows a frame, so a long log never holds
-  ## a frame, and made once for the log, its revision and the sort, not every frame.
+proc ensureOrder(ui: var ShotLogUi; st: AppState; n: int) =
+  ## The sort's order of the rows: read a batch of rows a frame, so a long table never
+  ## holds a frame, and made once for the table's revision and the sort, not every frame.
   if ui.sortCols.len == 0:
     ui.sortKey = ""
     ui.sortBuild = nil
@@ -546,16 +467,16 @@ proc ensureOrder(ui: var ShotLogUi; st: AppState; i, n, rev: int) =
       ui.rank.setLen 0
       inc ui.orderStamp
     return
-  let key = $ui.currentId & "|" & $rev & "|" & $ui.boundTable & "|" & $n & "|" & ui.sortText
+  let key = $ui.boundTable & "|" & $n & "|" & ui.sortText
   if key != ui.sortKey:
     ui.sortKey = key
-    let map = st.gridMap(i)
+    let map = st.gridMap
     var keys: seq[RowKey] = @[]
     for s in ui.sortCols:
       keys.add RowKey(col: s.col, kind: rowKindOf(map, s.col), descending: s.descending)
     ui.sortBuild = newSortBuild(n, keys)
     ui.haveOrder = false
-  if ui.sortBuild != nil and st.shotSortStep(i, ui.sortBuild, SortBatch):
+  if ui.sortBuild != nil and st.shotSortStep(ui.sortBuild, SortBatch):
     let rows = ui.sortBuild.order
     ui.order = newSeq[int](rows.len)
     ui.rank = newSeq[int32](rows.len)
@@ -566,141 +487,86 @@ proc ensureOrder(ui: var ShotLogUi; st: AppState; i, n, rev: int) =
     ui.haveOrder = true
     inc ui.orderStamp
 
-proc gridRows(st: AppState; i: int): int =
+proc gridRows(st: AppState): int =
   let v = tableView(st)
-  if v != nil: v.view.rows.len
-  elif i >= 0: st.shotView(i).rows.len
-  else: 0
+  if v != nil: v.view.rows.len else: 0
 
-proc columnRoleName(st: AppState; i, col: int): tuple[role: ColumnRole, name: string] =
-  result = (crText, "")
-  if i < 0:
-    let v = tableView(st)
-    if v != nil and col in 0 ..< v.columns.len:
-      result = (roleOf(v.columns[col]), v.columns[col].name)
-    return
-  let map = st.shotLogMap(i)
-  result.role = if col < map.roles.len: map.roles[col] else: crText
-  if result.role != crText: return
-  let width = st.shotLogWidth(i)
-  if width <= 0: return
-  let names = st.shotLogNames(i, map, width)
-  if col < names.len: result.name = names[col]
-
-proc gridFileCell(st: AppState; i, row, col: int): string
-
-proc gridCell(st: AppState; i, row, col: int): string =
-  ## The cell the grid shows: the shot table's, when it has rows, else the loaded log's.
+proc gridCell(st: AppState; row, col: int): string =
+  ## The cell the grid shows of the shot table.
   let v = tableView(st)
-  if v == nil: return st.shotCell(i, row, col)
-  let (role, name) = columnRoleName(st, i, col)
+  if v == nil or col notin 0 ..< v.columns.len: return ""
+  let role = roleOf(v.columns[col])
   if role == crTime:
     if row < 0 or row >= v.view.rows.len: return ""
     let us = v.view.rows[row].timeUtcUs
     if us.isNone: return ""
     return utcMicrosText(us.get)
-  # The table keeps one time, not the file's GPS count. That column stays the file text.
-  if role == crGpsMicros and i >= 0: return st.gridFileCell(i, row, col)
-  v[].shownCell(row, role, name)
-
-proc gridTime(st: AppState; i, row: int): Option[int64] =
-  let v = tableView(st)
-  if v != nil:
-    if row in 0 ..< v.view.rows.len: v.view.rows[row].timeUtcUs else: none(int64)
-  elif i >= 0 and row in 0 ..< st.shotView(i).rows.len: st.shotView(i).rows[row].timeUtcUs
-  else: none(int64)
-
-proc fileRowAt(st: AppState; i, row: int): int =
-  ## The loaded log's row that is grid row `row`: the same row, or the first with
-  ## the time of the table's shot. -1 when that shot is not in this log.
-  let v = tableView(st)
-  if v == nil: return row
-  if row notin 0 ..< v.view.rows.len or i < 0 or v.view.rows[row].timeUtcUs.isNone:
-    return -1
-  st.shotView(i).logRowOfTime(v.view.rows[row].timeUtcUs.get)
-
-proc gridFileCell(st: AppState; i, row, col: int): string =
-  let fr = fileRowAt(st, i, row)
-  if fr < 0: "" else: st.shotFileCell(i, fr, col)
-
-proc gridDiffers(st: AppState; i, row, col: int): bool =
-  ## Whether the shown cell is not this log's file text at the same time. The time's
-  ## columns are the shot's key, shown as the table has it: never marked.
-  if tableView(st) == nil: return st.shotCellDiffers(i, row, col)
-  if columnRoleName(st, i, col).role in {crTime, crGpsMicros}: return false
-  let fr = fileRowAt(st, i, row)
-  if fr < 0: return false
-  st.gridCell(i, row, col) != st.shotFileCell(i, fr, col)
+  v[].shownCell(row, role, v.columns[col].name)
 
 proc gridUndo(st: AppState): int =
-  ## Cell edits of the shot table that can be undone; a loaded log has none.
+  ## Cell edits of the shot table that can be undone.
   if tableView(st) != nil: st.shotTableState.undoCount else: 0
 
 proc gridRedo(st: AppState): int =
   if tableView(st) != nil: st.shotTableState.redoCount else: 0
 
-func choiceId(st: AppState; fallback: int): int =
-  if tableView(st) != nil: ShotTableLogId else: fallback
-
-proc shownColumns(st: AppState; i, width: int): seq[int] =
+proc shownColumns(st: AppState; width: int): seq[int] =
   ## The columns the grid shows: all but those mapped to Ignore.
-  let map = st.gridMap(i)
+  let map = st.gridMap
   for c in 0 ..< width:
     if c >= map.roles.len or map.roles[c] != crIgnored: result.add c
 
-proc rowHits(st: AppState; i, row: int; shown: openArray[int]; needle: string): bool =
+proc rowHits(st: AppState; row: int; shown: openArray[int]; needle: string): bool =
   ## Whether a shown cell of `row` holds `needle`. An ignored column is not searched.
   for c in shown:
-    let cell = gridCell(st, i, row, c)
+    let cell = gridCell(st, row, c)
     if cell.len >= needle.len and needle in cell.toLowerAscii: return true
 
-proc scanFilter(ui: var ShotLogUi; st: AppState; i, width, n: int) =
-  if ui.needle.len == 0 or ui.filterDone or (i < 0 and tableView(st) == nil): return
+proc scanFilter(ui: var ShotLogUi; st: AppState; width, n: int) =
+  if ui.needle.len == 0 or ui.filterDone or tableView(st) == nil: return
   let stop = min(n, ui.scanAt + ScanBatch)
-  let shown = shownColumns(st, i, width)
+  let shown = shownColumns(st, width)
   for row in ui.scanAt ..< stop:
-    if rowHits(st, i, row, shown, ui.needle) and
+    if rowHits(st, row, shown, ui.needle) and
         (not ui.problemsOnly or ui.faultText.hasKey(row)):
       ui.matches.add row
   ui.scanAt = stop
   ui.filterDone = ui.scanAt >= n
 
-proc rowFiltered(ui: ShotLogUi; st: AppState; i, row, n: int; shown: openArray[int]): bool =
+proc rowFiltered(ui: ShotLogUi; st: AppState; row, n: int; shown: openArray[int]): bool =
   ## Whether data row `row` is left out by the filter box or Problems only.
   ## `shown` is `shownColumns`, built once for all the rows a pass asks about.
   if row < 0 or row >= n: return false
   if ui.problemsOnly and not ui.faultText.hasKey(row): return true
-  if ui.needle.len > 0 and not rowHits(st, i, row, shown, ui.needle): return true
+  if ui.needle.len > 0 and not rowHits(st, row, shown, ui.needle): return true
   false
 
-proc noteFollow(ui: var ShotLogUi; st: var AppState; i, width, n: int): string =
+proc noteFollow(ui: var ShotLogUi; st: var AppState; width, n: int): string =
   ## The follow line, and a scroll to the one row when the answer changed.
   ## A click's selection stays until that change. Filtering is left as it is.
   if not st.settings.shotLog.followPlot:
     ui.followSeen = false
     return ""
-  let a = st.followAnswer(i)
-  let changed = not ui.followSeen or ui.followId != ui.currentId or
-    a.revision != ui.followRev
+  let a = st.followAnswer()
+  let changed = not ui.followSeen or a.revision != ui.followRev
   ui.followSeen = true
-  ui.followId = ui.currentId
   ui.followRev = a.revision
   let hidden = a.match.row >= 0 and
-    ui.rowFiltered(st, i, a.match.row, n, shownColumns(st, i, width))
+    ui.rowFiltered(st, a.match.row, n, shownColumns(st, width))
   if changed and a.match.row >= 0 and not hidden:
     ui.selected = a.match.row
     ui.selectedCol = -1
     ui.scrollTo = a.match.row
   followStatus(a, hidden)
 
-proc markChosen(ui: var ShotLogUi; st: var AppState; i, width, n: int) =
+proc markChosen(ui: var ShotLogUi; st: var AppState; width, n: int) =
   ## The rows marked and listed with Only selected, and the scroll to them. As the Headers
   ## window's Trace tab follows the pointer: the selection first; with none, and Follow the
   ## pointer on, the rows of the shot under the map's pointer; with it off the grid never
   ## scrolls by itself.
   let follow = st.settings.headers.followPointer
   let chosen = st.shotRowsChosen
-  let id = choiceId(st, ui.currentId)
+  const id = ShotTableLogId
   let selected = if chosen.log == id: chosen.rows else: @[]
   var pointed: seq[int]
   # (the trace under the plot's pointer is Follow the plot's: it has its own tick)
@@ -717,14 +583,13 @@ proc markChosen(ui: var ShotLogUi; st: var AppState; i, width, n: int) =
   if ui.onlySelected:
     let me = addr ui
     let state = addr st
-    let shown = shownColumns(st, i, width)
+    let shown = shownColumns(st, width)
     ui.onlyRows = onlySelected(selected, n,
-      proc (row: int): bool = me[].rowFiltered(state[], i, row, n, shown))
+      proc (row: int): bool = me[].rowFiltered(state[], row, n, shown))
 
-proc chooseRow(ui: ShotLogUi; st: AppState; row: int): Command =
+proc chooseRow(row: int): Command =
   ## A click on a row of the grid chooses it: the map selects its point (not its traces).
-  Command(kind: ckSelectShotRows, shotLogId: choiceId(st, ui.currentId), shotRows: @[row],
-    shotTraces: false)
+  Command(kind: ckSelectShotRows, shotRows: @[row], shotTraces: false)
 
 func listMode(ui: ShotLogUi): ListMode =
   if ui.onlySelected: lmOnly
@@ -804,31 +669,31 @@ proc nextListed(ui: ShotLogUi; row, col, n: int; map: ShotLogMap): tuple[row, co
   if at + 1 >= ui.listedCount(n): return (-1, -1)
   (ui.listedRow(at + 1), ui.visible[first])
 
-proc editCommand(st: AppState; i, row, col: int; text: string): Command =
+proc editCommand(st: AppState; row, col: int; text: string): Command =
   ## The edit of one grid cell: the shot is named by its time, so a table that
   ## changes before the command is applied is not written at the wrong shot.
-  Command(kind: ckEditShotCell, logIndex: i, logRow: row, logTime: st.shotTime(row),
+  Command(kind: ckEditShotCell, logRow: row, logTime: st.shotTime(row),
     logCol: col, logCell: text)
 
-proc editOrRefuse(ui: var ShotLogUi; st: AppState; i, row, col: int;
+proc editOrRefuse(ui: var ShotLogUi; st: AppState; row, col: int;
     commands: var seq[Command]) =
   ## Opens the editor on a cell. A time cell (GPSTB or Time (UTC), the shot's key) gets
   ## no editor: its unchanged text is sent as an edit, which the core refuses and says why
   ## in Messages, in the words an agent gets.
-  let text = gridCell(st, i, row, col)
-  if st.gridMap(i).timeKey(col):
+  let text = gridCell(st, row, col)
+  if st.gridMap.timeKey(col):
     ui.selected = row
     ui.selectedCol = col
-    commands.add st.editCommand(i, row, col, text)
+    commands.add st.editCommand(row, col, text)
   else:
     ui.beginEdit(row, col, text)
 
-proc copyRow(st: AppState; i, row, width: int; d: Delimiter) =
+proc copyRow(st: AppState; row, width: int; d: Delimiter) =
   var cells = newSeq[string](width)
-  for c in 0 ..< width: cells[c] = gridCell(st, i, row, c)
+  for c in 0 ..< width: cells[c] = gridCell(st, row, c)
   igSetClipboardText(joinRow(cells, delimChar(d)).cstring)
 
-proc commitEdit(ui: var ShotLogUi; i, width, n: int; st: AppState; advance: bool;
+proc commitEdit(ui: var ShotLogUi; width, n: int; st: AppState; advance: bool;
     commands: var seq[Command]) =
   let text = ui.editText
   let row = ui.editRow
@@ -836,11 +701,11 @@ proc commitEdit(ui: var ShotLogUi; i, width, n: int; st: AppState; advance: bool
   if hasBreak(text):
     ui.editReason = ShotLogLineBreak
     ui.armEdit = true
-    commands.add st.editCommand(i, row, col, text)
+    commands.add st.editCommand(row, col, text)
     return
-  commands.add st.editCommand(i, row, col, text)
+  commands.add st.editCommand(row, col, text)
   if advance:
-    let nxt = ui.nextListed(row, col, n, st.gridMap(i))
+    let nxt = ui.nextListed(row, col, n, st.gridMap)
     if nxt.row >= 0:
       ui.pending = true
       ui.pendingRow = nxt.row
@@ -848,16 +713,6 @@ proc commitEdit(ui: var ShotLogUi; i, width, n: int; st: AppState; advance: bool
       ui.scrollTo = nxt.row
   ui.editing = false
   ui.editReason = ""
-
-proc cornerMark(t: Theme) =
-  let mn = igGetItemRectMin()
-  let mx = igGetItemRectMax()
-  let s = igGetFontSize() * 0.4
-  ImDrawList_AddTriangleFilled(igGetWindowDrawList(),
-    ImVec2_c(x: mx.x, y: mn.y),
-    ImVec2_c(x: mx.x - s, y: mn.y),
-    ImVec2_c(x: mx.x, y: mn.y + s),
-    u32(t.roles[rlHighlight]))
 
 proc cellBox(text: string; acts: bool; copy = true): tuple[clicked, copied: bool] =
   let shown = if text.len == 0: " " else: text
@@ -867,7 +722,7 @@ proc cellBox(text: string; acts: bool; copy = true): tuple[clicked, copied: bool
     igSetClipboardText(text.cstring)
     result.copied = true
 
-proc drawEditor(ui: var ShotLogUi; i, width, n: int; st: AppState; t: Theme;
+proc drawEditor(ui: var ShotLogUi; width, n: int; st: AppState; t: Theme;
     marks: var Marks; commands: var seq[Command]) =
   igBeginGroup()
   if ui.armEdit:
@@ -886,7 +741,7 @@ proc drawEditor(ui: var ShotLogUi; i, width, n: int; st: AppState; t: Theme;
   let escape = igIsKeyPressed_Bool(ImGui_Key_Escape, false)
   let tab = igIsKeyPressed_Bool(ImGui_Key_Tab, false) and not igGetIO_Nil().KeyShift
   if entered or tab:
-    ui.commitEdit(i, width, n, st, tab, commands)
+    ui.commitEdit(width, n, st, tab, commands)
   elif escape or igIsItemDeactivated():
     ui.stopEdit()
   if ui.editReason.len > 0:
@@ -894,14 +749,14 @@ proc drawEditor(ui: var ShotLogUi; i, width, n: int; st: AppState; t: Theme;
     marks.mark("shotlog.editreason")
   igEndGroup()
 
-proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
+proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
     marks: var Marks): seq[Command] =
   if not ui.allowEditing:
     if ui.editing or ui.pending: ui.stopEdit()
   elif ui.pending and not ui.editing:
-    ui.beginEdit(ui.pendingRow, ui.pendingCol, gridCell(st, i, ui.pendingRow, ui.pendingCol))
+    ui.beginEdit(ui.pendingRow, ui.pendingCol, gridCell(st, ui.pendingRow, ui.pendingCol))
     ui.scrollTo = ui.pendingRow
-  ui.scanFilter(st, i, width, n)
+  ui.scanFilter(st, width, n)
   ui.refreshSorted()
   let listed = ui.listedCount(n)
   if ui.sortCols.len > 0 and not ui.haveOrder:
@@ -929,8 +784,8 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
     igEndChild() # always, as Dear ImGui asks (a tab that is hidden or tiny)
     return
   marks.markWindow("shotlog.grid")
-  let map = st.gridMap(i)
-  let names = st.gridNames(i, map, width)
+  let map = st.gridMap
+  let names = ui.keys
   let shown = ui.visible ## the columns shown, in the order shown
   var changed = false ## the layout changed: kept
   var regen = false ## ... and the table is made anew
@@ -1012,7 +867,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
       igEndDisabled()
       marks.mark("shotlog.menu.clearsort")
       if igMenuItem_Bool(ResetColumns.cstring, nil, false, true):
-        ui.placed = ShotLayout().places(ui.keys, ui.eligible(st, i))
+        ui.placed = ShotLayout().places(ui.keys, ui.eligible(st))
         changed = true
         regen = true
       marks.mark("shotlog.menu.reset")
@@ -1034,10 +889,9 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
       let col = if k < 2: -1 else: shown[k - 2]
       let role = if k < 2: "" elif col < map.roles.len: label(map.roles[col])
                  else: label(crText)
-      let header = if col >= 0 and role != label(crText): st.shotLogColumn(i, col) else: ""
-      igTextUnformatted((if header.len > 0: header else: role).cstring, nil)
+      igTextUnformatted(role.cstring, nil)
       if k >= 2: marks.mark("shotlog.role " & $col & " " & role)
-      if k >= 2 and i < 0: marks.mark("shotlog.col " & $col & " " & $map.roles[col])
+      if k >= 2: marks.mark("shotlog.col " & $col & " " & $map.roles[col])
   igPopStyleColor(1)
   if dragFrom >= 0 and dragTo >= 0 and dragFrom != dragTo and dragFrom < shown.len:
     # the dragged column takes the place of the one it was dropped on
@@ -1079,7 +933,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
       if row == ui.selected or ui.chosenRows.isChosen(row):
         igTableSetBgColor(ImGui_TableBgTarget_RowBg1.cint,
           if ui.chosenRows.by == rbPointer: hoverMark else: highlight, -1)
-      let us = gridTime(st, i, row)
+      let us = st.shotTime(row)
       let time = if us.isNone: "" else: utcMicrosText(us.get)
       discard igTableNextColumn()
       igPushID_Int(-1)
@@ -1088,7 +942,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
       if timeHit.clicked:
         ui.selected = row
         ui.selectedCol = -1
-        result.add ui.chooseRow(st, row)
+        result.add chooseRow(row)
       if row == 0: marks.mark("shotlog.time 0 " & time)
       marks.mark("shotlog.row " & $row)
       discard igTableNextColumn()
@@ -1099,39 +953,26 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
       if statusHit.clicked:
         ui.selected = row
         ui.selectedCol = -1
-        result.add ui.chooseRow(st, row)
+        result.add chooseRow(row)
       if fault.len > 0:
         marks.mark("shotlog.fault " & $row)
         tip(fault)
       for slot, c in shown:
         if igTableSetColumnIndex(cint(2 + slot)):
           igPushID_Int(cint(c))
-          let text = gridCell(st, i, row, c)
+          let text = gridCell(st, row, c)
           let editing = ui.editing and row == ui.editRow and c == ui.editCol
           if editing:
-            ui.drawEditor(i, width, n, st, t, marks, result)
+            ui.drawEditor(width, n, st, t, marks, result)
           else:
-            let differs = gridDiffers(st, i, row, c)
-            if differs:
-              igTableSetBgColor(ImGui_TableBgTarget_CellBg.cint, highlight, -1)
-            let hit = cellBox(text, ui.focus.acts, not differs)
+            let hit = cellBox(text, ui.focus.acts)
             if hit.clicked:
               ui.selected = row
               ui.selectedCol = c
-              result.add ui.chooseRow(st, row)
+              result.add chooseRow(row)
             let dbl = ui.allowEditing and igIsItemHovered(0) and
               igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.cint) and ui.focus.acts
-            if dbl: ui.editOrRefuse(st, i, row, c, result)
-            if differs:
-              if igBeginPopupContextItem(nil, ImGui_PopupFlags_MouseButtonRight.cint):
-                if igMenuItem_Bool("Copy", nil, false, true):
-                  igSetClipboardText(text.cstring)
-                if ui.allowEditing and igMenuItem_Bool(RevertCell.cstring, nil, false, true):
-                  result.add st.editCommand(i, row, c, gridFileCell(st, i, row, c))
-                igEndPopup()
-              cornerMark(t)
-              marks.mark("shotlog.edited " & $row & " " & $c)
-              tip(gridFileCell(st, i, row, c))
+            if dbl: ui.editOrRefuse(st, row, c, result)
           igPopID()
           if row == 0: marks.mark("shotlog.cell 0 " & $c & " " & text)
       if row == ui.selected: marks.mark("shotlog.at " & $row)
@@ -1148,88 +989,68 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
       ui.placeVisible()
       inc ui.gridGen
       ui.gridAge = 0
-    result.add Command(kind: ckShotLayout, slogIndex: i, slogLayout: ui.layout)
+    result.add Command(kind: ckShotLayout, slogLayout: ui.layout)
   if ui.selected >= 0 and igIsWindowFocused(ImGui_FocusedFlags_RootAndChildWindows.cint) and
       not igGetIO_Nil().WantTextInput and igGetIO_Nil().KeyCtrl and
       igIsKeyPressed_Bool(ImGui_Key_C, false):
-    copyRow(st, i, ui.selected, width, delim)
+    copyRow(st, ui.selected, width, delim)
   if ui.allowEditing and not ui.editing and ui.selected >= 0 and ui.selectedCol >= 0 and
       ui.selectedCol < width and
       igIsWindowFocused(ImGui_FocusedFlags_RootAndChildWindows.cint) and
       not igGetIO_Nil().WantTextInput and igIsKeyPressed_Bool(ImGui_Key_F2, false):
     ui.scrollTo = ui.selected
-    ui.editOrRefuse(st, i, ui.selected, ui.selectedCol, result)
+    ui.editOrRefuse(st, ui.selected, ui.selectedCol, result)
   igEndChild()
 
-proc problemRow(ui: var ShotLogUi; st: AppState; logRow: int; text: string;
-    marks: var Marks) =
-  ## One line of the Problems tab. Its button shows the grid row that is `logRow` of
-  ## the file; it is off for a row the shot table does not take.
-  let row = if logRow >= 0: st.gridRowOf(st.findShotLog(ui.currentId), logRow) else: -1
-  let line = if logRow >= 0: "row " & $(logRow + 1) else: "log"
-  igBeginDisabled(logRow >= 0 and row < 0)
+proc problemRow(ui: var ShotLogUi; row: int; text: string; marks: var Marks) =
+  ## One line of the Problems tab. Its button shows row `row` of the shot table in the grid.
+  let line = if row >= 0: "row " & $(row + 1) else: "log"
   if igButton(line.cstring, ImVec2_c(x: 0, y: 0)) and row >= 0:
     ui.selected = row
     ui.scrollTo = row
     ui.tab = 0
     ui.forceGrid = true
-  igEndDisabled()
-  if logRow >= 0:
-    marks.mark("shotlog.problem " & $logRow)
-    marks.mark("shotlog.problemat " & $logRow & " " & $row)
-  tip(if logRow >= 0 and row < 0: NotInTableTip else: "Show this row in the grid")
+  if row >= 0:
+    marks.mark("shotlog.problem " & $row)
+    marks.mark("shotlog.problemat " & $row & " " & $row)
+  tip("Show this row in the grid")
   igSameLine(0, -1)
   igTextUnformatted(text.cstring, nil)
 
-proc drawProblems(ui: var ShotLogUi; st: AppState; i: int; t: Theme; marks: var Marks) =
-  let list = st.gridProblems(i)
-  let dropped = if tableView(st) != nil and i >= 0: st.shotView(i).dropped.len else: 0
-  if list.items.len == 0 and dropped == 0:
+proc drawProblems(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks) =
+  let list = st.gridProblems
+  if list.items.len == 0:
     dim(EmptyProblems, t)
     marks.mark("shotlog.noproblems")
     return
   if list.count > list.items.len: dim(CappedNote, t)
   for k, p in list.items:
     igPushID_Int(cint(k))
-    ui.problemRow(st, p.row, p.text, marks)
-    igPopID()
-  if dropped > ProblemCap: dim(CappedNote, t)
-  for k in 0 ..< min(dropped, ProblemCap):
-    let d = st.shotView(i).dropped[k]
-    igPushID_Int(cint(list.items.len + k))
-    ui.problemRow(st, int(d.row), droppedText(int(d.first)), marks)
+    ui.problemRow(p.row, p.text, marks)
     igPopID()
 
 proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
     marks: var Marks): seq[Command] =
   ## The window, titled `title`, while it is open. Edits are commands.
-  ui.follow(st)
-  let i = st.findShotLog(ui.currentId)
-  let rev = if i >= 0: st.shotRevision(i) else: -1
-  ui.bindLog(st, i, rev)
+  ui.bindTable(st)
   if beginClosable(awShotLog, title.cstring):
     ui.focus.watch()
     marks.markWindow("shotlog")
     let where = whereOf(st)
-    let reading = st.shotLogReading() or (i >= 0 and st.shotLogBusy(i))
-    if i < 0 and tableView(st) == nil:
+    let reading = st.shotLogReading()
+    if tableView(st) == nil:
       let line = if reading: Reading & " " & where else: NoLog & " " & where
       igTextUnformatted(line.cstring, nil)
       marks.mark("shotlog.summary " & line)
       if reading: marks.mark("shotlog.reading")
     else:
-      # a loaded log (`i`), or with none the shot table's own grid (`i` -1)
-      let width = st.gridWidth(i)
-      let n = gridRows(st, i)
-      ui.syncLayout(st, i, width, rev)
-      ui.ensureOrder(st, i, n, rev)
-      let followLine = ui.noteFollow(st, i, width, n)
-      ui.markChosen(st, i, width, n)
-      var problems = st.gridProblems(i).count
-      if tableView(st) != nil and i >= 0: problems += st.shotView(i).dropped.len
-      let file = if i >= 0: st.shotLogSource(i).extractFilename else: ""
-      let name = if i < 0: ShotTableName elif file.len > 0: file else: st.shotLogName(i)
-      var line = shotLogSummary(name, n, width, problems, where)
+      let width = st.gridWidth
+      let n = gridRows(st)
+      ui.syncLayout(st, width)
+      ui.ensureOrder(st, n)
+      let followLine = ui.noteFollow(st, width, n)
+      ui.markChosen(st, width, n)
+      var line = shotLogSummary(ShotTableName, n, width, st.gridProblems.count, where)
       if st.shotTableState.session:
         line.add " · "
         line.add SessionTableNote
@@ -1242,7 +1063,7 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         igBeginDisabled(gridUndo(st) == 0)
         if igButton((IconUndo & "##undoshot").cstring, ImVec2_c(x: 0, y: 0)) and
             ui.focus.acts:
-          result.add Command(kind: ckUndoShotEdit, logIndex: i)
+          result.add Command(kind: ckUndoShotEdit)
         igEndDisabled()
         marks.mark("shotlog.undo")
         tip(UndoCellTip)
@@ -1250,7 +1071,7 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         igBeginDisabled(gridRedo(st) == 0)
         if igButton((IconRedo & "##redoshot").cstring, ImVec2_c(x: 0, y: 0)) and
             ui.focus.acts:
-          result.add Command(kind: ckRedoShotEdit, logIndex: i)
+          result.add Command(kind: ckRedoShotEdit)
         igEndDisabled()
         marks.mark("shotlog.redo")
         tip(RedoCellTip)
@@ -1258,23 +1079,10 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       igTextUnformatted(line.cstring, nil)
       marks.mark("shotlog.summary")
       marks.mark("shotlog.summary " & line)
-      if i < 0: marks.mark("shotlog.catalogue")
+      marks.mark("shotlog.catalogue")
       if reading:
         dim(Reading, t)
         marks.mark("shotlog.reading")
-      if st.shotLogCount > 1:
-        igSetNextItemWidth(igGetFontSize() * 16)
-        let shown = st.shotLogName(i)
-        if igBeginCombo("##logs", shown.cstring, 0):
-          for k in 0 ..< st.shotLogCount:
-            let id = st.shotLogId(k)
-            if igSelectable_Bool(st.shotLogName(k).cstring, id == ui.currentId, 0,
-                ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
-              ui.currentId = id
-              ui.seenMax = max(ui.seenMax, id)
-            marks.mark("shotlog.log " & $id)
-          igEndCombo()
-        marks.mark("shotlog.logs")
       igSetNextItemWidth(igGetFontSize() * 14)
       discard igInputText("##filter", cast[cstring](addr ui.filter[0]),
         csize_t(ui.filter.len), 0, nil, nil)
@@ -1348,7 +1156,7 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         rightAlign(followLine)
         igTextUnformatted(followLine.cstring, nil)
         marks.mark("shotlog.followline " & followLine)
-      if ui.spsOpen: result.add ui.drawSps(st, i, t, marks)
+      if ui.spsOpen: result.add ui.drawSps(st, t, marks)
       if igBeginTabBar("shotlog.tabs", 0):
         let gridFlags = if ui.forceGrid: ImGui_TabItemFlags_SetSelected.cint else: 0
         let gridOn = igBeginTabItem(GridTab.cstring, nil, gridFlags)
@@ -1356,26 +1164,25 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         if gridOn:
           ui.forceGrid = false
           ui.tab = 0
-          result.add ui.drawGrid(st, i, width, n, t, marks)
+          result.add ui.drawGrid(st, width, n, t, marks)
           igEndTabItem()
         let problemsOn = igBeginTabItem(ProblemsTab.cstring, nil, 0)
         marks.mark("shotlog.tab Problems")
         if problemsOn:
           ui.tab = 1
-          ui.drawProblems(st, i, t, marks)
+          ui.drawProblems(st, t, marks)
           igEndTabItem()
         igEndTabBar()
-    let undoAt = i
-    if (i >= 0 or tableView(st) != nil) and ui.allowEditing and ui.focus.focused and
+    if tableView(st) != nil and ui.allowEditing and ui.focus.focused and
         not igGetIO_Nil().WantTextInput:
       let io = igGetIO_Nil()
       if io.KeyCtrl and igIsKeyPressed_Bool(ImGui_Key_Z, false):
         if io.KeyShift:
-          result.add Command(kind: ckRedoShotEdit, logIndex: undoAt)
+          result.add Command(kind: ckRedoShotEdit)
         else:
-          result.add Command(kind: ckUndoShotEdit, logIndex: undoAt)
+          result.add Command(kind: ckUndoShotEdit)
       elif io.KeyCtrl and igIsKeyPressed_Bool(ImGui_Key_Y, false):
-        result.add Command(kind: ckRedoShotEdit, logIndex: undoAt)
+        result.add Command(kind: ckRedoShotEdit)
     ui.focus.settle()
   else:
     ui.focus.blur()

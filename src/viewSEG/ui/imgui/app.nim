@@ -1305,7 +1305,7 @@ proc onActions(ui: var Ui; actions: set[MenuAction]) =
     of maOpenVib, maOpenDat: ui.core.apply Command(kind: ckOpenPair, panel: MainPanel)
     of maReloadVendors: ui.core.apply Command(kind: ckReloadVendors)
     of maLeapSeconds: ui.leap.open()
-    of maCutGather: ui.cut.open(ui.shotLog.shownId, ui.core.settings.cutGather.recordMs,
+    of maCutGather: ui.cut.open(ui.core.settings.cutGather.recordMs,
       ui.core.settings.cutGather.correlated)
     of maAbout: ui.about.open()
     of maShortcuts:
@@ -1704,7 +1704,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     templateAvailable: ui.core.templateView(ui.core.findPanel(MainPanel)).available,
     outputReady: ui.core.fileList.folder.len > 0,
     outputWhy: if ui.core.fileList.folder.len > 0: "" else: OutputNeedFolder,
-    cutWhy: ui.core.cutMenuProblem(), shotLogsLoaded: ui.core.shotLogsHeld,
+    cutWhy: ui.core.cutMenuProblem(), shotLogsLoaded: ui.core.shotTableListed,
         shotLogFocused: ui.shotLog.takesUndo,
     projectReadOnly: ui.core.inProject and ui.core.project.readOnly,
     whyReadOnly: ui.core.project.whyReadOnly, backupBusy: ui.core.backupRunning,
@@ -1989,7 +1989,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   of paLocate: ui.ask(dkLocateFolder, project.askAt)
   if join.clearSurvey: ui.clearSurvey.ask(joinTitle)
   if project.clearSurvey: ui.clearSurvey.ask(projectTitle)
-  for c in ui.clearShotLog.drawClearShotLog(ui.core.shotLogsHeld, ui.marks):
+  for c in ui.clearShotLog.drawClearShotLog(ui.marks):
     ui.core.apply c
   for c in drawShotQuestion(ui.core.shotImportQuestion, ui.marks):
     ui.core.apply c

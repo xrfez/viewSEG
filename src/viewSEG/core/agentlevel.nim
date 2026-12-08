@@ -158,7 +158,6 @@ const NeedOf*: array[CommandKind, Need] = [
     ckReceiverGather: nChange,
     ckImportShotLog: nKeep,
     ckAnswerShotImport: nNever,
-    ckRemoveShotLog: nKeep,
     ckClearShotLog: nKeep,
     ckEditShotCell: nKeep,
     ckUndoShotEdit: nKeep,

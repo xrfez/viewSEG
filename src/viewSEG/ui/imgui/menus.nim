@@ -133,7 +133,7 @@ type
     cutWhy*: string
       ## why Project > Slice by shot log cannot open (no log is loaded, or a slice is under
       ## way); "" when it can: the file is chosen in the window
-    shotLogsLoaded*: int ## how many shot logs Clear shot log would take away (dim at none)
+    shotLogsLoaded*: bool ## the shot table has shots for Clear shot log to take away
     shotLogFocused*: bool
       ## the Shot log window takes Ctrl+Z and Ctrl+Y for its cell edits
     projectReadOnly*: bool = false ## the project open cannot be written
@@ -412,10 +412,10 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   item(maCutGather, res)
   igEndDisabled()
   tip(if input.cutWhy.len > 0: input.cutWhy else: CutMenuTip)
-  igBeginDisabled(input.shotLogsLoaded == 0)
+  igBeginDisabled(not input.shotLogsLoaded)
   item(maClearShotLog, res)
   igEndDisabled()
-  tip(if input.shotLogsLoaded > 0: ClearShotLogHelp else: NoShotLogHelp)
+  tip(if input.shotLogsLoaded: ClearShotLogHelp else: NoShotLogHelp)
   igBeginDisabled(not input.surveyImported)
   item(maClearSurvey, res)
   igEndDisabled()

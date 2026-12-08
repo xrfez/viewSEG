@@ -128,7 +128,7 @@ type
     ckHoverPoints = "hover points"       ## the points under the map's pointer, and their traces
     ckShowPoints = "show points' record" ## show the record of the traces recorded at map points
     ckSelectShotRows = "select shot log rows"
-      ## choose rows of a loaded shot log: their points on the map are selected, and with
+      ## choose rows of the shot table: their points on the map are selected, and with
       ## `shotTraces` the traces of the file shown that belong to those shots, the first shown
     ckJoin = "join geometry" ## import a survey: on the map, matched to a file's traces
     ckSelectUnmatched = "select unmatched"
@@ -295,17 +295,15 @@ type
       ## the user's answer to an import's open question: remove the table's shots the file
       ## lacks, keep them, or cancel the import; the user's alone (an agent gives its answer
       ## with its import, `logAnswer`)
-    ckRemoveShotLog = "remove shot log"
-      ## drop a loaded shot log; a writable project also drops its copy
     ckClearShotLog = "clear shot log"
-      ## drop every shot log (loaded or being read) and the project's copies of them; the
-      ## log files the user imported are not touched
+      ## empty the shot table (a read under way is cancelled); a writable project's table
+      ## is emptied in its database; the log files the user imported are not touched
     ckEditShotCell = "edit shot log cell"
-      ## overlay one cell of a loaded shot log; a writable project writes the copy
+      ## write one cell of the shot table; a table held for this run only is not edited
     ckUndoShotEdit = "undo shot log edit"
-      ## put back the text a cell of a loaded shot log had before the last edit
+      ## put back the text a cell of the shot table had before the last edit
     ckShotLayout = "shot log layout"
-      ## keep how the shot table's grid, or a loaded shot log's, is laid out (its columns'
+      ## keep how the shot table's grid is laid out (its columns'
       ## order, widths and visibility, and its sort); a writable project keeps it
     ckRedoShotEdit = "redo shot log edit"
       ## apply again a shot-log cell edit that was undone
@@ -318,8 +316,8 @@ type
     ckResetLeaps = "reset leap seconds"
       ## the leap-second table shipped with the program
     ckCutGather = "slice by shot log"
-      ## slice the continuous recording the Seismic window shows into one record per shot of a
-      ## loaded shot log, and write them to a new file, on a job
+      ## slice the continuous recording the Seismic window shows into one record per shot of
+      ## the shot table, and write them to a new file, on a job
     ckExportShotSps = "export SPS"
       ## write the shots of the project's shot table, with its cell edits, as an SPS file of
       ## source points, on a job; an existing file is never replaced, an empty table is
@@ -445,10 +443,8 @@ type
       placeName*: string ## the picker's stable name
       placePath*: string ## the folder it was used in
     of ckShotLayout:
-      slogIndex*: int = -1
-        ## which loaded shot log; -1 (the default) the shot table's grid, kept with the
-        ## project
-      slogLayout*: ShotLayout ## how its grid shows it
+      slogLayout*: ShotLayout
+        ## how the shot table's grid shows it, kept with a writable project
     of ckLayout: arrangement*: string ## the toolkit's layout text
     of ckSaveLayout: layoutName*: string
       ## the name to keep it under
@@ -509,8 +505,7 @@ type
         ## ckSelectPoints: the main panel also shows the record of the traces selected,
         ## as ckShowPoints does (a click on a source of a receiver gather)
     of ckSelectShotRows:
-      shotLogId*: int ## the loaded log's id
-      shotRows*: seq[int] ## its data rows; none: nothing chosen
+      shotRows*: seq[int] ## rows of the shot table (in time order); none: nothing chosen
       shotTraces*: bool
         ## also select the traces of the file shown that belong to those shots (the
         ## rule of the Shot log window's follow), and show the first
@@ -808,8 +803,7 @@ type
         ## ckQcLimits: give the project's noisy-trace area back to the program
       qcClearTolerance*: bool
         ## ckQcLimits: give the project's header position tolerance back to the program
-    of ckImportShotLog, ckRemoveShotLog, ckEditShotCell,
-        ckUndoShotEdit, ckRedoShotEdit:
+    of ckImportShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit:
       logPath*: string ## ckImportShotLog: the file to read
       logMap*: ShotLogMap ## ckImportShotLog when logMapped, or with logAcceptMap
       logMapped*: bool ## ckImportShotLog: a map was given (else the last map, or a guess)
@@ -825,15 +819,14 @@ type
         ## ckImportShotLog: the import's own answer to the question about shots of the
         ## table the file lacks: remove or keep (not cancel). None, the default, asks the
         ## user and waits
-      logIndex*: int ## which loaded shot log
       logRow*: int
-        ## ckEditShotCell: the row of the shot table when it has rows, else the
-        ## log's data row
+        ## ckEditShotCell: the row of the shot table (in time order), when `logTime` is
+        ## not given
       logTime*: Option[int64]
         ## ckEditShotCell: the time of the shot (UTC microseconds since 1970). When
         ## given, the shot table's shot with this time is edited, whatever `logRow`
         ## says, and nothing is written when the table has no such shot
-      logCol*: int ## ckEditShotCell: the column
+      logCol*: int ## ckEditShotCell: the shot table's column (its catalogue order)
       logCell*: string ## ckEditShotCell: the new cell text
     of ckAnswerShotImport:
       shotAsked*: int ## the question answered (`shotImportAsked`); another one is ignored
@@ -843,7 +836,6 @@ type
       leapMonth*: int ## ckAddLeap: the month
       leapStep*: int ## ckAddLeap: +1 or -1
     of ckCutGather:
-      cutLog*: int ## the loaded shot log whose shots are cut (its index)
       cutOptions*: CutOptions
         ## the record's length and start, the alignment, the format, the order of its traces
       cutDest*: string ## the file to write: a new name, in a folder that exists

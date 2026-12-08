@@ -81,7 +81,6 @@ const
   EmptyProblems* = "No problems."
   CappedNote* = "The list shows the first problems only."
   DuplicateTail* = " is chosen more than once"
-  RevertCell* = "Revert to the file's value"
   UndoCellTip* = "Undo the last cell edit"
   RedoCellTip* = "Redo the cell edit undone last"
   ExportSpsButton* = "Export SPS..."
@@ -145,14 +144,6 @@ func followStatus*(a: ShotFollowAnswer; hidden: bool): string =
     of mrNone: ""
   result = who & $(a.match.row + 1) & how
   if hidden: result.add HiddenByFilter
-
-const NotInTableTip* = "This row of the file is not in the shot table"
-
-func droppedText*(first: int): string =
-  ## Why a row of a log is not in the shot table: `first` is the 0-based row that
-  ## has its time, or -1 when it has none.
-  if first < 0: "no time: not in the shot table"
-  else: "same time as row " & $(first + 1) & ": not in the shot table"
 
 func shotLogSummary*(file: string; rows, columns, problems: int; where: string): string =
   ## The window's top line.

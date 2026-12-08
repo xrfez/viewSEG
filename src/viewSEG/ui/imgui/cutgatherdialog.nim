@@ -19,6 +19,7 @@ import processSEG/continuous/slice
 import ../../core/[cutcorrelate, cutfolderjobs, cutgather, cutgatherjobs, destwatch, geometry, jobs,
   outputbinary, outputtext, panels, recordingkind, shotlog, state, treatas, windowbook]
 import ../../view/[cutfolderwords, cutwords, recordingwords, theme]
+from ../../view/shotlogwords import ShotTableName
 import chosensweep, marks, style
 
 const NameRoom = SliceNameBytes + 1 ## the name's room and its ending NUL
@@ -27,7 +28,6 @@ type
   CutUi* = object
     shown*: bool
     bringUp: bool
-    logId: int
     recordMs: cdouble
     align: SliceAlign
     standard: CutStandard
@@ -40,7 +40,7 @@ type
     seen: SliceDialog          ## the window book's choices as last taken (`takeBook`)
     posts: seq[Command]        ## the user's changes of a choice, posted at the end of the frame
     shots: CutShots
-    shotsKey: tuple[id, revision: int]
+    shotsKey: int64            ## the shot table's revision `shots` is of
     haveShots: bool
     dest: DestWatch            ## whether a file or folder of the chosen name is already there
     srcFolder: string          ## the folder whose recordings are all sliced
@@ -70,17 +70,15 @@ type
     askSourceFolder*: bool ## the Choose folder button was pressed: ask for the folder to slice
     askSourceAt*: string
 
-proc open*(ui: var CutUi; logId: int; recordMs = DefaultRecordMs; correlated = false) =
-  ## Shows the window. `logId` is the shot log the Shot log window shows; a
-  ## later open keeps what was typed, and the log chosen. The first open takes
-  ## the record length and the tick from the settings, `recordMs` and `correlated`.
+proc open*(ui: var CutUi; recordMs = DefaultRecordMs; correlated = false) =
+  ## Shows the window; it slices at the shots of the shot table. A later open keeps what
+  ## was typed. The first open takes the record length and the tick from the settings,
+  ## `recordMs` and `correlated`.
   if ui.recordMs == 0:
     ui.recordMs = recordMs
     ui.correlated = correlated
     ui.align = saNearest
     ui.standard = csSegdRev3
-    ui.logId = -1
-  if ui.logId < 0 or not ui.shown: ui.logId = logId
   ui.shown = true
   ui.bringUp = true
 
@@ -210,14 +208,11 @@ proc options(ui: CutUi; st: AppState; groupable: bool; dtMs = NaN): CutOptions =
     if not ui.skipBinary: result.headerBinary = chosenBinary(st)
 
 proc sources(ui: var CutUi; st: AppState) =
-  ## The shots of the chosen log, worked out again only when it changed.
-  if st.findShotLog(ui.logId) < 0 and st.shotLogCount > 0:
-    ui.logId = st.shotLogId(st.shotLogCount - 1) # the newest, when the window shows none
-  let li = st.findShotLog(ui.logId)
-  if li >= 0:
-    let key = (ui.logId, st.shotRevision(li))
+  ## The shots of the shot table, worked out again only when it changed.
+  if st.shotTableListed:
+    let key = st.shotTableView.revision
     if not ui.haveShots or ui.shotsKey != key:
-      ui.shots = shotsInTime(st.shotView(li).rows)
+      ui.shots = shotsInTime(st.shotTableView.view.rows)
       ui.shotsKey = key
       ui.haveShots = true
   else:
@@ -238,18 +233,11 @@ proc checkExists(ui: var CutUi; st: AppState; nameWhy: string) =
   ui.dest.follow(st.jobs, dest, key)
 
 proc drawLog(ui: var CutUi; st: AppState; marks: var Marks) =
-  let li = st.findShotLog(ui.logId)
-  let label = if li >= 0: st.shotLogName(li) else: "No shot log"
-  if igBeginCombo("Shot log##cut".cstring, label.cstring, 0):
-    for i in 0 ..< st.shotLogCount:
-      igPushID_Int(cint(i))
-      if igSelectable_Bool(st.shotLogName(i).cstring, st.shotLogId(i) == ui.logId, 0,
-          ImVec2_c(x: 0, y: 0)):
-        ui.logId = st.shotLogId(i)
-      marks.mark("cut.log " & st.shotLogName(i))
-      igPopID()
-    igEndCombo()
+  ## The source of the shots: the shot table, by its stable name.
+  let line = "Shot log: " & (if st.shotTableListed: ShotTableName else: "none")
+  igTextUnformatted(line.cstring, nil)
   marks.mark("cut.log")
+  marks.mark("cut.log " & line)
 
 proc drawAlign(ui: var CutUi; marks: var Marks) =
   if igBeginCombo("Alignment##cut".cstring, alignWords(ui.align).cstring, 0):
@@ -353,13 +341,13 @@ proc drawFormat(ui: var CutUi; marks: var Marks; sourceSegd, builtFromOptions: b
   marks.mark("cut.format " & standardWords(ui.standard, sourceSegd) & ".on")
 
 proc folderPlan(ui: CutUi; st: AppState; opts: CutOptions; write: bool): FolderPlan =
-  ## What the folder jobs are given: a copy of the log's rows, the options, the open files.
-  let li = st.findShotLog(ui.logId)
-  result = FolderPlan(folder: ui.srcFolder, destFolder: ui.folder, rows: st.shotView(li).rows,
+  ## What the folder jobs are given: a copy of the shot table's rows, the options, the open
+  ## files.
+  result = FolderPlan(folder: ui.srcFolder, destFolder: ui.folder,
+    rows: st.shotTableView.view.rows,
     opts: opts, cacheDir: st.indexCache, write: write, treats: st.forcedKinds,
     vendorGen: st.vendorGen)
-  result.opts.logName = extractFilename(st.shotLogSource(li))
-  if result.opts.logName.len == 0: result.opts.logName = st.shotLogName(li)
+  result.opts.logName = ShotTablePath
   for x in st.sessions: result.others.add x.diskPath
 
 proc stopCheck(ui: var CutUi; st: AppState) =
@@ -509,10 +497,10 @@ proc considerFolder(ui: var CutUi; st: AppState; opts: CutOptions) =
   ## read until a folder is chosen, and nothing is checked while a run writes.
   ui.pollFolder(st)
   if ui.run.job != NoJob or ui.lengthActive: return
-  let li = st.findShotLog(ui.logId)
+  let li = st.shotTableListed
   var treated = ""
   for path, kind in st.forcedKinds: treated.add path & ':' & $ord(kind) & ';'
-  let key = if ui.srcFolder.len > 0 and li >= 0 and ui.haveShots and usableRecordMs(ui.recordMs):
+  let key = if ui.srcFolder.len > 0 and li and ui.haveShots and usableRecordMs(ui.recordMs):
       ui.srcFolder & '\0' & $ui.shotsKey & '\0' & $ui.recordMs & '\0' & $ord(ui.standard) &
         '\0' & $ord(ui.align) & '\0' & ui.folder & '\0' & treated & '\0' & $st.vendorGen &
         '\0' & $ui.correlated & '\0' & opts.sweepPath
@@ -538,10 +526,9 @@ proc drawFolder(ui: var CutUi; st: AppState; t: Theme; marks: var Marks; wide: f
   wrapped("Folder of recordings: " & (if ui.srcFolder.len > 0: ui.srcFolder else: "not chosen"),
     wide)
   marks.mark("cut.srcFolder " & ui.srcFolder)
-  let li = st.findShotLog(ui.logId)
   var why = ""
   if ui.srcFolder.len == 0: why = NeedSourceFolder
-  elif li < 0: why = "Load a shot log first."
+  elif not st.shotTableListed: why = "Load a shot log first."
   elif not usableRecordMs(ui.recordMs): why = "The record length is not usable."
   elif ui.folder.len == 0: why = NeedFolder
   elif ui.correlated and ui.whyNotCorrelated(st, NaN).len > 0:
@@ -634,7 +621,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     marks.mark("cut.chooseFolder")
     tip(ChooseFolderTip)
     let why = st.cutProblem()
-    if shown < 0 and st.shotLogCount > 0:
+    if shown < 0 and st.shotTableListed:
       coloured(NeedSource, t.roles[rlWarning], wide)
       marks.mark("cut.needSource")
     elif why in [CutDerived, CutSignature]:
@@ -747,8 +734,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
       summary.len > 0 and ui.run.job == NoJob
     igBeginDisabled(not canCut)
     if igButton("Slice##cut".cstring, ImVec2_c(x: 0, y: 0)):
-      result.commands.add Command(kind: ckCutGather, cutLog: st.findShotLog(ui.logId),
-        cutOptions: opts, cutDest: ui.folder / ui.nameText)
+      result.commands.add Command(kind: ckCutGather, cutOptions: opts, cutDest: ui.folder / ui.nameText)
     igEndDisabled()
     marks.mark("cut.run")
     if ui.dest.pending: marks.mark("cut.checking")

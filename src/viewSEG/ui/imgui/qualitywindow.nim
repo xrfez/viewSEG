@@ -539,7 +539,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
   let counts = countsLine(report.totals, folderTab)
   igTextUnformatted(counts.cstring, nil)
   marks.mark("quality.counts " & counts)
-  if st.shotLogCount > 0 and s.logs == st.shotLogsRevision and r.jobCounted:
+  if st.shotTableListed and s.logs == st.shotLogsRevision and r.jobCounted:
     let subtotal = jobSubtotalLine(r.jobCounts.traces,
       r.receivers.totals.traces + r.sources.totals.traces, r.jobCountsWhy)
     igPushTextWrapPos(0)
