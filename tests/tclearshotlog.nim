@@ -12,15 +12,15 @@
 ##   offered and empties the table;
 ## - a table for this run only (the project's database cannot be opened) makes the dialog and
 ##   the Clear tip say this run's table is cleared and the stored shot log is not changed;
-##   a writable project says what it says today. The Import tip names a read-only project and
-##   a database that cannot be opened.
+##   a writable project says what it says today. The Import tip names a project whose database
+##   cannot be opened, and no read-only project.
 ##
 ## Seen to fail: with the table's clear left out, "Clear left the shot table"; with the jobs
 ## under way not cancelled, "a log arrived after Clear"; with the map's layers kept, "the map
 ## keeps the shot layer"; with `if session` left out of `clearShotLogQuestion`, "the dialog
 ## does not say this run's table"; with `if session` left out of `clearShotLogHelp`, "the
-## tip does not say this run's table"; with the old Import tip restored, "the import tip
-## omits a read-only project"; with docs/project.md saying Clear always empties the table,
+## tip does not say this run's table"; with the old Import tip restored, "the import tip lacks
+## the new sentence"; with docs/project.md saying Clear always empties the table,
 ## "docs/project.md still says Clear always empties the table".
 
 import std/[os, options, strutils, tables]
@@ -177,7 +177,8 @@ proc main*() =
     discard st.shutdown()
 
   block import_tip_and_the_pages:
-    doAssert "read-only project" in ImportTip, "the import tip omits a read-only project"
+    doAssert "A project whose database cannot be opened keeps the file for this run only" in
+      ImportTip, "the import tip lacks the new sentence"
     doAssert "database cannot be opened" in ImportTip,
       "the import tip omits a database that cannot be opened"
     doAssert "keeps the file for this run only" in ImportTip,
@@ -197,7 +198,8 @@ proc main*() =
     doAssert "stored shot log is not changed" in clearDoc,
       "the agent clear doc omits that the stored shot log is not changed"
     let importDoc = Docs.kinds.getOrDefault("import shot log")
-    doAssert "read-only project" in importDoc, "the agent import doc omits a read-only project"
+    doAssert "A project whose database cannot be opened keeps the file for this run only" in
+      importDoc, "the agent import doc lacks the new sentence"
     doAssert "database cannot be opened" in importDoc,
       "the agent import doc omits a database that cannot be opened"
     doAssert "keeps the file for this run only" in importDoc,

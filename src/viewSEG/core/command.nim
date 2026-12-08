@@ -294,8 +294,8 @@ type
     ckImportShotLog = "import shot log"
       ## read a shot log and keep it; merged by time into the shot table when the project is
       ## open and writable: shots of the table the file lacks wait for the user's Remove or Keep,
-      ## unless the import gives its own (`logAnswer`). A read-only project, or one whose
-      ## database cannot be opened, keeps the file for this run only
+      ## unless the import gives its own (`logAnswer`). A project whose database cannot be
+      ## opened keeps the file for this run only
     ckAnswerShotImport = "answer shot import"
       ## the user's answer to an import's open question: remove the table's shots the file
       ## lacks, keep them, or cancel the import; the user's alone (an agent gives its answer

@@ -7,8 +7,8 @@ import ../core/[shotfollow, shotfollowtarget, shotlog]
 const
   WindowTip* = "A shot log: one row per shot, with a time in UTC and the problems the reader found."
   ImportTip* = "A shot log (a CSV or text table of shots). With a writable project open it is " &
-    "kept with the project. A read-only project, or one whose database cannot be opened, " &
-    "keeps the file for this run only, as does no project."
+    "kept with the project. A project whose database cannot be opened keeps the file " &
+    "for this run only."
   ClearShotLogHelp* = "Remove the imported shot log: the Shot log window empties, the map loses " &
     "its shots, and a project keeps no copy of it. The log file on disk is not touched"
     ## the Clear shot log tip for a writable project's table
