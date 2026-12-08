@@ -62,6 +62,11 @@
 ## with the era check left out, a step written after a clear was kept; with the
 ## line-break refusal left out, it was asked of the store; with the busy refusal
 ## left out, a second edit was asked while one was written.
+##
+## A cell edit command names its shot by time (`logTime`): a row number gone stale
+## writes no other shot, and a time the table lacks writes nothing. Seen to fail:
+## with `logTime` not looked at, "the shot at that time was not edited"; with the
+## refusal left out, "a shot not in the table was not refused".
 
 import std/[math, options, os, strutils]
 import std/importutils
@@ -315,6 +320,43 @@ proc main*() =
       logCell: "2011-03-13 13:00:00")
     doAssert st.timesSaid(ShotTimeIsKey) == before + 1, "a Time (UTC) cell edit was not refused"
     doAssert st.settle(st.jobs.active.len == 0 and st.shotCell(0, 0, note) == "alpha")
+    discard st.shutdown()
+
+  block edit_by_time:
+    # a command names its shot by time: a row number gone stale writes nothing else
+    let late = root / "late.csv"
+    writeFile(late, "shot point,note,UTC microseconds\n7,seven,1709251270000000\n" &
+      "8,eight,1709251280000000\n")
+    let early = root / "early.csv"
+    writeFile(early, "shot point,note,UTC microseconds\n1,one,1709251210000000\n")
+    var st = start(root / "config-time")
+    st.openNew(root / "JobTime")
+    st.apply Command(kind: ckImportShotLog, logPath: late)
+    doAssert st.settle(st.shotTableView != nil and st.shotTableView.view.rows.len == 2 and
+      st.jobs.active.len == 0), "the late log was not stored"
+    st.apply Command(kind: ckImportShotLog, logPath: early)
+    doAssert st.settle(st.shotTableView.view.rows.len == 3 and st.jobs.active.len == 0),
+      "the early log was not stored"
+    let db = st.recordsFile
+    proc point(time: int64): int64 =
+      cellInt(db, "SELECT shot_point FROM job_source WHERE time_utc_us = " & $time)
+    # row 0 was the shot at ...270 before the early shot came in
+    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0,
+      logTime: some(1709251270000000'i64), logCol: 0, logCell: "70")
+    doAssert st.settle(st.jobs.active.len == 0 and point(1709251270000000'i64) == 70),
+      "the shot at that time was not edited"
+    doAssert point(1709251210000000'i64) == 1, "another shot was written"
+    # Revert cell is the same command with the file's text
+    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0,
+      logTime: some(1709251270000000'i64), logCol: 0, logCell: "7")
+    doAssert st.settle(st.jobs.active.len == 0 and point(1709251270000000'i64) == 7),
+      "the revert did not reach its shot"
+    doAssert point(1709251210000000'i64) == 1
+    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0,
+      logTime: some(5'i64), logCol: 0, logCell: "99")
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert st.said(NoShot), "a shot not in the table was not refused"
+    doAssert point(1709251210000000'i64) == 1, "a shot not in the table wrote row 0"
     discard st.shutdown()
 
   block no_project:

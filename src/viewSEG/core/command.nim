@@ -819,7 +819,13 @@ type
       logReview*: int
         ## ckImportShotLog: which staged map the accept or the drop answers
       logIndex*: int ## which loaded shot log
-      logRow*: int ## ckEditShotCell: the data row
+      logRow*: int
+        ## ckEditShotCell: the row of the shot table when it has rows, else the
+        ## log's data row
+      logTime*: Option[int64]
+        ## ckEditShotCell: the time of the shot (UTC microseconds since 1970). When
+        ## given, the shot table's shot with this time is edited, whatever `logRow`
+        ## says, and nothing is written when the table has no such shot
       logCol*: int ## ckEditShotCell: the column
       logCell*: string ## ckEditShotCell: the new cell text
     of ckAnswerShotImport:

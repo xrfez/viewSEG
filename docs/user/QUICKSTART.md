@@ -2103,7 +2103,9 @@ a double-click or F2 opens no text box, the undo and redo buttons are not shown,
 not offered, and Ctrl+Z still undoes an edit of the file the Seismic window shows. A
 double-click on a cell, or F2 on the selected cell, turns that one cell into a text box.
 Enter keeps the text. Escape leaves the cell as it was.
-Tab keeps the text and moves to the next cell. The time column and the status column are
+Tab keeps the text and moves to the next cell. An edit goes to the shot whose cell was
+opened: when shots come into the table or leave it meanwhile, the text box moves with its
+shot, or closes when that shot is gone. The time column and the status column are
 not edited, and neither is a cell of the GPSTB or Time (UTC) column: the time is the
 shot's key. A double-click or F2 there opens no text box and Messages says to correct the
 time in the log file and import it again; Tab passes over that column. A cell shows its text

@@ -82,40 +82,43 @@ type
     faultRows: seq[int]               ## grid rows with a problem
     faultText: Table[int, string]
     boundTable: int64                 ## the shot table's revision bound; -1 for none
-    spsOpen: bool                     ## the Export SPS panel is showing
-    spsReady: bool                    ## the panel's options have their first values
+    # the times of the shots of the table that the rows above were at the end of the
+    # last frame: they are found again by these when the table changes
+    selectedTime, editTime, pendingTime, scrollTime: Option[int64]
+    spsOpen: bool ## the Export SPS panel is showing
+    spsReady: bool ## the panel's options have their first values
     spsRevision: SpsRevision
     spsLine: array[SpsLineRoom, char] ## the default line, empty for none
     spsIndex: int32
     spsCode: array[4, char]
     spsTime: bool
-    spsDest: string                   ## the file chosen; "" before one is
-    spsTaken: DestWatch               ## whether it exists: asked when chosen, and when an export ended
-    spsLogId: int                     ## the log the file was chosen for
-    spsSeen: string                   ## the outcome last looked at
-    spsAsk: bool                      ## the Choose file button was pressed: ask for a file
+    spsDest: string ## the file chosen; "" before one is
+    spsTaken: DestWatch ## whether it exists: asked when chosen, and when an export ended
+    spsLogId: int ## the log the file was chosen for
+    spsSeen: string ## the outcome last looked at
+    spsAsk: bool ## the Choose file button was pressed: ask for a file
     spsAskAt: string
-    spsRows: int                      ## rows with a shot point, of the log keyed below
+    spsRows: int ## rows with a shot point, of the log keyed below
     spsKey: tuple[id, rev: int]
     spsHaveRows: bool
-    layout: ShotLayout                ## how the grid is laid out, as the user has it
-    layoutId: int                     ## the log `placed` and `sortCols` are worked out for
-    layoutCols: int                   ## ... and its column count
+    layout: ShotLayout ## how the grid is laid out, as the user has it
+    layoutId: int ## the log `placed` and `sortCols` are worked out for
+    layoutCols: int ## ... and its column count
     layoutRev: int
-    keys: seq[string]                 ## the log's columns' names, as a layout keeps them
-    placed: seq[ColumnPlace]          ## every column but the ignored, in the order shown
-    visible: seq[int]                 ## the shown columns of `placed`, as log columns, in order
+    keys: seq[string] ## the log's columns' names, as a layout keeps them
+    placed: seq[ColumnPlace] ## every column but the ignored, in the order shown
+    visible: seq[int] ## the shown columns of `placed`, as log columns, in order
     sortCols: seq[tuple[col: int, descending: bool]]
-    gridGen: int                      ## the grid's table is made anew when this changes
-    gridAge: int                      ## frames since
-    sortBuild: SortBuild              ## the sort under way
-    sortKey: string                   ## what `order` (or the build) is of
-    order: seq[int]                   ## every row in the sort's order, once `haveOrder`
-    rank: seq[int32]                  ## each row's place in `order`
+    gridGen: int ## the grid's table is made anew when this changes
+    gridAge: int ## frames since
+    sortBuild: SortBuild ## the sort under way
+    sortKey: string ## what `order` (or the build) is of
+    order: seq[int] ## every row in the sort's order, once `haveOrder`
+    rank: seq[int32] ## each row's place in `order`
     haveOrder: bool
     orderStamp: int
-    sorted: seq[int]                  ## the listed rows in the sort's order (not for lmAll)
-    sortedFrom: seq[int]              ## the rows `sorted` is of
+    sorted: seq[int] ## the listed rows in the sort's order (not for lmAll)
+    sortedFrom: seq[int] ## the rows `sorted` is of
     sortedStamp: int
 
 func shownId*(ui: ShotLogUi): int {.inline.} =
@@ -382,6 +385,36 @@ proc gridRowOf(st: AppState; i, logRow: int): int =
   let v = tableView(st)
   if v == nil: logRow else: tableRowOf(v.view, st.shotView(i), logRow)
 
+proc shotTime(st: AppState; row: int): Option[int64] =
+  ## The time that names the shot of grid row `row`, when the grid shows the shot
+  ## table; none otherwise.
+  let v = tableView(st)
+  if v != nil and row in 0 ..< v.view.rows.len: v.view.rows[row].timeUtcUs
+  else: none(int64)
+
+proc keepTimes(ui: var ShotLogUi; st: AppState) =
+  ui.selectedTime = st.shotTime(ui.selected)
+  ui.editTime = st.shotTime(ui.editRow)
+  ui.pendingTime = st.shotTime(ui.pendingRow)
+  ui.scrollTime = st.shotTime(ui.scrollTo)
+
+proc followShots(ui: var ShotLogUi; st: AppState) =
+  ## The table changed: the selected row, the open editor, a Tab under way and a
+  ## scroll go to their shots' new rows. A shot that is gone takes its mark with
+  ## it, and its editor closes.
+  let v = tableView(st)
+  proc at(us: Option[int64]): int =
+    if v != nil and us.isSome: v.view.rowOfTime(us.get) else: -1
+  ui.selected = at(ui.selectedTime)
+  ui.scrollTo = at(ui.scrollTime)
+  if ui.editing:
+    let row = at(ui.editTime)
+    if row < 0: ui.stopEdit()
+    else: ui.editRow = row
+  if ui.pending:
+    ui.pendingRow = at(ui.pendingTime)
+    if ui.pendingRow < 0: ui.pending = false
+
 proc cacheFaults(ui: var ShotLogUi; st: AppState; i: int) =
   ui.faultRows.setLen 0
   ui.faultText.clear()
@@ -431,6 +464,7 @@ proc bindLog(ui: var ShotLogUi; st: AppState; i, rev: int) =
   elif newTable:
     ui.resetScan()
     ui.cacheFaults(st, i)
+  if newTable: ui.followShots(st)
 
 proc sortText(ui: ShotLogUi): string =
   ## The sort as the header marks say it: the columns' names in order, a minus after a
@@ -959,6 +993,12 @@ proc drawColumns(ui: var ShotLogUi; st: AppState; i: int; t: Theme; marks: var M
   marks.mark("shotlog.guess")
   tip("Fill the map from the header names and the first rows")
 
+proc editCommand(st: AppState; i, row, col: int; text: string): Command =
+  ## The edit of one grid cell: the shot is named by its time, so a table that
+  ## changes before the command is applied is not written at the wrong shot.
+  Command(kind: ckEditShotCell, logIndex: i, logRow: row, logTime: st.shotTime(row),
+    logCol: col, logCell: text)
+
 proc commitEdit(ui: var ShotLogUi; i, width, n: int; st: AppState; advance: bool;
     commands: var seq[Command]) =
   let text = ui.editText
@@ -967,11 +1007,9 @@ proc commitEdit(ui: var ShotLogUi; i, width, n: int; st: AppState; advance: bool
   if hasBreak(text):
     ui.editReason = ShotLogLineBreak
     ui.armEdit = true
-    commands.add Command(kind: ckEditShotCell, logIndex: i, logRow: row, logCol: col,
-      logCell: text)
+    commands.add st.editCommand(i, row, col, text)
     return
-  commands.add Command(kind: ckEditShotCell, logIndex: i, logRow: row, logCol: col,
-    logCell: text)
+  commands.add st.editCommand(i, row, col, text)
   if advance:
     let nxt = ui.nextListed(row, col, n, st.shotLogMap(i))
     if nxt.row >= 0:
@@ -1203,7 +1241,11 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
       let row = ui.listedRow(at)
       edge = row
       igTableNextRow(0, 0)
-      igPushID_Int(cint(row))
+      # a shot of the table keeps its widgets' ids when rows come in before it, so
+      # an open editor stays open
+      let key = st.shotTime(row)
+      if key.isSome: igPushID_Str(($key.get).cstring)
+      else: igPushID_Int(cint(row))
       if row == ui.selected or ui.chosenRows.isChosen(row):
         igTableSetBgColor(ImGui_TableBgTarget_RowBg1.cint,
           if ui.chosenRows.by == rbPointer: hoverMark else: highlight, -1)
@@ -1255,8 +1297,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
                 if igMenuItem_Bool("Copy", nil, false, true):
                   igSetClipboardText(text.cstring)
                 if ui.allowEditing and igMenuItem_Bool(RevertCell.cstring, nil, false, true):
-                  result.add Command(kind: ckEditShotCell, logIndex: i, logRow: row,
-                    logCol: c, logCell: gridFileCell(st, i, row, c))
+                  result.add st.editCommand(i, row, c, gridFileCell(st, i, row, c))
                 igEndPopup()
               cornerMark(t)
               marks.mark("shotlog.edited " & $row & " " & $c)
@@ -1513,4 +1554,5 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
     ui.focus.settle()
   else:
     ui.focus.blur()
+  ui.keepTimes(st)
   igEnd()

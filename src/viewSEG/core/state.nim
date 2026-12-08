@@ -9812,25 +9812,26 @@ proc mirrorShotText(state: var AppState; logIndex: int; shotId: int64; col: int;
   if col < 0 or logIndex < 0 or logIndex >= state.shotLogs.len: return
   let table = state.shotTableView
   if table == nil: return
-  var us = none(int64)
-  for i, id in table.ids:
-    if id == shotId and i < table.view.rows.len:
-      us = table.view.rows[i].timeUtcUs
-      break
-  if us.isNone: return
+  let at = table.ids.find(shotId)
+  if at < 0 or table.view.rows[at].timeUtcUs.isNone: return
   let loaded = state.shotLogs[logIndex]
   if loaded.log == nil: return
-  for row, shot in loaded.view.rows:
-    if shot.timeUtcUs.isSome and shot.timeUtcUs.get == us.get:
-      discard loaded.log.setCell(row, col, text)
-      return
+  let row = loaded.view.logRowOfTime(table.view.rows[at].timeUtcUs.get)
+  if row >= 0: discard loaded.log.setCell(row, col, text)
 
 proc editShotCellCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
   let table = shotTableView(state)
-  if table != nil and table.view.rows.len > 0:
-    if cmd.logRow < 0 or cmd.logRow >= table.ids.len:
+  let listed = table != nil and table.view.rows.len > 0
+  var row = cmd.logRow
+  if cmd.logTime.isSome:
+    row = if listed: table.view.rowOfTime(cmd.logTime.get) else: -1
+    if row < 0:
+      state.log.add(sevWarning, "shot log", NoShot)
+      return
+  if listed:
+    if row < 0 or row >= table.ids.len:
       state.ignore(cmd, "no such shot")
       return
     let (role, name) = state.tableColumn(cmd.logIndex, cmd.logCol)
@@ -9839,10 +9840,10 @@ proc editShotCellCmd(state: var AppState; cmd: Command) =
       state.log.add(sevWarning, "shot log",
         "The cell was not changed: that column is not in the shot table.")
       return
-    let why = editShotTableCell(state, table.ids[cmd.logRow], column,
-      table[].shownCell(cmd.logRow, role, name), cmd.logCell)
+    let why = editShotTableCell(state, table.ids[row], column,
+      table[].shownCell(row, role, name), cmd.logCell)
     if why.len == 0:
-      state.mirrorShotText(cmd.logIndex, table.ids[cmd.logRow], cmd.logCol, cmd.logCell)
+      state.mirrorShotText(cmd.logIndex, table.ids[row], cmd.logCol, cmd.logCell)
     return
   let loaded = state.shotLogs[cmd.logIndex]
   if loaded.map.timeKey(cmd.logCol):

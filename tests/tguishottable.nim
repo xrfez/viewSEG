@@ -9,12 +9,17 @@
 ## is marked edited only when it is not the file's; an edit and its undo bring the
 ## exact text back.
 ##
+## A merge that inserts shots before an open cell leaves the editor open on its own
+## shot, and the text typed is written there.
+##
 ## Seen to fail: with `gridRowOf` giving the log's own row number, "the problem
 ## mark is not on the shot with the bad X"; with the sort reading the log's cells,
 ## "the sort did not follow the table's cells"; with the dropped rows left out of
 ## the summary and the list, "the top line did not count the table". With the
 ## file's text not stored, "the file's text is not shown"; with the time's column
-## compared with the file's text, "an untouched cell is marked edited".
+## compared with the file's text, "an untouched cell is marked edited". With the
+## rows not followed by time, or the row's widgets keyed by its number, "the editor
+## did not follow its shot".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -60,6 +65,7 @@ proc main*() =
     var steps: seq[Step]
     var why = ""
     var tries = 0
+    var nextPath = path
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
     proc noop(f: FrameInfo) = discard
@@ -147,7 +153,7 @@ proc main*() =
           f.rowY(3) < f.rowY(0) and f.rowY(0) < f.rowY(1) and f.rowY(1) < f.rowY(2))
 
     let hook = proc (kind: DialogKind; location: string): seq[string] =
-      if kind == dkShotLog: @[path] else: @[]
+      if kind == dkShotLog: @[nextPath] else: @[]
     var current = 0
     var wait = 0
     var since = getMonoTime()
@@ -180,6 +186,90 @@ proc main*() =
     doAssert failed.len == 0, failed
     doAssert current == steps.len, "stopped at " & steps[min(current, steps.high)].name
     echo "tguishottable: ", steps.len, " steps"
+
+    # ---- a merge under an open cell ----
+    createDir(fx.dir / "config-merge")
+    let other = fx.dir / "other-shotlog.csv"
+    writeFile(other, "shot point,UTC microseconds,early\n" &
+      "1," & $at(100) & "," & $at(1) & "\n" & "2," & $at(101) & "," & $at(2) & "\n")
+    let shown = fx.dir / "open-shotlog.csv"
+    writeFile(shown, "shot point,UTC microseconds\n" &
+      "100," & $at(20) & "\n" & "101," & $at(30) & "\n")
+    steps.setLen 0
+    var typed = false
+    var cell = vec2(0, 0)
+    proc rows(f: FrameInfo): int =
+      let v = f.core.shotTableView
+      if v == nil: 0 else: v.view.rows.len
+    proc pointAt(f: FrameInfo; time: int64): float64 =
+      let v = f.core.shotTableView
+      let row = if v == nil: -1 else: v.view.rowOfTime(time)
+      if row < 0: NaN else: v.view.rows[row].shotPoint
+    step("the other log", proc (f: FrameInfo) =
+      f.resizeWindow(1920, 1080)
+      f.keepInMainWindow()
+      f.apply(Command(kind: ckImportShotLog, logPath: other)),
+      proc (f: FrameInfo): bool = f.rows == 2)
+    step("its Project menu", proc (f: FrameInfo) =
+      nextPath = shown
+      f.click(f.markOf("menu.Project").centre),
+      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+    step("the log on show", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Import shot log...").centre),
+      proc (f: FrameInfo): bool =
+        why = f.summary
+        f.rows == 4 and "open-shotlog.csv" in why and f.markOf("shotlog.grid").size.x > 0)
+    step("room again", proc (f: FrameInfo) =
+      f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
+        "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),
+      proc (f: FrameInfo): bool =
+        f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
+          f.markOf("shotlog.allowbox").size.x > 0)
+    step("Allow editing", noop, proc (f: FrameInfo): bool =
+      inc tries
+      if f.markNames("shotlog.allowon").len == 0 and tries mod 8 == 0:
+        f.click(f.markOf("shotlog.allowbox").centre)
+      f.markNames("shotlog.allowon").len > 0)
+    step("open the first cell", proc (f: FrameInfo) =
+      tries = 0
+      cell = f.markOf("shotlog.cell 0 0 100").centre
+      f.moveMouse(cell),
+      proc (f: FrameInfo): bool =
+        inc tries
+        if f.markOf("shotlog.editbox").size.x == 0:
+          case tries mod 16
+          of 2, 4: f.pressMouse(cell, true)
+          of 3, 5: f.pressMouse(cell, false)
+          else: discard
+        f.markOf("shotlog.editbox").size.x > 0 and f.typing)
+    step("shots come in before it", proc (f: FrameInfo) =
+      var map = f.core.shotLogMap(0)
+      map.roles[1] = crText
+      map.roles[2] = crTime
+      f.apply(Command(kind: ckRemapShotLog, logIndex: 0, logMap: map)),
+      proc (f: FrameInfo): bool =
+        why = $f.rows
+        f.rows == 6)
+    step("the editor did not follow its shot", noop, proc (f: FrameInfo): bool =
+      if not typed and f.typing and f.has("shotlog.edittext 100"):
+        f.typeText("4242")
+        typed = true
+      if typed and f.has("shotlog.edittext 4242"):
+        inc tries
+        if tries mod 8 == 0: f.pressKey(skEnter, true)
+        if tries mod 8 == 1: f.pressKey(skEnter, false)
+      why = $f.markNames("shotlog.edittext ") & " at 20: " & $f.pointAt(at(20)) &
+        ", at 1: " & $f.pointAt(at(1))
+      doAssert f.pointAt(at(1)) != 4242.0, "the editor did not follow its shot: " & why
+      f.pointAt(at(20)) == 4242.0)
+
+    (current, wait, started, failed) = (0, 0, false, "")
+    opts.configDir = some(fx.dir / "config-merge")
+    let again = run(opts)
+    doAssert again == 0, "run() exit code " & $again
+    doAssert failed.len == 0, failed
+    doAssert current == steps.len, "stopped at " & steps[min(current, steps.high)].name
+    echo "tguishottable: ", steps.len, " steps with a merge under an open cell"
 
 when isMainModule:
   main()
