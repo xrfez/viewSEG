@@ -40,7 +40,10 @@
 ## left out of `editShotCellCmd`, "a time cell edit was not refused (a window)".
 ## Seen to fail: with a cell sorted by the map in force instead of its stored key,
 ## `writer_format_sort` ordered the shot points `@[2, 4, 1, 0, 3]` (2, 4.5, 10, 1.5,
-## empty) instead of `@[0, 2, 4, 1, 3]`.
+## empty) instead of `@[0, 2, 4, 1, 3]`. With a stored empty key sorted as text, or
+## read back from the database as text, its descending sort put the first import's
+## sentinel first (`@[3, 1, 4, 2, 0]`); with the loaded log's grid over the table not
+## reading the stored keys, that grid's descending sort gave `@[3, 0, 1, 4, 2]`.
 ## Seen to fail, each guard removed alone: the refusal ("a log without a time was not
 ## refused"), the merge at once when nothing is missing (`import_edit_remap`: "the log
 ## was not stored"), the question's number ("a stale answer was taken"), the committed
@@ -962,6 +965,20 @@ proc main*() =
     let sort = newSortBuild(v.view.rows.len, [RowKey(col: col, kind: rkNumber)])
     doAssert st.shotSortStep(-1, sort, v.view.rows.len)
     doAssert sort.order == @[0'i32, 2, 4, 1, 3], $sort.order
+    # descending puts text first and an empty cell last: only this tells the first
+    # import's sentinel, an empty cell, from a text cell
+    let down = newSortBuild(v.view.rows.len,
+      [RowKey(col: col, kind: rkNumber, descending: true)])
+    doAssert st.shotSortStep(-1, down, v.view.rows.len)
+    doAssert down.order == @[1'i32, 4, 2, 0, 3], "descending: " & $down.order
+    # the grid of the loaded point log over the table's rows: its station column is the
+    # shot point, and it is read with the point log's map only where no key is stored
+    let last = st.shotLogCount - 1
+    doAssert last >= 0, "no log is loaded"
+    let shown = newSortBuild(v.view.rows.len,
+      [RowKey(col: 1, kind: rkNumber, descending: true)])
+    doAssert st.shotSortStep(last, shown, v.view.rows.len)
+    doAssert shown.order == @[1'i32, 4, 2, 0, 3], "loaded log's grid: " & $shown.order
     discard st.shutdown()
 
   removeDir(root)
