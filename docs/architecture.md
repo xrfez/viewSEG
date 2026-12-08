@@ -1260,7 +1260,12 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   the user's own database. The reports' Database tabs ask this way too
   (`core/app/jobcounttabs`: the page on screen and the unfiltered totals, again every few
   seconds while shown); their CSV is read on a worker through its own read-only connection
-  (`core/app/jobcountexport`). Where the store open is the user's own, the tab shows why
+  (`core/app/jobcountexport`). No tab of either report writes its CSV over a data file its
+  scan read, a file open in viewSEG, or one of the project's own files (`core/exporttaken`:
+  the records database, and `core/project`'s `ownFiles`: its copy in the project folder,
+  the project document, the shot-log and survey files the project holds and those they
+  were read from); the list is taken when Export CSV... is clicked and the destination is
+  compared with it. Where the store open is the user's own, the tab shows why
   the read is refused. **At open** (`identify`) the file's stamp
   (size, quick hash, modification time) is read by a job on the interactive lane and looked
   up (`identifyWork`: never on the UI thread; a drive

@@ -26,6 +26,7 @@ import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputb
     outputtext, processing, shotlayout, shotlog,
   qclimits, sensors, stationmoves, survey, tracerules, underlays, vendormaps, vibprofile, windowbook
 from records/jobqueries import SurveyPreplot
+from records/travelnames import FolderCopyName
 from app/surveygrids import SurveyGrids
 
 const
@@ -478,6 +479,25 @@ func isShotLogCopy*(copy: string): bool =
   ## `copy` is `shotlogs/<name>` with `<name>` a plain file name.
   const Prefix = ShotLogsFolder & "/"
   copy.startsWith(Prefix) and copy[Prefix.len .. ^1].isShotLogFile
+
+func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
+  ## The files the project in `dir` holds and those its survey came from, each normalised:
+  ## the project document and the windows' arrangement, the folder's copy of the records
+  ## database, `survey.bin`, each survey file's copy and its original wherever it is looked
+  ## for (`candidates`), the originals of an import still being copied in, and each stored
+  ## shot log's copy. None for no project (`dir` ""). An export the user names a file for
+  ## never writes over one of them. Touches no disk.
+  result = @[]
+  if dir.len > 0:
+    result = @[documentOf(dir), dir / ProjectLayoutName, dir / FolderCopyName,
+      partOf(dir, SurveyStoreName)]
+    for s in doc.survey:
+      if s.copy.len > 0: result.add partOf(dir, s.copy)
+      result.add s.original.candidates(dir)
+    for f in doc.importing: result.add f.original.candidates(dir)
+    for log in doc.shotLogs:
+      if log.file.len > 0: result.add partOf(dir, shotLogCopy(log.file))
+    for path in result.mitems: path = normalizedPath(path)
 
 func copyName*(name: string; taken: openArray[string]): string =
   ## A name for the copy of a file named `name` that none of `taken` has:

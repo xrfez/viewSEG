@@ -16,7 +16,9 @@
 ##   anything is handed over. The column map used last is written and read
 ##   with a stored log's map, and a hostile node is left out.
 ##
-## Seen to fail: with `candidates` looking at the absolute place first, "a
+## Seen to fail: with the folder's copy of the database, the survey files' originals or the
+## shot logs' copies left out of `ownFiles`, that file "is not among the project's files";
+## with `candidates` looking at the absolute place first, "a
 ## project copied with its data finds its own copy first" (it found the old
 ## folder); with the store's hash left out of `readStore`'s check, "a
 ## changed byte is refused" (the points came back with a wrong easting);
@@ -400,6 +402,27 @@ proc main*() =
     doAssert copyName("lpt9", []) == "lpt9-2"
     doAssert copyName("end.", []) == "end" and copyName("end ", []) == "end"
 
+
+  block ownFiles:
+    # the files an export never writes over: each is asked for by its own name
+    let dir = h"/jobs/Land 2026"
+    var d = ProjectDoc()
+    d.survey.add SurveyCopy(copy: "survey/files/plan.s",
+      original: placeOf(dir, h"/jobs/field/plan.s"))
+    d.importing.add ImportFile(original: ProjectPath(absolute: h"/jobs/field/plan.x"))
+    d.shotLogs.add StoredShotLog(name: "day 1", file: "day1.csv")
+    let own = ownFiles(dir, d)
+    for (what, path) in {"the project document": "/jobs/Land 2026/project.nif",
+        "the windows' arrangement": "/jobs/Land 2026/layout.nif",
+        "the records database's folder copy": "/jobs/Land 2026/records.vsdb",
+        "the survey as imported": "/jobs/Land 2026/survey/survey.bin",
+        "a survey file's copy": "/jobs/Land 2026/survey/files/plan.s",
+        "a survey file's original": "/jobs/field/plan.s",
+        "the original of an import being copied": "/jobs/field/plan.x",
+        "a stored shot log": "/jobs/Land 2026/shotlogs/day1.csv"}:
+      doAssert h(path) in own, what & " is not among the project's files: " & $own
+    doAssert h"/jobs/Land 2026/missing-traces.csv" notin own, "a new file in the folder"
+    doAssert ownFiles("", d).len == 0, "no project holds no file"
   block store:
     withFixtures fx:
       let survey = fx.surveySps()

@@ -42,6 +42,12 @@
 ## appear" did not happen; with the File export's open-file check left out, "the File tab
 ## does not write the CSV over the file shown" replaced the file; with the Database export's
 ## check left out, "the CSV is not written over an open data file" replaced the file.
+## Export CSV onto the records database is refused the same way, on the Folder tab and on the
+## Database tab, and it is still a database. Seen to fail: with the records database left out
+## of the files an export does not write over (`exportTaken`), "the Folder tab does not write
+## the CSV over the records database" did not happen, and with it left out for the Database
+## tab alone, "the CSV is not written over the records database" did not happen (the file
+## seam still refused the write, in its own words).
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -360,6 +366,20 @@ proc main*() =
     step("Export CSV... writes the rows the filter shows, and the filter", typeFilter,
       exportedFiltered)
 
+    proc isDatabase(path: string): bool = readFile(path).startsWith("SQLite format 3")
+    proc exportTo(mark, path: string): proc (f: FrameInfo) =
+      result = proc (f: FrameInfo) =
+        answer = @[path]
+        f.click(f.markOf(mark).centre)
+    proc refusedDatabase(f: FrameInfo): bool =
+      result = f.has("missing.exported " & ExportIsData) or not isDatabase(f.core.recordsFile)
+      if result:
+        doAssert isDatabase(f.core.recordsFile), "the records database was replaced"
+    step("the Folder tab does not write the CSV over the records database",
+      proc (f: FrameInfo) =
+      doAssert f.has("missing.exported " & Written) and isDatabase(f.core.recordsFile)
+      exportTo("missing.export", f.core.recordsFile)(f), refusedDatabase)
+
     proc fileTab(f: FrameInfo) =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: folder / "two.sgd",
         listFolder: false)
@@ -660,6 +680,12 @@ proc main*() =
       proc (f: FrameInfo): bool =
       result = f.has("missing.exported " & ExportIsData) or readFile(shownFile) != shownBytes
       if result: doAssert readFile(shownFile) == shownBytes, "the data file was replaced")
+    let dbAgain = fx.dir / "out" / "database-again.csv"
+    step("the Database tab writes another CSV", exportTo("missing.db.export", dbAgain),
+      proc (f: FrameInfo): bool = fileExists(dbAgain) and f.has("missing.exported " & Written))
+    step("the CSV is not written over the records database",
+      proc (f: FrameInfo) = exportTo("missing.db.export", f.core.recordsFile)(f),
+      refusedDatabase)
     step("cleared counts are said to be none",
       proc (f: FrameInfo) = clearJobCounts(f.core.recordsFile),
       proc (f: FrameInfo): bool =

@@ -16,7 +16,7 @@
 import std/[algorithm, options, os, strutils, tables]
 import parseSEG
 import imguin/cimgui
-import ../../core/[edits, filelist, filesystem, jobs, missingjobs, missingreport,
+import ../../core/[edits, exporttaken, filelist, filesystem, jobs, missingjobs, missingreport,
   qualityjobs, reportdocs, state]
 import ../../core/app/jobcountexport
 import ../../core/records as filerecs
@@ -382,8 +382,9 @@ proc consider(ui: var MissingUi; st: var AppState) =
 proc startExport*(ui: var MissingUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown
   ## then, and the statistics beside it when asked. `path` gains ".csv" when
-  ## it has no extension. A file the scan read, or one open in viewSEG, is not
-  ## written: the window says so, and the file is left as it was.
+  ## it has no extension. A file the scan read, one open in viewSEG, or one of the
+  ## project's own (`exportTaken`) is not written: the window says so, and the file is
+  ## left as it was.
   if not ui.ask.live: return
   let ask = ui.ask
   ui.ask.live = false
@@ -556,9 +557,7 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
       marks.mark("missing.message " & KilledNote)
     if igButton(ExportButton.cstring, ImVec2_c(x: 0, y: 0)):
       let text = filterText(ui.filter)
-      var taken: seq[string] = @[]
-      if s.sink != nil: taken = s.sink.result.paths
-      for session in st.sessions: taken.add normalizedPath($session.diskPath)
+      let taken = exportTaken(st, if s.sink != nil: s.sink.result.paths else: @[])
       ui.ask = ExportAsk(rows: shownRows(side.rows, text), stats: side.stats,
         side: side.stats.side, filter: text, withStats: ui.withStats, taken: taken,
         live: true)
@@ -689,9 +688,7 @@ proc drawMissing*(ui: var MissingUi; title: string; st: var AppState;
         ui.tab = mtDatabase
         let asked = ui.database.drawDatabase(st, ctMissing, marks, "missing.db", ExportButton)
         if asked.isSome:
-          var taken: seq[string] = @[]
-          for session in st.sessions: taken.add normalizedPath($session.diskPath)
-          ui.ask = ExportAsk(database: asked, taken: taken, live: true)
+          ui.ask = ExportAsk(database: asked, taken: exportTaken(st), live: true)
           result.exportAsked = true
           result.exportPath = st.projectDir / SuggestedName
         igEndTabItem()

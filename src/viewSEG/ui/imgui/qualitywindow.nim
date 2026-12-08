@@ -15,7 +15,8 @@
 
 import std/[algorithm, options, os, strutils, tables]
 import imguin/cimgui
-import ../../core/[edits, filesystem, jobs, qualityjobs, qualityreport, settings, state]
+import ../../core/[edits, exporttaken, filesystem, jobs, qualityjobs, qualityreport, settings,
+  state]
 import ../../core/app/jobcountexport
 import ../../core/records as filerecs
 import ../../view/[jobcountwords, qualitywords]
@@ -338,6 +339,8 @@ proc consider(ui: var QualityUi; st: var AppState) =
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown then, and
   ## the statistics beside it when asked. `path` gains ".csv" when it has no extension.
+  ## A file the scan read, one open in viewSEG, or one of the project's own (`exportTaken`)
+  ## is not written: the window says so, and the file is left as it was.
   if not ui.ask.live: return
   let ask = ui.ask
   ui.ask.live = false
@@ -552,8 +555,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     let text = filterText(ui.filter[int(folderTab)])
     var rows: seq[StationRow] = @[]
     for i in filterStations(report.stations, text): rows.add report.stations[i]
-    var taken = r.paths
-    for session in st.sessions: taken.add normalizedPath($session.diskPath)
+    let taken = exportTaken(st, r.paths)
     ui.ask = ExportAsk(rows: rows, totals: report.totals, side: side, taken: taken,
       withStats: ui.withStats, live: true)
     out0.exportAsked = true
@@ -668,9 +670,7 @@ proc drawQuality*(ui: var QualityUi; title: string; st: var AppState;
       if databaseOn:
         let asked = ui.database.drawDatabase(st, ctQuality, marks, "quality.db", ExportButton)
         if asked.isSome:
-          var taken: seq[string] = @[]
-          for session in st.sessions: taken.add normalizedPath($session.diskPath)
-          ui.ask = ExportAsk(database: asked, taken: taken, live: true)
+          ui.ask = ExportAsk(database: asked, taken: exportTaken(st), live: true)
           result.exportAsked = true
           result.exportPath = st.projectDir / SuggestedName
         igEndTabItem()

@@ -25,6 +25,13 @@
 ## the component shown. Seen to fail: with a stale page not restarted (`jobcounttabs.take`),
 ## "a new revision starts again from the first page" did not happen.
 ##
+## Export CSV onto the records database (Folder tab) and onto the file a shot log was read
+## from (Database tab) is refused as for a data file, and the file is unchanged. Seen to fail:
+## with the records database left out of the files an export does not write over
+## (`exportTaken`), "Export CSV... does not write over the records database" did not happen
+## (the file seam still refused the write, in its own words); with the shot logs' files left
+## out, "the CSV is not written over a shot-log file" replaced the shot log.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
@@ -320,6 +327,23 @@ proc main*() =
       result = f.has("quality.exported " & ExportIsData)
       if result: doAssert getFileSize(folder / "one.sgd") == dataSize, "a data file was written"
     step("Export CSV... refuses a file of the scan", exportOnData, exportRefused)
+
+    proc isDatabase(path: string): bool = readFile(path).startsWith("SQLite format 3")
+    proc exportTo(mark, path: string): proc (f: FrameInfo) =
+      result = proc (f: FrameInfo) =
+        answer = @[path]
+        f.click(f.markOf(mark).centre)
+    let outAgain = fx.dir / "out" / "quality-again.csv"
+    step("the Folder tab writes another CSV", exportTo("quality.export", outAgain),
+      proc (f: FrameInfo): bool = fileExists(outAgain) and f.has("quality.exported " & Written))
+    step("Export CSV... does not write over the records database",
+      proc (f: FrameInfo) =
+      doAssert isDatabase(f.core.recordsFile)
+      exportTo("quality.export", f.core.recordsFile)(f),
+      proc (f: FrameInfo): bool =
+      result = f.has("quality.exported " & ExportIsData) or not isDatabase(f.core.recordsFile)
+      if result:
+        doAssert isDatabase(f.core.recordsFile), "the records database was replaced")
 
     proc sortBad(f: FrameInfo) = f.click(f.markOf("quality.header Bad").centre)
     proc sortedBad(f: FrameInfo): bool = f.has("quality.sort Bad")
@@ -642,6 +666,14 @@ proc main*() =
       proc (f: FrameInfo): bool =
       result = f.has("quality.exported " & ExportIsData) or readFile(shownFile) != shownBytes
       if result: doAssert readFile(shownFile) == shownBytes, "the data file was replaced")
+    let dbAgain = fx.dir / "database-again.csv"
+    let shotLogBytes = readFile(shotCsv)
+    step("the Database tab writes another CSV", exportTo("quality.db.export", dbAgain),
+      proc (f: FrameInfo): bool = fileExists(dbAgain) and f.has("quality.exported " & Written))
+    step("the CSV is not written over a shot-log file", exportTo("quality.db.export", shotCsv),
+      proc (f: FrameInfo): bool =
+      result = f.has("quality.exported " & ExportIsData) or readFile(shotCsv) != shotLogBytes
+      if result: doAssert readFile(shotCsv) == shotLogBytes, "the shot log was replaced")
     step("more than a page of receivers: the first page",
       proc (f: FrameInfo) = seedManyReceivers(f.core.recordsFile, 250),
       proc (f: FrameInfo): bool = f.dbHas("page Rows 1-200"))

@@ -472,7 +472,8 @@ keeps the place you last gave it. It has three tabs.
   not measured, and a figure after ± is its stored error. 200 rows show at a time
   (**Previous**, **Next**); counts that change take the list back to its first page.
   **Export CSV...** on this tab writes every row of the list as chosen, not only the page
-  shown. It does not write over a file open in viewSEG. If the counts change while it
+  shown. It does not write over a file open in viewSEG or one of the project's own files
+  (listed below, with the File and Folder tabs' export). If the counts change while it
   writes, nothing is written and it says to export again.
 
 The File and Folder tabs and Trace quality's measure a selection once: when both windows
@@ -484,7 +485,7 @@ records that have no relation record to be checked against, and (Folder tab) **N
 checked** the continuous recordings and the files whose kind is not told. A box narrows the rows by line or point. Click a
 column header to sort by it (again for the other way; Shift-click adds a column).
 **Export CSV...** writes the rows of the table on screen (`receiverLine,receiverPoint,missing`, or `sourceLine,sourcePoint,missing` for receiver gathers): with
-words in the filter box, only the rows they let through. It does not write over a file the scan read or one open in viewSEG. **statistics in a second file**
+words in the filter box, only the rows they let through. It does not write over a file the scan read or one open in viewSEG, nor over one of the project's own files: the records database and its copy in the project folder, a shot-log file or a survey file (the project's copies and the files they were read from), the project document. The window says the CSV was not written, and the file is left as it was. **statistics in a second file**
 also writes the figures of the whole result beside it, with `-statistics` before the
 extension and the filter text in its last column.
 
@@ -518,7 +519,9 @@ command of the program adds to them yet: the tab then says **No job counts yet.*
 each fault, the RMS sum and count, the mean RMS (blank when nothing was counted) and its
 error; a dash is not measured and a figure after ± is its stored error. The rows are in
 station order, or with the most faults or the most unusable first, 200 to a page.
-**Export CSV...** on this tab writes every row of the list for the component chosen.
+**Export CSV...** on this tab writes every row of the list for the component chosen. It
+does not write over a file open in viewSEG or one of the project's own files (the same
+files as for the table's export, below).
 
 Under the tab's own controls come the figures, one per line: the stations measured, the
 traces (read, killed, measured), the bad traces and the stations with one, each finding
@@ -588,7 +591,7 @@ to sort by it (again for the other way; Shift-click adds a column). The sort's p
 small number after the header name. When a file or a trace could not be read, a line says
 how many; **Unread** opens that list, each with the reason.
 
-**Export CSV...** writes the table, only the rows the filter leaves in sight; its first line, a comment, names the stations (receiver or source). It does not write over a file the scan read or one open in viewSEG.
+**Export CSV...** writes the table, only the rows the filter leaves in sight; its first line, a comment, names the stations (receiver or source). It does not write over a file the scan read or one open in viewSEG, nor over one of the project's own files: the records database and its copy in the project folder, a shot-log file or a survey file (the project's copies and the files they were read from), the project document. The window says the CSV was not written, and the file is left as it was.
 **statistics in a second file** also writes the figures beside the one you save, with
 `-statistics` before the extension.
 
