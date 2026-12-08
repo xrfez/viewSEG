@@ -173,7 +173,7 @@ table as it is, and Clear shot log empties it. When a survey is loaded, a commit
 import sets the template totals of the shots again. When the table has rows, the Shot log window's grid, Follow the plot and
 the map's shot layer read that one list (one immutable view per revision); a cell edit, undo
 and redo write it through the store, and a shot's time is not edited. The loaded logs remain
-what the column map, the Columns dialog, the problems list and the summary line describe.
+what the problems list and the summary line describe.
 Export SPS writes the shot table (with its cell edits), with or without a loaded log; an
 empty table, and no project, is refused with the reason.
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
@@ -190,7 +190,7 @@ old counts even if it omits R.
 Clear survey deletes both preplots and those receiver rows in one transaction. Shot-log rows stay and their
 template totals become NULL. A shot-log
 import committed while a survey is loaded sets `template_receivers` again after its merge;
-a save, edit or re-map of a loaded log does not. When there is no
+a cell edit does not. When there is no
 project, the project has no id, or the project closes before that request is sent, nothing
 is written there. One written by an older version of the program is renamed beside it as
 `records-old-schema-<version>.vsdb` (a free name such as
@@ -897,7 +897,7 @@ each opened file queued to be matched (`followProject`).
   the session unless the level admits a keep. It may open and close
   projects. Its trace edits, presets, filters and survey imports are not written
   into a project. `project folder` and `project crs` are offered at keep and change only
-  the project document, and its stored shot-log copy may be removed, cleared, remapped
+  the project document, and its shot table may be cleared, imported into
   or edited at keep. `update survey`, which writes the survey the project keeps, stays
   the user's alone until a write can ask.
 

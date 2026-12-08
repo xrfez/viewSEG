@@ -763,7 +763,6 @@ The table says, for each kind, its class and whether it is offered today.
 | `answer shot import` | never | no |
 | `remove shot log` | keep | yes |
 | `clear shot log` | keep | yes |
-| `remap shot log` | keep | yes |
 | `edit shot log cell` | keep | yes |
 | `undo shot log edit` | keep | yes |
 | `shot log layout` | keep | yes |

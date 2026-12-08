@@ -331,7 +331,6 @@ proc main*() =
     let asks = [
       %*{"kind": "remove shot log", "logIndex": 0},
       %*{"kind": "clear shot log"},
-      %*{"kind": "remap shot log", "logIndex": 0},
       edit,
       %*{"kind": "undo shot log edit", "logIndex": 0},
       %*{"kind": "redo shot log edit", "logIndex": 0}]
@@ -346,14 +345,12 @@ proc main*() =
         st.admitted(fe, edit)
         doAssert st.settle(st.first == $some(77'i64) and st.jobs.active.len == 0),
           "the cell edit did not change the shot table at " & $level
-        st.admitted(fe, asks[4])
+        st.admitted(fe, asks[3])
         doAssert st.settle(st.first == was and st.jobs.active.len == 0),
           "the undo did not restore the shot table at " & $level
-        st.admitted(fe, asks[5])
+        st.admitted(fe, asks[4])
         doAssert st.settle(st.first == $some(77'i64) and st.jobs.active.len == 0),
           "the redo did not restore the edit at " & $level
-        st.admitted(fe, asks[2])
-        doAssert st.settle(st.jobs.active.len == 0)
         st.admitted(fe, asks[0])
         doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
         doAssert st.first == $some(77'i64), "the remove changed the shot table at " & $level

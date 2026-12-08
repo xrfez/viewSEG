@@ -247,25 +247,12 @@ proc main*() =
       "the edit did not reach the table"
     doAssert jobCount(db) == 3, "an edit changed the row count"
     doAssert textCount(db, "alpha", 0) == 0, "the edit was not the shot's cell"
-    var mapped = st.shotLogMap(0)
-    let statusCol = st.roleCol(crStatus)
-    doAssert statusCol >= 0, "status was not a status column"
-    mapped.roles[statusCol] = crText
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: mapped)
-    doAssert st.settle(st.jobs.active.len == 0 and st.roleCol(crStatus) < 0),
-      "the re-map did not finish"
-    doAssert jobCount(db) == 3, "a re-map changed the row count"
-    doAssert cellInt(db, "SELECT status_known FROM job_source WHERE id = " & nth(0)) == 1,
-      "a status the re-mapped log no longer supplies was cleared"
     doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(2)) == 0
-    doAssert textCount(db, "void", 2) == 0, "a re-map of a loaded log wrote the table"
     doAssert cellText(db, "SELECT status_text FROM job_source WHERE id = " & nth(2)) == "void"
-    doAssert textCount(db, "EDITED", 0) == 1, "a re-map took the table's edit back"
     discard st.shutdown()
 
   block loaded_log_never_writes:
-    # a,b imported, then B,c answered Remove: the first log stays loaded; its re-map
-    # does not write the table, which still holds B and c with B's cells
+    # a,b imported, then B,c answered Remove: the table holds B and c with B's cells
     var st = start(root / "config-loaded")
     st.openNew(root / "JobLoaded")
     let db = st.recordsFile
@@ -288,12 +275,6 @@ proc main*() =
     doAssert holdsLater(db, revision), "the Remove import did not leave B and c"
     let note = st.headerCol("note")
     doAssert note >= 0 and st.shotCell(0, 0, note) == "a", "the first log is not loaded"
-    var mapped = st.shotLogMap(0)
-    mapped.roles[note] = crSourceId
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: mapped)
-    doAssert st.settle(st.jobs.active.len == 0 and st.roleCol(crSourceId) == note),
-      "the re-map did not finish"
-    doAssert holdsLater(db, revision), "a re-map of the old log wrote the table"
     discard st.shutdown()
 
   block time_cell_is_refused:
@@ -312,16 +293,6 @@ proc main*() =
         "a time cell edit was not refused (" & $origin & ")"
       doAssert st.settle(st.jobs.active.len == 0)
       doAssert st.shotCell(0, 0, gps) == time, "the time cell was edited"
-    let note = st.headerCol("note")
-    var mapped = st.shotLogMap(0)
-    mapped.roles[note] = crTime
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: mapped)
-    doAssert st.settle(st.jobs.active.len == 0 and st.roleCol(crTime) == note)
-    let before = st.timesSaid(ShotTimeIsKey)
-    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: note,
-      logCell: "2011-03-13 13:00:00")
-    doAssert st.timesSaid(ShotTimeIsKey) == before + 1, "a Time (UTC) cell edit was not refused"
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotCell(0, 0, note) == "alpha")
     discard st.shutdown()
 
   block catalogue_edit_checks:

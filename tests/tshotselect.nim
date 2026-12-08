@@ -312,10 +312,6 @@ proc main*() =
       st.apply Command(kind: ckSelectPoints, points: @[st.pointWithX(1030)],
         pointMode: smToggle)
       doAssert st.tracesNow == @[1, 3, 4], $st.tracesNow
-      # the log is read again: its map of traces is made again
-      var m = logMap()
-      st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: m)
-      doAssert st.settle(st.jobs.active.len == 0 and st.survey.findShotLog(st.shotLogId(0)) >= 0)
       st.apply Command(kind: ckSelectPoints, points: @[st.pointWithX(1010)],
         pointMode: smToggle)
       doAssert st.shotRowsChosen.rows == @[3], $st.shotRowsChosen.rows

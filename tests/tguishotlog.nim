@@ -3,8 +3,7 @@
 ## match; Allow editing starts off, so a double-click opens no box and Ctrl+Z
 ## does not undo a planted cell edit; ticked, a cell can be edited, escaped, and
 ## undone and redone; the shot table, once it has rows, is the grid, the follow
-## and the map layer (each run keeps its own project database); Columns changes a role and
-## flags a duplicated X; a filter and
+## and the map layer (each run keeps its own project database); a filter and
 ## Problems only narrow the rows; another log clears the tick; removing the log
 ## leaves the window up, showing the shot table.
 ## A generated log of 100 000 rows is then scrolled, and those frames stay
@@ -31,17 +30,6 @@
 ## held 195 line [2 rows at this time]". With the table required to hold every
 ## file row, "the follow log was not shown": a repeated time is one shot.
 ##
-## On a loaded log, Columns... has the Time pattern helps: choosing Time (UTC) for a column
-## of Unix microseconds fills in `epoch microseconds`, and an item of the pick-list fills
-## the box. Seen to fail: with the role choice not filling the pattern, "Time (UTC) on the
-## loaded log did not happen"; with the pick-list's item not filling the box, "Unix seconds
-## on the loaded log did not happen".
-##
-## An ignored column is not searched by the filter, and a name too long for the
-## name box is cut between characters. Seen to fail: with the filter reading every
-## column, "an ignored column is not filtered did not happen"; with the box cut
-## anywhere, "the name box holds half a character".
-##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ##
@@ -58,7 +46,7 @@
 ## with the double-click opening the editor, "a double-click opened a box on the time
 ## cell"; with F2 opening it, "F2 opened a box on the time cell"; with Tab not passing
 ## over the time column, "Tab opened the time cell".
-import std/[algorithm, math, monotimes, options, os, strutils, times, unicode]
+import std/[algorithm, math, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[geometry, recordtime, shotlog, state]
 import utils/records
@@ -205,9 +193,6 @@ proc main*() =
     writeFollowLog(followLog, times, followRows, followRow)
     let gridShot = root / ".scratch" / "shotlog-grid.png"
     let dockedShot = root / ".scratch" / "shotlog-docked.png"
-    let columnsShot = root / ".scratch" / "shotlog-columns.png"
-    let choicesShot = root / ".scratch" / "shotlog-choices.png"
-    let nameShot = root / ".scratch" / "shotlog-name.png"
     let editShot = root / ".scratch" / "shotlog-edit.png"
     let allowShot = root / ".scratch" / "shotlog-allow.png"
     createDir(gridShot.parentDir)
@@ -221,8 +206,6 @@ proc main*() =
       var steps: seq[Step]
       var wait = 0
       var since = getMonoTime()
-      var yCol = -1
-      var seqCol = -1
       var pointCol = -1
       var filterAt = vec2(0, 0)
       var why = ""
@@ -276,7 +259,7 @@ proc main*() =
           "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),
         proc (f: FrameInfo): bool =
           f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
-            f.markOf("shotlog.columns").size.x > 0)
+            f.markOf("shotlog.exportsps").size.x > 0)
 
       var pointAt = vec2(0, 0)
       var fileCol = -1
@@ -460,121 +443,6 @@ proc main*() =
           wait > 12 and f.markNames("shotlog.allowon").len > 0 and
             f.markOf("shotlog.editbox").size.x == 0)
 
-      step("Columns...", proc (f: FrameInfo) = f.click(f.markOf("shotlog.columns").centre),
-        proc (f: FrameInfo): bool =
-        if f.markOf("shotlog.guess").size.x == 0 and wait mod 8 == 0:
-          f.click(f.markOf("shotlog.columns").centre)
-        yCol = roleCol(f, "Y")
-        pointCol = roleCol(f, "SourcePoint")
-        yCol >= 0 and pointCol >= 0 and f.markOf("shotlog.guess").size.x > 0 and wait > 12)
-      step("shot point becomes X", proc (f: FrameInfo) =
-        f.click(f.markOf("shotlog.rolecombo " & $pointCol).centre),
-        proc (f: FrameInfo): bool =
-          let item = f.markOf("shotlog.roleitem " & $pointCol & " X")
-          if item.size.x > 0 and wait == 4: f.click(item.centre)
-          if f.markNames("shotlog.duplicate X").len > 0:
-            doAssert f.savePng(columnsShot), "the columns screenshot was not written"
-            return true
-          false)
-      step("Cancel", proc (f: FrameInfo) = f.click(f.markOf("shotlog.cancel").centre),
-        proc (f: FrameInfo): bool =
-        if f.markOf("shotlog.cancel").size.x > 0 and wait mod 8 == 0:
-          f.click(f.markOf("shotlog.cancel").centre)
-        f.markOf("shotlog.grid").size.x > 0 and roleCol(f, "SourcePoint") == pointCol)
-
-      step("Columns again", proc (f: FrameInfo) = f.click(f.markOf("shotlog.columns").centre),
-        proc (f: FrameInfo): bool =
-        if f.markOf("shotlog.guess").size.x == 0 and wait mod 8 == 0:
-          f.click(f.markOf("shotlog.columns").centre)
-        seqCol = roleCol(f, "SEQ")
-        seqCol >= 0 and f.markOf("shotlog.rolecombo " & $seqCol).size.x > 0 and wait > 12)
-      step("sequence becomes ignored", proc (f: FrameInfo) =
-        f.click(f.markOf("shotlog.rolecombo " & $seqCol).centre),
-        proc (f: FrameInfo): bool =
-          let item = f.markOf("shotlog.roleitem " & $seqCol & " Ignore")
-          if item.size.x > 0 and wait == 4:
-            # the choices, in the order and the spelling the dialog promises
-            const choices = ["Ignore", "Time (UTC)", "GPSTB", "SEQ", "FFID", "Status",
-              "SailLine", "SourceLine", "SourcePoint", "Index", "Depth", "Water Depth",
-              "X", "Y", "Z", "SourceType", "SourceID", "Uphole", "User defined"]
-            let listed = f.markNames("shotlog.roleitem " & $seqCol & " ")
-            doAssert listed.len == choices.len, $listed
-            var lastY = -1.0'f32
-            for choice in choices:
-              let at = f.markOf("shotlog.roleitem " & $seqCol & " " & choice)
-              doAssert at.size.x > 0 and at.pos.y > lastY, "choice out of order: " & choice
-              lastY = at.pos.y
-            doAssert f.savePng(choicesShot), "the choices screenshot was not written"
-            f.click(item.centre)
-          f.markNames("shotlog.role " & $seqCol & " Ignore").len > 0)
-      step("Apply", noop, proc (f: FrameInfo): bool =
-        if f.markOf("shotlog.apply").size.x > 0 and wait mod 8 == 0:
-          f.click(f.markOf("shotlog.apply").centre)
-        # an ignored column is not in the grid at all, nor in the table behind it
-        f.markOf("shotlog.grid").size.x > 0 and
-          f.core.shotLogMap(0).roles[seqCol] == crIgnored and
-          f.markNames("shotlog.role " & $seqCol & " ").len == 0 and
-          f.core.shotView(0).rows[0].sequence.isNone
-      , 2000)
-      var nameCol = -1
-      step("Columns for a name", proc (f: FrameInfo) = f.click(f.markOf("shotlog.columns").centre),
-        proc (f: FrameInfo): bool =
-        if f.markOf("shotlog.guess").size.x == 0 and wait mod 8 == 0:
-          f.click(f.markOf("shotlog.columns").centre)
-        for n in f.markNames("shotlog.name "):
-          if nameCol < 0: nameCol = parseInt(n["shotlog.name ".len .. ^1])
-        nameCol >= 0 and f.markOf("shotlog.name " & $nameCol).size.x > 0 and wait > 12)
-      step("a system name is refused", proc (f: FrameInfo) =
-        let at = f.markOf("shotlog.name " & $nameCol).centre
-        f.moveMouse(at),
-        proc (f: FrameInfo): bool =
-          let at = f.markOf("shotlog.name " & $nameCol).centre
-          if wait == 3: f.pressMouse(at, true)
-          if wait == 5: f.pressMouse(at, false)
-          # the box holds the header's name: clear it, then type
-          if wait == 7: f.pressKey(skEnd, true)
-          if wait == 8: f.pressKey(skEnd, false)
-          if wait in 10 .. 50 and wait mod 2 == 0: f.pressKey(skBackspace, true)
-          if wait in 11 .. 51 and wait mod 2 == 1: f.pressKey(skBackspace, false)
-          if wait == 60: f.typeText("source_line")
-          if wait > 70 and f.markNames("shotlog.nameproblem " & $nameCol).len > 0:
-            doAssert f.savePng(nameShot), "the name screenshot was not written"
-            return true
-          false
-      , 2000)
-      step("Cancel the name", proc (f: FrameInfo) = f.click(f.markOf("shotlog.cancel").centre),
-        proc (f: FrameInfo): bool =
-        if f.markOf("shotlog.cancel").size.x > 0 and wait mod 8 == 0:
-          f.click(f.markOf("shotlog.cancel").centre)
-        f.markOf("shotlog.grid").size.x > 0 and f.markOf("shotlog.guess").size.x == 0)
-
-      proc roleAt(f: FrameInfo; role: ColumnRole): int =
-        result = -1
-        for c, r in f.core.shotLogMap(0).roles:
-          if r == role: return c
-      step("a long name", proc (f: FrameInfo) =
-        var m = f.core.shotLogMap(0)
-        m.names[nameCol] = repeat("é", 40) # 80 bytes: more than the box holds
-        f.apply(Command(kind: ckRemapShotLog, logIndex: 0, logMap: m)),
-        proc (f: FrameInfo): bool =
-          f.core.shotLogMap(0).names[nameCol].len == 80)
-      step("Columns for the long name", proc (f: FrameInfo) =
-        f.click(f.markOf("shotlog.columns").centre),
-        proc (f: FrameInfo): bool =
-          if f.markOf("shotlog.guess").size.x == 0 and wait mod 8 == 0:
-            f.click(f.markOf("shotlog.columns").centre)
-          for n in f.markNames("shotlog.nametext " & $nameCol & " "):
-            # the box keeps whole characters: a name cut mid-character is not text
-            let shown = n["shotlog.nametext ".len + ($nameCol).len + 1 .. ^1]
-            doAssert validateUtf8(shown) == -1, "the name box holds half a character"
-            doAssert shown.len in 40 .. 63 and shown.startsWith("éé"), shown
-            return true
-          false)
-      step("Cancel the long name", proc (f: FrameInfo) = f.click(f.markOf("shotlog.cancel").centre),
-        proc (f: FrameInfo): bool =
-        if f.markOf("shotlog.cancel").size.x > 0 and wait mod 8 == 0:
-          f.click(f.markOf("shotlog.cancel").centre)
-        f.markOf("shotlog.grid").size.x > 0 and f.markOf("shotlog.guess").size.x == 0)
       step("the filter", proc (f: FrameInfo) =
         filterAt = f.markOf("shotlog.filter").centre
         f.moveMouse(filterAt), proc (f: FrameInfo): bool =
@@ -592,15 +460,6 @@ proc main*() =
         if wait < 20: return false
         "shotlog.filtered 1" in f.markNames("shotlog.filtered ")
       , 2000)
-      step("an ignored column is not filtered", proc (f: FrameInfo) =
-        var m = f.core.shotLogMap(0)
-        m.roles[roleAt(f, crFileNumber)] = crIgnored
-        f.apply(Command(kind: ckRemapShotLog, logIndex: 0, logMap: m)),
-        proc (f: FrameInfo): bool =
-          # 5000 is the first file number, which is no longer shown: no row has it
-          wait > 20 and "shotlog.filtered 0" in f.markNames("shotlog.filtered ")
-      , 2000)
-
       step("Project again", proc (f: FrameInfo) =
         nextPath = bad
         f.click(f.markOf("menu.Project").centre),
@@ -646,42 +505,6 @@ proc main*() =
         why = "at " & problemRow & " grid " & $f.markOf("shotlog.grid").size.x
         f.markOf("shotlog.grid").size.x > 0 and
           f.markNames("shotlog.at " & problemRow).len > 0)
-
-      const StampCol = 4 # the bad log's column of Unix microseconds
-      proc patternText(f: FrameInfo): string =
-        for n in f.markNames("shotlog.patterntext "):
-          return n["shotlog.patterntext ".len .. ^1]
-        "(none)"
-      step("Columns for the pattern", proc (f: FrameInfo) =
-        f.click(f.markOf("shotlog.columns").centre),
-        proc (f: FrameInfo): bool =
-          if f.markOf("shotlog.guess").size.x == 0 and wait mod 8 == 0:
-            f.click(f.markOf("shotlog.columns").centre)
-          why = f.patternText & " " & $f.markNames("shotlog.role " & $StampCol & " ")
-          wait > 12 and f.patternText == "" and
-            f.markNames("shotlog.role " & $StampCol & " User defined").len > 0 and
-            f.markOf("shotlog.rolecombo " & $StampCol).size.x > 0)
-      step("Time (UTC) on the loaded log", proc (f: FrameInfo) =
-        f.click(f.markOf("shotlog.rolecombo " & $StampCol).centre),
-        proc (f: FrameInfo): bool =
-          let item = f.markOf("shotlog.roleitem " & $StampCol & " Time (UTC)")
-          if item.size.x > 0 and wait == 4: f.click(item.centre)
-          why = f.patternText
-          f.patternText == "epoch microseconds")
-      step("Unix seconds on the loaded log", proc (f: FrameInfo) =
-        f.click(f.markOf("shotlog.presets").centre),
-        proc (f: FrameInfo): bool =
-          let item = f.markOf("shotlog.presetitem Unix seconds")
-          if item.size.x == 0 and f.patternText != "epoch seconds" and wait mod 10 == 0:
-            f.click(f.markOf("shotlog.presets").centre)
-          if item.size.x > 0 and wait mod 10 == 3: f.click(item.centre)
-          why = f.patternText
-          f.patternText == "epoch seconds")
-      step("Cancel the pattern", proc (f: FrameInfo) = f.click(f.markOf("shotlog.cancel").centre),
-        proc (f: FrameInfo): bool =
-        if f.markOf("shotlog.cancel").size.x > 0 and wait mod 8 == 0:
-          f.click(f.markOf("shotlog.cancel").centre)
-        f.markOf("shotlog.grid").size.x > 0 and f.markOf("shotlog.guess").size.x == 0)
 
       proc removeLogs(f: FrameInfo) =
         while f.core.shotLogCount > 0:

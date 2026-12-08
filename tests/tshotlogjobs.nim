@@ -96,7 +96,6 @@ proc main*() =
     doAssert importSpec(Sample).title == "Import shotlog.csv"
     doAssert importSpec(Sample).lane == jlBackground
     doAssert importSpec("").title == "Import shot log"
-    doAssert remapSpec("").title == "Re-map shot log"
 
   block import_sample:
     let got = runImport(Sample)
@@ -348,9 +347,11 @@ proc main*() =
     var changed = st.shotLogMap(0)
     changed.roles[0] = crText
     changed.roles[1] = crSequence
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(0).roles[1] == crSequence),
-      "the re-map did not finish"
+    # the map is changed by importing the file again with it (a log is not re-mapped)
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
+      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
     doAssert st.project.doc.lastShotMap.isSome, "the re-map was not remembered"
     st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0), "the log was kept"
@@ -424,9 +425,11 @@ proc main*() =
     var changed = st.shotLogMap(0)
     changed.roles[0] = crText
     changed.roles[1] = crSequence
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(0).roles[1] == crSequence),
-      "the re-map did not finish"
+    # the map is changed by importing the file again with it (a log is not re-mapped)
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
+      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
     st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
     st.flushFiles()
@@ -461,8 +464,11 @@ proc main*() =
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
     var changed = st.shotLogMap(0)
     changed.roles[1] = crSequence
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(0).roles[1] == crSequence)
+    # the map is changed by importing the file again with it (a log is not re-mapped)
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    st.apply Command(kind: ckImportShotLog, logPath: exact, logMap: changed, logMapped: true)
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
+      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
     doAssert st.project.doc.lastShotMap.isSome and
       st.project.doc.lastShotMap.get.headers[0] == prefix
     let said = st.timesSaid(ColumnsAsLast)
@@ -473,8 +479,11 @@ proc main*() =
     doAssert st.timesSaid(ColumnsAsLast) == said, "a long header said the remembered sentence"
     var longMap = st.shotLogMap(1)
     longMap.roles[1] = crFileNumber
-    st.apply Command(kind: ckRemapShotLog, logIndex: 1, logMap: longMap)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(1).roles[1] == crFileNumber)
+    # the map is changed by importing the file again with it (a log is not re-mapped)
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 1)
+    st.apply Command(kind: ckImportShotLog, logPath: longer, logMap: longMap, logMapped: true)
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 2 and
+      st.shotLogMap(1).roles[1] == crFileNumber), "the import with the changed map did not finish"
     doAssert st.project.doc.lastShotMap.get.headers[0] == prefix, "a long header was remembered"
     doAssert st.project.doc.lastShotMap.get.map.roles[1] == crSequence,
       "re-mapping a long header was remembered"
@@ -499,8 +508,11 @@ proc main*() =
     var changed = st.shotLogMap(0)
     changed.roles[0] = crText
     changed.roles[1] = crSequence
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(0).roles[1] == crSequence)
+    # the map is changed by importing the file again with it (a log is not re-mapped)
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
+      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
     st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: wide)
@@ -525,8 +537,11 @@ proc main*() =
     var changed = st.shotLogMap(0)
     changed.roles[0] = crText
     changed.roles[1] = crSequence
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(0).roles[1] == crSequence)
+    # the map is changed by importing the file again with it (a log is not re-mapped)
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
+      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
     st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
     st.apply Command(kind: ckImportShotLog, logPath: renamed)
@@ -549,8 +564,11 @@ proc main*() =
     var changed = st.shotLogMap(0)
     changed.roles[0] = crText
     changed.roles[1] = crSequence
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(0).roles[1] == crSequence)
+    # the map is changed by importing the file again with it (a log is not re-mapped)
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
+      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
     var given = changed
     given.roles = @[crText, crText, crText, crGpsMicros]
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: given, logMapped: true)
@@ -662,8 +680,11 @@ proc main*() =
     var changed = st.shotLogMap(0)
     changed.roles[0] = crText
     changed.roles[1] = crSequence
-    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
-    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(0).roles[1] == crSequence)
+    # the map is changed by importing the file again with it (a log is not re-mapped)
+    st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+    st.apply Command(kind: ckImportShotLog, logPath: table, logMap: changed, logMapped: true)
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotLogCount == 1 and
+      st.shotLogMap(0).roles[1] == crSequence), "the import with the changed map did not finish"
     st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     doAssert st.shotLogCount == 0
     st.apply Command(kind: ckImportShotLog, logPath: table)

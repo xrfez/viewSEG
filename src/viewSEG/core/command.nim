@@ -298,8 +298,6 @@ type
     ckClearShotLog = "clear shot log"
       ## drop every shot log (loaded or being read) and the project's copies of them; the
       ## log files the user imported are not touched
-    ckRemapShotLog = "remap shot log"
-      ## parse a loaded shot log again with another map, on a job
     ckEditShotCell = "edit shot log cell"
       ## overlay one cell of a loaded shot log; a writable project writes the copy
     ckUndoShotEdit = "undo shot log edit"
@@ -808,10 +806,10 @@ type
         ## ckQcLimits: give the project's noisy-trace area back to the program
       qcClearTolerance*: bool
         ## ckQcLimits: give the project's header position tolerance back to the program
-    of ckImportShotLog, ckRemoveShotLog, ckRemapShotLog, ckEditShotCell,
+    of ckImportShotLog, ckRemoveShotLog, ckEditShotCell,
         ckUndoShotEdit, ckRedoShotEdit:
       logPath*: string ## ckImportShotLog: the file to read
-      logMap*: ShotLogMap ## ckImportShotLog when logMapped; ckRemapShotLog: the new map
+      logMap*: ShotLogMap ## ckImportShotLog when logMapped, or with logAcceptMap
       logMapped*: bool ## ckImportShotLog: a map was given (else the last map, or a guess)
       logShowMap*: bool
         ## ckImportShotLog: stage the file and show its column map before any plan or write

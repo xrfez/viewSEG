@@ -637,12 +637,8 @@ type
     revision: int          ## bumps when a job assigns a new view
     busy: bool             ## a job is reading it: a re-map waits
 
-  ShotLogJobKind = enum
-    sjImport, sjRemap
-
   ShotLogWork = object
     job: JobId = NoJob
-    kind: ShotLogJobKind
     id: int       ## the loaded log, or -1 before an import has one
     sink: ShotLogSink
     name: string
@@ -3093,23 +3089,6 @@ proc shotLogColumn*(state: AppState; i, col: int): string =
   if i < 0 or i >= state.shotLogs.len or state.shotLogs[i].log == nil: ""
   else: state.shotLogs[i].log.columnName(col)
 
-proc shotLogGuess*(state: AppState; i: int): ShotLogMap =
-  ## A map guessed from loaded shot log `i`'s text. The text is not copied.
-  if i < 0 or i >= state.shotLogs.len or state.shotLogs[i].log == nil: initShotLogMap()
-  else: guessMap(state.shotLogs[i].log.text)
-
-proc shotLogTimeNote*(state: AppState; i: int; map: ShotLogMap): string =
-  ## What the Columns dialog says about the time of `map` on loaded shot log
-  ## `i` (`timeNote`); "" when there is nothing to say.
-  if i < 0 or i >= state.shotLogs.len or state.shotLogs[i].log == nil: ""
-  else: timeNote(state.shotLogs[i].log, map)
-
-proc shotLogEpochPreset*(state: AppState; i: int; map: ShotLogMap; col: int): string =
-  ## The pattern the Columns dialog starts a column with when it is chosen as Time (UTC)
-  ## on loaded shot log `i` (`epochPreset`); "" for none.
-  if i < 0 or i >= state.shotLogs.len: ""
-  else: epochPreset(state.shotLogs[i].log, map, col)
-
 proc shotLogNames*(state: AppState; i: int; map: ShotLogMap; count: int): seq[string] =
   ## The names of the first `count` columns of loaded shot log `i` as `map`
   ## gives them (`columnNames`).
@@ -3125,7 +3104,7 @@ proc findShotLog*(state: AppState; id: int): int =
 func shotLogReading*(state: AppState): bool =
   ## An import or a load is under way and has not joined the loaded logs yet.
   for w in state.shotWork:
-    if w.kind == sjImport: return true
+    if w.job != NoJob: return true
   false
 
 func shotLogMap*(state: AppState; i: int): ShotLogMap {.inline.} =
@@ -9509,7 +9488,7 @@ proc importShotLogCmd(state: var AppState; cmd: Command) =
   let sink = ShotLogSink()
   let job = state.jobs.submit(importSpec(path),
     importShotLog(path, cmd.logMap, cmd.logMapped, sink, remembered, remember, headers))
-  state.shotWork.add ShotLogWork(job: job, kind: sjImport, id: -1, sink: sink,
+  state.shotWork.add ShotLogWork(job: job, id: -1, sink: sink,
     name: name, source: path, map: cmd.logMap, showMap: cmd.logShowMap)
 
 proc submitShotTableClear(state: var AppState)
@@ -9540,7 +9519,7 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
   let held = state.shotLogs.len
   var reading = false
   for w in state.shotWork:
-    if w.kind in {sjImport, sjRemap}: reading = true
+    if w.job != NoJob: reading = true
   if state.shotImport.busy: reading = true
   let table = state.shotTable.view
   let tabled = state.inProject and table != nil and table.view.rows.len > 0
@@ -9557,29 +9536,6 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
       " cleared" & (if held > 1: " (" & $held & " logs)" else: "") &
       (if tabled: "; the project " & state.project.doc.name & " keeps none now" else: "") &
       ". The files they were read from are not touched.")
-
-proc remapShotLogCmd(state: var AppState; cmd: Command) =
-  if cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len:
-    state.ignore(cmd, "no such shot log")
-    return
-  let loaded = state.shotLogs[cmd.logIndex]
-  if loaded.busy:
-    state.ignore(cmd, "the shot log is still being read")
-    return
-  if loaded.log == nil:
-    state.ignore(cmd, "the shot log is not loaded")
-    return
-  if state.refuseBelowKeep(cmd): return
-  let fault = mapFault(cmd.logMap)
-  if fault.len > 0:
-    state.ignore(cmd, fault.strip(leading = false, chars = {'.'}))
-    return
-  loaded.busy = true
-  let sink = ShotLogSink()
-  let job = state.jobs.submit(remapSpec(loaded.source),
-    remapShotLog(loaded.log, cmd.logMap, sink))
-  state.shotWork.add ShotLogWork(job: job, kind: sjRemap, id: loaded.id, sink: sink,
-    name: loaded.name, source: loaded.source, map: cmd.logMap)
 
 proc layOutShotTable(state: var AppState; layout: ShotLayout; storing: bool) =
   ## Lays the shot table's grid out: kept with a writable project when `storing`, else for
@@ -9985,21 +9941,6 @@ proc submitSurveyClear(state: var AppState) =
     surveyClearWork(access, state.inbox.poster))
   state.surveyDbJobs.add id
 
-proc tookShotRemap(state: var AppState; w: ShotLogWork) =
-  let i = state.findShot(w.id)
-  if i < 0: return
-  let loaded = state.shotLogs[i]
-  loaded.busy = false
-  var r = move(w.sink.result)
-  state.follow.keep(loaded.id, r.index)
-  state.setShotLayer(loaded, r.layer)
-  loaded.log = r.log
-  loaded.view = ownShotView(move(r.view))
-  loaded.map = r.map
-  inc loaded.revision
-  inc state.shotLogsRev
-  state.settleShotMap(r.log, r.map)
-
 proc takeShotLog(state: var AppState; job: JobInfo): bool =
   ## A shot log's job ended. The sink is read only here, after the job ended.
   ## A cancel leaves it unread. True when `job` was one.
@@ -10021,9 +9962,7 @@ proc takeShotLog(state: var AppState; job: JobInfo): bool =
               elif job.error.len > 0: job.error else: "The shot log could not be read."
     state.log.add(sevError, "shot log", if why.endsWith('.'): why else: why & ".")
     return
-  case w.kind
-  of sjImport: state.tookShotImport(w)
-  of sjRemap: state.tookShotRemap(w)
+  state.tookShotImport(w)
 
 proc dropAutoO(state: var AppState) =
   ## The O file being made, loaded or waiting to be kept is not wanted any more (a new import
@@ -17441,7 +17380,6 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckAnswerShotImport: state.answerShotImportCmd(cmd)
   of ckRemoveShotLog: state.removeShotLogCmd(cmd)
   of ckClearShotLog: state.clearShotLogCmd(cmd)
-  of ckRemapShotLog: state.remapShotLogCmd(cmd)
   of ckEditShotCell: state.editShotCellCmd(cmd)
   of ckUndoShotEdit: state.undoShotEditCmd(cmd)
   of ckRedoShotEdit: state.redoShotEditCmd(cmd)

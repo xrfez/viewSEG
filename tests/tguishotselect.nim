@@ -155,9 +155,7 @@ proc runMain() =
       else:
         f.answerImport(wait)
       f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and wait > 8)
-    proc remap(f: FrameInfo) =
-      f.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: columns())
-    step("the columns as they are", remap, proc (f: FrameInfo): bool =
+    step("the columns as they are", noop, proc (f: FrameInfo): bool =
       result = f.core.survey.findShotLog(ShotTableLogId) >= 0 and wait > 8 and
         f.markNames("shotlog.time 0 2026").len > 0)
     proc dragged(f: FrameInfo; a, b: Vec2): bool =
@@ -175,7 +173,7 @@ proc runMain() =
       if result:
         let win = f.markOf("shotlog")
         for name in ["shotlog.filter", "shotlog.problemsbox", "shotlog.onlybox",
-            "shotlog.allowbox", "shotlog.followbox", "shotlog.pointerbox", "shotlog.columns",
+            "shotlog.allowbox", "shotlog.followbox", "shotlog.pointerbox",
             "shotlog.exportsps"]:
           let r = f.markOf(name)
           doAssert r.size.x > 0 and r.pos.x + r.size.x <= win.pos.x + win.size.x and
@@ -189,7 +187,7 @@ proc runMain() =
       if result:
         let win = f.markOf("shotlog")
         for name in ["shotlog.filter", "shotlog.problemsbox", "shotlog.onlybox",
-            "shotlog.allowbox", "shotlog.followbox", "shotlog.pointerbox", "shotlog.columns",
+            "shotlog.allowbox", "shotlog.followbox", "shotlog.pointerbox",
             "shotlog.exportsps"]:
           let r = f.markOf(name)
           doAssert r.size.x > 0 and r.pos.x + r.size.x <= win.pos.x + win.size.x and

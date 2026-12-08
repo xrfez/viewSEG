@@ -1,8 +1,8 @@
-## The Shot log window: a table of shots, its column map, and its problems.
+## The Shot log window: a table of shots and its problems.
 ## Import is Project > Import shot log...; this window opens, docked as a tab,
 ## once a file is chosen, and View shows or hides it. When the project's shot table
 ## has rows, the grid, Follow the plot and the map read that table (one list); the
-## loaded log is still what Columns, problems and the summary describe. With no log
+## loaded log is still what problems and the summary describe. With no log
 ## loaded, that grid is the table's own columns, edited by the shot's time. One cell can
 ## be edited at a time, and only while Allow editing is ticked. A shot's time cannot
 ## be edited. Follow the plot, off until ticked, shows the row the plot is on.
@@ -20,9 +20,6 @@ from windows import awShotLog, beginClosable
 const
   ScanBatch = 1600   ## filter rows looked at in one frame
   SortBatch = 25_000 ## rows whose sort keys are read in one frame
-  PatternRoom = 256
-  NameRoom = 64
-  SentinelRoom = 1024
   FilterRoom = 64
   SpsLineRoom = 32
 
@@ -36,19 +33,6 @@ type
     haveSeen: bool                    ## a loaded log has been followed
     seenMax: int                      ## the highest id followed
     currentId: int                    ## the log on show
-    columnsOpen: bool
-    draft: ShotLogMap
-    draftWidth: int
-    draftDirty: bool                  ## the draft's boxes are read again next frame
-    draftNames: seq[string]           ## the names the draft gives its columns
-    draftFault: string                ## why the draft cannot be applied, or ""
-    draftNameFaults: seq[tuple[col: int, why: string]]
-    draftNote: string                 ## what is said about the draft's time
-    # a user defined column's name, as typed
-    nameBufs: seq[array[NameRoom, char]]
-    skip: int32
-    pattern: array[PatternRoom, char]
-    sentinels: array[SentinelRoom, char]
     filter: array[FilterRoom, char]
     filterText: string
     needle: string
@@ -462,7 +446,7 @@ proc cacheFaults(ui: var ShotLogUi; st: AppState; i: int) =
   ui.faultRows.sort()
 
 proc bindLog(ui: var ShotLogUi; st: AppState; i, rev: int) =
-  ## Drops a draft and a filter when the log on show changes, and rebuilds
+  ## Drops a filter when the log on show changes, and rebuilds
   ## the problem rows when the view does, or the shot table.
   let table = tableView(st)
   let tableRev = if table != nil: table.revision else: -1'i64
@@ -472,7 +456,6 @@ proc bindLog(ui: var ShotLogUi; st: AppState; i, rev: int) =
     ui.bound = true
     ui.boundId = ui.currentId
     ui.boundRev = rev
-    ui.columnsOpen = false
     ui.layoutId = -1
     ui.sortKey = ""
     ui.haveOrder = false
@@ -487,7 +470,6 @@ proc bindLog(ui: var ShotLogUi; st: AppState; i, rev: int) =
     ui.cacheFaults(st, i)
   elif ui.boundRev != rev:
     ui.boundRev = rev
-    ui.draftDirty = true
     ui.resetScan()
     ui.cacheFaults(st, i)
     ui.stopEdit()
@@ -583,37 +565,6 @@ proc ensureOrder(ui: var ShotLogUi; st: AppState; i, n, rev: int) =
     ui.sortBuild = nil
     ui.haveOrder = true
     inc ui.orderStamp
-
-proc loadDraft(ui: var ShotLogUi; map: ShotLogMap; width: int) =
-  ui.draft = map
-  ui.draftWidth = width
-  while ui.draft.roles.len < width: ui.draft.roles.add crText
-  if ui.draft.roles.len > width: ui.draft.roles.setLen(width)
-  ui.draft.names.setLen width
-  ui.nameBufs.setLen width
-  for c in 0 ..< width: setText(ui.nameBufs[c], ui.draft.names[c])
-  ui.skip = int32(max(0, map.skipLines))
-  setText(ui.pattern, map.dateTimePattern)
-  setText(ui.sentinels, sentinelsText(map.sentinels))
-  ui.draftDirty = true
-
-proc readDraft(ui: var ShotLogUi) =
-  ui.draft.skipLines = max(0, int(ui.skip))
-  ui.draft.dateTimePattern = bufText(ui.pattern).strip
-  for c in 0 ..< min(ui.draft.names.len, ui.nameBufs.len):
-    ui.draft.names[c] = bufText(ui.nameBufs[c]).strip
-  ui.draft.sentinels = splitSentinels(bufText(ui.sentinels))
-
-proc refreshDraft(ui: var ShotLogUi; st: AppState; i: int) =
-  ## Reads the boxes into the draft and works out what the dialog says about
-  ## it. Done when the dialog opens, the log or its map changes, or a box or
-  ## choice is edited, not every frame.
-  ui.readDraft()
-  ui.draftNameFaults = nameProblems(ui.draft)
-  ui.draftNames = st.shotLogNames(i, ui.draft, ui.draftWidth)
-  ui.draftFault = mapFault(ui.draft)
-  ui.draftNote = st.shotLogTimeNote(i, ui.draft)
-  ui.draftDirty = false
 
 proc gridRows(st: AppState; i: int): int =
   let v = tableView(st)
@@ -876,166 +827,6 @@ proc copyRow(st: AppState; i, row, width: int; d: Delimiter) =
   var cells = newSeq[string](width)
   for c in 0 ..< width: cells[c] = gridCell(st, i, row, c)
   igSetClipboardText(joinRow(cells, delimChar(d)).cstring)
-
-proc roleCombo(col: int; role: var ColumnRole; marks: var Marks): bool =
-  igSetNextItemWidth(-1)
-  let open = igBeginCombo(("##role" & $col).cstring, label(role).cstring,
-    ImGui_ComboFlags_HeightLargest.cint)
-  marks.mark("shotlog.rolecombo " & $col)
-  if open:
-    for r in ColumnRole:
-      if igSelectable_Bool(label(r).cstring, r == role, 0, ImVec2_c(x: 0, y: 0)):
-        role = r
-        result = true
-      marks.mark("shotlog.roleitem " & $col & " " & label(r))
-    igEndCombo()
-
-proc enumCombo[T: enum](id: string; v: var T; width: float32): bool =
-  igSetNextItemWidth(width)
-  if igBeginCombo(id.cstring, ($v).cstring, 0):
-    for x in T:
-      if igSelectable_Bool(($x).cstring, x == v, 0, ImVec2_c(x: 0, y: 0)):
-        v = x
-        result = true
-    igEndCombo()
-
-proc drawColumns(ui: var ShotLogUi; st: AppState; i: int; t: Theme; marks: var Marks;
-    busy: bool): seq[Command] =
-  let width = ui.draftWidth
-  if ui.draftDirty or ui.draftNames.len != width: ui.refreshDraft(st, i)
-  let fault = ui.draftFault
-  for r in duplicateRoles(ui.draft.roles):
-    wrapped(duplicateSentence(r), t.roles[rlWarning])
-    marks.mark("shotlog.duplicate " & label(r))
-  igAlignTextToFramePadding()
-  igTextUnformatted("Delimiter", nil)
-  igSameLine(0, -1)
-  if enumCombo("##delim", ui.draft.delimiter, igGetFontSize() * 8): ui.draftDirty = true
-  marks.mark("shotlog.delimiter")
-  igSameLine(0, -1)
-  igTextUnformatted("lines to skip", nil)
-  igSameLine(0, -1)
-  igSetNextItemWidth(igGetFontSize() * 6)
-  if igInputInt("##skip", addr ui.skip, 1, 10, 0): ui.draftDirty = true
-  if ui.skip < 0: ui.skip = 0
-  marks.mark("shotlog.skip")
-  igSameLine(0, -1)
-  var header = ui.draft.hasHeader
-  if igCheckbox("header row", addr header):
-    ui.draft.hasHeader = header
-    ui.draftDirty = true
-  marks.mark("shotlog.header")
-  igAlignTextToFramePadding()
-  igTextUnformatted("Clock", nil)
-  igSameLine(0, -1)
-  if enumCombo("##clock", ui.draft.clock, igGetFontSize() * 6): ui.draftDirty = true
-  marks.mark("shotlog.clock")
-  tip("The clock of a time written as a calendar date; seconds or microseconds since " &
-    "1970 are always UTC")
-  igAlignTextToFramePadding()
-  igTextUnformatted("Time pattern", nil)
-  igSameLine(0, -1)
-  let current = bufText(ui.pattern).strip
-  var preview = PresetsHint
-  for p in TimePresets:
-    if p.pattern == current: preview = p.label
-  let presetWidth = igGetFontSize() * 13
-  igSetNextItemWidth(-(presetWidth + igGetStyle().ItemSpacing.x))
-  if igInputText("##pattern", cast[cstring](addr ui.pattern[0]),
-      csize_t(ui.pattern.len), 0, nil, nil):
-    ui.draftDirty = true
-  marks.mark("shotlog.pattern")
-  marks.mark("shotlog.patterntext " & current)
-  tip(PatternTip)
-  igSameLine(0, -1)
-  igSetNextItemWidth(presetWidth)
-  if igBeginCombo("##presets", preview.cstring, 0):
-    for p in TimePresets:
-      if igSelectable_Bool(p.label.cstring, p.pattern == current, 0, ImVec2_c(x: 0, y: 0)):
-        setText(ui.pattern, p.pattern)
-        ui.draftDirty = true
-      marks.mark("shotlog.presetitem " & p.label)
-    igEndCombo()
-  marks.mark("shotlog.presets")
-  tip(PresetsTip)
-  if ui.draftNote.len > 0:
-    dim(ui.draftNote, t)
-    marks.mark("shotlog.timenote " & ui.draftNote)
-    tip(TimeSourceTip)
-  igTextUnformatted("Missing values, one per line", nil)
-  if igInputTextMultiline("##sentinels", cast[cstring](addr ui.sentinels[0]),
-      csize_t(ui.sentinels.len), ImVec2_c(x: -1, y: igGetTextLineHeight() * 4), 0, nil, nil):
-    ui.draftDirty = true
-  marks.mark("shotlog.sentinels")
-  let tableH = max(igGetTextLineHeight() * 6,
-    igGetContentRegionAvail().y - igGetFrameHeightWithSpacing())
-  if igBeginTable("shotlog.columns", 4, ImGui_TableFlags_RowBg.cint or
-      ImGui_TableFlags_BordersInnerV.cint or ImGui_TableFlags_ScrollY.cint or
-      ImGui_TableFlags_SizingStretchProp.cint, ImVec2_c(x: 0, y: tableH), 0):
-    igTableSetupColumn("Column", 0, 0, 0)
-    igTableSetupColumn("First values", 0, 0, 1)
-    igTableSetupColumn("Meaning", 0, 0, 2)
-    igTableSetupColumn("Name", 0, 0, 3)
-    igTableHeadersRow()
-    for c in 0 ..< width:
-      igTableNextRow(0, 0)
-      igPushID_Int(cint(c))
-      discard igTableNextColumn()
-      let name = st.shotLogColumn(i, c)
-      igTextUnformatted((if name.len > 0: name else: "Column " & $(c + 1)).cstring, nil)
-      marks.mark("shotlog.role " & $c & " " & label(ui.draft.roles[c]))
-      discard igTableNextColumn()
-      var sample = ""
-      for r in 0 ..< min(3, st.shotView(i).rows.len):
-        if r > 0: sample.add " | "
-        sample.add st.shotCell(i, r, c)
-      igTextUnformatted(sample.cstring, nil)
-      discard igTableNextColumn()
-      let was = ui.draft.roles[c]
-      if roleCombo(c, ui.draft.roles[c], marks):
-        ui.draftDirty = true
-        if ui.draft.roles[c] == crTime and was != crTime and bufText(ui.pattern).strip.len == 0:
-          # a column of Unix times chosen as Time (UTC) starts with its form filled in
-          ui.readDraft()
-          setText(ui.pattern, st.shotLogEpochPreset(i, ui.draft, c))
-      discard igTableNextColumn()
-      if ui.draft.roles[c] == crText:
-        igSetNextItemWidth(-1)
-        if igInputTextWithHint(("##name" & $c).cstring, ui.draftNames[c].cstring,
-            cast[cstring](addr ui.nameBufs[c][0]), csize_t(NameRoom), 0, nil, nil):
-          ui.draftDirty = true
-        marks.mark("shotlog.name " & $c)
-        marks.mark("shotlog.nametext " & $c & " " & bufText(ui.nameBufs[c]))
-        tip(NameTip)
-        for bad in ui.draftNameFaults:
-          if bad.col == c:
-            wrapped(bad.why, t.roles[rlWarning])
-            marks.mark("shotlog.nameproblem " & $c)
-      igPopID()
-    igEndTable()
-  igBeginDisabled(busy or fault.len > 0)
-  if igButton(ApplyButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
-      not busy and fault.len == 0:
-    ui.readDraft()
-    result.add Command(kind: ckRemapShotLog, logIndex: i, logMap: ui.draft)
-    ui.columnsOpen = false
-  igEndDisabled()
-  marks.mark("shotlog.apply")
-  tip(if busy: "A read is under way"
-      elif fault.len > 0: fault
-      else: "Read the table again with this map")
-  igSameLine(0, -1)
-  if igButton(CancelButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
-    ui.columnsOpen = false
-  marks.mark("shotlog.cancel")
-  tip("Leave the map as it was")
-  igSameLine(0, -1)
-  igBeginDisabled(busy)
-  if igButton(GuessButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and not busy:
-    ui.loadDraft(st.shotLogGuess(i), width)
-  igEndDisabled()
-  marks.mark("shotlog.guess")
-  tip("Fill the map from the header names and the first rows")
 
 proc commitEdit(ui: var ShotLogUi; i, width, n: int; st: AppState; advance: bool;
     commands: var seq[Command]) =
@@ -1411,7 +1202,7 @@ proc drawProblems(ui: var ShotLogUi; st: AppState; i: int; t: Theme; marks: var 
 
 proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
     marks: var Marks): seq[Command] =
-  ## The window, titled `title`, while it is open. Edits and a re-map are commands.
+  ## The window, titled `title`, while it is open. Edits are commands.
   ui.follow(st)
   let i = st.findShotLog(ui.currentId)
   let rev = if i >= 0: st.shotRevision(i) else: -1
@@ -1529,17 +1320,6 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       marks.mark("shotlog.pointerbox")
       if st.settings.headers.followPointer: marks.mark("shotlog.pointeron")
       tip(FollowPointerTip)
-      if i >= 0:
-        # how a loaded log was read: the table's columns are what the imports made
-        sameLineIfFits(buttonWidth(ColumnsButton))
-        igBeginDisabled(reading)
-        if igButton(ColumnsButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
-            not reading:
-          if not ui.columnsOpen: ui.loadDraft(st.shotLogMap(i), width)
-          ui.columnsOpen = true
-        igEndDisabled()
-        marks.mark("shotlog.columns")
-        tip("How the table was read, and what each column means")
       sameLineIfFits(buttonWidth(ExportSpsButton))
       ui.countSpsRows(st)
       let spsWhy = if reading: SpsReading
@@ -1564,26 +1344,23 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         rightAlign(followLine)
         igTextUnformatted(followLine.cstring, nil)
         marks.mark("shotlog.followline " & followLine)
-      if ui.spsOpen and not ui.columnsOpen: result.add ui.drawSps(st, i, t, marks)
-      if ui.columnsOpen:
-        result.add ui.drawColumns(st, i, t, marks, reading)
-      else:
-        if igBeginTabBar("shotlog.tabs", 0):
-          let gridFlags = if ui.forceGrid: ImGui_TabItemFlags_SetSelected.cint else: 0
-          let gridOn = igBeginTabItem(GridTab.cstring, nil, gridFlags)
-          marks.mark("shotlog.tab Grid")
-          if gridOn:
-            ui.forceGrid = false
-            ui.tab = 0
-            result.add ui.drawGrid(st, i, width, n, t, marks)
-            igEndTabItem()
-          let problemsOn = igBeginTabItem(ProblemsTab.cstring, nil, 0)
-          marks.mark("shotlog.tab Problems")
-          if problemsOn:
-            ui.tab = 1
-            ui.drawProblems(st, i, t, marks)
-            igEndTabItem()
-          igEndTabBar()
+      if ui.spsOpen: result.add ui.drawSps(st, i, t, marks)
+      if igBeginTabBar("shotlog.tabs", 0):
+        let gridFlags = if ui.forceGrid: ImGui_TabItemFlags_SetSelected.cint else: 0
+        let gridOn = igBeginTabItem(GridTab.cstring, nil, gridFlags)
+        marks.mark("shotlog.tab Grid")
+        if gridOn:
+          ui.forceGrid = false
+          ui.tab = 0
+          result.add ui.drawGrid(st, i, width, n, t, marks)
+          igEndTabItem()
+        let problemsOn = igBeginTabItem(ProblemsTab.cstring, nil, 0)
+        marks.mark("shotlog.tab Problems")
+        if problemsOn:
+          ui.tab = 1
+          ui.drawProblems(st, i, t, marks)
+          igEndTabItem()
+        igEndTabBar()
     let undoAt = i
     if (i >= 0 or tableView(st) != nil) and ui.allowEditing and ui.focus.focused and
         not igGetIO_Nil().WantTextInput:

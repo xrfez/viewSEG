@@ -673,8 +673,6 @@ proc main*() =
       doAssert st.shotCell(0, 0, 0) == cell, "a cell edit below keep was applied"
       st.apply Command(kind: ckUndoShotEdit, origin: coAgent, logIndex: 0)
       st.apply Command(kind: ckRedoShotEdit, origin: coAgent, logIndex: 0)
-      st.apply Command(kind: ckRemapShotLog, origin: coAgent, logIndex: 0)
-      doAssert st.jobs.active.len == 0, "a remap below keep started a job"
       st.apply Command(kind: ckRemoveShotLog, origin: coAgent, logIndex: 0)
       st.apply Command(kind: ckClearShotLog, origin: coAgent)
       doAssert st.shotLogCount == 1, "a shot log below keep was removed"

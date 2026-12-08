@@ -43,7 +43,7 @@ const
     ckPlotDisplay, ckPlotCursor, ckClosePlot, ckOpenProject, ckCloseProject,
     ckBackupDatabase, ckImportDatabase,
     ckProjectFolder, ckProjectCrs, ckVibProfile, ckQcLimits, ckVibWeights, ckShotLayout,
-    ckRemoveShotLog, ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit,
+    ckRemoveShotLog, ckClearShotLog, ckEditShotCell, ckUndoShotEdit,
     ckRedoShotEdit, ckReopen, ckListReferences, ckReloadVendors, ckVendorMap,
     ckPilotPreview, ckSelectReference, ckViewReference, ckCloseRefView, ckSetCompare,
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
@@ -123,7 +123,7 @@ proc main*() =
         ckImportDatabase,
         ckProjectFolder, ckProjectCrs,
         ckVibProfile, ckQcLimits, ckVibWeights, ckShotLayout, ckRemoveShotLog, ckClearShotLog,
-        ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows,
+        ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows,
         ckUpdateSurvey, ckImportShotLog, ckStoreReference, ckGenerateReference,
         ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference}
       Writes = {ckNewProject, ckExportSettings,
@@ -142,7 +142,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 38 and counts[nWrite] == 7 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 37 and counts[nWrite] == 7 and
       counts[nNever] == 16 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

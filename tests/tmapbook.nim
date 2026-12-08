@@ -555,13 +555,6 @@ proc main*() =
       doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key)
       doAssert st.windows.mapAt(ShotTablePath, mbrSource, mbkShotLog) >= 0,
         "the table layer's size was not kept"
-      let again = st.shotLogMap(0)
-      st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: again)
-      doAssert settle(st, st.jobs.active.len == 0 and st.shotTableOnMap.layers == 1 and
-        st.layerPath(loShotLog) == "shot table"),
-        "a remap put the loaded log's layer beside the table's"
-      doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key),
-        "a remap forgot the session size or tick"
       st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
       doAssert settle(st, st.shotLogCount == 0 and st.jobs.active.len == 0),
         "the shot log was not taken off"

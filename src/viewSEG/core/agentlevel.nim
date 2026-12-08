@@ -160,7 +160,6 @@ const NeedOf*: array[CommandKind, Need] = [
     ckAnswerShotImport: nNever,
     ckRemoveShotLog: nKeep,
     ckClearShotLog: nKeep,
-    ckRemapShotLog: nKeep,
     ckEditShotCell: nKeep,
     ckUndoShotEdit: nKeep,
     ckShotLayout: nKeep,
@@ -203,7 +202,7 @@ const
     ## a shot-log import's question (`ckAnswerShotImport`) is the user's, in the
     ## window, whoever started the import. What the
     ## project stores (the survey, the shot-log copy, the references, and
-    ## removing, clearing, remapping or editing that copy) is a keep and is
+    ## removing, clearing or editing that copy) is a keep and is
     ## not named here. With no project the door raises the survey, the shot
     ## log and the references to write.
   RaisedWithoutProject* = {ckUpdateSurvey, ckImportShotLog, ckStoreReference,

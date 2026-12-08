@@ -121,7 +121,7 @@ proc main*() =
         "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),
       proc (f: FrameInfo): bool =
         f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
-          f.markOf("shotlog.columns").size.x > 0)
+          f.markOf("shotlog.exportsps").size.x > 0)
     step("the file's text is not shown", noop, proc (f: FrameInfo): bool =
       why = $f.markNames("shotlog.cell 0 ")
       f.cellOf(0) == "1000.0" and f.cellOf(1) == "29.123456789")

@@ -1923,8 +1923,11 @@ is no copy of the file in the project, and reopening does not load it again. A u
 longer switch or remove logs by name, keep the file's original row order, re-map a stored
 log offline, or restore a cell to the archived file's value. Importing again overwrites
 edits in the columns the file supplies; a column it does not supply keeps its value. Before anything is written,
-the column map is shown: the same choices as **Columns...**, on the file just read. **Apply**
-accepts that map and the import goes on; **Cancel** discards the file and writes nothing.
+the column map is shown, on the file just read: the delimiter, lines to skip, whether the
+first row is a header, whether a time written as a calendar date is UTC or GPS, the time
+pattern, values that mean missing, and one row per column (its header, the first three values,
+and what that column means). **Apply** accepts that map and the import goes on; **Cancel**
+discards the file and writes nothing.
 A remembered map that matches the file and already has **GPSTB** or **Time (UTC)** skips that
 dialog, and Messages says "Columns set as in the last shot log." A log whose accepted map has
 neither is not imported, and Messages says why. When the table
@@ -1938,12 +1941,9 @@ read, and the first time the file holds twice (the first row is kept; change the
 file and import it again).
 
 The top line gives the file name, how many rows and columns, and how many problems the
-reader found. **Columns...** shows how the table was read: the delimiter, lines to skip,
-whether the first row is a header, whether a time written as a calendar date is UTC or GPS,
-the time pattern, values that mean missing, and one row per column (its header, the first
-three values, and what that column means). **Apply** reads the table again with that
-map. **Cancel** leaves the map as it was. **Guess again** fills the map from the header
-names and the first rows.
+reader found. A file is read with another column map by importing it again and setting the
+map in that dialog: the shot log window has no **Columns...** of its own, because the
+program keeps no copy of the file to read again.
 
 What a column can mean is a short list: **Ignore**, **Time (UTC)**, **GPSTB**, **SEQ**,
 **FFID**, **Status**, **SailLine**, **SourceLine**, **SourcePoint**, **Index**, **Depth**,
@@ -2046,7 +2046,7 @@ opens and its rows have no time until GPSTB or one Time (UTC) column is chosen; 
 so once at the top. Gun array, volume, pressure, heading, speed and text become user defined
 columns.
 
-The project remembers the column map of the last shot log imported or re-mapped, and does
+The project remembers the column map of the last shot log imported, and does
 not forget it when that log is removed. The next import, if no map is given, reads the file
 with that delimiter, those lines skipped and that header setting, and uses those column
 meanings when the file has the same number of columns and, if it has a header, the same

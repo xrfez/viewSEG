@@ -60,12 +60,6 @@ proc importSpec*(path: string): JobSpec =
   JobSpec(title: if name.len == 0: "Import shot log" else: "Import " & name,
     lane: jlBackground, reads: @[path])
 
-proc remapSpec*(path: string): JobSpec =
-  ## The job that parses a shot log again with another map.
-  let name = path.fileName
-  JobSpec(title: if name.len == 0: "Re-map shot log" else: "Re-map " & name,
-    lane: jlBackground)
-
 proc fail(sink: ShotLogSink; why: string) =
   if sink != nil: sink.result = ShotLogJobResult(ok: false, reason: why)
   raise newException(ValueError, why)
@@ -210,17 +204,3 @@ proc reparseShotLog*(text: string; map: ShotLogMap; sink: ShotLogSink): JobWork 
     ctx.checkCancelled()
     fill(sink, log, view, map, text)
     if sink != nil: sink.result.staged = staged
-
-proc remapShotLog*(log: ShotLog; map: ShotLogMap; sink: ShotLogSink): JobWork =
-  ## The work of a job that parses `log`'s own text, read this run, with `map`.
-  ## Worker-only. A cancel leaves `sink` as it was.
-  result = proc (ctx: JobContext) {.gcsafe.} =
-    ctx.setPhase("reading")
-    ctx.checkCancelled()
-    if log == nil: fail(sink, "The shot log could not be read.")
-    let text = log.text
-    let parsed = parseShotLog(text, map)
-    ctx.checkCancelled()
-    let view = shots(parsed, map)
-    ctx.checkCancelled()
-    fill(sink, parsed, view, map, text)
