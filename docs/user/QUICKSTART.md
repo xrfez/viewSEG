@@ -2142,11 +2142,21 @@ log or an edit changes. Drag a header onto another to move the column there. A r
 a header opens a menu: **Hide this column**, **Clear sort** (the file's order again),
 **Reset columns** (every column shown, in the file's order, at its first width) and a list
 that shows or hides each column. A column mapped to Ignore is not in the grid or in this
-list. The order, the hidden columns, the widths and the sort are kept by the column's header
-name, in the settings as the last layout for that set of headers, so a log read again with the
-same headers comes back as it was left. A project keeps no log, so a project opened again
-shows the shot table's own grid, in time order, without the log's layout. A column the layout
-does not know is shown at the end.
+list. A column the layout does not know is shown at the end.
+
+**The layout is kept with the project.** A project keeps no log, so a project opened again
+shows the shot table itself, with no log loaded: the same grid, over the table's own columns
+(every column the imports brought, named as the Columns dialog names them: `SourcePoint`,
+`X`, a user defined column by its name), with the same sort, header menu, column drag and
+widths, **Filter**, **Problems only**, **Only selected**, **Allow editing**, the follow lines
+and a click choosing the shot on the map. The order, the hidden columns, the widths and the
+sort are kept in the project by those names: they come back when the project is opened
+again, also on another computer or with other settings. A log imported again into the
+project takes that layout over its own columns, by the table's column the log's column is
+imported into (a log's `shot point` mapped to SourcePoint takes SourcePoint's place, width
+and sort), and arranging that log's grid arranges the table's too. Outside a project, and
+while the project's layout is the default, a log takes the settings' last layout for its set
+of headers, so a log read again with the same headers comes back as it was left.
 
 **Follow the plot**, beside **Allow editing**, starts unticked and is remembered.
 While it is ticked, the grid shows the row of the trace under the pointer, of a
@@ -2158,15 +2168,17 @@ hidden by **Filter** or **Problems only** stays hidden; the line says it is
 hidden by the filter. A click in the grid still selects that row until what is
 followed changes. The tick does not turn on editing.
 
-**Export SPS...**, beside **Columns...**, writes the log as an SPS file of source points,
-with the edits made here. It is dim, with a tooltip saying why, while the log is read or
-when no row has a shot point. It opens a panel: the revision (2.1 or 1.0), the line to use
+**Export SPS...** writes the project's shot table as an SPS file of source points, with the
+cell edits made here, whether a log is loaded or not (a project opened again shows it too). It
+is dim, with a tooltip saying why, while a log is read or when no shot of the table has a
+shot point; with no project there is no shot table and nothing to export. It opens a panel: the revision (2.1 or 1.0), the line to use
 where a row has none (empty for none), the point index to use where a row has none, a point
 code of up to two characters, and **Write the time** (day of year and time of day, in UTC;
 SPS has no year, and the fraction of a second is dropped). **Choose file...** asks for the
-file; **Export** stays dim until one is chosen, and an existing file or folder is never
-replaced: choose a new name. The file is written on a job, which also refuses a name taken
-since it was chosen, and the panel says so. Messages and the panel say how many rows
+file (first offered beside the loaded log, or in the project's folder); the file chosen stays
+chosen while the table changes. **Export** stays dim until one is chosen, and an existing
+file or folder is never replaced: choose a new name. The file is written on a job, which also
+refuses a name taken since it was chosen, and the panel says so. Messages and the panel say how many rows
 were written, and which were left out and why (the first few are named, the rest counted):
 a value that does not fit its columns, such as a missing easting, is not rounded or guessed.
 

@@ -1279,7 +1279,12 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   table is then read again. Undo and redo write the same way, by the shot's id and the
   column; a step is kept only once written, a new edit clears redo, the history holds 1,000
   steps and is cleared by a merge or clear of the table and by a change of database. A
-  shot's time is its key: its column is refused (D392). **At open** (`identify`) the file's stamp
+  shot's time is its key: its column is refused (D392). The Shot log window draws the
+  table with the log grid's own code (sort, column drag, header menu, filter, follow and
+  choice), its columns the catalogue's (`catalogueMap`, `catalogueKeys`) and its sort read a
+  batch a frame (`advanceTableSort`); its layout is the project document's `shotTable`
+  entry, or one an agent below keep set for the run (kept in `ShotTable`, dropped with the
+  level). SPS export writes the view in force and keeps its revision. **At open** (`identify`) the file's stamp
   (size, quick hash, modification time) is read by a job on the interactive lane and looked
   up (`identifyWork`: never on the UI thread; a drive
   that does not answer holds the job, the plot opens as always). Where the file stands is

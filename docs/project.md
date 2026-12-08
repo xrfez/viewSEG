@@ -171,7 +171,9 @@ table as it is, and Clear shot log empties it. When a survey is loaded, a commit
 import sets the template totals of the shots again. When the table has rows, the Shot log window's grid, Follow the plot and
 the map's shot layer read that one list (one immutable view per revision); a cell edit, undo
 and redo write it through the store, and a shot's time is not edited. The loaded logs remain
-what the column map, the Columns dialog, the problems list, SPS and the summary line describe.
+what the column map, the Columns dialog, the problems list and the summary line describe.
+Export SPS writes the shot table (with its cell edits), with or without a loaded log; an
+empty table, and no project, is refused with the reason.
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
 `template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
 NULL when the survey has no X records, 0 when it has X records and the station is
@@ -221,7 +223,14 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   not remove the node. A document without the node has none. A role that is not one,
   more columns or header names than a stored map keeps, or a header name longer than
   a shot log's name, is said and the node is left out. A field inside it that this
-  version does not know is kept and written back.
+  version does not know is kept and written back. The document keeps how the shot
+  table's grid is laid out (`(shotTable (layout (sort "X" desc) (col "SourcePoint" 12.5)
+  (col "SEQ" 0 hidden) ...))`: the sort keys, then the columns in the order shown with
+  their width and whether hidden), by the table's column names (a system column's role,
+  a user defined column's name), so it holds for every log imported into the table; a
+  log imported again takes it over its own columns. Absent is the default layout; a
+  second `layout` is said and the first counts; a field inside it that this version does
+  not know is kept and written back. A layout set by an agent below keep lasts the run.
 - **`survey/survey.bin`** is what parseSEG read from the copies, in a compact binary form
   (below). Opening the project reads it instead of the survey files.
 - **`cache/`** holds only what the program can make again from the data.
