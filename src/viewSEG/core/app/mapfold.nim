@@ -1,10 +1,11 @@
 ## The map's copy of the stored fold (`readFoldTiles`), filled by asks to the store
-## thread and never by a read on the UI thread. The map draws this bounded copy.
+## thread and never by a read on the UI thread. It keeps the occupied bins as read; the
+## map's drawing of them is made on a job (`app/foldcopy`).
 ## A change of store drops it and asks again. A commit to the job tables
 ## (`noteChanged`), another connection's or one of this program's own job-table
 ## writes, asks again too. The folder, the bin size and the azimuth do not.
 
-import std/[options, strutils]
+import std/options
 import ../records/[foldread, jobcountread, storeprotocol, storethread]
 
 type
@@ -12,9 +13,10 @@ type
     on: bool
     store: StoreId
     grid: StoredGrid
-    fold, planned: seq[int32]
-    errors: seq[float64]
-    tiles: seq[FoldTile]
+    tiles: ref seq[FoldTile]
+      ## the finished copy's bins, in order of inline then crossline; a new `ref` each
+      ## read, never changed once set (a job may read it)
+    reading: seq[FoldTile] ## the pages of the read in hand
     gen: int
     complete: bool
     pending: RequestId
@@ -52,33 +54,14 @@ func gridOf*(c: MapFold): StoredGrid =
   ## The grid the copy was read from. `id` 0 when none is shown.
   if c.isNil: StoredGrid() else: c.grid
 
-func recorded*(c: MapFold): seq[int32] =
-  ## Recorded fold per bin, scaled. Empty until the copy is ready.
-  if c.isNil: @[] else: c.fold
-
-func planned*(c: MapFold): seq[int32] =
-  ## Planned fold per bin, scaled the same way as `recorded`.
-  if c.isNil: @[] else: c.planned
-
-func errorAt*(c: MapFold; bin: int): float64 =
-  ## `error_fold` of bin `bin`, or 0 when that bin was not occupied.
-  if c.isNil or bin < 0 or bin >= c.errors.len: 0 else: c.errors[bin]
-
-func trimFloat(x: float64): string =
-  result = formatFloat(x, ffDecimal, 4)
-  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
-  if result[^1] == '.': result.setLen(result.len - 1)
-
-func errorText*(c: MapFold; bin: int): string =
-  ## " (error 0.5)" for a bin whose stored error is not 0; "" otherwise.
-  let e = c.errorAt(bin)
-  if e == 0: "" else: " (error " & trimFloat(e) & ")"
+func tiles*(c: MapFold): ref seq[FoldTile] =
+  ## The finished copy's occupied bins, in order of inline then crossline; nil before.
+  ## Never changed once given: a newer read gives another.
+  if c.isNil: nil else: c.tiles
 
 proc clearCopy(c: MapFold) =
-  c.tiles = @[]
-  c.fold = @[]
-  c.planned = @[]
-  c.errors = @[]
+  c.tiles = nil
+  c.reading = @[]
   c.grid = StoredGrid()
   c.complete = false
   c.cursor = FoldCursor()
@@ -86,26 +69,15 @@ proc clearCopy(c: MapFold) =
   inc c.gen
 
 proc finish(c: MapFold; page: FoldTilePage) =
+  ## The last page is in: the bins read become the copy.
   c.grid = page.grid
   c.complete = true
   c.cursor = FoldCursor()
-  if page.grid.id == 0 or page.grid.inlines <= 0 or page.grid.crosslines <= 0:
-    c.tiles = @[]
-    inc c.gen
-    return
-  let n = page.grid.inlines * page.grid.crosslines
-  var fold = newSeq[int32](n)
-  var planned = newSeq[int32](n)
-  var errors = newSeq[float64](n)
-  for t in c.tiles:
-    let at = t.inline * page.grid.crosslines + t.crossline
-    fold[at] = t.fold
-    planned[at] = t.planned
-    errors[at] = t.error
-  c.tiles = @[]
-  c.fold = fold
-  c.planned = planned
-  c.errors = errors
+  let tiles = new seq[FoldTile]
+  if page.grid.id != 0 and page.grid.inlines > 0 and page.grid.crosslines > 0:
+    tiles[] = move c.reading
+  c.reading = @[]
+  c.tiles = tiles
   inc c.gen
 
 proc noteClosed*(c: MapFold) =
@@ -131,7 +103,7 @@ proc follow*(c: MapFold; th: StoreThread; store: StoreId; on: bool) =
   ## another connection has committed. Does not wait. Off, or no project store, drops it.
   if c.isNil: return
   if not on or th.isNone or store == NoStore:
-    if c.on or c.complete or c.tiles.len > 0: c.noteClosed()
+    if c.on or c.complete or not c.tiles.isNil: c.noteClosed()
     return
   if c.store != store or not c.on:
     c.on = true
@@ -168,11 +140,12 @@ proc take*(c: MapFold; ans: Answer): bool =
     c.clearCopy()
     return
   if page.state == cpEmpty:
-    c.tiles = @[]
+    c.tiles = new seq[FoldTile]
+    c.reading = @[]
     c.grid = StoredGrid()
     c.complete = true
     inc c.gen
     return
-  c.tiles.add page.rows
+  c.reading.add page.rows
   if page.next.isSome: c.cursor = page.next.get
   else: c.finish(page)

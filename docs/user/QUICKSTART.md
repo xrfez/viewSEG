@@ -1561,8 +1561,10 @@ a bin whose stored error is not zero adds it: "recorded 1 (planned 4) at inline 
 21 (error 1.5)", or "3 short of the plan" on the difference. A count past 32 bits is divided
 by one scale for the whole grid, the same scale for the planned and the recorded fold, so the
 difference keeps its sign. A grid of more than four million bins is refused. It is read in
-the background and drawn from that copy; a frame does not read the store. It is read again
-when another connection commits, or this program writes the project's job tables.
+the background and drawn from that copy; a frame does not read the store. The map of it is
+made in the background too ("Draw the stored fold on the map" in the Jobs window), and the
+one drawn stays until the next is made. It is read again when another connection commits,
+or this program writes the project's job tables.
 
 Under the bin sizes, **Offsets** and **Azimuth sectors** restrict the fold layers to one class
 of offsets or one sector of bearings. Type the edges of the offset classes in the survey's

@@ -7,8 +7,8 @@
 ## the grid, and a grid of more than four million bins fail the read. Counts past
 ## 32 bits share one scale, and the difference keeps its sign. Reopening the file
 ## reads the same bins. A fold read that names no store is refused. The copy the
-## map draws places a bin where `binAt` looks, and the difference is planned less
-## recorded.
+## map draws is made on a job, places a bin where `binAt` looks, stays while the next
+## layer is made, and the difference is planned less recorded.
 ##
 ## Seen to fail: with the negative check left out, the negative read raised nothing
 ## (`expected raising 'StoreError'`). With `counts_started` not read, `empty` failed
@@ -29,7 +29,8 @@ import viewSEG/core/inbox
 import viewSEG/core/store/db
 import viewSEG/core/app/mapfold
 import viewSEG/core/app/foldcopy
-import viewSEG/core/foldgrid
+import viewSEG/core/[foldgrid, foldjobs, jobs]
+import utils/waiting
 import viewSEG/core/records/[foldread, jobcountread, schema, storeprotocol, storethread]
 
 proc tempFolder(): string =
@@ -177,8 +178,14 @@ proc main*() =
       var c = MapFold()
       doAssert pump(box, c, th, project), "the stored fold was not read"
       doAssert c.finished, c.failed
-      let actual = c.storedResult(fkActual)
-      doAssert not actual.isNil and actual.ok
+      let jobs = initJobs()
+      var v = StoredFold()
+      v.follow(jobs, c, true, fkActual, 0)
+      doAssert v.running != NoJob and v.shown.isNil, "the map was made on the caller's thread"
+      doAssert waitUntil((v.follow(jobs, c, true, fkActual, 0); not v.shown.isNil)),
+        "the stored map was not made: " & v.failed
+      let actual = v.shown
+      doAssert actual.ok and actual.kind == fkActual
       let (i, j) = (1.0, 1.0)
       let (x, y) = (actual.x0 + j * actual.binAlong * sin(degToRad(actual.azimuthDeg)) +
         i * actual.binAcross * cos(degToRad(actual.azimuthDeg)),
@@ -187,12 +194,20 @@ proc main*() =
       let bin = actual[].binAt(x, y)
       doAssert bin == 1 * 3 + 1, "binAt does not find the stored bin " & $bin
       doAssert actual.counts[bin] == 4 and actual.planned[bin] == 1
-      let diff = c.storedResult(fkDifference)
+      doAssert v.errorText(bin) == " (error 1.5)" and v.errorText(0) == ""
+      doAssert actual.levels.len > 0 and actual.levels[0].factor == 1
+      v.follow(jobs, c, true, fkDifference, 0)
+      doAssert v.running != NoJob and v.shown == actual,
+        "the map drawn did not stay while the next was made"
+      doAssert waitUntil((v.follow(jobs, c, true, fkDifference, 0);
+        v.shown.kind == fkDifference))
+      let diff = v.shown
       doAssert diff.counts[bin] == -3, "difference was not planned less recorded"
       doAssert "short of the plan" notin diff[].foldText(bin)
       doAssert "more than planned" in diff[].foldText(bin)
-      doAssert c.errorText(bin) == " (error 1.5)"
-      doAssert actual.levels.len > 0 and actual.levels[0].factor == 1
+      v.follow(jobs, c, false, fkDifference, 0)
+      doAssert v.shown.isNil, "turned off, the stored map stayed"
+      doAssert jobs.stop()
       doAssert th.stop()
 
     echo "tfoldread: ok"

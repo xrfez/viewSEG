@@ -434,10 +434,11 @@ func levelOne(r: FoldResult): seq[int32] =
   for k in 0 ..< r.counts.len:
     result[k] = if r.counts[k] == 0 and r.planned[k] == 0: NoData else: r.counts[k]
 
-proc makeLevels(r: FoldResult; ctx: JobContext; maxCells: int): seq[FoldLevel] =
+proc makeLevels*(r: FoldResult; ctx: JobContext; maxCells: int): seq[FoldLevel] =
   ## The levels of `r` (see `FoldResult.levels`): each is the highest fold of
   ## the blocks of the one before, so the cost is a little over the count's. A difference
   ## keeps the value of the largest magnitude of a block and is coloured with `diffRgba`.
+  ## Worker-only (a job's work): it checks `ctx` for a cancel between levels.
   let diff = r.kind == fkDifference
   let lut = lutOf(cmViridis)
   var (cols, rows, factor) = (r.crosslines, r.inlines, 1)
@@ -445,28 +446,6 @@ proc makeLevels(r: FoldResult; ctx: JobContext; maxCells: int): seq[FoldLevel] =
   let base = r.levelOne
   while true:
     ctx.checkCancelled()
-    var l = FoldLevel()
-    if cols <= maxCells and rows <= maxCells:
-      l = FoldLevel(factor: factor, cols: cols, rows: rows, colours: newSeq[uint32](cols * rows))
-      let src = if factor == 1: base else: peak
-      if diff:
-        for k in 0 ..< src.len: l.colours[k] = diffColour(src[k], r.maxFold)
-      else:
-        for k in 0 ..< src.len: l.colours[k] = lut.foldColour(src[k], r.maxFold)
-    result.add move l
-    if cols == 1 and rows == 1: break
-    peak = halved(if factor == 1: base else: peak, cols, rows, diff)
-    (cols, rows, factor) = ((cols + 1) div 2, (rows + 1) div 2, factor * 2)
-
-proc levelsOf*(r: FoldResult; maxCells: int): seq[FoldLevel] =
-  ## The levels of `r`, as `makeLevels` makes them, with no job to cancel. A difference
-  ## keeps the value of the largest magnitude of a block and is coloured with `diffRgba`.
-  let diff = r.kind == fkDifference
-  let lut = lutOf(cmViridis)
-  var (cols, rows, factor) = (r.crosslines, r.inlines, 1)
-  var peak: seq[int32] = @[]
-  let base = r.levelOne
-  while true:
     var l = FoldLevel()
     if cols <= maxCells and rows <= maxCells:
       l = FoldLevel(factor: factor, cols: cols, rows: rows, colours: newSeq[uint32](cols * rows))

@@ -241,8 +241,7 @@ type
     foldSplitSet: bool
     foldSplitError: tuple[offsets, sectors: string]
     foldStored: bool ## draw the stored fold, for this window only (not a saved setting)
-    foldMade: array[FoldKind, ref FoldResult] ## the stored copy as each layer, for `foldMadeFor`
-    foldMadeFor: int
+    stored: StoredFold ## the stored copy as the layer drawn, made on a job
     colourBy: ColourBy ## Colour by, for this window only (not a saved setting)
     colourSide: int ## 0 receivers, 1 sources
     colourComponent: int = -1 ## -1 all traces, else 0..3
@@ -290,6 +289,7 @@ proc stopGpu*(mu: var MapUi) =
 proc keepForStragglers*(mu: MapUi) =
   ## At a quit that left a thread running: what the fold's count may still read stays.
   mu.fold.keepForStragglers()
+  mu.stored.keepForStragglers()
 
 proc show*(mu: var MapUi; v: MapView) =
   ## Gives the map the centre and scale of `v` next frame, as a pan or zoom
@@ -723,17 +723,14 @@ func foldKindOf(m: MapOptions): FoldKind =
   ## The layer drawn: the difference, else the recorded fold, else the pre-plot.
   if m.foldDifference: fkDifference elif m.foldActual: fkActual else: fkPreplot
 
-proc storedOf(mu: var MapUi; st: AppState; kind: FoldKind): ref FoldResult
-
 proc foldWords(mu: var MapUi; st: AppState; kind: FoldKind): string =
   ## The line of fold layer `kind` in the Layers popover.
   let name = FoldNames[kind]
   if not st.settings.map.foldOn(kind): return name
   if mu.foldStored:
-    if st.mapFold.failed.len > 0: return name
-    if not st.mapFold.hasGrid: return name & ": reading..."
-    let stored = mu.storedOf(st, kind)
-    if stored.isNil: return name
+    if st.mapFold.failed.len > 0 or mu.stored.failed.len > 0: return name
+    let stored = mu.stored.shown
+    if stored.isNil or stored.kind != kind: return name & ": reading..."
     let most = if stored.kind == fkDifference: ": largest " & $stored.maxFold
                else: ": max fold " & $stored.maxFold
     return name & most
@@ -895,21 +892,16 @@ proc drawSplitRows(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOu
     igUnindent(0)
   if changed: res.commands.add Command(kind: ckSettings, settings: s)
 
-proc storedOf(mu: var MapUi; st: AppState; kind: FoldKind): ref FoldResult =
-  ## The stored grid as `kind`, built once a generation.
-  if not st.mapFold.hasGrid: return nil
-  if mu.foldMadeFor != st.mapFold.generation:
-    mu.foldMadeFor = st.mapFold.generation
-    for k in FoldKind: mu.foldMade[k] = nil
-  if mu.foldMade[kind].isNil: mu.foldMade[kind] = st.mapFold.storedResult(kind)
-  mu.foldMade[kind]
+func storedKind(st: AppState): FoldKind =
+  ## The stored layer wanted: the one ticked, the recorded fold when none is.
+  if st.settings.map.foldAny: st.settings.map.foldKindOf else: fkActual
 
 proc foldNow(mu: var MapUi; st: AppState): ref FoldResult =
-  ## The fold map drawn this frame: the stored copy when that is on, else the file follower's.
+  ## The fold map drawn this frame: the stored map when that is on (the last one made
+  ## while the next is), else the file follower's.
   if mu.foldStored:
     if mgPreplot in st.settings.map.hiddenGroups: return nil
-    let kind = if st.settings.map.foldAny: st.settings.map.foldKindOf else: fkActual
-    return mu.storedOf(st, kind)
+    return mu.stored.shown
   if mu.fold.showing and st.settings.map.foldAny and
       mgPreplot notin st.settings.map.hiddenGroups:
     mu.fold.shown
@@ -988,7 +980,7 @@ proc drawFoldRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutp
     if changed: res.commands.add Command(kind: ckSettings, settings: s)
     mu.drawSplitRows(st, marks, res)
     if mu.foldStored:
-      let said = st.mapFold.status
+      let said = if mu.stored.failed.len > 0: mu.stored.failed else: st.mapFold.status
       if said.len > 0: wrapped(said)
     else:
       case mu.fold.status
@@ -2009,7 +2001,7 @@ proc foldFrame(mu: var MapUi; st: AppState; area: Bounds; perPixel: float64): Fo
   ## so it does not reuse a file fold's upload.
   let r = mu.foldNow(st)
   if r.isNil or r.counts.len == 0: return
-  let stamp = if mu.foldStored: 1_000_000_003 + st.mapFold.generation else: mu.fold.revision
+  let stamp = if mu.foldStored: 1_000_000_003 + mu.stored.revision else: mu.fold.revision
   if mu.foldGrid.res != r or mu.foldFor != stamp:
     mu.foldGrid = initFoldGrid(r)
     mu.foldFor = stamp
@@ -2359,7 +2351,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       res.cursor = coordinatesText(view.mapAt(plot, v2(igGetIO_Nil().MousePos)),
         view.perPixel, units)
     let infoFor = (st.survey.revision, st.shots.revision, st.sessions.len, mu.marksRev,
-      st.mapCounts.generation, st.mapFold.generation)
+      st.mapCounts.generation, mu.stored.revision)
     if foldBin >= 0 and not foldShown: foldBin = -1
     if under != mu.hovered or infoFor != mu.infoFor or near != mu.near or
         foldBin != mu.foldBin or
@@ -2387,7 +2379,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       if foldBin >= 0 and not drawn.isNil:
         if mu.info.len == 0: mu.info.add PointInfo(title: drawn[].layerTitle(st.unitsOf))
         var line = drawn[].foldText(foldBin, st.unitsOf)
-        if mu.foldStored: line.add st.mapFold.errorText(foldBin)
+        if mu.foldStored: line.add mu.stored.errorText(foldBin)
         mu.info[0].lines.add line
     mu.sendHover(res)
     # A click on a source shows its record (on a receiver in a file of
@@ -2501,6 +2493,7 @@ proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Mark
       mu.fold.follow(st.jobs, st.survey, mu.foldWant(st),
         (if map.foldAlong > 0: map.foldAlong else: NaN),
         (if map.foldAcross > 0: map.foldAcross else: NaN))
+    mu.stored.follow(st.jobs, st.mapFold, mu.foldStored, st.storedKind, mu.foldCells)
     let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
     let layers = mapLayers(st, ink)
     mu.hits = st.filterHits
