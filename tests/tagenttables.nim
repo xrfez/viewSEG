@@ -52,11 +52,17 @@
 ## of another question are refused. With the page cap not checked in `countAskOf`, "a limit
 ## past the cap was taken"; with `after` not checked, "a broken after was taken"; with the
 ## question left out of the token, "a cursor made under another question was taken". One
-## read is under way at a time: the same question does not send it again, an answer is
-## taken only for the read under way and given once, and only for its own question and
-## store. With the request id
+## read per question is under way at a time: the same question does not send it again, an
+## answer is taken only for a read under way, only for its own question and store, and kept
+## for that question's later calls, each of which sends a fresh read. With the request id
 ## not compared in `take`, "another request's answer was taken"; with the question not
-## compared in `poll`, "an answer held for one question was given for another".
+## compared in `poll`, "an answer held for one question was given for another"; with the
+## answer given once, "the answer was not kept". Past `MaxCountQuestions` a new question
+## drops one already answered: with the least recently asked dropped whatever it is, "a
+## question still waited for was dropped"; with no bound, "more questions were kept than
+## the bound". A call made while its question's read is under way sends a fresh read once
+## that one lands: without it, "a call made while its read was under way had no read after
+## it".
 
 import std/[atomics, json, math, monotimes, options, os, sequtils, strutils]
 import parseSEG
@@ -124,6 +130,18 @@ proc context(base = 1000): PickContext =
 proc table(b: FirstBreaks; only = ""; page = Page(offset: 0, limit: 100); base = 1000;
     edits = FileEdits(); ctx = context()): JsonNode =
   picksTable(b, keysOf(10), edits, ctx, only, page)
+
+proc landed(p: var JobCountPoll; th: StoreThread; box: Inbox; all = true): bool =
+  ## Takes in the store's answers until no read of `p` is under way, or (`all` false) until
+  ## one of its answers is taken.
+  var took = false
+  template drained(): bool =
+    var got: seq[Msg]
+    box.drainInto(got)
+    for m in got:
+      if m.kind == mkRecordsPage and p.take(th, m.recAnswer): took = true
+    if all: not p.reading else: took
+  waitUntil(drained())
 
 proc jobCountTables() =
   let ask = CountAsk(side: cnSources, rows: crAll, limit: 1)
@@ -194,19 +212,41 @@ proc jobCountTables() =
   var answers: seq[Msg]
   doAssert waitUntil((box.drainInto(answers); answers.anyIt(it.kind == mkRecordsPage)))
   let sent = answers.filterIt(it.kind == mkRecordsPage)[0].recAnswer
-  doAssert not poll.take(Answer(request: RequestId(uint64(sent.request) + 7))),
+  doAssert not poll.take(th, Answer(request: RequestId(uint64(sent.request) + 7))),
     "another request's answer was taken"
-  doAssert poll.take(sent)
+  doAssert poll.take(th, sent)
   doAssert poll.poll(th, StoreId(1), other).state == cqPending,
     "an answer held for one question was given for another"
   doAssert poll.poll(th, StoreId(2), other).state == cqPending
-  doAssert not poll.take(sent), "an older read's answer was taken"
-  answers.setLen 0
-  doAssert waitUntil((box.drainInto(answers); answers.countIt(it.kind == mkRecordsPage) == 2))
-  doAssert poll.take(answers.filterIt(it.kind == mkRecordsPage)[1].recAnswer)
+  doAssert not poll.take(th, sent), "an older read's answer was taken"
+  doAssert poll.landed(th, box), "the store did not answer"
   let got = poll.poll(th, StoreId(2), other)
   doAssert got.state == cqUnavailable and got.why.len > 0, $got.state
-  doAssert poll.poll(th, StoreId(2), other).state == cqPending, "an answer was given twice"
+  doAssert poll.reading, "no fresh read was sent with the answer"
+  let again = poll.poll(th, StoreId(2), other)
+  doAssert again.state == cqUnavailable and again.why == got.why, "the answer was not kept"
+  # past the bound a new question drops one already answered, not one waited for
+  var keyed: JobCountPoll
+  let questions = toSeq(0 .. MaxCountQuestions).mapIt(CountAsk(side: cnReceivers,
+    rows: crAll, limit: it + 1))
+  for i in 0 ..< MaxCountQuestions:
+    doAssert keyed.poll(th, StoreId(3), questions[i]).state == cqPending
+  doAssert keyed.landed(th, box), "the store did not answer"
+  doAssert keyed.poll(th, StoreId(3), questions[0]).state == cqUnavailable
+  doAssert keyed.poll(th, StoreId(3), questions[1]).state == cqUnavailable
+  doAssert keyed.poll(th, StoreId(3), questions[MaxCountQuestions]).state == cqPending
+  doAssert keyed.poll(th, StoreId(3), questions[2]).state == cqUnavailable,
+    "a question still waited for was dropped"
+  doAssert keyed.poll(th, StoreId(3), questions[0]).state == cqPending,
+    "more questions were kept than the bound"
+  doAssert keyed.landed(th, box)
+  # asked again while its read is under way: a fresh read follows once that one lands
+  var chained: JobCountPoll
+  doAssert chained.poll(th, StoreId(4), other).state == cqPending
+  doAssert chained.poll(th, StoreId(4), other).state == cqPending
+  doAssert chained.landed(th, box, all = false)
+  doAssert chained.reading, "a call made while its read was under way had no read after it"
+  doAssert chained.landed(th, box)
   doAssert th.stop()
 
 proc main*() =
@@ -985,7 +1025,8 @@ proc main*() =
       doAssert again.positionWhy.len == 0 and again.positionOff == 0 and again.movedAgree == 1,
         "the filter on again: " & $again
 
-when isMainModule:
-  main()
   jobCountTables()
   echo "tagenttables: ok"
+
+when isMainModule:
+  main()

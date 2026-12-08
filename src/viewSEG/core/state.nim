@@ -1976,7 +1976,7 @@ proc recordsAccess*(state: AppState): RecordsAccess =
 
 proc pollJobCounts*(state: var AppState; ask: CountAsk): CountPollAnswer =
   ## A page of the stored job counts of the records database open now, for the agent
-  ## (`core/app/jobcountpoll`): pending until the store has answered, then the answer once.
+  ## (`core/app/jobcountpoll`): pending until the store has answered, then the last answer.
   if not state.recordsOn:
     CountPollAnswer(state: cqUnavailable, why: "nothing is remembered in this run")
   else:
@@ -7296,7 +7296,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
         else: state.lostRecords(i, ans.why)
         return
   of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
-    if m.kind == mkRecordsPage and state.jobCountPoll.take(m.recAnswer): return
+    if m.kind == mkRecordsPage and state.jobCountPoll.take(state.records, m.recAnswer): return
     var w: RecWrite
     if not state.recRequests.pop(uint64(m.recAnswer.request), w): return
     var failed = ""

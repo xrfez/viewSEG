@@ -128,7 +128,8 @@
 ## "component colours did not take".
 ## The stored job counts (`jobCounts`): with the user's own database the read is pending,
 ## then unavailable; in a new project empty; with counts, a page equal to the reports' page
-## and CSV (figures and errors, 64-bit), its `next` page, then stale once the revision moved;
+## and CSV (figures and errors, 64-bit), its `next` page, then once the revision moved that
+## page again with its revision, and stale a call later;
 ## a limit past the cap, an unknown side, a broken `after`, or `jobCounts` without its part
 ## are refused; a state call for all parts sends one summary read and no rows; a part
 ## list that leaves `jobCounts` out sends no read; no job or seismic file is opened.
@@ -144,7 +145,12 @@
 ## landing carries it; alternated with a named page (x6, the store answering in between),
 ## both get answers. With the summary read sharing the page's slot, "the overview had no
 ## summary" (the overview alone: every other call pending; with the page: every call).
-## Another project's first overview says pending.
+## Another project's first overview says pending. A kept answer says its revision: after
+## the table moved, the overview's next call gives the summary read before, with its
+## revision, and the call after it the newer one; the same for a named page.
+## Two named questions alternated (x6) are both answered. With one slot for every named
+## question, "a named question was not answered"; with no fresh read sent when a kept answer
+## is given, "the job-count read was never answered" (the page once the table was filled).
 
 import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
@@ -185,14 +191,24 @@ proc headers(st: var AppState; arguments: string): string =
     arguments
   ask.answer
 
-proc jobCounts(st: var AppState; arguments: JsonNode): JsonNode =
-  ## The `jobCounts` part once the store has answered; the calls meanwhile say pending and
-  ## the frames drain the inbox.
+proc jobCounts(st: var AppState; arguments: JsonNode; until = ""): JsonNode =
+  ## The `jobCounts` part once the store has answered (with `until`, once its state is
+  ## that: a kept answer is one call behind); the calls meanwhile say pending and the
+  ## frames drain the inbox.
   var got: JsonNode = nil
   doAssert waitUntil((discard st.drainInbox();
     got = st.stateReport(Frontend(), $arguments).body["jobCounts"];
-    got["state"].getStr != "pending")), "the job-count read was never answered"
+    got["state"].getStr != "pending" and until in ["", got["state"].getStr])),
+    "the job-count read was never answered"
+  privateAccess(AppState)
+  doAssert st.settle(not st.jobCountPoll.reading), "the fresh job-count read was never answered"
   got
+
+proc part(st: var AppState; arguments: JsonNode): JsonNode =
+  ## The `jobCounts` part of one call, then the store's answer to what it sent taken in.
+  privateAccess(AppState)
+  result = st.stateReport(Frontend(), $arguments).body["jobCounts"]
+  doAssert st.settle(not st.jobCountPoll.reading), "the job-count read was never answered"
 
 proc jobCountsPart() =
   ## The agent's page of the stored job counts, read by the store thread.
@@ -217,7 +233,7 @@ proc jobCountsPart() =
       "traces, error_loaded) VALUES(1, 10, 1, 10, 7, 5000000000, 0.25), " &
       "(2, 10, 2, 10, 10, 3, NULL), (3, 10, 3, 4, 1, NULL, NULL)"
     d.exec "UPDATE job_meta SET counts_started = 1, count_revision = 2"
-    let page = st.jobCounts(ask)
+    let page = st.jobCounts(ask, until = "page")
     doAssert page["state"].getStr == "page" and page["returned"].getInt == 2, $page
     doAssert page["revision"]["counts"].getInt == 2 and page["summary"]["rows"].getInt == 3
     # the same figures and errors as the reports' page and CSV
@@ -237,7 +253,9 @@ proc jobCountsPart() =
     doAssert second["state"].getStr == "page" and second["returned"].getInt == 1 and
       second["next"].kind == JNull and not second.hasKey("summary"), $second
     d.exec "UPDATE job_meta SET count_revision = 3"
-    let stale = st.jobCounts(next)
+    let held = st.part(next)
+    doAssert held["state"].getStr == "page" and held["revision"]["counts"].getInt == 2, $held
+    let stale = st.part(next)
     doAssert stale["state"].getStr == "stale" and stale["revision"]["counts"].getInt == 3, $stale
     d.close()
     ## A `next` made under sort missing is refused under sort station, so line -10
@@ -289,12 +307,6 @@ proc jobCountsPart() =
     doAssert st.sessions.len == 0 and st.jobs.list.len == jobsBefore,
       "a job or a seismic file was opened"
 
-proc part(st: var AppState; arguments: JsonNode): JsonNode =
-  ## The `jobCounts` part of one call, then the store's answer to what it sent taken in.
-  privateAccess(AppState)
-  result = st.stateReport(Frontend(), $arguments).body["jobCounts"]
-  doAssert st.settle(not st.jobCountPoll.reading), "the job-count read was never answered"
-
 proc jobCountsOverview() =
   ## The overview's summary and a named page do not replace each other.
   withFixtures fx:
@@ -316,16 +328,35 @@ proc jobCountsOverview() =
       let o = st.part(overview)
       doAssert o["state"].getStr == "page" and o["summary"]["rows"].getInt == 3 and
         o["revision"]["counts"].getInt == 2, "the overview had no summary, call " & $i & ": " & $o
-    var pages = 0
+    doAssert st.part(page)["state"].getStr == "pending"
     for i in 1 .. 6:
       let p = st.part(page)
-      if p["state"].getStr == "page":
-        doAssert p["returned"].getInt == 2, $p
-        inc pages
+      doAssert p["state"].getStr == "page" and p["returned"].getInt == 2,
+        "the page was not answered, call " & $i & ": " & $p
       let o = st.part(overview)
       doAssert o["state"].getStr == "page" and o["summary"]["rows"].getInt == 3,
         "the overview had no summary after a page, call " & $i & ": " & $o
-    doAssert pages >= 3, "the page was answered " & $pages & " times in 6"
+    # the table moves: each says its revision and gives the newer one a call later
+    d = open(st.recordsFile, RecordsAppId, Migrations)
+    d.exec "INSERT INTO job_receiver(id, line, point, expected_sources, loaded_sources) " &
+      "VALUES(4, 10, 4, 10, 0), (5, 10, 5, 10, 0)"
+    d.exec "UPDATE job_meta SET count_revision = 3"
+    d.close()
+    for (arguments, what) in [(overview, "the overview"), (page, "the page")]:
+      let before = st.part(arguments)
+      doAssert before["revision"]["counts"].getInt == 2 and
+        before["summary"]["rows"].getInt == 3, what & " was not the one read: " & $before
+      let after = st.part(arguments)
+      doAssert after["revision"]["counts"].getInt == 3 and after["summary"]["rows"].getInt == 5,
+        what & " did not give the newer revision a call later: " & $after
+    # two named questions alternated (as two agents would) are both answered
+    let missing = %*{"parts": ["jobCounts"], "jobCounts": {"rows": "missing", "limit": 2}}
+    doAssert st.part(missing)["state"].getStr == "pending"
+    for i in 1 .. 6:
+      for (arguments, rows) in [(page, 5), (missing, 4)]:
+        let got = st.part(arguments)
+        doAssert got["state"].getStr == "page" and got["summary"]["rows"].getInt == rows,
+          "a named question was not answered, call " & $i & ": " & $got
     # another project's store: its first overview says pending, not the last one's summary
     st.apply Command(kind: ckNewProject, projectPath: fx.dir / "other")
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the other project did not open"
