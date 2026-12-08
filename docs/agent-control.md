@@ -545,10 +545,11 @@ before). The answer's `state` is `pending`, `page`, `empty` ("No job counts yet"
 added, or the counts were cleared), `stale` (the counts changed since the `after` page: read
 again from the first page), `unavailable` (no project is open: job counts belong to a
 project) or `failed`, with `why`. A `page` has its `revision`, `columns`, `table`, `returned`,
-`next` (null on the last page) and, on the first page, `summary`: the rows, the expected,
-loaded and missing counts of valid shots with both measured, `missingPercent` of those
-(null with none), the traces, unusable and fault totals, and the RMS sum, count and mean
-(null at a zero count). A missing value is `null`: unmeasured, never 0.
+`next` (null on the last page) and, on the first page, `summary` of the valid shots only
+(an invalid shot is left out of every figure): the rows, the expected, loaded and missing
+counts of those with both measured, `missingPercent` of those (null with none), the traces,
+unusable and fault totals, and the RMS sum, count and mean (null at a zero count). A
+missing value is `null`: unmeasured, never 0.
 
 ## Command kinds and levels
 

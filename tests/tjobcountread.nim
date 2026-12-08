@@ -3,10 +3,12 @@
 ##
 ## Before counts start the page is empty and says so. Receivers sorted by missing
 ## come with tied values in row-id order, and pages of one row read through the
-## cursor give the same rows as one large page, none twice. The shot summary adds
-## only valid shots with both counts measured, gives the missing percentage of the
-## summed opportunities and the RMS mean of the summed RMS over the summed count; an
-## invalid shot has no missing count. With no valid opportunity and no RMS count the
+## cursor give the same rows as one large page, none twice. The shot summary counts
+## valid shots only, in every figure: rows, traces, faults and RMS, and the expected,
+## loaded and missing counts of those with both measured. It gives the missing
+## percentage of the summed opportunities and the RMS mean of the summed RMS over the
+## summed count. An invalid shot has no missing count and is left out of the summary
+## (it stays in the page). With no valid opportunity and no RMS count the
 ## percentage and the mean are NaN. A component group reads its own quality figures
 ## (an unmeasured group is none) and the row's missing figures. A cursor of an older
 ## revision reads nothing and says stale. The CSV of pages equals the CSV of one
@@ -19,6 +21,8 @@
 ## revision not compared, `stale` read a page ("a stale cursor was followed"). With
 ## `counts_started` not read, `empty` gave rows. With the shot's validity left out of
 ## the missing count, `summary` added the invalid shot (40 expected became 60). With
+## the summary not filtered on validity, `validShotsOnly` added the void shot's traces
+## (0 became 9). With
 ## the user's database not refused in `countReadTurn`, `storePath` read its (empty)
 ## counts. With the component not checked in `whyInvalid`, `storePath`'s bad component
 ## reached the thread and was answered with the thread's words, not refused at once.
@@ -107,7 +111,7 @@ proc main*() =
     block summary:
       let page = d.readJobCounts(CountAsk(side: cnSources, rows: crAll))
       let s = page.summary.get
-      doAssert s.rows == 4 and s.expected == 40 and s.loaded == 35 and s.missing == 5, $s
+      doAssert s.rows == 3 and s.expected == 40 and s.loaded == 35 and s.missing == 5, $s
       doAssert abs(s.missingPercent - 12.5) < 1e-12, $s.missingPercent
       doAssert abs(rmsMean(s.rmsSum, s.rmsCount) - 2.4) < 1e-12, "a mean of means"
       doAssert page.rows[1].missing.isNone and not page.rows[1].valid, "an invalid shot missed"
@@ -116,6 +120,22 @@ proc main*() =
       var later = CountAsk(side: cnSources, rows: crAll, limit: 1)
       later.after = d.readJobCounts(later).next.get
       doAssert d.readJobCounts(later).summary.isNone, "a later page carried a summary"
+
+    block validShotsOnly:
+      ## A void shot with traces, faults and RMS, beside a valid shot: the summary
+      ## leaves the void shot out of every figure; the page still lists it.
+      d.exec "UPDATE job_source SET traces = 9, unusable = 4, fault_spiky = 3, " &
+        "rms_sum = 100.0, rms_count = 2 WHERE id = 2"
+      let s = d.readJobCounts(CountAsk(side: cnSources, rows: crAll)).summary.get
+      doAssert s.rows == 3, "the void shot was counted: " & $s.rows
+      doAssert s.traces == 0 and s.unusable == 0 and s.faults[cfSpiky] == 0, $s
+      doAssert s.rmsCount == 5 and abs(s.rmsSum - 12.0) < 1e-12, $s
+      doAssert s.expected == 40 and s.loaded == 35 and s.missing == 5, $s
+      let page = d.readJobCounts(CountAsk(side: cnSources, rows: crAll))
+      doAssert page.rows.len == 4 and not page.rows[1].valid and
+        page.rows[1].traces == some(9'i64), "the page dropped the void shot"
+      d.exec "UPDATE job_source SET traces = NULL, unusable = NULL, fault_spiky = NULL, " &
+        "rms_sum = NULL, rms_count = NULL WHERE id = 2"
 
     block zeroDenominator:
       d.exec "UPDATE job_source SET valid = 0"

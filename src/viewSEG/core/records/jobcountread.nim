@@ -15,10 +15,11 @@
 ## - A NULL count is unmeasured and stays `none`; a measured 0 is `some(0)`.
 ## - Missing is the counted expectation less the loaded count, for a valid shot or a
 ##   receiver with both measured; an invalid shot has none. It is not clamped.
-## - The summary (first page only) adds the whole filtered table: counts as checked
-##   64-bit sums (an overflow fails the read), the missing percentage from the summed
-##   valid opportunities (NaN when there are none), and the RMS mean as the summed RMS
-##   over the summed count (NaN at a zero count), never a mean of means.
+## - The summary (first page only) adds the whole filtered table. For shots every figure
+##   counts valid shots only: an invalid shot is left out. Counts are checked 64-bit
+##   sums (an overflow fails the read). The missing percentage is from the summed valid
+##   opportunities (NaN when there are none), and the RMS mean is the summed RMS over
+##   the summed count (NaN at a zero count), never a mean of means.
 ## - A component group (0 hydrophone, 1 vertical, 2 inline, 3 crossline) reads the
 ##   quality figures of that group (`job_*_part`); the missing figures are the row's.
 
@@ -94,11 +95,12 @@ type
     errorRmsSum*, errorRmsCount*: Option[float64]
 
   CountSummary* = object
-    ## The whole filtered table, added up.
-    rows*: int64 ## rows that pass the filter
+    ## The whole filtered table, added up. For shots, every figure counts valid
+    ## shots only (an invalid shot is left out of the summary; the page still lists it).
+    rows*: int64 ## rows that pass the filter; valid shots only, when the side is shots
     expected*, loaded*, missing*: int64
       ## over the valid rows with both counts measured
-    traces*, unusable*: int64
+    traces*, unusable*: int64 ## valid shots only, when the side is shots
     faults*: array[CountFault, int64]
     rmsSum*: float64
     rmsCount*: int64
@@ -151,7 +153,7 @@ func rowSql(side: CountSide; component: int): string =
     " - r.loaded_" & noun & " END"
   let station =
     if side == cnReceivers: "r.line, r.point, 0, 1, ''"
-    else: "r.source_line, r.shot_point, r.time_utc_us, r.valid, r.status_text"
+    else: "r.source_line, r.shot_point, r.time_utc_us, r.valid AS valid, r.status_text"
   result = "SELECT r.id AS id, " & station & ", r.template_" & noun & ", r.expected_" & noun &
     ", r.loaded_" & noun & ", r.error_template, r.error_expected, r.error_loaded, " &
     q & ".traces, " & q & ".unusable, " & faults.join(", ") & ", " & q & ".rms_sum, " & q &
@@ -200,12 +202,15 @@ func pageSql(ask: CountAsk): string =
     (if ask.after.started: after else: "") & order & " LIMIT ?6"
 
 func summarySql(ask: CountAsk): string =
+  ## The filtered table added up. For shots, only valid rows: an invalid shot is
+  ## left out of every figure.
   var faults: seq[string]
   for c in FaultColumns: faults.add "SUM(" & c & ")"
-  "SELECT COUNT(*), SUM(CASE WHEN missing IS NOT NULL THEN expected_n END), " &
+  result = "SELECT COUNT(*), SUM(CASE WHEN missing IS NOT NULL THEN expected_n END), " &
     "SUM(CASE WHEN missing IS NOT NULL THEN loaded_n END), SUM(missing), SUM(traces), " &
     "SUM(unusable), " & faults.join(", ") & ", TOTAL(rms_sum), SUM(rms_count) FROM (" &
     rowSql(ask.side, ask.component) & ")" & filterSql(ask.rows)
+  if ask.side == cnSources: result.add " AND valid = 1"
 
 # --------------------------------------------------------------- reading ---
 
