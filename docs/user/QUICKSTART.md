@@ -1349,9 +1349,14 @@ from a time on.
   the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.
 
-A move is kept in the project's records database, not in the project file. An older project
-file's station moves are not carried over. Changing or removing one does not replace the other moves a
-save writes. With no project open, it holds for this
+A move is kept in the project's records database, not in the project file, and so are the
+trace rules. An older project file's station moves are not carried over. Changing or removing
+one does not replace the other moves a save writes. Just after a project opens, until its
+moves and rules are read, a move or a rule is refused: Messages says "the project is still
+opening". When the database cannot take a change (a full disk, a locked or unavailable
+database), Messages says "The station moves were not kept: " and why (or the trace rules), and
+the Project window and the Trace rules window say so above the list: the change holds for this
+run, and the next change tries again. With no project open, it holds for this
 run only, and the Messages say so; a project made next keeps the moves made before it. The open files take a move at once, and what follows it is
 the map, the template box, the missing-trace checks and the Output window's positions (unless
 "Keep the file's own positions" is ticked). A move wins over a survey's position. It never

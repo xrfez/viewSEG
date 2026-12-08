@@ -98,8 +98,10 @@ proc openWindow(): Step =
     false)
 
 proc fileShown(): Step =
+  ## The file is shown, and the project the run is in has read its rules (an edit waits).
   step("the file is shown", noop, proc (f: FrameInfo): bool =
-    f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.hasMark("plot.data"))
+    f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.hasMark("plot.data") and
+      not f.core.listSync.opening)
 
 proc play(dir: string; steps: seq[Step]): string =
   ## Runs `steps` in one program (its settings in `dir`); "" when all were done, else why not.
@@ -188,7 +190,8 @@ proc main*() =
         step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject),
         step("a project opens", newProject,
           proc (f: FrameInfo): bool =
-        f.core.project.dir == job and f.core.projectOpening.len == 0),
+        f.core.project.dir == job and f.core.projectOpening.len == 0 and
+            not f.core.listSync.opening),
         # the change closed the file (D368): shown again in the project
         step("the file is shown in the project", showLand, proc (f: FrameInfo): bool =
         f.core.sessions.len > 0 and f.core.panels[f.core.findPanel(MainPanel)].laidOut),

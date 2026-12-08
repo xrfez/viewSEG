@@ -578,6 +578,7 @@ type
     rwOther   ## sightings, touches, full hashes, removals
     rwChanged ## the contents another program changed, read again
     rwJoin    ## two contents of one hash joined (`joinInto`)
+    rwLists   ## the station moves and trace rules (`writeLists`)
 
   RecWrite = object
     ## What a request handed to the store thread was for (`takeRecords`).
@@ -1755,7 +1756,7 @@ func recordsStatus*(state: AppState): tuple[state: StoreState; path, why: string
   (state.recordsState, state.recordsPath, state.recordsWhy)
 
 func listSync*(state: AppState): lent ListSync {.inline.} =
-  ## The station moves and trace rules with the records database (`opening`).
+  ## The station moves and trace rules with the records database (`opening`, `unkept`).
   state.lists
 
 func recordsFile*(state: AppState): string =
@@ -2216,7 +2217,7 @@ func unwritten(state: AppState): seq[string] =
 
 proc takeRecords(state: var AppState; m: sink Msg)
 proc followMoves(state: var AppState; docChanged: bool)
-proc writeLists(state: var AppState)
+proc writeLists(state: var AppState; parts: set[ListPart])
 proc reopenIfImportClosed(state: var AppState; store: StoreId)
 
 const HandOverWait* = initDuration(seconds = 2)
@@ -6140,7 +6141,7 @@ proc editsChanged(state: var AppState; path: string; step = EditStep(kind: skCha
 proc followRules(state: var AppState; docChanged: bool) =
   if docChanged and state.project.dir.len > 0 and not state.project.readOnly:
     state.projectChanged()
-    state.writeLists()
+    state.writeLists({lpRules})
   inc state.rulesRevision
   inc state.project.revision
   for j in 0 ..< state.panels.len:
@@ -7324,6 +7325,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
               w.content != NoContent and r.full.other.get != w.content:
             state.joinInto(w.content, r.full.other.get, w.path)
     of rwJoin: state.takeJoined(w, m.recAnswer, failed)
+    of rwLists: state.lists.written(m.recAnswer, failed, state.log)
     of rwChanged:
       for row in m.recAnswer.rows:
         let c = int64(row.id)
@@ -9225,10 +9227,12 @@ proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFil
   before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false;
   grids = none(SurveyGrids))
 
-proc writeLists(state: var AppState) =
-  ## The lists, owed when they change. Not on every document write (that races the open-read).
+proc writeLists(state: var AppState; parts: set[ListPart]) =
+  ## The lists, owed when `parts` change. Not on every document write (that races the open-read).
   if state.project.readOnly or state.project.dir.len == 0: return
-  state.lists.write(state.records, state.project.doc.stationMoves, state.project.doc.traceRules)
+  let id = state.lists.write(state.records, state.project.doc.stationMoves,
+    state.project.doc.traceRules, parts)
+  if id != NoRequest: state.recRequests[uint64(id)] = RecWrite(kind: rwLists)
 
 proc projectChanged(state: var AppState) =
   ## The project's document changed: written `SaveDelay` later. A survey file the project
@@ -10592,7 +10596,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   if carriedRules.len > 0 and not p.readOnly:
     p.doc.traceRules = carriedRules
     state.projectChanged()
-  if (carried.len > 0 or carriedRules.len > 0) and not p.readOnly: state.writeLists()
+  if (carried.len > 0 or carriedRules.len > 0) and not p.readOnly: state.writeLists(BothLists)
   if carriedSensors.len > 0 and not p.readOnly:
     p.doc.sensors = carriedSensors
     state.projectChanged()
@@ -10997,7 +11001,7 @@ proc queueOpenMoves(state: var AppState) =
 proc followMoves(state: var AppState; docChanged: bool) =
   if docChanged and state.project.dir.len > 0 and not state.project.readOnly:
     state.projectChanged()
-    state.writeLists()
+    state.writeLists({lpMoves})
   elif docChanged and state.project.dir.len > 0 and state.project.readOnly:
     state.log.add(sevWarning, "project", "The project is read-only: the station moves are for " &
       "this run only.")

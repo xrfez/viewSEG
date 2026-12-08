@@ -67,7 +67,8 @@ proc main*() =
 
     step("the file is shown", proc (f: FrameInfo) = f.keepInMainWindow(),
       proc (f: FrameInfo): bool =
-      f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.hasMark("plot.data"))
+      f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.hasMark("plot.data") and
+        not f.core.listSync.opening) # (the run's project has read its rules: an edit waits)
     proc makeTwo(f: FrameInfo) =
       f.apply f.ruleOf(rkReversed, true)
       f.apply f.ruleOf(rkKilled, false)

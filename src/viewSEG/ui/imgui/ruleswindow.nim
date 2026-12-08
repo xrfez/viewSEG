@@ -82,6 +82,9 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     else:
       igTextUnformatted(countWords(ui.rows.len).cstring, nil)
       marks.mark("rules.count " & $ui.rows.len)
+      if st.listSync.unkept.len > 0:
+        igTextUnformatted(cstring("These rules were not kept in the project (" &
+          st.listSync.unkept & "): they hold for this run, and the next change tries again."), nil)
       const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_ScrollY.cint or
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint or
         ImGui_TableFlags_SizingStretchProp.cint or ImGui_TableFlags_Sortable.cint
