@@ -2,7 +2,8 @@
 ##
 ## The job refuses a file over 256 MiB without opening it, and a cancel
 ## leaves the sink empty. A failed read is one sentence. With no project a
-## log is kept for the session and not stored. In a project the log reaches the
+## log is kept for the session and not stored; in a project whose database cannot be
+## opened it is kept for the session too, with a warning. In a project the log reaches the
 ## shot table and nothing else: no copy under `shotlogs/` and no entry in the project
 ## document. A cell edit, its undo and its redo are written to the table; with the
 ## input file gone, a close and open brings the edited cell and the measured position
@@ -23,7 +24,8 @@
 ## map writer, `decimal_comma_survives_reopen` read `1,5` as not a number; with
 ## header names cut to 120 characters, `long_header_does_not_match` used the
 ## remembered map for a longer name, and `long_header_is_not_remembered` kept
-## the re-mapped roles.
+## the re-mapped roles. With the warning left out of `tookShotImport`,
+## `unavailable_database_says_not_kept` rejected "no warning that the shot log is not kept".
 
 import std/[options, os, strutils]
 import viewSEG/core/[filesystem, jobs, project, shotlog, shotlogjobs, state]
@@ -622,6 +624,32 @@ proc main*() =
       "too many columns stopped the open"
     doAssert st.project.doc.lastShotMap.isNone, "an oversized map was stored"
     doAssert st.said("left out"), "too many columns were not said"
+    discard st.shutdown()
+
+  block unavailable_database_says_not_kept:
+    # the project's database cannot be opened (its folder is a file): an import is loaded
+    # for the session, warns that the shot log is not kept, and writes nothing
+    let config = root / "config-unavailable"
+    createDir(config / "records")
+    writeFile(config / "records" / "projects", "a file where the folder would be")
+    let job = root / "JobUnavailable"
+    var st = start(config)
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.recordsStatus.state == ssUnavailable and
+      st.jobs.active.len == 0), "the project's database was not unavailable: " &
+      $st.recordsStatus
+    let before = readFile(config / "records" / "projects")
+    st.apply Command(kind: ckImportShotLog, logPath: Sample)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "the log was not loaded for the session"
+    doAssert st.timesSaid(ShotLogNotKept) == 1, "no warning that the shot log is not kept"
+    for e in st.log:
+      if ShotLogNotKept in e.text: doAssert e.severity == sevWarning, $e.severity
+    doAssert not st.said(ShotLogNotStored) and not st.said(ReadOnlyShotLog)
+    doAssert st.tableRows == 0, "the shot table was written"
+    doAssert readFile(config / "records" / "projects") == before
+    doAssert not dirExists(job / "shotlogs"), "a copy of the log was written"
+    doAssert readFile(Sample) == original
     discard st.shutdown()
 
   block no_project_does_not_remember:

@@ -9384,6 +9384,7 @@ proc forgetFileMemory(state: var AppState) =
 const
   ReadOnlyShotLog* = "The project is open read-only: the shot log is not saved."
   ShotLogNotStored* = "The shot log is not stored: no project is open."
+  ShotLogNotKept* = "The shot log is not kept: the project's database is not open."
   ShotLogLineBreak* = "The cell was not changed: it cannot hold a line break."
   ShotEditNeedsTable* = "The cell was not changed: a shot log's cells are edited in the " &
     "project's shot table, which holds no shots now."
@@ -9763,11 +9764,13 @@ proc keepImported(state: var AppState; name, source: string; r: sink ShotLogJobR
 
 proc tookShotImport(state: var AppState; w: ShotLogWork) =
   ## A read import goes to the shot table's merge and its question when the project's
-  ## table can take it (`core/app/shotimport`); otherwise it is loaded as before.
+  ## table can take it (`core/app/shotimport`); otherwise it is loaded for the session,
+  ## and said why when a project is open but its database is not.
   let access = state.shotTableAccess
   if access.isNone or w.sink.result.staged == nil:
     if not state.inProject: state.log.add(sevInfo, "shot log", ShotLogNotStored)
     elif state.readOnlyProject: state.log.add(sevWarning, "shot log", ReadOnlyShotLog)
+    elif access.isNone: state.log.add(sevWarning, "shot log", ShotLogNotKept)
     state.keepImported(w.name, w.source, w.sink.result)
   else:
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
