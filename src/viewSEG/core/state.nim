@@ -9498,6 +9498,7 @@ proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
   state.projectChanged()
 
 proc shotTableAccess(state: AppState): RecordsAccess
+func shotCallSource(state: AppState): ShotCallSource
 
 proc tookShotImport(state: var AppState; w: ShotLogWork) =
   ## A read import goes to the shot table's merge and its question when the project's
@@ -9520,7 +9521,7 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
   else:
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
-      state.jobs, state.log, w.showMap, w.answer)
+      state.jobs, state.log, w.showMap, w.answer, state.shotCallSource)
 
 proc submitShotTotals(state: var AppState)
 
@@ -9604,19 +9605,21 @@ proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
   ## Writes one cell of the shot table, by the shot's id and the column, through the
   ## store (`editShotTable`); a refusal is logged. Returns why it was refused, or "".
   result = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
-    before, after, state.tableMap)
+    before, after, state.tableMap, state.shotCallSource)
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## Takes the last shot table edit back (`undoShotTable`); a refusal is logged.
   ## Returns why it was refused, or "".
-  result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap)
+  result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap,
+    state.shotCallSource)
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## Writes the last undone shot table edit again (`redoShotTable`). Returns why it
   ## was refused, or "".
-  result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap)
+  result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap,
+    state.shotCallSource)
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc adoptShotTable(state: var AppState; before: ref ShotTableView) =
@@ -11982,6 +11985,11 @@ func qcRelations*(state: AppState; domain: RelationDomain): (ref SurveyGeometry,
   elif not state.spreads.relations.isNil and state.spreads.relations[].relationCount(domain) > 0:
     (state.spreads.relations, "the template generated")
   else: (nil, "")
+
+func shotCallSource(state: AppState): ShotCallSource =
+  ## Where a shot-table write's worker finds a moved shot's calls: the relation records
+  ## a check reads (`qcRelations`); no fold grid, as the job counts read none here.
+  ShotCallSource(x: state.qcRelations(rdSource)[0], o: state.qcRelations(rdReceiver)[0])
 
 func viewOfPanel(state: AppState; k: int): tuple[bi: int; view: BreakView] =
   ## What `shownBreaks` shows for record panel `panels[k]`, without its lists: the result

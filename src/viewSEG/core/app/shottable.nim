@@ -110,6 +110,7 @@ const
     "correct it in the log file and import the file again."
   EditBusy* = "The last cell edit is still being written."
   NoShot* = "The cell was not changed: the shot is no longer in the shot table."
+  KeptChanging* = "the shot table kept changing while the shot's counts were being moved"
   CellBreak* = "The cell was not changed: it cannot hold a line break or a tab."
   NoTableColumn* = "The cell was not changed: that column is not in the shot table."
   ShotLogLineBreak* = "The cell was not changed: it cannot hold a line break."
@@ -608,16 +609,31 @@ proc editShotSpec*(): JobSpec =
   ## One cell edit of the shot table; it holds no file.
   JobSpec(title: "Edit the shot table", lane: jlInteractive, auto: true)
 
-proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ShotEditSink): JobWork =
+proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ShotEditSink;
+    src: ShotCallSource = nil): JobWork =
   ## Asks `access.store` to write `edit`. Sends nothing when cancelled before the ask.
+  ## A status edit that moves a measured shot's counts is asked again with the shot's
+  ## calls, found here in `src`.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or access.isNone: return
-    let answer = access.link.ask(jobRequest(access.store, editShotPayload(edit)), jobAskMs)
-    if answer.kind == akOk:
-      sink.asked = true
-      sink.edited = answer.shotEdited
-    else:
-      sink.why = if answer.why.len > 0: answer.why else: $answer.kind
+    var calls = ShotCallSet()
+    var rounds = 0
+    var asking = true
+    while asking:
+      inc rounds
+      let answer = access.link.ask(jobRequest(access.store, editShotPayload(edit, calls)),
+        jobAskMs)
+      asking = false
+      if answer.kind != akOk:
+        sink.why = if answer.why.len > 0: answer.why else: $answer.kind
+      elif answer.shotEdited.needCalls.len == 0:
+        sink.asked = true
+        sink.edited = answer.shotEdited
+      elif rounds < CallRounds and not ctx.cancelled:
+        calls = callsFor(src, answer.shotEdited.needCalls)
+        asking = true
+      else:
+        sink.why = KeptChanging
 
 proc storedSort(v: ShotTableView; shot: int64; column: ShotColumn): CellSort =
   ## The key stored with `column` of `shot`, or unknown when the shot has none.
@@ -632,7 +648,7 @@ proc storedSort(v: ShotTableView; shot: int64; column: ShotColumn): CellSort =
   v.sorts[row][col]
 
 proc submitStep(t: var ShotTable; jobs: Jobs; access: RecordsAccess; step: ShotStep;
-    text: string; kind: StepKind; map: ShotLogMap) =
+    text: string; kind: StepKind; map: ShotLogMap; calls: ShotCallSource) =
   t.asking = step
   t.editKind = kind
   t.editEra = t.era
@@ -642,14 +658,17 @@ proc submitStep(t: var ShotTable; jobs: Jobs; access: RecordsAccess; step: ShotS
     of skUndo: step.beforeSort
     of skEdit, skRedo: step.afterSort
   if kept.known: edit.sort = kept
-  t.editJob = jobs.submit(editShotSpec(), editShotWork(access, edit, t.editSink))
+  t.editJob = jobs.submit(editShotSpec(), editShotWork(access, edit, t.editSink, calls))
 
 proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: int64;
-    column: ShotColumn; before, after: string; map: ShotLogMap): string =
+    column: ShotColumn; before, after: string; map: ShotLogMap;
+    calls: ShotCallSource = nil): string =
   ## Writes `after` into `column` of `shot` through the store, `before` being the
   ## cell as shown. Returns why it was refused, "" when it was asked: the time's
   ## column (`TimeNotEditable`), a line break or tab, an edit still being written,
-  ## or no project database. An edit that changes nothing is not written.
+  ## or no project database. An edit that changes nothing is not written. `calls`
+  ## is where the edit's worker finds the shot's calls when a status change moves
+  ## its stored counts (nil: none).
   if roleOf(column) in {crTime, crGpsMicros}: return TimeNotEditable
   if '\n' in after or '\r' in after or '\t' in after: return CellBreak
   if t.session: return SessionNotEdited
@@ -659,28 +678,28 @@ proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: i
   let beforeSort = if t.current == nil: CellSort() else: t.current[].storedSort(shot, column)
   let afterSort = cellSortKey(after, map.decimalComma, map.sentinels)
   t.submitStep(jobs, access, ShotStep(shot: shot, column: column, before: before,
-    after: after, beforeSort: beforeSort, afterSort: afterSort), after, skEdit, map)
+    after: after, beforeSort: beforeSort, afterSort: afterSort), after, skEdit, map, calls)
 
 proc undoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
-    map: ShotLogMap): string =
+    map: ShotLogMap; calls: ShotCallSource = nil): string =
   ## Writes the last step's `before` back. Returns why it was refused, "" when it
-  ## was asked or there is nothing to undo.
+  ## was asked or there is nothing to undo. `calls` as `editShotTable`.
   if t.session: return SessionNotEdited
   if t.editJob != NoJob: return EditBusy
   if access.isNone: return "The shot table is not open."
   if t.undo.len == 0: return ""
   let step = t.undo[^1]
-  t.submitStep(jobs, access, step, step.before, skUndo, map)
+  t.submitStep(jobs, access, step, step.before, skUndo, map, calls)
 
 proc redoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
-    map: ShotLogMap): string =
+    map: ShotLogMap; calls: ShotCallSource = nil): string =
   ## Writes the last undone step's `after` again. As `undoShotTable`.
   if t.session: return SessionNotEdited
   if t.editJob != NoJob: return EditBusy
   if access.isNone: return "The shot table is not open."
   if t.redo.len == 0: return ""
   let step = t.redo[^1]
-  t.submitStep(jobs, access, step, step.after, skRedo, map)
+  t.submitStep(jobs, access, step, step.after, skRedo, map, calls)
 
 proc push(s: var seq[ShotStep]; step: ShotStep) =
   if s.len >= ShotEditCap: s.delete(0)

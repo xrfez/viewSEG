@@ -1,0 +1,427 @@
+## A shot's status change on the stored job counts (D308, D321, D325, D440).
+##
+## The R rows and the fold count valid shots only. A measured shot (its S row has a
+## counted expectation) that a shot-table write turns void or removes is taken off
+## them, and one that turns valid again is put back, in the same transaction as the
+## write (`mergeShotLog`, `editShotCell`). The shot's S row keeps its figures
+## whatever its status: the S summaries filter on the current validity when read.
+## Clearing the shot table drops every shot's credit (`dropShotCredit`).
+##
+## What a shot calls is found on a worker (`callsFor`): the receivers its template
+## names at its station, by the X records for a shot-gather job and by the O records
+## for a receiver-gather job, each with its bin on the job's fold grid. The store
+## names the measured shots a write moves (`flipsOf`); a write that does not carry
+## calls for each of them writes nothing and names them (`missingCalls`).
+##
+## A move is exact where the shot's own totals determine it; otherwise the count
+## stays and the called receivers carry the estimate in their errors (D323, D324):
+##
+## - expected: one opportunity off (or on) each called receiver. When the calls differ
+##   in number from the shot's counted expectation, each call carries that difference
+##   spread over the calls in `error_expected`.
+## - loaded: exact when the shot was present at all of its calls or at none. Otherwise
+##   each called receiver's own totals decide (`jobcounterrors.statusChange`): exact where
+##   it saw every shot or none and carries no error, else its present share is charged:
+##   a receiver missing on every shot is not affected, one missing on half of them half
+##   as much as one missing on none (D323).
+## - traces, unusable, non-killed, components, faults and RMS: a figure the shot did
+##   not have (0) moves nothing, and a shot with one call moves its whole figure there.
+##   Otherwise each called receiver carries its own share per opportunity in that
+##   figure's error.
+## - fold (D440): exact when the shot supplied its whole template (every call present,
+##   each named component it has on every call, no other trace); a shot without a
+##   non-killed trace moves nothing. Otherwise the template's plan moves in each of its
+##   bins and the difference from the shot's estimated share goes to the bin's signed
+##   `balance`, which the inverse change takes back; the bin's error follows the
+##   balance's size, so a void and then a restore leave fold, error and balance as they
+##   were.
+##
+## A count that would go below zero stays at zero and the deficit goes to its error.
+## A figure no move changes is not written, so an unmeasured one stays NULL.
+
+import std/[math, sets, tables]
+import parseSEG
+import processSEG/stack/binning
+import ../store/db
+import ./jobcounterrors
+
+type
+  StatusMove* = object
+    ## One shot a shot-table write touches: whether it counted on the R rows and the
+    ## fold before (in the table and valid) and whether it counts after.
+    time*: int64
+    wasValid*, isValid*: bool
+
+  ShotFlip* = object
+    ## A measured shot a write turns void or removes (`toValid` false), or turns
+    ## valid (true), with its stored source station (NaN when it has none).
+    time*: int64
+    line*, point*: float64
+    toValid*: bool
+
+  CalledStation* = object
+    ## A receiver station a shot calls, with its bin on the calls' grid.
+    line*, point*: float64
+    bin*: int = -1 ## negative: no bin (no grid, no position, or outside the grid)
+
+  ShotCalls* = object
+    ## What one shot calls at its station `line`, `point`: by the X records (`viaX`,
+    ## a shot-gather job's calls) and by the O records (`viaO`, a receiver-gather
+    ## job's), each station once.
+    time*: int64
+    line*, point*: float64
+    viaX*, viaO*: seq[CalledStation]
+
+  ShotCallSet* = object
+    ## The calls a shot-table write carries. `grid` is the job grid (`job_grid.id`)
+    ## the bins are on, 0 for none: the fold moves only when it is the job's grid.
+    ## `failAfter` 1 raises after the R rows, before the fold, so a test can see
+    ## the rollback.
+    grid*: int64
+    shots*: seq[ShotCalls]
+    failAfter*: int
+
+  ShotCallSource* = ref object
+    ## What a worker reads to find calls; shared, and not changed once made. `x` and
+    ## `o` are the project's relation records (nil: none). `grid` is the
+    ## `job_grid.id` of `binning` (0: no fold), and `sources`, `receivers` the
+    ## station positions in its basis, by line and point.
+    x*, o*: ref SurveyGeometry
+    grid*: int64
+    binning*: Binning
+    sources*, receivers*: Table[(float64, float64), Coordinates]
+
+  Moved = object
+    ## A figure that follows a shot: its S column, R column and R error column.
+    s, r, err: string
+    real: bool
+
+const
+  CallRounds* = 3
+    ## How many times a worker asks a write, the later times with the calls the
+    ## store named (`needCalls`), before it gives up.
+  MovedFigures = [
+    Moved(s: "traces", r: "traces", err: "error_traces"),
+    Moved(s: "unusable", r: "unusable", err: "error_unusable"),
+    Moved(s: "non_killed", r: "non_killed", err: "error_non_killed"),
+    Moved(s: "comp_hydrophone", r: "comp_hydrophone", err: "error_hydrophone"),
+    Moved(s: "comp_vertical", r: "comp_vertical", err: "error_vertical"),
+    Moved(s: "comp_inline", r: "comp_inline", err: "error_inline"),
+    Moved(s: "comp_crossline", r: "comp_crossline", err: "error_crossline"),
+    Moved(s: "fault_header_dead", r: "fault_header_dead", err: "error_header_dead"),
+    Moved(s: "fault_all_zero", r: "fault_all_zero", err: "error_all_zero"),
+    Moved(s: "fault_constant", r: "fault_constant", err: "error_constant"),
+    Moved(s: "fault_clipped", r: "fault_clipped", err: "error_clipped"),
+    Moved(s: "fault_spiky", r: "fault_spiky", err: "error_spiky"),
+    Moved(s: "fault_dc_offset", r: "fault_dc_offset", err: "error_dc_offset"),
+    Moved(s: "fault_non_finite", r: "fault_non_finite", err: "error_non_finite"),
+    Moved(s: "rms_sum", r: "rms_sum", err: "error_rms_sum", real: true),
+    Moved(s: "rms_count", r: "rms_count", err: "error_rms_count")]
+  Traces = 0 ## `MovedFigures` index of traces
+  NonKilled = 2 ## of non_killed
+  FirstComponent = 3 ## of comp_hydrophone; four in a row
+
+func keyOf(line, point: float64): (float64, float64) {.inline.} =
+  let k = stationKey(line, point, 0)
+  (k.line, k.point)
+
+func hasStation(line, point: float64): bool {.inline.} =
+  abs(line) < Inf and abs(point) < Inf
+
+func sameCoordinate(a, b: float64): bool {.inline.} =
+  a == b or (a != a and b != b)
+
+# ---------------------------------------------------------------- worker ---
+
+proc addCall(into: var seq[CalledStation]; seen: var HashSet[(float64, float64)];
+    line, point: float64) =
+  if hasStation(line, point):
+    let k = keyOf(line, point)
+    if not seen.containsOrIncl(k): into.add CalledStation(line: k[0], point: k[1])
+
+proc placeBins(src: ShotCallSource; shot: ShotCalls; calls: var seq[CalledStation]) =
+  let s = src.sources.getOrDefault(keyOf(shot.line, shot.point),
+    Coordinates(x: NaN, y: NaN))
+  for c in calls.mitems:
+    let r = src.receivers.getOrDefault((c.line, c.point), Coordinates(x: NaN, y: NaN))
+    if abs(s.x) < Inf and abs(s.y) < Inf and abs(r.x) < Inf and abs(r.y) < Inf:
+      c.bin = src.binning.binAt(s.x * 0.5 + r.x * 0.5, s.y * 0.5 + r.y * 0.5)
+
+proc callsFor*(src: ShotCallSource; flips: openArray[ShotFlip]): ShotCallSet =
+  ## The calls of each of `flips` at its station, on the worker: the union of the X
+  ## records' receivers there (index dropped, as the template totals count them), and
+  ## the receivers whose O records call that station, each with its bin when `src`
+  ## has a grid and both positions. A nil `src`, or a flip without a station, finds
+  ## no call.
+  result.grid = if src.isNil: 0 else: src.grid
+  var at = initTable[(float64, float64), seq[int]]()
+  var seenX, seenO: seq[HashSet[(float64, float64)]] = @[]
+  for f in flips:
+    result.shots.add ShotCalls(time: f.time, line: f.line, point: f.point)
+    seenX.add initHashSet[(float64, float64)]()
+    seenO.add initHashSet[(float64, float64)]()
+    if hasStation(f.line, f.point):
+      at.mgetOrPut(keyOf(f.line, f.point), @[]).add result.shots.high
+  if src.isNil or at.len == 0: return
+  if src.x != nil:
+    for rec in src.x[].records(rdSource):
+      for run in src.x[].relationRuns(rec, rdSource):
+        let shots = at.getOrDefault(keyOf(run.fixed.line, run.fixed.point))
+        for i in shots:
+          for n in 0 ..< run.stations:
+            let st = run.station(n)
+            result.shots[i].viaX.addCall(seenX[i], st.line, st.point)
+  if src.o != nil:
+    for rec in src.o[].records(rdReceiver):
+      for run in src.o[].relationRuns(rec, rdReceiver):
+        for n in 0 ..< run.stations:
+          let st = run.station(n)
+          if hasStation(st.line, st.point):
+            for i in at.getOrDefault(keyOf(st.line, st.point)):
+              result.shots[i].viaO.addCall(seenO[i], run.fixed.line, run.fixed.point)
+  if src.grid > 0:
+    for shot in result.shots.mitems:
+      src.placeBins(shot, shot.viaX)
+      src.placeBins(shot, shot.viaO)
+
+# ----------------------------------------------------------------- store ---
+
+proc gatherKind(db: Database): string =
+  let st = db.prepare("SELECT gather_kind FROM job_meta WHERE id = 1")
+  if st.step() and not st.columnIsNull(0): result = st.columnText(0)
+
+proc flipsOf*(db: Database; moves: openArray[StatusMove]): seq[ShotFlip] =
+  ## The measured shots among `moves` whose credit changes, read from their stored
+  ## rows. Caller holds the transaction and asks before writing the moves.
+  let st = db.prepare("SELECT source_line, shot_point FROM job_source " &
+    "WHERE time_utc_us = ?1 AND expected_receivers IS NOT NULL")
+  for m in moves:
+    if m.wasValid != m.isValid:
+      st.bindInt(1, m.time)
+      if st.step():
+        let line = if st.columnIsNull(0): NaN else: st.columnFloat(0)
+        let point = if st.columnIsNull(1): NaN else: st.columnFloat(1)
+        result.add ShotFlip(time: m.time, line: line, point: point, toValid: m.isValid)
+      st.reset()
+
+func callsAt(calls: ShotCallSet; f: ShotFlip): int =
+  ## Where `calls` holds `f`'s calls, found at its stored station; -1 when it does not.
+  result = -1
+  for i, c in calls.shots:
+    if c.time == f.time and sameCoordinate(c.line, f.line) and sameCoordinate(c.point, f.point):
+      return i
+
+func missingCalls*(flips: openArray[ShotFlip]; calls: ShotCallSet): seq[ShotFlip] =
+  ## The flips `calls` has no calls for (or has them for another station).
+  for f in flips:
+    if calls.callsAt(f) < 0: result.add f
+
+type
+  ShotFigures = object
+    expected, loaded: float64
+    figures: array[MovedFigures.len, float64]
+
+  Put = object
+    column: string
+    real: bool
+    value: float64
+
+proc optFloat(st: Statement; i: int): float64 {.inline.} =
+  if st.columnIsNull(i): 0.0 else: st.columnFloat(i)
+
+proc shotFigures(db: Database; time: int64): ShotFigures =
+  var sql = "SELECT expected_receivers, loaded_receivers"
+  for m in MovedFigures: sql.add ", " & m.s
+  let st = db.prepare(sql & " FROM job_source WHERE time_utc_us = ?1")
+  st.bindInt(1, time)
+  doAssert st.step(), "a measured shot is gone"
+  result.expected = st.optFloat(0)
+  result.loaded = st.optFloat(1)
+  for i in 0 ..< MovedFigures.len: result.figures[i] = st.optFloat(2 + i)
+
+proc write(db: Database; id: int64; puts: openArray[Put]) =
+  if puts.len == 0: return
+  var sql = "UPDATE job_receiver SET "
+  for i, p in puts:
+    if i > 0: sql.add ", "
+    sql.add p.column & " = ?" & $(i + 1)
+  sql.add " WHERE id = ?" & $(puts.len + 1)
+  let st = db.prepare(sql)
+  for i, p in puts:
+    if p.real: st.bindFloat(i + 1, p.value)
+    else: st.bindInt(i + 1, int64(p.value))
+  st.bindInt(puts.len + 1, id)
+  discard st.step()
+
+proc moveCount(puts: var seq[Put]; column, err: string; real: bool;
+    value, error, delta: float64) =
+  ## `delta` on a count, kept at zero or above; a deficit goes to its error.
+  let after = value + delta
+  if after >= 0:
+    puts.add Put(column: column, real: real, value: after)
+  else:
+    puts.add Put(column: column, real: real, value: 0)
+    puts.add Put(column: err, real: true, value: error - after)
+
+func fullTemplate(shot: ShotFigures; calls: int): int =
+  ## The named components each call gave when the shot supplied its whole template:
+  ## every call present, each component it has on every call, no other non-killed
+  ## trace. -1 when it did not.
+  let n = calls.float64
+  if calls == 0 or shot.loaded != shot.expected or shot.expected != n: return -1
+  var full = 0
+  for k in 0 ..< 4:
+    let c = shot.figures[FirstComponent + k]
+    if c == n: inc full
+    elif c != 0: return -1
+  result = if full.float64 * n == shot.figures[NonKilled]: full else: -1
+
+func exactShare(shot: ShotFigures; figure, perCall: int; calls: int): float64 =
+  ## What one call gave of `figure` when the whole template says it; NaN when not.
+  result = NaN
+  if perCall >= 0:
+    if figure == NonKilled: result = perCall.float64
+    elif figure == Traces and shot.figures[Traces] == shot.figures[NonKilled]:
+      result = perCall.float64
+    elif figure in FirstComponent ..< FirstComponent + 4: result = 1
+  if shot.expected == 1 and calls == 1: result = shot.figures[figure]
+
+proc moveReceiver(db: Database; id: int64; shot: ShotFigures; sign: float64;
+    calls, perCall: int) =
+  ## One called receiver's move for one shot; see the module's rules.
+  var sql = "SELECT expected_sources, loaded_sources, error_expected, error_loaded"
+  for m in MovedFigures: sql.add ", " & m.r & ", " & m.err
+  let st = db.prepare(sql & " FROM job_receiver WHERE id = ?1")
+  st.bindInt(1, id)
+  doAssert st.step()
+  # a receiver never credited has nothing of this shot to give back
+  if sign < 0 and st.columnIsNull(0): return
+  var puts: seq[Put] = @[]
+  let expected = st.optFloat(0)
+  let counted = if sign < 0: expected else: expected + 1       # the shot counted in
+  var errExpected = st.optFloat(2)
+  if calls.float64 != shot.expected:
+    errExpected += abs(shot.expected - calls.float64) / max(calls, 1).float64
+  puts.moveCount("expected_sources", "error_expected", false, expected, errExpected, sign)
+  if puts[^1].column != "error_expected" and errExpected != st.optFloat(2):
+    puts.add Put(column: "error_expected", real: true, value: errExpected)
+  let loaded = st.optFloat(1)
+  if shot.loaded > 0:
+    if shot.loaded == shot.expected:
+      puts.moveCount("loaded_sources", "error_loaded", false, loaded, st.optFloat(3), sign)
+    else:
+      # the receiver's own totals: exact at its ends, else charged (`statusChange`)
+      let c = statusChange(int64(loaded), int64(expected), int64(sign),
+        st.optFloat(2) + st.optFloat(3))
+      if c.delta != 0:
+        puts.moveCount("loaded_sources", "error_loaded", false, loaded, st.optFloat(3),
+          c.delta.float64)
+      elif c.error > 0:
+        puts.add Put(column: "error_loaded", real: true, value: st.optFloat(3) + c.error)
+  for i, m in MovedFigures:
+    let had = shot.figures[i]
+    if had != 0:
+      let (at, err) = (4 + 2 * i, 5 + 2 * i)
+      let value = st.optFloat(at)
+      let share = shot.exactShare(i, perCall, calls)
+      if share == share:
+        puts.moveCount(m.r, m.err, m.real, value, st.optFloat(err), sign * share)
+      elif counted > 0 and value != 0:
+        puts.add Put(column: m.err, real: true, value: st.optFloat(err) + abs(value) / counted)
+  st.reset()
+  db.write(id, puts)
+
+proc receiverIdAt(db: Database; line, point: float64): int64 =
+  let st = db.prepare("SELECT id FROM job_receiver WHERE line = ?1 AND point = ?2")
+  st.bindFloat(1, line)
+  st.bindFloat(2, point)
+  result = if st.step(): st.columnInt(0) else: -1
+
+proc jobGrid(db: Database): tuple[id: int64; crosslines: int] =
+  let st = db.prepare("SELECT g.id, g.crosslines FROM job_meta m " &
+    "JOIN job_grid g ON g.id = m.grid_id WHERE m.id = 1")
+  if st.step(): result = (st.columnInt(0), int(st.columnInt(1)))
+
+proc moveBins(db: Database; crosslines: int; shot: ShotFigures; sign: float64;
+    calls: openArray[CalledStation]; perCall: int) =
+  ## The shot's template fold off (or on) its bins; see the module's rules.
+  let nonKilled = shot.figures[NonKilled]
+  if nonKilled == 0 or calls.len == 0 or crosslines <= 0: return
+  var perBin = initTable[int, int]()
+  for c in calls:
+    if c.bin >= 0: inc perBin.mgetOrPut(c.bin, 0)
+  var named = 0
+  for k in 0 ..< 4:
+    if shot.figures[FirstComponent + k] > 0: inc named
+  let exact = perCall >= 0
+  let plan = if exact: perCall else: max(named, 1)
+  let share = nonKilled / calls.len.float64 # each call's estimated traces
+  let read = db.prepare("SELECT fold, error_fold, balance FROM job_bin " &
+    "WHERE grid_id = (SELECT grid_id FROM job_meta WHERE id = 1) " &
+    "AND inline = ?1 AND crossline = ?2")
+  let put = db.prepare("INSERT INTO job_bin(grid_id, inline, crossline, fold, error_fold, " &
+    "balance) VALUES((SELECT grid_id FROM job_meta WHERE id = 1), ?1, ?2, ?3, ?4, ?5) " &
+    "ON CONFLICT(grid_id, inline, crossline) DO UPDATE SET fold = excluded.fold, " &
+    "error_fold = excluded.error_fold, balance = excluded.balance")
+  for bin, receivers in perBin:
+    let (inline, crossline) = (int64(bin div crosslines), int64(bin mod crosslines))
+    read.bindInt(1, inline)
+    read.bindInt(2, crossline)
+    var (fold, error, balance) = (0'i64, 0.0, 0.0)
+    if read.step():
+      (fold, error, balance) = (read.columnInt(0), read.columnFloat(1), read.columnFloat(2))
+    read.reset()
+    let moved = int64(plan * receivers)
+    let after = if exact: balance
+                else: balance - sign * (plan.float64 - share) * receivers.float64
+    put.bindInt(1, inline)
+    put.bindInt(2, crossline)
+    put.bindInt(3, fold + int64(sign) * moved)
+    put.bindFloat(4, max(0.0, error + abs(after) - abs(balance)))
+    put.bindFloat(5, after)
+    discard put.step()
+    put.reset()
+
+proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
+  ## Moves each of `flips` on the R rows and the fold, with its calls from `calls`
+  ## (the project's gather kind chooses X or O calls), and moves the count revision.
+  ## Caller holds the transaction, has checked `missingCalls`, and writes the status
+  ## change after, so a removed shot's figures are still there to read.
+  if flips.len == 0: return
+  let receiverKind = db.gatherKind == "receiver"
+  var moved: seq[(ShotFigures, float64, seq[CalledStation], int)] = @[]
+  for f in flips:
+    let at = calls.callsAt(f)
+    doAssert at >= 0, "a flip without its calls"
+    let shot = db.shotFigures(f.time)
+    let sign = if f.toValid: 1.0 else: -1.0
+    let called = if receiverKind: calls.shots[at].viaO else: calls.shots[at].viaX
+    var ids: seq[int64] = @[]
+    var rostered: seq[CalledStation] = @[] # the calls a receiver row holds
+    for c in called:
+      let id = db.receiverIdAt(c.line, c.point)
+      if id >= 0:
+        ids.add id
+        rostered.add c
+    let perCall = shot.fullTemplate(ids.len)
+    for id in ids: db.moveReceiver(id, shot, sign, ids.len, perCall)
+    moved.add (shot, sign, rostered, perCall)
+  if calls.failAfter == 1: raise newException(StoreError, "failing after the receivers")
+  let grid = db.jobGrid
+  if grid.id > 0 and grid.id == calls.grid:
+    for (shot, sign, called, perCall) in moved:
+      db.moveBins(grid.crosslines, shot, sign, called, perCall)
+  db.exec "UPDATE job_meta SET count_revision = count_revision + 1 WHERE id = 1"
+
+proc dropShotCredit*(db: Database) =
+  ## Every shot leaves the table: the R rows' figures, which count valid shots only,
+  ## become unmeasured with their errors, and the fold bins go. The plans
+  ## (`template_sources`) and the files a receiver row lists stay. Moves the count
+  ## revision. Caller holds the transaction.
+  var sql = "UPDATE job_receiver SET expected_sources = NULL, loaded_sources = NULL, " &
+    "error_expected = NULL, error_loaded = NULL"
+  for m in MovedFigures: sql.add ", " & m.r & " = NULL, " & m.err & " = NULL"
+  db.exec sql
+  db.exec "DELETE FROM job_receiver_part"
+  db.exec "DELETE FROM job_bin"
+  db.exec "UPDATE job_meta SET count_revision = count_revision + 1 WHERE id = 1"

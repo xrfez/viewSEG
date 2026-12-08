@@ -139,6 +139,7 @@ type
     shots*: ShotInput ## `joPlanShots`, `joMergeShots`
     answer*: ShotAnswer ## `joMergeShots`
     edit*: ShotEdit ## `joEditShot`
+    calls*: ShotCallSet ## `joMergeShots`, `joEditShot`: the calls of the measured shots moved
     receivers*: seq[JobReceiverRow] ## `joReplaceReceivers`, `joReplaceSurvey`
     totals*: seq[TemplateReceivers] ## `joTemplateReceivers`, `joReplaceSurvey`
     preplot*: Option[SurveyPreplot] ## Ordered station files supplied with a survey fill.
@@ -389,14 +390,17 @@ func planShotsPayload*(input: sink ShotInput): JobPayload =
   ## `planShotMerge` of `input`: what a merge would do, nothing written.
   JobPayload(op: joPlanShots, shots: input)
 
-func mergeShotsPayload*(input: sink ShotInput; answer: sink ShotAnswer): JobPayload =
+func mergeShotsPayload*(input: sink ShotInput; answer: sink ShotAnswer;
+    calls: sink ShotCallSet = ShotCallSet()): JobPayload =
   ## `mergeShotLog` of `input` with `answer`, which a plan of the same input gave
-  ## (`answerShotPlan`).
-  JobPayload(op: joMergeShots, shots: input, answer: answer)
+  ## (`answerShotPlan`), and the `calls` of the measured shots it moves.
+  JobPayload(op: joMergeShots, shots: input, answer: answer, calls: calls)
 
-func editShotPayload*(edit: sink ShotEdit): JobPayload =
-  ## `editShotCell` of `edit`: one cell and its typed field, one transaction.
-  JobPayload(op: joEditShot, edit: edit)
+func editShotPayload*(edit: sink ShotEdit; calls: sink ShotCallSet = ShotCallSet()):
+    JobPayload =
+  ## `editShotCell` of `edit`: one cell and its typed field, and the `calls` of the
+  ## shot when its status change moves it, one transaction.
+  JobPayload(op: joEditShot, edit: edit, calls: calls)
 
 func clearShotsPayload*(): JobPayload =
   ## `clearShotTable`: every shot, its cells and results, and the column catalogue.

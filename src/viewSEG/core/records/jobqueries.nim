@@ -24,6 +24,9 @@
 import std/[algorithm, hashes, options, sets, tables]
 import ../store/db
 import ../shotsort
+import ./jobcountstatus
+
+export jobcountstatus
 
 type
   ShotField* = enum
@@ -108,8 +111,10 @@ type
   ShotMerge* = object
     ## What `mergeShotLog` did. When `committed` is false nothing was written: the
     ## answer no longer fits the input or the table, and `plan` is the question to
-    ## ask again.
+    ## ask again; or, with `needCalls`, the answer fits and the merge needs these
+    ## measured shots' calls (`callsFor`) to move their counts.
     committed*: bool
+    needCalls*: seq[ShotFlip]
     plan*: ShotMergePlan
     added*, removed*, total*: int ## new shots, shots removed, shots in the table after
     revision*: int64 ## the shot table's revision after the commit
@@ -456,7 +461,13 @@ proc writeShots(db: Database; input: ShotInput; s: Staging; remove: bool) =
   db.exec "DROP TABLE shot_col_in"
   db.exec "DROP TABLE shot_cell_in"
 
-proc mergeShotLog*(db: Database; input: ShotInput; answer: ShotAnswer): ShotMerge =
+func movesOf(changes: openArray[ValidityChange]): seq[StatusMove] =
+  for c in changes:
+    result.add StatusMove(time: c.timeUtcUs, wasValid: c.before == svValid,
+      isValid: c.after == svValid)
+
+proc mergeShotLog*(db: Database; input: ShotInput; answer: ShotAnswer;
+    calls = ShotCallSet()): ShotMerge =
   ## Merges `input` into the shot table in one transaction, as `answer` says. A time
   ## already stored keeps its id and its results; the supplied fields and cells are
   ## written (a supplied blank clears), the others keep their values. A new time is
@@ -465,6 +476,9 @@ proc mergeShotLog*(db: Database; input: ShotInput; answer: ShotAnswer): ShotMerg
   ## and results; otherwise they stay. `changes` lists, from the same transaction,
   ## each time whose validity the commit changed: a supplied status that differs, an
   ## insert, a removal. A new shot never takes a removed one's results: it is a new row.
+  ## A measured shot whose validity the merge changes is moved on the R rows and the
+  ## fold in the same transaction (`applyFlips`), with its calls from `calls`; when
+  ## `calls` lacks one, nothing is written and `needCalls` names them.
   ##
   ## The answer must be for this input (`digestOf`), and the table must still lack
   ## the times the answer named: when the revision moved, the missing times are read
@@ -482,18 +496,27 @@ proc mergeShotLog*(db: Database; input: ShotInput; answer: ShotAnswer): ShotMerg
       result = ShotMerge(plan: plan, duplicates: s.duplicates, unreadable: s.unreadable)
     else:
       let removing = answer.remove and plan.missing.len > 0
-      result = ShotMerge(committed: true, plan: plan, added: plan.added,
-        removed: if removing: plan.missing.len else: 0,
-        changes: changesOf(input, s, stored, removing),
-        duplicates: s.duplicates, unreadable: s.unreadable)
-      db.writeShots(input, s, removing)
-      result.total = plan.stored - result.removed + plan.added
-      result.revision = db.shotRevision
+      let changes = changesOf(input, s, stored, removing)
+      let flips = db.flipsOf(movesOf(changes))
+      let lacking = missingCalls(flips, calls)
+      if lacking.len > 0:
+        result = ShotMerge(plan: plan, needCalls: lacking, duplicates: s.duplicates,
+          unreadable: s.unreadable)
+      else:
+        result = ShotMerge(committed: true, plan: plan, added: plan.added,
+          removed: if removing: plan.missing.len else: 0, changes: changes,
+          duplicates: s.duplicates, unreadable: s.unreadable)
+        db.applyFlips(flips, calls)
+        db.writeShots(input, s, removing)
+        result.total = plan.stored - result.removed + plan.added
+        result.revision = db.shotRevision
 
 proc clearShotTable*(db: Database) =
   ## Empties the shot table: every shot with its cells and results, and the column
-  ## catalogue. Moves the shot table's revision.
+  ## catalogue. Moves the shot table's revision. No shot counts any more, so the R
+  ## rows and the fold drop what the shots gave them (`dropShotCredit`).
   db.alone "clearShotTable":
+    db.dropShotCredit()
     db.exec "DELETE FROM job_source"
     db.exec "DELETE FROM shot_column"
     db.exec BumpRevisionSql
@@ -582,9 +605,11 @@ type
     sort*: CellSort ## how `value` sorts, from the map that wrote it; unknown parses again
 
   ShotEdited* = object
-    ## What `editShotCell` did. When `done` is false the shot is no longer in the
-    ## table and nothing was written.
+    ## What `editShotCell` did. When `done` is false nothing was written: the shot is
+    ## no longer in the table, or (`needCalls`) its status change needs the shot's
+    ## calls (`callsFor`) to move its counts.
     done*: bool
+    needCalls*: seq[ShotFlip]
     columnId*: int64 ## the column's `shot_column.id`
     revision*: int64 ## the shot table's revision after the edit
 
@@ -608,12 +633,15 @@ func shotEditProblem*(edit: ShotEdit): string =
   else:
     ""
 
-proc editShotCell*(db: Database; edit: ShotEdit): ShotEdited =
+proc editShotCell*(db: Database; edit: ShotEdit; calls = ShotCallSet()): ShotEdited =
   ## Writes one cell of one shot and the typed field it carries together, in one
   ## transaction, and moves the shot table's revision. A blank `value` removes the
   ## cell; a field the edit carries is written as `typed` holds it (none is NULL),
   ## with its validity for a status. The shot keeps its id, time and results. When
-  ## the shot is gone nothing is written and `done` is false. An edit with a
+  ## the shot is gone nothing is written and `done` is false. A status edit that
+  ## changes a measured shot's validity moves it on the R rows and the fold in the
+  ## same transaction (`applyFlips`), with its calls from `calls`; when `calls` lacks
+  ## them nothing is written and `needCalls` names the shot. An edit with a
   ## `shotEditProblem` raises `StoreError` and writes nothing.
   let why = shotEditProblem(edit)
   if why.len > 0: raise newException(StoreError, why)
@@ -622,7 +650,20 @@ proc editShotCell*(db: Database; edit: ShotEdit): ShotEdited =
     exists.bindInt(1, edit.shot)
     let found = exists.step()
     exists.reset() # an open read would keep the temporary table below from going
-    if found:
+    var flips: seq[ShotFlip] = @[]
+    if found and sfStatus in edit.fields:
+      let was = db.prepare("SELECT time_utc_us, valid FROM job_source WHERE id = ?1")
+      was.bindInt(1, edit.shot)
+      doAssert was.step()
+      let move = StatusMove(time: was.columnInt(0), wasValid: was.columnInt(1) == 1,
+        isValid: edit.typed.valid == 1)
+      was.reset()
+      flips = db.flipsOf([move])
+    let lacking = missingCalls(flips, calls)
+    if lacking.len > 0:
+      result = ShotEdited(needCalls: lacking)
+    elif found:
+      db.applyFlips(flips, calls)
       let add = db.prepare(AddColumnSql)
       add.bindOptText(1, edit.column.role)
       add.bindOptText(2, edit.column.name)

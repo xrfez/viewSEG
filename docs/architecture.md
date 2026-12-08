@@ -124,7 +124,28 @@ figure, in that figure's units. A field with C occurrences in E opportunities is
 k × C/E for k changed ones, or k itself when E is zero. A shot-status change moves a count
 only where the totals determine it, and only while it carries no error. A relation change
 moves no value, only errors. An RMS sum and its weight move together or not at all.
-Nothing calls it yet.
+`jobcountstatus` uses it for a receiver's loaded count.
+
+## Job counts on a shot-status change
+
+`core/records/jobcountstatus` moves the stored counts when a shot's status changes. The
+receiver rows and the fold count valid shots only, so a measured shot (its S row has a
+counted expectation) that an import's merge or a status edit (and its undo or redo) turns
+void, or that a merge removes, comes off them, and one turned valid goes back on, in the
+same transaction as the shot-table write (`mergeShotLog`, `editShotCell`). Which
+receivers a shot calls, and their bins on the job's grid, are found on the write's worker
+(`callsFor`: the union of the X records at the shot's station for a shot-gather job, the
+receivers whose O records call that station for a receiver-gather job). The store names
+the measured shots a write moves; a write sent without their calls writes nothing and
+answers `needCalls`, and the worker asks again with them (at most `CallRounds` times).
+The shot's own totals make a move exact (present at every call or at none; a whole
+template supplied moves its traces, components and fold exactly; a figure it did not have
+moves nothing); otherwise the receivers keep their counts and carry the estimate in their
+errors, and a partial shot's plan moves in its bins with the unknown share in each bin's
+signed balance, which the inverse change takes back. The S rows keep their figures: the
+summaries filter on the current validity. Clear shot log drops every shot's credit
+(`dropShotCredit`): the receivers' counts become unmeasured and the fold bins go; the plans
+and the files a receiver row lists stay. Each move advances the count revision.
 
 ## Job count switches
 
@@ -162,7 +183,8 @@ owner, with the rate added to the errors. Each owner's share is its own row's, s
 the calls that owner makes, so a file of several shots takes each shot's share off the
 receivers that shot calls. The bins lose it under either switch: an overwrite of the other
 side resets its rows, never the bins. A call with no bin is counted as not binned, not
-dropped. A row keeps a signed estimated balance. Nothing calls it yet.
+dropped. A row keeps a signed estimated balance; a shot-status change moves a bin's balance
+(`jobcountstatus`).
 
 One file is committed in one transaction: the links from each owner row to that file, the
 rows on the other side, each field error, the keys reached in the selection (kept only while

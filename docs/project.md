@@ -151,6 +151,18 @@ columns it omits keep their values. A new time is added with no counts. Of two r
 time the first is kept and the other reported; a row whose time cannot be read is skipped
 and counted. The merge says how many shots are new, removed and in the table, and which
 times became valid, void, new or removed.
+
+A shot's status follows the log into the stored job counts (D308). The receiver counts and
+the fold count valid shots only: when an import, a status edit in the grid, or its undo or
+redo turns a counted shot void, or an import removes it, its share comes off the receivers it
+called and off its template's bins in the same write; turned valid again, it goes back on. A
+shot present at all of its calls, or at none, moves exactly; so does the fold of a shot that
+supplied its whole template, and a killed shot moves no fold. Otherwise the counts stay and
+the part that cannot be told goes to the errors beside them (D323), so a void and then a
+restore give the same counts. The shot's own row keeps its figures; Missing and Quality count
+valid shots when they are read. A shot never counted moves nothing, and a new shot at a
+removed shot's time starts with no counts. Clear shot log takes every shot's share off: the
+receivers' counts and the fold are emptied; their plans stay.
 Project > Import shot log stages the file and shows its column map before any plan or write
 (`core/app/shotimport.nim`). Apply accepts the map and the plan is asked; Cancel discards
 the staged file and writes nothing. A remembered map that matches the file and already has
