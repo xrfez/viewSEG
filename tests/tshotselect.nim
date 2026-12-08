@@ -21,8 +21,12 @@
 ## it is removed. Seen to fail: with `carryRows` keeping row numbers, the choice
 ## followed row 1 to time 15; with the gone time kept, the choice held a row after
 ## 20 was removed.
+##
+## Carrying a choice does not walk the table: 200 carries of one row in 100,000
+## shots take far under half a second. Seen to fail: with every shot of the newer
+## view hashed on each carry, "carrying walked the table".
 
-import std/[algorithm, options, os, strutils]
+import std/[algorithm, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[shotlog, shotselect, state, survey]
 import viewSEG/view/maplayers
@@ -139,6 +143,16 @@ proc main*() =
     let removed = carryRows(moved, inserted, viewAt([10'i64, 15, 30]))
     doAssert removed.rows.len == 0, "the choice held " & $removed.rows & " after 20 was removed"
     doAssert removed.revision == 6
+
+  block carrying_a_choice_does_not_walk_the_table:
+    var big: ShotView
+    for i in 0 ..< 100_000: big.rows.add Shot(timeUtcUs: some(int64(i)))
+    let one = ShotRows(log: 0, rows: @[50_000])
+    let started = getMonoTime()
+    for _ in 1 .. 200:
+      doAssert carryRows(one, big, big).rows == @[50_000]
+    let took = (getMonoTime() - started).inMilliseconds
+    doAssert took < 500, "carrying walked the table: " & $took & " ms for 200 carries"
 
   block taken_twice_selects_both_rows:
     var st = initAppState()
