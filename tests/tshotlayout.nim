@@ -4,9 +4,10 @@
 ## opened later does not take it); a project keeps the layout: it comes back after a reopen
 ## and after a restart with other settings, with no import, and an import leaves it as it
 ## is. An agent below keep lays the grid out for this run only; a keep keeps it; with no
-## project and no table there is nothing to lay out. The settings file still writes and
-## reads its layouts back; a column the layout does not know is shown at the end, one that
-## is gone is dropped. The layout never changes the table's rows.
+## project and no table there is nothing to lay out. The settings keep no layout: an older
+## settings file's `(shotLayouts ...)` is skipped without a problem; a column the layout
+## does not know is shown at the end, one that is gone is dropped. The layout never changes
+## the table's rows.
 ##
 ## Seen to fail: with the run's layout written as a keep, `sessionOnly` found it in the
 ## settings; with the widths stored as given, `badWidths` found a NaN width kept.
@@ -55,7 +56,6 @@ proc main*() =
       doAssert st.shotLayout.isDefault
       st.apply Command(kind: ckShotLayout, slogLayout: layoutOf())
       doAssert st.shotLayout == layoutOf()
-      doAssert st.settings.shotLayouts.len == 0, "a run's layout reached the settings"
       doAssert st.takeNotKept
       let keys = st.shotTableView[].catalogueKeys
       let p = st.shotLayout.places(keys, eligibleAll(keys.len))
@@ -91,11 +91,11 @@ proc main*() =
       # another settings folder: the project keeps the layout
       var other = start(root / "config-c")
       other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.shotTableListed and
+      # (its database is that settings folder's: the table is empty there, the layout kept)
+      doAssert other.settle(other.inProject and other.shotTableView != nil and
         other.jobs.active.len == 0)
       doAssert other.shotLayout == layoutOf(), "the project lost the layout: " &
         $other.shotLayout
-      doAssert other.settings.shotLayouts.len == 0
       discard other.shutdown()
 
     block runLayoutStaysOut:
@@ -193,15 +193,19 @@ proc main*() =
       doAssert readProject(swapped, "project.nif", problems).shotLayout.isDefault,
         "the second layout was read"
 
-    block settingsFile:
-      var s = Settings()
-      s.shotLayouts.remember("a\x1fb", layoutOf())
-      s.shotLayouts.remember("c", ShotLayout(sort: @[(name: "c", descending: false)]))
+    block olderSettingsFile:
+      # an older settings file's per-header layouts are not read, and not called a problem
+      var s = Settings(lastProject: "/jobs/a")
+      let text = settingsDocument(s)
+      let at = text.find("(lastProject")
+      doAssert at > 0, text
+      let older = text[0 ..< at] & "(shotLayouts (headers \"a\" (layout (sort \"a\" asc)))) " &
+        text[at .. ^1]
       var problems: seq[string]
-      let back = readSettings(settingsDocument(s), "settings.nif", Settings(), problems)
-      doAssert problems.len == 0, $problems
-      doAssert back.shotLayouts.len == 2 and back.shotLayouts == s.shotLayouts
-      doAssert back.shotLayouts.layoutFor("a\x1fb") == layoutOf()
+      let back = readSettings(older, "settings.nif", Settings(), problems)
+      doAssert problems.len == 0, "an older file's layouts were called a problem: " & $problems
+      doAssert back.lastProject == "/jobs/a", "the settings after the layouts were not read"
+      doAssert "shotLayouts" notin settingsDocument(back), "the layouts were written back"
 
     block badWidths:
       # a width that is NaN, infinite, negative or 1000 or more is stored as 0, in the
@@ -225,12 +229,6 @@ proc main*() =
       for n in parseNif(w.text, "t"):
         if n.kind == nkTree and n.tag == "layout": back = readLayout(n)
       doAssert back == kept, $back
-      var problems: seq[string]
-      var s = Settings()
-      s.shotLayouts.remember("c0\x1fc1", kept)
-      let saved = readSettings(settingsDocument(s), "settings.nif", Settings(), problems)
-      doAssert problems.len == 0, $problems
-      doAssert saved.shotLayouts.layoutFor("c0\x1fc1") == kept
       discard st.shutdown()
 
   echo "tshotlayout: ok"

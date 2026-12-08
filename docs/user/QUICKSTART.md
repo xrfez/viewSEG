@@ -1942,8 +1942,8 @@ holds, how many were removed, how many rows were skipped because their time coul
 read, and the first time the file holds twice (the first row is kept; change the time in the
 file and import it again).
 
-The top line gives the file name, how many rows and columns, and how many problems the
-reader found. A file is read with another column map by importing it again and setting the
+The top line names the shot table and gives how many rows and columns it has and how many
+problems the grid lists. A file is read with another column map by importing it again and setting the
 map in that dialog: the shot log window has no **Columns...** of its own, because the
 program keeps no copy of the file to read again.
 
@@ -2124,10 +2124,12 @@ buttons in the top line, and Ctrl+Z and Ctrl+Y while the window has the focus, u
 redo cell edits (up to 1000). Elsewhere, Ctrl+Z still undoes an edit of the file the
 Seismic window shows. An edit is written to the shot table in the project's database. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose cells hold the text typed.
 **Problems only** keeps rows that have a problem. The **Problems** list names each
-problem by its row in the file; a click shows that row's shot in the grid. A row of the
-file that the shot table does not take (it has no time, or an earlier row has the same
-time) is listed there too, and has no row to show. The top line counts the rows the grid
-has, and those rows left out among the problems.
+problem by its row of the table; a click shows that row's shot in the grid. A row the last
+import left out because an earlier row of its file has the same time is listed there too,
+by its row in the file and the row it repeats ("row 5 of the file: time ... as row 3, not
+in the shot table"), and has no row to show; it stays listed until the next import or
+**Clear shot log**. The top line counts the rows the grid has, and those rows left out among
+the problems. Rows whose time cannot be read are counted in Messages.
 
 **Sort and arrange the columns.** A click on a column's header sorts the rows by it, a second
 click turns the order round, and Shift-click adds a further key: the header shows an arrow
@@ -2153,12 +2155,9 @@ shows the shot table itself, with no log loaded: the same grid, over the table's
 widths, **Filter**, **Problems only**, **Only selected**, **Allow editing**, the follow lines
 and a click choosing the shot on the map. The order, the hidden columns, the widths and the
 sort are kept in the project by those names: they come back when the project is opened
-again, also on another computer or with other settings. A log imported again into the
-project takes that layout over its own columns, by the table's column the log's column is
-imported into (a log's `shot point` mapped to SourcePoint takes SourcePoint's place, width
-and sort), and arranging that log's grid arranges the table's too. Outside a project, and
-while the project's layout is the default, a log takes the settings' last layout for its set
-of headers, so a log read again with the same headers comes back as it was left.
+again, also on another computer or with other settings. An import leaves the layout as it
+is. With no project, the shot table and its layout are for this run only; the settings keep
+no layout.
 
 **Follow the plot**, beside **Allow editing**, starts unticked and is remembered.
 While it is ticked, the grid shows the row of the trace under the pointer, of a

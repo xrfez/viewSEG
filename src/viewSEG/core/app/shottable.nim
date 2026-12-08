@@ -18,8 +18,12 @@
 ## step enters the history only once the store has written it; a new edit clears
 ## redo; the history holds the last `ShotEditCap` steps. A shot's time is its key and
 ## cannot be edited (`TimeNotEditable`).
+##
+## The rows the last import left out because their file holds their time twice (the
+## first row is kept) are kept beside the view (`leftOut`), for the grid's problems,
+## until the next import, a clear, or the project changes.
 
-import std/[algorithm, math, options, sets, strutils]
+import std/[algorithm, math, options, strutils, tables, times]
 import ../[inbox, jobrows, jobs, log, shotfollow, shotlayout, shotlog, shotmap, shotsort,
   survey]
 import ../records/[jobqueries, storeprotocol, storethread]
@@ -44,7 +48,8 @@ type
   ShotTableSink* = ref object
     ## Filled by the load job; read once it has ended.
     table*: ref ShotTableView
-    why*: string ## the store's words when it could not be read
+    why*: string              ## the store's words when it could not be read
+    left*: seq[ShotDuplicate] ## a table for this run only: the rows its file repeated
 
   ShotStep* = object
     ## One cell edit that can be taken back: the shot by its stable id, the column by
@@ -85,6 +90,7 @@ type
     runOnly: bool ## an agent below keep laid the grid out: not what the project keeps
     session: bool ## the view is an import's for this run only: no database holds it
     read: seq[string] ## the shot-log files imports read for this table, each once
+    left: seq[ShotDuplicate] ## the rows the last import left out for a repeated time
 
 const
   ShotEditCap* = 1000 ## steps of the edit history
@@ -152,6 +158,36 @@ func readFiles*(t: ShotTable): lent seq[string] {.inline.} =
   ## The shot-log files imports read for this table (`noteRead`), until it is forgotten:
   ## an export never writes over one of them.
   t.read
+
+proc noteLeftOut*(t: var ShotTable; rows: seq[ShotDuplicate]) =
+  ## Keeps `rows`, those the last import left out for a time its file held twice, in
+  ## place of the ones before (an import that repeats no time clears them).
+  t.left = rows
+
+func leftOut*(t: ShotTable): lent seq[ShotDuplicate] {.inline.} =
+  ## The rows the last import left out for a time its file held twice (`noteLeftOut`).
+  t.left
+
+proc utcWords(us: int64): string =
+  ## `us` (UTC microseconds since 1970) as a date and time to the microsecond.
+  let secs = floorDiv(us, 1_000_000)
+  let micros = us - secs * 1_000_000
+  fromUnix(secs).utc.format("yyyy-MM-dd HH:mm:ss") & "." & align($micros, 6, '0') & " UTC"
+
+proc leftOutWords*(rows: openArray[ShotDuplicate]): string =
+  ## The sentence an import's message gives for `rows` left out for a repeated time,
+  ## naming the first; "" for none.
+  if rows.len == 0: return ""
+  let d = rows[0]
+  result = "Time " & utcWords(d.timeUtcUs) & " is in the file more than once: row " &
+    $d.firstRow & " was kept and row " & $d.row & " left out"
+  if rows.len > 1: result.add " (" & $rows.len & " rows left out in all)"
+  result.add "."
+
+proc leftOutText*(d: ShotDuplicate): string =
+  ## One left-out row as the grid's problems list shows it.
+  "row " & $d.row & " of the file: time " & utcWords(d.timeUtcUs) & " as row " &
+    $d.firstRow & ", not in the shot table"
 
 func view*(t: ShotTable): ref ShotTableView {.inline.} =
   ## The view in force; nil before the first load has ended. Never changed in
@@ -250,16 +286,26 @@ proc loadShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess) =
   t.sink = ShotTableSink()
   t.job = jobs.submit(loadShotTableSpec(), loadShotTableWork(access, t.sink))
 
-proc sessionTable(input: ShotInput; revision: int64): StoredShotTable =
+proc sessionTable(input: ShotInput; revision: int64; left: var seq[ShotDuplicate]):
+    StoredShotTable =
   ## `input` as a table no database holds: the first row of each readable time (as a
-  ## merge keeps), ascending by time; shots and columns are numbered from 1.
+  ## merge keeps), ascending by time; shots and columns are numbered from 1. The rows
+  ## left out for a repeated time are added to `left`.
   result = StoredShotTable(revision: revision, columns: input.columns,
     columnIds: newSeq[int64](input.columns.len))
   for k in 0 ..< input.columns.len: result.columnIds[k] = int64(k + 1)
-  var seen = initHashSet[int64]()
+  var first = initTable[int64, int]()
   var kept: seq[int] = @[]
   for i, row in input.rows:
-    if row.timeUtcUs.isSome and not seen.containsOrIncl(row.timeUtcUs.get): kept.add i
+    if row.timeUtcUs.isSome:
+      let t = row.timeUtcUs.get
+      let at = first.getOrDefault(t, -1)
+      if at >= 0:
+        left.add ShotDuplicate(timeUtcUs: t, firstRow: input.rows[at].inputRow,
+          row: row.inputRow)
+      else:
+        first[t] = i
+        kept.add i
   kept.sort(proc (a, b: int): int = cmp(input.rows[a].timeUtcUs.get,
     input.rows[b].timeUtcUs.get))
   result.rows = newSeqOfCap[ShotRow](kept.len)
@@ -274,7 +320,7 @@ proc sessionTableWork(input: ref ShotInput; revision: int64; sink: ShotTableSink
     if ctx.cancelled: return
     var table: ref ShotTableView
     new table
-    table[] = toShotTableView(sessionTable(input[], revision))
+    table[] = toShotTableView(sessionTable(input[], revision, sink.left))
     sink.table = table
 
 proc holdSessionTable*(t: var ShotTable; jobs: Jobs; input: ref ShotInput) =
@@ -323,6 +369,9 @@ proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsA
   if sink != nil and sink.table != nil:
     if t.current == nil or sink.table.revision >= t.current.revision:
       t.current = sink.table
+      if t.session:
+        t.left = sink.left
+        if sink.left.len > 0: log.add(sevWarning, "shot log", leftOutWords(sink.left))
   elif sink != nil and sink.why.len > 0:
     log.add(sevWarning, "shot log", "The shot table could not be read: " & sink.why & ".")
   if t.again:

@@ -38,6 +38,12 @@
 ## A GPSTB or Time (UTC) cell is the shot's key: a window's or an agent's edit of it is
 ## refused with a message and changes nothing. Seen to fail: with the time-column check
 ## left out of `editShotCellCmd`, "a time cell edit was not refused (a window)".
+## The rows an import left out for a repeated time are the grid's problems until the next
+## import or a clear, with a project and with none. Seen to fail: with a committed merge
+## not keeping them (`tookShotMerge`), "the problems lack the repeated rows: @[]"; with
+## the table for this run not keeping them (`tookShotTable`), "the run's table lacks the
+## repeated rows: @[]"; with Clear shot log keeping them in a project (`clearShotLogCmd`),
+## "Clear shot log kept the repeated rows".
 ## Seen to fail: with a cell sorted by the map in force instead of its stored key,
 ## `writer_format_sort` ordered the shot points `@[2, 4, 1, 0, 3]` (2, 4.5, 10, 1.5,
 ## empty) instead of `@[0, 2, 4, 1, 3]`. With a stored empty key sorted as text, or
@@ -122,13 +128,13 @@ proc said(st: AppState; words: string): bool =
 proc lastSaid(st: AppState): string =
   for e in st.log: result = e.text
 
-proc imported(st: AppState): int =
-  ## The imports the shot table took (each says so once in Messages).
-  st.timesSaid(" imported into the shot table: ")
-
 proc timesSaid(st: AppState; words: string): int =
   for e in st.log:
     if words in e.text: inc result
+
+proc imported(st: AppState): int =
+  ## The imports the shot table took (each says so once in Messages).
+  st.timesSaid(" imported into the shot table: ")
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -688,7 +694,34 @@ proc main*() =
       "skipped: the time could not be read. Time 2021-03-17 "), st.lastSaid
     doAssert st.said(".000000 UTC is in the file more than once: row 1 was kept and row 4 " &
       "left out (2 rows left out in all)."), st.lastSaid
+    proc leftRows(st: AppState): seq[(int, int)] =
+      for d in st.shotTableState.leftOut: result.add (d.row, d.firstRow)
+    doAssert st.leftRows == @[(4, 1), (5, 3)], "the problems lack the repeated rows: " &
+      $st.leftRows
+    let clean = root / "clean.csv"
+    writeFile(clean, Head & "1300000010000000,a\n1300000020000000,c\n")
+    st.apply Command(kind: ckImportShotLog, logPath: clean)
+    doAssert st.settle(st.imported == 2 and st.jobs.active.len == 0)
+    doAssert st.leftRows.len == 0, "a clean import kept the last one's repeats"
+    st.apply Command(kind: ckImportShotLog, logPath: diag)
+    doAssert st.settle(st.imported == 3 and st.jobs.active.len == 0)
+    doAssert st.leftRows.len == 2, $st.leftRows
+    st.apply Command(kind: ckClearShotLog)
+    doAssert st.settle(not st.shotTableListed and st.jobs.active.len == 0), "not cleared"
+    doAssert st.leftRows.len == 0, "Clear shot log kept the repeated rows"
     discard st.shutdown()
+    # with no project the table is for this run: its repeated rows are listed and said too
+    var free = start(root / "config-diag-free")
+    free.apply Command(kind: ckImportShotLog, logPath: diag)
+    doAssert free.settle(free.shotTableListed and free.jobs.active.len == 0), "not shown"
+    doAssert free.leftRows == @[(4, 1), (5, 3)], "the run's table lacks the repeated rows: " &
+      $free.leftRows
+    doAssert free.said(".000000 UTC is in the file more than once: row 1 was kept and row 4 " &
+      "left out (2 rows left out in all)."), free.lastSaid
+    free.apply Command(kind: ckClearShotLog)
+    doAssert free.settle(not free.shotTableListed and free.jobs.active.len == 0)
+    doAssert free.leftRows.len == 0, "Clear shot log kept the run's repeated rows"
+    discard free.shutdown()
 
   block transitions:
     var d = open(root / "transitions.vsdb", RecordsAppId, Migrations)

@@ -308,17 +308,6 @@ proc main*() =
     empty.writeLayout ShotLayout()
     doAssert "layout" notin empty.text
 
-  block savedLayouts:
-    var saved: seq[SavedShotLayout]
-    let l = ShotLayout(sort: @[(name: "A", descending: false)])
-    saved.remember("h1", l)
-    saved.remember("h2", l)
-    saved.remember("h1", ShotLayout(sort: @[(name: "B", descending: false)]))
-    doAssert saved.len == 2 and saved[0].headers == "h1"
-    doAssert saved.layoutFor("h1").sort[0].name == "B"
-    saved.remember("h1", ShotLayout())
-    doAssert saved.len == 1 and saved.layoutFor("h1").isDefault
-
   block bigLog:
     var big = "shot point,t,name\n"
     for i in 0 ..< 200_000:

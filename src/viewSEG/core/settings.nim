@@ -273,8 +273,6 @@ type
     recentProjects*: seq[string] ## the project folders opened last, newest first
     pickerPlaces*: seq[PickerPlace]
       ## where each file or folder picker was last used, by the picker's stable name
-    shotLayouts*: seq[SavedShotLayout]
-      ## the Shot log grid's last layout (columns, widths, sort) for each set of headers
     lastProject*: string ## the project open at the quit; "" for none
     reopenProject*: bool = true ## start with the project open at the quit
     referenceId*: string

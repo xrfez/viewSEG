@@ -1,14 +1,15 @@
 ## The Shot log window: a table of shots and its problems.
 ## Import is Project > Import shot log...; this window opens, docked as a tab,
 ## once a file is chosen, and View shows or hides it. When the project's shot table
-## has rows, the grid, Follow the plot and the map read that table (one list); the
-## loaded log is still what problems and the summary describe. With no log
-## loaded, that grid is the table's own columns, edited by the shot's time. One cell can
+## has rows, the grid, Follow the plot and the map read that table (one list), its own
+## columns, edited by the shot's time. Problems lists the table's faults, then the rows
+## the last import left out because their file holds their time twice. One cell can
 ## be edited at a time, and only while Allow editing is ticked. A shot's time cannot
 ## be edited. Follow the plot, off until ticked, shows the row the plot is on.
 
 import std/[algorithm, math, options, os, strutils, tables]
 from ../../core/numbertext import toFloatGuarded
+from ../../core/records/jobqueries import ShotDuplicate
 import imguin/cimgui
 import parseSEG/survey/sps
 import ../../core/[destwatch, geometry, shotlayout, shotlog, shotlogsps, shotsort, state]
@@ -1017,9 +1018,22 @@ proc problemRow(ui: var ShotLogUi; row: int; text: string; marks: var Marks) =
   igSameLine(0, -1)
   igTextUnformatted(text.cstring, nil)
 
+proc leftOutRow(d: ShotDuplicate; marks: var Marks) =
+  ## One line of the Problems tab for a row of the file the last import left out: it is
+  ## not in the table, so there is no row to show.
+  let line = "file row " & $d.row
+  igBeginDisabled(true)
+  discard igButton(line.cstring, ImVec2_c(x: 0, y: 0))
+  igEndDisabled()
+  marks.mark("shotlog.leftout " & $d.row & " " & $d.firstRow)
+  tip(NotInTableTip)
+  igSameLine(0, -1)
+  igTextUnformatted(d.leftOutText.cstring, nil)
+
 proc drawProblems(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks) =
   let list = st.gridProblems
-  if list.items.len == 0:
+  let left = st.shotTableState.leftOut
+  if list.items.len == 0 and left.len == 0:
     dim(EmptyProblems, t)
     marks.mark("shotlog.noproblems")
     return
@@ -1027,6 +1041,11 @@ proc drawProblems(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks) =
   for k, p in list.items:
     igPushID_Int(cint(k))
     ui.problemRow(p.row, p.text, marks)
+    igPopID()
+  if left.len > ProblemCap: dim(CappedNote, t)
+  for k in 0 ..< min(left.len, ProblemCap):
+    igPushID_Int(cint(list.items.len + k))
+    leftOutRow(left[k], marks)
     igPopID()
 
 proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
@@ -1050,7 +1069,8 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       ui.ensureOrder(st, n)
       let followLine = ui.noteFollow(st, width, n)
       ui.markChosen(st, width, n)
-      var line = shotLogSummary(ShotTableName, n, width, st.gridProblems.count, where)
+      let problems = st.gridProblems.count + st.shotTableState.leftOut.len
+      var line = shotLogSummary(ShotTableName, n, width, problems, where)
       if st.shotTableState.session:
         line.add " · "
         line.add SessionTableNote

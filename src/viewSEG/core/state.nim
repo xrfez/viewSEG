@@ -9340,6 +9340,7 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
   elif state.refuseBelowKeep(cmd): discard
   else:
     state.dropShotLogs()
+    state.shotTable.noteLeftOut(@[])
     if session: state.shotTable.loadShotTable(state.jobs, state.tableAccess)
     elif state.inProject: state.submitShotTableClear()
     state.log.add(sevInfo, "shot log", "The shot log was cleared" &
@@ -9421,8 +9422,7 @@ proc headerNamesOf(log: ShotLog; map: ShotLogMap): seq[string] =
 proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
   ## Remembers the column map a shot log ended with. A read-only project, or
   ## none, remembers nothing. A file with a header name longer than a shot
-  ## log's name, after trimming, is not remembered. Removing a log does not
-  ## call this.
+  ## log's name, after trimming, is not remembered.
   if not state.inProject or state.readOnlyProject: return
   if log.headerTooLong: return
   var kept = LastShotMap()
@@ -9465,6 +9465,7 @@ proc tookShotMerge(state: var AppState; job: JobInfo): bool =
   var done: seq[ShotImported] = @[]
   result = state.shotImport.ended(job, state.jobs, state.log, done)
   for d in done:
+    state.shotTable.noteLeftOut(d.left)
     state.settleShotMap(d.read.log, d.read.map)
     if d.read.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
   if done.len > 0:
@@ -16506,7 +16507,6 @@ proc applyCmdResetSettings(state: var AppState; cmd: Command) =
     s.recentFiles = was.recentFiles # memory, not preferences
     s.recentFolders = was.recentFolders
     s.pickerPlaces = was.pickerPlaces
-    s.shotLayouts = was.shotLayouts
     s.window = was.window
 
 proc applyCmdSort(state: var AppState; cmd: Command) =

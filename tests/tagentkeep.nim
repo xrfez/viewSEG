@@ -660,7 +660,6 @@ proc main*() =
       st.agentLevel = alChange
       st.apply Command(kind: ckShotLayout, origin: coAgent, slogLayout: gridLayout())
       doAssert st.shotLayout == gridLayout(), "the layout is not in effect"
-      doAssert st.settings.shotLayouts.len == 0, "an agent's layout reached the settings"
       doAssert st.takeNotKept
       doAssert st.said("for this run only")
       doAssert st.savedFile(fx.dir / "shot") == project, "the project file changed"
@@ -670,7 +669,7 @@ proc main*() =
       st.apply Command(kind: ckShotLayout, slogLayout: windowLayout)
       doAssert st.shotLayout == windowLayout
       doAssert st.project.doc.shotLayout == windowLayout, "the window's layout was not kept"
-      doAssert st.settings.shotLayouts.len == 0, "the window's layout reached the settings"
+      doAssert st.settingsText(cfg / "shot") == settings, "the window's layout reached the settings"
       st.apply Command(kind: ckEditShotCell, origin: coAgent, logRow: 0,
         logCol: 0, logCell: "NO")
       doAssert st.firstCell == cell, "a cell edit below keep was applied"

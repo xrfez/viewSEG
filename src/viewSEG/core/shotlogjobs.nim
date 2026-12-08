@@ -14,7 +14,7 @@
 ## and does not open the file again.
 
 import std/[os, strutils]
-import filesystem, jobs, project, shotfollow, shotlog, shotlogstore, shotmap, survey
+import filesystem, jobs, project, shotlog, shotlogstore
 import records/jobqueries
 
 const
@@ -28,14 +28,9 @@ type
     ok*: bool
     reason*: string
     log*: ShotLog
-    view*: ShotView
     map*: ShotLogMap
     text*: string ## the text parsed into `log`; the state does not keep another copy
     usedLast*: bool ## the project's last column map was used; a guess leaves this false
-    index*: ref ShotIndex ## the view arranged for follow; nil when there is no log
-    layer*: ref SurveyLayer
-      ## the shots as a map layer (`core/shotmap`), its log's id not set yet; nil when the
-      ## log has no positions
     staged*: ref ShotInput
       ## an import's rows as the shot table's merge input (`shotInput`); nil for the other jobs
 
@@ -103,22 +98,16 @@ proc readCapped(ctx: JobContext; path: string; sink: ShotLogSink): string =
     close(f)
   text
 
-proc boxedIndex(view: ShotView): ref ShotIndex =
-  ## The view arranged for follow. A ref so the UI thread takes it without
-  ## copying the tables.
-  new result
-  result[] = buildShotIndex(view)
-
-proc fill(sink: ShotLogSink; log: ShotLog; view: ShotView; map: ShotLogMap; text: string;
-    usedLast = false) =
+proc fill(sink: ShotLogSink; log: ShotLog; map: ShotLogMap; text: string;
+    staged: ref ShotInput; usedLast = false) =
   if sink != nil:
-    var index: ref ShotIndex = nil
-    var layer: ref SurveyLayer = nil
-    if log != nil:
-      index = boxedIndex(view)
-      layer = shotLayer(view, map)
-    sink.result = ShotLogJobResult(ok: true, log: log, view: view, map: map, text: text,
-      usedLast: usedLast, index: index, layer: layer)
+    sink.result = ShotLogJobResult(ok: true, log: log, map: map, text: text,
+      usedLast: usedLast, staged: staged)
+
+proc stagedInput(log: ShotLog; map: ShotLogMap): ref ShotInput =
+  ## The rows of `log` read with `map`, as the shot table's merge input.
+  new result
+  result[] = shotInput(shots(log, map), map, columnNames(log, map, log.width))
 
 proc clippedHeader(name: string): string =
   ## `name` as a remembered header is compared: ends trimmed, capitals ignored.
@@ -174,14 +163,9 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSin
       var parsed = text
       log = parseShotLog(parsed, used)
     ctx.checkCancelled()
-    let view = shots(log, used)
+    let staged = stagedInput(log, used)
     ctx.checkCancelled()
-    var staged: ref ShotInput = nil
-    new staged
-    staged[] = shotInput(view, used, columnNames(log, used, log.width))
-    ctx.checkCancelled()
-    fill(sink, log, view, used, text, usedLast = usedLast)
-    if sink != nil: sink.result.staged = staged
+    fill(sink, log, used, text, staged, usedLast = usedLast)
 
 proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSink): JobWork =
   ## `importShotLog` that guesses a map when `given` is false.
@@ -196,11 +180,6 @@ proc reparseShotLog*(text: string; map: ShotLogMap; sink: ShotLogSink): JobWork 
     let log = parseShotLog(parsed, map)
     ctx.checkCancelled()
     if log == nil: fail(sink, "The shot log could not be read.")
-    let view = shots(log, map)
+    let staged = stagedInput(log, map)
     ctx.checkCancelled()
-    var staged: ref ShotInput = nil
-    new staged
-    staged[] = shotInput(view, map, columnNames(log, map, log.width))
-    ctx.checkCancelled()
-    fill(sink, log, view, map, text)
-    if sink != nil: sink.result.staged = staged
+    fill(sink, log, map, text, staged)

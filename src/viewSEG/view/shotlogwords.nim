@@ -145,6 +145,8 @@ func followStatus*(a: ShotFollowAnswer; hidden: bool): string =
   result = who & $(a.match.row + 1) & how
   if hidden: result.add HiddenByFilter
 
+const NotInTableTip* = "This row of the file is not in the shot table"
+
 func shotLogSummary*(file: string; rows, columns, problems: int; where: string): string =
   ## The window's top line.
   file & " · " & $rows & " rows · " & $columns & " columns · " & $problems &

@@ -27,8 +27,9 @@
 ## read. Cancel discards the staged file. An import that does not ask for the map
 ## (an agent's) is refused at once when the map it used has no time.
 
-import std/[math, options, strutils, times]
+import std/[options, strutils]
 import ../[command, jobs, log, shotlog, shotlogjobs]
+import shottable
 import ../records/[jobqueries, storeprotocol, storethread]
 
 type
@@ -78,6 +79,7 @@ type
     ## An import whose merge committed: what the caller loads as the shot log.
     name*, source*: string
     read*: ShotLogJobResult
+    left*: seq[ShotDuplicate] ## the rows left out for a time the file held twice
 
   MapOffer* = object
     ## The column map open for a menu import, before any plan or write.
@@ -89,12 +91,6 @@ type
     log*: ShotLog ## the file as read; nil when `open` is false
 
 const LogSource = "shot log"
-
-proc utcWords(us: int64): string =
-  ## `us` (UTC microseconds since 1970) as a date and time to the microsecond.
-  let secs = floorDiv(us, 1_000_000)
-  let micros = us - secs * 1_000_000
-  fromUnix(secs).utc.format("yyyy-MM-dd HH:mm:ss") & "." & align($micros, 6, '0') & " UTC"
 
 func plural(n: int; one, many: string): string =
   $n & " " & (if n == 1: one else: many)
@@ -115,13 +111,7 @@ proc importSummary*(name: string; m: ShotMerge): string =
   if m.unreadable > 0:
     result.add " " & plural(m.unreadable, "row was", "rows were") &
       " skipped: the time could not be read."
-  if m.duplicates.len > 0:
-    let d = m.duplicates[0]
-    result.add " Time " & utcWords(d.timeUtcUs) & " is in the file more than once: row " &
-      $d.firstRow & " was kept and row " & $d.row & " left out"
-    if m.duplicates.len > 1:
-      result.add " (" & plural(m.duplicates.len, "row", "rows") & " left out in all)"
-    result.add "."
+  if m.duplicates.len > 0: result.add " " & leftOutWords(m.duplicates)
 
 proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: ShotMergePlan;
     merge: bool; sink: StoreSink): JobWork =
@@ -275,7 +265,8 @@ proc ended*(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageL
     let m = s.sink.merge
     if m.committed:
       log.add(sevInfo, LogSource, importSummary(s.name, m))
-      done.add ShotImported(name: s.name, source: s.source, read: move s.read)
+      done.add ShotImported(name: s.name, source: s.source, read: move s.read,
+        left: m.duplicates)
       imp.next(jobs)
     elif m.plan.missing.len == 0:
       s.plan = m.plan

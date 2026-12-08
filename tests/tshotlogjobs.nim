@@ -106,9 +106,9 @@ proc main*() =
     doAssert got.st == jsDone, got.error
     doAssert got.sink.result.ok
     doAssert got.sink.result.log.len == 200 and got.sink.result.log.width == 22
-    doAssert got.sink.result.view.rows.len == 200
-    doAssert got.sink.result.view.rows[0].shotPoint == 1000.0
-    doAssert got.sink.result.view.rows[0].fileNumber.get == 5000
+    doAssert got.sink.result.staged.rows.len == 200
+    doAssert got.sink.result.staged.rows[0].shotPoint == some(1000.0)
+    doAssert got.sink.result.staged.rows[0].fileNumber.get == 5000
     doAssert got.sink.result.map.delimiter == dlComma and got.sink.result.map.hasHeader
     doAssert got.sink.result.map.roles[0] == crSequence
     doAssert got.sink.result.map.roles[1] == crFileNumber
@@ -123,8 +123,8 @@ proc main*() =
     doAssert got.st == jsDone, got.error
     doAssert got.sink.result.map.roles[0] == crText
     doAssert got.sink.result.map.roles[1] == crFileNumber
-    doAssert got.sink.result.view.rows[0].fileNumber.get == 5000
-    doAssert got.sink.result.view.rows[0].sequence.isNone
+    doAssert got.sink.result.staged.rows[0].fileNumber.get == 5000
+    doAssert got.sink.result.staged.rows[0].sequence.isNone
 
   block over_the_cap:
     let big = root / "big.csv"
@@ -468,20 +468,24 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: longer)
     doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the long import did not finish"
-    doAssert st.lastMap.roles[1] == crShotPoint, "a long header used the remembered map"
+    # one time in every file: a guess reads "shot" as the shot point, the remembered map as
+    # the sequence (the shot point then stays as stored)
+    doAssert st.shotTableView.view.rows[0].shotPoint == 4.0,
+      "a long header used the remembered map"
     doAssert st.timesSaid(ColumnsAsLast) == said, "a long header said the remembered sentence"
     var longMap = st.lastMap
     longMap.roles[1] = crFileNumber
     # the map is changed by importing the file again with it (a log is not re-mapped)
     st.apply Command(kind: ckImportShotLog, logPath: longer, logMap: longMap, logMapped: true)
     doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
-      st.lastMap.roles[1] == crFileNumber), "the import with the changed map did not finish"
+      st.shotTableView.view.rows[0].fileNumber == some(4'i64)),
+      "the import with the changed map did not finish"
     doAssert st.project.doc.lastShotMap.get.headers[0] == prefix, "a long header was remembered"
     doAssert st.project.doc.lastShotMap.get.map.roles[1] == crSequence,
       "re-mapping a long header was remembered"
     st.apply Command(kind: ckImportShotLog, logPath: other)
     doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0)
-    doAssert st.lastMap.roles[1] == crShotPoint,
+    doAssert st.shotTableView.view.rows[0].shotPoint == 6.0,
       "another long header used the remembered map"
     doAssert st.timesSaid(ColumnsAsLast) == said
     discard st.shutdown()
@@ -507,7 +511,7 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: wide)
     doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the wide import did not finish"
-    doAssert st.shotLogWidth(0) == 5, "the extra column was not read"
+    doAssert st.lastMap.roles.len == 5, "the extra column was not read"
     doAssert st.lastMap.roles[1] == crShotPoint, "an extra column used the remembered map"
     doAssert not st.said(ColumnsAsLast), "a guess said the remembered sentence"
     discard st.shutdown()
