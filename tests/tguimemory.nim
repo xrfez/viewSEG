@@ -19,8 +19,10 @@
 ##   entry goes; the list asked for again while a confirmation is open (an
 ##   entry more, first, written to the database meanwhile) changes nothing
 ##   of what the confirmation takes away;
-## - at the start File memory opens by itself on the compaction plan, which holds the entry
-##   not opened for years (the age limit, 365 days), Messages says so, and nothing goes;
+## - at the start the file shown is still being identified (the job hook holds it) and File
+##   memory opens by itself on the compaction plan: Compact... is dimmed and its tooltip says
+##   why; once the check ends, File memory is on that plan, which holds the entry not opened
+##   for years (the age limit, 365 days), Messages says so, and nothing goes;
 ##   Edit > File memory... closes it;
 ## - Refresh, then Compact... lists the plan (an entry that keeps nothing, which the list
 ##   does not show) and asks first; Compact removes it, the database is rebuilt in place, and
@@ -39,8 +41,9 @@
 ## database holds shown did not happen"; with Compact... sending the command at once
 ## (no confirmation), "Compact... did not happen" (no confirmation came); with the window
 ## not opening on an offer, "File memory opens by itself on the plan did not happen"; with
-## the project's branch of `aboutWords` left out (the database named only), "where it is
-## kept said" failed on the words.
+## Compact... left enabled while a file is still being identified, "Compact... dimmed while
+## a file is being identified did not happen"; with the project's branch of `aboutWords`
+## left out (the database named only), "where it is kept said" failed on the words.
 ##
 ## With `VIEWSEG_SCREENSHOTS=<dir>`, the Edit menu, the window and a
 ## confirmation are saved there as PNG files.
@@ -53,7 +56,7 @@ import viewSEG/core/store/db
 import viewSEG/core/records/schema
 import viewSEG/ui/imgui/app
 import viewSEG/view/memorylist
-import utils/[defaultproj, fixtures, records, waiting]
+import utils/[defaultproj, fixtures, records, steps, waiting]
 
 type
   Step = object
@@ -207,6 +210,25 @@ proc main*() =
           doAssert stored(goneKey) and stored(newerKey),
             "the confirmation removed another entry than the one it named")
 
+    const phase = "reading its first and last bytes"
+    var editClicked = false
+    var itemClicked = false
+    step("the file is still being identified", noop, proc (f: FrameInfo): bool =
+      f.core.sessions.len == 1 and f.core.recordState(path) == rsReading and
+        inStep(phase).len == 1)
+    step("Compact... dimmed while a file is being identified", noop, proc (f: FrameInfo): bool =
+      if f.core.recordState(path) != rsReading or inStep(phase).len == 0: return false
+      if f.markOf("memory").size.x == 0:
+        if f.markOf("menu.File memory...").size.x > 0 and not itemClicked:
+          f.click(f.markOf("menu.File memory...").centre)
+          itemClicked = true
+        elif f.markOf("menu.Edit").size.x > 0 and not editClicked:
+          f.click(f.markOf("menu.Edit").centre)
+          editClicked = true
+        return false
+      result = f.markOf("memory.compact.disabled").size.x > 0 and
+        f.markNames("memory.compact tip").anyIt(IdentifyingWhy in it)
+      if result: releaseStep(phase))
     step("shown", noop, proc (f: FrameInfo): bool =
       f.panel.laidOut and f.core.sessions.len == 1 and f.core.decided(path))
     step("File memory opens by itself on the plan", noop, proc (f: FrameInfo): bool =
@@ -335,10 +357,13 @@ proc main*() =
           failed = steps[at].name & " did not happen"
           f.stop()
 
+    installSteps()
+    holdStep(phase)
     let code = run(RunOptions(persist: true, configDir: some(config),
       logDir: some(fx.dir / "logs"), openPaths: @[path], windowSize: (1600, 1000),
       theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
+    releaseStep(phase)
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name

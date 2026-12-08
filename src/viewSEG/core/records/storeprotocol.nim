@@ -197,6 +197,8 @@ type
     limit*, offset*: int       ## `rqPage`
     seenBefore*: int64         ## `rqPlan`, `rqCompact`
     spare*: seq[ContentId]     ## `rqCompact`: the contents kept whatever the plan says
+    identifying*: bool
+      ## `rqCompact`: a file open now is still being identified (no content id yet); refused
     projectId*: string         ## `rqBackup`, `rqInspect`: the project the copy must belong to
     truncateWal*: bool         ## `rqClose`: checkpoint TRUNCATE before the connection goes
     dropClose*: bool           ## `rqClose`: give up a close still held; the connection stays
@@ -556,11 +558,16 @@ func countsRequest*(store: StoreId): Request =
   ## What `store` holds and the size of its file (`counts`).
   Request(store: store, kind: rqCounts)
 
+const FileIdentifying* = "a file is still being identified: try again when it is ready"
+  ## Why a compaction is refused while a file open now has no content id yet.
+
 func compactRequest*(store: StoreId; planned: seq[ContentId]; seenBefore: int64;
-    spare: seq[ContentId]): Request =
+    spare: seq[ContentId]; identifying = false): Request =
   ## Removes what is left of the plan `planned` (made with `seenBefore`), sparing `spare`,
-  ## then vacuums `store` in place (`compact`, `vacuum`).
-  Request(store: store, kind: rqCompact, ids: planned, seenBefore: seenBefore, spare: spare)
+  ## then vacuums `store` in place (`compact`, `vacuum`). With `identifying`, refused and
+  ## nothing removed (`FileIdentifying`).
+  Request(store: store, kind: rqCompact, ids: planned, seenBefore: seenBefore, spare: spare,
+    identifying: identifying)
 
 func shotsRequest*(store: StoreId): Request =
   ## The whole shot table of `store`, one revision (`readShotTable`).

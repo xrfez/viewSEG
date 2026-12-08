@@ -6968,6 +6968,12 @@ func inUseContents(state: AppState): seq[int64] =
     result.add int64(state.remembered[i].content)
     for c in state.remembered[i].candidates: result.add int64(c.id)
 
+func fileIdentifying*(state: AppState): bool =
+  ## Whether a file open now is still being identified: no content id yet
+  ## (`rsReading`, `rsLookingUp`, `rsChecking`). A compaction is refused meanwhile.
+  for s in state.sessions:
+    if state.remembering(s.path).state in {rsReading, rsLookingUp, rsChecking}: return true
+
 proc forgetFiles(state: var AppState; cmd: Command) =
   ## `ckForgetFiles`: the contents and the edit sets set apart named by their keys
   ## (`recordKey`, `apartKey`: File memory's and the offers' `doc`) are removed from the records
@@ -16992,7 +16998,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.settings.recordsAgeDays, state.inUseContents)
   of ckCompactDatabase:
     state.recordsPage.compact(state.jobs, state.inbox.poster, state.log, state.recordsAccess,
-      cmd, state.inUseContents)
+      cmd, state.inUseContents, state.fileIdentifying)
   of ckForgetFiles: state.forgetFiles(cmd)
   of ckHover:
     # The UI sends a hover on every move, so one on a trace of a file closed

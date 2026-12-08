@@ -2085,8 +2085,11 @@ at least. **Compact...** lists those that keep something (by name, with what is 
 asks first; Compact then removes what the plan still names (a file opened or edited since
 stays), rebuilds the database in place to give the space back (a background job: work goes
 on), and Messages says how many files were forgotten and the size before and after. It is
-refused while a job that writes runs (an import, a backup, a slice), and an agent cannot
-run it. The age limit is a setting, edited at the window's foot (**days: the age limit for
+refused while a file open now is still being identified (its content is not known yet):
+Compact... is dimmed, and the reason is "a file is still being identified: try again when
+it is ready". It is also refused while a job that writes runs (an import, a backup, a
+slice), and an agent cannot run it. The age limit is a setting, edited at the window's foot
+(**days: the age limit for
 compacting**, 365 to begin with, kept in `settings.nif` as `recordsAgeDays`): each time the
 records database opens, the plan is read for it, and when it holds a file not seen for that
 long, Messages says how many and File memory opens on the plan; nothing goes unless you

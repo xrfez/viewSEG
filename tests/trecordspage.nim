@@ -9,8 +9,9 @@
 ##   says what it frees; the file open now, whose content keeps nothing (seen in a run
 ##   before), is not in it;
 ## - a compaction is refused for an agent, for a plan other than the one shown, while a
-##   job that writes runs, for an empty plan and with no database, each in words and
-##   nothing removed; confirmed, it removes the plan, rebuilds the database in place, says
+##   job that writes runs, for an empty plan, with no database, and while a file open now
+##   is still being identified, each in words and nothing removed; the store request is
+##   refused the same way; confirmed, it removes the plan, rebuilds the database in place, says
 ##   so in Messages, and the file open keeps its content;
 ## - the age limit is a setting kept across a restart (365 days to begin with); each open
 ##   of the database with a limit has the plan read by itself, and one holding an older file
@@ -24,16 +25,18 @@
 ## not compared, "a compaction of another plan than the one shown ran"; with the write
 ## jobs not looked at, "a compaction ran beside a job that writes"; with an empty plan not
 ## refused, "an empty plan was compacted"; with the store not compared, "a compaction with
-## no database was not refused"; with `autoLook` not stopping at 0 days, "a plan was made
-## with no age limit"; with the offer not asking for an old file, "a plan with no file older
-## than the limit was offered"; with a look by hand offered too, "a look by hand was
-## offered".
+## no database was not refused"; with the identifying refusal taken out of `compact`,
+## "a file still being identified was compacted"; with it taken out of `compactTurn`,
+## "the store compacted a file still being identified"; with `autoLook` not stopping at 0
+## days, "a plan was made with no age limit"; with the offer not asking for an old file,
+## "a plan with no file older than the limit was offered"; with a look by hand offered too,
+## "a look by hand was offered".
 
 import std/[options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, identity, jobs, state]
 import viewSEG/core/store/db
-import viewSEG/core/records/schema
-import utils/[fixtures, records, waiting]
+import viewSEG/core/records/[schema, storeprotocol, storethread]
+import utils/[fixtures, records, steps, waiting]
 
 var held: Gate ## holds the test's job that writes
 
@@ -158,6 +161,49 @@ proc main*() =
       st.refused(Command(kind: ckCompactDatabase, planRevision: st.recordsPage.planRevision),
         "the compaction plan removes nothing", "an empty plan was compacted", left = 4)
       doAssert st.recordsPage.compactions == 1, "an empty plan was compacted"
+      st.shutdown()
+
+    block still_identifying:
+      # the plan is read first (the file is not open, so its old content is in it); then
+      # the file is shown and its identification held: Compact is refused, in the command
+      # and in the store request, and its edits stay
+      let home = fx.dir / "ident"
+      let path = fx.surveySegy()
+      var modified: Time
+      var kept = EditLists()
+      kept.lists[teKilled] = @[1, 2]
+      let open = seedContentWithChoice(home, quickIdentity(path, modified), path,
+        getTime() - initDuration(days = 800), none(uint64), edits = kept)
+      const phase = "reading its first and last bytes"
+      installSteps()
+      var st = start(home)
+      st.looked()
+      doAssert open in st.recordsPage.plan.mapIt(it.id), "the old content is not in the plan"
+      let shown = st.recordsPage.planRevision
+      holdStep(phase)
+      try:
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert waitUntil((discard st.drainInbox(); inStep(phase).len == 1)),
+          "the identification was not held"
+        doAssert st.recordState(path) == rsReading and st.fileIdentifying
+        st.apply Command(kind: ckCompactDatabase, planRevision: shown)
+        doAssert st.said("Ignored \"compact records database\": " & FileIdentifying),
+          "a file still being identified was compacted"
+        doAssert not st.recordsPage.compacting and st.recordsPage.compactions == 0
+        doAssert editsAt(home, path).lists[teKilled] == @[1, 2], "its edits were removed"
+        doAssert countsIn(home).contents == 1, "a compaction removed the open file"
+        var planned: seq[ContentId] = @[]
+        for r in st.recordsPage.plan: planned.add r.id
+        let access = st.recordsAccess
+        let ans = access.link.ask(compactRequest(access.store, planned,
+          st.recordsPage.planBefore, @[], identifying = true), 30_000)
+        doAssert ans.kind == akUnavailable and ans.why == FileIdentifying,
+          "the store compacted a file still being identified: " & ans.why
+        doAssert editsAt(home, path).lists[teKilled] == @[1, 2],
+          "the store compacted a file still being identified"
+        doAssert countsIn(home).contents == 1, "the store request removed the open file"
+      finally:
+        releaseStep(phase)
       st.shutdown()
 
     block age_limit:

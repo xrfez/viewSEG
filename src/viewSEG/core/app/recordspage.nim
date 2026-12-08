@@ -13,10 +13,12 @@
 ##
 ## The plan (`compactionPlan`) is every content last seen before the age limit and every
 ## content with nothing kept, except the contents files open now are bound to and those
-## a job's file holds. A compaction is refused while a job that writes runs (an import, a
-## backup, a slice, another compaction), for a plan other than the one shown, and for an
-## agent: what is remembered is the user's. The store thread removes only what the plan
-## still holds when it runs (a file opened or edited since stays).
+## a job's file holds. A compaction is refused while a file open now is still being
+## identified (no content id yet: `FileIdentifying`), while a job that writes runs (an
+## import, a backup, a slice, another compaction), for a plan other than the one shown,
+## and for an agent: what is remembered is the user's. The store thread removes only what
+## the plan still holds when it runs (a file opened or edited since stays), and refuses
+## the same way when the request says a file is still being identified.
 
 import std/times
 import ../[command, inbox, jobs, log]
@@ -167,16 +169,23 @@ proc autoLook*(p: var RecordsPage; jobs: var Jobs; to: Poster; access: RecordsAc
   if ageDays <= 0 or access.store == NoStore: return
   p.startLook(jobs, to, access, ageDays, inUse, true)
 
+const IdentifyingWhy* = FileIdentifying
+  ## The window's and the log's words for `FileIdentifying`.
+
 proc compact*(p: var RecordsPage; jobs: var Jobs; to: Poster; log: var MessageLog;
-    access: RecordsAccess; cmd: Command; inUse: openArray[int64]) =
+    access: RecordsAccess; cmd: Command; inUse: openArray[int64]; identifying: bool) =
   ## `ckCompactDatabase`: removes what is left of the plan shown (`cmd.planRevision`),
   ## sparing the contents `inUse`, and rebuilds the database in place, on a job of the
-  ## background lane; its outcome is said in the log. Refused for an agent, with no
+  ## background lane; its outcome is said in the log. Refused for an agent, while a file
+  ## open now is still being identified (`identifying`: no content id yet), with no
   ## database, for another plan than the last one read, for an empty one (a plan that
   ## could not be read is empty), and while a job that writes is queued or running (this
   ## one too).
   if cmd.origin == coAgent:
     log.refuse(cmd, "what is remembered about files is the user's: an agent cannot remove it")
+    return
+  if identifying:
+    log.refuse(cmd, IdentifyingWhy)
     return
   if access.store == NoStore or access.store != p.store:
     log.refuse(cmd, "the records database is not open")

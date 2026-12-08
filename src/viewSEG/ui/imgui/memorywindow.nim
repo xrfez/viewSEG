@@ -12,7 +12,8 @@
 ## database holds: its files, edits, job rows and
 ## size on disk, and what compacting it would remove and give back (`ckLookDatabase`, read
 ## on the store thread); Compact... lists the plan and asks first, then removes it and
-## rebuilds the database in place (`ckCompactDatabase`), and the list is read again. The
+## rebuilds the database in place (`ckCompactDatabase`), and the list is read again. While
+## a file open now is still being identified it is dimmed (`IdentifyingWhy`). The
 ## age limit of the plan is a setting edited here (`Settings.recordsAgeDays`, D150); an
 ## opening of the database whose plan holds a file older than it opens the window.
 ##
@@ -144,11 +145,16 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
       "when they are opened, and the database is rebuilt in place to give the space back. " &
       "The files themselves are not touched; files open now are kept.").cstring)
     igSeparator()
-    if igButton((IconTrash & "  Compact").cstring, ImVec2_c(x: 0, y: 0)):
+    let identifying = st.fileIdentifying
+    igBeginDisabled(identifying)
+    if igButton((IconTrash & "  Compact").cstring, ImVec2_c(x: 0, y: 0)) and not identifying:
       res.commands.add Command(kind: ckCompactDatabase, planRevision: ui.compactPlan)
       igCloseCurrentPopup()
+    igEndDisabled()
     marks.mark("memory.compact.go")
-    tip("Remove what is listed and rebuild the database (a background job; work goes on)")
+    if identifying: marks.mark("memory.compact.go.disabled")
+    tip(if identifying: IdentifyingWhy else:
+      "Remove what is listed and rebuild the database (a background job; work goes on)")
     igSameLine(0, -1)
     if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
         false):
@@ -296,10 +302,15 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
         enabled, marks):
       ui.ask = true
     igSameLine(0, -1)
-    if button(IconTrash & "  Compact...", "memory.compact", "Remove what the compaction " &
-        "plan names and rebuild the database to give the space back; asks first",
-        page.planned and page.plan.len > 0 and not page.compacting, marks) and ui.focus.acts:
+    let identifying = st.fileIdentifying
+    if button(IconTrash & "  Compact...", "memory.compact", if identifying: IdentifyingWhy
+        else: "Remove what the compaction plan names and rebuild the database to give " &
+        "the space back; asks first", page.planned and page.plan.len > 0 and
+        not page.compacting and not identifying, marks) and ui.focus.acts:
       (ui.compactPlan, ui.compactPopup) = (page.planRevision, true)
+    if identifying:
+      marks.mark("memory.compact.disabled")
+      marks.mark("memory.compact tip " & IdentifyingWhy)
     let old = notOpenedFor(rows, int(ui.days))
     if button(IconTrash & "  Remove those not opened for", "memory.old",
         "Forget the files not opened for this many days or more (" & $old.len & " now)",
