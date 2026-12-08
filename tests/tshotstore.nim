@@ -33,6 +33,9 @@
 ## A menu import (`logShowMap`) holds the file at its column map before any plan or
 ## refusal: a guessed time is not written until Apply, a time the guess missed can be
 ## chosen and is then imported, and Cancel writes nothing and leaves the revision.
+## A GPSTB or Time (UTC) cell is the shot's key: a window's or an agent's edit of it is
+## refused with a message and changes nothing. Seen to fail: with the time-column check
+## left out of `editShotCellCmd`, "a time cell edit was not refused (a window)".
 ## Seen to fail, each guard removed alone: the refusal ("a log without a time was not
 ## refused"), the merge at once when nothing is missing (`import_edit_remap`: "the log
 ## was not stored"), the question's number ("a stale answer was taken"), the committed
@@ -263,6 +266,34 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0 and st.roleCol(crSourceId) == note),
       "the re-map did not finish"
     doAssert holdsLater(db, revision), "a re-map of the old log wrote the table"
+    discard st.shutdown()
+
+  block time_cell_is_refused:
+    # the GPSTB cell is the shot's key: a window's and an agent's edit are refused
+    var st = start(root / "config-time")
+    st.apply Command(kind: ckImportShotLog, logPath: csv)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    let gps = st.roleCol(crGpsMicros)
+    doAssert gps >= 0, "no GPSTB column"
+    let time = st.shotCell(0, 0, gps)
+    for origin in [coWindow, coAgent]:
+      let before = st.timesSaid(ShotTimeIsKey)
+      st.apply Command(kind: ckEditShotCell, origin: origin, logIndex: 0, logRow: 0,
+        logCol: gps, logCell: "1300000009000000")
+      doAssert st.timesSaid(ShotTimeIsKey) == before + 1,
+        "a time cell edit was not refused (" & $origin & ")"
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.shotCell(0, 0, gps) == time, "the time cell was edited"
+    let note = st.headerCol("note")
+    var mapped = st.shotLogMap(0)
+    mapped.roles[note] = crTime
+    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: mapped)
+    doAssert st.settle(st.jobs.active.len == 0 and st.roleCol(crTime) == note)
+    let before = st.timesSaid(ShotTimeIsKey)
+    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: note,
+      logCell: "2011-03-13 13:00:00")
+    doAssert st.timesSaid(ShotTimeIsKey) == before + 1, "a Time (UTC) cell edit was not refused"
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotCell(0, 0, note) == "alpha")
     discard st.shutdown()
 
   block no_project:

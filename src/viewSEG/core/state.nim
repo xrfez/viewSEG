@@ -9292,6 +9292,10 @@ const
   ShotLogNotStored* = "The shot log is not stored: no project is open."
   ShotLogEditsDropped* = "The column count changed: the edited cells were dropped."
   ShotLogLineBreak* = "The cell was not changed: it cannot hold a line break."
+  ShotTimeIsKey* = "a shot's time cannot be edited: it is the shot's key. Correct it in " &
+    "the log file and import the file again"
+    ## why an edit of a GPSTB or Time (UTC) cell is ignored (a re-map drops the undo
+    ## history, so no undo or redo reaches one)
   ColumnsAsLast* = "Columns set as in the last shot log."
 
 proc findShot(state: AppState; id: int): int =
@@ -9654,6 +9658,9 @@ proc editShotCellCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
   let loaded = state.shotLogs[cmd.logIndex]
+  if loaded.map.timeKey(cmd.logCol):
+    state.ignore(cmd, ShotTimeIsKey)
+    return
   let before = loaded.log.cell(cmd.logRow, cmd.logCol)
   if not loaded.log.setCell(cmd.logRow, cmd.logCol, cmd.logCell):
     state.log.add(sevWarning, "shot log", ShotLogLineBreak)

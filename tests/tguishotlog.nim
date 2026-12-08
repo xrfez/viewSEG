@@ -40,6 +40,13 @@
 ## A new project's import shows the column map before the log is loaded. A time the guess
 ## misses is chosen as GPSTB and then imported. With the log loaded before Apply,
 ## "the log was loaded before the map was accepted".
+##
+## The GPSTB cell is the shot's key: with editing allowed, a double-click and F2 open no
+## box and Messages says why; Tab from the column before it passes it over (the box moves
+## to a column right of the window's edge, so only the time box's absence is seen). Seen to fail:
+## with the double-click opening the editor, "a double-click opened a box on the time
+## cell"; with F2 opening it, "F2 opened a box on the time cell"; with Tab not passing
+## over the time column, "Tab opened the time cell".
 import std/[algorithm, math, monotimes, options, os, strutils, times, unicode]
 import parseSEG
 import viewSEG/core/[geometry, recordtime, shotlog, state]
@@ -81,6 +88,16 @@ proc edgeRow(f: FrameInfo): int =
   result = -1
   for n in f.markNames("shotlog.edge "):
     return parseInt(n["shotlog.edge ".len .. ^1])
+
+proc cellAt(f: FrameInfo; col: int): Rect =
+  ## Where row 0's cell of column `col` was drawn.
+  for n in f.markNames("shotlog.cell 0 " & $col & " "):
+    return f.markOf(n)
+
+proc refusals(f: FrameInfo): int =
+  ## How many times Messages said a time cell cannot be edited.
+  for e in f.core.log:
+    if ShotTimeIsKey in e.text: inc result
 
 proc summaryLine(f: FrameInfo): string =
   for n in f.markNames("shotlog.summary "):
@@ -350,6 +367,62 @@ proc main*() =
           ("shotlog.cell 0 " & $pointCol & " 1000") in f.markNames("shotlog.cell 0 ") and
             f.core.shotView(0).rows[0].shotPoint == 1000.0
       , 2000)
+      var timeCol = -1
+      var timeAt = vec2(0, 0)
+      var timeText = ""
+      var said = 0
+      step("double-click the time cell", proc (f: FrameInfo) =
+        timeCol = roleCol(f, "GPSTB")
+        timeAt = f.cellAt(timeCol).centre
+        timeText = f.core.shotCell(0, 0, timeCol)
+        said = f.refusals
+        f.moveMouse(timeAt),
+        proc (f: FrameInfo): bool =
+          doAssert timeCol >= 0 and timeText.len > 0, "no GPSTB column"
+          f.doubleClick(timeAt, wait)
+          if f.markOf("shotlog.editbox").size.x > 0:
+            doAssert false, "a double-click opened a box on the time cell"
+          wait > 12 and f.refusals > said and f.core.shotCell(0, 0, timeCol) == timeText)
+      step("F2 on the time cell", proc (f: FrameInfo) =
+        said = f.refusals
+        f.pressKey(skF2, true),
+        proc (f: FrameInfo): bool =
+          if wait == 3: f.pressKey(skF2, false)
+          if f.markOf("shotlog.editbox").size.x > 0:
+            doAssert false, "F2 opened a box on the time cell"
+          wait > 12 and f.refusals > said)
+      var indexAt = vec2(0, 0)
+      var indexText = ""
+      var tabbed = -1
+      step("Tab passes over the time cell", proc (f: FrameInfo) =
+        indexAt = f.cellAt(timeCol - 1).centre
+        indexText = f.core.shotCell(0, 0, timeCol - 1)
+        said = f.refusals
+        tabbed = -1
+        f.moveMouse(indexAt),
+        proc (f: FrameInfo): bool =
+          if tabbed < 0:
+            f.doubleClick(indexAt, wait)
+            if wait > 8 and f.typing and
+                ("shotlog.edittext " & indexText) in f.markNames("shotlog.edittext "):
+              f.pressKey(skTab, true)
+              tabbed = wait
+            return false
+          if wait == tabbed + 1: f.pressKey(skTab, false)
+          let open = f.markNames("shotlog.edittext ")
+          why = $tabbed & " " & $open
+          if ("shotlog.edittext " & timeText) in open:
+            doAssert false, "Tab opened the time cell"
+          # the next column is right of the window's edge: its box is not drawn
+          wait > tabbed + 12 and ("shotlog.edittext " & indexText) notin open and
+            f.refusals == said)
+      step("editing off and on ends that edit", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.allowbox").centre),
+        proc (f: FrameInfo): bool =
+          if wait mod 16 == 8 and f.markNames("shotlog.allowon").len == 0:
+            f.click(f.markOf("shotlog.allowbox").centre)
+          wait > 12 and f.markNames("shotlog.allowon").len > 0 and
+            f.markOf("shotlog.editbox").size.x == 0)
 
       step("Columns...", proc (f: FrameInfo) = f.click(f.markOf("shotlog.columns").centre),
         proc (f: FrameInfo): bool =

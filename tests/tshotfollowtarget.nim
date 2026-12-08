@@ -9,7 +9,8 @@
 ## mrTimeAndNumbers, and delay_matches_time_zero matched row -1. With the
 ## pointer leave falling back at once, pointer_stays_off_the_plot became
 ## file row 0 mrTime, and precedence's leave became signature row 2. With one
-## shared answer, each_log_keeps_its_row's older log was pointer row 1.
+## shared answer, each_log_keeps_its_row's older log was pointer row 1. With the time
+## cell's edit taken, time_cell_edit_is_refused said "a time cell edit moved the answer".
 
 import std/[math, options, os, strutils, times]
 import parseSEG
@@ -324,7 +325,8 @@ proc main*() =
       doAssert a.match.count >= 2, "count " & $a.match.count
       st.shutdown()
 
-    block cell_edit_moves_the_answer:
+    block time_cell_edit_is_refused:
+      # the time is the shot's key: its edit is refused and the answer stays
       var st = initAppState()
       st.openLand()
       let us = timeZeroOf(st, 0)
@@ -340,11 +342,10 @@ proc main*() =
       st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: col,
         logCell: $(us + 120_000_000))
       doAssert st.settle(st.jobs.active.len == 0 and not st.shotLogBusy(0)), "the edit did not finish"
-      st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 1, logCol: col, logCell: $us)
-      doAssert st.settle(st.jobs.active.len == 0 and not st.shotLogBusy(0)), "the second edit did not finish"
-      let after = st.followAnswer(0)
-      doAssert after.match.row == 1, "row " & $after.match.row
-      doAssert after.revision > before.revision, "revision did not move"
+      let same = st.followAnswer(0)
+      doAssert same.match.row == 0 and same.revision == before.revision,
+        "a time cell edit moved the answer: row " & $same.match.row
+      doAssert st.shotCell(0, 0, col) == usText(us), "the time cell was edited"
       st.shutdown()
 
     block removing_the_log:

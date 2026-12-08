@@ -669,16 +669,34 @@ proc listedIndex(ui: ShotLogUi; row, n: int): int =
   elif row in 0 ..< n:
     result = row
 
-proc nextListed(ui: ShotLogUi; row, col, n: int): tuple[row, col: int] =
+proc nextListed(ui: ShotLogUi; row, col, n: int; map: ShotLogMap): tuple[row, col: int] =
   ## The next editable cell after (`row`, `col`) among the columns shown, in the order
   ## shown, or (-1, -1): along the row, then the first column of the next listed row.
-  if ui.visible.len == 0: return (-1, -1)
-  let next = nextInOrder(ui.visible, col)
+  ## A time column of `map` (the shot's key) is passed over.
+  var next = nextInOrder(ui.visible, col)
+  while next >= 0 and map.timeKey(next): next = nextInOrder(ui.visible, next)
   if next >= 0: return (row, next)
+  var first = 0
+  while first < ui.visible.len and map.timeKey(ui.visible[first]): inc first
+  if first >= ui.visible.len: return (-1, -1)
   let at = ui.listedIndex(row, n)
   if at < 0: return (-1, -1)
   if at + 1 >= ui.listedCount(n): return (-1, -1)
-  (ui.listedRow(at + 1), ui.visible[0])
+  (ui.listedRow(at + 1), ui.visible[first])
+
+proc editOrRefuse(ui: var ShotLogUi; st: AppState; i, row, col: int;
+    commands: var seq[Command]) =
+  ## Opens the editor on a cell. A time cell (GPSTB or Time (UTC), the shot's key) gets
+  ## no editor: its unchanged text is sent as an edit, which the core refuses and says why
+  ## in Messages, in the words an agent gets.
+  let text = st.shotCell(i, row, col)
+  if st.shotLogMap(i).timeKey(col):
+    ui.selected = row
+    ui.selectedCol = col
+    commands.add Command(kind: ckEditShotCell, logIndex: i, logRow: row, logCol: col,
+      logCell: text)
+  else:
+    ui.beginEdit(row, col, text)
 
 proc copyRow(st: AppState; i, row, width: int; d: Delimiter) =
   var cells = newSeq[string](width)
@@ -859,7 +877,7 @@ proc commitEdit(ui: var ShotLogUi; i, width, n: int; st: AppState; advance: bool
   commands.add Command(kind: ckEditShotCell, logIndex: i, logRow: row, logCol: col,
     logCell: text)
   if advance:
-    let nxt = ui.nextListed(row, col, n)
+    let nxt = ui.nextListed(row, col, n, st.shotLogMap(i))
     if nxt.row >= 0:
       ui.pending = true
       ui.pendingRow = nxt.row
@@ -1133,7 +1151,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
               result.add ui.chooseRow(row)
             let dbl = ui.allowEditing and igIsItemHovered(0) and
               igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.cint) and ui.focus.acts
-            if dbl: ui.beginEdit(row, c, text)
+            if dbl: ui.editOrRefuse(st, i, row, c, result)
             if differs:
               if igBeginPopupContextItem(nil, ImGui_PopupFlags_MouseButtonRight.cint):
                 if igMenuItem_Bool("Copy", nil, false, true):
@@ -1171,7 +1189,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
       igIsWindowFocused(ImGui_FocusedFlags_RootAndChildWindows.cint) and
       not igGetIO_Nil().WantTextInput and igIsKeyPressed_Bool(ImGui_Key_F2, false):
     ui.scrollTo = ui.selected
-    ui.beginEdit(ui.selected, ui.selectedCol, st.shotCell(i, ui.selected, ui.selectedCol))
+    ui.editOrRefuse(st, i, ui.selected, ui.selectedCol, result)
   igEndChild()
 
 proc drawProblems(ui: var ShotLogUi; st: AppState; i: int; t: Theme; marks: var Marks) =

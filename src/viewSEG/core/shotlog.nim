@@ -2022,6 +2022,11 @@ proc sentinelLists(map: ShotLogMap): tuple[text: seq[string]; val: seq[float64]]
         if parseFloatGuarded(d, n) == d.len and d.len > 0:
           result.val.add n
 
+func timeKey*(map: ShotLogMap; col: int): bool =
+  ## Whether column `col` is mapped as GPSTB or Time (UTC): it holds a shot's time,
+  ## the shot's key, so its cells are not edited in the grid.
+  col >= 0 and col < map.roles.len and map.roles[col] in {crGpsMicros, crTime}
+
 func timeColumn*(map: ShotLogMap): int =
   ## The column mapped to Time (UTC), or -1. A map with several has the first.
   result = -1
