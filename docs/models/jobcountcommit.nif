@@ -1,0 +1,59 @@
+(stmts#Hypothesis: a writer that captured an older generation still commits after Clear,
+ or a cancel (or a timeout, the same stop) asked before the store ask still commits,
+ or an ask already sent is reported not applied.
+ Source: src/viewSEG/core/records/jobcountwrite.nim clearJobCounts and commitInside
+ (generation check) and the selection worker that asks the store only when not
+ cancelled (cancel before the ask sends nothing; after the ask the file counts).
+ Variables: gen current generation; have 1 once the writer has captured; cap the
+ generation it captured; cx 0 not stopped, 1 stopped; asked 1 once the ask was sent;
+ told 0 none, 1 not applied, 2 applied; early 1 when the stop was already set at the
+ check, 2 when it was not; reported 1 once the ask's outcome was told.
+ Switches: Mut 0 no mutation, 1 drop the generation guard, 2 skip the cancel-before
+ check, 3 report a sent ask as not applied. Witness selects the reachability check.
+ Expected: base passes; Witness=(true) fails; Mut=1 fails; Mut=2 fails; Mut=3 fails.#
+  (variables :gen.0. :have.0. :cap.0. :cx.0. :asked.0. :told.0. :early.0. :reported.0.)
+  (assign Mut.0. 0)
+  (assign Witness.0. (false))
+
+  (def :Init.0.
+    (and (prime gen.0. 0) (prime have.0. 0) (prime cap.0. 0) (prime cx.0. 0)
+      (prime asked.0. 0) (prime told.0. 0) (prime early.0. 0) (prime reported.0. 0)))
+
+  (def :Capture.0.#the writer reads the generation before it asks#
+    (and (eq have.0. 0) (eq told.0. 0) (prime have.0. 1) (prime cap.0. gen.0.)))
+
+  (def :Clear.0.#Clear advances the generation before an ask is sent#
+    (and (eq gen.0. 0) (eq asked.0. 0) (eq told.0. 0) (prime gen.0. 1)))
+
+  (def :Stop.0.#cancel, or the ask's timeout, until the outcome is told#
+    (and (eq cx.0. 0) (eq reported.0. 0) (prime cx.0. 1)))
+
+  (def :WriterAsk.0.#the check, then the ask. Mut 1 drops the generation guard.
+    Mut 2 skips the stop check and sends the ask anyway.#
+    (and (eq have.0. 1) (eq told.0. 0) (eq asked.0. 0)
+      (if (and (eq cx.0. 1) (not (eq Mut.0. 2)))
+        (and (prime early.0. 1) (prime told.0. 1) (prime reported.0. 1))
+        (if (and (not (eq cap.0. gen.0.)) (not (eq Mut.0. 1)))
+          (and (prime early.0. 2) (prime told.0. 1) (prime reported.0. 1))
+          (and (prime asked.0. 1) (prime early.0. (if (eq cx.0. 1) 1 2)))))))
+
+  (def :Report.0.#a sent ask counts as applied, even if a stop arrived after it.
+    Mut 3 reports that ask as not applied.#
+    (and (eq asked.0. 1) (eq reported.0. 0)
+      (prime reported.0. 1)
+      (prime told.0. (if (and (eq Mut.0. 3) (eq cx.0. 1)) 1 2))))
+
+  (def :Next.0. (or Capture.0. Clear.0. Stop.0. WriterAsk.0. Report.0.))
+
+  (def :Safe.0.#a stale writer does not apply; a stop before the ask does not apply;
+    a sent ask is reported applied#
+    (and (implies (eq told.0. 2) (eq cap.0. gen.0.))
+      (implies (eq early.0. 1) (lt told.0. 2))
+      (implies (and (eq reported.0. 1) (eq asked.0. 1) (eq early.0. 2)) (eq told.0. 2))))
+
+  (def :Reached.0.#Witness: Clear, then the old writer, rejected#
+    (and (eq gen.0. 1) (eq cap.0. 0) (eq have.0. 1) (eq told.0. 1)))
+
+  (spec (always-stutter Init.0. Next.0.
+    (tuple gen.0. have.0. cap.0. cx.0. asked.0. told.0. early.0. reported.0.)))
+  (check (if Witness.0. (not Reached.0.) Safe.0.)))
