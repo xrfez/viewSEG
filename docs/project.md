@@ -34,8 +34,9 @@ not write a records file in the project folder. Project > Database > Backup, whe
 asks, writes a copy there as `records.vsdb`. A cancel before that copy is in place leaves
 the earlier one. Nothing else writes that copy. Project > Database > Import, when the user
 confirms, replaces this computer's records database with that copy. It overwrites: the
-copy's kills and marks replace this computer's, including queued writes and undo, and they
-are not replayed. Open files show the copy's records without a restart. Nothing is imported
+copy's edits, kills and marks, Treat as choices, shot table, job counts, survey stations,
+station moves and trace rules replace this computer's, including queued writes and undo, and
+they are not replayed. Open files show the copy's records without a restart. Nothing is imported
 on open, close, quit or a timer. Import is off while that copy is still being checked, or
 while the folder does not answer; the check is not on the window's thread. A close that
 does not answer is given up, so the database stays open (or is opened again if the close

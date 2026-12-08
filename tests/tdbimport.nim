@@ -11,6 +11,8 @@
 ## `dropClose`, the timed-out close finished and the store was opened again.
 ## With the held close finished right after `rqClose`, the withdrawal queued behind it
 ## found no database and the import opened the store again (`closeGivesUp`).
+## With the confirmation naming only edits, kills and marks, the check of what it
+## names failed, in the window's question and in the one an agent's import parks.
 
 ## Returning after a copy error or stop leaves the import job marked done.
 import std/[atomics, json, options, os, sequtils, strutils, times]
@@ -124,6 +126,11 @@ proc textOf(raw: string): string =
 
 const Traces = 200
 
+proc namesReplaced(question: string) =
+  for held in ["edits, kills and marks", "Treat as choices", "shot table", "job counts",
+      "survey stations", "station moves", "trace rules"]:
+    doAssert held in question, held & " is not named: " & question
+
 proc main*() =
   doAssert NeedOf[ckImportDatabase] == nKeep
   withFixtures fx:
@@ -142,6 +149,7 @@ proc main*() =
       st.kill 5
       discard st.drainInbox()
       st.backup()
+      namesReplaced(st.importQuestion())
       doAssert 5 in editsIn(copy, a).lists[teKilled], dumpOf(copy)
       st.kill 9
       discard st.drainInbox()
@@ -413,6 +421,7 @@ proc main*() =
       let n = parseJson(asked)
       doAssert n["status"].getStr == "asked", asked
       doAssert "ten minutes" in n["words"].getStr, asked
+      namesReplaced(st.openAsks()[0].words)
       doAssert readFile(st.recordsFile) == before
       doAssert st.answer(n["ask"].getStr, aaOnce) == ""
       st.takeAsks()
