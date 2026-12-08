@@ -7,6 +7,11 @@
 ## grid shows it. The header's menu clears the sort and resets the columns, which brings back the
 ## file's order.
 ##
+## A menu import in a project stops on the column map before the log is loaded, and a log
+## with neither GPSTB nor Time (UTC) is not imported. This log has a GPSTB column, and the
+## import step clicks Apply, then Keep if the table asks. Seen to fail: without that click,
+## "import the log did not happen: shotlog.summary No shot log is loaded".
+##
 ## Seen to fail: with the second key replacing the first, `shiftAddsAKey` saw rows in
 ## the order of the last key alone; with ties listed in the reverse of the file order,
 ## `twoKeys` listed row 5 before row 1; with the sort built every frame,
@@ -37,6 +42,14 @@ proc click(f: FrameInfo; at: Vec2) =
   f.pressMouse(at, true)
   f.pressMouse(at, false)
 
+proc answerImport(f: FrameInfo; n: int) =
+  ## A menu import stops on the column map, then may ask about shots the file lacks.
+  if f.markOf("shotlog.import").size.x > 0:
+    let apply = f.markOf("shotlog.apply")
+    if apply.size.x > 0 and n mod 8 == 0: f.click(apply.centre)
+  elif f.markOf("shotlog.question.keep").size.x > 0 and n mod 8 == 0:
+    f.click(f.markOf("shotlog.question.keep").centre)
+
 proc drawnRows(f: FrameInfo): seq[int] =
   for n in f.markNames("shotlog.row "):
     result.add parseInt(n["shotlog.row ".len .. ^1])
@@ -59,7 +72,11 @@ proc main*() =
     let root = currentSourcePath().parentDir.parentDir
     let log = fx.dir / "sortlog.csv"
     # two rows tie on line 2 and point 5 (rows 0 and 4), two on line 1 and point 9
-    writeFile(log, "line,point,x\n2,5,a\n1,9,b\n2,3,c\n1,7,d\n2,5,e\n1,9,f\n3,1,g\n2,8,h\n")
+    # gpstb is the shot's time: without it a project import is refused and the log never loads
+    writeFile(log, "line,point,x,gpstb\n" &
+      "2,5,a,1300000001000000\n1,9,b,1300000002000000\n2,3,c,1300000003000000\n" &
+      "1,7,d,1300000004000000\n2,5,e,1300000005000000\n1,9,f,1300000006000000\n" &
+      "3,1,g,1300000007000000\n2,8,h,1300000008000000\n")
     let project = fx.dir / "project"
     let shots = root / ".scratch" / "slogtable-shots"
     let sortedShot = shots / "sorted-two-columns.png"
@@ -98,8 +115,9 @@ proc main*() =
     step("import the log", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =
+        f.answerImport(wait)
         why = f.markNames("shotlog.summary ").join("|")
-        "sortlog.csv" in why and "8 rows" in why and f.markNames("shotlog.header ").len == 5
+        "sortlog.csv" in why and "8 rows" in why
       , 2000)
     step("room", proc (f: FrameInfo) =
       f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
@@ -108,7 +126,8 @@ proc main*() =
         why = $f.windowPlace("shotlog") & " " & $f.markNames("shotlog.header ") & " " &
           $f.markOf("shotlog.header SourcePoint")
         f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
-          f.markOf("shotlog.header SourcePoint").size.x > 0)
+          f.markOf("shotlog.header SourcePoint").size.x > 0 and
+          f.markNames("shotlog.header ").len == 6)
     step("the file's order", noop, proc (f: FrameInfo): bool =
       why = $f.drawnRows
       f.drawnRows == @[0, 1, 2, 3, 4, 5, 6, 7] and f.sortLine == "")
@@ -156,8 +175,8 @@ proc main*() =
         if wait == 16: f.pressMouse(b, false)
         why = $f.headerNames & " " & $f.core.shotLayout(0).columns.len
         wait > 18 and f.headerNames == @["Time (UTC)", "status", "x (file)", "line",
-            "SourcePoint"] and
-          f.core.shotLayout(0).columns.len == 3 and f.core.shotLayout(0).columns[0].name == "x" and
+            "SourcePoint", "GPSTB"] and
+          f.core.shotLayout(0).columns.len == 4 and f.core.shotLayout(0).columns[0].name == "x" and
           f.markNames("shotlog.headersort SourcePoint 2 down").len > 0
       , 600)
     step("the sort kept through the move", noop, proc (f: FrameInfo): bool =
@@ -174,7 +193,8 @@ proc main*() =
       proc (f: FrameInfo): bool =
         why = $f.headerNames & " " & f.sortLine & " " & $f.drawnRows
         f.core.project.dir == project and f.core.shotLogCount == 1 and
-          f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint"] and
+          f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint",
+            "GPSTB"] and
           f.sortLine == "line, point -" and f.drawnRows == @[1, 5, 3, 7, 0, 4, 2, 6], 3000)
     step("the header menu", proc (f: FrameInfo) =
       let at = f.markOf("shotlog.header line").centre
@@ -192,7 +212,8 @@ proc main*() =
       proc (f: FrameInfo): bool =
       why = f.sortLine & " " & $f.drawnRows
       f.sortLine == "" and f.drawnRows == @[0, 1, 2, 3, 4, 5, 6, 7] and
-        f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint"])
+        f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint",
+          "GPSTB"])
     step("the header menu again", proc (f: FrameInfo) =
       let at = f.markOf("shotlog.header line").centre
       f.moveMouse(at)
@@ -208,7 +229,8 @@ proc main*() =
     step("Reset columns", proc (f: FrameInfo) = f.click(f.markOf("shotlog.menu.reset").centre),
       proc (f: FrameInfo): bool =
       why = $f.headerNames
-      f.headerNames == @["Time (UTC)", "status", "line", "SourcePoint", "x (file)"] and
+      f.headerNames == @["Time (UTC)", "status", "line", "SourcePoint", "x (file)",
+        "GPSTB"] and
         f.core.shotLayout(0).sort.len == 0)
 
     var at = 0

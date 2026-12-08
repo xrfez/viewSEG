@@ -1,12 +1,14 @@
-## The Columns dialog's Time pattern pick-list, in the running frontend, headless. A log
-## holding Unix microseconds in a column that is not yet a time: choosing Time (UTC) for
-## the column fills in `epoch microseconds` (two clicks), and nothing is read until Apply;
-## the pick-list's items fill the free text box (Unix seconds, then back to Unix
+## The Time pattern pick-list, in the running frontend, headless. A menu import in a
+## project stops on the column map before the log is loaded. The log holds Unix
+## microseconds in a column that is not yet a time: choosing Time (UTC) for the column
+## fills in `epoch microseconds` (two clicks), and nothing is loaded until Apply; the
+## pick-list's items fill the free text box (Unix seconds, then back to Unix
 ## microseconds) and the box stays editable; Apply reads the times.
 ##
-## Seen to fail: with the role choice not filling the pattern, `Time (UTC) for the column` found the box
-## empty; with the pick-list's item not filling the box, `Unix seconds` found the old
-## pattern.
+## Seen to fail: without answering the map, the log stayed unloaded
+## ("shotlog.summary No shot log is loaded"); with the role choice not filling the
+## pattern, `Time (UTC) for the column` found the box empty; with the pick-list's item
+## not filling the box, `Unix seconds` found the old pattern.
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -61,39 +63,33 @@ proc main*() =
       f.keepInMainWindow(),
       proc (f: FrameInfo): bool =
         f.markOf("menu.Project").size.x > 0 and f.windowSize == (1920, 1080))
+    # the start's project (the default) is being opened: import before that skips the map
+    step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
-    step("import the log", proc (f: FrameInfo) =
+    step("the column map", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =
+        if f.markOf("shotlog.import").size.x == 0 and
+            f.markOf("menu.Import shot log...").size.x > 0 and wait mod 8 == 0:
+          f.click(f.markOf("menu.Import shot log...").centre)
+        for n in f.markNames("shotlog.role "):
+          if n.endsWith(" User defined") and stampCol < 0:
+            let c = parseInt(n["shotlog.role ".len .. ^1].split(' ')[0])
+            if c == 1: stampCol = c
         why = f.markNames("shotlog.summary ").join("|")
-        "unixlog.csv" in why and "2 rows" in why
+        f.markOf("shotlog.import").size.x > 0 and stampCol == 1 and
+          f.markOf("shotlog.rolecombo 1").size.x > 0 and f.core.shotLogCount == 0
       , 2000)
-    step("room", proc (f: FrameInfo) =
-      f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
-        "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),
-      proc (f: FrameInfo): bool =
-        f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
-          f.markOf("shotlog.columns").size.x > 0)
     step("no time is read yet", noop, proc (f: FrameInfo): bool =
-      f.core.shotView(0).rows[0].timeUtcUs.isNone)
-    step("Columns...", proc (f: FrameInfo) = f.click(f.markOf("shotlog.columns").centre),
-      proc (f: FrameInfo): bool =
-      if f.markOf("shotlog.presets").size.x == 0 and wait mod 8 == 0:
-        f.click(f.markOf("shotlog.columns").centre)
-      for n in f.markNames("shotlog.role "):
-        if n.endsWith(" User defined") and stampCol < 0:
-          let c = parseInt(n["shotlog.role ".len .. ^1].split(' ')[0])
-          if c == 1: stampCol = c
-      why = $f.markNames("shotlog.role ")
-      stampCol == 1 and f.markOf("shotlog.rolecombo 1").size.x > 0 and wait > 6)
+      f.core.shotLogCount == 0 and f.markOf("shotlog.import").size.x > 0)
     step("Time (UTC) for the column", proc (f: FrameInfo) =
       f.click(f.markOf("shotlog.rolecombo 1").centre),
       proc (f: FrameInfo): bool =
         let item = f.markOf("shotlog.roleitem 1 Time (UTC)")
         if item.size.x > 0 and wait == 4: f.click(item.centre)
         why = f.patternText
-        f.patternText == "epoch microseconds" and f.core.shotView(0).rows[0].timeUtcUs.isNone)
+        f.patternText == "epoch microseconds" and f.core.shotLogCount == 0)
     step("open the pick-list", proc (f: FrameInfo) = f.click(f.markOf("shotlog.presets").centre),
       proc (f: FrameInfo): bool =
       if f.markOf("shotlog.presetitem Unix seconds").size.x == 0 and wait mod 10 == 0:
@@ -119,11 +115,15 @@ proc main*() =
           f.markOf("shotlog.presetitem Unix seconds").size.x == 0)
     step("Apply", proc (f: FrameInfo) = f.click(f.markOf("shotlog.apply").centre),
       proc (f: FrameInfo): bool =
-      if f.markOf("shotlog.apply").size.x > 0 and wait mod 10 == 0:
+      if f.markOf("shotlog.question.keep").size.x > 0 and wait mod 8 == 0:
+        f.click(f.markOf("shotlog.question.keep").centre)
+      elif f.markOf("shotlog.apply").size.x > 0 and wait mod 10 == 0:
         f.click(f.markOf("shotlog.apply").centre)
-      f.core.shotView(0).rows[0].timeUtcUs == some(1_709_251_200_000_000'i64) and
+      why = f.markNames("shotlog.summary ").join("|")
+      f.core.shotLogCount == 1 and "unixlog.csv" in why and "2 rows" in why and
+        f.core.shotView(0).rows[0].timeUtcUs == some(1_709_251_200_000_000'i64) and
         f.core.shotView(0).rows[1].timeUtcUs == some(1_709_251_210_000_000'i64)
-    , 1000)
+    , 2000)
 
     var at = 0
     var started = false
