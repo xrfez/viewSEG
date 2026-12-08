@@ -1191,10 +1191,18 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         var readLog: DiagLog
         template readSamples(t: int) =
           readLog = DiagLog()
-          let x = if correlating: file[].readTraces(t .. t, readLog)
-                  else: file[].readTraces(t .. t)
           # The first read past a cut returns a zero tail and no error.
           # `cutWhy` asks `cutShort` (one fstat) and those samples are not written.
+          # A trace that lies wholly past the cut raises instead, before `cutWhy` is asked.
+          let x =
+            try:
+              if correlating: file[].readTraces(t .. t, readLog)
+              else: file[].readTraces(t .. t)
+            except SegTruncatedError as e:
+              let why = cutWhy(file[])
+              abort(sink, dest, part, claimed, (if why.len > 0: why else: readProblem(e)) & ".",
+                false)
+              raise e # `abort` raises; this line is not reached
           let cut = cutWhy(file[])
           if cut.len > 0:
             abort(sink, dest, part, claimed, cut & ".", false)

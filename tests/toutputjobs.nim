@@ -959,6 +959,33 @@ proc main*() =
       try: removeDir(outDir)
       except OSError: discard
 
+  block cutShortAtTheHeaderOrEmpty:
+    ## A file truncated to its 3600 header bytes, or to nothing, after it was
+    ## opened: the first trace lies wholly past the cut, so its read raises
+    ## before `cutShort` is asked. The job still names the shared words, with
+    ## a full stop, and removes the part file.
+    ## Seen to fail: with the handler in readSamples taken out, the reason was
+    ## parseSEG's words ("trace samples lie past its new end") with no full stop.
+    ## Windows will not shrink a mapped file.
+    when not defined(windows):
+      let outDir = getTempDir() / ("viewseg-cutempty-" & $getCurrentProcessId())
+      createDir(outDir)
+      for cutAt in [3600'i64, 0'i64]:
+        let cutPath = dir / ("cut-to-" & $cutAt & ".sgy")
+        writeSynthetic(cutPath, false, SegyRevision(major: 1, minor: 0))
+        var src = openSeismic(cutPath, keys = true)
+        writeFile(cutPath, readFile(cutPath)[0 ..< int(cutAt)])
+        let dest = outDir / ("cut-to-" & $cutAt & "-out.sgy")
+        let got = runJob(src, cutPath, dest, OutputOptions(), FileEdits(), @[cutPath])
+        doAssert got.st == jsFailed, "a cut file was written at " & $cutAt
+        doAssert got.wrote.reason.startsWith(cutWords(false) & "."),
+          $cutAt & ": " & got.wrote.reason
+        doAssert got.wrote.removed, $cutAt & ": " & got.wrote.reason
+        doAssert not fileExists(dest), "the finished name was left at " & $cutAt
+        src.close()
+      try: removeDir(outDir)
+      except OSError: discard
+
   doAssert readFile(segy) == srcBytes and readFile(segd) == sgdBytes
   dropDirLink(dir / "linked-folder")
   try:
