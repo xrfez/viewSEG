@@ -70,7 +70,7 @@ func readyFor*(c: MapCounts; by: ColourBy; side, component: int): bool =
   ## Whether the copy is of this Colour by question and has been read at least once.
   not c.isNil and c.by == by and c.side == side and c.component == component and c.gen > 0
 
-func stationKey(line, point: float64): (int64, int64) =
+func stationAttrKey(line, point: float64): (int64, int64) =
   (int64(round(line * 1e6)), int64(round(point * 1e6)))
 
 func countSide(n: int): CountSide =
@@ -204,7 +204,7 @@ proc take*(c: MapCounts; ans: Answer): bool =
   c.revision = page.revision
   for row in page.rows:
     if row.line.isNaN or row.point.isNaN: continue
-    c.rows[stationKey(row.line, row.point)] = row
+    c.rows[stationAttrKey(row.line, row.point)] = row
     let look = lookOf(c.by, row, true)
     if look.measured and look.value > c.maxValue: c.maxValue = look.value
   if page.next.isSome: c.cursor = page.next.get
@@ -216,7 +216,7 @@ proc take*(c: MapCounts; ans: Answer): bool =
 proc stationAt*(c: MapCounts; line, point: float64): StationLook =
   ## What the copy says of the station. Not in the copy, or unmeasured, is no stored count.
   if c.isNil or c.by == cbOff: return StationLook(tip: "no stored count")
-  let key = stationKey(line, point)
+  let key = stationAttrKey(line, point)
   if key notin c.rows: return StationLook(tip: "no stored count")
   lookOf(c.by, c.rows[key], true)
 
