@@ -26,7 +26,10 @@
 ## "a reread part add measured an unmeasured expectation". Without rebinding an
 ## unmeasured part fault, "a rewritten part measured an unmeasured fault". Without the
 ## error_non_killed column in writeRow, "unclassified source errors.all.nonKilled": the
-## round trip compares every figure and error of rows from finishJobCountRows.
+## round trip compares every figure and error of rows from finishJobCountRows. Without
+## the charge's NULL rule for a receiver, "a charged removal measured an unmeasured
+## expectation". Without the unchanged-trace check of a subtract, "a subtract left a
+## changed trace count unmeasured".
 
 import std/[options, os, sets, strutils, tables]
 import parseSEG
@@ -202,6 +205,32 @@ proc faultRows(dir: string): tuple[source: JobCountRow; calls: seq[JobCountRow]]
     doAssert key in rows.receivers, "a called receiver has no row"
     result.calls.add rows.receivers[key]
 
+proc partAddRemoved(d: Database; a, b: ContentId; switches: JobSwitches): JobFileResult =
+  ## File `a` counts shot 1000 and receiver 1; file `b` adds receiver 2's part, which
+  ## leaves its expectation unmeasured. Then `b` is removed.
+  var owner = JobCountRow(expected: 2, loaded: 1)
+  owner.all.traces = 1
+  owner.all.nonKilled = 1
+  var first = JobCountRow(expected: 0, loaded: 1)
+  first.all.traces = 1
+  var part = JobCountRow(expected: 4, loaded: 1)
+  part.all.traces = 3
+  let firstKey = JobKeyedRow(line: 1.0, point: 1.0, counts: first)
+  let partKey = JobKeyedRow(line: 2.0, point: 2.0, counts: part)
+  doAssert d.commitJobFile(fileOf(1, 0, 2, a, 0, @[JobKeyedRow(shot: 1000, counts: owner)],
+    @[firstKey], @[], switches)).status == jfsApplied
+  doAssert d.commitJobFile(fileOf(1, 1, 2, b, 0, @[JobKeyedRow(shot: 1000, counts: owner)],
+    @[firstKey, partKey], @[], switches)).status == jfsApplied
+  doAssert d.isNull("SELECT expected_sources FROM job_receiver WHERE line = 2"),
+    "a part add measured an unmeasured expectation"
+  doAssert d.isNull("SELECT error_expected FROM job_receiver WHERE line = 2"),
+    "a part add measured an unmeasured expectation error"
+  let gone = d.removeJobFiles(JobFileRemove(grid: 0, files: @[JobRemoveFile(content: b,
+    readable: true, owners: @[JobKeyedRow(shot: 1000, counts: owner)],
+    destinations: @[firstKey, partKey])]))
+  doAssert gone.len == 1, $gone
+  result = gone[0]
+
 proc storedOf(counts: JobCountRow): JobStoredRow =
   ## The row a commit stores: the figures, each error charged from its figure.
   result = cleanRow(counts)
@@ -286,6 +315,57 @@ proc main*() =
         "a reread part add measured an unmeasured expectation"
       doAssert d.scalar("SELECT traces FROM job_receiver WHERE line = 2") == 4
       discard d
+
+    block unmeasuredRemoved:
+      # Removing the file that added the part leaves its unmeasured expectation and error
+      # NULL. A file appended to a counted shot is removed on the charge path; a file
+      # that replaced nothing on the subtract path.
+      let d = open(dir / "removed.vsdb", RecordsAppId, Migrations)
+      let a = d.content(1)
+      let b = d.content(2)
+      d.shot(1000)
+      d.station(1.0, 1.0)
+      d.station(2.0, 2.0)
+      let charged = partAddRemoved(d, a, b, JobSwitches(sources: jswAppend,
+        receivers: jswAppend))
+      doAssert charged.status == jfsApplied, $charged
+      doAssert d.isNull("SELECT expected_sources FROM job_receiver WHERE line = 2"),
+        "a charged removal measured an unmeasured expectation"
+      doAssert d.isNull("SELECT error_expected FROM job_receiver WHERE line = 2"),
+        "a charged removal measured an unmeasured expectation error"
+      discard d
+
+      # The subtract rule on a fresh, unmeasured receiver row: a subtract of traces alone
+      # measures traces and leaves the expectation and its error NULL.
+      let e = open(dir / "subtracted.vsdb", RecordsAppId, Migrations)
+      e.station(2.0, 2.0)
+      let id = e.scalar("SELECT id FROM job_receiver WHERE line = 2")
+      let stored = e.readRow(1, id)
+      var gone = JobCountRow()
+      gone.all.traces = 3
+      let after = subtractOf(stored.row, gone)
+      e.writeRow(1, id, after, unchangedNulls(stored.missing, stored.row, after))
+      doAssert e.isNull("SELECT expected_sources FROM job_receiver WHERE line = 2"),
+        "a subtract that changed no expectation measured it"
+      doAssert e.isNull("SELECT error_expected FROM job_receiver WHERE line = 2"),
+        "a subtract that changed no expectation measured its error"
+      doAssert not e.isNull("SELECT traces FROM job_receiver WHERE line = 2"),
+        "a subtract left a changed trace count unmeasured"
+      doAssert e.scalar("SELECT traces FROM job_receiver WHERE line = 2") == -3
+      let shrunk = subtractOf(stored.row, JobCountRow(expected: 2))
+      e.writeRow(1, id, shrunk, unchangedNulls(stored.missing, stored.row, shrunk))
+      doAssert e.scalar("SELECT expected_sources FROM job_receiver WHERE line = 2") == -2,
+        "a subtract that changed an expectation left it unmeasured"
+      doAssert e.isNull("SELECT error_expected FROM job_receiver WHERE line = 2"),
+        "a subtract measured an error it did not change"
+      var chargedRow = stored.row
+      charge(chargedRow, JobCountRow(expected: 2))
+      e.writeRow(1, id, chargedRow, unchangedNulls(stored.missing, stored.row, chargedRow))
+      doAssert e.flt("SELECT error_expected FROM job_receiver WHERE line = 2") == 2.0,
+        "a charge left its changed error unmeasured"
+      doAssert e.isNull("SELECT expected_sources FROM job_receiver WHERE line = 2"),
+        "a charge measured an expectation it did not change"
+      discard e
 
     block together:
       let d = open(dir / "one.vsdb", RecordsAppId, Migrations)

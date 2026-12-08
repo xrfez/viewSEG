@@ -15,7 +15,8 @@
 ## non-killed count, and is spread over its own calls. Its old bins come off under
 ## either switch of the other side. A NULL figure is unmeasured. A write stores a
 ## measured figure, a measured zero included, and leaves a figure this action did
-## not measure NULL.
+## not measure NULL. A charge or a subtract measures only the figures it changes, so a
+## change of 0 leaves a figure and its error NULL.
 ##
 ## A remove debits only owners that table attributes the file to, and only their
 ## calls and bins. One part of a split receiver comes off without the called pairs
@@ -363,12 +364,37 @@ func measuredOf(missing: RowNulls; action: JobRowAction; share: JobShare): RowNu
     if share.errors.expected == 0.0:
       result.errors.expected = missing.errors.expected
 
-func afterCharge(missing: RowNulls): RowNulls =
-  ## A charge measures every error and leaves the counts as they were.
-  result = missing
-  result.errors = SideNulls()
+func unchangedFields[T: JobTraceCounts | JobTraceErrors](missing: FieldNulls;
+    before, after: T): FieldNulls =
+  ## A field stays NULL while the write leaves its figure as it was.
+  result.traces = missing.traces and before.traces == after.traces
+  result.unusable = missing.unusable and before.unusable == after.unusable
+  result.nonKilled = missing.nonKilled and before.nonKilled == after.nonKilled
+  result.rmsSum = missing.rmsSum and before.rmsSum == after.rmsSum
+  result.rmsCount = missing.rmsCount and before.rmsCount == after.rmsCount
+  for f in Faults:
+    result.faults[f] = missing.faults[f] and before.faults[f] == after.faults[f]
+
+func unchangedSide[T: JobCountRow | JobRowErrors](missing: SideNulls;
+    before, after: T): SideNulls =
+  result.expected = missing.expected and before.expected == after.expected
+  result.loaded = missing.loaded and before.loaded == after.loaded
+  result.all = unchangedFields(missing.all, before.all, after.all)
   for kind in CompKinds:
-    result.parts[kind].errors = FieldNulls()
+    result.components[kind] = unchangedFields(missing.components[kind],
+      before.components[kind], after.components[kind])
+
+func unchangedNulls(missing: RowNulls; before, after: JobStoredRow): RowNulls =
+  ## What stays unmeasured after a charge or a subtract. It measures the figures and
+  ## errors it changes; one it changes by 0 keeps its NULL.
+  result = missing
+  result.counts = unchangedSide(missing.counts, before.counts, after.counts)
+  result.errors = unchangedSide(missing.errors, before.errors, after.errors)
+  for kind in CompKinds:
+    result.parts[kind].counts = unchangedFields(missing.parts[kind].counts,
+      before.counts.components[kind], after.counts.components[kind])
+    result.parts[kind].errors = unchangedFields(missing.parts[kind].errors,
+      before.errors.components[kind], after.errors.components[kind])
 
 func countsClear(c: JobTraceCounts): bool =
   if c.traces != 0 or c.unusable != 0 or c.rmsCount != 0 or c.rmsSum != 0: return false
@@ -880,10 +906,11 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
     if mixed:
       var charged = read.row
       charge(charged, row.counts)
-      db.writeRow(ownerSide, id, charged, afterCharge(read.missing))
+      db.writeRow(ownerSide, id, charged, unchangedNulls(read.missing, read.row, charged))
     else:
       let incoming = partIncoming(row.counts, others)
-      db.writeRow(ownerSide, id, subtractOf(read.row, incoming), RowNulls())
+      let after = subtractOf(read.row, incoming)
+      db.writeRow(ownerSide, id, after, unchangedNulls(read.missing, read.row, after))
     db.dropLink(ownerSide, id, int64(file.content))
     if others <= 0:
       db.setFlag(ownerSide, id, "owned", 0)
@@ -911,9 +938,10 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
     if reset > step.rev or step.mixed:
       var dest = read.row
       charge(dest, part)
-      db.writeRow(destSide, id, dest, afterCharge(read.missing))
+      db.writeRow(destSide, id, dest, unchangedNulls(read.missing, read.row, dest))
     else:
-      db.writeRow(destSide, id, subtractOf(read.row, part), RowNulls())
+      let after = subtractOf(read.row, part)
+      db.writeRow(destSide, id, after, unchangedNulls(read.missing, read.row, after))
   if grid > 0:
     var incoming = initTable[int, int64]()
     for b in file.bins:
