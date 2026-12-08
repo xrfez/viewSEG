@@ -3,7 +3,8 @@
 ## bins and the revision together. A failure after the owner side leaves nothing.
 ## The same step sent again does not count twice. A selection continues at the next
 ## file not yet committed, and a rebuild adds a known file's bins once. A file an
-## owner skips credits nothing on the other side, row by row and bin by bin.
+## owner skips credits nothing on the other side, row by row and bin by bin. The
+## reached keys last only through their selection.
 ##
 ## Seen to fail: with the commit answered and not applied, "rows, errors, reaches
 ## and bins disagree". Without the transaction, "a failure after the owner side
@@ -12,7 +13,9 @@
 ## "a shot that skipped its file added its bins". With the first replaced shot's
 ## share taken for every destination, "a re-exported two-shot file took one shot's
 ## share off for both". Without the old bins under an overwrite of the other side,
-## "an overwrite of the other side left a replaced shot's bins".
+## "an overwrite of the other side left a replaced shot's bins". Without the prune at
+## a selection's end, "a finished selection kept its reaches"; without it at a new
+## token, "a new selection kept an earlier selection's reaches".
 
 import std/[options, os, strutils, tables]
 import viewSEG/core/store/db
@@ -116,7 +119,7 @@ proc main*() =
         d.scalar("SELECT loaded_sources FROM job_receiver") == 1 and
         d.flt("SELECT error_loaded FROM job_receiver") == 0.0 and
         d.scalar("SELECT count(*) FROM job_owner_file WHERE content_id = " & $int64(a)) == 1 and
-        d.scalar("SELECT count(*) FROM job_reached WHERE token = 1") == 2 and
+        d.scalar("SELECT count(*) FROM job_reached") == 0 and
         d.scalar("SELECT fold FROM job_bin WHERE inline = 0 AND crossline = 1") == 2 and
         d.scalar("SELECT count_revision FROM job_meta") == 1
       doAssert rows, "rows, errors, reaches and bins disagree"
@@ -353,6 +356,35 @@ proc main*() =
       doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 1,
         "an overwrite of the other side left a replaced shot's bins"
       doAssert d.flt("SELECT error_fold FROM job_bin WHERE crossline = 1") == 0.0
+      discard d
+
+    block reachesLastTheSelection:
+      # A selection's reached keys go when it ends or a new selection starts.
+      let d = open(dir / "reach.vsdb", RecordsAppId, Migrations)
+      let a = d.content(1)
+      let b = d.content(2)
+      d.shot(1000)
+      d.shot(2000)
+      d.station(3.0, 4.0)
+      let first = fileOf(1, 0, 2, a, 0, @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1))],
+        @[JobKeyedRow(line: 3.0, point: 4.0, counts: figures(1, 1, 1))], @[])
+      doAssert d.commitJobFile(first).status == jfsApplied
+      doAssert d.scalar("SELECT count(*) FROM job_reached WHERE token = 1") == 2
+      var newer = first
+      newer.token = 2
+      newer.content = b
+      newer.owners = @[JobKeyedRow(shot: 2000, counts: figures(1, 1, 1))]
+      doAssert d.commitJobFile(newer).status == jfsApplied
+      doAssert d.scalar("SELECT count(*) FROM job_reached WHERE token = 1") == 0,
+        "a new selection kept an earlier selection's reaches"
+      doAssert d.scalar("SELECT count(*) FROM job_reached WHERE token = 2") == 2
+      var last = newer
+      last.ordinal = 1
+      last.content = a
+      last.owners = @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1))]
+      doAssert d.commitJobFile(last).status == jfsApplied
+      doAssert d.scalar("SELECT count(*) FROM job_reached") == 0,
+        "a finished selection kept its reaches"
       discard d
   finally:
     removeDir(dir)

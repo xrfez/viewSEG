@@ -346,7 +346,8 @@ CREATE INDEX job_applied_content ON job_applied(content_id);
     ## unmeasured, a 0 is measured. `job_owner_file` is the files an owner row was
     ## counted from (`side` 0 is a shot, 1 a receiver; `owner_id` is that row), so
     ## one owner lists every content and a content lists every owner. `job_reached`
-    ## is a selection's first reach of a row, and `job_applied` the file each
+    ## is a selection's first reach of a row, kept only while that selection runs
+    ## (dropped when it ends or another starts), and `job_applied` the file each
     ## selection step committed. `job_grid` is a fold grid's definition and
   ## `job_bin` its totals per occupied bin, with the error and the signed balance
   ## an inverse change carries. `job_meta` is one row: the gather kind, whether

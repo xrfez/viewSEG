@@ -3,7 +3,8 @@
 ## `COMMIT`; an exception rolls it back). Do not call one from inside a transaction.
 ##
 ## A commit writes the owner and content links, the opposite-side rows, each field
-## error, the reached keys, the fold bins and the count revision together. `decide`
+## error, the reached keys (kept until the selection ends or another starts), the
+## fold bins and the count revision together. `decide`
 ## reads the stored file set from `job_owner_file`. Each destination row and bin
 ## names the owner whose call it is and follows that owner's decision: an owner
 ## that skips the file credits nothing on the other side. Sending the same
@@ -409,6 +410,14 @@ proc isReached(db: Database; token: int64; side, owner: int64): bool =
   st.bindInt(3, owner)
   st.step()
 
+proc pruneReached(db: Database; token: int64; others: bool) =
+  ## Drops the reached keys of every selection but `token` (`others`), or of
+  ## `token` itself: they last only through their selection.
+  let st = db.prepare("DELETE FROM job_reached WHERE token " & (if others: "<>" else: "=") &
+    " ?1")
+  st.bindInt(1, token)
+  discard st.step()
+
 proc appliedContent(db: Database; token: int64; ordinal: int): tuple[found: bool;
     content, revision: int64] =
   let st = db.prepare("SELECT content_id, revision FROM job_applied WHERE token = ?1 " &
@@ -578,6 +587,8 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   elif file.ordinal != 0:
     return JobFileResult(status: jfsRejected, why: "a selection starts at its first file",
       revision: db.selectionRev)
+  else:
+    db.pruneReached(file.token, others = true)
   let rev = db.selectionRev + 1
   let side = sideOf(file.kind)
   let destSide = otherSide(file.kind)
@@ -657,6 +668,8 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   db.putBins(file.grid, bins)
   db.writeMeta(file, rev)
   db.recordApplied(file.token, file.ordinal, int64(file.content), rev)
+  if file.ordinal + 1 >= file.files:
+    db.pruneReached(file.token, others = false)
   JobFileResult(status: jfsApplied, revision: rev)
 
 proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
