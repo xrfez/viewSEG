@@ -169,7 +169,7 @@ CREATE TABLE job_source(
   template_receivers INTEGER,
   expected_receivers INTEGER,
   loaded_receivers INTEGER,
-  traces INTEGER, unusable INTEGER,
+  traces INTEGER, unusable INTEGER, non_killed INTEGER,
   comp_hydrophone INTEGER, comp_vertical INTEGER, comp_inline INTEGER,
   comp_crossline INTEGER,
   fault_header_dead INTEGER, fault_all_zero INTEGER, fault_constant INTEGER,
@@ -181,7 +181,7 @@ CREATE TABLE job_source(
   mixed_append INTEGER NOT NULL DEFAULT 0 CHECK(mixed_append IN (0, 1)),
   contribution_rev INTEGER, reset_rev INTEGER,
   error_template REAL, error_expected REAL, error_loaded REAL,
-  error_traces REAL, error_unusable REAL,
+  error_traces REAL, error_unusable REAL, error_non_killed REAL,
   error_hydrophone REAL, error_vertical REAL, error_inline REAL, error_crossline REAL,
   error_header_dead REAL, error_all_zero REAL, error_constant REAL,
   error_clipped REAL, error_spiky REAL, error_dc_offset REAL,
@@ -221,6 +221,8 @@ ALTER TABLE job_receiver ADD COLUMN error_traces REAL;
 ALTER TABLE job_receiver ADD COLUMN error_unusable REAL;
 ALTER TABLE job_receiver ADD COLUMN error_rms_sum REAL;
 ALTER TABLE job_receiver ADD COLUMN error_rms_count REAL;
+ALTER TABLE job_receiver ADD COLUMN non_killed INTEGER;
+ALTER TABLE job_receiver ADD COLUMN error_non_killed REAL;
 
 CREATE TABLE job_source_part(
   source_id INTEGER NOT NULL REFERENCES job_source(id) ON DELETE CASCADE,
@@ -343,10 +345,12 @@ END;
   ## `job_source_text` holds a shot's cells by `(source_id, column_id)` and goes
   ## with the shot. The result columns of `job_source` and `job_receiver` (the
   ## latter keeps step 2's and gains the rest): planned (`template_*`), counted
-  ## expectation (`expected_*`), loaded, traces, unusable, seen non-killed traces
-  ## per component group (`comp_*`), the seven fault counts, RMS as `rms_sum` and
-  ## `rms_count`, each with its `error_*` in its own units; the owned content
-  ## (`content_id`, and `owned`, which does not depend on a count being zero),
+  ## expectation (`expected_*`), loaded, traces, unusable, the aggregate seen
+  ## non-killed count (`non_killed`, including unclassified traces) and seen
+  ## non-killed traces per component group (`comp_*`), the seven fault counts, RMS
+  ## as `rms_sum` and `rms_count`, each with its `error_*` in its own units; the
+  ## owned content (`content_id`, and `owned`, which does not depend on a count
+  ## being zero),
   ## `mixed_append`, and the revisions `contribution_rev` and `reset_rev`.
   ## `job_source_part` and `job_receiver_part` hold the same figures per component
   ## group (0 hydrophone, 1 vertical, 2 inline, 3 crossline). A NULL count is

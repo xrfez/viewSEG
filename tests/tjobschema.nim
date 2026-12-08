@@ -38,11 +38,12 @@ const
     "valid", "status_text", "status_known", "sequence",
     "file_number", "sail_line", "source_depth", "water_depth", "x", "y", "z",
     "uphole", "source_type", "source_id", "template_receivers", "expected_receivers",
-    "loaded_receivers", "traces", "unusable", "comp_hydrophone", "comp_vertical",
-    "comp_inline", "comp_crossline"] & @Faults & @["rms_sum", "rms_count",
+    "loaded_receivers", "traces", "unusable", "non_killed", "comp_hydrophone",
+    "comp_vertical", "comp_inline", "comp_crossline"] & @Faults & @["rms_sum", "rms_count",
     "content_id", "owned", "mixed_append", "contribution_rev", "reset_rev",
     "error_template", "error_expected", "error_loaded", "error_traces", "error_unusable",
-    "error_hydrophone", "error_vertical", "error_inline", "error_crossline"] &
+    "error_non_killed", "error_hydrophone", "error_vertical", "error_inline",
+    "error_crossline"] &
     @FaultErrors & @["error_rms_sum", "error_rms_count"]
   TextCols = ["source_id", "column_id", "value"]
   ColumnCols = ["id", "role", "name"]
@@ -54,7 +55,8 @@ const
     "error_hydrophone", "error_vertical", "error_inline", "error_crossline",
     "content_id", "expected_sources", "traces", "unusable", "rms_sum", "rms_count",
     "owned", "mixed_append", "contribution_rev", "reset_rev", "error_expected",
-    "error_traces", "error_unusable", "error_rms_sum", "error_rms_count"]
+    "error_traces", "error_unusable", "error_rms_sum", "error_rms_count", "non_killed",
+    "error_non_killed"]
   PartCols = @["traces", "unusable"] & @Faults & @["rms_sum", "rms_count",
     "error_traces", "error_unusable"] & @FaultErrors & @["error_rms_sum",
     "error_rms_count"]

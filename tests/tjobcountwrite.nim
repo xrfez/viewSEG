@@ -17,11 +17,17 @@
 ## a selection's end, "a finished selection kept its reaches"; without it at a new
 ## token, "a new selection kept an earlier selection's reaches". Without the kind
 ## check, "a receiver gather was counted in a shot project"; without the revision
-## check, "a file read against an older shot table was counted".
+## check, "a file read against an older shot table was counted". Without the
+## aggregate non-killed column, "a re-exported unclassified shot doubled its fold".
 
-import std/[options, os, strutils, tables]
+import std/[options, os, sets, strutils, tables]
+import parseSEG
+import processSEG/qc/amplitude
 import viewSEG/core/store/db
 import viewSEG/core/[components, qualityreport]
+from viewSEG/core/relationcheck import JobShotCalls
+from viewSEG/core/shotfollow import queryOfKeys
+from viewSEG/core/shotlog import Shot, ShotView
 import viewSEG/core/records/[jobcountrows, jobcountswitches, jobcountwrite, queries, schema]
 
 proc tempFolder(): string =
@@ -74,8 +80,8 @@ proc figures(expected, loaded, traces: int64; rms = 0.0; weight = 0'i64): JobCou
 proc seen(expected, loaded, traces: int64): JobCountRow =
   ## `figures` with every trace in one named component, as the stored row keeps them.
   result = figures(expected, loaded, traces)
-  result.components[ckVertical].traces = traces
-  result.components[ckVertical].nonKilled = traces
+  result.components[ComponentKind.ckVertical].traces = traces
+  result.components[ComponentKind.ckVertical].nonKilled = traces
 
 proc fileOf(token: int64; ordinal, files: int; content: ContentId; grid: int64;
     owners, destinations: seq[JobKeyedRow]; bins: seq[JobBinDelta];
@@ -97,6 +103,52 @@ proc loadedAt(d: Database; line: float64): int64 =
 
 proc loadedOf(d: Database; time: int64): int64 =
   d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = " & $time)
+
+proc plainRows(dir: string): tuple[source: JobCountRow; calls: seq[JobCountRow]] =
+  ## One shot, four SEG-Y trace-id-1 calls: unclassified, tallied only in `all`.
+  const Time = 1000'i64
+  let log = ShotView(rows: @[Shot(timeUtcUs: some(Time), sourceLine: 5.0, shotPoint: 1.0,
+    fileNumber: some(1'i64))])
+  var roster: seq[StationKey] = @[]
+  var called = JobShotCalls(record: 7)
+  for i in 1..4:
+    roster.add stationKey(20.0, float64(i), 0)
+    called.receivers.incl((20.0, float64(i)))
+  let plan = initJobCountPlan(log, roster, false)
+  let shot = queryOfKeys(some(Time), true, 1.0, 5.0, 1.0, 0)
+  var traces: seq[JobTraceObservation] = @[]
+  for i in 1..4:
+    traces.add JobTraceObservation(keys: TraceKeys(srcLine: 5.0, srcPoint: 1.0,
+      rcvLine: 20.0, rcvPoint: float64(i), status: tsLive, traceCode: 1, component: 1),
+      flags: {afClipped}, rms: some(2.0))
+  var b = initJobCountBuild("plain.sgy", dir)
+  b.addShotGather(plan, shot, called, traces)
+  let rows = b.finishJobCountRows(plan)
+  doAssert Time in rows.sources, "the unclassified gather did not join its shot"
+  result.source = rows.sources[Time]
+  for i in 1..4:
+    let key = stationKey(20.0, float64(i), 0)
+    doAssert key in rows.receivers, "a called receiver has no row"
+    result.calls.add rows.receivers[key]
+
+proc verticalRow(dir: string): tuple[source, call: JobCountRow] =
+  ## One vertical trace with a clip and an RMS, so a part row is written.
+  const Time = 2000'i64
+  let log = ShotView(rows: @[Shot(timeUtcUs: some(Time), sourceLine: 5.0, shotPoint: 1.0,
+    fileNumber: some(2'i64))])
+  let key = stationKey(20.0, 1.0, 0)
+  let plan = initJobCountPlan(log, [key], false)
+  let shot = queryOfKeys(some(Time), true, 2.0, 5.0, 1.0, 0)
+  var called = JobShotCalls(record: 8)
+  called.receivers.incl((20.0, 1.0))
+  let trace = JobTraceObservation(keys: TraceKeys(srcLine: 5.0, srcPoint: 1.0,
+    rcvLine: 20.0, rcvPoint: 1.0, status: tsLive, sensorType: 2, component: 2),
+    flags: {afClipped}, rms: some(3.0))
+  var b = initJobCountBuild("vertical.sgy", dir)
+  b.addShotGather(plan, shot, called, [trace])
+  let rows = b.finishJobCountRows(plan)
+  doAssert Time in rows.sources, "the vertical gather did not join its shot"
+  result = (rows.sources[Time], rows.receivers[key])
 
 proc main*() =
   let dir = tempFolder()
@@ -388,6 +440,80 @@ proc main*() =
       doAssert d.commitJobFile(last).status == jfsApplied
       doAssert d.scalar("SELECT count(*) FROM job_reached") == 0,
         "a finished selection kept its reaches"
+      discard d
+
+    block unclassifiedReplace:
+      # SEG-Y trace id 1 is ckOther. One shot, four calls, counted then re-exported.
+      let d = open(dir / "plain.vsdb", RecordsAppId, Migrations)
+      let g = d.grid()
+      let a = d.content(1)
+      let a2 = d.content(2)
+      let built = plainRows(dir)
+      doAssert built.source.all.nonKilled == 4 and built.source.expected == 4 and
+        built.source.components[ComponentKind.ckVertical].nonKilled == 0,
+        "trace id 1 was classified: " & $built.source.all.nonKilled
+      d.shot(1000)
+      for i in 1..4:
+        d.station(20.0, float64(i))
+      var dests: seq[JobKeyedRow] = @[]
+      for i, call in built.calls:
+        dests.add JobKeyedRow(line: 20.0, point: float64(i + 1), counts: call, bin: 1)
+      let bins = @[JobBinDelta(bin: 1, fold: built.source.all.nonKilled)]
+      var file = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 1000, counts: built.source)],
+        dests, bins)
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.scalar("SELECT non_killed FROM job_source") == 4
+      doAssert not d.isNull("SELECT error_non_killed FROM job_source"),
+        "a measured zero error was left unmeasured"
+      doAssert d.scalar("SELECT non_killed FROM job_receiver WHERE point = 1") == 1
+      doAssert d.scalar("SELECT fault_clipped FROM job_source") == built.source.all.faults[qfClipped]
+      doAssert d.flt("SELECT rms_sum FROM job_source") == built.source.all.rmsSum
+      d.exec "UPDATE job_source SET error_non_killed = 0.25"
+      file.token = 2
+      file.content = a2
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE inline = 0 AND crossline = 1") == 4,
+        "a re-exported unclassified shot doubled its fold"
+      doAssert d.scalar("SELECT non_killed FROM job_receiver WHERE point = 1") == 1,
+        "a re-exported unclassified shot doubled a receiver's non-killed count"
+      doAssert d.flt("SELECT error_non_killed FROM job_receiver WHERE point = 1") == 1.0625,
+        "a replaced owner's non-killed error was not read back"
+      doAssert d.scalar("SELECT traces FROM job_receiver WHERE point = 1") == 1
+      doAssert d.scalar("SELECT fault_clipped FROM job_receiver WHERE point = 1") == 1
+      doAssert d.flt("SELECT rms_sum FROM job_receiver WHERE point = 1") == 2.0
+      discard d
+
+    block componentRoundTrip:
+      # A named component's part figures, written from finishJobCountRows, survive a replace.
+      let d = open(dir / "vertical.vsdb", RecordsAppId, Migrations)
+      let g = d.grid()
+      let a = d.content(1)
+      let a2 = d.content(2)
+      let built = verticalRow(dir)
+      doAssert built.source.components[ComponentKind.ckVertical].traces == 1
+      doAssert built.source.components[ComponentKind.ckVertical].nonKilled == 1
+      d.shot(2000)
+      d.station(20.0, 1.0)
+      let dest = @[JobKeyedRow(line: 20.0, point: 1.0, counts: built.call, bin: 1)]
+      let bins = @[JobBinDelta(bin: 1, fold: built.source.all.nonKilled)]
+      var file = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 2000, counts: built.source)],
+        dest, bins)
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.scalar("SELECT comp_vertical FROM job_source") == 1
+      doAssert d.scalar("SELECT traces FROM job_source_part WHERE component = 1") == 1
+      doAssert d.scalar("SELECT fault_clipped FROM job_source_part WHERE component = 1") == 1
+      doAssert d.flt("SELECT rms_sum FROM job_source_part WHERE component = 1") == 3.0
+      doAssert d.scalar("SELECT rms_count FROM job_source_part WHERE component = 1") == 1
+      file.token = 2
+      file.content = a2
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.scalar("SELECT comp_vertical FROM job_receiver") == 1,
+        "a re-exported component doubled its non-killed count"
+      doAssert d.scalar("SELECT traces FROM job_receiver_part WHERE component = 1") == 1,
+        "a re-exported component doubled its part"
+      doAssert d.scalar("SELECT fault_clipped FROM job_receiver_part WHERE component = 1") == 1
+      doAssert d.flt("SELECT rms_sum FROM job_receiver_part WHERE component = 1") == 3.0
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE inline = 0 AND crossline = 1") == 1
       discard d
 
     block inputsChecked:

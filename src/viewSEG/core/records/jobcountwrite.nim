@@ -11,8 +11,9 @@
 ## selection step again writes nothing. A selection continues at the next step not
 ## yet committed.
 ##
-## A replaced owner's old share comes from that owner's row and is spread over its
-## own calls. Its old bins come off under either switch of the other side.
+## A replaced owner's old share comes from that owner's row, including the aggregate
+## non-killed count, and is spread over its own calls. Its old bins come off under
+## either switch of the other side.
 ##
 ## A remove debits only owners that table attributes the file to, and only their
 ## calls and bins. One part of a split receiver comes off without the called pairs
@@ -219,7 +220,7 @@ proc readRow(db: Database; side, id: int64): JobStoredRow =
     "error_loaded, error_traces, error_unusable, error_hydrophone, error_vertical, " &
     "error_inline, error_crossline, error_header_dead, error_all_zero, error_constant, " &
     "error_clipped, error_spiky, error_dc_offset, error_non_finite, error_rms_sum, " &
-    "error_rms_count FROM " & tableOf(side) & " WHERE id = ?1")
+    "error_rms_count, non_killed, error_non_killed FROM " & tableOf(side) & " WHERE id = ?1")
   st.bindInt(1, id)
   if not st.step():
     return
@@ -243,7 +244,9 @@ proc readRow(db: Database; side, id: int64): JobStoredRow =
     inc at
   result.errors.all.faults = st.readFaultErr(at)
   result.errors.all.rmsSum = st.fOr0(at); inc at
-  result.errors.all.rmsCount = st.fOr0(at)
+  result.errors.all.rmsCount = st.fOr0(at); inc at
+  result.counts.all.nonKilled = st.nOr0(at); inc at
+  result.errors.all.nonKilled = st.fOr0(at)
   let parts = db.prepare("SELECT component, traces, unusable, fault_header_dead, " &
     "fault_all_zero, fault_constant, fault_clipped, fault_spiky, fault_dc_offset, " &
     "fault_non_finite, rms_sum, rms_count, error_traces, error_unusable, " &
@@ -289,8 +292,8 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow) =
     "error_loaded=?19, error_traces=?20, error_unusable=?21, error_hydrophone=?22, " &
     "error_vertical=?23, error_inline=?24, error_crossline=?25, error_header_dead=?26, " &
     "error_all_zero=?27, error_constant=?28, error_clipped=?29, error_spiky=?30, " &
-    "error_dc_offset=?31, error_non_finite=?32, error_rms_sum=?33, error_rms_count=?34 " &
-    "WHERE id=?35")
+    "error_dc_offset=?31, error_non_finite=?32, error_rms_sum=?33, error_rms_count=?34, " &
+    "non_killed=?35, error_non_killed=?36 WHERE id=?37")
   var at = 1
   st.bindInt(at, row.counts.expected); inc at
   st.bindInt(at, row.counts.loaded); inc at
@@ -312,6 +315,8 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow) =
   st.bindFaultErr(at, row.errors.all.faults)
   st.bindFloat(at, row.errors.all.rmsSum); inc at
   st.bindFloat(at, row.errors.all.rmsCount); inc at
+  st.bindInt(at, row.counts.all.nonKilled); inc at
+  st.bindFloat(at, row.errors.all.nonKilled); inc at
   st.bindInt(at, id)
   discard st.step()
   let del = db.prepare("DELETE FROM " & partTable(side) & " WHERE " & idColumn(side) &
