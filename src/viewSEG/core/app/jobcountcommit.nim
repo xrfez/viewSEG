@@ -1,32 +1,25 @@
-## Commits a staged selection of job counts, or clears them, through the store
-## thread. The policy decides before any ask. A cancel before the ask sends
-## nothing. After the ask is handed, a timeout counts as applied: the store still
-## runs a request it was given. A failure of one file is recorded and the later
-## files are still asked. The worker names its phase before the first ask
-## (`CommitPhase`, `ClearPhase`) and after each file's (`FileSentPhase`), so a job
-## hook can hold it there; nothing in the plan does.
+## Commits an add of job counts, or clears them, through the store thread. The
+## add is fed one file at a time (`AddFeed`): a cancel before that file's ask
+## sends nothing, and an unreadable file is recorded and not asked. After an ask
+## is handed, a timeout counts as applied: the store still runs a request it was
+## given. A failure of one file is recorded and the later files are still asked.
+## The worker names its phase before the first ask (`CommitPhase`, `ClearPhase`)
+## and after each file's (`FileSentPhase`), so a job hook can hold it there.
 
 import std/strutils
 import ../jobs
 import ../records/[jobcountswitches, jobcountwrite, storeprotocol, storethread]
 
 type
-  JobCountMember* = object
-    ## One file of a captured selection. `readable` false is recorded and not asked.
-    commit*: JobFileCommit
-    readable*: bool
+  AddStep* = object
+    ## One file of an add, as the producer yields it. `readable` false is recorded
+    ## and not asked; it is not numbered.
     path*: string
+    readable*: bool
+    commit*: JobFileCommit
 
-  JobCountPlan* = object
-    ## The selection captured for one commit. `kind` is "shot" or "receiver".
-    ## `generation` and `shotRevision` are what the files were read at. `changed`
-    ## is set when an input moved after the capture.
-    kind*: string
-    mixed*: bool
-    changed*: bool
-    generation*: int64
-    shotRevision*: int64
-    members*: seq[JobCountMember]
+  AddFeed* = proc (): tuple[step: AddStep, done: bool] {.gcsafe.}
+    ## The next file, or `done` when the selection is finished. Called once per file.
 
   FileOutcome* = object
     ## What one file of a commit came to.
@@ -50,9 +43,12 @@ type
   StopAsk* = proc (): bool {.gcsafe.}
   SentNote* = proc () {.gcsafe.}
 
-  CountSink* = ref object
+  CountSinkObj* = object
     ## What the worker fills. The UI thread reads it after the job has ended.
+    ## `usedSpec` is the grid the add binned on, when it had one.
     run*: JobCountRun
+    usedSpec*: JobGridSpec
+  CountSink* = ref CountSinkObj
 
 const
   AddJobCountsTitle* = "Add the job counts"
@@ -73,32 +69,23 @@ func askApplied*(kind: AnswerKind; wrote: bool): bool =
   ## came after it was handed and the store still runs it.
   kind == akTimeout or (kind == akOk and wrote)
 
-func needsConfirm*(plan: JobCountPlan): bool =
-  ## An owned overwrite is destructive. An append, a mixed selection and an empty
-  ## one are not asked: the last two are refused in words.
-  if plan.mixed or plan.members.len == 0: return false
-  for m in plan.members:
-    let own = if m.commit.kind == jgkReceiver: m.commit.switches.receivers
-              else: m.commit.switches.sources
-    if own == jswOverwrite: return true
-  false
+func overwrites*(kind: JobGatherKind; switches: JobSwitches): bool =
+  ## Whether `switches` replace the side `kind` owns. An append is not asked.
+  let own = if kind == jgkReceiver: switches.receivers else: switches.sources
+  own == jswOverwrite
 
-func refuse*(plan: JobCountPlan): string =
-  ## Why `plan` must not be asked, or "" when it may. No file is asked.
-  if plan.mixed: return "the selection mixes shot and receiver files"
-  if plan.changed: return "the selection changed since it was prepared"
-  if plan.kind notin ["shot", "receiver"]:
-    return "the project counts neither shot nor receiver files"
-  if plan.members.len == 0: return "no file is staged"
-  for m in plan.members:
-    if m.commit.generation != plan.generation:
-      return "a file was read at another generation"
-    if m.commit.shotRevision != plan.shotRevision:
-      return "a file was keyed against another shot table"
-    if plan.kind == "shot" and m.commit.kind != jgkShot:
-      return "a file is not a shot gather"
-    if plan.kind == "receiver" and m.commit.kind != jgkReceiver:
-      return "a file is not a receiver gather"
+const
+  MixedFiles* = "the selection mixes shot and receiver files"
+  NeitherKind* = "the project counts neither shot nor receiver files"
+  NoFileStaged* = "no file is staged"
+
+func refuseAdd*(kind: string; mixed: bool; files: int): string =
+  ## Why an add of `files` files of `kind` must not be asked, or "" when it may.
+  ## No file is asked. A kind the project does not count, a mix, and an empty
+  ## selection are refused in words.
+  if mixed: return MixedFiles
+  if kind notin ["shot", "receiver"]: return NeitherKind
+  if files <= 0: return NoFileStaged
   ""
 
 proc preparedClear*(setKind: bool; kind: string): tuple[clear: JobCountClear, why: string] =
@@ -108,34 +95,56 @@ proc preparedClear*(setKind: bool; kind: string): tuple[clear: JobCountClear, wh
   elif kind == "receiver": result.clear = JobCountClear(setKind: true, kind: jgkReceiver)
   else: result.why = "the gather kind is neither shot nor receiver"
 
-proc runAdd*(plan: JobCountPlan; ask: FileAsk; stop: StopAsk;
+proc runAdd*(kind: string; generation, shotRevision: int64; mixed: bool;
+    feed: AddFeed; ask: FileAsk; stop: StopAsk;
     sentNote: SentNote = nil): JobCountRun {.gcsafe.} =
-  ## Asks each readable file, in order, unless `plan` is refused or a cancel
-  ## arrives before that file's ask. An unreadable file is recorded and skipped.
-  ## A raise from `ask` does not mark that file applied. `sentNote` is called
-  ## after each file's ask.
-  let why = refuse(plan)
-  if why.len > 0: return JobCountRun(why: why)
+  ## Asks each readable file `feed` yields, in that order, unless the add is
+  ## refused or a cancel arrives before that file's ask. An unreadable file is
+  ## recorded and skipped, and not numbered. A raise from `ask` does not mark
+  ## that file applied. `sentNote` is called after each file's ask. `kind` is
+  ## "shot" or "receiver"; `generation` and `shotRevision` are what every asked
+  ## file was read at.
+  let why = refuseAdd(kind, mixed, 1)
+  if mixed or kind notin ["shot", "receiver"]: return JobCountRun(why: why)
   var sent = false
-  for m in plan.members:
-    if not m.readable:
-      result.outcomes.add FileOutcome(path: m.path, ordinal: m.commit.ordinal,
+  var any = false
+  while true:
+    if feed.isNil: break
+    let next = feed()
+    if next.done: break
+    any = true
+    let step = next.step
+    if not step.readable:
+      result.outcomes.add FileOutcome(path: step.path, ordinal: -1,
         why: "the file could not be read")
       continue
+    if step.commit.generation != generation:
+      result.why = "a file was read at another generation"
+      return
+    if step.commit.shotRevision != shotRevision:
+      result.why = "a file was keyed against another shot table"
+      return
+    if kind == "shot" and step.commit.kind != jgkShot:
+      result.why = "a file is not a shot gather"
+      return
+    if kind == "receiver" and step.commit.kind != jgkReceiver:
+      result.why = "a file is not a receiver gather"
+      return
     if stop():
       result.why = if sent: "cancelled after a file was sent"
                    else: "cancelled before the ask"
       return
     var one: tuple[applied: bool, why: string]
     try:
-      one = ask(m.commit)
+      one = ask(step.commit)
     except CatchableError as e:
       one = (false, e.msg)
     sent = true
-    result.outcomes.add FileOutcome(path: m.path, ordinal: m.commit.ordinal,
+    result.outcomes.add FileOutcome(path: step.path, ordinal: step.commit.ordinal,
       applied: one.applied, why: one.why)
     if one.applied: result.applied = true
     if sentNote != nil: sentNote()
+  if not any and result.why.len == 0: result.why = NoFileStaged
 
 proc runClear*(clear: JobCountClear; ask: ClearAsk; stop: StopAsk): JobCountRun {.gcsafe.} =
   ## Asks one clear, unless cancelled first. A raise does not mark it applied.
@@ -180,18 +189,6 @@ proc clearAsk*(access: RecordsAccess): ClearAsk =
       return (false, 0, "", if a.why.len > 0: a.why else: "the records database is not open")
     (false, 0, "", a.why)
 
-proc addOnWorker(ctx: JobContext; plan: JobCountPlan;
-    access: RecordsAccess): JobCountRun {.gcsafe.} =
-  ## Runs the add on the worker. The stop callback lives only for this call, so
-  ## the job closure does not carry it beside the store link.
-  proc stopped(): bool {.gcsafe.} = ctx.cancelled
-  proc sentNote() {.gcsafe.} = ctx.setPhase(FileSentPhase)
-  try:
-    ctx.setPhase(CommitPhase)
-    result = runAdd(plan, fileAsk(access), stopped, sentNote)
-  except CatchableError as e:
-    if not result.applied and result.why.len == 0: result.why = e.msg
-
 proc clearOnWorker(ctx: JobContext; clear: JobCountClear;
     access: RecordsAccess): JobCountRun {.gcsafe.} =
   proc stopped(): bool {.gcsafe.} = ctx.cancelled
@@ -201,11 +198,16 @@ proc clearOnWorker(ctx: JobContext; clear: JobCountClear;
   except CatchableError as e:
     if not result.applied and result.why.len == 0: result.why = e.msg
 
-proc addWork*(plan: JobCountPlan; ask: FileAsk; sink: CountSink): JobWork =
+proc addWork*(kind: string; generation, shotRevision: int64; mixed: bool; feed: AddFeed;
+    ask: FileAsk; sink: CountSink): JobWork =
   ## The job that runs `runAdd` against a test ask. The sink is filled before the
   ## job ends. Locals, not the parameters: a closure that names a parameter sees
   ## it cleared once this proc returns.
-  let kept = plan
+  let keptKind = kind
+  let keptGen = generation
+  let keptRev = shotRevision
+  let keptMixed = mixed
+  let feeding = feed
   let asking = ask
   let box = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -214,17 +216,11 @@ proc addWork*(plan: JobCountPlan; ask: FileAsk; sink: CountSink): JobWork =
     var run = JobCountRun()
     try:
       ctx.setPhase(CommitPhase)
-      run = runAdd(kept, asking, stopped, sentNote)
+      run = runAdd(keptKind, keptGen, keptRev, keptMixed, feeding, asking, stopped,
+        sentNote)
     except CatchableError as e:
       if not run.applied and run.why.len == 0: run.why = e.msg
     box.run = run
-
-proc addWork*(plan: JobCountPlan; access: RecordsAccess; sink: CountSink): JobWork =
-  ## The job that runs `runAdd` against the records database. The ask is built on
-  ## the worker; this closure carries the link the way a shot-log import does,
-  ## not a copy of it and not a nested ask.
-  result = proc (ctx: JobContext) {.gcsafe.} =
-    sink.run = addOnWorker(ctx, plan, access)
 
 proc clearWork*(clear: JobCountClear; ask: ClearAsk; sink: CountSink): JobWork =
   ## The job that runs `runClear` against a test ask.

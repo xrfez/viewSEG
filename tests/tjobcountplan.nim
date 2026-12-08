@@ -1,15 +1,9 @@
-## A counted selection becomes the plan of one commit (`jobcountplan.capturePlan`), each
+## A counted selection becomes one commit per file (`jobcountplan.stepsOf`), each
 ## file's rows split by owner (`jobcountrows.finishJobFileRows`). Two shot-gather files,
 ## one with an invalid shot, are counted as one selection is counted, then committed file
-## by file through the plan: the database's receiver and shot rows and its fold equal the
-## selection's rows. The invalid shot's calls carry no bin and credit no fold. A plan
-## whose inputs changed after the count, or of the other kind than the project counts,
-## is refused and asks nothing.
-##
-## Seen to fail: with a call's pair counted, or its traces tallied, whatever the shot's
-## validity (finishJobFileRows), "the invalid shot credited a receiver". Without the
-## `changed` mark, "a changed selection was not refused"; without the plan taking the
-## project's kind, "a receiver project took shot gathers".
+## by file: the database's receiver and shot rows and its fold equal the selection's rows.
+## The invalid shot's calls carry no bin and credit no fold. A file of the other kind
+## than the add, or read at another generation, is refused and asks nothing.
 
 import std/[options, os, strutils, tables]
 import parseSEG
@@ -18,6 +12,10 @@ import viewSEG/core/[components, relationcheck, shotfollow, shotlog]
 import viewSEG/core/app/[jobcountcommit, jobcountplan]
 import viewSEG/core/records/[jobcountrows, jobcountswitches, jobcountwrite, queries, schema]
 import viewSEG/core/store/db
+
+type StepBox = ref object
+  steps: seq[AddStep]
+  at: int
 
 const
   A = 1000'i64 # valid shot of file 1
@@ -114,29 +112,35 @@ proc main*() =
       CountedFile(path: "one.sgy", content: contents[0], readable: true, rows: first),
       CountedFile(path: "two.sgy", content: contents[1], readable: true, rows: second)])
 
-  block changed:
-    let moved = capturePlan(counted, "files|log 2|survey 1|shot", 5, defaultSwitches(jgkShot))
-    doAssert refuse(moved) == "the selection changed since it was prepared",
-      "a changed selection was not refused"
-    var asked = 0
-    let run = runAdd(moved, proc (f: JobFileCommit): tuple[applied: bool; why: string]
-        {.gcsafe.} = (inc asked; (true, "")), proc (): bool {.gcsafe.} = false)
-    doAssert asked == 0 and not run.applied and "changed since" in run.why
+  let steps = stepsOf(counted, 7, defaultSwitches(jgkShot))
+  doAssert steps.len == 2 and steps[1].commit.ordinal == 1
+  for s in steps: doAssert jobFileProblem(s.commit) == "", jobFileProblem(s.commit)
+  proc feedOf(steps: seq[AddStep]): AddFeed =
+    let box = StepBox(steps: steps)
+    result = proc (): tuple[step: AddStep; done: bool] {.gcsafe.} =
+      if box.at >= box.steps.len: return (AddStep(), true)
+      let step = box.steps[box.at]
+      inc box.at
+      (step, false)
   block wrongKind:
-    let other = capturePlan(counted, counted.inputs, 6, defaultSwitches(jgkShot),
-      heldKind = "receiver")
-    doAssert refuse(other) == "a file is not a receiver gather",
+    var asked = 0
+    let run = runAdd("receiver", 0, 0, false, feedOf(steps),
+      proc (f: JobFileCommit): tuple[applied: bool; why: string] {.gcsafe.} =
+      (inc asked; (true, "")), proc (): bool {.gcsafe.} = false)
+    doAssert asked == 0 and not run.applied and run.why == "a file is not a receiver gather",
       "a receiver project took shot gathers"
-
-  let plan7 = capturePlan(counted, counted.inputs, 7, defaultSwitches(jgkShot))
-  doAssert refuse(plan7) == "", refuse(plan7)
-  doAssert plan7.members.len == 2 and plan7.members[1].commit.ordinal == 1
-  for m in plan7.members: doAssert jobFileProblem(m.commit) == "", jobFileProblem(m.commit)
+  block otherGen:
+    var asked = 0
+    let run = runAdd("shot", 9, 0, false, feedOf(steps),
+      proc (f: JobFileCommit): tuple[applied: bool; why: string] {.gcsafe.} =
+      (inc asked; (true, "")), proc (): bool {.gcsafe.} = false)
+    doAssert asked == 0 and not run.applied and "another generation" in run.why,
+      "a file read at another generation was asked"
   let ask = proc (f: JobFileCommit): tuple[applied: bool; why: string] {.gcsafe.} =
     {.cast(gcsafe).}:
       let r = d.commitJobFile(f)
       result = (r.status == jfsApplied, r.why)
-  let run = runAdd(plan7, ask, proc (): bool {.gcsafe.} = false)
+  let run = runAdd("shot", 0, 0, false, feedOf(steps), ask, proc (): bool {.gcsafe.} = false)
   doAssert run.applied and run.outcomes.len == 2, outcome(run, false)
   for o in run.outcomes: doAssert o.applied, o.why
 

@@ -174,7 +174,7 @@ export StoreState, ContentId, RecordsAccess
 export command
 export JoinOutcome, JoinReport
 export comparestate
-export jobcountsstate except JobCountPlan, JobCountRun
+export jobcountsstate except JobCountRun
 export jobcounttabs, recordspage
 export ShotQuestion
 export shottable
@@ -2549,10 +2549,6 @@ proc keepJobCountInputs*(state: var AppState; key: string; inputs: sink RootRef)
 proc closeJobCounts*(state: var AppState; consumer: JobCountConsumer) =
   ## `consumer` no longer reads the preview (`closePreview`).
   state.jobCounts.closePreview(state.jobs, consumer)
-
-proc stageJobCounts*(state: var AppState; plan: sink JobCountPlan): string =
-  ## Captures `plan` for the next add (`stage`).
-  state.jobCounts.stage(plan)
 
 func compareA*(state: AppState): lent CompareSlot {.inline.} =
   ## Compare slot A. Its copy does not follow the plot or the file.
@@ -16235,11 +16231,22 @@ proc readOnlyWhy(state: AppState): string =
     if state.project.whyReadOnly.len > 0: state.project.whyReadOnly else: "it is read-only"
   else: ""
 
+proc startAddJobCounts*(state: var AppState; fromAgent, confirmed: bool; askPass: int;
+    work: sink JobWork; sink: CountSink): string =
+  state.jobCounts.startAdd(state.jobs, state.recordsAccess, state.recordsPath, fromAgent,
+    confirmed, askPass, state.inProject, state.readOnlyWhy, work, sink)
+
+var addJobCountsHook: proc (state: var AppState; cmd: Command): string {.nimcall.}
+
+proc setAddJobCountsHook*(h: proc (state: var AppState; cmd: Command): string {.nimcall.}) =
+  ## The add built at the press. Nil until the module that owns it registers.
+  addJobCountsHook = h
+
 proc addJobCounts(state: var AppState; cmd: Command) =
-  let why = state.jobCounts.beginAdd(state.jobs, state.recordsAccess, state.recordsPath,
-    cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject, state.readOnlyWhy,
-    cmd.jobConsumer)
-  if why.len > 0: state.ignore(cmd, why)
+  if addJobCountsHook.isNil: state.ignore(cmd, "job counts are not available")
+  else:
+    let why = addJobCountsHook(state, cmd)
+    if why.len > 0: state.ignore(cmd, why)
 
 proc clearJobCounts(state: var AppState; cmd: Command) =
   let why = state.jobCounts.commitClear(state.jobs, state.recordsAccess, state.recordsPath,
