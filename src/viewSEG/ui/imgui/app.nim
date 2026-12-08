@@ -69,7 +69,7 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi,
   plotwindows,
   projectwindow, ruleswindow,
   placement, references,
-  recordlist, reopendialog, shell, shotlogwindow, spectrumwindow, style, tracepanel, windows,
+  recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
 
 export ThemeChoice, theme, messages, ImguiCheck, tracepanel, mapwindow, AppWindow, DialogKind,
@@ -136,6 +136,7 @@ type
     output: OutputUi                           ## the Output window
     join: JoinUi                               ## the "Import survey" window
     shotLog: ShotLogUi                         ## the "Shot log" window
+    importMap: ImportMapUi                     ## a menu import's column map, before it is written
     rules: RulesUi                             ## the "Trace rules" window
     clearSurvey: ClearSurveyUi                 ## Clear survey's confirmation
     quitAsking: bool                           ## a quit waits for the answer: work is still writing
@@ -1136,7 +1137,7 @@ proc onShellEvent(ui: var Ui; ev: ShellEvent) =
       ui.findUnderlay = ""
     of dkExportShotSps: ui.shotLog.setSpsDest(ev.paths[0])
     of dkShotLog:
-      ui.core.apply Command(kind: ckImportShotLog, logPath: ev.paths[0])
+      ui.core.apply Command(kind: ckImportShotLog, logPath: ev.paths[0], logShowMap: true)
       ui.windows.bringForward(awShotLog)
   of seCancelled:
     if ev.dialog == dkFindUnderlay: ui.findUnderlay = ""
@@ -1987,6 +1988,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   for c in ui.clearShotLog.drawClearShotLog(ui.core.shotLogsHeld, ui.marks):
     ui.core.apply c
   for c in drawShotQuestion(ui.core.shotImportQuestion, ui.marks):
+    ui.core.apply c
+  for c in drawImportMap(ui.importMap, ui.core.shotImportMapping, ui.theme, ui.marks):
     ui.core.apply c
   for c in ui.importDb.drawImportDb(ui.marks):
     ui.core.apply c

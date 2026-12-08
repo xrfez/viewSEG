@@ -646,12 +646,13 @@ type
   ShotLogWork = object
     job: JobId = NoJob
     kind: ShotLogJobKind
-    id: int ## the loaded log, or -1 before an import has one
+    id: int       ## the loaded log, or -1 before an import has one
     sink: ShotLogSink
     name: string
     source: string
     stored: string
     map: ShotLogMap
+    showMap: bool ## a menu import: the column map is shown before any plan or write
 
   DerivedReceivers = object
     ## The O records derived from X records, for the check of receiver gathers against
@@ -2819,6 +2820,10 @@ func shotLogCount*(state: AppState): int {.inline.} =
 func shotImportQuestion*(state: AppState): ShotQuestion {.inline.} =
   ## The open question of a shot-log import (Remove, Keep or Cancel); `asked` 0 for none.
   state.shotImport.question
+
+func shotImportMapping*(state: AppState): MapOffer {.inline.} =
+  ## The column map open for a menu import, before any plan or write. `open` false for none.
+  state.shotImport.mapping
 
 func shotLogsHeld*(state: AppState): int =
   ## How many shot logs Clear shot log would take away: those loaded, or, in a project,
@@ -9434,6 +9439,14 @@ proc loadStoredShotLogs(state: var AppState) =
       name: s.name, source: path, stored: s.file, map: s.map)
 
 proc importShotLogCmd(state: var AppState; cmd: Command) =
+  if cmd.logDropMap:
+    let why = state.shotImport.cancelMap(cmd.logReview, state.jobs, state.log)
+    if why.len > 0: state.ignore(cmd, why)
+    return
+  if cmd.logAcceptMap:
+    let why = state.shotImport.acceptMap(cmd.logReview, cmd.logMap, state.jobs, state.log)
+    if why.len > 0: state.ignore(cmd, why)
+    return
   if cmd.logPath.len == 0:
     state.ignore(cmd, "no file was named")
     return
@@ -9458,7 +9471,7 @@ proc importShotLogCmd(state: var AppState; cmd: Command) =
   let job = state.jobs.submit(importSpec(path),
     importShotLog(path, cmd.logMap, cmd.logMapped, sink, remembered, remember, headers))
   state.shotWork.add ShotLogWork(job: job, kind: sjImport, id: -1, sink: sink,
-    name: name, source: path, map: cmd.logMap)
+    name: name, source: path, map: cmd.logMap, showMap: cmd.logShowMap)
 
 func storedRemovedLine(files: seq[string]): string =
   ## What Messages says after the project's own stored shot-log copies were removed: each
@@ -9735,7 +9748,7 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     state.keepImported(w.name, w.source, w.sink.result)
   else:
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
-      state.jobs, state.log)
+      state.jobs, state.log, w.showMap)
 
 proc tookShotMerge(state: var AppState; job: JobInfo): bool =
   ## An import's ask of the shot table ended; true when `job` was one. A committed

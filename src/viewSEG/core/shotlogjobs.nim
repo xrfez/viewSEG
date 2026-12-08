@@ -11,6 +11,8 @@
 ##
 ## The sink is filled when the job ends, and not when it is cancelled. Read
 ## it after the job is no longer running. A failed read is one sentence.
+## `reparseShotLog` parses text already read, with a map the user accepted,
+## and does not open the file again.
 
 import std/[os, strutils]
 import diskio, filesystem, jobs, project, shotfollow, shotlog, shotlogstore, shotmap, survey
@@ -242,6 +244,24 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSin
 proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSink): JobWork =
   ## `importShotLog` that guesses a map when `given` is false.
   importShotLog(path, map, given, sink, ShotLogMap(), false, newSeq[string]())
+
+proc reparseShotLog*(text: string; map: ShotLogMap; sink: ShotLogSink): JobWork =
+  ## Parses `text`, already read, with `map`, and stages the rows for the shot
+  ## table. The file is not opened. Worker-only. A cancel leaves `sink` as it was.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    ctx.checkCancelled()
+    var parsed = text
+    let log = parseShotLog(parsed, map)
+    ctx.checkCancelled()
+    if log == nil: fail(sink, "The shot log could not be read.")
+    let view = shots(log, map)
+    ctx.checkCancelled()
+    var staged: ref ShotInput = nil
+    new staged
+    staged[] = shotInput(view, map, columnNames(log, map, log.width))
+    ctx.checkCancelled()
+    fill(sink, log, view, map, text)
+    if sink != nil: sink.result.staged = staged
 
 proc loadShotLog*(path: string; map: ShotLogMap; sink: ShotLogSink): JobWork =
   ## The work of a job that reads the project copy at `path` with `map`

@@ -29,6 +29,9 @@
 ## is ignored, a table changed while the question was open asks again, Clear shot log
 ## drops a waiting import, a log mapped without a time is refused, and the message
 ## counts new, total, removed and skipped rows and names the first repeated time.
+## A menu import (`logShowMap`) holds the file at its column map before any plan or
+## refusal: a guessed time is not written until Apply, a time the guess missed can be
+## chosen and is then imported, and Cancel writes nothing and leaves the revision.
 ## Seen to fail, each guard removed alone: the refusal ("a log without a time was not
 ## refused"), the merge at once when nothing is missing (`import_edit_remap`: "the log
 ## was not stored"), the question's number ("a stale answer was taken"), the committed
@@ -426,6 +429,101 @@ proc main*() =
       "a log without a time was not refused"
     doAssert st.said(noTime("flat"))
     doAssert st.shotLogCount == 0 and jobCount(st.recordsFile) == 0
+    discard st.shutdown()
+
+  block map_before_write:
+    var st = start(root / "config-map")
+    st.openNew(root / "JobMap")
+    let db = st.recordsFile
+    let held = root / "map-held.csv"
+    writeFile(held, Head & "1300000001000000,a\n")
+    st.apply Command(kind: ckImportShotLog, logPath: held, logShowMap: true)
+    doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
+      "the map was not held before the write"
+    doAssert st.shotLogCount == 0 and jobCount(db) == 0,
+      "the import wrote before the map was accepted"
+    doAssert not st.said("was not imported")
+    let offer = st.shotImportMapping
+    st.apply Command(kind: ckImportShotLog, logAcceptMap: true, logReview: offer.review + 1,
+      logMap: offer.map)
+    doAssert st.said("that column map is not open"), "a stale accept was taken"
+    doAssert st.shotImportMapping.open
+    st.apply Command(kind: ckImportShotLog, logAcceptMap: true, logReview: offer.review,
+      logMap: offer.map)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "an accepted map was not imported"
+    doAssert jobCount(db) == 1
+    st.apply Command(kind: ckImportShotLog, logPath: held, logShowMap: true)
+    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
+      "a remembered map with a time did not import"
+    doAssert not st.shotImportMapping.open, "a remembered map with a time opened the dialog"
+    doAssert st.said(ColumnsAsLast)
+    discard st.shutdown()
+
+  block correct_missed_time:
+    var st = start(root / "config-missed")
+    st.openNew(root / "JobMissed")
+    let db = st.recordsFile
+    let missed = root / "missed.csv"
+    writeFile(missed, "note,ticks\na,1300000001000000\n")
+    st.apply Command(kind: ckImportShotLog, logPath: missed, logShowMap: true)
+    doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
+      "a missed time did not open the map"
+    doAssert not st.said("was not imported"), "a missed time was refused before the map"
+    doAssert st.shotLogCount == 0 and jobCount(db) == 0
+    var map = st.shotImportMapping.map
+    var ticks = -1
+    for c in 0 ..< st.shotImportMapping.log.width:
+      if st.shotImportMapping.log.columnName(c) == "ticks": ticks = c
+    doAssert ticks >= 0, "the ticks column was not read"
+    while map.roles.len <= ticks: map.roles.add crText
+    map.roles[ticks] = crGpsMicros
+    st.apply Command(kind: ckImportShotLog, logAcceptMap: true,
+      logReview: st.shotImportMapping.review, logMap: map)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "a corrected time was not imported"
+    doAssert jobCount(db) == 1
+    doAssert st.shotView(0).rows[0].timeUtcUs.isSome, "the corrected row has no time"
+    discard st.shutdown()
+
+  block cancel_map_writes_nothing:
+    var st = start(root / "config-mapcancel")
+    st.openNew(root / "JobMapCancel")
+    let db = st.recordsFile
+    let csv = root / "cancel-map.csv"
+    writeFile(csv, Head & "1300000001000000,a\n")
+    st.apply Command(kind: ckImportShotLog, logPath: csv, logShowMap: true)
+    doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0)
+    let review = st.shotImportMapping.review
+    let revision = cellInt(db, ShotRevision)
+    st.apply Command(kind: ckImportShotLog, logDropMap: true, logReview: review + 1)
+    doAssert st.said("that column map is not open"), "a stale cancel was taken"
+    doAssert st.shotImportMapping.open
+    st.apply Command(kind: ckImportShotLog, logDropMap: true, logReview: review)
+    doAssert st.settle(not st.shotImportMapping.open and st.jobs.active.len == 0)
+    doAssert st.said("The import of cancel-map was cancelled")
+    doAssert st.shotLogCount == 0 and jobCount(db) == 0
+    doAssert cellInt(db, ShotRevision) == revision, "a cancelled map moved the revision"
+    discard st.shutdown()
+
+  block accept_without_time_is_refused:
+    var st = start(root / "config-acceptnone")
+    st.openNew(root / "JobAcceptNone")
+    let db = st.recordsFile
+    let flat = root / "accept-flat.csv"
+    writeFile(flat, "file number,shot point\n1,100\n")
+    st.apply Command(kind: ckImportShotLog, logPath: flat, logShowMap: true)
+    doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
+      "a map without a time did not open"
+    doAssert not st.said("was not imported"), "a map without a time was refused before accept"
+    let offer = st.shotImportMapping
+    let revision = cellInt(db, ShotRevision)
+    st.apply Command(kind: ckImportShotLog, logAcceptMap: true, logReview: offer.review,
+      logMap: offer.map)
+    doAssert st.settle(st.said(noTime("accept-flat")) and st.jobs.active.len == 0),
+      "an accepted map without a time was not refused"
+    doAssert st.shotLogCount == 0 and jobCount(db) == 0
+    doAssert cellInt(db, ShotRevision) == revision, "a refused map moved the revision"
     discard st.shutdown()
 
   block message_counts_skipped_and_duplicates:

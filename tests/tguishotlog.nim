@@ -36,9 +36,14 @@
 ##
 ## The follow tick takes an agent's shot log options, off and on. With the command applying
 ## nothing, "the window kept the tick the agent took off".
+##
+## A new project's import shows the column map before the log is loaded. A time the guess
+## misses is chosen as GPSTB and then imported. With the log loaded before Apply,
+## "the log was loaded before the map was accepted".
 import std/[algorithm, math, monotimes, options, os, strutils, times, unicode]
 import parseSEG
 import viewSEG/core/[geometry, recordtime, shotlog, state]
+import utils/records
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -80,6 +85,16 @@ proc edgeRow(f: FrameInfo): int =
 proc summaryLine(f: FrameInfo): string =
   for n in f.markNames("shotlog.summary "):
     return n["shotlog.summary ".len .. ^1]
+
+proc finishImport(f: FrameInfo; n: int) =
+  ## A menu import stops on the column map, then may ask about shots the file
+  ## lacks. Apply, then Keep, so the log still loads.
+  if f.markOf("shotlog.import").size.x > 0:
+    let apply = f.markOf("shotlog.apply")
+    if apply.size.x > 0 and n mod 8 == 0: f.click(apply.centre)
+  elif f.markOf("shotlog.question").size.x > 0:
+    let keep = f.markOf("shotlog.question.keep")
+    if keep.size.x > 0 and n mod 8 == 0: f.click(keep.centre)
 
 proc followLineOf(f: FrameInfo): string =
   const prefix = "shotlog.followline "
@@ -125,9 +140,9 @@ proc writeFollowLog(path: string; times: array[3, int64]; rows, k: int) =
 
 proc writeBig(path: string; n: int) =
   var f = open(path, fmWrite)
-  f.writeLine("shot point,X,Y")
+  f.writeLine("shot point,X,Y,gpstb")
   for i in 1 .. n:
-    f.writeLine($i & "," & $i & ".5," & $(i + 1))
+    f.writeLine($i & "," & $i & ".5," & $(i + 1) & "," & $(1_300_000_001_000_000'i64 + i))
   f.close()
 
 proc runOpts(fx: Fixtures; hook: DialogHook): RunOptions =
@@ -147,7 +162,8 @@ proc main*() =
     let sample = root / "samples" / "land" / "shotlog.csv"
     let bad = fx.dir / "bad-shotlog.csv"
     let big = fx.dir / "big-shotlog.csv"
-    writeFile(bad, "shot point,X,Y\n1,10,20\n2,not-a-number,21\n")
+    writeFile(bad, "shot point,X,Y,gpstb\n1,10,20,1300000001000000\n" &
+      "2,not-a-number,21,1300000002000000\n")
     writeBig(big, 100_000)
     let segd = fx.dir / "follow.sgd"
     let followLog = fx.dir / "follow-shotlog.csv"
@@ -202,6 +218,10 @@ proc main*() =
       step("import the sample", proc (f: FrameInfo) =
         f.click(f.markOf("menu.Import shot log...").centre),
         proc (f: FrameInfo): bool =
+          if f.markOf("shotlog.import").size.x > 0 or
+              f.markOf("shotlog.question").size.x > 0:
+            f.finishImport(wait)
+            return false
           let line = f.summaryLine
           let point = roleCol(f, "SourcePoint")
           if "shotlog.csv" in line and "200 rows" in line:
@@ -471,6 +491,10 @@ proc main*() =
       step("import a bad row", proc (f: FrameInfo) =
         f.click(f.markOf("menu.Import shot log...").centre),
         proc (f: FrameInfo): bool =
+          if f.markOf("shotlog.import").size.x > 0 or
+              f.markOf("shotlog.question").size.x > 0:
+            f.finishImport(wait)
+            return false
           let line = f.summaryLine
           "bad-shotlog.csv" in line and "2 rows" in line and not line.endsWith("0 problems") and
             line.endsWith("default") and f.markNames("shotlog.allowon").len == 0 and
@@ -569,6 +593,9 @@ proc main*() =
             next 2
           doAssert not overdue(wait, 400, since), "Import shot log was not shown"
         of 2:
+          if f.markOf("shotlog.import").size.x > 0 or
+              f.markOf("shotlog.question").size.x > 0:
+            f.finishImport(wait)
           let line = f.summaryLine
           if "100000 rows" in line and f.markOf("shotlog.grid").size.x > 0:
             f.moveMouse(f.markOf("shotlog.grid").centre)
@@ -641,6 +668,9 @@ proc main*() =
             next 4
           doAssert not overdue(wait, 400, since), "Import shot log was not shown"
         of 4:
+          if f.markOf("shotlog.import").size.x > 0 or
+              f.markOf("shotlog.question").size.x > 0:
+            f.finishImport(wait)
           let line = f.summaryLine
           if "follow-shotlog.csv" in line and "220 rows" in line and
               f.markOf("shotlog.grid").size.x > 0 and f.markOf("shotlog.followbox").size.x > 0:
@@ -711,6 +741,90 @@ proc main*() =
       doAssert code == 0, "run() exit code " & $code
       doAssert stage == 10, "stopped at stage " & $stage & " " & why
       echo "tguishotlog: follow row ", followRow + 1
+
+    block mapBeforeWrite:
+      let missed = fx.dir / "missed-time.csv"
+      writeFile(missed, "note,ticks\na,1300000001000000\nb,1300000002000000\n")
+      let job = fx.dir / "mapjob"
+      let data = fx.dir / "mapdata"
+      createDir(data)
+      let userDb = recordsFileIn(fx.dir / "config")
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var why = ""
+      let hook = proc (kind: DialogKind; location: string): seq[string] =
+        if kind == dkShotLog: @[missed] else: @[]
+      proc onFrame(f: FrameInfo) =
+        inc wait
+        template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
+        if f.index == 0:
+          f.resizeWindow(1920, 1080)
+          f.keepInMainWindow()
+        case stage
+        of 0:
+          if f.markOf("menu.Project").size.x > 0 and f.core.inProject and
+              f.core.projectOpening.len == 0:
+            f.apply(Command(kind: ckNewProject, projectPath: job, dataFolders: @[data]))
+            next 1
+          doAssert not overdue(wait, 2000, since), "the window was not shown"
+        of 1:
+          if f.core.project.dir == job and f.core.projectOpening.len == 0 and
+              not f.core.project.readOnly and f.core.recordsReady and
+              f.core.recordsFile != userDb and wait > 2:
+            next 2
+          doAssert not overdue(wait, 4000, since), "the project records were not ready"
+        of 2:
+          if f.markOf("menu.Project").size.x > 0 and wait > 2:
+            f.click(f.markOf("menu.Project").centre)
+            next 3
+          doAssert not overdue(wait, 400, since), "Project was not shown"
+        of 3:
+          if f.markOf("menu.Import shot log...").size.x > 0:
+            f.click(f.markOf("menu.Import shot log...").centre)
+            next 4
+          doAssert not overdue(wait, 400, since), "Import shot log was not shown"
+        of 4:
+          why = f.summaryLine
+          if f.markOf("shotlog.import").size.x > 0 and f.markOf("shotlog.apply").size.x > 0 and
+              f.markOf("shotlog.rolecombo 1").size.x > 0:
+            doAssert f.core.shotLogCount == 0, "the log was loaded before the map was accepted"
+            next 5
+          doAssert f.core.shotLogCount == 0, "the log was loaded before the map was accepted"
+          doAssert not overdue(wait, 2000, since), "the column map was not shown: " & why
+        of 5:
+          let combo = f.markOf("shotlog.rolecombo 1")
+          if combo.size.x > 0 and wait == 8: f.moveMouse(combo.centre)
+          if combo.size.x > 0 and wait == 14: f.pressMouse(combo.centre, true)
+          if combo.size.x > 0 and wait == 16: f.pressMouse(combo.centre, false)
+          if f.markOf("shotlog.roleitem 1 GPSTB").size.x > 0: next 6
+          doAssert not overdue(wait, 400, since), "the ticks role was not shown"
+        of 6:
+          let item = f.markOf("shotlog.roleitem 1 GPSTB")
+          if item.size.x > 0 and wait > 2:
+            f.click(item.centre)
+            next 7
+          doAssert not overdue(wait, 400, since), "GPSTB was not offered"
+        of 7:
+          if f.markOf("shotlog.role 1 GPSTB").size.x > 0 and
+              f.markOf("shotlog.apply").size.x > 0:
+            f.click(f.markOf("shotlog.apply").centre)
+            next 8
+          doAssert not overdue(wait, 400, since), "Apply was not shown after the role"
+        of 8:
+          why = f.summaryLine
+          if f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and
+              f.markOf("shotlog.import").size.x == 0 and "missed-time" in why:
+            doAssert f.core.shotView(0).rows[0].timeUtcUs.isSome, "the corrected row has no time"
+            f.stop()
+          doAssert not overdue(wait, 4000, since), "the corrected log was not imported: " & why
+        else: discard
+      var opts = runOpts(fx, hook)
+      opts.onFrame = onFrame
+      let code = run(opts)
+      doAssert code == 0, "run() exit code " & $code
+      doAssert stage == 8, "stopped at stage " & $stage & " " & why
+      echo "tguishotlog: map before write"
 
 when isMainModule:
   main()

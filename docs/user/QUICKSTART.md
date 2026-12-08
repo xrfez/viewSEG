@@ -1848,8 +1848,12 @@ is for this run only. With a project
 open, the window names the project.
 
 In a project the log goes into the project's shot table, matched by each shot's time: a
-time already there takes the file's values, a new time is added. A log needs a **GPSTB** or a
-**Time (UTC)** column; without one it is not imported and Messages says why. When the table
+time already there takes the file's values, a new time is added. Before anything is written,
+the column map is shown: the same choices as **Columns...**, on the file just read. **Apply**
+accepts that map and the import goes on; **Cancel** discards the file and writes nothing.
+A remembered map that matches the file and already has **GPSTB** or **Time (UTC)** skips that
+dialog, and Messages says "Columns set as in the last shot log." A log whose accepted map has
+neither is not imported, and Messages says why. When the table
 holds shots the file does not have, the program asks first: **Remove** takes them out with
 their results, **Keep** leaves them, **Cancel** imports nothing. A running log that only grows
 goes in without a question. Messages then says how many shots are new, how many the table
@@ -1971,6 +1975,8 @@ not forget it when that log is removed. The next import, if no map is given, rea
 with that delimiter, those lines skipped and that header setting, and uses those column
 meanings when the file has the same number of columns and, if it has a header, the same
 header names (a space at either end, or a capital letter, does not count as a difference).
+When that remembered map already has GPSTB or Time (UTC), the import does not stop to show
+the map again. A remembered map with neither still opens the dialog, so the time can be chosen.
 A header name longer than 120 characters is not remembered and is not matched.
 Messages then says "Columns set as in the last shot log." When the columns do not match,
 or a header name is longer than that, the meanings are guessed, as they are when nothing

@@ -842,6 +842,9 @@ Turn agent control on for agents you would let do what you can do in the windows
   log` lacks shots the project's shot table holds, the import waits for your Remove, Keep or
   Cancel in the program; Messages says how many shots it asks about and, once answered, how
   many shots are new, in the table and removed (`wait` does not wait for the answer).
+  The column map of a menu import is yours as well. The agent's `import shot log` has no
+  dialog and does not wait for one: it uses the map given, else the last map when it fits,
+  else a guess, and is refused at once when that map has no GPSTB and no Time (UTC).
   Killing and reversing traces never changes the file: the edits are kept beside it,
   as when you make them. A loaded file is never changed. A change of what a save keeps
   follows the level this run is at.

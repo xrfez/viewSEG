@@ -810,6 +810,14 @@ type
       logPath*: string ## ckImportShotLog: the file to read
       logMap*: ShotLogMap ## ckImportShotLog when logMapped; ckRemapShotLog: the new map
       logMapped*: bool ## ckImportShotLog: a map was given (else the last map, or a guess)
+      logShowMap*: bool
+        ## ckImportShotLog: stage the file and show its column map before any plan or write
+      logAcceptMap*: bool
+        ## ckImportShotLog: accept the staged map `logReview` names, carried in `logMap`
+      logDropMap*: bool
+        ## ckImportShotLog: discard the staged import `logReview` names; nothing is written
+      logReview*: int
+        ## ckImportShotLog: which staged map the accept or the drop answers
       logIndex*: int ## which loaded shot log
       logRow*: int ## ckEditShotCell: the data row
       logCol*: int ## ckEditShotCell: the column

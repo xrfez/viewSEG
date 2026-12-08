@@ -14,6 +14,13 @@
 ## A cancel, a refusal or a failed ask writes nothing and leaves the table's revision
 ## as it was. `drop` forgets every import, with its jobs, when the project or its
 ## database goes.
+##
+## A menu import (`review`) is held at its column map before any plan or no-time
+## refusal, unless the project's last map fits the file and already has GPSTB or
+## Time (UTC): that one goes on, and the caller says the columns were remembered.
+## Apply accepts the map; a different one is parsed again from the text already
+## read. Cancel discards the staged file. An import that does not ask for the map
+## (an agent's) is refused at once when the map it used has no time.
 
 import std/[math, strutils, times]
 import ../[command, jobs, log, shotlog, shotlogjobs]
@@ -21,9 +28,11 @@ import ../records/[jobqueries, storeprotocol, storethread]
 
 type
   ImportStep = enum
-    isPlan  ## the plan is being asked
-    isAsk   ## the user is asked
-    isMerge ## the merge is being asked
+    isPlan    ## the plan is being asked
+    isAsk     ## the user is asked
+    isMerge   ## the merge is being asked
+    isMap     ## the column map is shown; nothing is asked of the store
+    isReparse ## the held text is parsed again with the accepted map
 
   StoreSink = ref object
     ## What a job's ask brought back; filled on the worker, read after the job ended.
@@ -40,14 +49,17 @@ type
     step: ImportStep
     plan: ShotMergePlan
     asked: int             ## the question's number while `step` is `isAsk`
+    review: int            ## the map dialog's number while `step` is `isMap`
     job: JobId = NoJob
     sink: StoreSink
+    parsed: ShotLogSink    ## the re-parse, while `step` is `isReparse`
 
   ShotImport* = object
     ## Shot-log imports between their read and their commit: the first is in hand,
     ## the others wait for it.
     staged: seq[Staged]
     asks: int ## questions asked so far; numbers them
+    reviews: int ## map dialogs shown so far; numbers them
 
   ShotQuestion* = object
     ## The question open, if any: `asked` is 0 when there is none.
@@ -59,6 +71,15 @@ type
     ## An import whose merge committed: what the caller loads as the shot log.
     name*, source*: string
     read*: ShotLogJobResult
+
+  MapOffer* = object
+    ## The column map open for a menu import, before any plan or write.
+    ## `open` is false when there is none.
+    open*: bool
+    review*: int ## pass it back with the accept or the drop (`logReview`)
+    name*: string ## the shot log's name
+    map*: ShotLogMap
+    log*: ShotLog ## the file as read; nil when `open` is false
 
 const LogSource = "shot log"
 
@@ -128,17 +149,31 @@ func noTime*(name: string): string =
   name & " was not imported: no column is mapped as GPSTB or Time (UTC), and the shot " &
     "table needs one of them."
 
+func mappedTime(map: ShotLogMap): bool =
+  ## A shot's key: GPSTB or Time (UTC).
+  crGpsMicros in map.roles or crTime in map.roles
+
 proc stage*(imp: var ShotImport; read: sink ShotLogJobResult; name, source: string;
-    access: RecordsAccess; held: string; jobs: var Jobs; log: var MessageLog) =
+    access: RecordsAccess; held: string; jobs: var Jobs; log: var MessageLog;
+    review = false) =
   ## Stages an import read with its staged input (`read.staged`, not nil), for the store
   ## `access` names; `held` is that database's file. Its plan is asked at once, or
-  ## after the imports staged before it. A read whose map has neither GPSTB nor Time
-  ## (UTC) is refused, said in Messages, and nothing is asked.
+  ## after the imports staged before it. With `review`, the column map is shown first
+  ## and nothing is asked, unless the read used the project's last map and that map
+  ## already has a time: that one is planned as if `review` were false. A read that is
+  ## not held for the map, and whose map has neither GPSTB nor Time (UTC), is refused,
+  ## said in Messages, and nothing is asked.
   doAssert read.staged != nil, "an import without its staged input"
-  if crTime notin read.map.roles and crGpsMicros notin read.map.roles:
+  let heldMap = review and not (read.usedLast and mappedTime(read.map))
+  if heldMap:
+    inc imp.reviews
+    imp.staged.add Staged(read: read, name: name, source: source, access: access,
+      held: held, step: isMap, review: imp.reviews)
+  elif not mappedTime(read.map):
     log.add(sevError, LogSource, noTime(name))
     return
-  imp.staged.add Staged(read: read, name: name, source: source, access: access, held: held)
+  else:
+    imp.staged.add Staged(read: read, name: name, source: source, access: access, held: held)
   imp.startFirst(jobs)
 
 proc next(imp: var ShotImport; jobs: var Jobs) =
@@ -156,6 +191,28 @@ proc question(imp: var ShotImport; plan: ShotMergePlan; log: var MessageLog) =
   log.add(sevWarning, LogSource, importQuestion(s.name, plan.missing.len) &
     " The import waits for the answer in the program's question.")
 
+proc tookReparse(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageLog) =
+  ## The accepted map was parsed. A time then plans; none refuses, and nothing is written.
+  template s: untyped = imp.staged[0]
+  let parsed = s.parsed
+  if job.state != jsDone or parsed == nil or not parsed.result.ok or
+      parsed.result.staged == nil:
+    var why = if parsed != nil and parsed.result.reason.len > 0: parsed.result.reason
+              elif job.error.len > 0: job.error
+              else: "the shot log could not be read"
+    why = why.strip(leading = false, chars = {'.'})
+    log.add(sevError, LogSource, s.name & " was not imported: " & why & ".")
+    imp.next(jobs)
+    return
+  if not mappedTime(parsed.result.map):
+    log.add(sevError, LogSource, noTime(s.name))
+    imp.next(jobs)
+    return
+  s.read = parsed.result
+  s.parsed = nil
+  s.step = isPlan
+  s.submit(jobs, merge = false)
+
 proc ended*(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageLog;
     done: var seq[ShotImported]): bool =
   ## Takes the end of `job` when it is one of the imports' asks; true then. A merge that
@@ -167,7 +224,9 @@ proc ended*(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageL
   s.job = NoJob
   if job.state == jsCancelled:
     imp.next(jobs)
-  elif job.state != jsDone or not s.sink.ok:
+  elif s.step == isReparse:
+    imp.tookReparse(job, jobs, log)
+  elif job.state != jsDone or s.sink == nil or not s.sink.ok:
     let why = if s.sink.why.len > 0: s.sink.why elif job.error.len > 0: job.error
               else: "the shot table could not be read"
     log.add(sevError, LogSource, s.name & " was not imported: " & why.strip(
@@ -214,6 +273,47 @@ func question*(imp: ShotImport): ShotQuestion =
   if imp.staged.len > 0 and imp.staged[0].step == isAsk:
     let s = imp.staged[0]
     result = ShotQuestion(asked: s.asked, name: s.name, missing: s.plan.missing.len)
+
+func mapping*(imp: ShotImport): MapOffer =
+  ## The column map open, for the dialog and for `state`.
+  if imp.staged.len > 0 and imp.staged[0].step == isMap:
+    let s = imp.staged[0]
+    result = MapOffer(open: true, review: s.review, name: s.name, map: s.read.map,
+      log: s.read.log)
+
+proc acceptMap*(imp: var ShotImport; review: int; map: ShotLogMap; jobs: var Jobs;
+    log: var MessageLog): string =
+  ## Accepts the map of review `review`. The same map, with a time, is planned; without
+  ## one it is refused and nothing is written. A different map is parsed from the text
+  ## already read, then planned or refused. "" when taken; otherwise why it was not.
+  if imp.staged.len == 0 or imp.staged[0].step != isMap or imp.staged[0].review != review:
+    return "that column map is not open"
+  let fault = mapFault(map)
+  if fault.len > 0: return fault.strip(leading = false, chars = {'.'})
+  template s: untyped = imp.staged[0]
+  if map == s.read.map:
+    if not mappedTime(map):
+      log.add(sevError, LogSource, noTime(s.name))
+      imp.next(jobs)
+    else:
+      s.step = isPlan
+      s.submit(jobs, merge = false)
+    return ""
+  s.parsed = ShotLogSink()
+  s.step = isReparse
+  s.job = jobs.submit(JobSpec(title: "Read " & s.name & " again", lane: jlBackground,
+    auto: true), reparseShotLog(s.read.text, map, s.parsed))
+  ""
+
+proc cancelMap*(imp: var ShotImport; review: int; jobs: var Jobs; log: var MessageLog): string =
+  ## Discards the staged import of review `review`. Nothing is written. "" when taken;
+  ## otherwise why it was not (no such map is open).
+  if imp.staged.len == 0 or imp.staged[0].step != isMap or imp.staged[0].review != review:
+    return "that column map is not open"
+  log.add(sevInfo, LogSource, "The import of " & imp.staged[0].name &
+    " was cancelled: the shot table was not changed.")
+  imp.next(jobs)
+  ""
 
 func busy*(imp: ShotImport): bool {.inline.} =
   ## An import is staged, asked or being merged.
