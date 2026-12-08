@@ -711,13 +711,8 @@ the first of the next.
 ### The project's coordinate system
 
 The **Project** window has a **Coordinate system** section (it is also there with no project
-open, for the run only). It shows the system's name, code and unit, or says that none is set.
-**Choose...** (**Change...** once one is set) opens a list of coordinate systems, searched by
-name or code, with the picked system's unit, area and projection, and **OK** accepts it;
-**Clear** takes the system away. The list also offers, under **From the files' headers**, the
-system each survey file's headers name, with a **Use** button. Survey files and underlays in
-another system are transformed into the project's; with none set their coordinates are
-drawn as the files give them.
+open, for the run only). Choosing the system, what is transformed into it and what is not:
+[Coordinate systems](user/coordinates.md). The grid folders in detail:
 
 Startup lists the settings grid path first among the program-wide paths, followed by
 `grids` beside the executable and one directory above it. The open project's `grids`

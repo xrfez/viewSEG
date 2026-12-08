@@ -1795,7 +1795,8 @@ project stays open and viewSEG shows the reason.
 
 When a seismic file's headers state a coordinate system and none of those is the project's,
 Messages warns about it once for that file: its coordinates are used as they are, not transformed.
-More: [Projects](../project.md#the-projects-coordinate-system).
+More: [Coordinate systems](coordinates.md) and
+[Projects](../project.md#the-projects-coordinate-system).
 
 ### The plot and the map, linked
 
