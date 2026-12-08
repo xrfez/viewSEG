@@ -100,6 +100,14 @@ template settleRefusal(st: var AppState; before: int; afterDrain: untyped = (dis
     afterDrain
     st.log.since(before).toSeq.anyIt(it.text == st.openRefusal)))
 
+proc seen(st: AppState; before: int): string =
+  ## What a failed wait needs: the open's refusal, the log lines since `before` and the
+  ## jobs still running.
+  result = "refusal: \"" & st.openRefusal & "\"; new log lines:"
+  for e in st.log.since(before): result.add "\n  " & e.text
+  result.add "\nactive jobs:"
+  for j in st.jobs.active: result.add " [" & j.spec.title & " " & $j.state & "]"
+
 proc start(config: string): AppState =
   result = initAppState()
   result.rememberFilesIn(config)
@@ -238,12 +246,14 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
     const ReadRefusal = "project.nif cannot be read"
     st.apply Command(kind: ckBrowse, paths: @[doc], projectDrop: true, showFirst: true)
     doAssert st.settle(ReadRefusal in st.openRefusal or st.fileList.gen != listGen),
-      "the refused document drop produced neither a read refusal nor a new listing"
+      "the refused document drop produced neither a read refusal nor a new listing; " &
+      st.seen(before)
     doAssert st.log.since(before).toSeq.anyIt(ReadRefusal in it.text) and
-      ReadRefusal in st.openRefusal, "the refused document drop gave no read refusal"
-    doAssert not st.relaunchWanted and st.project.dir == current
+      ReadRefusal in st.openRefusal, "the refused document drop gave no read refusal; " &
+      st.seen(before)
+    doAssert not st.relaunchWanted and st.project.dir == current, st.seen(before)
     doAssert st.fileList.gen == listGen and st.fileList.chosen == record,
-      "the refused document drop changed Files"
+      "the refused document drop changed Files; " & st.seen(before)
 
   let good = root / "good"
   createDir(good)

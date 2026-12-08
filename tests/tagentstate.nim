@@ -25,6 +25,16 @@ proc body(answer: string): JsonNode =
   ## The JSON a tool's text holds.
   parseJson(parseJson(answer)["content"][0]["text"].getStr)
 
+proc seen(st: AppState): string =
+  ## What a failed wait needs: the files open, the plots, the jobs still running and the log.
+  result = "files:"
+  for s in st.sessions: result.add " " & s.path.extractFilename
+  result.add "\nplots:"
+  for p in st.plots: result.add " (gen " & $p.result.gen & ", waiting " & $p.waiting & ")"
+  result.add "\nactive jobs:"
+  for j in st.jobs.active: result.add " [" & j.spec.title & " " & $j.state & "]"
+  for e in st.log: result.add "\n  " & e.text
+
 proc agentPart(st: AppState; fe: Frontend): JsonNode =
   st.stateReport(fe, """{"parts":["agent"]}""").body["agent"]
 
@@ -108,7 +118,7 @@ proc main*() =
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: planPath)
     var planAt = -1
     doAssert st.settle((planAt = -1; (for i, s in st.sessions:
-      (if s.path == planPath: planAt = i)); planAt >= 0)), planPath
+      (if s.path == planPath: planAt = i)); planAt >= 0)), planPath & " not shown; " & st.seen
     var planBase = 0
     for s in st.sessions:
       if s.path == planPath: planBase = s.base
@@ -117,13 +127,14 @@ proc main*() =
     var lateAt = -1
     doAssert st.settle((lateAt = -1; (for i, s in st.sessions:
       (if s.path == latePath: lateAt = i)); lateAt >= 0) and
-      st.shownFile(st.findPanel(MainPanel)) == lateAt), latePath
+      st.shownFile(st.findPanel(MainPanel)) == lateAt), latePath & " not shown; " & st.seen
     var lateBase = 0
     for s in st.sessions:
       if s.path == latePath: lateBase = s.base
     st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[lateBase])
     let w = st.plots.high
-    doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting)
+    doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting),
+      "the plot did not end; " & st.seen
     let plots = st.stateReport(fe, """{"parts":["plots"]}""").body["plots"]
     doAssert plots.len > 0, "no plot in state"
     let planJson = plots[^1]["plan"]
@@ -154,13 +165,14 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       var at = -1
       doAssert st.settle((at = -1; (for i, ses in st.sessions:
-        (if ses.path == path: at = i)); at >= 0)), path
+        (if ses.path == path: at = i)); at >= 0)), path & " not shown; " & st.seen
       var base = 0
       for ses in st.sessions:
         if ses.path == path: base = ses.base
       st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[base])
       let w = st.plots.high
-      doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting)
+      doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting),
+        "the plot did not end; " & st.seen
       st.stateReport(fe, """{"parts":["plots"]}""").body["plots"][^1]
     for (s, name) in [
         (SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000, delayMs: 2050),
@@ -212,13 +224,15 @@ proc main*() =
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: insidePath)
     var insideAt = -1
     doAssert st.settle((insideAt = -1; (for i, s in st.sessions:
-      (if s.path == insidePath: insideAt = i)); insideAt >= 0)), insidePath
+      (if s.path == insidePath: insideAt = i)); insideAt >= 0)),
+      insidePath & " not shown; " & st.seen
     var insideBase = 0
     for s in st.sessions:
       if s.path == insidePath: insideBase = s.base
     st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[insideBase])
     let w2 = st.plots.high
-    doAssert st.settle(st.plots[w2].result.gen > 0 and not st.plots[w2].waiting)
+    doAssert st.settle(st.plots[w2].result.gen > 0 and not st.plots[w2].waiting),
+      "the plot did not end; " & st.seen
     let again = st.stateReport(fe, """{"parts":["plots"]}""").body["plots"]
     let measured = again[^1]["plan"]
     doAssert measured["delayFails"].getBool, $measured
