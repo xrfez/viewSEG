@@ -136,7 +136,8 @@
 ##
 ## Station moves and trace rules are not in this file. They are kept in the
 ## project's records database. An old `(stationMoves)` or `(traceRules)` node
-## is discarded: not read, and not written back.
+## is discarded: its entries are counted (`fileMoves`, `fileRules`, said when
+## the project opens), not read, and not written back.
 ##
 ## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)))`: one
 ## per component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`,
@@ -2032,7 +2033,9 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         else:
           sawQcLimits = true
           r.readQcLimits(c, result)
-      of "stationMoves", "traceRules": discard # the records database holds these; not written back
+      # the records database holds these: counted, not kept, not written back
+      of "stationMoves": result.fileMoves += c.kids.countIt(it.isTree("move"))
+      of "traceRules": result.fileRules += c.kids.countIt(it.isTree("rule"))
       of "sensors": r.readSensors(c, result)
       of "vendorMap":
         var name = ""

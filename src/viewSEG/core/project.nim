@@ -138,17 +138,20 @@ type
     options*: JoinOptions          ## the import's options
     units*: JoinUnits              ## its units, as the user confirmed them or the headers said
     notes*: seq[string]            ## what the survey files' headers say of the datum and the units
-    crs*: Option[CrsDef]           ## the project's coordinate reference system, when chosen
-    crsLater*: seq[NifNode]        ## children of its `(crs)` this version does not know
-    surveyCrsLater*: seq[NifNode]  ## children of `(surveycrs)` this version does not know
+    fileMoves*, fileRules*: int
+      ## the moves and rules an older file's `(stationMoves)` and `(traceRules)` hold: read,
+      ## counted and not kept (the records database holds the lists); never written
+    crs*: Option[CrsDef] ## the project's coordinate reference system, when chosen
+    crsLater*: seq[NifNode] ## children of its `(crs)` this version does not know
+    surveyCrsLater*: seq[NifNode] ## children of `(surveycrs)` this version does not know
     underlays*: seq[UnderlayEntry] ## the pictures under the map, the top one first
-    underlaysLater*: seq[NifNode]  ## children of `(underlays)` this version does not know
-    imported*: Time                ## when the survey was imported
+    underlaysLater*: seq[NifNode] ## children of `(underlays)` this version does not know
+    imported*: Time ## when the survey was imported
     store*: StoreInfo
     displayPresets*: seq[DisplayPreset]
-    processing*: Processing        ## the plot's filters in the project
-    hasProcessing*: bool           ## `processing` was set in the project (else the user's stand)
-    hasPresets*: bool              ## `displayPresets` were set in the project (else the user's)
+    processing*: Processing ## the plot's filters in the project
+    hasProcessing*: bool ## `processing` was set in the project (else the user's stand)
+    hasPresets*: bool ## `displayPresets` were set in the project (else the user's)
     outputPatterns*: seq[OutputPattern]
       ## how a file written from this project is named
     hasOutputPatterns*: bool

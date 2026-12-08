@@ -10,7 +10,8 @@
 ## - A write's answer (`written`): a failed one (a full disk, a locked or unavailable
 ##   database) is said in Messages, "the station moves were not kept: <why>", and stays
 ##   readable (`unkept`) until a later write is kept. The edit stays in effect for the run.
-## - At the open, what was made before the project is said (`sayCarried`).
+## - At the open, what an older project file held and the database did not take, and what
+##   was made before the project, is said (`sayCarried`).
 
 import ../log
 import ../records/[storeprotocol, storethread]
@@ -87,9 +88,10 @@ proc written*(s: var ListSync; ans: Answer; failed: string; log: var MessageLog)
   if current: s.unkept = failed
 
 proc sayCarried*(log: var MessageLog; carriedMoves, carriedRules, droppedMoves,
-    droppedRules: int; readOnly: bool) =
+    droppedRules, fileMoves, fileRules: int; readOnly: bool) =
   ## At an open: the lists made before the project and kept in it (`carried...`, dropped when
-  ## it is `readOnly`), and those made with no project open and dropped (`dropped...`).
+  ## it is `readOnly`), those made with no project open and dropped (`dropped...`), and those
+  ## an older project file holds that its records database does not take (`file...`).
   if carriedMoves > 0:
     log.add(sevInfo, "project", plural(carriedMoves, "station move") & " made before the " &
       "project " & (if carriedMoves == 1: "is" else: "are") & (if readOnly: " not kept in " &
@@ -103,3 +105,12 @@ proc sayCarried*(log: var MessageLog; carriedMoves, carriedRules, droppedMoves,
       "the project " & (if carriedRules == 1: "is" else: "are") &
       (if readOnly: " not kept in it (it is read-only) and " & (if carriedRules == 1:
         "is" else: "are") & " dropped" else: " kept in it") & ".")
+  if fileMoves > 0 or fileRules > 0:
+    let parts =
+      if fileMoves > 0 and fileRules > 0:
+        plural(fileMoves, "station move") & " and " & plural(fileRules, "trace rule")
+      elif fileMoves > 0: plural(fileMoves, "station move")
+      else: plural(fileRules, "trace rule")
+    log.add(sevWarning, "project", parts & " in this project's file " &
+      (if fileMoves + fileRules == 1: "was" else: "were") & " not carried over: a project " &
+      "keeps them in its records database, and the next save leaves them out of the file.")

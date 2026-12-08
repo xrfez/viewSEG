@@ -15,7 +15,8 @@
 ## index only, "a trace with index 0 takes the move stored at index 1" (the
 ## move at index 1 was not applied); with `cleanNote` cutting always at the last edge, "a
 ## character ending at the cap was dropped"; with `readMove` keeping the note as read, the
-## note read from a document was 1200 bytes long. With an old `(stationMoves)`
+## note read from a document was 1200 bytes long. With the old node's moves not counted
+## (`fileMoves`), "the old moves were not counted". With an old `(stationMoves)`
 ## node kept on the unknown-node list, a later save wrote it back.
 
 import std/[math, options, strutils, unicode]
@@ -226,6 +227,7 @@ proc main*() =
     let back = readProject(text, "project.nif", problems)
     doAssert back.stationMoves.len == 0, "an old stationMoves node is discarded"
     doAssert back.later.len == 0, "a discarded node is not a later version's part"
+    doAssert back.fileMoves == 3 and back.fileRules == 0, "the old moves were not counted"
     doAssert problems.len == 0
 
   block key_not_storable:

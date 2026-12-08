@@ -11,6 +11,9 @@
 ## is marked not kept. A failed answer of a database no longer open is said and does not mark
 ## the one open now.
 ##
+## A project whose file still holds two moves and a rule (an older version's nodes) says at
+## the open "2 station moves and 1 trace rule in this project's file were not carried over".
+##
 ## Seen to fail: with the refusal taken out of the command dispatch (`lists.opening`),
 ## "the edit made while opening was not refused"; with that check and the read's checks
 ## also left out, "stored after the edits: @[3.0, 4.0]" (the two stored moves were gone).
@@ -18,10 +21,11 @@
 ## not read: @[]". With the write's request not kept as `rwLists`, "the failed write was not
 ## said"; with a failure said every time, "a second failure was said again"; with an answer of
 ## another database marking the one open, "a failed write of the database left marked the one
-## open"; with a kept write not clearing the mark, "a kept write left the mark".
+## open"; with a kept write not clearing the mark, "a kept write left the mark". With the
+## message said whatever the counts, "a file with no old lists was said".
 
 import std/[importutils, json, os, sequtils, strutils, tables]
-import viewSEG/core/[agentlevels, log, stationmoves, tracerules]
+import viewSEG/core/[agentlevels, log, project, stationmoves, tracerules]
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
 import viewSEG/core/records/[liststore, schema, storeprotocol, storethread]
@@ -95,6 +99,27 @@ proc staleAnswer() =
   sync.written(Answer(store: StoreId(2)), "disk full", said)
   doAssert sync.unkept == "disk full" and said.len == 2
 
+proc oldNodes(job, config: string) =
+  var st = start(config)
+  st.apply Command(kind: ckNewProject, projectPath: job)
+  doAssert st.listsRead(), "the project was not made"
+  doAssert st.said("in this project's file") == 0, "a file with no old lists was said"
+  st.shutdown()
+  var text = readFile(documentOf(job))
+  let at = text.find("(name ")
+  doAssert at > 0, text
+  text.insert("(stationMoves (move (line 1.0) (point 2.0) (x 3.0) (y 4.0)) " &
+    "(move (line 5.0) (point 6.0) (x 7.0) (y 8.0))) (traceRules (rule (line 1.0) " &
+    "(point 2.0) (index 1) (component 2) (kind killed) (on true))) ", at)
+  writeFile(documentOf(job), text)
+  var again = start(config)
+  again.apply Command(kind: ckOpenProject, projectPath: job)
+  doAssert again.listsRead(), "the project was not opened"
+  doAssert again.said("2 station moves and 1 trace rule in this project's file were not " &
+    "carried over") == 1, "the old file's lists were not said"
+  doAssert again.project.doc.stationMoves.len == 0 and again.project.doc.traceRules.len == 0
+  again.shutdown()
+
 proc main*() =
   withFixtures fx:
     let config = fx.dir / "config"
@@ -143,6 +168,9 @@ proc main*() =
 
     block stale:
       staleAnswer()
+
+    block oldFile:
+      oldNodes(fx.dir / "old", fx.dir / "config3")
 
 when isMainModule:
   main()

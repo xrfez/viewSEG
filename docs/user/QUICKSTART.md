@@ -1350,7 +1350,8 @@ from a time on.
   position holds again.
 
 A move is kept in the project's records database, not in the project file, and so are the
-trace rules. An older project file's station moves are not carried over. Changing or removing
+trace rules. An older project file's station moves and trace rules are not carried over:
+Messages says how many when the project opens. Changing or removing
 one does not replace the other moves a save writes. Just after a project opens, until its
 moves and rules are read, a move or a rule is refused: Messages says "the project is still
 opening". When the database cannot take a change (a full disk, a locked or unavailable
