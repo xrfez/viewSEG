@@ -45,20 +45,16 @@ func ownerRow(rows: JobFileRows; o: JobOwner): JobKeyedRow =
   if rows.shotGathers: JobKeyedRow(shot: o.shot, counts: o.counts)
   else: JobKeyedRow(line: o.receiver.line, point: o.receiver.point, counts: o.counts)
 
-proc commitOf*(rows: JobFileRows; content: ContentId; token: int64; ordinal, files: int;
-    generation, shotRevision, grid: int64; spec: JobGridSpec; switches: JobSwitches;
-    holders: Table[(int64, float64, float64), seq[ContentId]]): JobFileCommit =
-  ## `rows` as the store's commit of one selection step. `files` is how many files
-  ## the add will ask; `ordinal` counts from 0 over those files only. `holders`
-  ## names every file of the add that holds each owner.
-  result = JobFileCommit(token: token, shotRevision: shotRevision, generation: generation,
-    ordinal: ordinal, files: files, kind: rows.kindOf, switches: switches,
-    content: content, grid: grid, gridSpec: spec)
+func ownerKey*(kind: JobGatherKind; row: JobKeyedRow): (int64, float64, float64) =
+  ## The key of an owner row of a commit of `kind`, as `ownerKey` of its file's rows.
+  if kind == jgkShot: (row.shot, 0.0, 0.0) else: (0'i64, row.line, row.point)
+
+proc partsOf*(rows: JobFileRows): JobFileCommit =
+  ## The owner, destination and fold rows of `rows` as a commit holds them, and its
+  ## kind. Nothing else is filled: `commitOf` and `withHolders` complete it.
+  result = JobFileCommit(kind: rows.kindOf)
   for o in rows.owners:
-    let key = rows.ownerKey(o)
     result.owners.add rows.ownerRow(o)
-    result.adding.add JobOwnerAdd(shot: key[0], line: key[1], point: key[2],
-      files: holders.getOrDefault(key))
   for call in rows.calls:
     if call.owner >= 0:
       result.destinations.add(if rows.shotGathers:
@@ -68,6 +64,33 @@ proc commitOf*(rows: JobFileRows; content: ContentId; token: int64; ordinal, fil
           JobKeyedRow(shot: call.shot, counts: call.counts, bin: call.bin, owner: call.owner))
   for b in rows.bins:
     result.bins.add JobBinDelta(bin: b.bin, fold: b.fold, owner: b.owner)
+
+proc withHolders*(file: var JobFileCommit;
+    holders: Table[(int64, float64, float64), seq[ContentId]]) =
+  ## Names, for each owner row of `file`, every file of the add that holds it.
+  file.adding.setLen 0
+  for row in file.owners:
+    let key = ownerKey(file.kind, row)
+    file.adding.add JobOwnerAdd(shot: key[0], line: key[1], point: key[2],
+      files: holders.getOrDefault(key))
+
+proc commitOf*(rows: JobFileRows; content: ContentId; token: int64; ordinal, files: int;
+    generation, shotRevision, grid: int64; spec: JobGridSpec; switches: JobSwitches;
+    holders: Table[(int64, float64, float64), seq[ContentId]]): JobFileCommit =
+  ## `rows` as the store's commit of one selection step. `files` is how many files
+  ## the add will ask; `ordinal` counts from 0 over those files only. `holders`
+  ## names every file of the add that holds each owner.
+  result = rows.partsOf
+  result.token = token
+  result.shotRevision = shotRevision
+  result.generation = generation
+  result.ordinal = ordinal
+  result.files = files
+  result.switches = switches
+  result.content = content
+  result.grid = grid
+  result.gridSpec = spec
+  result.withHolders(holders)
 
 proc stepsOf*(c: CountedSelection; token: int64; switches: JobSwitches): seq[AddStep] =
   ## One step per file of `c`, in selection order. Only a readable file is

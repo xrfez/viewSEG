@@ -480,7 +480,9 @@ The File and Folder tabs and Trace quality's measure a selection once: when both
 look at the same file or folder with the same choices, one scan serves both. That scan is
 only what the tabs show. **Add job counts**, on those File and Folder tabs, counts the
 selected files as they are when it is pressed, one file at a time, and each file has its
-own result. The Database tab has no such button.
+own result. Each file is read once: every file is counted (its counts wait in the
+project's cache folder) before the first is written, so a selection that mixes shot and
+receiver files writes nothing. The Database tab has no such button.
 
 While a check runs, a progress bar and **Stop** show; the Jobs window lists it too.
 **Skipped** lists files that were not seismic or could not be read, **Unmatched**

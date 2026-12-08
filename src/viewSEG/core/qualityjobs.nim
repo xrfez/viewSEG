@@ -1463,8 +1463,10 @@ proc startJobCountAdd(st: var AppState; cmd: Command): string =
     xAt: x.addrOf, oAt: o.addrOf, join: QualityJoin(survey: joined.addrOf, rules: rules),
     derived: derived, access: access, survey: survey)
   let sink = CountSink()
+  let scratchDir = if mine.scratchDir.len > 0: mine.scratchDir else: cacheDir
   let work = addJob(AddBits(paths: sel.paths, folder: sel.folder, subfolders: sel.subfolders,
-    access: access), addr scan[], countOne, contentOne, heldOne, arm, prepare, addr sink[])
+    access: access, scratchDir: scratchDir), addr scan[], countOne, contentOne, heldOne, arm,
+    prepare, addr sink[])
   result = st.startAddJobCounts(fromAgent, cmd.jobConfirmed, st.askPass, work, sink)
   if result.len > 0: return
   let id = st.jobCounts.commitJob

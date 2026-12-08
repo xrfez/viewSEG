@@ -111,9 +111,12 @@ measured opportunities and diagnostic counts for the file.
 `finishJobFileRows` splits one file's build by owner for a commit: each shot (or sliced
 receiver) the file owns, each of its called pairs as a destination row naming that owner,
 and the fold of its placed traces per bin; an invalid shot's calls keep no counts and no
-bin. `core/app/jobcountplan` turns a counted selection, file by file, into the store's
-`JobFileCommit`s of one plan: every owner names all the files of the selection that hold it,
-and a plan whose inputs differ from those it was counted from is marked changed and refused.
+bin. `core/app/jobcountplan` turns a counted file into the store's `JobFileCommit`: every
+owner names all the files of the add that hold it. `core/app/jobcountadd` counts each
+selected file once, keeps its kind, content and owner keys, and parks its commit rows in a
+scratch database (`core/app/jobcountpark`, in the project's cache folder, else the
+program's) until every file is counted and the kinds agree; then it asks the store file by
+file from the parked rows, so an add holds one file's rows at a time and reads no file twice.
 ## Job count errors
 
 `core/records/jobcounterrors` holds the arithmetic for the error kept beside each stored job

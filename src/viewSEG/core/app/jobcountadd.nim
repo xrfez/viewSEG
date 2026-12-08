@@ -1,8 +1,10 @@
 ## The add job built when Add is pressed. It reads the store's generation, shot
-## revision and grid once, lists the selected files (kind, content id, owner
-## keys), then per file counts, asks the store, and drops that file's rows.
-## Only files it asks are numbered. Shots come from the table the store holds,
-## not from a loaded log. It does not touch the program state.
+## revision and grid once, then counts each selected file once: it keeps the
+## file's kind, content id and owner keys, and parks its rows on disk
+## (`jobcountpark`). When every file is counted and the kinds agree, it asks the
+## store file by file from the parked rows, with every owner naming all the files
+## of the add that hold it. Only files it asks are numbered. Shots come from the
+## table the store holds, not from a loaded log. It does not touch the program state.
 
 import std/[options, os, tables, times]
 import processSEG/stack/binning
@@ -11,7 +13,7 @@ import ../jobs
 import ../shotlog
 import ../records/[jobcountrows, jobcountswitches, jobcountwrite, jobqueries, queries,
   storeprotocol, storethread]
-import jobcountcommit, jobcountplan
+import jobcountcommit, jobcountpark, jobcountplan
 
 type
   Listed = object
@@ -19,7 +21,6 @@ type
     readable: bool
     kind: JobGatherKind
     content: ContentId
-    owners: seq[(int64, float64, float64)]
 
   AddEnv* = object of RootObj
     ## What an add's callbacks read. The job holds its address; the UI thread keeps the ref.
@@ -31,8 +32,7 @@ type
     spec: JobGridSpec
     switches: JobSwitches
     holders: Table[(int64, float64, float64), seq[ContentId]]
-    env: ptr AddEnv
-    counting: CountOne
+    parked: ParkedFiles
 
   CountOne* = proc (env: ptr AddEnv; ctx: JobContext; path: string): tuple[rows: JobFileRows;
     read, told: bool] {.nimcall, gcsafe.}
@@ -54,11 +54,14 @@ type
     ## The grid to bin on. `store` is true only when no grid is stored yet.
 
   AddBits* = object
-    ## The selection copied at the press, and the store to ask.
+    ## The selection copied at the press, the store to ask, and the folder the
+    ## counted rows are parked in until they are asked (the project's cache folder,
+    ## else the program's; never a data folder).
     paths*: seq[string]
     folder*: string
     subfolders*: bool
     access*: RecordsAccess
+    scratchDir*: string
 
 var addCtx {.threadvar.}: JobContext
 
@@ -107,19 +110,21 @@ proc addSent() {.gcsafe.} = addCtx.setPhase(FileSentPhase)
 
 proc nextStep(cursor: FeedCursor): tuple[step: AddStep; done: bool] {.gcsafe.} =
   if cursor.at >= cursor.files.len: return (AddStep(), true)
-  let item = cursor.files[cursor.at]
+  let at = cursor.at
+  let item = cursor.files[at]
   inc cursor.at
   if not item.readable:
     return (AddStep(path: item.path, readable: false), false)
-  var got = if cursor.counting.isNil: (rows: JobFileRows(), read: false, told: false)
-            else: cursor.counting(cursor.env, addCtx, item.path)
-  if not got.read or (got.rows.owners.len == 0 and got.rows.rows.traces == 0):
-    got.rows = JobFileRows()
+  var commit = JobFileCommit(token: cursor.token, shotRevision: cursor.shotRevision,
+    generation: cursor.generation, ordinal: cursor.ordinal, files: cursor.asked,
+    kind: item.kind, switches: cursor.switches, content: item.content,
+    gridSpec: cursor.spec)
+  try:
+    cursor.parked.unpark(at, commit)
+  except CatchableError:
+    # (the parked rows cannot be read back: the file is told as unreadable, not asked)
     return (AddStep(path: item.path, readable: false), false)
-  let commit = commitOf(got.rows, item.content, cursor.token, cursor.ordinal,
-    cursor.asked, cursor.generation, cursor.shotRevision, 0, cursor.spec,
-    cursor.switches, cursor.holders)
-  got.rows = JobFileRows()
+  commit.withHolders(cursor.holders)
   inc cursor.ordinal
   (AddStep(path: item.path, readable: true, commit: commit), false)
 
@@ -158,7 +163,11 @@ proc runAddJob(bits: AddBits; env: ptr AddEnv; sink: ptr CountSinkObj; counting:
     if listed.why.len > 0:
       sink.run = JobCountRun(why: listed.why)
       return
+    # each file counted once: its rows are parked, its kind and owner keys kept
+    var parked = openParked(bits.scratchDir)
     var files: seq[Listed] = @[]
+    var holders = initTable[(int64, float64, float64), seq[ContentId]]()
+    var asked = 0
     var kindSet = false
     var kind: JobGatherKind
     var mixed = false
@@ -177,32 +186,26 @@ proc runAddJob(bits: AddBits; env: ptr AddEnv; sink: ptr CountSinkObj; counting:
         if got.rows.owners.len > 0 or got.rows.rows.traces > 0:
           let id = if content.isNil: ContentId(0) else: content(env, ctx, path)
           if int64(id) != 0:
-            item.readable = true
-            item.kind = fileKind
-            item.content = id
-            for o in got.rows.owners:
-              item.owners.add got.rows.ownerKey(o)
+            let parts = got.rows.partsOf
+            got.rows = JobFileRows()
+            parked.park(files.len, parts)
+            for row in parts.owners:
+              holders.mgetOrPut(ownerKey(fileKind, row), @[]).add id
+            item = Listed(path: path, readable: true, kind: fileKind, content: id)
+            inc asked
       got.rows = JobFileRows()
       files.add item
       if mixed: break
     if mixed:
       sink.run = JobCountRun(why: MixedFiles)
       return
-    var asked = 0
-    for f in files:
-      if f.readable: inc asked
-    var holders = initTable[(int64, float64, float64), seq[ContentId]]()
-    for f in files:
-      if f.readable:
-        for key in f.owners:
-          holders.mgetOrPut(key, @[]).add f.content
     let token = max(1'i64, nsOf(getTime()))
     let switches = defaultSwitches(if kindSet and kind == jgkReceiver: jgkReceiver else: jgkShot)
     let kindName = if kindSet and kind == jgkReceiver: "receiver" else: "shot"
     let spec = if grid.store: grid.spec else: JobGridSpec()
     let cursor = FeedCursor(files: files, asked: asked, token: token,
       generation: held.generation, shotRevision: held.shotRevision, spec: spec,
-      switches: switches, holders: holders, env: env, counting: counting)
+      switches: switches, holders: holders, parked: move parked)
     let feed = feedOf(cursor)
     run = runAdd(kindName, held.generation, held.shotRevision, false, feed,
       fileAsk(bits.access), addStopped, addSent)

@@ -33,14 +33,20 @@
 ## Without the per-file catch, the ask's "disk" error is not caught. With
 ## `userWrite` off the commit, "the add is not named". Without the import, shot
 ## log, survey or join guard, that command "was not refused".
+## Each file is counted once (`onceEach`): with the feed counting every file again, as
+## the add did before its rows were parked, each file that reads on its first look only
+## was "the file could not be read" and the add was not applied. Without `unpark`'s check
+## that a row was parked, `parkedRows` "expected raising 'ValueError', instead raised
+## 'StoreError'".
 
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG
 import processSEG/stack/binning
 import viewSEG/core/[agentask, filejobs, foldjobs, jobs, qualityjobs, shotfollowtarget, shotlog,
   state]
-import viewSEG/core/app/[foldcopy, jobcountcommit, jobcountsstate, mapfold]
-from viewSEG/core/records/jobcountrows import JobCountRow
+import viewSEG/core/app/[foldcopy, jobcountadd, jobcountcommit, jobcountpark, jobcountsstate,
+  mapfold]
+from viewSEG/core/records/jobcountrows import JobCountRow, JobFileRows, JobOwner
 import viewSEG/core/records/[foldread, jobcountread, jobcountswitches, jobcountwrite,
   queries, schema, storeprotocol, storethread]
 import viewSEG/core/store/db
@@ -245,6 +251,106 @@ proc storeReplay() =
   doAssert fresh.applied, fresh.outcomes[0].why
   doAssert fresh.outcomes[0].why.len == 0
   discard th.stop()
+  removeDir(dir)
+
+type
+  OnceEnv = object of AddEnv
+    looks: Table[string, int]
+    contents: Table[string, ContentId]
+
+proc onceEnv(env: ptr AddEnv): ptr OnceEnv {.inline.} = cast[ptr OnceEnv](env)
+
+proc firstLookOnly(env: ptr AddEnv; ctx: JobContext; path: string): tuple[rows: JobFileRows;
+    read, told: bool] {.nimcall, gcsafe.} =
+  ## A file that reads on its first look only, as one replaced while the add runs:
+  ## its shot is its time in the name. "gone" never reads.
+  let e = onceEnv(env)
+  e.looks.mgetOrPut(path, 0) += 1
+  if "gone" in path or e.looks[path] > 1: return (JobFileRows(), false, false)
+  let shot = parseBiggestInt(path.splitFile.name)
+  (JobFileRows(shotGathers: true, owners: @[JobOwner(shot: shot, counts: figures(1))]),
+    true, true)
+
+proc contentOf(env: ptr AddEnv; ctx: JobContext; path: string): ContentId {.nimcall,
+    gcsafe.} =
+  {.cast(gcsafe).}: onceEnv(env).contents.getOrDefault(path)
+
+proc heldNow(env: ptr AddEnv): tuple[read: bool; generation, shotRevision: int64;
+    grid: Option[Binning]] {.nimcall, gcsafe.} =
+  (true, 0'i64, 0'i64, none(Binning))
+
+proc parkedRows() =
+  ## A file's rows come back as they were parked, by its place; a place never parked
+  ## raises; the scratch file goes with the park.
+  let dir = tempFolder("tjobcountadd-park")
+  block parking:
+    let p = openParked(dir)
+    var file = JobFileCommit(owners: @[JobKeyedRow(shot: 7, counts: figures(3))],
+      destinations: @[JobKeyedRow(line: 1.0, point: 2.0, counts: figures(1), bin: 4,
+        owner: 0), JobKeyedRow(line: 1.0, point: 3.0, owner: 0)],
+      bins: @[JobBinDelta(bin: 4, fold: 1, owner: 0)])
+    p.park(0, file)
+    p.park(2, JobFileCommit())
+    var back = JobFileCommit()
+    p.unpark(0, back)
+    doAssert back.owners == file.owners and back.destinations == file.destinations and
+      back.bins == file.bins, "the parked rows did not come back as they were"
+    p.unpark(2, back)
+    doAssert back.owners.len == 0 and back.destinations.len == 0 and back.bins.len == 0
+    doAssertRaises(ValueError): p.unpark(1, back)
+  for kind, f in walkDir(dir):
+    doAssert "jobadd" notin f, "the park's scratch file was left behind: " & f
+  removeDir(dir)
+
+proc finished(jobs: Jobs; id: JobId): bool =
+  for f in jobs.takeFinished:
+    if f.id == id: return true
+
+proc onceEach() =
+  ## Each file of an add is counted once: its kind and owner keys come from the same
+  ## count as its rows, so a file that cannot be read on a second look neither loses its
+  ## rows nor leaves the selection short of its last file (`selection_complete`). The
+  ## parked rows' scratch file is gone when the add is back.
+  let dir = tempFolder("tjobcountadd-once")
+  let path = dir / "job.vsdb"
+  var env = OnceEnv()
+  block seed:
+    let d = open(path, RecordsAppId, Migrations)
+    for t in [1000, 2000]:
+      d.exec "INSERT INTO job_source(time_utc_us, valid, status_text, status_known, " &
+        "source_type, source_id) VALUES(" & $t & ", 1, '', 0, '', '')"
+      env.contents[dir / ($t & ".sgd")] = d.content(t)
+    discard d
+  var box = initInbox()
+  let th = newStoreThread(box.poster())
+  let store = th.openStore(path, skProject, dmReadWrite)
+  let access = RecordsAccess(link: th.link, store: store)
+  var jobs = initJobs()
+  let sink = CountSink()
+  let files = @[dir / "1000.sgd", dir / "gone.sgd", dir / "2000.sgd"]
+  for f in files: writeFile(f, "")
+  let id = jobs.submit(JobSpec(title: AddJobCountsTitle, lane: jlBackground, userWrite: true,
+    auto: true), addJob(AddBits(paths: files, access: access, scratchDir: dir), addr env,
+    firstLookOnly, contentOf, heldNow, nil, nil, addr sink[]))
+  # (not `cameBack`: an earlier test's job had the same id)
+  doAssert waitUntil(jobs.finished(id)), "the add did not come back"
+  discard jobs.stop()
+  doAssert sink.run.applied, sink.run.why & " " & $sink.run.outcomes
+  for f in files:
+    doAssert env.looks.getOrDefault(f) == 1, f & " was counted " & $env.looks.getOrDefault(f) &
+      " times"
+  doAssert sink.run.outcomes.len == 3, $sink.run.outcomes
+  for o in sink.run.outcomes:
+    doAssert o.applied == ("gone" notin o.path), $o
+  discard th.stop()
+  block stored:
+    let d = open(path, RecordsAppId, Migrations, dmReadOnly)
+    doAssert d.scalar("SELECT selection_complete FROM job_meta WHERE id = 1") == 1,
+      "the add's last file did not complete the selection"
+    doAssert d.scalar("SELECT COALESCE(SUM(traces), 0) FROM job_source") == 2,
+      "a file counted on its first look was not stored"
+  for kind, f in walkDir(dir):
+    doAssert "jobadd" notin f, "the parked rows were left behind: " & f
   removeDir(dir)
 
 template settled(st: var AppState; cond: untyped): bool =
@@ -806,6 +912,8 @@ proc main*() =
   policy()
   workerHold()
   storeReplay()
+  parkedRows()
+  onceEach()
   doors()
   noLog()
   voidShot()
