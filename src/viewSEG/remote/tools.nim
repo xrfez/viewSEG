@@ -653,8 +653,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     of wdApply:
       inc state.askPass
       passed = true
-  elif kind in {ckAddJobCounts, ckClearJobCounts} and state.inProject and
-      (kind == ckClearJobCounts or state.jobCounts.needsConfirm):
+  elif kind in {ckAddJobCounts, ckClearJobCounts} and state.inProject:
     let door = state.considerAsk(c, jobCountQuestion(kind == ckClearJobCounts))
     case door.door
     of wdRefuse: return refused([door.why])
