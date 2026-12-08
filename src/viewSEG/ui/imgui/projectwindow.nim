@@ -3,9 +3,9 @@
 ## along) and "Project" (Project > Project...: the project open, its data
 ## folders found or missing with Locate..., its survey and whether each file
 ## is as it was copied in, with Update from the original when one changed,
-## the underlays it keeps, its job counts, its QC limits, and Close project). Both float, as "File memory"
-## does; the Project window comes forward by itself when an original changed,
-## since the change is never taken unasked.
+## the underlays it keeps, its QC limits, its job counts, and Close project).
+## Both float, as "File memory" does; the Project window comes forward by itself
+## when an original changed, since the change is never taken unasked.
 ## Its first-use height aims to show the headers through QC limits and is
 ## capped at 85% of the main viewport's work height.
 
@@ -711,13 +711,13 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)
+      ui.drawQcLimits(st, t, marks, res)
       let job = drawJobSection(st, t, marks)
       res.readJob = job.read
       if ui.focusProject.acts:
         res.clearJobs = job.clear
         res.jobKind = job.kind
         res.commands.add job.commands
-      ui.drawQcLimits(st, t, marks, res)
       igSeparator()
       if button(IconClose & "  Close project", "project.close", CloseProjectHelp, true, marks):
         res.commands.add Command(kind: ckCloseProject)
