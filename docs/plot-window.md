@@ -2090,7 +2090,9 @@ compaction (as it is on disk when the compaction removed it), and work goes on m
 the files were removed but the database could not be rebuilt smaller, Messages says how
 many were removed and why the space was not given back, never that nothing was compacted.
 It is
-refused while a file open now is still being identified (its content is not known yet):
+refused while a file open now is still being identified (read and looked up; a file
+checked by the hash of every byte does not hold it back, as what it is checked against is
+kept):
 Compact... is dimmed, and the reason is "a file is still being identified: try again when
 it is ready". It is also refused while a job that writes runs (an import, a backup, a
 slice) or a compaction is under way, and an agent cannot run it. The age limit is a

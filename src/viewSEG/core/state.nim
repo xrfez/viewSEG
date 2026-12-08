@@ -6969,10 +6969,11 @@ func spared(state: AppState): seq[ContentId] =
   spareIds(toSeq(state.bound.keys), toSeq(state.parked.keys), open)
 
 func fileIdentifying*(state: AppState): bool =
-  ## Whether a file open now is still being identified: no content id yet
-  ## (`rsReading`, `rsLookingUp`, `rsChecking`). A compaction is refused meanwhile.
+  ## Whether a file open now is still being identified: its stamp read or looked up
+  ## (`rsReading`, `rsLookingUp`). A compaction is refused meanwhile; not for a file checked
+  ## by its hash (`rsChecking`, a hash stopped too), whose candidates it spares (`spared`).
   for s in state.sessions:
-    if state.remembering(s.path).state in {rsReading, rsLookingUp, rsChecking}: return true
+    if state.remembering(s.path).state in {rsReading, rsLookingUp}: return true
 
 proc forgetFiles(state: var AppState; cmd: Command) =
   ## `ckForgetFiles`: the contents and the edit sets set apart named by their keys

@@ -15,6 +15,8 @@
 ##   so in Messages, and the file open keeps its content; a rebuild that fails after the
 ##   removal committed says how many files were removed and why the database could not be
 ##   made smaller, and the removal stays;
+## - a file checked by its hash does not hold a compaction back: what it is checked against
+##   is spared, and its kills come back once its hash confirms it;
 ## - a confirmed compaction is sent at once, never behind a long background job: an old
 ##   file in the plan opened straight after the confirm, its hash check held, is looked up
 ##   after the compaction, shows no edit the compaction removed, and a kill made on it is
@@ -40,7 +42,8 @@
 ## wait for one compaction ended (other answers were counted as compactions); with the
 ## compaction sent by a job of the background lane, as it once was, "the compaction waited
 ## behind a background job" and, without that check, "the file shows kills the compaction
-## removed"; with a failed rebuild answered as
+## removed"; with `rsChecking` counted as identifying, "a file checked by its hash holds
+## Compact back"; with a failed rebuild answered as
 ## `akFailed`, "a failed rebuild was reported as if nothing was removed"; with `autoLook`
 ## not stopping at 0
 ## days, "a plan was made with no age limit"; with the offer not asking for an old file,
@@ -278,6 +281,40 @@ proc main*() =
         edited: @[st.sessions[0].base + 3], on: true)
       doAssert st.settle(st.allWritten and editsAt(home, path).lists[teKilled] == @[3]),
         "a kill made after the compaction was not kept: " & dumpRows(home)
+      st.shutdown()
+
+    block checked_by_hash:
+      # a file checked by the hash of every byte (held here; one stopped or failed stands
+      # the same) does not hold Compact back: what it is checked against is spared, and once
+      # its hash confirms it, it shows its kills, kept in the database
+      let home = fx.dir / "checked"
+      let path = fx.surveySegy()
+      var modified: Time
+      var kept = EditLists()
+      kept.lists[teKilled] = @[1, 2]
+      let old = seedContentWithChoice(home, quickIdentity(path, modified), home / "moved.sgy",
+        getTime() - initDuration(days = 800), some(fullHash(path)), edits = kept)
+      const hashing = "reading every byte"
+      var st = start(home)
+      st.looked()
+      doAssert old in st.recordsPage.plan.mapIt(it.id), "the old content is not in the plan"
+      holdStep(hashing)
+      try:
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(inStep(hashing).len == 1 and st.recordState(path) == rsChecking),
+          "the file is not checked by its hash: " & $st.recordState(path)
+        doAssert not st.fileIdentifying, "a file checked by its hash holds Compact back"
+        st.apply Command(kind: ckCompactDatabase, planRevision: st.recordsPage.planRevision)
+        doAssert st.recordsPage.compacting, "a file checked by its hash holds Compact back"
+        doAssert st.settle(st.recordsPage.compactions == 1 and not st.recordsPage.looking)
+        doAssert st.said("0 files forgotten") and st.said("1 of the plan stayed"),
+          $st.log.mapIt(it.text)
+      finally:
+        releaseStep(hashing)
+      doAssert st.settle(st.recordState(path) == rsConfirmed and st.jobs.active.len == 0),
+        "not confirmed: " & $st.recordState(path)
+      doAssert st.hasEditAt(path, 1, teKilled) and st.hasEditAt(path, 2, teKilled) and
+        rowsIn(home).anyIt(it.id == old), "the content checked against was removed"
       st.shutdown()
 
     block vacuum_fails:
