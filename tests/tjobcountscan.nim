@@ -10,6 +10,12 @@
 ## with the fold's receiver row left at 0 (the copy seen first decides a receiver listed
 ## twice), and with the receiver row found by walking the whole receiver list for each trace
 ## (5000 lookups against 200 000 receivers took 18 s, not milliseconds).
+## Inputs that share several shot logs and a joined survey count what one log with a given
+## roster counts. Seen to fail with the row offset of a later log left at 0 in the shot index
+## ("status column: S row ...", a shot found at another log's row), with the roster made from
+## the joined survey left empty ("status column: S row ...", no receiver loaded), and with the
+## shared logs' status column never seen ("status column: R row ...", the shot marked not
+## valid counted on its receivers).
 
 import std/[atomics, math, monotimes, options, os, strutils, tables, times]
 import parseSEG
@@ -136,6 +142,59 @@ proc sameMissing(got, want: MissingJobResult) =
 proc sum(c: JobFoldCounts): int64 =
   for n in c.bins.values: result += n
 
+proc shown[K](rows: HeldRows[K]; key: K): string =
+  if key in rows: $rows[key] else: "absent"
+
+proc sameCounts(shared, one: QualityJobResult; shots: openArray[int64];
+    stations: openArray[StationKey]; layout: string) =
+  ## The scan given shared logs and a joined survey (`shared`) counted what the scan given
+  ## one log and a roster did (`one`): each S row of `shots`, each R row of `stations`, the
+  ## issues, the owned receivers, the job subtotal and the missing figures.
+  let (got, want) = (shared.jobCounts, one.jobCounts)
+  doAssert shared.jobCounted and one.jobCounted and
+    shared.jobCountsWhy.len + one.jobCountsWhy.len == 0,
+    layout & ": not counted: '" & shared.jobCountsWhy & "' / '" & one.jobCountsWhy & "'"
+  for t in shots:
+    doAssert shown(got.sources, t) == shown(want.sources, t), layout & ": S row " & $t &
+      ": " & shown(got.sources, t) & " vs " & shown(want.sources, t)
+  for k in stations:
+    doAssert shown(got.receivers, k) == shown(want.receivers, k), layout & ": R row " & $k &
+      ": " & shown(got.receivers, k) & " vs " & shown(want.receivers, k)
+  doAssert got.sources.len == want.sources.len and got.receivers.len == want.receivers.len,
+    layout & ": rows " & $got.sources.len & "/" & $got.receivers.len & " vs " &
+      $want.sources.len & "/" & $want.receivers.len
+  doAssert got.issues == want.issues, layout & ": issues " & $got.issues & " vs " & $want.issues
+  doAssert got.ownedReceivers == want.ownedReceivers,
+    layout & ": owned receivers " & $got.ownedReceivers & " vs " & $want.ownedReceivers
+  doAssert got.traces == want.traces,
+    layout & ": job subtotal " & $got.traces & " vs " & $want.traces
+  doAssert shared.missingCounted and one.missingCounted, layout & ": missing not counted"
+  sameMissing(shared.missing, one.missing)
+
+proc scanBoth(paths: seq[string]; kind: RecordingKind; x, o: ref SurveyGeometry;
+    logs: openArray[ShotView]; stations: array[PointRole, FoldStations]; joinScan: bool;
+    scratch: string): tuple[shared, one: QualityJobResult] =
+  ## The same files scanned through both kinds of job count inputs: `logs` shared, with a
+  ## nil among them, and `stations` in a joined survey; then `logs` as one log, whether any
+  ## row has a status text, and the receiver stations as a roster.
+  var all = ShotView()
+  var status = false
+  var views: seq[ref ShotView] = @[]
+  for log in logs:
+    views.add ownShotView(log)
+    if views.len == 1: views.add nil
+    for shot in log.rows:
+      all.rows.add shot
+      status = status or shot.status.len > 0
+  var roster: seq[StationKey] = @[]
+  for s in stations[prReceiver].stations: roster.add stationKey(s.line, s.point, 0)
+  let joined = newJoinedSurvey(x, stations)
+  let join = if joinScan: QualityJoin(survey: addr joined[]) else: QualityJoin()
+  result.shared = scan(paths, kind, x, o,
+    newJobCountInputs(views, joined, x, o, scratchDir = scratch), join)
+  result.one = scan(paths, kind, x, o,
+    newJobCountInputs(all, status, roster, x, o, scratchDir = scratch), join)
+
 proc main*() =
   block a_trace_finds_its_receiver_row_without_walking_the_list:
     var list = FoldStations()
@@ -245,6 +304,69 @@ proc main*() =
       doAssert receiver.expected == 3 and receiver.loaded == 2,
         "one plan for the receiver over both files: " & $receiver.expected & "/" &
           $receiver.loaded
+
+    block shared_logs_and_a_joined_survey_count_as_one_log_and_a_roster:
+      # shot gathers 1/99 .. 1/102, the last in no log, each calling receivers the survey
+      # lists but for 10/8. Log a: 1/99 valid, a row with no time, 1/101 not valid. Log b:
+      # 1/100, the time of 1/99 again, and a shot no file holds.
+      const NoFile = 1_800_000_000_000_000'i64
+      var paths: seq[string] = @[]
+      var shotTimes: seq[int64] = @[]
+      for s in 0 .. 3:
+        var rows: seq[Row] = @[]
+        for p in 1 .. 8:
+          rows.add (rcvLine: 10.0, rcvPoint: float64(p), srcLine: 1.0,
+            srcPoint: 99.0 + float64(s), dead: p == 6 and s == 0, loud: p in {5, 7} and s < 2)
+        paths.add fx.dir / ("both" & $s & ".sgd")
+        writeFile(paths[^1], rows, 1_700_001_000.0 + float64(s) * 100)
+        shotTimes.add shotTime(paths[^1])
+      let xb = surveyOf(xRec(7, "1.00", "99.00", 1, 8, 10, 1, 8),
+        xRec(7, "1.00", "100.00", 1, 6, 10, 3, 8), xRec(7, "1.00", "101.00", 1, 8, 10, 1, 8),
+        xRec(7, "1.00", "102.00", 1, 8, 10, 1, 8))
+      let a = ShotView(rows: @[
+        Shot(timeUtcUs: some(shotTimes[0]), sourceLine: 1, shotPoint: 99, status: "1"),
+        Shot(sourceLine: 1, shotPoint: 50),
+        Shot(timeUtcUs: some(shotTimes[2]), sourceLine: 1, shotPoint: 101, status: "0")])
+      let b = ShotView(rows: @[
+        Shot(timeUtcUs: some(shotTimes[1]), sourceLine: 1, shotPoint: 100),
+        Shot(timeUtcUs: some(shotTimes[0]), sourceLine: 1, shotPoint: 99),
+        Shot(timeUtcUs: some(NoFile), sourceLine: 1, shotPoint: 103)])
+      var listed = mapSurvey()
+      listed[prReceiver].stations.setLen 7
+      listed[prReceiver].xs.setLen 7
+      listed[prReceiver].ys.setLen 7
+      var called: seq[StationKey] = @[]
+      for p in 1 .. 8: called.add stationKey(10, float64(p), 0)
+      var plain = a
+      for shot in plain.rows.mitems: shot.status = ""
+      for (layout, logs, receivers) in [("status column", [a, b], 5),
+          ("no status text", [plain, b], 7), ("logs swapped", [b, a], 5)]:
+        let r = scanBoth(paths, rkShotGather, xb, nil, logs, listed, true, scratch)
+        sameCounts(r.shared, r.one, shotTimes & NoFile, called, layout)
+        doAssert r.one.jobCounts.traces == 12 and r.one.jobCounts.issues.len == 3 and
+          r.one.jobCounts.receivers.len == receivers, layout & ": the layout must count: " &
+            $r.one.jobCounts.traces & " traces, R " & $r.one.jobCounts.receivers.len
+      # receiver 20/90 sliced into two files, its shots 5/1 and 5/2 in the second log
+      let ra = fx.dir / "botha.sgd"
+      let rb = fx.dir / "bothb.sgd"
+      writeFile(ra, [(20.0, 90.0, 5.0, 1.0, false, false)], 1_700_002_100.0, true)
+      writeFile(rb, [(20.0, 90.0, 5.0, 2.0, false, true)], 1_700_002_200.0, true)
+      let xs = surveyOf(xRec(1, "5.00", "1.00", 1, 1, 20, 90, 90),
+        xRec(2, "5.00", "2.00", 1, 1, 20, 90, 90), xRec(3, "5.00", "3.00", 1, 1, 20, 90, 90))
+      let o = new SurveyGeometry
+      o[] = derivedReceiverRecords(xs[])
+      let first = ShotView(rows: @[
+        Shot(timeUtcUs: some(NoFile), sourceLine: 5, shotPoint: 3, status: "0")])
+      let second = ShotView(rows: @[
+        Shot(timeUtcUs: some(shotTime(ra)), sourceLine: 5, shotPoint: 1, status: "1"),
+        Shot(timeUtcUs: some(shotTime(rb)), sourceLine: 5, shotPoint: 2, status: "1")])
+      var one: array[PointRole, FoldStations]
+      one[prReceiver] = FoldStations(stations: @[Station(line: 20, point: 90, index: 1)],
+        xs: @[0.0], ys: @[0.0])
+      let r = scanBoth(@[ra, rb], rkReceiverSliced, xs, o, [first, second], one, false, scratch)
+      sameCounts(r.shared, r.one, [shotTime(ra), shotTime(rb), NoFile],
+        [stationKey(20, 90, 0)], "sliced receiver files")
+      doAssert r.one.jobCounts.traces == 2 and r.one.jobCounts.ownedReceivers.len == 1
 
     block unjoined_keys_when_the_join_would_fill_stations:
       # headers name the source and the channels, not the receivers: the survey join fills
