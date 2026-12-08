@@ -533,6 +533,17 @@ station order, or with the most faults or the most unusable first, 200 to a page
 does not write over a file open in viewSEG or one of the project's own files (the same
 files as for the table's export, below).
 
+The stored counts follow the shot log. When an import, a status edit in the shot table, or
+its undo or redo makes a counted shot void (or an import removes it), its share comes off
+the receivers it called and off the fold, and it goes back on when the shot is valid again;
+what cannot be told exactly (a shot seen at only some of its receivers) stays in the counts
+and shows in the ± error instead, so voiding a shot and restoring it gives the same counts.
+The shot's own row keeps its figures; the summaries count valid shots only. Clear shot log
+empties the receivers' counts and the fold. Replacing the X or O records changes no count:
+only the errors grow, by the calls the old records made that the new ones do not, once per
+set of records (the same records again, or older ones, add nothing). See
+[Projects](../project.md) for the rules.
+
 Under the tab's own controls come the figures, one per line: the stations measured, the
 traces (read, killed, measured), the bad traces and the stations with one, each finding
 (**Dead**, **All zero**, **Constant**, **Clipped**, **Spiky**, **DC offset**, **Not
