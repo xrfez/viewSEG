@@ -14,7 +14,7 @@
 import std/options
 import ../store/db
 import ../[edits, treatas]
-import ./[jobcountread, jobqueries, queries]
+import ./[jobcountread, jobcountwrite, jobqueries, queries]
 
 type
   StoreId* = distinct int32
@@ -116,6 +116,7 @@ type
     joTemplateReceivers ## `setTemplateReceivers` of `totals` when `hasTemplate`
     joReplaceSurvey     ## `replaceSurvey` of `receivers` and `totals`, one transaction
     joClearSurvey       ## `clearSurveyRows`
+    joCommitFile        ## `commitJobFile` of `fileCommit`, one transaction
 
   JobPayload* = object
     ## One job-table operation and the rows it writes. The fields an operation does
@@ -133,6 +134,7 @@ type
     keepSources*: bool
       ## `joReplaceSurvey`: a station that remains keeps a stored count when the
       ## rows bring none
+    fileCommit*: JobFileCommit ## `joCommitFile`
 
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
@@ -196,6 +198,7 @@ type
     inspectProblem*: int8 ## `rqInspect`: `CopyProblem` ordinal; 0 is a good copy
     shotPlan*: ShotMergePlan ## `rqJob` of `joPlanShots`
     shotMerge*: ShotMerge ## `rqJob` of `joMergeShots`
+    jobFile*: JobFileResult ## `rqJob` of `joCommitFile`
     countPage*: CountPage ## `rqJobCountRead`
 
 const
@@ -350,6 +353,10 @@ func clearSurveyPayload*(): JobPayload =
   ## Empties the preplots and receiver results, and clears every shot template total.
   JobPayload(op: joClearSurvey)
 
+func commitFilePayload*(file: sink JobFileCommit): JobPayload =
+  ## `commitJobFile` of `file`: one file, one transaction.
+  JobPayload(op: joCommitFile, fileCommit: file)
+
 func jobRequest*(store: StoreId; job: sink JobPayload): Request =
   ## The job-table write `job` for `store`, the project store's id captured at
   ## submit. Refused, not applied to another database, when that store is no longer
@@ -416,6 +423,8 @@ func whyJob(job: JobPayload): string =
           return "a template station is not finite"
   of joClearShots, joClearSurvey:
     discard
+  of joCommitFile:
+    return jobFileProblem(job.fileCommit)
 
 func whyInvalid*(req: Request): string =
   ## Why the thread would refuse the request, in words; "" when it is whole. Checked

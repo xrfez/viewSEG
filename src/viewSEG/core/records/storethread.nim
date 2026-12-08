@@ -101,7 +101,7 @@ import std/[atomics, locks, monotimes, options, os, times]
 import ../[inbox, log, threads, timedwait]
 import ../filesystem
 import ../store/db
-import ./[jobcountread, jobqueries, queries, schema, storeprotocol, travelnames, travelstore]
+import ./[jobcountread, jobcountwrite, jobqueries, queries, schema, storeprotocol, travelnames, travelstore]
 
 const
   StoreStopWait* = initDuration(seconds = 5)
@@ -627,6 +627,7 @@ proc applyJob(db: Database; job: sink JobPayload; ans: var Answer) =
     db.replaceSurvey(job.receivers, job.totals, job.hasTemplate, job.keepSources, job.preplot,
       job.hasReceiverTemplate)
   of joClearSurvey: db.clearSurveyRows()
+  of joCommitFile: ans.jobFile = db.commitJobFile(job.fileCommit)
 
 proc jobTurn(w: var Worker; q: var Queued) =
   ## One job-table write for the store the request names. Refused, and nothing

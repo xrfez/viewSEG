@@ -15,7 +15,8 @@
 import std/[atomics, monotimes, options, os, strutils, times]
 import viewSEG/core/inbox
 import viewSEG/core/store/db
-import viewSEG/core/records/[jobqueries, schema, storeprotocol, storethread]
+import viewSEG/core/records/[jobcountrows, jobcountswitches, jobcountwrite, jobqueries,
+  queries, schema, storeprotocol, storethread]
 import utils/waiting
 
 const Now = 1_763_200_961_123_456_789'i64
@@ -80,6 +81,11 @@ proc countOf(path, table: string): int64 =
   var d = open(path, RecordsAppId, Migrations, dmReadOnly)
   result = d.scalar("SELECT count(*) FROM " & table)
   d.close()
+
+proc figures(expected, loaded, traces: int64): JobCountRow =
+  result.expected = expected
+  result.loaded = loaded
+  result.all.traces = traces
 
 proc intOf(path, sql: string): int64 =
   var d = open(path, RecordsAppId, Migrations, dmReadOnly)
@@ -244,6 +250,74 @@ proc main*() =
       let gone = r.th.ask(jobRequest(st, clearShotsPayload()), 30_000)
       doAssert gone.kind == akOk, gone.why
       doAssert countOf(path, "job_source") == 0
+      doAssert r.th.stop()
+
+    block commitOneFile:
+      var d = open(dir / "commit.vsdb", RecordsAppId, Migrations)
+      d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+        "VALUES(1, 1, 1, 1, 0)"
+      let a = ContentId(d.lastInsertRowId)
+      d.exec "INSERT INTO job_source(time_utc_us, valid, status_text, status_known, " &
+        "source_type, source_id) VALUES(1000, 1, '', 0, '', '')"
+      d.exec "INSERT INTO job_receiver(line, point) VALUES(3, 4)"
+      d.exec "INSERT INTO job_grid(projection, x0, y0, azimuth_deg, bin_along, bin_across, " &
+        "first_inline, first_crossline, inlines, crosslines, made_at) VALUES('t', 0, 0, 0, " &
+        "1, 1, 0, 0, 2, 4, 1)"
+      let g = d.lastInsertRowId
+      d.close()
+      var counts = JobCountRow(expected: 4, loaded: 2)
+      counts.all.traces = 2
+      var file = JobFileCommit(token: 9, ordinal: 0, files: 1, kind: jgkShot,
+        switches: defaultSwitches(jgkShot), content: a, grid: g,
+        owners: @[JobKeyedRow(shot: 1000, counts: counts)],
+        destinations: @[JobKeyedRow(line: 3.0, point: 4.0, counts: counts, bin: 1)],
+        bins: @[JobBinDelta(bin: 1, fold: 2)])
+      var r = newRig()
+      let st = r.opened(dir / "commit.vsdb")
+      let ans = r.th.ask(jobRequest(st, commitFilePayload(file)), 30_000)
+      doAssert ans.kind == akOk and ans.jobFile.status == jfsApplied, ans.why
+      doAssert intOf(dir / "commit.vsdb",
+        "SELECT loaded_receivers FROM job_source") == 2, "the commit was not stored"
+      doAssert intOf(dir / "commit.vsdb", "SELECT fold FROM job_bin") == 2
+      file.failAfter = 1
+      file.token = 10
+      let failed = r.th.ask(jobRequest(st, commitFilePayload(file)), 30_000)
+      doAssert failed.kind == akFailed and "owner side" in failed.why, failed.why
+      doAssert intOf(dir / "commit.vsdb",
+        "SELECT count(*) FROM job_owner_file WHERE content_id = " & $int64(a)) == 1,
+        "a failed commit left a second link"
+      file.failAfter = 0
+      file.token = 9
+      let again = r.th.ask(jobRequest(st, commitFilePayload(file)), 30_000)
+      doAssert again.kind == akOk and again.jobFile.again, again.why
+      doAssert intOf(dir / "commit.vsdb",
+        "SELECT loaded_receivers FROM job_source") == 2, "a retried file was counted twice"
+      doAssert r.th.stop()
+      var r2 = newRig()
+      let st2 = r2.opened(dir / "commit.vsdb")
+      var next = file
+      next.token = 11
+      next.ordinal = 0
+      next.files = 1
+      next.content = a
+      next.freshFold = true
+      let resumed = r2.th.ask(jobRequest(st2, commitFilePayload(next)), 30_000)
+      doAssert resumed.kind == akOk and resumed.jobFile.status == jfsApplied, resumed.why
+      doAssert intOf(dir / "commit.vsdb", "SELECT fold FROM job_bin") == 2,
+        "a resumed selection recounted a committed file"
+      doAssert r2.th.stop()
+
+    block commitRefused:
+      var r = newRig()
+      let path = dir / "commit-bad.vsdb"
+      let st = r.opened(path)
+      var bad = JobFileCommit(token: 0, ordinal: 0, files: 1, kind: jgkShot,
+        content: ContentId(1))
+      let req = jobRequest(st, commitFilePayload(bad))
+      doAssert "no token" in req.whyInvalid, req.whyInvalid
+      let ans = r.th.ask(req, 30_000)
+      doAssert ans.kind == akFailed and "no token" in ans.why, ans.why
+      doAssert countOf(path, "job_owner_file") == 0
       doAssert r.th.stop()
   finally:
     releasePause()

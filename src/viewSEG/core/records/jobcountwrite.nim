@@ -1,0 +1,537 @@
+## Commits one file's job counts through an open `Database`. `commitJobFile` is
+## one transaction (`BEGIN IMMEDIATE`, then `COMMIT`; an exception rolls it back).
+## Do not call it from inside a transaction.
+##
+## A commit writes the owner and content links, the opposite-side rows, each field
+## error, the reached keys, the fold bins and the count revision together. `decide`
+## reads the stored file set from `job_owner_file`. Sending the same selection step
+## again writes nothing. A selection continues at the next step not yet committed.
+
+import std/[sets, tables]
+import ../store/db
+import ../[components, qualityreport]
+import ./[jobcounterrors, jobcountrows, jobcountswitches, queries]
+
+type
+  JobFileStatus* = enum
+    jfsApplied    ## written, or already committed and left as it was
+    jfsUnreadable ## the file could not be read; nothing was debited
+    jfsUnknown    ## these bytes are not a counted file; nothing was debited
+    jfsRejected   ## not applied; `why` says how
+
+  JobFileResult* = object
+    status*: JobFileStatus
+    why*: string
+    revision*: int64
+    again*: bool ## the same selection step was sent again and not counted twice
+
+  JobOwnerAdd* = object
+    ## Every file this add holds for one owner. A shot is `shot`; a receiver is
+    ## `line` and `point`.
+    shot*: int64
+    line*, point*: float64
+    files*: seq[ContentId]
+
+  JobKeyedRow* = object
+    ## One owner or destination row of a file, with the bin of that call (`bin`
+    ## negative: the call has none).
+    shot*: int64
+    line*, point*: float64
+    counts*: JobCountRow
+    bin*: int = -1
+
+  JobBinDelta* = object
+    bin*: int
+    fold*: int64
+
+  JobFileCommit* = object
+    ## One file of one selection. `ordinal` counts from 0. `files` is the
+    ## selection's length. `failAfter` 1 raises after the owner side, before the
+    ## fold, so a test can see the rollback.
+    token*: int64
+    ordinal*: int
+    files*: int
+    kind*: JobGatherKind
+    switches*: JobSwitches
+    content*: ContentId
+    freshFold*: bool
+    grid*: int64
+    adding*: seq[JobOwnerAdd]
+    owners*: seq[JobKeyedRow]
+    destinations*: seq[JobKeyedRow]
+    bins*: seq[JobBinDelta]
+    failAfter*: int
+
+const
+  CompKinds = [ckHydrophone, ckVertical, ckInline, ckCrossline]
+  Faults = [qfHeaderDead, qfAllZero, qfConstant, qfClipped, qfSpiky, qfDcOffset,
+    qfNonFinite]
+
+proc notFinite(x: float64): bool {.inline.} =
+  x != x or abs(x) == Inf
+
+proc sideOf(kind: JobGatherKind): int {.inline.} =
+  ord(kind)
+
+proc otherSide(kind: JobGatherKind): int {.inline.} =
+  1 - ord(kind)
+
+proc tableOf(side: int): string {.inline.} =
+  if side == 0: "job_source" else: "job_receiver"
+
+proc partTable(side: int): string {.inline.} =
+  if side == 0: "job_source_part" else: "job_receiver_part"
+
+proc idColumn(side: int): string {.inline.} =
+  if side == 0: "source_id" else: "receiver_id"
+
+func jobFileProblem*(file: JobFileCommit): string =
+  ## Why `file` is not a whole commit; "" when it is.
+  if file.token == 0:
+    return "a selection has no token"
+  if file.files <= 0 or file.ordinal < 0 or file.ordinal >= file.files:
+    return "a selection step is outside its files"
+  if int64(file.content) == 0:
+    return "a file has no content"
+  for row in file.owners:
+    if file.kind == jgkReceiver and (notFinite(row.line) or notFinite(row.point)):
+      return "an owner station is not finite"
+  for row in file.destinations:
+    if file.kind == jgkShot and (notFinite(row.line) or notFinite(row.point)):
+      return "a destination station is not finite"
+
+proc sourceId(db: Database; time: int64): int64 =
+  let st = db.prepare("SELECT id FROM job_source WHERE time_utc_us = ?1")
+  st.bindInt(1, time)
+  if st.step():
+    result = st.columnInt(0)
+
+proc receiverId(db: Database; line, point: float64): int64 =
+  let st = db.prepare("SELECT id FROM job_receiver WHERE line = ?1 AND point = ?2")
+  st.bindFloat(1, line)
+  st.bindFloat(2, point)
+  if st.step():
+    result = st.columnInt(0)
+
+proc ownerId(db: Database; side: int; row: JobKeyedRow): int64 =
+  if side == 0: db.sourceId(row.shot) else: db.receiverId(row.line, row.point)
+
+proc storedFiles(db: Database; side, owner: int64): seq[ContentId] =
+  let st = db.prepare("SELECT content_id FROM job_owner_file WHERE side = ?1 AND " &
+    "owner_id = ?2 ORDER BY content_id")
+  st.bindInt(1, side)
+  st.bindInt(2, owner)
+  while st.step():
+    result.add ContentId(st.columnInt(0))
+
+proc nOr0(st: Statement; i: int): int64 =
+  if st.columnIsNull(i): 0 else: st.columnInt(i)
+
+proc fOr0(st: Statement; i: int): float64 =
+  if st.columnIsNull(i): 0.0 else: st.columnFloat(i)
+
+proc readFaults(st: Statement; at: var int): array[Finding, int64] =
+  for f in Faults:
+    result[f] = st.nOr0(at)
+    inc at
+
+proc readFaultErr(st: Statement; at: var int): array[Finding, float64] =
+  for f in Faults:
+    result[f] = st.fOr0(at)
+    inc at
+
+proc readRow(db: Database; side, id: int64): JobStoredRow =
+  let expected = if side == 0: "expected_receivers" else: "expected_sources"
+  let loaded = if side == 0: "loaded_receivers" else: "loaded_sources"
+  let st = db.prepare("SELECT " & expected & ", " & loaded & ", traces, unusable, " &
+    "comp_hydrophone, comp_vertical, comp_inline, comp_crossline, " &
+    "fault_header_dead, fault_all_zero, fault_constant, fault_clipped, fault_spiky, " &
+    "fault_dc_offset, fault_non_finite, rms_sum, rms_count, error_expected, " &
+    "error_loaded, error_traces, error_unusable, error_hydrophone, error_vertical, " &
+    "error_inline, error_crossline, error_header_dead, error_all_zero, error_constant, " &
+    "error_clipped, error_spiky, error_dc_offset, error_non_finite, error_rms_sum, " &
+    "error_rms_count FROM " & tableOf(side) & " WHERE id = ?1")
+  st.bindInt(1, id)
+  if not st.step():
+    return
+  var at = 0
+  result.counts.expected = st.nOr0(at); inc at
+  result.counts.loaded = st.nOr0(at); inc at
+  result.counts.all.traces = st.nOr0(at); inc at
+  result.counts.all.unusable = st.nOr0(at); inc at
+  for kind in CompKinds:
+    result.counts.components[kind].nonKilled = st.nOr0(at)
+    inc at
+  result.counts.all.faults = st.readFaults(at)
+  result.counts.all.rmsSum = st.fOr0(at); inc at
+  result.counts.all.rmsCount = st.nOr0(at); inc at
+  result.errors.expected = st.fOr0(at); inc at
+  result.errors.loaded = st.fOr0(at); inc at
+  result.errors.all.traces = st.fOr0(at); inc at
+  result.errors.all.unusable = st.fOr0(at); inc at
+  for kind in CompKinds:
+    result.errors.components[kind].nonKilled = st.fOr0(at)
+    inc at
+  result.errors.all.faults = st.readFaultErr(at)
+  result.errors.all.rmsSum = st.fOr0(at); inc at
+  result.errors.all.rmsCount = st.fOr0(at)
+  let parts = db.prepare("SELECT component, traces, unusable, fault_header_dead, " &
+    "fault_all_zero, fault_constant, fault_clipped, fault_spiky, fault_dc_offset, " &
+    "fault_non_finite, rms_sum, rms_count, error_traces, error_unusable, " &
+    "error_header_dead, error_all_zero, error_constant, error_clipped, error_spiky, " &
+    "error_dc_offset, error_non_finite, error_rms_sum, error_rms_count FROM " &
+    partTable(side) & " WHERE " & idColumn(side) & " = ?1")
+  parts.bindInt(1, id)
+  while parts.step():
+    let comp = parts.columnInt(0)
+    if comp < 0 or comp > 3:
+      continue
+    let kind = CompKinds[comp]
+    var p = 1
+    result.counts.components[kind].traces = parts.nOr0(p); inc p
+    result.counts.components[kind].unusable = parts.nOr0(p); inc p
+    result.counts.components[kind].faults = parts.readFaults(p)
+    result.counts.components[kind].rmsSum = parts.fOr0(p); inc p
+    result.counts.components[kind].rmsCount = parts.nOr0(p); inc p
+    result.errors.components[kind].traces = parts.fOr0(p); inc p
+    result.errors.components[kind].unusable = parts.fOr0(p); inc p
+    result.errors.components[kind].faults = parts.readFaultErr(p)
+    result.errors.components[kind].rmsSum = parts.fOr0(p); inc p
+    result.errors.components[kind].rmsCount = parts.fOr0(p)
+
+proc bindFaults(st: Statement; at: var int; faults: array[Finding, int64]) =
+  for f in Faults:
+    st.bindInt(at, faults[f])
+    inc at
+
+proc bindFaultErr(st: Statement; at: var int; faults: array[Finding, float64]) =
+  for f in Faults:
+    st.bindFloat(at, faults[f])
+    inc at
+
+proc writeRow(db: Database; side, id: int64; row: JobStoredRow) =
+  let expected = if side == 0: "expected_receivers" else: "expected_sources"
+  let loaded = if side == 0: "loaded_receivers" else: "loaded_sources"
+  let st = db.prepare("UPDATE " & tableOf(side) & " SET " & expected & "=?1, " &
+    loaded & "=?2, traces=?3, unusable=?4, comp_hydrophone=?5, comp_vertical=?6, " &
+    "comp_inline=?7, comp_crossline=?8, fault_header_dead=?9, fault_all_zero=?10, " &
+    "fault_constant=?11, fault_clipped=?12, fault_spiky=?13, fault_dc_offset=?14, " &
+    "fault_non_finite=?15, rms_sum=?16, rms_count=?17, error_expected=?18, " &
+    "error_loaded=?19, error_traces=?20, error_unusable=?21, error_hydrophone=?22, " &
+    "error_vertical=?23, error_inline=?24, error_crossline=?25, error_header_dead=?26, " &
+    "error_all_zero=?27, error_constant=?28, error_clipped=?29, error_spiky=?30, " &
+    "error_dc_offset=?31, error_non_finite=?32, error_rms_sum=?33, error_rms_count=?34 " &
+    "WHERE id=?35")
+  var at = 1
+  st.bindInt(at, row.counts.expected); inc at
+  st.bindInt(at, row.counts.loaded); inc at
+  st.bindInt(at, row.counts.all.traces); inc at
+  st.bindInt(at, row.counts.all.unusable); inc at
+  for kind in CompKinds:
+    st.bindInt(at, row.counts.components[kind].nonKilled)
+    inc at
+  st.bindFaults(at, row.counts.all.faults)
+  st.bindFloat(at, row.counts.all.rmsSum); inc at
+  st.bindInt(at, row.counts.all.rmsCount); inc at
+  st.bindFloat(at, row.errors.expected); inc at
+  st.bindFloat(at, row.errors.loaded); inc at
+  st.bindFloat(at, row.errors.all.traces); inc at
+  st.bindFloat(at, row.errors.all.unusable); inc at
+  for kind in CompKinds:
+    st.bindFloat(at, row.errors.components[kind].nonKilled)
+    inc at
+  st.bindFaultErr(at, row.errors.all.faults)
+  st.bindFloat(at, row.errors.all.rmsSum); inc at
+  st.bindFloat(at, row.errors.all.rmsCount); inc at
+  st.bindInt(at, id)
+  discard st.step()
+  let del = db.prepare("DELETE FROM " & partTable(side) & " WHERE " & idColumn(side) &
+    " = ?1")
+  del.bindInt(1, id)
+  discard del.step()
+  let ins = db.prepare("INSERT INTO " & partTable(side) & "(" & idColumn(side) &
+    ", component, traces, unusable, fault_header_dead, fault_all_zero, fault_constant, " &
+    "fault_clipped, fault_spiky, fault_dc_offset, fault_non_finite, rms_sum, rms_count, " &
+    "error_traces, error_unusable, error_header_dead, error_all_zero, error_constant, " &
+    "error_clipped, error_spiky, error_dc_offset, error_non_finite, error_rms_sum, " &
+    "error_rms_count) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16," &
+    "?17,?18,?19,?20,?21,?22,?23,?24)")
+  for i, kind in CompKinds:
+    let c = row.counts.components[kind]
+    let e = row.errors.components[kind]
+    if c.traces == 0 and c.unusable == 0 and c.rmsCount == 0 and e.traces == 0 and
+        e.rmsCount == 0:
+      continue
+    ins.reset()
+    var p = 1
+    ins.bindInt(p, id); inc p
+    ins.bindInt(p, int64(i)); inc p
+    ins.bindInt(p, c.traces); inc p
+    ins.bindInt(p, c.unusable); inc p
+    ins.bindFaults(p, c.faults)
+    ins.bindFloat(p, c.rmsSum); inc p
+    ins.bindInt(p, c.rmsCount); inc p
+    ins.bindFloat(p, e.traces); inc p
+    ins.bindFloat(p, e.unusable); inc p
+    ins.bindFaultErr(p, e.faults)
+    ins.bindFloat(p, e.rmsSum); inc p
+    ins.bindFloat(p, e.rmsCount)
+    discard ins.step()
+
+proc flagOf(db: Database; side, id: int64; column: string): int64 =
+  let st = db.prepare("SELECT " & column & " FROM " & tableOf(side) & " WHERE id = ?1")
+  st.bindInt(1, id)
+  if st.step():
+    result = st.nOr0(0)
+
+proc setFlag(db: Database; side, id: int64; column: string; value: int64) =
+  let st = db.prepare("UPDATE " & tableOf(side) & " SET " & column & " = ?1 WHERE id = ?2")
+  st.bindInt(1, value)
+  st.bindInt(2, id)
+  discard st.step()
+
+proc setContent(db: Database; side, id, content: int64) =
+  let st = db.prepare("UPDATE " & tableOf(side) & " SET content_id = ?1 WHERE id = ?2")
+  if content == 0: st.bindNull(1) else: st.bindInt(1, content)
+  st.bindInt(2, id)
+  discard st.step()
+
+proc replaceLinks(db: Database; side, owner, content, rev: int64) =
+  let del = db.prepare("DELETE FROM job_owner_file WHERE side = ?1 AND owner_id = ?2")
+  del.bindInt(1, side)
+  del.bindInt(2, owner)
+  discard del.step()
+  let ins = db.prepare("INSERT INTO job_owner_file(side, owner_id, content_id, " &
+    "contribution_rev) VALUES(?1, ?2, ?3, ?4)")
+  ins.bindInt(1, side)
+  ins.bindInt(2, owner)
+  ins.bindInt(3, content)
+  ins.bindInt(4, rev)
+  discard ins.step()
+
+proc addLink(db: Database; side, owner, content, rev: int64) =
+  let st = db.prepare("INSERT INTO job_owner_file(side, owner_id, content_id, " &
+    "contribution_rev) VALUES(?1, ?2, ?3, ?4) ON CONFLICT(side, owner_id, content_id) " &
+    "DO UPDATE SET contribution_rev = excluded.contribution_rev")
+  st.bindInt(1, side)
+  st.bindInt(2, owner)
+  st.bindInt(3, content)
+  st.bindInt(4, rev)
+  discard st.step()
+
+proc markReached(db: Database; token: int64; side, owner: int64) =
+  let st = db.prepare("INSERT OR IGNORE INTO job_reached(token, side, owner_id) " &
+    "VALUES(?1, ?2, ?3)")
+  st.bindInt(1, token)
+  st.bindInt(2, side)
+  st.bindInt(3, owner)
+  discard st.step()
+
+proc isReached(db: Database; token: int64; side, owner: int64): bool =
+  let st = db.prepare("SELECT 1 FROM job_reached WHERE token = ?1 AND side = ?2 AND " &
+    "owner_id = ?3")
+  st.bindInt(1, token)
+  st.bindInt(2, side)
+  st.bindInt(3, owner)
+  st.step()
+
+proc appliedContent(db: Database; token: int64; ordinal: int): tuple[found: bool;
+    content, revision: int64] =
+  let st = db.prepare("SELECT content_id, revision FROM job_applied WHERE token = ?1 " &
+    "AND ordinal = ?2")
+  st.bindInt(1, token)
+  st.bindInt(2, int64(ordinal))
+  if st.step():
+    result = (true, st.columnInt(0), st.columnInt(1))
+
+proc recordApplied(db: Database; token: int64; ordinal: int; content, rev: int64) =
+  let st = db.prepare("INSERT INTO job_applied(token, ordinal, content_id, revision) " &
+    "VALUES(?1, ?2, ?3, ?4)")
+  st.bindInt(1, token)
+  st.bindInt(2, int64(ordinal))
+  st.bindInt(3, content)
+  st.bindInt(4, rev)
+  discard st.step()
+
+proc earlierOf(db: Database; token: int64; adding: seq[ContentId];
+    file: ContentId): seq[ContentId] =
+  var committed = initHashSet[int64]()
+  let st = db.prepare("SELECT content_id FROM job_applied WHERE token = ?1")
+  st.bindInt(1, token)
+  while st.step():
+    committed.incl st.columnInt(0)
+  for id in adding:
+    if id != file and int64(id) in committed:
+      result.add id
+
+proc addingOf(file: JobFileCommit; row: JobKeyedRow): seq[ContentId] =
+  for a in file.adding:
+    let same =
+      if file.kind == jgkShot: a.shot == row.shot
+      else: a.line == row.line and a.point == row.point
+    if same and a.files.len > 0:
+      return a.files
+  @[file.content]
+
+proc crosslinesOf(db: Database; grid: int64): int =
+  let st = db.prepare("SELECT crosslines FROM job_grid WHERE id = ?1")
+  st.bindInt(1, grid)
+  if st.step():
+    result = int(st.columnInt(0))
+
+proc putBins(db: Database; grid: int64; changes: Table[int, JobBinChange]) =
+  if grid <= 0 or changes.len == 0:
+    return
+  let across = db.crosslinesOf(grid)
+  if across <= 0:
+    return
+  let st = db.prepare("INSERT INTO job_bin(grid_id, inline, crossline, fold, " &
+    "error_fold, balance) VALUES(?1, ?2, ?3, ?4, ?5, 0) ON CONFLICT(grid_id, inline, " &
+    "crossline) DO UPDATE SET fold = fold + excluded.fold, error_fold = error_fold + " &
+    "excluded.error_fold")
+  for bin, change in changes:
+    if bin < 0:
+      continue
+    st.reset()
+    st.bindInt(1, grid)
+    st.bindInt(2, int64(bin div across))
+    st.bindInt(3, int64(bin mod across))
+    st.bindInt(4, change.fold)
+    st.bindFloat(5, change.error)
+    discard st.step()
+
+proc clearBins(db: Database; grid: int64) =
+  let st = db.prepare("DELETE FROM job_bin WHERE grid_id = ?1")
+  st.bindInt(1, grid)
+  discard st.step()
+
+proc incomingBins(bins: openArray[JobBinDelta]): Table[int, int64] =
+  for b in bins:
+    result[b.bin] = b.fold
+
+proc selectionRev(db: Database): int64 =
+  let st = db.prepare("SELECT count_revision FROM job_meta WHERE id = 1")
+  if st.step():
+    result = st.columnInt(0)
+
+proc lastOrdinal(db: Database; token: int64): tuple[has: bool; ordinal: int] =
+  let st = db.prepare("SELECT selection_token, selection_file FROM job_meta WHERE id = 1")
+  if st.step() and not st.columnIsNull(0) and st.columnInt(0) == token and
+      not st.columnIsNull(1):
+    result = (true, int(st.columnInt(1)))
+
+proc writeMeta(db: Database; file: JobFileCommit; rev: int64) =
+  let kind = if file.kind == jgkShot: "shot" else: "receiver"
+  let done = if file.ordinal + 1 >= file.files: 1 else: 0
+  let st = db.prepare("UPDATE job_meta SET gather_kind = ?1, counts_started = 1, " &
+    "count_revision = ?2, selection_token = ?3, selection_file = ?4, " &
+    "selection_files = ?5, selection_complete = ?6, grid_id = CASE WHEN ?7 = 0 THEN " &
+    "grid_id ELSE ?7 END WHERE id = 1")
+  st.bindText(1, kind)
+  st.bindInt(2, rev)
+  st.bindInt(3, file.token)
+  st.bindInt(4, int64(file.ordinal))
+  st.bindInt(5, int64(file.files))
+  st.bindInt(6, int64(done))
+  st.bindInt(7, file.grid)
+  discard st.step()
+
+proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
+  let prior = db.appliedContent(file.token, file.ordinal)
+  if prior.found:
+    if prior.content == int64(file.content):
+      return JobFileResult(status: jfsApplied, revision: db.selectionRev, again: true)
+    return JobFileResult(status: jfsRejected, why: "a selection step holds another file",
+      revision: db.selectionRev)
+  let last = db.lastOrdinal(file.token)
+  if last.has:
+    if file.ordinal != last.ordinal + 1:
+      return JobFileResult(status: jfsRejected, why: "a selection skipped a file",
+        revision: db.selectionRev)
+  elif file.ordinal != 0:
+    return JobFileResult(status: jfsRejected, why: "a selection starts at its first file",
+      revision: db.selectionRev)
+  let rev = db.selectionRev + 1
+  let side = sideOf(file.kind)
+  let destSide = otherSide(file.kind)
+  var foldAction = jfaSkip
+  var debitOwner = JobStoredRow()
+  var haveDebit = false
+  var called = false
+  var oldBins: seq[int] = @[]
+  for row in file.owners:
+    let id = db.ownerId(side, row)
+    if id == 0:
+      continue
+    let storedIds = db.storedFiles(side, id)
+    let adding = addingOf(file, row)
+    let earlier = db.earlierOf(file.token, adding, file.content)
+    let decision = decide(file.kind, file.switches, storedIds, adding, file.content,
+      earlier, file.freshFold)
+    let before = db.readRow(side, id)
+    if decision.debit and not haveDebit:
+      debitOwner = before
+      haveDebit = true
+    if decision.fold == jfaReplace or (decision.fold == jfaAdd and foldAction != jfaReplace):
+      foldAction = decision.fold
+      if not haveDebit:
+        debitOwner = before
+    if decision.called:
+      called = true
+    if decision.owner != jraKeep:
+      let written = applied(before, rowChange(before, decision.owner, row.counts))
+      db.writeRow(side, id, written)
+      db.setFlag(side, id, "owned", 1)
+      db.setContent(side, id, int64(file.content))
+      db.setFlag(side, id, "contribution_rev", rev)
+      if decision.owner == jraSet:
+        db.setFlag(side, id, "reset_rev", rev)
+        db.setFlag(side, id, "mixed_append", 0)
+        db.replaceLinks(side, id, int64(file.content), rev)
+      else:
+        let ownedSwitch = ownerSwitch(file.kind, file.switches)
+        if ownedSwitch == jswAppend and storedIds.len > 0 and file.content notin storedIds:
+          db.setFlag(side, id, "mixed_append", 1)
+        db.addLink(side, id, int64(file.content), rev)
+    db.markReached(file.token, side, id)
+  if file.failAfter == 1:
+    raise newException(StoreError, "injected failure after the owner side")
+  let destSwitch = destinationSwitch(file.kind, file.switches)
+  for i, row in file.destinations:
+    let id = db.ownerId(destSide, row)
+    if id == 0:
+      continue
+    let seen = db.isReached(file.token, destSide, id)
+    let action = destinationAction(destSwitch, true, seen, called)
+    oldBins.add row.bin
+    if action == jraKeep:
+      continue
+    let before = db.readRow(destSide, id)
+    var share = JobShare()
+    if haveDebit and action in {jraAdd, jraAddPart} and file.destinations.len > 0:
+      share = oldShare(debitOwner, file.destinations.len, i)
+    db.writeRow(destSide, id, applied(before, rowChange(before, action, row.counts, share)))
+    if action == jraSet:
+      db.setFlag(destSide, id, "reset_rev", rev)
+    db.markReached(file.token, destSide, id)
+  if file.freshFold and file.ordinal == 0 and file.grid > 0:
+    db.clearBins(file.grid)
+  if foldAction != jfaSkip:
+    var bins = oldBins
+    if not haveDebit:
+      bins.setLen(0)
+    db.putBins(file.grid, foldChange(foldAction, incomingBins(file.bins), debitOwner, bins))
+  db.writeMeta(file, rev)
+  db.recordApplied(file.token, file.ordinal, int64(file.content), rev)
+  JobFileResult(status: jfsApplied, revision: rev)
+
+proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
+  ## Commits `file` in one transaction. A failure after the owner side and before
+  ## the fold leaves nothing. The same token, step and content sent again does not
+  ## count twice. Not called from inside a transaction.
+  doAssert not db.inTransaction, "commitJobFile: already in a transaction"
+  let why = jobFileProblem(file)
+  if why.len > 0:
+    return JobFileResult(status: jfsRejected, why: why)
+  db.transaction:
+    result = db.commitInside(file)

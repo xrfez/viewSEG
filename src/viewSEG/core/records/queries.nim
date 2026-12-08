@@ -373,8 +373,9 @@ proc compactionPlan*(db: Database; seenBefore: int64;
   for id in keep:
     spared.incl int64(id)
   let st = db.prepare("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
-    "WHERE c.last_seen < ?1 OR (e.revision IS NULL AND (t.content_id IS NULL OR " &
-    "(t.kind IS NULL AND t.grouping IS NULL AND t.sub IS NULL))) " &
+    "WHERE (c.last_seen < ?1 OR (e.revision IS NULL AND (t.content_id IS NULL OR " &
+    "(t.kind IS NULL AND t.grouping IS NULL AND t.sub IS NULL)))) AND NOT EXISTS(" &
+    "SELECT 1 FROM job_owner_file WHERE content_id = c.id) " &
     "ORDER BY c.last_seen, c.id")
   st.bindInt(1, seenBefore)
   while st.step():
@@ -675,10 +676,15 @@ proc removeApart*(db: Database; ch: ChangeSeq; id: int64) =
   discard st.step()
 
 proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): int64 =
-  ## Removes the contents, with their sightings, edits and treat; how many existed.
+  ## Removes the contents, with their sightings, edits, treat and owner-file links;
+  ## how many existed.
   need(db, ch)
+  let links = db.prepare("DELETE FROM job_owner_file WHERE content_id = ?1")
   let st = db.prepare("DELETE FROM content WHERE id = ?1")
   for id in ids:
+    links.reset()
+    links.bindInt(1, int64(id))
+    discard links.step()
     st.reset()
     st.bindInt(1, int64(id))
     discard st.step()
@@ -695,7 +701,8 @@ proc removeBare*(db: Database; ch: ChangeSeq; keep: openArray[ContentId]): int64
   let st = db.prepare("SELECT c.id FROM content c WHERE NOT EXISTS(SELECT 1 FROM " &
     "edits WHERE content_id = c.id) AND NOT EXISTS(SELECT 1 FROM treat " &
     "WHERE content_id = c.id AND (kind IS NOT NULL OR grouping IS NOT NULL OR " &
-    "sub IS NOT NULL))")
+    "sub IS NOT NULL)) AND NOT EXISTS(SELECT 1 FROM job_owner_file WHERE " &
+    "content_id = c.id)")
   while st.step():
     if st.columnInt(0) notin spared:
       bare.add ContentId(st.columnInt(0))
@@ -810,6 +817,17 @@ proc joinContents*(db: Database; ch: ChangeSeq; dup, keep: ContentId; now: int64
   mv.bindInt(1, int64(dup))
   mv.bindInt(2, int64(keep))
   discard mv.step()
+  let relink = db.prepare("INSERT OR IGNORE INTO job_owner_file(side, owner_id, " &
+    "content_id, contribution_rev) SELECT side, owner_id, ?2, contribution_rev FROM " &
+    "job_owner_file WHERE content_id = ?1")
+  relink.bindInt(1, int64(dup))
+  relink.bindInt(2, int64(keep))
+  discard relink.step()
+  for table in ["job_source", "job_receiver", "job_applied"]:
+    let moved = db.prepare("UPDATE " & table & " SET content_id = ?2 WHERE content_id = ?1")
+    moved.bindInt(1, int64(dup))
+    moved.bindInt(2, int64(keep))
+    discard moved.step()
   discard db.removeContents(ch, [dup])
   result.done = true
   result.edits = db.editsOf(keep)
