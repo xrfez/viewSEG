@@ -434,19 +434,6 @@ proc placeOf*(dir, target: string): ProjectPath =
   except Exception:
     discard
 
-func candidates*(p: ProjectPath; dir: string): seq[string] =
-  ## Where `p` is looked for, in order: relative to the project folder `dir`,
-  ## where it was last found, then a folder or file of the same name beside
-  ## the project folder (a project handed over with its data beside it).
-  result = @[]
-  if p.path.len > 0: result.add normalizedPath(dir / p.path.replace('/', DirSep))
-  if p.absolute.len > 0 and p.absolute notin result: result.add p.absolute
-  let name = (if p.absolute.len > 0: p.absolute else: p.path.replace('/', DirSep)).
-    strip(leading = false, chars = {DirSep, AltSep}).extractFilename
-  if name.len > 0:
-    let beside = normalizedPath(dir.parentDir / name)
-    if beside notin result: result.add beside
-
 func ownPlaces(p: ProjectPath; dir: string): seq[string] =
   ## Where an export must not write over `p`: its path relative to the project
   ## folder `dir`, resolved there, and where it was last found. Not a file of
@@ -454,6 +441,17 @@ func ownPlaces(p: ProjectPath; dir: string): seq[string] =
   result = @[]
   if p.path.len > 0: result.add normalizedPath(dir / p.path.replace('/', DirSep))
   if p.absolute.len > 0 and p.absolute notin result: result.add p.absolute
+
+func candidates*(p: ProjectPath; dir: string): seq[string] =
+  ## Where `p` is looked for, in order: relative to the project folder `dir`,
+  ## where it was last found, then a folder or file of the same name beside
+  ## the project folder (a project handed over with its data beside it).
+  result = p.ownPlaces(dir)
+  let name = (if p.absolute.len > 0: p.absolute else: p.path.replace('/', DirSep)).
+    strip(leading = false, chars = {DirSep, AltSep}).extractFilename
+  if name.len > 0:
+    let beside = normalizedPath(dir.parentDir / name)
+    if beside notin result: result.add beside
 
 func displayName*(p: ProjectPath): string =
   ## What a folder or file is called: its last part.
