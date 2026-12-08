@@ -9,14 +9,24 @@
 ## - two imports outside a project are one table, cleared by one command;
 ## - a log read while the command comes: the read is cancelled and nothing of it arrives later;
 ## - a project opened again reads its shot table, which has shots: Clear shot log is
-##   offered and empties the table.
+##   offered and empties the table;
+## - a table for this run only (the project's database cannot be opened) makes the dialog and
+##   the Clear tip say this run's table is cleared and the stored shot log is not changed;
+##   a writable project says what it says today. The Import tip names a read-only project and
+##   a database that cannot be opened.
 ##
 ## Seen to fail: with the table's clear left out, "Clear left the shot table"; with the jobs
 ## under way not cancelled, "a log arrived after Clear"; with the map's layers kept, "the map
-## keeps the shot layer".
+## keeps the shot layer"; with `if session` left out of `clearShotLogQuestion`, "the dialog
+## does not say this run's table"; with `if session` left out of `clearShotLogHelp`, "the
+## tip does not say this run's table"; with the old Import tip restored, "the import tip
+## omits a read-only project"; with docs/project.md saying Clear always empties the table,
+## "docs/project.md still says Clear always empties the table".
 
-import std/[os, options, strutils]
+import std/[os, options, strutils, tables]
 import viewSEG/core/[shotlog, state, survey]
+import viewSEG/remote/schema
+import viewSEG/view/shotlogwords
 import utils/waiting
 
 const Sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
@@ -122,6 +132,76 @@ proc main*() =
       "Clear left the shot table"
     doAssert not st.shotTableListed
     discard st.shutdown()
+
+  block session_table_says_this_run:
+    let job = root / "JobLocked"
+    let config = root / "config-locked"
+    createDir(config / "records")
+    writeFile(config / "records" / "projects", "not a database")
+    var st = start(config)
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.recordsStatus.state == ssUnavailable and st.inProject),
+      "the database was not reported unavailable"
+    st.apply Command(kind: ckImportShotLog, logPath: Sample)
+    doAssert st.settle(st.shotTableListed and st.shotTableState.session and
+      st.jobs.active.len == 0), "the import was not a table for this run"
+    let session = st.shotTableState.session
+    let question = clearShotLogQuestion(session)
+    let help = clearShotLogHelp(session)
+    doAssert "this run's table" in question, "the dialog does not say this run's table"
+    doAssert "stored shot log is not changed" in question,
+      "the dialog does not say the stored shot log is not changed"
+    doAssert "keeps none" notin question, "the dialog still says the table keeps none"
+    doAssert "this run's table" in help, "the tip does not say this run's table"
+    doAssert "stored shot log is not changed" in help,
+      "the tip does not say the stored shot log is not changed"
+    doAssert "keeps no copy" notin help, "the tip still says the project keeps no copy"
+    discard st.shutdown()
+
+  block writable_says_what_it_says_today:
+    let job = root / "JobWords"
+    var st = start(root / "config-words")
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+    st.apply Command(kind: ckImportShotLog, logPath: Sample)
+    doAssert st.settle(st.shotTableListed and not st.shotTableState.session and
+      st.jobs.active.len == 0), "a writable project held a session table"
+    let question = clearShotLogQuestion(st.shotTableState.session)
+    let help = clearShotLogHelp(st.shotTableState.session)
+    doAssert question == "Remove the shot log? The Shot log window empties and the " &
+      "map loses the shots, and an open project's shot table keeps none. The log files on " &
+      "disk are not touched.", "a writable project does not say what it says today"
+    doAssert help == "Remove the imported shot log: the Shot log window empties, the map loses " &
+      "its shots, and a project keeps no copy of it. The log file on disk is not touched",
+      "a writable project's tip does not say what it says today"
+    discard st.shutdown()
+
+  block import_tip_and_the_pages:
+    doAssert "read-only project" in ImportTip, "the import tip omits a read-only project"
+    doAssert "database cannot be opened" in ImportTip,
+      "the import tip omits a database that cannot be opened"
+    doAssert "keeps the file for this run only" in ImportTip,
+      "the import tip omits this run only"
+    doAssert "kept with the project" in ImportTip, "the import tip drops the writable case"
+    let rootDocs = currentSourcePath().parentDir.parentDir / "docs"
+    let page = readFile(rootDocs / "project.md")
+    doAssert "this run's table" in page, "docs/project.md omits this run's table"
+    doAssert "stored shot log is not changed" in page,
+      "docs/project.md omits that the stored shot log is not changed"
+    doAssert "Clear shot log empties the table." notin page,
+      "docs/project.md still says Clear always empties the table"
+    let guide = readFile(rootDocs / "user" / "QUICKSTART.md")
+    doAssert "stored shot log is not changed" in guide,
+      "the user guide omits that the stored shot log is not changed"
+    let clearDoc = Docs.kinds.getOrDefault("clear shot log")
+    doAssert "stored shot log is not changed" in clearDoc,
+      "the agent clear doc omits that the stored shot log is not changed"
+    let importDoc = Docs.kinds.getOrDefault("import shot log")
+    doAssert "read-only project" in importDoc, "the agent import doc omits a read-only project"
+    doAssert "database cannot be opened" in importDoc,
+      "the agent import doc omits a database that cannot be opened"
+    doAssert "keeps the file for this run only" in importDoc,
+      "the agent import doc omits this run only"
   echo "tclearshotlog: ok"
 
 when isMainModule: main()

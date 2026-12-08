@@ -854,7 +854,11 @@ Turn agent control on for agents you would let do what you can do in the windows
   else a guess, and is refused at once when that map has no GPSTB and no Time (UTC).
   An `edit shot log cell` of a GPSTB or Time (UTC) column is ignored, as in the grid: the
   time is the shot's key, corrected in the log file and imported again.
-  The shot log lives in the project's database only. A user can no longer switch or remove
+   The shot log lives in the project's database only. Clear shot log empties a writable
+   project's table. With a session-only table (a read-only project, or one whose database
+   cannot be opened) it clears this run's table and the project's stored shot log is not
+   changed. An import into a read-only project, or one whose database cannot be opened,
+   keeps the file for this run only. A user can no longer switch or remove
   logs by name, keep the file's original row order, re-map a stored log offline, or restore
   a cell to the archived file's value. Importing again overwrites edits in the columns the
   file supplies.

@@ -2184,8 +2184,10 @@ a value that does not fit its columns, such as a missing easting, is not rounded
 The window stays open if the log is read again, if a project is opened or closed, or if
 the log is cleared. `samples/land/shotlog.csv` is a small table of this kind.
 
-**Project > Clear shot log...** empties the project's shot table. The Shot log window
-empties, the map loses the shots, and the project brings none back when it is opened.
+**Project > Clear shot log...** empties a writable project's shot table. With a session-only
+table (a read-only project, or one whose database cannot be opened) it clears this run's table
+and the project's stored shot log is not changed. The Shot log window empties, the map loses
+the shots, and a writable project brings none back when it is opened.
 The log files on disk are never opened for writing or removed. The item is dim, with a
 tooltip saying why, while the table has no shots. A project that
 cannot be written is not opened, so its table is not changed. Edits to cells are not

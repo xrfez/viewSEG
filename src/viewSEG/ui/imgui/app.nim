@@ -1705,7 +1705,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     outputReady: ui.core.fileList.folder.len > 0,
     outputWhy: if ui.core.fileList.folder.len > 0: "" else: OutputNeedFolder,
     cutWhy: ui.core.cutMenuProblem(), shotLogsLoaded: ui.core.shotTableListed,
-        shotLogFocused: ui.shotLog.takesUndo,
+        shotTableSession: ui.core.shotTableState.session, shotLogFocused: ui.shotLog.takesUndo,
     projectReadOnly: ui.core.inProject and ui.core.project.readOnly,
     whyReadOnly: ui.core.project.whyReadOnly, backupBusy: ui.core.backupRunning,
     importBusy: ui.core.importRunning,
@@ -1989,7 +1989,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   of paLocate: ui.ask(dkLocateFolder, project.askAt)
   if join.clearSurvey: ui.clearSurvey.ask(joinTitle)
   if project.clearSurvey: ui.clearSurvey.ask(projectTitle)
-  for c in ui.clearShotLog.drawClearShotLog(ui.marks):
+  for c in ui.clearShotLog.drawClearShotLog(ui.core.shotTableState.session, ui.marks):
     ui.core.apply c
   for c in drawShotQuestion(ui.core.shotImportQuestion, ui.marks):
     ui.core.apply c

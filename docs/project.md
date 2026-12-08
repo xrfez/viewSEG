@@ -166,7 +166,8 @@ from the file (its first row of each time, in time order), which the grid, the m
 SPS read as they read the project's; nothing is written, a cell edit, undo and redo are
 refused ("The cell was not changed: this shot table is for this run only (the project cannot
 keep it), and it is not edited."), the next such import replaces it, and it is gone when the
-project closes or another opens. A log whose map has no GPSTB and no Time (UTC) is refused as
+project closes or another opens. Clear shot log on that table clears this run's table; the
+project's stored shot log is not changed. A log whose map has no GPSTB and no Time (UTC) is refused as
 for the merge. Messages says, as a warning, "The project is open read-only: the shot log is
 shown for this run only and not kept." or "The shot log is shown for this run only and not
 kept: the project's database is not open.", or with no project "The shot log is shown for this
@@ -181,7 +182,9 @@ The shot log lives in the project's database only: the shot table. No copy is ke
 the table. A user can no longer switch or remove logs by name, keep the file's original row
 order, re-map a stored log offline, or restore a cell to the archived file's value. Importing
 again overwrites edits in the columns the file supplies; a column the file omits keeps its
-value. Clear shot log empties the table. When a survey is loaded, a committed import sets the
+value. Clear shot log empties a writable project's table. With a session-only table (the
+project is read-only, or its database is not open) it clears this run's table and the
+project's stored shot log is not changed. When a survey is loaded, a committed import sets the
 template totals of the shots again. The Shot log window's grid, its sort and layout, Follow
 the plot, the map's shot layer and its tooltip, the row choice, slicing, Export SPS and the
 job counts read that one table (one immutable view per revision); a cell edit, undo and redo

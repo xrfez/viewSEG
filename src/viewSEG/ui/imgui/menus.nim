@@ -134,6 +134,9 @@ type
       ## why Project > Slice by shot log cannot open (no log is loaded, or a slice is under
       ## way); "" when it can: the file is chosen in the window
     shotLogsLoaded*: bool ## the shot table has shots for Clear shot log to take away
+    shotTableSession*: bool
+      ## the table Clear shot log would take is for this run only (a read-only project, or
+      ## its database not open): the tip says the stored shot log is not changed
     shotLogFocused*: bool
       ## the Shot log window takes Ctrl+Z and Ctrl+Y for its cell edits
     projectReadOnly*: bool = false ## the project open cannot be written
@@ -415,7 +418,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   igBeginDisabled(not input.shotLogsLoaded)
   item(maClearShotLog, res)
   igEndDisabled()
-  tip(if input.shotLogsLoaded: ClearShotLogHelp else: NoShotLogHelp)
+  tip(if input.shotLogsLoaded: clearShotLogHelp(input.shotTableSession) else: NoShotLogHelp)
   igBeginDisabled(not input.surveyImported)
   item(maClearSurvey, res)
   igEndDisabled()

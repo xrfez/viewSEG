@@ -1232,7 +1232,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
    is ordered writing work, so Close, Open, New and a quit ask while it runs, naming the import
    of the log; the plan is not. The import
    is the only writer from a shot log; there is no list of loaded logs beside the table, and
-   Clear shot log empties it. Import survey and Update survey write
+   Clear shot log empties it when that database is open and writable. A table for this run
+   only is cleared and the project's stored shot log is not changed. Import survey and
+   Update survey write
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
   (receivers of a source in the X records; NULL when there are none) and `template_sources`
   (sources that call a receiver in the O records) from the retained geometry in one

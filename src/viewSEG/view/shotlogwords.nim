@@ -6,10 +6,24 @@ import ../core/[shotfollow, shotfollowtarget, shotlog]
 
 const
   WindowTip* = "A shot log: one row per shot, with a time in UTC and the problems the reader found."
-  ImportTip* = "A shot log (a CSV or text table of shots). With a project open it is kept with " &
-    "the project; otherwise it lasts for this run only."
+  ImportTip* = "A shot log (a CSV or text table of shots). With a writable project open it is " &
+    "kept with the project. A read-only project, or one whose database cannot be opened, " &
+    "keeps the file for this run only, as does no project."
   ClearShotLogHelp* = "Remove the imported shot log: the Shot log window empties, the map loses " &
     "its shots, and a project keeps no copy of it. The log file on disk is not touched"
+    ## the Clear shot log tip for a writable project's table
+  ClearShotLogHelpSession* = "Clear this run's table: the Shot log window empties, the map " &
+    "loses its shots, and the project's stored shot log is not changed. The log file on " &
+    "disk is not touched"
+    ## the Clear shot log tip when the table is for this run only
+  ClearShotLogQuestionStored* = "Remove the shot log? The Shot log window empties and the " &
+    "map loses the shots, and an open project's shot table keeps none. The log files on " &
+    "disk are not touched."
+    ## what the Clear shot log dialog asks of a writable project's table
+  ClearShotLogQuestionSession* = "Remove the shot log? This clears this run's table: the " &
+    "Shot log window empties and the map loses the shots. The project's stored shot log " &
+    "is not changed. The log files on disk are not touched."
+    ## what the Clear shot log dialog asks of a table for this run only
   NoShotLogHelp* = "No shot log is loaded or kept"
   SessionOnly* = "session only"
   NoLog* = "No shot log is loaded."
@@ -109,6 +123,18 @@ const
   SpsRunTip* = "Write the file; the Jobs window shows the job and Messages the result."
   SpsClose* = "Close"
   SpsRunningNote* = "Writing the SPS file: the Jobs window shows the job."
+
+func clearShotLogQuestion*(session: bool): string =
+  ## What the Clear shot log dialog asks. A table for this run only (`session`) says it
+  ## clears this run's table and that the project's stored shot log is not changed; a
+  ## writable project says what it says today.
+  if session: ClearShotLogQuestionSession else: ClearShotLogQuestionStored
+
+func clearShotLogHelp*(session: bool): string =
+  ## The Clear shot log item's tip. A table for this run only (`session`) says it clears
+  ## this run's table and that the project's stored shot log is not changed; a writable
+  ## project says what `ClearShotLogHelp` says.
+  if session: ClearShotLogHelpSession else: ClearShotLogHelp
 
 func spsRevisionWords*(rev: SpsRevision): string =
   case rev
