@@ -6,7 +6,7 @@
 ## point, point index) only narrow a time that hit several rows, or stand in
 ## when one side has no usable time.
 ##
-## `buildShotIndex` arranges one `ShotView` once, off the UI thread: the rows
+## `buildShotIndex` arranges one or several `ShotView`s once, in order, off the UI thread: the rows
 ## that have a time, in order of that instant, a table by file number, and a
 ## table by source line and shot point in hundredths (the same `round` to
 ## 1/100 that `stationKey` uses). `match` is then a binary search or a table
@@ -289,24 +289,17 @@ proc byNumbers(ix: ShotIndex; q: ShotQuery): ShotMatch {.raises: [].} =
     if n == 1: return ShotMatch(rule: mrNumbers, row: hit, count: 1)
     if n > 1: return ShotMatch(rule: mrNumbers, row: -1, count: n)
 
-proc buildShotIndex*(view: ShotView): ShotIndex {.raises: [].} =
-  ## The lookup for `view`. Rows keep their order; a row with no time is
-  ## left out of the time order and can be reached only by its numbers.
-  let n = view.rows.len
-  result.bits = newSeq[RowBits](n)
-  result.byTime = newSeqOfCap[Timed](n)
-  if n > 0:
-    result.byFile = initTable[int64, seq[int]](n)
-    result.byStation = initTable[(int64, int64), seq[int]](n)
-  for row, shot in view.rows:
+proc indexRows(ix: var ShotIndex; rows: openArray[Shot]; row0: int) =
+  for i, shot in rows:
+    let row = row0 + i
     var b: RowBits
     if shot.fileNumber.isSome:
       b.hasFile = true
       b.fileNumber = shot.fileNumber.get
-      result.byFile.withValue(b.fileNumber, rows):
-        rows[].add row
+      ix.byFile.withValue(b.fileNumber, got):
+        got[].add row
       do:
-        result.byFile[b.fileNumber] = @[row]
+        ix.byFile[b.fileNumber] = @[row]
     if finite(shot.sourceLine) and finite(shot.shotPoint):
       let line = hundredths(shot.sourceLine)
       let point = hundredths(shot.shotPoint)
@@ -316,17 +309,48 @@ proc buildShotIndex*(view: ShotView): ShotIndex {.raises: [].} =
         b.pointH = point.h
         if shot.pointIndex.isSome: b.index = shot.pointIndex.get
         let key = (b.lineH, b.pointH)
-        result.byStation.withValue(key, rows):
-          rows[].add row
+        ix.byStation.withValue(key, got):
+          got[].add row
         do:
-          result.byStation[key] = @[row]
+          ix.byStation[key] = @[row]
     if shot.timeUtcUs.isSome:
       b.hasTime = true
-      result.byTime.add Timed(us: shot.timeUtcUs.get, row: row)
-    result.bits[row] = b
-  result.byTime.sort(proc (a, b: Timed): int =
+      ix.byTime.add Timed(us: shot.timeUtcUs.get, row: row)
+    ix.bits[row] = b
+
+proc prepareIndex(ix: var ShotIndex; n: int) =
+  ix.bits = newSeq[RowBits](n)
+  ix.byTime = newSeqOfCap[Timed](n)
+  if n > 0:
+    ix.byFile = initTable[int64, seq[int]](n)
+    ix.byStation = initTable[(int64, int64), seq[int]](n)
+
+proc sortTimes(ix: var ShotIndex) =
+  ix.byTime.sort(proc (a, b: Timed): int =
     let c = cmp(a.us, b.us)
     if c != 0: c else: cmp(a.row, b.row))
+
+proc buildShotIndex*(view: ShotView): ShotIndex {.raises: [].} =
+  ## The lookup for `view`. Rows keep their order; a row with no time is
+  ## left out of the time order and can be reached only by its numbers.
+  prepareIndex(result, view.rows.len)
+  indexRows(result, view.rows, 0)
+  sortTimes(result)
+
+proc buildShotIndex*(views: openArray[ref ShotView]): ShotIndex {.raises: [].} =
+  ## The lookup for `views`, in order, as one row space. A nil view is skipped.
+  ## The rows are read in place. A row with no time is left out of the time
+  ## order and can be reached only by its numbers.
+  var n = 0
+  for v in views:
+    if not v.isNil: n += v.rows.len
+  prepareIndex(result, n)
+  var row0 = 0
+  for v in views:
+    if v.isNil: continue
+    indexRows(result, v.rows, row0)
+    row0 += v.rows.len
+  sortTimes(result)
 
 func rowsAtStation*(ix: ShotIndex; line, point: float64): seq[int] =
   ## Every row of the log at source line `line` and shot point `point`, compared in

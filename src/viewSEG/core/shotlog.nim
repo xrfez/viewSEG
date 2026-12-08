@@ -191,6 +191,11 @@ type
     us: int64
     col: int
 
+proc ownShotView*(view: sink ShotView): ref ShotView =
+  ## A shared view. The rows move; they are not copied.
+  new result
+  result[] = move(view)
+
 func label*(role: ColumnRole): string {.inline.} =
   ## The plain words a later column map shows for `role`.
   $role

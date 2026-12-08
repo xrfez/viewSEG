@@ -635,7 +635,7 @@ type
     layoutKept: ShotLayout  ## what a save writes, when `layoutSplit`
     layoutSplit: bool       ## the layout in effect is not what a save writes
     log: ShotLog
-    view: ShotView
+    view: ref ShotView
     revision: int           ## bumps when a job assigns a new view
     busy: bool              ## a job is reading it: a cell edit waits
     undo: seq[ShotCellEdit] ## cell edits that can be taken back; capped
@@ -3003,9 +3003,13 @@ proc followAnswer*(state: var AppState; logIndex: int): ShotFollowAnswer {.raise
   if fileQueryOf(state, q): return put(sfFile, matched(index, q))
   put(sfNone, none)
 
+func shotViewRef*(state: AppState; i: int): ref ShotView {.inline.} =
+  ## The typed rows of loaded shot log `i`, shared, without copying a row.
+  state.shotLogs[i].view
+
 func shotView*(state: AppState; i: int): lent ShotView =
   ## The typed rows of loaded shot log `i`, without copying them.
-  state.shotLogs[i].view
+  state.shotLogs[i].view[]
 
 func shotRevision*(state: AppState; i: int): int {.inline.} =
   ## The revision of loaded shot log `i`.
@@ -3095,7 +3099,7 @@ proc shotSortStep*(state: AppState; i: int; sort: SortBuild; batch: int): bool =
   ## Reads `batch` more rows into `sort` (made for loaded shot log `i`); true once it is done.
   if i < 0 or i >= state.shotLogs.len or state.shotLogs[i].log == nil: return true
   let loaded = state.shotLogs[i]
-  sort.advance(loaded.log, loaded.view, loaded.map, batch)
+  sort.advance(loaded.log, loaded.view[], loaded.map, batch)
 
 proc shotCell*(state: AppState; i, row, col: int): string =
   ## One cell of loaded shot log `i`, as a grid shows it.
@@ -9748,11 +9752,11 @@ proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
 
 proc shotTableAccess(state: AppState): RecordsAccess
 
-proc keepImported(state: var AppState; name, source: string; r: ShotLogJobResult) =
+proc keepImported(state: var AppState; name, source: string; r: sink ShotLogJobResult) =
   ## Loads an imported log and saves the project's copy. Neither writes the shot table:
   ## a committed import has merged it already (`tookShotMerge`).
   let loaded = LoadedShotLog(id: state.nextShotId, name: name, source: source,
-    map: r.map, log: r.log, view: r.view, revision: 1)
+    map: r.map, log: r.log, view: ownShotView(move(r.view)), revision: 1)
   var names: seq[string] = @[]
   for c in 0 ..< r.log.width: names.add columnKey(r.log.columnName(c), c)
   loaded.layout = state.settings.shotLayouts.layoutFor(headerKey(names))
@@ -9782,7 +9786,8 @@ proc tookShotMerge(state: var AppState; job: JobInfo): bool =
   ## merge loads its log and asks the template totals of the shots it added.
   var done: seq[ShotImported] = @[]
   result = state.shotImport.ended(job, state.jobs, state.log, done)
-  for d in done: state.keepImported(d.name, d.source, d.read)
+  for i in 0 ..< done.len:
+    state.keepImported(done[i].name, done[i].source, move(done[i].read))
   if done.len > 0: state.submitShotTotals()
 
 proc answerShotImportCmd(state: var AppState; cmd: Command) =
@@ -9791,9 +9796,9 @@ proc answerShotImportCmd(state: var AppState; cmd: Command) =
 
 proc tookShotLoad(state: var AppState; w: ShotLogWork) =
   if not state.inProject: return
-  let r = w.sink.result
+  var r = move(w.sink.result)
   let loaded = LoadedShotLog(id: state.nextShotId, name: w.name, source: w.source,
-    stored: w.stored, map: r.map, log: r.log, view: r.view, revision: 1)
+    stored: w.stored, map: r.map, log: r.log, view: ownShotView(move(r.view)), revision: 1)
   for s in state.project.doc.shotLogs:
     if s.file == w.stored: loaded.layout = s.layout
   if loaded.layout.isDefault:
@@ -9905,7 +9910,7 @@ proc tookShotSave(state: var AppState; w: ShotLogWork) =
   if w.sink.result.ok:
     state.follow.keep(loaded.id, w.sink.result.index)
     state.setShotLayer(loaded, w.sink.result.layer)
-    loaded.view = w.sink.result.view
+    loaded.view = ownShotView(move(w.sink.result.view))
     inc loaded.revision
     inc state.shotLogsRev
   if not state.inProject or state.readOnlyProject: return
@@ -9925,11 +9930,11 @@ proc tookShotRemap(state: var AppState; w: ShotLogWork) =
   if i < 0: return
   let loaded = state.shotLogs[i]
   loaded.busy = false
-  let r = w.sink.result
+  var r = move(w.sink.result)
   state.follow.keep(loaded.id, r.index)
   state.setShotLayer(loaded, r.layer)
   loaded.log = r.log
-  loaded.view = r.view
+  loaded.view = ownShotView(move(r.view))
   loaded.map = r.map
   inc loaded.revision
   inc state.shotLogsRev
@@ -9949,7 +9954,7 @@ proc tookShotRebuild(state: var AppState; w: ShotLogWork) =
   if w.sink.result.ok:
     state.follow.keep(loaded.id, w.sink.result.index)
     state.setShotLayer(loaded, w.sink.result.layer)
-    loaded.view = w.sink.result.view
+    loaded.view = ownShotView(move(w.sink.result.view))
     inc loaded.revision
     inc state.shotLogsRev
 
@@ -16391,7 +16396,7 @@ proc exportShotSpsCmd(state: var AppState; cmd: Command) =
   state.spsOutcome = ""
   state.spsPath = ""
   state.spsJob = state.jobs.submit(spsExportSpec(dest),
-    spsExportWork(state.shotLogs[cmd.spsLog].view, cmd.spsOptions, dest, state.spsSink))
+    spsExportWork(state.shotLogs[cmd.spsLog].view[], cmd.spsOptions, dest, state.spsSink))
 
 proc watchRecording*(state: var AppState; wanted: bool) =
   ## Keeps a job reading the shown file as a recording (`describeRecording`)

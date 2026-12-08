@@ -84,7 +84,7 @@ type
     fold*: JobFoldCounts ## Fold of the called traces of valid shots; empty without a grid.
     spill: RowSpill                                ## nil until a side passes `InMemoryRows`
 
-  JobCountPlan* = object        ## Timed shots of one log, found by time, and the receiver roster.
+  JobCountPlan* = object        ## Timed shots of the logs given, found by time, and the receiver roster.
     index: ShotIndex
     shots: seq[ShotState]
     firstRow: Table[int64, int] ## a time's first row; a later row with that time is not used (D386)
@@ -123,24 +123,35 @@ const RepeatedTime = "shot time is repeated in the log"
 func placed(station: StationKey): bool =
   hasStation(station.line, station.point)
 
-proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
+proc initJobCountPlan*(logs: openArray[ref ShotView]; receivers: openArray[StationKey];
     hasStatusColumn: bool): JobCountPlan =
-  ## Snapshot the timed shots and imported R membership. A shot's key is its
-  ## time, never a log index or a row number. Of rows that share a time only
-  ## the first is a shot; traces matched to a later one are diagnosed. Indices
+  ## Snapshot the timed shots of `logs`, in their order, and imported R membership.
+  ## The logs are shared: their rows are read in place. A nil log is skipped.
+  ## A shot's key is its time, never a log index or a row number. Of rows that share a
+  ## time only the first is a shot; traces matched to a later one are diagnosed. Indices
   ## on R collapse to one station. The station roster may come from an imported preplot.
-  result.index = buildShotIndex(log)
-  for shot in log.rows:
-    let station = stationKey(shot.sourceLine, shot.shotPoint, 0)
-    let timed = shot.timeUtcUs.isSome
-    let time = if timed: shot.timeUtcUs.get else: 0'i64
-    let state = ShotState(valid: shotValid(shot.status, hasStatusColumn),
-      timed: timed, station: station, time: time)
-    result.shots.add state
-    if timed and time notin result.firstRow: result.firstRow[time] = result.shots.high
+  result.index = buildShotIndex(logs)
+  for log in logs:
+    if log.isNil: continue
+    for shot in log.rows:
+      let station = stationKey(shot.sourceLine, shot.shotPoint, 0)
+      let timed = shot.timeUtcUs.isSome
+      let time = if timed: shot.timeUtcUs.get else: 0'i64
+      let state = ShotState(valid: shotValid(shot.status, hasStatusColumn),
+        timed: timed, station: station, time: time)
+      result.shots.add state
+      if timed and time notin result.firstRow: result.firstRow[time] = result.shots.high
   for receiver in receivers:
     let key = stationKey(receiver.line, receiver.point, 0)
     if key.placed: result.receivers.incl key
+
+proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
+    hasStatusColumn: bool): JobCountPlan =
+  ## Snapshot one log. See the overload that takes several shared logs.
+  var held: ref ShotView
+  new held
+  held[] = log
+  initJobCountPlan([held], receivers, hasStatusColumn)
 
 proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
   ## Start a worker-local reduction with an exact, spillable workspace: a scratch
