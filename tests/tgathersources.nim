@@ -20,6 +20,9 @@
 ## - The records database not answering in time: nothing remembered is shown, the gather is
 ##   made and says so; with nothing remembered in the run, the gather is made and says nothing
 ##   of it.
+## - The records database cannot be opened: a closed file's session edits are not shown on
+##   traces read after that file was rewritten, and the gather says it changed on disk; an
+##   unchanged closed file's session edits are shown.
 ##
 ## Seen to fail: with the job asking nothing (before this was built) "a's kill" found no kill
 ## on the gather; with the confirmed content not taken (`take`), the same; with the
@@ -28,7 +31,8 @@
 ## reversal showed after b was rewritten; with the unread test in the job taken out, b's
 ## unreadable ends were not said; with the failed answer not handed to each source, no
 ## sentence said the lookup failed; with the reverse-all ignored in `addSourceEdits`, "allReversed"
-## failed.
+## failed; with the session stamp not compared in `showsOpen`, "a's kill shows after the
+## rewrite"; with the changed mark not set, "the gather does not say the file changed".
 
 import std/[options, os, sequtils, strutils, times]
 import parseSEG
@@ -282,6 +286,41 @@ proc main*() =
         $st.editsAt(g.path).shown
       doAssert "remembered" notin st.gatherSaid, st.gatherSaid
       doAssert st.gatherSourcesOf(g).allIt(it.standing == ssNotLooked)
+      st.shutdown()
+
+    block sessionRewrite:
+      # the project's database cannot be opened: session edits of a closed file rewritten
+      # since are not shown, and that is said; an unchanged closed file's are shown
+      let job = fx.dir / "JobLocked"
+      let locked = fx.dir / "config-locked"
+      createDir(locked / "records")
+      writeFile(locked / "records" / "projects", "not a database")
+      var st = start(locked)
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.recordsStatus.state == ssUnavailable and st.inProject and
+        st.jobs.active.len == 0), "the database was not reported unavailable"
+      st.openFile(a)
+      doAssert st.recordState(a) == rsSession, $st.recordState(a)
+      st.edit(teKilled, AtStation)
+      st.openFile(b)
+      st.edit(teKilled, AtStation)
+      st.show(d)
+      doAssert st.settle(not st.sessions.anyIt(it.path == a) and
+        not st.sessions.anyIt(it.path == b))
+      st.joinSurvey(fx)
+      shotFile(a, 1, Time0 + 300, extra = 0.5)
+      let g = st.gather(dir)
+      let said = st.gatherSaid
+      let shown = st.editsAt(g.path).shown
+      let aAt = g.indexOf("a-shot1.sgy")
+      let bAt = g.indexOf("b-shot2.sgy")
+      doAssert aAt >= 0 and bAt >= 0, said
+      doAssert aAt notin shown.lists[teKilled],
+        "a's kill shows after the rewrite: " & $shown & " " & said
+      doAssert bAt in shown.lists[teKilled], "b's kill is not shown: " & $shown & " " & said
+      doAssert "changed on disk" in said and "a-shot1.sgy" in said,
+        "the gather does not say the file changed: " & said
+      doAssert "b-shot2.sgy" notin said, "the unchanged file is said to have changed: " & said
       st.shutdown()
 
 when isMainModule:

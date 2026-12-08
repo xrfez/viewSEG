@@ -538,6 +538,7 @@ type
     path: string
     state: RecordState
     identity: FileIdentity      ## its quick identity once read; its full hash once taken
+    stamped: bool               ## that identity was read: the one its session edits were made on
     modified: Time              ## its modification time as it was identified
     size: int64                 ## its size as the session opened it
     openModified: Time          ## its modification time as the session opened it
@@ -6278,7 +6279,8 @@ proc identify(state: var AppState; s: Session) =
   ## identified before in this run and the same since (its size and time) is known already
   ## (one whose check could not read it is checked again). One that changed loses the edits
   ## made on it first (`detach`). A derived view is not a file on disk: its origin was
-  ## identified when it was opened.
+  ## identified when it was opened. When the records database cannot be reached, the stamp is
+  ## still read before its edits are kept for the session (`lookUp = false`).
   if s.derived: return
   var i = state.rememberedAt(s.path)
   if i >= 0 and state.remembered[i].size == s.size and
@@ -6307,8 +6309,12 @@ proc identify(state: var AppState; s: Session) =
     identity: FileIdentity(size: s.size), state: rsReading)
   template r: untyped = state.remembered[i]
   if not state.recordsOn:
-    if state.records.isNone: r.state = rsSession
-    else: state.lostRecords(i, state.recordsWhy)
+    # the stamp alone, so a later gather can tell a rewrite from the content the edits were
+    # made on; edits wait until it is read (`rsReading`)
+    r.job = state.jobs.submit(JobSpec(title: "Read the stamp of " & s.name,
+      lane: jlInteractive), identifyWork(s.path, RecordsAccess(), state.inbox.poster,
+      lookUp = false))
+    state.memoryWork.add r.job
     return
   r.job = state.jobs.submit(JobSpec(title: "Look up what is remembered about " & s.name,
     lane: jlInteractive), identifyWork(s.path, state.recordsAccess, state.inbox.poster))
@@ -6616,7 +6622,13 @@ proc takeIdentified(state: var AppState; m: sink Msg) =
       identity: m.identity, modified: m.identModified)
     state.askLookup(i)
     return
-  (r.identity, r.modified, r.state) = (m.identity, m.identModified, rsLookingUp)
+  (r.identity, r.modified) = (m.identity, m.identModified)
+  r.stamped = true
+  if not state.recordsOn:
+    if state.records.isNone: r.state = rsSession
+    else: state.lostRecords(i, state.recordsWhy) # (said once; the stamp is kept)
+    return
+  r.state = rsLookingUp
   case m.identAnswer.kind
   of akOk:
     if m.identAnswer.lookups.len == 1: state.takeLookup(i, m.identAnswer.lookups[0])
@@ -8525,12 +8537,24 @@ func surveyLengthUnit(state: AppState): SurveyUnit
 
 func showsOpen(state: AppState; look: SourceLook): bool =
   ## Whether a receiver gather shows, for `look`'s file, the edits of that file opened in this
-  ## run: it holds what the gather read (`gathersources.showsOpen`); when nothing of it is
-  ## remembered in this run (`rsSession`: its edits are the session's), whenever it has edits.
+  ## run: it holds what the gather read (`gathersources.showsOpen`). The same when its edits are
+  ## for this session only (`rsSession`), against the stamp read at open; until that stamp is
+  ## read, whenever it has edits.
   let r = state.rememberedAt(look.path)
   if r >= 0 and state.remembered[r].state != rsSession:
-    look.showsOpen(state.remembered[r].identity)
-  else: state.keyOf(look.path) in state.edits
+    return look.showsOpen(state.remembered[r].identity)
+  if r >= 0 and state.remembered[r].stamped and
+      not look.showsOpen(state.remembered[r].identity):
+    return false
+  state.keyOf(look.path) in state.edits
+
+proc noteSessionFiles(state: AppState; looks: var seq[SourceLook]) =
+  ## A source whose session edits were made on other content than the gather read is named with
+  ## the files that changed on disk (`noteSessionChange`).
+  for look in looks.mitems:
+    let r = state.rememberedAt(look.path)
+    if r >= 0 and state.remembered[r].state == rsSession and state.remembered[r].stamped:
+      look.noteSessionChange(state.remembered[r].identity, not state.editsAt(look.path).isEmpty)
 
 proc mirrorGather(state: var AppState; i: int) =
   ## The edits receiver gather `sessions[i]` shows: each trace's file's, by the gather's
@@ -8589,7 +8613,9 @@ proc takeGathered(state: var AppState; m: sink Msg) =
   state.nextBase += s.len
   state.sessions.add s # (no identity, recent file or map position: it is no file)
   let i = state.sessions.high
-  state.gatherSources.bindGather(state.sessions[i].path, move m.gatherLooks)
+  var looks = move m.gatherLooks
+  state.noteSessionFiles(looks)
+  state.gatherSources.bindGather(state.sessions[i].path, move looks)
   state.mirrorGather(i) # (its edits are its files')
   state.log.add(sevInfo, "receiver gather", m.gatherSaid & state.gatherWords(i))
   state.watchOpen()

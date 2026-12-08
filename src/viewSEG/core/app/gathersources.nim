@@ -10,7 +10,9 @@
 ## but edits kept at its path for another content says it changed on disk since its edits were
 ## kept (`ssChanged`); contents of its size and ends that its time does not confirm may be its
 ## own or not (`ssUnconfirmed`: only the hash of every byte tells, when the file is opened). The
-## edits of neither are shown.
+## edits of neither are shown. Session edits, kept because the records database cannot be
+## reached, are not shown either when the gather read other content than the stamp they were
+## made on (`noteSessionChange`).
 ##
 ## On the UI thread `GatherSources` keeps the bindings of each open gather by the gather's key
 ## (`bindGather`), until the gather is closed (`drop`). What the gather shows of a trace is
@@ -38,8 +40,9 @@ type
       ## contents of its size and ends are remembered, none confirmed by its time: their
       ## edits are not shown
     ssChanged
-      ## no content of its size and ends, and edits kept at its path for another: it changed
-      ## on disk since its edits were kept, and they are not shown
+      ## it changed on disk since its edits were kept, and they are not shown: no content of
+      ## its size and ends, and edits kept at its path for another, or session edits made on
+      ## another stamp (`noteSessionChange`)
 
   SourceLook* = object
     ## One source file of a receiver gather and what is remembered of it: plain data, made on
@@ -88,6 +91,12 @@ func showsOpen*(look: SourceLook; opened: FileIdentity): bool =
   ## whose quick identity is `opened`: the gather read the same content.
   look.standing != ssUnread and opened.size == look.identity.size and
     opened.quick == look.identity.quick
+
+proc noteSessionChange*(look: var SourceLook; madeOn: FileIdentity; hasEdits: bool) =
+  ## The session's edits of `look`'s file were made on `madeOn`. When the gather read other
+  ## content and there are edits, they are not shown (`ssChanged`).
+  if hasEdits and look.standing != ssUnread and not look.showsOpen(madeOn):
+    look.standing = ssChanged
 
 proc bindGather*(g: var GatherSources; key: string; looks: sink seq[SourceLook]) =
   ## Binds the gather of key `key` to its source files, `looks` in the order of its

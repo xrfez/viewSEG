@@ -2303,7 +2303,9 @@ trace killed in its file, or by a project rule, stays in the gather, marked **K*
 drawn, as in the file; a reversed trace is drawn reversed (a file's **Reverse polarity of all
 traces** reverses its traces here), an excluded one is left out of the plot's filters, and a
 trace's own filter and time shift are its file's. The edits of a file open in this session are
-shown as they are now, and follow it when you change them there. The edits remembered with a
+shown as they are now, and follow it when you change them there. The edits kept for this
+session only, of a file closed since, are shown when the file still holds the content they
+were made on, and not when it has changed on disk since then. The edits remembered with a
 file not opened in this session are shown too: while the gather is made, each file's first
 and last bytes are read and what is remembered of all of them is looked up at once. Messages
 says how many traces are killed and how many files' remembered edits are shown, and names the

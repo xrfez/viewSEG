@@ -39,10 +39,10 @@ proc identifyWork*(path: string; access: RecordsAccess; to: Poster; lookUp = tru
     ctx.setPhase "reading its first and last bytes"
     var modified: Time
     let id = quickIdentity(path, modified)
-    ctx.setPhase "looking up what is remembered"
     var msg = Msg(job: ctx.id, kind: mkIdentified, identPath: path, identity: id,
       identModified: modified)
     if lookUp:
+      ctx.setPhase "looking up what is remembered"
       msg.identAnswer = access.link.ask(lookupRequest(access.store,
         @[LookupItem(path: path, stamp: stampOf(id, modified))]), jobAskMs)
     clearCycleRoots()
