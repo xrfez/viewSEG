@@ -144,9 +144,11 @@ proc exportSpsAnswers() =
     map.dateTimePattern = EpochMicros
     var st = initAppState()
     # In a project, an agent's Open is answered after its check, as the program restarts.
+    st.rememberFilesIn(dir / "config")
     st.keepDefaultProjectIn(dir / "config")
     st.openDefaultProject()
-    doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and st.shotTableView != nil),
+      "the default project did not open its shot table"
     st.relaunchOnProjectChange(true)
     st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
@@ -183,10 +185,17 @@ proc exportSpsAnswers() =
     let wrote = ctl.ask(st, fe, c, "command", exportTo(dir / "new.sps"))
     doAssert not wrote{"isError"}.getBool and fileExists(dir / "new.sps"), $wrote
     doAssert "Wrote 1 row to new.sps" in wrote["content"][0]["text"].getStr, $wrote
-    let ignored = ctl.ask(st, fe, c, "command",
-      %*{"kind": "export SPS", "spsDest": ""})
-    doAssert ignored != nil and "no file name" in $ignored,
-      "an export that never started was not answered"
+    st.apply Command(kind: ckClearShotLog)
+    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0 and
+      (st.shotTableView == nil or st.shotTableView.view.rows.len == 0)),
+      "the shot table was not cleared"
+    let ignored = ctl.ask(st, fe, c, "command", exportTo(dir / "none.sps"))
+    doAssert ignored != nil and "holds no shots" in $ignored,
+      "an export that never started was not answered: " & $ignored
+    st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+      st.shotTableView != nil and st.shotTableView.view.rows.len == 1),
+      "the log did not reach the shot table again"
     install()
     defer:
       setFsHook(nil)
