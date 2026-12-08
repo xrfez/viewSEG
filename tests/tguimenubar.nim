@@ -43,7 +43,7 @@ const
     ("Project", @["New project...", "Open project...", "Recent projects", "Project...",
       "Trace rules...", "Import survey...", "Import shot log...", "Slice by shot log...",
       "Clear shot log...",
-      "Clear survey", "Close project"]),
+      "Clear survey", "Clear job counts...", "Close project"]),
     ("Edit", @["Undo", "Redo", "Select all traces", "Import trace edits...",
       "Export trace edits...", "Clear all edits for this file", "File memory..."]),
     ("View", @["window.plot", "window.files", "window.records", "window.map", "window.headers",

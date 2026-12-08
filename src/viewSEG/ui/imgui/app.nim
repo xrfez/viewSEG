@@ -55,7 +55,8 @@ import ../../remote/control
 import curveplot as curveplotui
 import ../../view/[breakbars, breakpaint, editwait, jobstatus, missingwords, outputwords, plotink,
   qualitywords, vibfolderwords]
-import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi, filelist, fonts,
+import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey, dpi,
+    filelist, fonts,
     importdb,
     frames,
     genpreview,
@@ -139,6 +140,7 @@ type
     importMap: ImportMapUi                     ## a menu import's column map, before it is written
     rules: RulesUi                             ## the "Trace rules" window
     clearSurvey: ClearSurveyUi                 ## Clear survey's confirmation
+    clearJobCounts: ClearJobCountsUi           ## Clear job counts' confirmation
     quitAsking: bool                           ## a quit waits for the answer: work is still writing
     clearShotLog: ClearShotLogUi               ## Clear shot log's confirmation
     importDb: ImportDbUi                       ## Import's confirmation
@@ -1300,6 +1302,7 @@ proc onActions(ui: var Ui; actions: set[MenuAction]) =
     of maImportSurvey: ui.join.open()
     of maImportShotLog: ui.ask(dkShotLog, folder)
     of maClearSurvey: ui.clearSurvey.ask()
+    of maClearJobCounts: ui.clearJobCounts.ask(ui.core)
     of maClearShotLog: ui.clearShotLog.ask()
     of maReopen: ui.openReopen()
     of maOpenVib, maOpenDat: ui.core.apply Command(kind: ckOpenPair, panel: MainPanel)
@@ -1691,6 +1694,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     shown: {AppWindow.low .. AppWindow.high} - ui.windows.hidden,
     seismicName: ui.core.windowTitle(MainPanel), joinShown: ui.join.shown,
     surveyImported: ui.core.surveyInEffect,
+    clearJobsWhy: clearRefusal(ui.core.jobCounts.writing, ui.core.inProject,
+      ui.core.readOnlyWhy),
     trayIcon: ui.core.settings.tray.icon, trayMinimize: ui.core.settings.tray.minimize,
     trayProblem: ui.trayProblem, trayAvailable: trayShown(),
     canPlot: ui.core.plotsCanOpen(MainPanel), plotTraces: ui.core.selectedIn(shownAt),
@@ -1989,6 +1994,10 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   of paLocate: ui.ask(dkLocateFolder, project.askAt)
   if join.clearSurvey: ui.clearSurvey.ask(joinTitle)
   if project.clearSurvey: ui.clearSurvey.ask(projectTitle)
+  if project.readJob: ui.core.refreshJobLook()
+  if project.clearJobs: ui.clearJobCounts.ask(ui.core, origin = projectTitle)
+  if project.jobKind.len > 0:
+    ui.clearJobCounts.ask(ui.core, project.jobKind, projectTitle)
   for c in ui.clearShotLog.drawClearShotLog(ui.core.shotTableState.session, ui.marks):
     ui.core.apply c
   for c in drawShotQuestion(ui.core.shotImportQuestion, ui.marks):
@@ -1996,6 +2005,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   for c in drawImportMap(ui.importMap, ui.core.shotImportMapping, ui.theme, ui.marks):
     ui.core.apply c
   for c in ui.importDb.drawImportDb(ui.marks):
+    ui.core.apply c
+  for c in ui.clearJobCounts.drawClearJobCounts(ui.core, ui.marks):
     ui.core.apply c
   for c in ui.clearSurvey.drawClearSurvey(ui.marks):
     ui.core.apply c

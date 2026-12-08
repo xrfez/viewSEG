@@ -2010,6 +2010,11 @@ proc refreshCountTab*(state: var AppState; report: CountReport; ask: CountAsk): 
   result = state.recordsOn
   if result: state.jobCounts.tabs[report].refresh(state.records, state.recordsStore, ask)
 
+proc refreshJobLook*(state: var AppState) =
+  ## The Project window's Job counts section is on screen (`jobCounts.job`).
+  if state.recordsOn:
+    state.jobCounts.job.refresh(state.records, state.recordsStore, CountAsk(metaOnly: true))
+
 proc turnCountTab*(state: var AppState; report: CountReport; forward: bool) =
   ## The next or previous page of a report's Database tab.
   state.jobCounts.tabs[report].turn(forward)
@@ -7310,6 +7315,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
       discard state.mapFold.take(m.recAnswer)
     if m.kind == mkRecordsPage and state.jobCountPoll.take(state.records, m.recAnswer): return
     if m.kind == mkRecordsPage:
+      if state.jobCounts.job.take(m.recAnswer): return
       for tab in state.jobCounts.tabs.mitems:
         if tab.take(m.recAnswer): return
     var w: RecWrite
@@ -16228,7 +16234,8 @@ proc finishImport(state: var AppState; entry: sink LogEntry) =
   state.askFolderCopy()
   state.log.add(entry)
 
-proc readOnlyWhy(state: AppState): string =
+proc readOnlyWhy*(state: AppState): string =
+  ## Why the open project is read-only; "" when it is not, or none is open.
   if state.inProject and state.project.readOnly:
     if state.project.whyReadOnly.len > 0: state.project.whyReadOnly else: "it is read-only"
   else: ""
@@ -16254,6 +16261,10 @@ proc clearJobCounts(state: var AppState; cmd: Command) =
   let why = state.jobCounts.commitClear(state.jobs, state.recordsAccess, state.recordsPath,
     cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject, state.readOnlyWhy,
     cmd.jobSetKind, cmd.jobKind)
+  if why.len > 0: state.ignore(cmd, why)
+
+proc setJobSwitches(state: var AppState; cmd: Command) =
+  let why = state.jobCounts.chooseSwitches(state.inProject, cmd.jobReceivers, cmd.jobSources)
   if why.len > 0: state.ignore(cmd, why)
 
 proc importDatabase(state: var AppState; cmd: Command) =
@@ -17169,6 +17180,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckWindows: state.applyCmdWindows(cmd)
   of ckAddJobCounts: state.addJobCounts(cmd)
   of ckClearJobCounts: state.clearJobCounts(cmd)
+  of ckJobSwitches: state.setJobSwitches(cmd)
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")

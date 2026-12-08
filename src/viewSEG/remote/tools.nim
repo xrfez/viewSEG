@@ -34,7 +34,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   pickstrip, properties, reportdocs, rulewords, shortcuts, shotlogsps, state, traceorder,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
-from ../core/app/jobcountcommit import NothingSelected, jobCountQuestion
+from ../core/app/jobcountcommit import NothingSelected, clearRefusal, jobCountQuestion
 from ../core/app/jobcountsstate import readySelection
 from ../core/app/relaunch import startsAgainWords
 from ../core/records/jobcountread import MaxCountPage, crAll
@@ -658,7 +658,15 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     # an add with no ready preview has nothing to ask about
     if kind == ckAddJobCounts and not state.jobCounts.readySelection(c.jobConsumer).found:
       return refused([NothingSelected])
-    let door = state.considerAsk(c, jobCountQuestion(kind == ckClearJobCounts))
+    var question = jobCountQuestion(false, choice = state.jobCounts.switchChoice)
+    if kind == ckClearJobCounts:
+      # what the window's button is greyed for is refused before the user is asked
+      let why = clearRefusal(state.jobCounts.writing, true, state.readOnlyWhy, c.jobSetKind,
+        c.jobKind)
+      if why.len > 0: return refused([why])
+      question = jobCountQuestion(true, state.project.doc.name,
+        if c.jobSetKind: c.jobKind else: "")
+    let door = state.considerAsk(c, question)
     case door.door
     of wdRefuse: return refused([door.why])
     of wdAsked:

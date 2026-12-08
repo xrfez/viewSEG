@@ -10,13 +10,16 @@
 ## asked of the store thread on a job (`startAdd`, `commitClear`); `ended` is the one place a
 ## finished add or clear is taken, so a map refresh of stored counts hooks there. A preview
 ## remembers the selection it was asked with; the add is built from that when it is pressed.
+## The R and S switches chosen for the adds to come are here too (`chooseSwitches`).
 ## Session only, not saved.
 
+import std/options
 import ../jobs, jobcounttabs
-import ../records/[jobcountwrite, storethread]
+import ../records/[jobcountswitches, jobcountwrite, storethread]
 import jobcountcommit
 
-export CountSink, JobCountRun, jobCountQuestion
+export CountSink, JobCountRun, jobCountQuestion, clearRefusal, switchWords
+export JobSwitch, JobSwitchChoice, JobGatherKind, defaultSwitches, chosenSwitches
 
 type
   JobCountConsumer* = enum
@@ -62,6 +65,8 @@ type
     inputs: RootRef                      ## the job inputs captured last (`keepInputs`)
     inputsKey: string
     tabs*: array[CountReport, CountView] ## the Database tab of each report
+    job*: CountView                      ## the Project window's look at the job (`metaOnly`)
+    chosen: JobSwitchChoice              ## the R and S switches of the adds to come
     commitJob: JobId = NoJob
     commitOn: bool
     commitClearing: bool
@@ -120,6 +125,28 @@ func addJobCountsWhy*(inProject: bool; readOnlyWhy: string; writing, ready: bool
   if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
   if writing: return "job counts are being committed"
   if not ready: return "the preview is not ready"
+  ""
+
+func switchChoice*(j: JobCountsState): JobSwitchChoice {.inline.} =
+  ## The R and S switches chosen for the adds to come.
+  j.chosen
+
+proc chooseSwitches*(j: var JobCountsState; inProject: bool; receivers, sources: string): string =
+  ## Chooses the switches named, "append" or "overwrite"; "" leaves a side as it is and
+  ## "default" gives it back to the gathers' default. Returns why nothing was changed.
+  if not inProject: return "no project is open"
+  var next = j.chosen
+  proc take(word: string; side: var Option[JobSwitch]): bool =
+    result = true
+    case word
+    of "": discard
+    of "default": side = none(JobSwitch)
+    of "append": side = some(jswAppend)
+    of "overwrite": side = some(jswOverwrite)
+    else: result = false
+  if not take(receivers, next.receivers) or not take(sources, next.sources):
+    return "a switch is append, overwrite or default"
+  j.chosen = next
   ""
 
 func commitRun*(j: JobCountsState): lent JobCountRun {.inline.} =
@@ -197,6 +224,8 @@ proc leavePreview*(j: var JobCountsState; jobs: Jobs) =
   j.hasHeld = false
   j.heldSpec = JobGridSpec()
   j.tabs = default(array[CountReport, CountView])
+  j.job = CountView()
+  j.chosen = JobSwitchChoice()
   if j.commitOn and j.commitJob != NoJob: discard jobs.cancel(j.commitJob)
 
 proc readySelection*(j: JobCountsState; consumer: int): tuple[paths: seq[string];
@@ -254,17 +283,19 @@ proc commitClear*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held
     setKind: bool; kind: string): string =
   ## Starts a clear, or says why not. Unconfirmed from a window returns "" and
   ## starts nothing. An agent's confirmation is ignored.
-  if j.commitOn: return "job counts are being committed"
+  if j.commitOn: return clearRefusal(true, inProject, readOnlyWhy)
   if fromAgent and askPass <= 0: return "a clear is asked first"
   if not fromAgent and not confirmed: return ""
-  if not inProject: return "no project is open"
-  if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
+  let why = clearRefusal(false, inProject, readOnlyWhy)
+  if why.len > 0: return why
   let prepared = preparedClear(setKind, kind)
   if prepared.why.len > 0: return prepared.why
   if access.isNone: return "the records database is not open"
   let sink = CountSink()
-  j.start(jobs, held, ClearJobCountsTitle, clearWork(prepared.clear, access, sink),
+  result = j.start(jobs, held, ClearJobCountsTitle, clearWork(prepared.clear, access, sink),
     sink, clearing = true)
+  # a choice made for the other gathers does not carry over to these
+  if result.len == 0 and setKind: j.chosen = JobSwitchChoice()
 
 proc ended*(j: var JobCountsState; job: JobInfo; jobs: Jobs): string =
   ## A finished job. A preview's scan makes the preview ready, or failed with its reason; a
@@ -287,6 +318,7 @@ proc ended*(j: var JobCountsState; job: JobInfo; jobs: Jobs): string =
     j.commitJob = NoJob
     j.commitSink = nil
     j.lastRun = run
+    j.job = CountView() # the Project window reads the job again at once
     return outcome(run, clearing)
   if job.id == NoJob: return ""
   for i in 0 ..< j.previews.len:

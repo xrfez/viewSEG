@@ -31,7 +31,7 @@ import ../../view/[missingwords, outputwords, qualitywords, shotlogwords, vibfol
 from ../../core/app/relaunch import CloseProjectHelp
 from ../../view/cutwords import CutMenuTip
 from ../../view/ruleslist import RuleListTip
-import clearsurvey, icons, marks, plotviews, thememenu, windows
+import clearjobcounts, clearsurvey, icons, marks, plotviews, thememenu, windows
 
 type
   MenuAction* = enum
@@ -46,7 +46,7 @@ type
     maLeapSeconds = "Leap seconds...",
     maImportSurvey = "Import survey...", maImportShotLog = "Import shot log...",
     maCutGather = "Slice by shot log...", maClearShotLog = "Clear shot log...",
-    maClearSurvey = "Clear survey",
+    maClearSurvey = "Clear survey", maClearJobCounts = "Clear job counts...",
     maImportSettings = "Import settings...",
     maImportLayout = "Import layout...", maImportEdits = "Import trace edits...",
     maExportLog = "Export messages...", maExportSettings = "Export settings...",
@@ -98,6 +98,7 @@ type
     seismicName*: string           ## what the Seismic window is called now (`windowTitle`)
     joinShown*: bool               ## the "Import survey" window is open
     surveyImported*: bool          ## a survey is in effect (Project > Clear survey)
+    clearJobsWhy*: string          ## why Project > Clear job counts is off; "": it is on
     undo*, redo*: string
       ## Edit > Undo and Redo: the step each makes, in words ("trace 21
       ## killed"); "" when there is none
@@ -179,6 +180,7 @@ const
     maClose: ImGui_Mod_Ctrl.cint or ImGui_Key_W.cint,
     maReopen: 0, maOpenVib: 0, maOpenDat: 0, maReloadVendors: 0, maLeapSeconds: 0,
     maImportSurvey: 0, maImportShotLog: 0, maCutGather: 0, maClearShotLog: 0, maClearSurvey: 0,
+    maClearJobCounts: 0,
     maImportSettings: 0,
     maImportLayout: 0,
     maImportEdits: 0,
@@ -207,6 +209,7 @@ const
     maImportSurvey: IconSurvey, maImportShotLog: IconTable, maCutGather: IconExport,
     maClearShotLog: IconTrash,
     maClearSurvey: IconTrash,
+    maClearJobCounts: IconTrash,
     maImportSettings: IconSliders,
     maImportLayout: IconLayout,
     maImportEdits: IconWriting, maExportLog: IconExport, maExportSettings: IconSliders,
@@ -423,6 +426,10 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   item(maClearSurvey, res)
   igEndDisabled()
   tip(if input.surveyImported: ClearSurveyHelp else: NoSurveyHelp)
+  igBeginDisabled(input.clearJobsWhy.len > 0)
+  item(maClearJobCounts, res)
+  igEndDisabled()
+  tip(if input.clearJobsWhy.len > 0: input.clearJobsWhy else: ClearJobCountsHelp)
   igSeparator()
   igBeginDisabled(input.projectName.len == 0)
   item(maCloseProject, res)

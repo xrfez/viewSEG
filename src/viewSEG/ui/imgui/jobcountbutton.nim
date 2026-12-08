@@ -43,6 +43,10 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
   centreModal(id)
   if igBeginPopupModal(id.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
     igTextUnformatted("Add the job counts of this selection?".cstring, nil)
+    let chosen = switchWords(st.jobCounts.switchChoice)
+    if chosen.len > 0:
+      igTextUnformatted(chosen.cstring, nil)
+      marks.mark(prefix & ".addjob.switches")
     igSeparator()
     if igButton("Yes".cstring, ImVec2_c(x: 0, y: 0)):
       commands.add Command(kind: ckAddJobCounts, jobConfirmed: true,

@@ -6,7 +6,7 @@
 ## destinations. A file is recognised by its confirmed content id, never by its
 ## path or its counts, and an owner row by the set of files it was counted from.
 
-import std/tables
+import std/[options, tables]
 import jobcounterrors, jobcountrows, queries
 import ../components
 
@@ -20,6 +20,11 @@ type
 
   JobSwitches* = object ## The two choices of an add.
     receivers*, sources*: JobSwitch
+
+  JobSwitchChoice* = object
+    ## The switches the user chose for the adds to come. A side not chosen follows
+    ## the default of the gathers counted (`defaultSwitches`).
+    receivers*, sources*: Option[JobSwitch]
 
   JobRowAction* = enum ## What one stored row takes from a file.
     jraKeep,           ## nothing: the row keeps its value and error
@@ -63,6 +68,12 @@ func defaultSwitches*(kind: JobGatherKind): JobSwitches =
   case kind
   of jgkShot: JobSwitches(receivers: jswAppend, sources: jswOverwrite)
   of jgkReceiver: JobSwitches(receivers: jswOverwrite, sources: jswAppend)
+
+func chosenSwitches*(kind: JobGatherKind; choice: JobSwitchChoice): JobSwitches =
+  ## The switches of an add of `kind` gathers: each side as chosen, else its default.
+  let usual = defaultSwitches(kind)
+  JobSwitches(receivers: choice.receivers.get(usual.receivers),
+    sources: choice.sources.get(usual.sources))
 
 func ownerSwitch*(kind: JobGatherKind; switches: JobSwitches): JobSwitch =
   ## The switch of the side the gathers own.

@@ -6,7 +6,7 @@
 ## The worker names its phase before the first ask (`CommitPhase`, `ClearPhase`)
 ## and after each file's (`FileSentPhase`), so a job hook can hold it there.
 
-import std/strutils
+import std/[options, strutils]
 import ../jobs
 import ../records/[jobcountswitches, jobcountwrite, storeprotocol, storethread]
 
@@ -57,12 +57,29 @@ const
   FileSentPhase* = "a file was sent"         ## the add's phase after each file's ask
   ClearPhase* = "clearing the job counts"    ## the clear's phase before its ask
 
-func jobCountQuestion*(clearing: bool): string =
-  ## What a clear, or an add, asks first. Every add is asked, an append as an overwrite.
-  if clearing:
-    "Clear the project's job counts? Survey stations, the shot log and the preplots stay."
-  else:
-    "Add the job counts over what the project already holds?"
+func switchWords*(choice: JobSwitchChoice): string =
+  ## The sides the user chose, as a sentence; "" when both follow the default.
+  var said: seq[string] = @[]
+  for (side, pick) in [("Receivers", choice.receivers), ("Sources", choice.sources)]:
+    if pick.isSome:
+      said.add side & ": " & (if pick.get == jswAppend: "append" else: "overwrite") & "."
+  said.join(" ")
+
+func jobCountQuestion*(clearing: bool; project = ""; kind = "";
+    choice = JobSwitchChoice()): string =
+  ## What a clear, or an add, asks first. Every add is asked, an append as an overwrite,
+  ## and names the switches chosen. A clear names `project`; with a `kind` ("shot" or
+  ## "receiver") it is that change of the gathers counted.
+  if not clearing:
+    result = "Add the job counts over what the project already holds?"
+    let said = switchWords(choice)
+    if said.len > 0: result.add " " & said
+    return
+  let named = if project.len > 0: "project " & project else: "the project"
+  result = if kind.len == 0: "Clear the job counts of " & named & "?"
+    else: "Set " & named & " to count " & kind & " gathers? Mixing shot and receiver " &
+      "gathers is not supported: the change clears every job count."
+  result.add " Survey stations, the shot log and the preplots stay."
 
 func askApplied*(kind: AnswerKind; wrote: bool): bool =
   ## A handed ask counts as applied when the store wrote it, or when the deadline
@@ -89,12 +106,24 @@ func refuseAdd*(kind: string; mixed: bool; files: int): string =
   if files <= 0: return NoFileStaged
   ""
 
+const NeitherGather = "the gather kind is neither shot nor receiver"
+
+func clearRefusal*(writing, inProject: bool; readOnlyWhy: string; setKind = false;
+    kind = ""): string =
+  ## Why a clear, or a change of the gathers counted, cannot run; "" when it may. The
+  ## window, the menu and an agent are refused in these words.
+  if writing: return "job counts are being committed"
+  if not inProject: return "no project is open"
+  if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
+  if setKind and kind notin ["shot", "receiver"]: return NeitherGather
+  ""
+
 proc preparedClear*(setKind: bool; kind: string): tuple[clear: JobCountClear, why: string] =
   ## The clear to ask. With `setKind`, `kind` is "shot" or "receiver".
   if not setKind: return
   if kind == "shot": result.clear = JobCountClear(setKind: true, kind: jgkShot)
   elif kind == "receiver": result.clear = JobCountClear(setKind: true, kind: jgkReceiver)
-  else: result.why = "the gather kind is neither shot nor receiver"
+  else: result.why = NeitherGather
 
 proc runAdd*(kind: string; generation, shotRevision: int64; mixed: bool;
     feed: AddFeed; ask: FileAsk; stop: StopAsk;

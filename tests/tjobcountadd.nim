@@ -45,6 +45,9 @@
 ## introduces an implicit copy"). Without the add's check that its tab has a ready preview
 ## (`sel.found`), "a press with nothing selected was not refused with its reason"; without
 ## `startAdd`'s refusal of no work, `jobs.submit` fails its "work != nil".
+##
+## Seen to fail: without the switches handed to the add, "the add did not take the chosen
+## switches". Without the word check, "an unknown switch word was taken".
 
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG
@@ -624,6 +627,29 @@ proc door(agent: bool) =
       doAssert kept.bins == stored.bins * 2, "the later commit's bins are not on the " &
         "stored grid: " & $kept.bins & " not " & $stored.bins & " * 2"
       doAssert foldFinds(records, kept.id), "the later fold was not found"
+      # the switches chosen at the press are the add's: the same file again, receivers
+      # overwritten, resets the rows it reaches (the default appends and skips it)
+      block:
+        let db = open(records, RecordsAppId, Migrations)
+        db.exec "INSERT OR REPLACE INTO job_receiver(line, point, traces) VALUES" &
+          "(10, 1, 1000), (10, 2, 1000), (10, 3, 1000), (10, 4, 1000)"
+      discard st.requestJobCountPreview(jcQuality, laterInputs, "switched", @[later])
+      doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+        "the switched preview did not finish"
+      st.apply Command(kind: ckJobSwitches, jobReceivers: "overwrite")
+      let badAt = st.log.nextSerial
+      st.apply Command(kind: ckJobSwitches, jobSources: "replace")
+      doAssert st.said(badAt, "a switch is append, overwrite or default"),
+        "an unknown switch word was taken"
+      st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+      doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0)
+      block:
+        let db = open(records, RecordsAppId, Migrations, dmReadOnly)
+        let left = db.prepare("SELECT COUNT(*) FROM job_receiver WHERE traces = 1000")
+        doAssert left.step()
+        doAssert left.columnInt(0) < 4, "the add did not take the chosen switches"
+      st.apply Command(kind: ckJobSwitches, jobReceivers: "default")
+      doAssert st.jobCounts.switchChoice == JobSwitchChoice()
       # two copies of `later` after that add landed: the add counts them, not the landed
       # selection again, and the second copy is found by its hash as the first's content
       let twins = @[dir / "data" / "twin.sgd", dir / "data" / "twin2.sgd"]

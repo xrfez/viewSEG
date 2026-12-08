@@ -351,6 +351,9 @@ type
     ckClearJobCounts = "clear job counts"
       ## clear the open project's job counts in one transaction. Survey stations, the
       ## shot log and the preplots stay. Asked first. An agent cannot confirm it itself
+    ckJobSwitches = "job switches"
+      ## choose the receiver and source switches, append or overwrite, of the job-count
+      ## adds to come in the open project. Session only
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level
@@ -908,6 +911,11 @@ type
         ## ckClearJobCounts: also set the project's gather kind in that clear
       jobKind*: string
         ## ckClearJobCounts: the gather kind to set, "shot" or "receiver"
+    of ckJobSwitches:
+      jobReceivers*: string
+        ## ckJobSwitches: "append", "overwrite" or "default"; "" leaves that side
+      jobSources*: string
+        ## ckJobSwitches: as `jobReceivers`, for the sources
     of ckAgentLevel:
       agentLevel*: AgentLevel
         ## the level agent control runs at from now on

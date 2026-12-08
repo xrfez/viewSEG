@@ -64,6 +64,7 @@ type
     subfolders*: bool
     access*: RecordsAccess
     scratchDir*: string
+    choice*: JobSwitchChoice ## the R and S switches as chosen at the press
 
 var addCtx {.threadvar.}: JobContext
 
@@ -202,7 +203,8 @@ proc runAddJob(bits: AddBits; env: ptr AddEnv; sink: ptr CountSinkObj; counting:
       sink.run = JobCountRun(why: MixedFiles)
       return
     let token = max(1'i64, nsOf(getTime()))
-    let switches = defaultSwitches(if kindSet and kind == jgkReceiver: jgkReceiver else: jgkShot)
+    let switches = chosenSwitches(if kindSet and kind == jgkReceiver: jgkReceiver else: jgkShot,
+      bits.choice)
     let kindName = if kindSet and kind == jgkReceiver: "receiver" else: "shot"
     let spec = if grid.store: grid.spec else: JobGridSpec()
     let cursor = FeedCursor(files: files, asked: asked, token: token,

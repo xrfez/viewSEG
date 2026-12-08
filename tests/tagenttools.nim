@@ -158,6 +158,9 @@
 ## "was not asked" ("an add is asked first"). With no ready preview the call is refused
 ## before it is asked; without that check, "an add with no ready preview was not refused
 ## before its ask".
+##
+## Job counts, seen to fail: without the refusal before the ask, "a clear to no gather kind
+## was asked"; without the project check, "switches with no project".
 
 import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
@@ -165,7 +168,7 @@ import parseSEG
 import viewSEG/core/[agentask, agentlevel, components, coords, crsdef, explain, geometry,
   noisearea, outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
 from viewSEG/core/shotlog import ShotView
-import viewSEG/core/app/jobcountpoll
+import viewSEG/core/app/[jobcountcommit, jobcountpoll]
 import viewSEG/core/units
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
@@ -421,6 +424,52 @@ proc agentAdd() =
     doAssert st.settle(not st.jobCounts.writing and st.jobCounts.commitRun.applied),
       "the approved add did not commit: " & st.jobCounts.commitRun.why
     doAssert storedSums(st.recordsFile).traces > 0, "the approved add stored no traces"
+
+proc agentJobCounts() =
+  ## The agent's `clear job counts` and `job switches`: what the window greys the button
+  ## for is refused before the user is asked, and the question names the project, the
+  ## change of kind, and for an add the switches chosen.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.agentLevel = alKeep
+    var applied = false
+    proc run(st: var AppState; command: JsonNode): string =
+      st.runCommand(Frontend(), $command, applied)
+    let lone = st.run(%*{"kind": "job switches", "jobSources": "append"})
+    doAssert lone.isError and "no project is open" in lone, "switches with no project: " & lone
+    let data = fx.dir / "data"
+    createDir(data)
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project", dataFolders: @[data])
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and
+      st.recordsStatus.state == ssReady), "project did not open"
+    let bad = st.run(%*{"kind": "clear job counts", "jobSetKind": true, "jobKind": "line"})
+    doAssert bad.isError and "neither shot nor receiver" in bad and st.openAsks.len == 0,
+      "a clear to no gather kind was asked: " & bad
+    let kind = st.run(%*{"kind": "clear job counts", "jobSetKind": true,
+      "jobKind": "receiver", "jobConfirmed": true})
+    doAssert kind.body{"status"}.getStr == "asked" and
+      "Set project project to count receiver gathers? Mixing shot and receiver gathers " &
+      "is not supported" in st.openAsks[^1].words, kind & " " & st.openAsks[^1].words
+    let plain = st.run(%*{"kind": "clear job counts"})
+    doAssert "Clear the job counts of project project?" in st.openAsks[^1].words,
+      plain & " " & st.openAsks[^1].words
+    doAssert not st.jobCounts.writing, "a clear ran before its yes"
+    doAssert not st.run(%*{"kind": "job switches", "jobSources": "append"}).isError
+    doAssert st.jobCounts.switchChoice.sources == some(jswAppend)
+    doAssert jobCountQuestion(false, choice = st.jobCounts.switchChoice).endsWith(
+      " Sources: append."), "the add's question does not name the switches"
+    privateAccess(AppState)
+    st.project.readOnly = true
+    st.project.whyReadOnly = "held elsewhere"
+    let asks = st.openAsks.len
+    let locked = st.run(%*{"kind": "clear job counts"})
+    doAssert locked.isError and "the project is open read-only (held elsewhere)" in locked and
+      st.openAsks.len == asks, "a read-only project's clear was asked: " & locked
+    st.project.readOnly = false
+    doAssert clearRefusal(true, true, "") == "job counts are being committed"
+    doAssert clearRefusal(false, false, "") == "no project is open"
 
 proc main*() =
 
@@ -2036,6 +2085,7 @@ proc main*() =
   jobCountsPart()
   jobCountsOverview()
   agentAdd()
+  agentJobCounts()
   echo "tagenttools: ok"
 
 when isMainModule:

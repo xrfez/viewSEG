@@ -51,7 +51,8 @@ const
     ckTreatAs, ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor,
     ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey, ckImportShotLog,
     ckReportOptions, ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
-    ckRenameReference, ckCopyReference, ckAddJobCounts, ckClearJobCounts}
+    ckRenameReference, ckCopyReference, ckAddJobCounts, ckClearJobCounts,
+    ckJobSwitches}
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
     ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckCompactDatabase,
     ckNewProject,
@@ -128,7 +129,7 @@ proc main*() =
         ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows,
         ckUpdateSurvey, ckImportShotLog, ckStoreReference, ckGenerateReference,
         ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference,
-        ckAddJobCounts, ckClearJobCounts}
+        ckAddJobCounts, ckClearJobCounts, ckJobSwitches}
       Writes = {ckNewProject, ckExportSettings,
         ckExportLayout, ckExportLog, ckExportEdits, ckExportShotSps, ckCutGather}
       Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
@@ -146,7 +147,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 10 and counts[nKeep] == 38 and counts[nWrite] == 7 and
+    doAssert counts[nLook] == 10 and counts[nKeep] == 39 and counts[nWrite] == 7 and
       counts[nNever] == 17 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

@@ -83,6 +83,7 @@ type
     limit*: int = 200    ## rows at most; clamped to 1..`MaxCountPage`
     after*: CountCursor
     summaryOnly*: bool   ## the summary only, no rows (the all-parts overview)
+    metaOnly*: bool      ## the state, revision and gather kind only: no row is read
 
   CountRow* = object
     ## One receiver station or one shot, as stored.
@@ -116,6 +117,7 @@ type
     ## One page, bound to `revision`.
     state*: CountState
     revision*: CountRevision
+    kind*: string                  ## the gathers counted, "shot" or "receiver"; "" when none is set
     rows*: seq[CountRow]
     summary*: Option[CountSummary] ## the first page only
     next*: Option[CountCursor]     ## none: the last page
@@ -124,7 +126,8 @@ const
   MaxCountPage* = 2000 ## the most rows one page holds
   FaultColumns: array[CountFault, string] = ["fault_header_dead", "fault_all_zero",
     "fault_constant", "fault_clipped", "fault_spiky", "fault_dc_offset", "fault_non_finite"]
-  MetaSql = "SELECT counts_started, count_revision, shot_revision FROM job_meta WHERE id = 1"
+  MetaSql = "SELECT counts_started, count_revision, shot_revision, gather_kind " &
+    "FROM job_meta WHERE id = 1"
 
 func `==`*(a, b: CountRevision): bool =
   a.counts == b.counts and a.shots == b.shots
@@ -274,8 +277,11 @@ proc readJobCounts*(db: Database; ask: CountAsk): CountPage =
     let meta = db.prepare(MetaSql)
     doAssert meta.step(), "job_meta has no row"
     result.revision = CountRevision(counts: meta.columnInt(1), shots: meta.columnInt(2))
+    if not meta.columnIsNull(3): result.kind = meta.columnText(3)
     if meta.columnInt(0) == 0:
       result.state = cpEmpty
+    elif ask.metaOnly:
+      result.state = cpPage
     elif ask.after.started and ask.after.revision != result.revision:
       result.state = cpStale
     elif ask.summaryOnly:

@@ -1478,7 +1478,8 @@ proc startJobCountAdd(st: var AppState; cmd: Command): string =
   let scratchDir = if mine.scratchDir.len > 0: mine.scratchDir else: cacheDir
   let work = if not sel.found: JobWork(nil)
     else: addJob(AddBits(paths: sel.paths, folder: sel.folder, subfolders: sel.subfolders,
-      access: access, scratchDir: scratchDir), addr scan[], countOne, contentOne, heldOne, arm,
+      access: access, scratchDir: scratchDir, choice: st.jobCounts.switchChoice), addr scan[],
+          countOne, contentOne, heldOne, arm,
       prepare, addr sink[])
   result = st.startAddJobCounts(fromAgent, cmd.jobConfirmed, st.askPass, work, sink)
   if result.len > 0: return

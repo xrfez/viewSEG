@@ -175,6 +175,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckWindows: nKeep,
     ckAddJobCounts: nKeep,
     ckClearJobCounts: nKeep,
+    ckJobSwitches: nKeep,
     ckAgentLevel: nNever,
   ]
   ## The floor of every command kind. A kind that is not named does not compile.

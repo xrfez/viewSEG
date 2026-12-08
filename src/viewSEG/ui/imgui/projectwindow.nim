@@ -3,7 +3,7 @@
 ## along) and "Project" (Project > Project...: the project open, its data
 ## folders found or missing with Locate..., its survey and whether each file
 ## is as it was copied in, with Update from the original when one changed,
-## the underlays it keeps, its QC limits, and Close project). Both float, as "File memory"
+## the underlays it keeps, its job counts, its QC limits, and Close project). Both float, as "File memory"
 ## does; the Project window comes forward by itself when an original changed,
 ## since the change is never taken unasked.
 ## Its first-use height aims to show the headers through QC limits and is
@@ -15,7 +15,7 @@ import ../../core/[components, crsdef, join, noisearea, qclimits, sensors, state
   stationmoves]
 from ../../core/app/relaunch import CloseProjectHelp
 import ../../view/[theme, underlayrows]
-import chrome, clearsurvey, crschooser, focus, icons, stationmovemenu, style
+import chrome, clearsurvey, crschooser, focus, icons, jobsection, stationmovemenu, style
 
 type
   ProjectAsk* = enum
@@ -52,6 +52,9 @@ type
     ask*: ProjectAsk   ## a folder dialog to show
     askAt*: string     ## where it starts
     clearSurvey*: bool ## Clear survey was clicked: ask for its confirmation
+    readJob*: bool     ## the Job counts section is on screen
+    clearJobs*: bool   ## Clear job counts was clicked: ask for its confirmation
+    jobKind*: string   ## another gather kind was clicked: ask for that change
     needCatalog*: bool ## the chooser wants the list of coordinate systems: ask the state for it
 
 proc open*(ui: var ProjectUi) =
@@ -706,6 +709,12 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)
+      let job = drawJobSection(st, t, marks)
+      res.readJob = job.read
+      if ui.focusProject.acts:
+        res.clearJobs = job.clear
+        res.jobKind = job.kind
+        res.commands.add job.commands
       ui.drawQcLimits(st, t, marks, res)
       igSeparator()
       if button(IconClose & "  Close project", "project.close", CloseProjectHelp, true, marks):
