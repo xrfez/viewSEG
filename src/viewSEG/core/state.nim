@@ -9822,6 +9822,9 @@ proc mirrorShotText(state: var AppState; logIndex: int; shotId: int64; col: int;
 proc editShotCellCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
+  if state.shotLogs[cmd.logIndex].map.timeKey(cmd.logCol):
+    state.ignore(cmd, ShotTimeIsKey)
+    return
   let table = shotTableView(state)
   let listed = table != nil and table.view.rows.len > 0
   var row = cmd.logRow
@@ -9846,9 +9849,6 @@ proc editShotCellCmd(state: var AppState; cmd: Command) =
       state.mirrorShotText(cmd.logIndex, table.ids[row], cmd.logCol, cmd.logCell)
     return
   let loaded = state.shotLogs[cmd.logIndex]
-  if loaded.map.timeKey(cmd.logCol):
-    state.ignore(cmd, ShotTimeIsKey)
-    return
   let before = loaded.log.cell(cmd.logRow, cmd.logCol)
   if not loaded.log.setCell(cmd.logRow, cmd.logCol, cmd.logCell):
     state.log.add(sevWarning, "shot log", ShotLogLineBreak)
@@ -9963,12 +9963,16 @@ proc submitShotTotals(state: var AppState)
 
 proc tookShotMerge(state: var AppState; job: JobInfo): bool =
   ## An import's ask of the shot table ended; true when `job` was one. A committed
-  ## merge loads its log and asks the template totals of the shots it added.
+  ## merge loads its log, reads the table again (its edit history no longer names
+  ## the table's cells) and asks the template totals of the shots it added.
   var done: seq[ShotImported] = @[]
   result = state.shotImport.ended(job, state.jobs, state.log, done)
   for i in 0 ..< done.len:
     state.keepImported(done[i].name, done[i].source, move(done[i].read))
-  if done.len > 0: state.submitShotTotals()
+  if done.len > 0:
+    state.shotTable.clearShotHistory()
+    state.shotTable.loadShotTable(state.jobs, state.tableAccess)
+    state.submitShotTotals()
 
 proc answerShotImportCmd(state: var AppState; cmd: Command) =
   let why = state.shotImport.answer(cmd.shotAsked, cmd.shotAnswer, state.jobs, state.log)

@@ -16,9 +16,11 @@
 ## time, a time that cannot be read) says so in one info line with the counts and
 ## the repeat; a clean save says nothing of it.
 ##
-## Seen to fail: with the Keep merge of the loaded log put back in `tookShotSave`,
-## `loaded_log_never_writes` rejected "an edit of the old log wrote the table", and
-## `import_edit_remap` "an edit of a loaded log wrote the table". With every row's validity
+## Seen to fail: with the Keep merge of the loaded log put back after its re-map,
+## `loaded_log_never_writes` rejected "a re-map of the old log wrote the table", and
+## `import_edit_remap` "a re-map took the table's edit back". With the table not read
+## again when an import's merge commits (`tookShotMerge`), `edit_by_time` rejected "the
+## late log was not stored". With every row's validity
 ## compared whether or not the file supplies a status, `transitions` listed a change
 ## for a file without one ("a file without a status changed validity"). With the
 ## removals left out of the changes, `transitions` missed the removed times of a
@@ -230,11 +232,10 @@ proc main*() =
     doAssert note >= 0, "the note column was not kept"
     st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: note,
       logCell: "EDITED")
-    doAssert st.settle(st.shotCell(0, 0, note) == "EDITED" and st.jobs.active.len == 0),
-      "the edited cell was not saved"
+    doAssert st.settle(textCount(db, "EDITED", 0) == 1 and st.jobs.active.len == 0),
+      "the edit did not reach the table"
     doAssert jobCount(db) == 3, "an edit changed the row count"
-    doAssert textCount(db, "EDITED", 0) == 0, "an edit of a loaded log wrote the table"
-    doAssert textCount(db, "alpha", 0) == 1, "the imported text was lost"
+    doAssert textCount(db, "alpha", 0) == 0, "the edit was not the shot's cell"
     var mapped = st.shotLogMap(0)
     let statusCol = st.roleCol(crStatus)
     doAssert statusCol >= 0, "status was not a status column"
@@ -248,12 +249,12 @@ proc main*() =
     doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(2)) == 0
     doAssert textCount(db, "void", 2) == 0, "a re-map of a loaded log wrote the table"
     doAssert cellText(db, "SELECT status_text FROM job_source WHERE id = " & nth(2)) == "void"
-    doAssert textCount(db, "EDITED", 0) == 0
+    doAssert textCount(db, "EDITED", 0) == 1, "a re-map took the table's edit back"
     discard st.shutdown()
 
   block loaded_log_never_writes:
-    # a,b imported, then B,c answered Remove: the first log stays loaded; its edit, undo,
-    # redo and re-map each save it, and the table still holds B and c with B's cells
+    # a,b imported, then B,c answered Remove: the first log stays loaded; its re-map
+    # does not write the table, which still holds B and c with B's cells
     var st = start(root / "config-loaded")
     st.openNew(root / "JobLoaded")
     let db = st.recordsFile
@@ -276,16 +277,6 @@ proc main*() =
     doAssert holdsLater(db, revision), "the Remove import did not leave B and c"
     let note = st.headerCol("note")
     doAssert note >= 0 and st.shotCell(0, 0, note) == "a", "the first log is not loaded"
-    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 1, logCol: note,
-      logCell: "EDITED")
-    doAssert st.settle(st.shotCell(0, 1, note) == "EDITED" and st.jobs.active.len == 0)
-    doAssert holdsLater(db, revision), "an edit of the old log wrote the table"
-    st.apply Command(kind: ckUndoShotEdit, logIndex: 0)
-    doAssert st.settle(st.shotCell(0, 1, note) == "b" and st.jobs.active.len == 0)
-    doAssert holdsLater(db, revision), "an undo in the old log wrote the table"
-    st.apply Command(kind: ckRedoShotEdit, logIndex: 0)
-    doAssert st.settle(st.shotCell(0, 1, note) == "EDITED" and st.jobs.active.len == 0)
-    doAssert holdsLater(db, revision), "a redo in the old log wrote the table"
     var mapped = st.shotLogMap(0)
     mapped.roles[note] = crSourceId
     st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: mapped)
@@ -335,6 +326,9 @@ proc main*() =
     doAssert st.settle(st.shotTableView != nil and st.shotTableView.view.rows.len == 2 and
       st.jobs.active.len == 0), "the late log was not stored"
     st.apply Command(kind: ckImportShotLog, logPath: early)
+    doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
+    st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
+      shotAnswer: siaKeep)
     doAssert st.settle(st.shotTableView.view.rows.len == 3 and st.jobs.active.len == 0),
       "the early log was not stored"
     let db = st.recordsFile

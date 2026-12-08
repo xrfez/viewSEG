@@ -18,9 +18,9 @@
 ## - A click on a row of the grid chooses it, and its point is the one selected on the map.
 ##
 ## A menu import in a project stops on the column map before the log is loaded, and a log
-## with neither GPSTB nor Time (UTC) is not imported. The log has a GPSTB column, and the
-## import step clicks Apply, then Keep if the table asks. Seen to fail: without that click,
-## "import did not happen (shot logs 0, ...)".
+## with neither GPSTB nor Time (UTC) is not imported. The log has a GPSTB column; the import
+## applies a map that reads `time` and ignores GPSTB, and clicks Keep if the table asks.
+## Seen to fail: without that answer, "import did not happen (shot logs 0, ...)".
 ##
 ## Seen to fail: with the click choosing the clicked point's own row alone, "the twice-taken
 ## shot chose rows [40]"; with the grid scrolling whatever the option, "the grid scrolled
@@ -136,16 +136,24 @@ proc runMain() =
     step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+    proc columns(): ShotLogMap =
+      result = initShotLogMap()
+      result.hasHeader = true
+      # the file's sixth column is gpstb; the test reads `time`
+      result.roles = @[crSourceLine, crShotPoint, crX, crY, crTime, crIgnored]
+      result.dateTimePattern = EpochMicros
     step("import", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre), proc (f: FrameInfo): bool =
-      f.answerImport(wait)
+      # a menu import stops on its column map before any write: applied with the time
+      let offer = f.core.shotImportMapping
+      if offer.open:
+        f.apply Command(kind: ckImportShotLog, logAcceptMap: true, logReview: offer.review,
+          logMap: columns())
+      else:
+        f.answerImport(wait)
       f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and wait > 8)
     proc remap(f: FrameInfo) =
-      var m = initShotLogMap()
-      m.hasHeader = true
-      m.roles = @[crSourceLine, crShotPoint, crX, crY, crTime, crIgnored]
-      m.dateTimePattern = EpochMicros
-      f.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: m)
+      f.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: columns())
     step("the columns as they are", remap, proc (f: FrameInfo): bool =
       result = f.core.survey.findShotLog(f.core.shotLogId(0)) >= 0 and wait > 8 and
         f.markNames("shotlog.time 0 2026").len > 0)

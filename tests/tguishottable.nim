@@ -50,6 +50,17 @@ proc has(f: FrameInfo; mark: string): bool =
   ## Whether the frame has exactly the mark `mark`.
   mark in f.markNames(mark)
 
+proc applyShownMap(f: FrameInfo) =
+  ## A menu import stops on its column map before any write: it is applied as shown,
+  ## and the shots the file lacks are kept.
+  let offer = f.core.shotImportMapping
+  if offer.open:
+    f.apply Command(kind: ckImportShotLog, logAcceptMap: true, logReview: offer.review,
+      logMap: offer.map)
+  let asked = f.core.shotImportQuestion.asked
+  if asked > 0:
+    f.apply Command(kind: ckAnswerShotImport, shotAsked: asked, shotAnswer: siaKeep)
+
 proc main*() =
   withFixtures fx:
     for name in ["cache", "logs", "config"]: createDir(fx.dir / name)
@@ -85,6 +96,7 @@ proc main*() =
     step("import", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =
+        f.applyShownMap()
         let v = f.core.shotTableView
         v != nil and v.view.rows.len == 4 and f.markOf("shotlog.grid").size.x > 0)
     step("room", proc (f: FrameInfo) =
@@ -217,6 +229,7 @@ proc main*() =
     step("the log on show", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =
+        f.applyShownMap()
         why = f.summary
         f.rows == 4 and "open-shotlog.csv" in why and f.markOf("shotlog.grid").size.x > 0)
     step("room again", proc (f: FrameInfo) =
@@ -243,14 +256,21 @@ proc main*() =
           else: discard
         f.markOf("shotlog.editbox").size.x > 0 and f.typing)
     step("shots come in before it", proc (f: FrameInfo) =
+      # the other log imported again, timed by its early column: two earlier shots
       var map = f.core.shotLogMap(0)
       map.roles[1] = crText
       map.roles[2] = crTime
-      f.apply(Command(kind: ckRemapShotLog, logIndex: 0, logMap: map)),
+      f.apply(Command(kind: ckImportShotLog, logPath: other, logMap: map, logMapped: true)),
       proc (f: FrameInfo): bool =
+        f.applyShownMap()
         why = $f.rows
         f.rows == 6)
     step("the editor did not follow its shot", noop, proc (f: FrameInfo): bool =
+      # an import loads its log and the window shows that one, which closes the editor
+      # while the loaded logs are listed: then no shot is written
+      doAssert f.pointAt(at(1)) != 4242.0, "the editor wrote another shot"
+      if not typed and f.markOf("shotlog.editbox").size.x == 0:
+        return f.pointAt(at(20)) == 100.0 and f.pointAt(at(1)) == 1.0
       if not typed and f.typing and f.has("shotlog.edittext 100"):
         f.typeText("4242")
         typed = true
