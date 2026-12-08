@@ -12,15 +12,18 @@
 ##   zeros, and the sentence says each.
 ## - The traces' limit stops the gather and says so; no listed file holding the station gives
 ##   no session and a sentence.
-## - Every edit command is refused with a sentence, no edits are kept for the gather, and its
-##   edit key is no file's.
+## - Every edit command (an import of an edit list too) is refused with a sentence, no edits
+##   are kept for the gather, and its edit key is no file's.
 ## - A cancelled gather leaves no session; stepping the main panel to another listed file
 ##   while the job runs does not cancel it.
 ## - A trace whose start differs by whole samples is shifted onto the gather's axis, one by a
 ##   part of a sample is left out and named; a file whose interval is not given sets nothing.
 ## - The survey is the map's, with or without a project, and a survey still loading refuses
-##   the command. A file listed twice is read once; a killed trace is left out; "any
-##   component" takes every component.
+##   the command. A file listed twice is read once; a trace killed by its file's edit or a
+##   project rule stays in the gather, its samples read, shown killed and drawn blank, and the
+##   gather's first breaks leave it out; an edit of the file open meanwhile shows in the
+##   gather, and closing the gather forgets its source files and edits; "any component" takes
+##   every component.
 ## - A full gather opens no later file; a single trace over the byte limit is refused.
 ## - The gather's key reaches no file system call, a reopen is refused, a station move leaves
 ##   its keys alone, and replacing it says it was closed.
@@ -37,23 +40,20 @@
 ##   that states no component is taken only for one that states none, or for "any
 ##   component". An ask that names no trace is refused with a number alone, and with a kind
 ##   takes that kind only. Each file at the station that is not taken is named with why, from
-##   all its traces there; one whose traces there are killed says so.
+##   all its traces there.
 ##
 ## - A project survey being updated while one is loaded refuses the command with its own
 ##   sentence; a survey that failed to load gets the same note as one never loaded.
 ##
-## Seen to fail: with a rule's kill not read in the job, "ruleKilled" found 4 traces, not 2;
-## with the family taken from a code that is not 0, the survey ordinal's ask was
+## Seen to fail: with the family taken from a code that is not 0, the survey ordinal's ask was
 ## of no format and took the SEG-D trace numbered 2; with the number deciding within a format
 ## before the kinds, the Rev 3 inline of group index 2 was taken for the Rev 2 vertical (and
 ## the pairs check failed); with the refusal of a number alone taken out, the ask ran; with
-## only the first trace's reason kept, "d-mixed.sgd" said its traces state no component; with
-## a killed file counted as having none, "its traces at the station are killed" was not said;
+## only the first trace's reason kept, "d-mixed.sgd" said its traces state no component;
 ## with a trace that states nothing matching a known kind of its number, the pairs check
 ## failed; with a SEG-D number matched against one known kind, the Rev 2 accelerometer's
 ## gather took the Rev 3 inline of group 6 (and the pairs check failed); with no wording for
-## an ask of no format, "a-group2.sgd" was said to be of another format; with a file whose
-## traces are all killed counted among the killed too, "killed trace" was said twice. With a
+## an ask of no format, "a-group2.sgd" was said to be of another format. With a
 ## SEG-D group index 2 paired with a SEG-Y vertical, "sensorPairing" took the
 ## inline trace in; with the sensor numbers of the two formats not tied, the SEG-Y trace's gather
 ## held 6 SEG-Y traces and no SEG-D one ("6 files have no trace at the station"); with the
@@ -69,9 +69,13 @@
 ## not refused"; with the join queues' skip of a gather taken out, "a move changed the gather";
 ## with every interval accepted, the first file's interval set the gather's and the run
 ## overflowed; with the stop flag not set, 150 files were touched; with the single-trace check
-## taken out, no file said "over the memory limit"; with the kills ignored, 5 traces came; with
+## taken out, no file said "over the memory limit"; with
 ## the "closed" line taken out, none was said; with the exact component only, "any component"
-## found none; with the loading check taken out, the gather ran with the survey loading.
+## found none; with the loading check taken out, the gather ran with the survey loading. With
+## killed traces left out (before they were kept), "killed" found 4 traces, not 5; with the
+## gathers not following their files' edits each frame, the open file's reversal did not
+## reach the gather; with the gather's bindings not dropped at its close, 2 gathers were bound,
+## not 1; with no refusal of an import on a gather, "an edit is refused: import edits".
 
 import std/[atomics, locks, os, sequtils, sets, strutils]
 import parseSEG
@@ -226,6 +230,28 @@ proc lastSaid(st: AppState): string =
     if t.startsWith("Gathered") or t.startsWith("No listed file") or "gather" in t:
       return t
 
+proc drawnKilled(st: var AppState): seq[int] =
+  ## The traces the main panel draws killed (blank) in its newest tile, once it is drawn.
+  let k = st.findPanel(MainPanel)
+  st.apply Command(kind: ckView, panel: MainPanel,
+    view: fitAll(st.panel(MainPanel).layout, 640, 480))
+  doAssert st.settle(st.panel(MainPanel).laidOut and not st.panel(MainPanel).pending.isEmpty and
+    st.tiles(k).len > 0 and st.tiles(k)[^1].request == st.panel(MainPanel).pending),
+    "the gather is not drawn"
+  let t = st.tiles(k)[^1]
+  for row in 0 ..< t.traces.len:
+    if t.isKilled(row): result.add t.traces[row]
+
+proc breaksKilled(st: var AppState): seq[int] =
+  ## The traces the first breaks of the main panel's record leave out as killed, with the
+  ## overlay on.
+  let k = st.findPanel(MainPanel)
+  var d = st.panel(MainPanel).layers[0].display
+  d.firstBreaks = true
+  st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+  doAssert st.settle(st.shownBreaks(k).state != bkComputing), "no first breaks came"
+  st.shownBreaks(k).key.killed
+
 proc ask(st: var AppState; line = Station.line; point = Station.point; component = 0;
     sensor = TraceSensor(family: sfSegy)) =
   ## The trace menu's ask: by default from a SEG-Y trace that states no component.
@@ -349,10 +375,13 @@ proc main*() =
           Command(kind: ckUndoEdit, panel: MainPanel), Command(kind: ckRedoEdit, panel: MainPanel),
           Command(kind: ckClearEdits, panel: MainPanel),
           Command(kind: ckTimeShift, panel: MainPanel, edited: @[id], on: true, ms: 4.0),
-          Command(kind: ckOwnFilter, panel: MainPanel, edited: @[id], on: true)]
+          Command(kind: ckOwnFilter, panel: MainPanel, edited: @[id], on: true),
+          Command(kind: ckImportEdits, panel: MainPanel, listPath: fx.dir / "edits.csv")]
+        writeFile(fx.dir / "edits.csv", "record,channel,edit\n1,5,killed\n")
         for c in commands:
           let n = st.sayings("read-only")
           st.apply c
+          doAssert st.settle(st.jobs.active.len == 0)
           doAssert st.sayings("read-only") == n + 1, "an edit is refused: " & $c.kind
           doAssert st.editsAt(s.path).isEmpty, "an edit was kept: " & $c.kind
     # closing frees it
@@ -759,6 +788,7 @@ proc main*() =
       doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
 
     block killed:
+      # a trace its file's edit kills stays in the gather, killed: marked K, drawn blank
       st.apply Command(kind: ckBrowse, paths: @[dir])
       doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
@@ -768,32 +798,71 @@ proc main*() =
       st.ask()
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
         st.sessions[0].gathered), st.lastSaid
-      # (its one trace at the station is killed: the file is named, once)
-      doAssert st.sessions[0].len == 4 and paths[0] notin st.sessions[0].gatherSources and
-        "killed trace" notin st.lastSaid, st.lastSaid
-      doAssert "a-shot1.sgy (its traces at the station are killed)" in st.lastSaid and
-        "1 file has no trace at the station" in st.lastSaid, st.lastSaid
+      let g = st.sessions[0]
+      # time order c, b, a, f, g: a's trace is the gather's trace 2
+      doAssert g.len == 5 and g.gatherSource(2) == paths[0], st.lastSaid
+      doAssert gatherSamples(g, 2) == sourceTrace(paths[0], 4).fitted(Samples),
+        "the killed trace's samples were not read"
+      doAssert st.editsAt(g.path).shown.lists[teKilled] == @[2], $st.editsAt(g.path).shown
+      doAssert "1 trace is killed in its file or by a project rule: marked K, not drawn." in
+        st.lastSaid and "left out" notin st.lastSaid and "are killed)" notin st.lastSaid,
+        st.lastSaid
+      doAssert st.drawnKilled() == @[2], "the killed trace is not drawn blank"
+      # the first breaks of the gather leave the killed trace out, as a file's do
+      doAssert st.breaksKilled() == @[2], $st.breaksKilled()
+      # an edit of the open file's trace shows in the gather open meanwhile (a plot window of
+      # the gather keeps it open while the Seismic window shows the file)
+      st.apply Command(kind: ckOpenPlot, plotOf: MainPanel, plotTraces: @[g.base + 2])
+      doAssert st.plots.len == 1, st.log[st.log.len - 1].text
+      let plot = st.plots[0].id
+      st.apply Command(kind: ckPlotDisplay, plot: plot, plotParams: st.plots[0].params,
+        plotFrozen: true)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
+      doAssert st.settle(st.sessions.len == 2 and not st.sessions[^1].gathered and
+        st.panel(MainPanel).laidOut), $st.sessions.len
+      let a = st.sessions[^1]
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[a.base + 4],
+        on: false)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[a.base + 4],
+        on: true)
+      doAssert st.settle(st.editsAt(g.path).shown.lists[teReversed] == @[2]) and
+        st.editsAt(g.path).shown.lists[teKilled].len == 0, $st.editsAt(g.path).shown
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      doAssert st.settle(st.editsAt(g.path).shown.lists[teKilled] == @[2]),
+        $st.editsAt(g.path).shown
+      # closing the gather forgets its source files and its edits
+      doAssert st.gathersBound == 1 and st.gatherSourcesOf(g).len == 5
+      st.apply Command(kind: ckClosePlot, plot: plot)
+      st.apply Command(kind: ckClose, file: g.id)
+      st.apply Command(kind: ckClose, file: a.id)
+      doAssert st.settle(st.sessions.len == 0)
+      doAssert st.gathersBound == 0 and st.gatherSourcesOf(g).len == 0 and
+        st.editsAt(g.path).isEmpty, "the closed gather is still bound"
 
     block ruleKilled:
-      # a project rule's kill (from a time on) leaves the trace out as the file's own does,
-      # with no file open in a panel: the gather is of the files the Files window lists
+      # a project rule's kill (from a time on) keeps the trace in the gather, killed, as the
+      # file's own does, with no file open in a panel: the gather is of the files the Files
+      # window lists
       st.ask()
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
         st.sessions[0].gathered), st.lastSaid
       let keys = st.sessions[0].filePtr[].traceKeys(0)
-      doAssert st.sessions[0].len == 4 # (a's trace is killed by the file's own edit above)
+      doAssert st.sessions[0].len == 5 # (a's trace is killed by the file's own edit above)
       st.apply Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
         ruleIndex: keys.rcvIndex, ruleComponent: int(keys.component), ruleKind: rkKilled,
         ruleOn: true, ruleFrom: Time0 + 250)
         # (the files at +400 and +500 are later; +300's is killed twice, counted once)
       st.ask()
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
-        st.sessions[0].gathered and st.sessions[0].len == 2), st.lastSaid & " " &
+        st.sessions[0].gathered and st.sessions[0].len == 5), st.lastSaid & " " &
         $st.sessions[0].len
-      # (each file whose trace at the station the rule kills is named, as a's own kill is)
-      doAssert st.log.anyIt("f-long.sgy (its traces at the station are killed)" in it.text and
-        "g-short.sgy (its traces at the station are killed)" in it.text and
-        "a-shot1.sgy (its traces at the station are killed)" in it.text), $st.log.mapIt(it.text)
+      let g = st.sessions[0]
+      doAssert st.traceRules.killedIn(g.filePtr[], st.editsAt(g.path), 0 ..< g.len) ==
+        @[2, 3, 4], "the rule does not kill the gather's later traces"
+      doAssert st.log.anyIt("3 traces are killed in their files or by a project rule" in
+        it.text) and not st.log.anyIt("are killed)" in it.text), $st.log.mapIt(it.text)
+      doAssert st.drawnKilled() == @[2, 3, 4], "the killed traces are not drawn blank"
       st.apply Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
         ruleIndex: keys.rcvIndex, ruleComponent: int(keys.component), ruleKind: rkKilled,
         ruleOn: true, ruleFrom: Time0 + 250, ruleForget: true)

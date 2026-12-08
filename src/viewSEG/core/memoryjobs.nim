@@ -4,6 +4,8 @@
 ##
 ## - `identifyWork` (interactive lane, a few milliseconds): an opened file's quick identity
 ##   and modification time (its stamp), and the records database's lookup of that stamp.
+## - `lookUpSources` (called by a receiver gather's job, `core/receivergather`): what the
+##   records database holds of the stamps of all the gather's source files, in one request.
 ## - `fullHashWork` (the lane of hashes): the hash of every byte of the file,
 ##   which confirms the identity or tells the files apart.
 ## - `listMemoryWork`: the contents the records database keeps edits or a choice for, for
@@ -25,6 +27,7 @@
 import std/[options, os, strutils, tables, times]
 import parseSEG
 import filememory, filesystem, identity, inbox, jobs, nif, threads, treatas
+import app/gathersources
 import records/[queries, storeprotocol, storethread]
 
 proc identifyWork*(path: string; access: RecordsAccess; to: Poster; lookUp = true): JobWork =
@@ -44,6 +47,30 @@ proc identifyWork*(path: string; access: RecordsAccess; to: Poster; lookUp = tru
         @[LookupItem(path: path, stamp: stampOf(id, modified))]), jobAskMs)
     clearCycleRoots()
     to.post move msg
+
+proc lookUpSources*(looks: var seq[SourceLook]; access: RecordsAccess) =
+  ## What the records database holds of the stamp of each of `looks` whose first and last
+  ## bytes were read (`SourceLook.take`), asked in ONE request, so under one read snapshot
+  ## (`lookup`), on the calling job's thread. Without a database (`access` none) nothing is
+  ## asked and they stay not looked up, with no why; a failed or late answer is the why of
+  ## each.
+  if access.isNone: return
+  var items: seq[LookupItem] = @[]
+  var at: seq[int] = @[]
+  for i, look in looks:
+    if look.standing == ssNotLooked:
+      items.add LookupItem(path: look.path, stamp: stampOf(look.identity, look.modified))
+      at.add i
+  if items.len == 0: return
+  let found = access.link.ask(lookupRequest(access.store, items), jobAskMs)
+  if found.kind == akOk and found.lookups.len == items.len:
+    for j, i in at: looks[i].take(found.lookups[j])
+  else:
+    let why = case found.kind
+      of akOk: "the records database gave no answer"
+      of akTimeout: "the records database did not answer in time"
+      else: (if found.why.len > 0: found.why else: "the records database cannot be reached")
+    for i in at: looks[i].why = why
 
 proc fullHashWork*(path: string; id: FileIdentity; modified: Time; to: Poster): JobWork =
   ## Posts `mkHashed`: `id` (the quick identity of the file at `path`, read when its

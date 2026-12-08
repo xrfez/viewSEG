@@ -469,6 +469,10 @@ func gatherSource*(s: Session; trace: int): string =
   ## empty for another session or a trace outside it.
   if s.gathered and trace in 0 ..< s.gatherFile.len: s.gatherPaths[s.gatherFile[trace]]
   else: ""
+func gatherSourceIndex*(s: Session; trace: int): int =
+  ## The index in `gatherSources` of the file trace `trace` (the session's own index) of a
+  ## receiver gather was read from; -1 for another session or a trace outside it.
+  if s.gathered and trace in 0 ..< s.gatherFile.len: int(s.gatherFile[trace]) else: -1
 func gatherSourceTrace*(s: Session; trace: int): int =
   ## The trace number in its source file of trace `trace` (the session's own index) of a
   ## receiver gather; -1 for another session, a trace outside it, or when it is not known.

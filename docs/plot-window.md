@@ -641,8 +641,9 @@ offsets came from.
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of
 this receiver's gather, and the same rule, with the traces beside a trace taken as the
 adjacent shots along its source line (the reciprocal of a shot's receiver line) whatever order
-the gather is shown in; a trace of another sample interval and a killed trace were left out
-when the gather was made (Messages names them). The offsets are in one unit: traces whose
+the gather is shown in; a trace of another sample interval was left out when the gather was
+made (Messages names it), and a killed trace (its file's kill or a project rule's, shown K and
+not drawn) gets no pick. The offsets are in one unit: traces whose
 files name another length unit are converted exactly; one whose file names none is taken as it
 is only when no other unit is named, else no pick is made for it (and Messages says so). Each trace is from another shot, so shot statics
 (time zero, hole depth, uphole) are not removed; the key's tooltip says so. A correlated view

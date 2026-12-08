@@ -16,6 +16,7 @@ import analysis, compare, crsdef, crsrows, edits, filelist, filememory, firstbre
   references, session, shotfiles, sigtypes, spectra, stationmoves, survey, tiles, underlayjobs,
       underlayplace,
   vendorfieldlist, vendormaps
+import app/gathersources
 import records/[queries, storeprotocol]
 
 type
@@ -137,6 +138,8 @@ type
     of mkGathered:
       gathered*: Session              ## nil when no listed file holds the station
       gatherSaid*: string             ## what the gather came to, in plain words
+      gatherLooks*: seq[SourceLook]
+        ## per source file of the gather (`gatherSources`), what is remembered of it
     of mkLog: entry*: LogEntry
     of mkLayout:
       panel*: PanelId

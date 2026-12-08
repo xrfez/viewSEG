@@ -154,6 +154,7 @@ import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
+import app/gathersources
 import app/[joinreports, listsync, recordspage, surveycount, surveygrids, surveywork]
 import app/refindexask
 import app/relaunch
@@ -785,6 +786,8 @@ type
       ## the slice by shot log under way; `NoJob` for none
     gatherJob: JobId = NoJob
       ## the receiver gather being collected; `NoJob` for none
+    gatherSources: GatherSources
+      ## the source files of each receiver gather open, and what is remembered of each
     backupJob: JobId = NoJob
       ## the records-database backup under way; `NoJob` for none
     importJob: JobId = NoJob
@@ -4844,6 +4847,9 @@ proc closeSession(state: var AppState; i: int; quiet = false; keepLayers = false
   ## to be shown again, opened anew; they show nothing meanwhile.
   var s = move state.sessions[i]
   state.sessions.delete(i)
+  if s.gathered: # (its edits are its files', shown while it is open)
+    state.gatherSources.drop(s.path)
+    state.edits.del state.keyOf(s.path)
   state.dropMoveBases(s.id)
   state.ownHeaders.keepItIf(it.session != s.id)
   state.moveQueue.keepItIf(it != s.id)
@@ -6821,6 +6827,9 @@ proc importEdits(state: var AppState; cmd: Command) =
   elif cmd.listPath.len == 0: state.ignore(cmd, "no file was named")
   else:
     let path = state.sessions[state.shownFile(k)].diskPath
+    if state.sessions[state.shownFile(k)].gathered:
+      state.ignore(cmd, GatherReadOnly)
+      return
     if state.refusesEdits(cmd, path): return
     for c in state.earlier.getOrDefault(path):
       if c.doc == cmd.listPath:
@@ -8514,6 +8523,55 @@ proc adoptDerived*(state: var AppState; s: sink Session) =
 
 func surveyLengthUnit(state: AppState): SurveyUnit
 
+func showsOpen(state: AppState; look: SourceLook): bool =
+  ## Whether a receiver gather shows, for `look`'s file, the edits of that file opened in this
+  ## run: it holds what the gather read (`gathersources.showsOpen`); when nothing of it is
+  ## remembered in this run (`rsSession`: its edits are the session's), whenever it has edits.
+  let r = state.rememberedAt(look.path)
+  if r >= 0 and state.remembered[r].state != rsSession:
+    look.showsOpen(state.remembered[r].identity)
+  else: state.keyOf(look.path) in state.edits
+
+proc mirrorGather(state: var AppState; i: int) =
+  ## The edits receiver gather `sessions[i]` shows: each trace's file's, by the gather's
+  ## numbers (`gathersources`), those the file opened in this run shows when it holds what the
+  ## gather read, else those remembered of it; as no step of the gather's own.
+  let s = state.sessions[i]
+  let byFile = s.tracesBySource
+  var lists = EditLists()
+  for f, look in state.gatherSources.sourcesOf(s.path):
+    if f < byFile.len:
+      if state.showsOpen(look): lists.addSourceEdits(s, byFile[f], state.editsAt(look.path).shown)
+      elif look.standing == ssRemembered: lists.addSourceEdits(s, byFile[f], look.lists)
+  lists.settle()
+  template e: untyped = state.edits.mgetOrPut(state.keyOf(s.path), FileEdits())
+  let was = e.revision
+  e.mirror(lists)
+  if e.revision != was: state.editsChanged(s.path)
+
+proc followGatherSources(state: var AppState) =
+  ## The receiver gathers open follow their files' edits when any file's changed since the
+  ## last look (`shownChangesHere`, `editsMoved`): one sum compared each frame.
+  if not state.gatherSources.behind(shownChangesHere() + state.editsMoved): return
+  for i in 0 ..< state.sessions.len:
+    if state.sessions[i].gathered: state.mirrorGather(i)
+  state.gatherSources.saw(shownChangesHere() + state.editsMoved)
+
+func gatherWords(state: AppState; i: int): string =
+  ## What receiver gather `sessions[i]` shows of its files' edits, in words (`words`).
+  let s = state.sessions[i]
+  var opened: seq[bool] = @[]
+  for look in state.gatherSources.sourcesOf(s.path): opened.add state.showsOpen(look)
+  state.gatherSources.words(s.path, opened, state.killedInTraces(i, 0 ..< s.len).len)
+
+func gatherSourcesOf*(state: AppState; s: Session): lent seq[SourceLook] {.inline.} =
+  ## The source files of receiver gather `s` and what is remembered of each, in the order of
+  ## its `gatherSources`; none for another session.
+  state.gatherSources.sourcesOf(s.path)
+
+func gathersBound*(state: AppState): int {.inline.} = state.gatherSources.len
+  ## How many receiver gathers open are bound to their source files.
+
 proc takeGathered(state: var AppState; m: sink Msg) =
   ## A receiver gather job's answer: its sentence is said, and its session, when there is one,
   ## is shown in the main panel in place of what it showed. An answer of a job that is not
@@ -8522,13 +8580,18 @@ proc takeGathered(state: var AppState; m: sink Msg) =
   if m.job != state.gatherJob:
     state.release(s)
     return
-  state.log.add(if s.isNil: sevWarning else: sevInfo, "receiver gather", m.gatherSaid)
-  if s.isNil: return
+  if s.isNil:
+    state.log.add(sevWarning, "receiver gather", m.gatherSaid)
+    return
   let id = SessionId(state.nextFile)
   inc state.nextFile
   s.register(id, state.nextBase)
   state.nextBase += s.len
-  state.sessions.add s # (no identity, edits, recent file or map position: it is no file)
+  state.sessions.add s # (no identity, recent file or map position: it is no file)
+  let i = state.sessions.high
+  state.gatherSources.bindGather(state.sessions[i].path, move m.gatherLooks)
+  state.mirrorGather(i) # (its edits are its files')
+  state.log.add(sevInfo, "receiver gather", m.gatherSaid & state.gatherWords(i))
   state.watchOpen()
   let k = state.findPanel(MainPanel)
   if k >= 0: state.showReplacing(k, id, 0)
@@ -8574,15 +8637,13 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
       kind: cmd.gatherKind, component: cmd.gatherComponent),
     relations: (if relations.isNil: nil else: addr relations[]), stations: stations,
     options: (if state.inProject: state.project.doc.options else: state.settings.join),
-    moves: state.stationMoves, rules: state.traceRules,
-    cacheDir: state.indexCache,
+    moves: state.stationMoves, cacheDir: state.indexCache, access: state.recordsAccess,
     surveyNotLoaded: state.inProject and state.project.doc.hasSurvey and
       state.project.geometry.isNil, projectUnit: state.surveyLengthUnit)
   for i in 0 ..< state.fileList.entries.len:
     if state.fileList.entries[i].kind in SeismicKinds - SignatureFileKinds:
-      let kills = state.editsAt(state.fileList.entries[i].path).shown.lists[teKilled]
       ask.files.add GatherFile(path: state.fileList.entries[i].path,
-        size: state.fileList.entries[i].size, kills: kills)
+        size: state.fileList.entries[i].size)
   if ask.files.len == 0:
     state.ignore(cmd, GatherNoFiles)
     return
@@ -17577,6 +17638,7 @@ proc drainInbox*(state: var AppState): bool =
   state.followMapWork()
   state.followMemoryLook()
   state.followLookups()
+  state.followGatherSources()
   state.storeEdits() # (the edits the last frame's commands made, one write a content)
   state.followProject()
   state.noteScales()

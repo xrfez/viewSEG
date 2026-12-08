@@ -1496,6 +1496,19 @@ proc redo*(e: var FileEdits; keep = true): EditStep =
     if e.kept != was: inc e.keptRevision
   e.undos.add result
 
+proc mirror*(e: var FileEdits; l: sink EditLists) =
+  ## Makes what is shown and kept `l`, as no step and with the history left as it is: the
+  ## edits of a view made of other files' traces (a receiver gather), whose lists follow
+  ## those files'.
+  if e.shown != l:
+    if e.kept != l: inc e.keptRevision
+    e.kept = l
+    e.shown = move l
+    e.bumpShown
+  elif e.kept != e.shown:
+    e.kept = e.shown
+    inc e.keptRevision
+
 func held*(e: FileEdits): int {.inline.} = e.held
   ## The traces the steps of the history name, all told (`MaxHeldTraces`).
 

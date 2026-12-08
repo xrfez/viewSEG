@@ -2,14 +2,16 @@
 ## clicks: three shot files of one folder, each with a trace of one receiver; a right click on
 ## a trace of the first shows the menu with "Show this receiver across the listed files"
 ## (enabled, with its tooltip), a click collects the gather. The Seismic window then says
-## "read-only", the shown session holds one trace per listed shot, the Headers window's Trace
-## table has the Source file column, and killing a trace from the trace menu is refused with
-## the read-only sentence in Messages (nothing is killed). On a gather the same menu item is
-## dim.
+## "read-only", the shown session holds one trace per listed shot, the trace the first shot's
+## file kills among them, shown killed and marked K in the row of edits; the Headers window's
+## Trace table has the Source file column, and killing a trace from the trace menu is refused
+## with the read-only sentence in Messages (nothing is killed). On a gather the same menu item
+## is dim.
 ##
 ## Seen to fail: with the menu item not drawn, "the item is not in the trace menu"; with the
 ## Source file column left out, "the Source file column is not drawn"; with the refusal of
-## `editTraces` taken out, "the read-only sentence did not reach Messages".
+## `editTraces` taken out, "the read-only sentence did not reach Messages"; with the killed
+## trace left out of the gather (as before it was kept), "the gather has 2 traces, not 3".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves rcvgather-menu.png and rcvgather-shown.png there.
@@ -85,8 +87,19 @@ proc main*() =
           next 10
       of 10:
         if f.core.joinReport.serial > 0 and not f.core.importing and wait > 20:
+          next 11
+      of 11:
+        # every trace of the first shot is killed in its file (so is the one at the receiver
+        # clicked below), once its file is no longer being checked (an edit waits meanwhile:
+        # asked again)
+        let shot1 = f.core.sessions[0]
+        if f.core.editsAt(shot1.path).has(teKilled, 29):
           f.apply Command(kind: ckBrowse, paths: @[dir])
           next 1
+        elif wait mod 10 == 0:
+          var all: seq[int] = @[]
+          for t in 0 ..< shot1.len: all.add shot1.base + t
+          f.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: all, on: true)
       of 1:
         if not f.core.fileList.scanning and f.core.fileList.folder == dir and wait > 5:
           let d = f.markOf("plot.data")
@@ -132,6 +145,12 @@ proc main*() =
         if wait > 10:
           if f.markOf("plot.gather title").size.x == 0:
             problem = "the gather's title line is not drawn"
+          # the first shot's trace (the gather's first, the earliest) is killed in its file:
+          # it shows the kill, marked K over it
+          if f.markOf("plot.header.edit 1").size.x == 0:
+            problem = "the killed trace has no mark in the row of edits"
+          if f.core.editsAt(f.core.sessions[0].path).shown.lists[teKilled] != @[0]:
+            problem = "the gather does not show the kill"
           f.shot("rcvgather-shown.png")
           let d = f.markOf("plot.data")
           at = vec2(round(d.pos.x + d.size.x * 0.3), round(d.pos.y + d.size.y * 0.3))

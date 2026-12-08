@@ -2298,6 +2298,20 @@ Seismic window's title says "read-only", the Headers window's Trace table gains 
 file** column (the full path in its tooltip), and the status bar names the file of the trace
 under the pointer. Traces come in order of the shots' times.
 
+**What a gather shows of the files' edits.** Each trace is shown with its file's edits: a
+trace killed in its file, or by a project rule, stays in the gather, marked **K** and not
+drawn, as in the file; a reversed trace is drawn reversed (a file's **Reverse polarity of all
+traces** reverses its traces here), an excluded one is left out of the plot's filters, and a
+trace's own filter and time shift are its file's. The edits of a file open in this session are
+shown as they are now, and follow it when you change them there. The edits remembered with a
+file not opened in this session are shown too: while the gather is made, each file's first
+and last bytes are read and what is remembered of all of them is looked up at once. Messages
+says how many traces are killed and how many files' remembered edits are shown, and names the
+files whose edits are **not** shown: one that changed on disk since its edits were kept, one
+remembered under its size and ends but not yet known to be the same content (open it to have
+it checked), and one whose first and last bytes could not be read. When what is remembered
+cannot be looked up, the gather is still made, with no remembered edit, and Messages says why.
+
 **First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces
 are picked and judged as one record, as a shot record's are, because by reciprocity the first
 arrival moves out with the source-receiver offset the same way. The picker, the fitted model
@@ -2310,8 +2324,8 @@ header names another length unit is converted to it exactly; a file that names n
 as it is only when no other unit is named among the traces, otherwise no pick is made for its
 traces and Messages says so (units are never mixed; US survey feet are written in the gather's
 header as feet). A trace of another
-sample interval and a killed trace were left out when the gather was made (Messages names
-them). The rule's statements are about the receiver: the picks lean toward a displaced
+sample interval was left out when the gather was made (Messages names it); a killed trace
+stays in the gather, killed, and gets no pick, as in a shot record. The rule's statements are about the receiver: the picks lean toward a displaced
 receiver, and a constant shift is the receiver's own static or an error common to all shots.
 Each trace is from another
 shot: shot statics (each shot's time zero, hole depth and uphole) are not removed, so a

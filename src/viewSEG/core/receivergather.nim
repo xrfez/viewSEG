@@ -23,8 +23,9 @@
 ## Each file is read with its default reading, as the recorded fold reads it. The survey that
 ## places the traces is the one the recorded fold uses: the survey files loaded on the map, in
 ## a project and outside one (`GatherAsk.relations` and `stations`; the job lays them out as
-## one geometry). A file listed twice (a linked folder among the subfolders) is read once, and
-## the traces its edits kill are left out.
+## one geometry). A file listed twice (a linked folder among the subfolders) is read once. A
+## trace its file's edits or a project rule kill is taken as any other: the gather shows it
+## killed, as its file does (`core/app/gathersources`).
 ##
 ## The files are read several at a time on the item pool. An item's result is plain data (the
 ## traces' keys and samples, or why the file gave none); the job's own thread takes them in
@@ -63,6 +64,12 @@
 ## Each trace keeps its own source and receiver keys (the file's keys as the join left them,
 ## not what a SEG-Y header can hold), so the record list, the headers window and the offsets
 ## show the shots. The files the traces came from are kept by the session (`gatherSource`).
+##
+## Each file that gave traces has its quick identity and modification time read once its traces
+## are (`quickIdentity`; one that changed while it was read is said to have), with its trace
+## count, and the records database is asked once for all of them (`lookUpSources`: one request,
+## one read snapshot), on this job's thread. The answer carries that (`gatherLooks`, one per
+## source file), so the gather shows the files' remembered edits when it arrives.
 ## The session is posted as `mkGathered` with a sentence that says what was gathered and what
 ## was left out and why; with no trace at all nothing is posted but the sentence. A cancel
 ## ends the job with no session. Nothing is written to disk, and no source file is opened for
@@ -72,8 +79,10 @@ import std/[algorithm, atomics, math, os, sequtils, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
-import components, filejobs, filesystem, inbox, itempool, jobs, join, session, stationmoves, survey,
-  surveyjobs, threads, tracerules
+import components, filejobs, filesystem, identity, inbox, itempool, jobs, join, memoryjobs, session,
+  stationmoves, survey, surveyjobs, threads
+import app/gathersources
+import records/storethread
 
 const
   KeysChunk = 65_536 ## traces whose keys are read at a time
@@ -95,7 +104,6 @@ type
   GatherFile* = object
     path*: string
     size*: int64
-    kills*: seq[int] ## the traces its edits kill, ascending
 
   GatherStations* = object
     ## The stations of one role of the map's survey files, with their coordinates.
@@ -114,8 +122,10 @@ type
     stations*: array[PointRole, GatherStations]
     options*: JoinOptions
     moves*: StationMoves
-    rules*: TraceRules ## the project's trace rules (plain data): a rule's kill leaves a trace out
     cacheDir*: string
+    access*: RecordsAccess
+      ## the way to the records database, asked what is remembered of the files (none: nothing
+      ## is remembered in this run)
     surveyNotLoaded*: bool ## the project has a survey that is not loaded (said in the result)
     projectUnit*: SurveyUnit ## the unit of the project's survey, `suNotGiven` for none
     maxTraces, maxBytes, budget: int ## the limits, as `gatherWork` found them
@@ -161,7 +171,7 @@ type
     ## at the station are not the sensor asked for ("" when none is there).
     skip, elsewhere: string
     stopped: bool
-    killed: int
+    look: SourceLook ## the file's stamp and trace count, when it gave traces
     traces: seq[GatherTrace]
 
   GatherItems = object
@@ -185,12 +195,13 @@ type
     ## What the job thread has taken so far.
     rows: seq[GatherRow]
     paths: seq[string]
+    looks: seq[SourceLook]  ## per path, its stamp, then what is remembered of it
     intervalUs: float64
     t0Ms: float64           ## the time of sample 0 of the gather
     length: int             ## samples per trace; 0 until a trace was taken
     absent, unreadable: int ## files with no trace at the station, files that could not be read
     others: seq[string]     ## sentences of the files left out for another reason
-    padded, cut, mismatched, notAdded, shifted, lostEnds, killed, twice: int
+    padded, cut, mismatched, notAdded, shifted, lostEnds, twice: int
     unit: SurveyUnit        ## the unit of the gather's offsets, `suNotGiven` when not one
     converted: int          ## traces whose offset was converted to `unit`
     unitLeft: int           ## traces left out of the first-break fit for their offset's unit
@@ -359,8 +370,6 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
               let own = sensorOf(file[].kind, key)
               if component != AnyComponent and not sensorsMatch(own, ask.sensor):
                 unmatched.note(own, ask.sensor)
-              elif ask.files[k].kills.binarySearch(t + j) >= 0 or
-                  ask.rules.holdsFor(key, rkKilled): inc result.killed
               else:
                 at.add t + j
                 let traceUnit = offsetUnitOfTrace(s.crs, key)
@@ -394,6 +403,18 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
           if count > 0:
             copyMem(addr result.traces[i].samples[0], rowBlock(block1).rowPtr(0),
               count * sizeof(float32))
+        if result.skip.len == 0 and result.traces.len > 0:
+          # what the file is, for what is remembered of it (`core/identity`)
+          result.look = SourceLook(path: path, traces: n)
+          try:
+            var modified: Time
+            result.look.identity = quickIdentity(path, modified)
+            result.look.modified = modified
+            if result.look.identity.size != s.size or modified != s.modified:
+              (result.look.standing, result.look.why) = (ssUnread, "it changed while it was read")
+          except IOError, OSError:
+            (result.look.standing, result.look.why) = (ssUnread,
+              "its first and last bytes could not be read: " & getCurrentExceptionMsg())
   except SegCancelledError:
     raise newException(JobCancelledError, "cancelled")
   except JobCancelledError:
@@ -429,10 +450,7 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
     inc c.unreadable
     c.others.add path.extractFilename & " (" & part.skip & ")"
   else:
-    if part.traces.len > 0: c.killed += part.killed # a file with only killed ones is named
-    if part.traces.len == 0 and part.killed > 0:
-      c.others.add path.extractFilename & " (its traces at the station are killed)"
-    elif part.traces.len == 0 and part.elsewhere.len > 0:
+    if part.traces.len == 0 and part.elsewhere.len > 0:
       c.others.add path.extractFilename & " (at the station " & part.elsewhere & ")"
     elif part.traces.len == 0: inc c.absent
     elif c.capped.len > 0: inc c.notAdded
@@ -488,7 +506,9 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
             inc added
             if t.renamed: inc c.renamed
             if t.byNumber: inc c.byNumber
-      if added > 0: c.paths.add path
+      if added > 0:
+        c.paths.add path
+        c.looks.add move part.look
 
 func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   ## What the gather came to, in plain words.
@@ -508,7 +528,6 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   if c.twice > 0:
     result.add " " & plural(c.twice, "file") & " listed twice " &
       (if c.twice == 1: "was" else: "were") & " read once."
-  if c.killed > 0: result.add " " & plural(c.killed, "killed trace") & " left out."
   if c.others.len > 0:
     result.add " Left out: "
     for i, o in c.others:
@@ -734,6 +753,11 @@ proc gatherWork*(ask: sink GatherAsk; to: Poster): JobWork =
       ItemOptions(cost: sizes, budget: int64(mine.budget)))
     if ran.taken < total: raise newException(JobCancelledError, "cancelled")
     let kept = c.rows.len
+    if kept > 0:
+      ctx.setPhase "looking up what is remembered of " & plural(c.looks.len, "file")
+      {.cast(gcsafe).}:
+        lookUpSources(c.looks, mine.access)
+    ctx.checkCancelled()
     c.settleUnits(mine)
     let said = sentence(c, mine, kept, total)
     var made: Session = nil
@@ -744,7 +768,8 @@ proc gatherWork*(ask: sink GatherAsk; to: Poster): JobWork =
     ctx.checkCancelled()
     clearCycleRoots() # the UI thread may release the file's objects at once
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
-    to.post Msg(job: ctx.id, kind: mkGathered, gathered: move made, gatherSaid: said)
+    to.post Msg(job: ctx.id, kind: mkGathered, gathered: move made, gatherSaid: said,
+      gatherLooks: move c.looks)
 
 func gatherSpec*(ask: GatherAsk): JobSpec =
   ## The job's spec. It names no file in `reads`, as the recorded fold does: each item opens
