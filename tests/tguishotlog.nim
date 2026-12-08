@@ -188,10 +188,10 @@ proc main*() =
     let sample = root / "samples" / "land" / "shotlog.csv"
     let bad = fx.dir / "bad-shotlog.csv"
     let big = fx.dir / "big-shotlog.csv"
-    # times after the sample's, so the two rows join the table after its 200
+    # times after the sample's, so the two rows join the table after its 6
     writeFile(bad, "shot point,X,Y,gpstb,stamp\n" &
-      "1,10,20,1393290000000000,1709251200000000\n" &
-      "2,not-a-number,21,1393290001000000,1709251210000000\n")
+      "1,10,20,1456362000000000,1772326800000000\n" &
+      "2,not-a-number,21,1456362001000000,1772326810000000\n")
     writeBig(big, 100_000)
     let segd = fx.dir / "follow.sgd"
     let followLog = fx.dir / "follow-shotlog.csv"
@@ -246,17 +246,17 @@ proc main*() =
             f.finishImport(wait)
             return false
           let line = f.summaryLine
-          if "Shot table" in line and "200 rows" in line:
-            doAssert f.markNames("shotlog.time 0 2024-03-01 00:00:00.000000").len > 0,
+          if "Shot table" in line and "6 rows" in line:
+            doAssert f.markNames("shotlog.time 0 2026-03-01 00:00:00.000000").len > 0,
               "row 0 time was " & $f.markNames("shotlog.time 0 ")
           # the table's own columns come first, the mapped ones after them: SourcePoint
           # is checked in the catalogue here and in the grid once laid out first below
           let point = f.core.shotTableMap.roles.find(crShotPoint)
           let pointText = f.core.shotCell(0, point)
-          result = "Shot table" in line and "200 rows" in line and "20 columns" in line and
+          result = "Shot table" in line and "6 rows" in line and "20 columns" in line and
             line.endsWith("default") and point >= 0 and
-            f.windowPlace("shotlog").inSight and pointText.startsWith("1000 at ") and
-            f.markNames("shotlog.time 0 2024-03-01 00:00:00.000000").len > 0
+            f.windowPlace("shotlog").inSight and pointText.startsWith("101 at ") and
+            f.markNames("shotlog.time 0 2026-03-01 00:00:00.000000").len > 0
           if result:
             doAssert asked == @[dkShotLog], "asked for " & $asked
             doAssert f.windowPlace("shotlog").docked, "the Shot log is not docked"
@@ -277,14 +277,14 @@ proc main*() =
           why = $f.markNames("shotlog.role ")
           f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
             f.markOf("shotlog.exportsps").size.x > 0 and pointCol >= 0 and
-            ("shotlog.cell 0 " & $pointCol & " 1000") in f.markNames("shotlog.cell 0 "))
+            ("shotlog.cell 0 " & $pointCol & " 101") in f.markNames("shotlog.cell 0 "))
 
       var pointAt = vec2(0, 0)
       var fileCol = -1
       var fileAt = vec2(0, 0)
       var planted = 0.0
       step("double-click edits nothing", proc (f: FrameInfo) =
-        pointAt = f.markOf("shotlog.cell 0 " & $pointCol & " 1000").centre
+        pointAt = f.markOf("shotlog.cell 0 " & $pointCol & " 101").centre
         f.moveMouse(pointAt),
         proc (f: FrameInfo): bool =
           f.doubleClick(pointAt, wait)
@@ -294,13 +294,13 @@ proc main*() =
           f.markOf("shotlog.allowbox").size.x > 0 and
             f.markNames("shotlog.allowon").len == 0 and
             f.markOf("shotlog.undo").size.x == 0 and
-            ("shotlog.cell 0 " & $pointCol & " 1000") in f.markNames("shotlog.cell 0 "))
+            ("shotlog.cell 0 " & $pointCol & " 101") in f.markNames("shotlog.cell 0 "))
       proc tablePoint(f: FrameInfo; row: int): float64 =
         let v = f.core.shotTableView
         if v == nil or row < 0 or row >= v.view.rows.len: NaN else: v.view.rows[row].shotPoint
       step("the shot table loads", noop, proc (f: FrameInfo): bool =
         let v = f.core.shotTableView
-        if v == nil or v.view.rows.len != 200 or v.layer == nil: return false
+        if v == nil or v.view.rows.len != 6 or v.layer == nil: return false
         let on = f.core.shotTableOnMap
         result = on.layers == 1 and on.points == v.layer[].points[prSource].len and
           on.points > 0 and f.core.shotTableFollow
@@ -331,7 +331,7 @@ proc main*() =
             f.click(f.markOf("shotlog.allowbox").centre)
           f.markNames("shotlog.allowon").len > 0 and f.markOf("shotlog.undo").size.x > 0)
       step("edit a cell", proc (f: FrameInfo) =
-        pointAt = f.markOf("shotlog.cell 0 " & $pointCol & " 1000").centre
+        pointAt = f.markOf("shotlog.cell 0 " & $pointCol & " 101").centre
         f.moveMouse(pointAt),
         proc (f: FrameInfo): bool =
           f.doubleClick(pointAt, wait)
@@ -341,7 +341,7 @@ proc main*() =
         typed = false,
         proc (f: FrameInfo): bool =
           if not typed and f.typing and
-              f.markNames("shotlog.edittext 1000").len > 0:
+              f.markNames("shotlog.edittext 101").len > 0:
             f.typeText("4242")
             typed = true
           if typed and f.markNames("shotlog.edittext 4242").len > 0:
@@ -355,7 +355,7 @@ proc main*() =
       , 2000)
       step("open another cell", proc (f: FrameInfo) =
         fileCol = roleCol(f, "FFID")
-        fileAt = f.markOf("shotlog.cell 0 " & $fileCol & " 5000").centre
+        fileAt = f.markOf("shotlog.cell 0 " & $fileCol & " 1").centre
         f.moveMouse(fileAt),
         proc (f: FrameInfo): bool =
           if fileCol < 0: return false
@@ -372,14 +372,14 @@ proc main*() =
         escaped = false,
         proc (f: FrameInfo): bool =
           if not escaped and f.typing and
-              f.markNames("shotlog.edittext 5000").len > 0:
+              f.markNames("shotlog.edittext 1").len > 0:
             f.typeText("9999")
             escaped = true
           if f.markNames("shotlog.edittext 9999").len > 0:
             if wait mod 8 == 0: f.pressKey(skEscape, true)
             if wait mod 8 == 1: f.pressKey(skEscape, false)
           if wait < 8: return false
-          ("shotlog.cell 0 " & $fileCol & " 5000") in f.markNames("shotlog.cell 0 ") and
+          ("shotlog.cell 0 " & $fileCol & " 1") in f.markNames("shotlog.cell 0 ") and
             f.markOf("shotlog.editbox").size.x == 0)
       step("Ctrl+Z restores", proc (f: FrameInfo) =
         f.pressKey(skCtrl, true, {smCtrl})
@@ -389,8 +389,8 @@ proc main*() =
             f.pressKey(skZ, false, {smCtrl})
             f.pressKey(skCtrl, false)
           if wait < 6: return false
-          ("shotlog.cell 0 " & $pointCol & " 1000") in f.markNames("shotlog.cell 0 ") and
-            tablePoint(f, 0) == 1000.0
+          ("shotlog.cell 0 " & $pointCol & " 101") in f.markNames("shotlog.cell 0 ") and
+            tablePoint(f, 0) == 101.0
       , 2000)
       step("Ctrl+Y puts the edit back", proc (f: FrameInfo) =
         f.pressKey(skCtrl, true, {smCtrl})
@@ -449,10 +449,10 @@ proc main*() =
           f.markNames("shotlog.filtering").len > 0
         if not begun and wait == 8: f.pressMouse(filterAt, true)
         if not begun and wait == 10: f.pressMouse(filterAt, false)
-        if not begun and wait == 14: f.typeText("5000")
+        if not begun and wait == 14: f.typeText("499780")
         if not begun and wait == 40: f.pressMouse(filterAt, true)
         if not begun and wait == 42: f.pressMouse(filterAt, false)
-        if not begun and wait == 46: f.typeText("5000")
+        if not begun and wait == 46: f.typeText("499780")
         why = "filter " & $box.size & " " & $f.markNames("shotlog.filtered ")
         if wait < 20: return false
         "shotlog.filtered 1" in f.markNames("shotlog.filtered ")
@@ -469,7 +469,7 @@ proc main*() =
             f.finishImport(wait)
             return false
           let line = f.summaryLine
-          "Shot table" in line and "202 rows" in line and "1 problems" in line and
+          "Shot table" in line and "8 rows" in line and "1 problems" in line and
             line.endsWith("default") and f.markNames("shotlog.allowon").len == 0 and
             f.markOf("shotlog.allowbox").size.x > 0
         , 2000)
@@ -484,7 +484,7 @@ proc main*() =
           if wait == 7: f.pressKey(skEnd, false)
           if wait in 8 .. 23: f.pressKey(skBackspace, wait mod 2 == 0)
           wait > 30 and f.markNames("shotlog.filtered ").len == 0 and
-            "shotlog.listed 202" in f.markNames("shotlog.listed "))
+            "shotlog.listed 8" in f.markNames("shotlog.listed "))
       step("Problems only", proc (f: FrameInfo) =
         f.click(f.markOf("shotlog.problemsbox").centre),
         proc (f: FrameInfo): bool =

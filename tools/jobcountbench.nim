@@ -1,7 +1,6 @@
 ## The job counts' shared preview of `samples/land` (what the Missing traces and Trace quality
 ## windows read), the shot log import into the records database, and job counts' add and clear
-## on the same set: time and peak memory. The add is counted against a shot log made from the
-## gathers' own times.
+## on the same set: time and peak memory. The shot log is the set's own, of the six gathers.
 ##
 ##   nim c -d:release -r tools/jobcountbench.nim           every table
 ##   <bin> preview | import | jobs <work folder>           one measurement, one line
@@ -22,7 +21,7 @@
 
 import std/[algorithm, atomics, monotimes, options, os, osproc, strutils, tables, times]
 import parseSEG
-import ../src/viewSEG/core/[filejobs, jobs, qualityjobs, shotfollowtarget, state]
+import ../src/viewSEG/core/[jobs, qualityjobs, state]
 import ../src/viewSEG/core/records/[schema, storeprotocol]
 import ../src/viewSEG/core/store/db
 when not defined(scansOnly):
@@ -31,6 +30,7 @@ when not defined(scansOnly):
 const
   Land = currentSourcePath().parentDir.parentDir / "samples" / "land"
   Runs = 10
+  SampleTraces = 2 * 6 * 96 ## the two gather files, six shots, 96 receivers
 
 func ms(d: Duration): float64 = float64(d.inMicroseconds) / 1000
 
@@ -76,33 +76,17 @@ proc project(work: string; data: seq[string]): AppState =
     result.recordsStatus.state == ssReady)
   result.jobs.setItemThreads(1)
 
-proc writeGatherLog(path: string) =
-  ## A shot log of the sample gathers themselves: `shotlog.csv` of the set is a log of
-  ## other times, against which no trace is counted. Before the app marks the UI thread.
-  var text = "Time (UTC),source line,source point,index\n"
-  let s = openSession(Land / "shots.sgd")
-  var record = int64.low
-  for i in 0 ..< s.file.index.keys.len:
-    let k = s.file.index.keys[i]
-    if int64(k.record) != record:
-      record = int64(k.record)
-      let us = queryOfTrace(s.file, i, k).timeUs.get
-      text.add fromUnix(us div 1_000_000).utc.format("yyyy-MM-dd HH:mm:ss") & "." &
-        align($(us mod 1_000_000), 6, '0') & "," & $k.srcLine & "," & $k.srcPoint & ",1\n"
-  writeFile(path, text)
-
 proc loaded(work: string): AppState =
-  ## The project the preview and the add both read: the sample gathers, the survey and a
-  ## shot log of those gathers, on an `AppState` as the other rows use.
+  ## The project the preview and the add both read: the sample gathers, the survey and
+  ## their shot log, on an `AppState` as the other rows use.
   let data = work / "data"
   createDir(data)
   for name in ["shots.sgd", "shots.sgy"]: copyFile(Land / name, data / name)
-  writeGatherLog(work / "gathers.csv")
   result = project(work, @[data])
   result.apply Command(kind: ckLoadSurvey,
     paths: @[Land / "land.s", Land / "land.r", Land / "land.x"])
   result.waitFor(result.jobs.active.len == 0 and result.survey.layers.len >= 3)
-  result.apply Command(kind: ckImportShotLog, logPath: work / "gathers.csv")
+  result.apply Command(kind: ckImportShotLog, logPath: Land / "shotlog.csv")
   result.waitFor(result.shotTableListed and result.jobs.active.len == 0)
 
 proc gathersOf(work: string): seq[string] =
@@ -128,13 +112,13 @@ proc previewRun(work: string) =
   let t0 = getMonoTime()
   let sink = st.previewUntilReady(gathersOf(work))
   let t = ms(getMonoTime() - t0)
-  doAssert sink.result.jobCounts.traces > 0, "the preview counted no traces"
+  doAssert sink.result.jobCounts.traces == SampleTraces, "the preview did not count six shots"
   let peak = peakKiB()
   discard st.shutdown()
   echo "ms=", fmt3(t), " peakKiB=", peak, " traces=", sink.result.jobCounts.traces
 
 proc importRun(work: string) =
-  ## From the command until the database holds the log's 200 rows and no job is left.
+  ## From the command until the database holds the log's six rows and no job is left.
   ## Read from the database, so the same code times an older tree.
   var st = project(work, @[])
   let records = st.recordsFile
@@ -145,7 +129,7 @@ proc importRun(work: string) =
     let rows = d.prepare("SELECT COUNT(*) FROM job_source")
     proc held(): bool =
       doAssert rows.step()
-      result = rows.columnInt(0) == 200
+      result = rows.columnInt(0) == 6
       rows.reset()
     let t0 = getMonoTime()
     st.apply Command(kind: ckImportShotLog, logPath: Land / "shotlog.csv")
@@ -196,7 +180,7 @@ when not defined(scansOnly):
     let records = st.recordsFile
     let sink = st.previewUntilReady(gathersOf(work))
     emptyWal(records)
-    doAssert sink.result.jobCounts.traces > 0, "the preview counted no traces"
+    doAssert sink.result.jobCounts.traces == SampleTraces, "the preview did not count six shots"
     setJobHook(mark)
     watching.store(true)
     var watcher: Thread[void]

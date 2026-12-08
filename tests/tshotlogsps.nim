@@ -21,6 +21,7 @@ import viewSEG/core/[shotlog, shotlogsps]
 
 const
   UtcMarch = 1_709_251_200_000_000'i64
+  SampleStart = 1_772_323_200_000_000'i64 ## the sample log's first shot, 2026-03-01 00:00:00
   UtcFeb29 = 1_709_164_800_000_000'i64
   UtcDec31 = 1_735_603_200_000_000'i64
   UtcJan1 = 1_735_689_600_000_000'i64
@@ -340,21 +341,21 @@ proc main*() =
       crSourceDepth, crWaterDepth, crX, crY, crZ, crSourceType,
       crText, crText, crText, crText]
     let view = viewOf(readFile(path), roles, tcGps)
-    doAssert view.rows.len == 200
-    doAssert view.rows[0].timeUtcUs == some(UtcMarch)
+    doAssert view.rows.len == 6
+    doAssert view.rows[0].timeUtcUs == some(SampleStart)
     doAssert view.rows[3].sourceDepth.isNaN and view.rows[5].waterDepth.isNaN
     for rev in [sps21, sps10]:
       let made = toSps(view, options(rev, time = true))
-      doAssert made.written == 200 and made.skipped == 0 and made.duplicates == 0, $made.problems
+      doAssert made.written == 6 and made.skipped == 0 and made.duplicates == 0, $made.problems
       doAssert made.count == 0 and made.fractionDropped == 0 and not made.yearChanged
-      doAssert made.firstYear == some(2024) and made.lastYear == some(2024)
+      doAssert made.firstYear == some(2026) and made.lastYear == some(2026)
       let back = readBack(made.text, rev)
-      doAssert back.points.len == 200
+      doAssert back.points.len == 6
       for i, row in view.rows:
-        let sec = i * 10
+        let sec = i * 30
         checkPoint(back.points[i], rev, row.sourceLine, row.shotPoint, 1, "",
           row.sourceDepth, row.waterDepth, row.x, row.y, row.z,
-          61, 0, sec div 60, sec mod 60)
+          60, 0, sec div 60, sec mod 60)
 
   block writeFile:
     let dir = getTempDir() / ("shotlogsps-" & $getCurrentProcessId())

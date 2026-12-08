@@ -105,10 +105,10 @@ proc main*() =
     let got = runImport(Sample)
     doAssert got.st == jsDone, got.error
     doAssert got.sink.result.ok
-    doAssert got.sink.result.log.len == 200 and got.sink.result.log.width == 22
-    doAssert got.sink.result.staged.rows.len == 200
-    doAssert got.sink.result.staged.rows[0].shotPoint == some(1000.0)
-    doAssert got.sink.result.staged.rows[0].fileNumber.get == 5000
+    doAssert got.sink.result.log.len == 6 and got.sink.result.log.width == 22
+    doAssert got.sink.result.staged.rows.len == 6
+    doAssert got.sink.result.staged.rows[0].shotPoint == some(101.0)
+    doAssert got.sink.result.staged.rows[0].fileNumber.get == 1
     doAssert got.sink.result.map.delimiter == dlComma and got.sink.result.map.hasHeader
     doAssert got.sink.result.map.roles[0] == crSequence
     doAssert got.sink.result.map.roles[1] == crFileNumber
@@ -123,7 +123,7 @@ proc main*() =
     doAssert got.st == jsDone, got.error
     doAssert got.sink.result.map.roles[0] == crText
     doAssert got.sink.result.map.roles[1] == crFileNumber
-    doAssert got.sink.result.staged.rows[0].fileNumber.get == 5000
+    doAssert got.sink.result.staged.rows[0].fileNumber.get == 1
     doAssert got.sink.result.staged.rows[0].sequence.isNone
 
   block over_the_cap:
@@ -173,9 +173,9 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
       "the log was not kept for the session"
     doAssert st.said(ShotLogNotStored)
-    doAssert st.shotTableView.view.rows.len == 200
-    doAssert st.shotTableView.view.rows[0].shotPoint == 1000.0
-    doAssert st.shotTableView.view.rows[0].fileNumber == some(5000'i64)
+    doAssert st.shotTableView.view.rows.len == 6
+    doAssert st.shotTableView.view.rows[0].shotPoint == 101.0
+    doAssert st.shotTableView.view.rows[0].fileNumber == some(1'i64)
     doAssert readFile(Sample) == original
     discard st.shutdown()
 
@@ -191,12 +191,12 @@ proc main*() =
       "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: input)
     doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0 and
-      st.tableRows == 200), "the log did not reach the shot table"
+      st.tableRows == 6), "the log did not reach the shot table"
     let sourceType = st.shotTableView[].columnFor(crSourceType, "")
     let x = st.shotTableView[].columnFor(crX, "")
     doAssert sourceType >= 0 and x >= 0, "the sample's columns were not guessed"
     let place = (st.shotTableView.view.rows[0].x, st.shotTableView.view.rows[0].y)
-    doAssert place[0] == 1000.0 and place[1] == 2000.0, $place
+    doAssert place[0] == 2002585.0 and place[1] == 499560.0, $place
     st.apply Command(kind: ckEditShotCell, logRow: 0, logCol: sourceType,
       logCell: "EDITED")
     doAssert st.settle(st.jobs.active.len == 0 and st.firstType == "EDITED"),
@@ -216,7 +216,7 @@ proc main*() =
     doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
     removeFile(input)
     st.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and st.tableRows == 200),
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and st.tableRows == 6),
       "the shot table was not read again"
     doAssert st.firstType == "EDITED", "the edit was lost at reopen: " & st.firstType
     doAssert (st.shotTableView.view.rows[0].x, st.shotTableView.view.rows[0].y) == place,

@@ -61,12 +61,13 @@ import std/[math, options, os, strutils, times]
 import viewSEG/core/shotlog
 
 const
-  UtcMarch = 1_709_251_200_000_000'i64   ## 2024-03-01 00:00:00 UTC
-  GpsMarch = 1_393_286_418_000_000'i64   ## GPS microseconds of that instant
-  UtcFeb29 = 1_709_164_800_000_000'i64   ## 2024-02-29 00:00:00 UTC
-  UtcDec31 = 1_735_603_200_000_000'i64   ## 2024-12-31 00:00:00 UTC
-  UtcJan1 = 1_735_689_600_000_000'i64    ## 2025-01-01 00:00:00 UTC
-  Utc2023Mar = 1_677_628_800_000_000'i64 ## 2023-03-01, doy 60 of a common year
+  UtcMarch = 1_709_251_200_000_000'i64    ## 2024-03-01 00:00:00 UTC
+  SampleStart = 1_772_323_200_000_000'i64 ## the sample log's first shot, 2026-03-01 00:00:00 UTC
+  GpsMarch = 1_393_286_418_000_000'i64    ## GPS microseconds of that instant
+  UtcFeb29 = 1_709_164_800_000_000'i64    ## 2024-02-29 00:00:00 UTC
+  UtcDec31 = 1_735_603_200_000_000'i64    ## 2024-12-31 00:00:00 UTC
+  UtcJan1 = 1_735_689_600_000_000'i64     ## 2025-01-01 00:00:00 UTC
+  Utc2023Mar = 1_677_628_800_000_000'i64  ## 2023-03-01, doy 60 of a common year
   DayUs = 86_400_000_000'i64
 
 proc mapOf(roles: openArray[ColumnRole]; d = dlComma; header = true): ShotLogMap =
@@ -469,16 +470,16 @@ proc main*() =
       if r == crTime: inc times
     doAssert times == 1
     let log = parseShotLog(text, g)
-    doAssert log.len == 200 and log.width == 22
+    doAssert log.len == 6 and log.width == 22
     let v = shots(log, g)
     doAssert v.problems.count == 0, v.problems.items[0].text
-    doAssert v.rows[0].shotPoint == 1000.0 and v.rows[0].sourceLine == 10.0
-    doAssert v.rows[0].timeUtcUs.get == UtcMarch
-    doAssert v.rows[199].timeUtcUs.get == UtcMarch + 199 * 10_000_000
-    doAssert v.rows[199].shotPoint == 1199.0
+    doAssert v.rows[0].shotPoint == 101.0 and v.rows[0].sourceLine == 2001.0
+    doAssert v.rows[0].timeUtcUs.get == SampleStart
+    doAssert v.rows[5].timeUtcUs.get == SampleStart + 5 * 30_000_000
+    doAssert v.rows[5].shotPoint == 106.0
     doAssert v.rows[3].sourceDepth.isNaN and v.rows[5].waterDepth.isNaN
-    doAssert v.rows[0].x == 1000.0 and v.rows[0].y == 2000.0
-    doAssert v.rows[0].texts.len == 9 and v.rows[0].texts[0] == "2024"
+    doAssert v.rows[0].x == 2002585.0 and v.rows[0].y == 499560.0
+    doAssert v.rows[0].texts.len == 9 and v.rows[0].texts[0] == "2026"
 
   block overflowAndYearRange:
     let hugeSec = timeOf("1393286418000000\n", EpochSeconds)

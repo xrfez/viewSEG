@@ -747,47 +747,30 @@ proc checkObn(dir: string) =
   let sps = parseSps(readFile(dir / "obn.r"))
   doAssert sps.gridUnit.name == "Metres" and abs(sps.gridUnit.metres - 1) < 1e-9
 
-proc writeShotLog(dir: string) =
-  ## 200 invented shots, comma separated, plain header names. Line 10, points
-  ## 1000..1199, 10 s apart from 2024-03-01 00:00:00 UTC. Coordinates are small
-  ## invented metres, not a survey. Row 3 has a sentinel source depth; row 5
-  ## has a blank water depth.
-  const
-    rows = 200
-    gps0 = 1_393_286_418_000_000'i64
-    stepUs = 10_000_000'i64
-  proc two(n: int): string =
-    if n < 10: "0" & $n else: $n
-  var b = newStringOfCap(rows * 160)
-  b.add "sequence,file number,source line,shot point,index,GPS microseconds,"
-  b.add "year,day of year,hour,minute,second,date-time text,source depth,"
-  b.add "water depth,X,Y,Z,source type,volume,pressure,heading,speed\n"
-  for i in 0 ..< rows:
-    let sec = i * 10
-    let minute = sec div 60
-    let second = sec mod 60
-    b.add $(i + 1)
-    b.add ','
-    b.add $(5000 + i)
-    b.add ",10,"
-    b.add $(1000 + i)
-    b.add ",1,"
-    b.add $(gps0 + int64(i) * stepUs)
-    b.add ",2024,61,0,"
-    b.add $minute
-    b.add ','
-    b.add $second
-    b.add ",2024-03-01 00:"
-    b.add two(minute)
-    b.add ':'
-    b.add two(second)
-    b.add ".000000,"
-    b.add(if i == 3: "-999.9" else: "6")
-    b.add ','
-    b.add(if i == 5: "" else: "40")
-    b.add ','
-    b.add $(1000 + i * 5)
-    b.add ",2000,12,air,100,100,90,4.5\n"
+proc gpsMicros(utcUs: int64): int64 =
+  ## The GPS count of a UTC instant: the epoch and the leap seconds then in force.
+  let guess = utcUs - int64(GpsEpochUnix) * 1_000_000
+  guess + int64(gpsMinusUtc(guess + 18_000_000)) * 1_000_000
+
+proc writeShotLog(dir: string; t0: float64) =
+  ## The log of the land gathers, comma separated, plain header names: one row for
+  ## each record of shots.sgd and shots.sgy, with its time, record number and source
+  ## station of land.s. Row 3 has a sentinel source depth; row 5 has a blank water
+  ## depth (rows counted from 0). The other values are invented.
+  var b = "sequence,file number,source line,shot point,index,GPS microseconds," &
+    "year,day of year,hour,minute,second,date-time text,source depth," &
+    "water depth,X,Y,Z,source type,volume,pressure,heading,speed\n"
+  for i in 0 ..< ShotCount:
+    let src = landSource(i)
+    let unix = int64(t0) + 30 * i
+    let at = fromUnix(unix).utc
+    b.add [$(i + 1), $(i + 1), $int(src.line), $int(src.point), "1",
+      $gpsMicros(unix * 1_000_000), $at.year, $(ord(at.yearday) + 1), $at.hour,
+      $at.minute, $ord(at.second), at.format("yyyy-MM-dd HH:mm:ss") & ".000000",
+      (if i == 3: "-999.9" else: "6"), (if i == 5: "" else: "40"),
+      formatFloat(src.easting, ffDecimal, 1), formatFloat(src.northing, ffDecimal, 1),
+      formatFloat(src.elevation, ffDecimal, 1), "air", "100", "100", "90", "4.5"].join(",")
+    b.add '\n'
   writeFile(dir / "shotlog.csv", b)
 
 # ---------------------------------------------------- the vibroseis and impulsive sets
@@ -893,11 +876,6 @@ proc writeSetSps(dir: string; ss: SurveySet) =
   saveSps(s, dir / (ss.name & ".s"))
   saveSps(r, dir / (ss.name & ".r"))
   saveSps(x, dir / (ss.name & ".x"))
-
-proc gpsMicros(utcUs: int64): int64 =
-  ## The GPS count of a UTC instant: the epoch and the leap seconds then in force.
-  let guess = utcUs - int64(GpsEpochUnix) * 1_000_000
-  guess + int64(gpsMinusUtc(guess + 18_000_000)) * 1_000_000
 
 proc shotLogText(ss: SurveySet): string =
   result = "Time (UTC),GPS time,sequence,FFID,source line,source point,index,X,Y,Z,status\n"
@@ -1130,11 +1108,11 @@ proc main() =
   createDir(root / "samples" / "land")
   createDir(root / "samples" / "vib")
   createDir(root / "samples" / "obn")
+  let landT = unixUtc(2026, mMar, 1, 0)
   when defined(shotlogOnly):
-    writeShotLog(root / "samples" / "land")
+    writeShotLog(root / "samples" / "land", landT)
     echo "wrote samples/land/shotlog.csv"
     return
-  let landT = unixUtc(2026, mMar, 1, 0)
   let vibT = unixUtc(2026, mMar, 1, 12)
   let obnT = unixUtc(2026, mMar, 2, 0)
   let land = root / "samples" / "land"
@@ -1149,7 +1127,7 @@ proc main() =
   writeObn(root / "samples" / "obn", obnT)
   writeObnReceivers(root / "samples" / "obn", obnT + 3600.0)
   checkObn(root / "samples" / "obn")
-  writeShotLog(root / "samples" / "land")
+  writeShotLog(root / "samples" / "land", landT)
   writeSurveySet(root, vibroseisSet())
   writeSurveySet(root, impulsiveSet())
   report(root)
