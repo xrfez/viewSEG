@@ -17,6 +17,11 @@
 ##   scrolls to them) while Follow the pointer is on, and does not with it off.
 ## - A click on a row of the grid chooses it, and its point is the one selected on the map.
 ##
+## A menu import in a project stops on the column map before the log is loaded, and a log
+## with neither GPSTB nor Time (UTC) is not imported. The log has a GPSTB column, and the
+## import step clicks Apply, then Keep if the table asks. Seen to fail: without that click,
+## "import did not happen (shot logs 0, ...)".
+##
 ## Seen to fail: with the click choosing the clicked point's own row alone, "the twice-taken
 ## shot chose rows [40]"; with the grid scrolling whatever the option, "the grid scrolled
 ## with Follow the pointer off"; with Only selected ignoring the filter, "the filter did not
@@ -50,6 +55,14 @@ proc click(f: FrameInfo; at: Vec2) =
   f.pressMouse(at, true)
   f.pressMouse(at, false)
 
+proc answerImport(f: FrameInfo; n: int) =
+  ## A menu import stops on the column map, then may ask about shots the file lacks.
+  if f.markOf("shotlog.import").size.x > 0:
+    let apply = f.markOf("shotlog.apply")
+    if apply.size.x > 0 and n mod 8 == 0: f.click(apply.centre)
+  elif f.markOf("shotlog.question.keep").size.x > 0 and n mod 8 == 0:
+    f.click(f.markOf("shotlog.question.keep").centre)
+
 proc writeSliced(path: string) =
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
   for i, row in Taken:
@@ -72,11 +85,13 @@ func rowX(row: int): float64 =
   1000.0 + 10.0 * float64(if row == Twice.again: Twice.first else: row)
 
 proc writeLog(path: string) =
-  var text = "line,point,x,y,time\n"
+  # gpstb lets the project import the log; the test's own map then reads `time` instead
+  var text = "line,point,x,y,time,gpstb\n"
   for i in 0 ..< Rows:
     let shot = if i == Twice.again: Twice.first else: i
     text.add "10," & $(100 + shot) & "," & $rowX(i) & ",2000," &
-      $((BaseS + int64(i) * 10) * 1_000_000) & "\n"
+      $((BaseS + int64(i) * 10) * 1_000_000) & "," &
+      $(1_300_000_000_000_000'i64 + int64(i) * 10_000_000) & "\n"
   writeFile(path, text)
 
 proc runMain() =
@@ -117,15 +132,18 @@ proc runMain() =
       f.keepInMainWindow(), proc (f: FrameInfo): bool =
       f.markOf("menu.Project").size.x > 0 and f.windowSize == (1920, 1080) and
         f.core.sessions.len == 1)
+    # the start's project (the default) is being opened: import before that skips the map
+    step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
     step("import", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre), proc (f: FrameInfo): bool =
+      f.answerImport(wait)
       f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and wait > 8)
     proc remap(f: FrameInfo) =
       var m = initShotLogMap()
       m.hasHeader = true
-      m.roles = @[crSourceLine, crShotPoint, crX, crY, crTime]
+      m.roles = @[crSourceLine, crShotPoint, crX, crY, crTime, crIgnored]
       m.dateTimePattern = EpochMicros
       f.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: m)
     step("the columns as they are", remap, proc (f: FrameInfo): bool =
