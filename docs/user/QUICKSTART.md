@@ -2291,12 +2291,11 @@ SEG-D the number is a group index in Rev 3 and a sensor type before, so it is ma
 when neither trace names its sensor, and Messages says how many traces were taken by number.
 A file left out for this is named with the components it does have.
 
-The gather is made in memory by a job in the Jobs window (Cancel stops it) and is temporary
-and read-only: no file is written, its traces cannot be killed, reversed, filtered or moved,
-and every edit is refused with a sentence in Messages (show a file itself to edit it). The
-Seismic window's title says "read-only", the Headers window's Trace table gains a **Source
-file** column (the full path in its tooltip), and the status bar names the file of the trace
-under the pointer. Traces come in order of the shots' times.
+The gather is made in memory by a job in the Jobs window (Cancel stops it) and is temporary:
+no seismic file is written. The Seismic window's title says "edits go to its files", the
+Headers window's Trace table gains a **Source file** column (the full path in its tooltip), and
+the status bar names the file of the trace under the pointer. Traces come in order of the
+shots' times.
 
 **What a gather shows of the files' edits.** Each trace is shown with its file's edits: a
 trace killed in its file, or by a project rule, stays in the gather, marked **K** and not
@@ -2313,6 +2312,32 @@ files whose edits are **not** shown: one that changed on disk since its edits we
 remembered under its size and ends but not yet known to be the same content (open it to have
 it checked), and one whose first and last bytes could not be read. When what is remembered
 cannot be looked up, the gather is still made, with no remembered edit, and Messages says why.
+
+**Edits made on a gather are made in the source files.** Reverse polarity (R), Kill (K),
+Exclude from plot filters (E), a trace's own filter and its time shift, given to one trace or
+to a selection that spans many files, are given to each trace in the file it came from, and
+show at once in the gather and in that file when you open it alone. **Reverse polarity of all
+traces** on a gather reverses every gathered trace in its own file (each is shown reversed,
+whatever its file's own reverse-all); **Clear all edits** takes the edits of the gathered
+traces off in their files, and nothing else of those files (a file's reverse-all stays). The
+edit is one step in each file's history and one step of the gather: **Edit > Undo** on the
+gather takes it back in every file, and Redo makes it again; Undo or Redo on the gather is
+refused, naming the file, when that file has a newer step of its own (undo it there first).
+Undo in a file opened alone takes back its part only. Before an edit is made, the first and
+last bytes of every file it touches are read again in one job: a file that changed on disk
+since the gather read it refuses the whole edit, and Messages names it (gather again). The
+edit controls are off, saying why on hover, while a file of the gather open in this session
+is being checked, and while an edit made on a gather is checked or written. An edit is refused
+too, naming the file, for a file whose remembered edits are not shown because it is not yet
+known to be the same content (open it to have it checked: the check of every byte starts
+when you open it, never for each file of a gather) or because it changed on disk. What every
+file keeps is written to the records database in one go, all or nothing (a file with nothing
+remembered yet is added in the same write): when another viewSEG changed one of the files'
+edits first, nothing is written, the edit is taken back in every file, and Messages names that
+file; the gather then shows that file's edits as they are kept now. When the records database
+cannot be opened, the edit is kept for this session only, as an edit made in a file. An
+agent's edit on a gather, as on a file, is for this session only. Station moves, auxiliary
+marks and **Treat as** are not made on a gather: show the file itself for those.
 
 **First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces
 are picked and judged as one record, as a shot record's are, because by reciprocity the first
