@@ -1449,7 +1449,7 @@ left or a change of kind has taken effect (a change that was cancelled or failed
 kind and the choice), and the add's question names both sides.
 **Clear job counts...**, there, in the Project menu and under the toolbar's project button,
 asks first, naming the project. It zeros every stored count, error and fold; the survey, the
-shot log and the preplots stay. It is dimmed with no project, in a read-only project and
+shot log and the preplots stay. It is dimmed with no project and
 while counts are being written, as is the change of kind.
 
 ## The map
@@ -1962,7 +1962,7 @@ South Central, US survey feet, factor 0.3048006096. The file itself is never cha
 semicolons or spaces). The Shot log window opens once a file is chosen, docked as a tab
 beside Jobs and Messages under the plot (drag it elsewhere, or close it with its close
 button; View brings it back). It works with no project open: the window then says the log
-is for this run only. In a read-only project, or one whose database cannot be opened, the log
+is for this run only. In a project whose database cannot be opened, the log
 fills a shot table for this run only (shown, put on the map and exported as SPS like the
 project's, but not edited, and gone when the project closes), and Messages and the window's
 top line say it is not kept. With a project open, the window names the project.
@@ -2234,10 +2234,10 @@ a value that does not fit its columns, such as a missing easting, is not rounded
 The window stays open if the log is read again, if a project is opened or closed, or if
 the log is cleared. `samples/land/shotlog.csv` is a small table of this kind.
 
-**Project > Clear shot log...** empties a writable project's shot table. With a session-only
-table (a read-only project, or one whose database cannot be opened) it clears this run's table
-and the project's stored shot log is not changed. The Shot log window empties, the map loses
-the shots, and a writable project brings none back when it is opened.
+**Project > Clear shot log...** empties the project's shot table. With a session-only
+table (a project whose database cannot be opened) it clears this run's table
+and the project's stored shot log is not changed. The Shot log window empties and the map loses
+the shots; an emptied project table brings none back when the project is opened.
 The log files on disk are never opened for writing or removed. The item is dim, with a
 tooltip saying why, while the table has no shots. A project that
 cannot be written is not opened, so its table is not changed. Edits to cells are not
