@@ -17,7 +17,7 @@
 ## a fold change was not netted or listed nothing; a sum
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
 
-import std/[algorithm, assertions, options, tables]
+import std/[algorithm, assertions, options, os, tables]
 from parseSEG import SurveyGeometry, SpsFile, SpsRelation, StationKey, TraceKeys, tsLive, addSps,
   stationKey, hash, `==`
 import viewSEG/core/[components, qualityreport, shotfollow, shotlog]
@@ -282,7 +282,7 @@ proc main*() =
         traces.add JobTraceObservation(keys: TraceKeys(srcLine: 5, srcPoint: float64(i),
           rcvLine: 20, rcvPoint: 1, status: tsLive, sensorType: 2, component: 2),
           shot: queryOfKeys(some(int64(i) * 1_000_000), true, float64(i), 5, float64(i), 1))
-      var b = initJobCountBuild(path)
+      var b = initJobCountBuild(path, getTempDir())
       b.addReceiverGather(plan, o, receiver, traces)
       b.finishJobCountRows(plan)
 
