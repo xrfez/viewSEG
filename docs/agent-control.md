@@ -303,7 +303,9 @@ schema (in the tool list) gives every field and value; the most used:
 | `open project` | `projectPath` (a project's folder, or its `project.nif`) | Checks the folder as Project > Open project does. If the check succeeds, the answer's `restarting` names the destination and the socket connection ends. Once the new copy is listening, call `wait`, then read `state`'s `project`. If the check fails, the reply, status line and Messages give the reason and the current project stays open. If the 60-second call deadline expires while checking, viewSEG cancels the check and keeps the current project open. Another Open can proceed. The new copy checks the destination again at startup. An agent's project choice lasts for the session. Asking for the project already open changes nothing |
 | `close project` | (none) | Closes the project open, as Project > Close project does: the program starts again in the default project (made again when it is missing; the answer's `restarting` says so) and the connection ends. In the default project it changes nothing, and the Messages say that it stays open (docs/project.md) |
 | `backup database` | (none) | Copies the open project's records database into the project folder as `records.vsdb`, as Project > Database > Backup does. A cancel before the copy is in place leaves the earlier one. The working database stays under the configuration folder. Applied at keep, never asked, refused below keep |
-| `import database` | `confirmed` (ignored for an agent) | Replaces this computer's records database with the project folder's `records.vsdb`, as Project > Database > Import does. The copy's kills and marks replace this computer's, including queued writes and undo; they are not replayed. Open files show the copy without a restart. The project folder is not written. Applied at keep and asked first; refused below keep |
+| `import database` | `confirmed` (ignored for an agent) | Replaces this computer's records database with the project folder's `records.vsdb`, as Project > Database > Import does. The copy's kills and marks replace this computer's, including queued writes and undo; they are not replayed. Open files show the copy without a restart. The project folder is not written. Applied at keep and asked first; refused below keep. Refused while job counts are being committed |
+| `add job counts` | `jobConfirmed` (ignored for an agent) | Commits the selection staged from the preview into the open project's job counts, one file at a time, on a background job. An append is not asked; an overwrite is asked first, and an agent's own `jobConfirmed` is ignored. A selection that mixes shot and receiver files, that changed since it was prepared, or that was read at another generation, is refused and nothing is asked. A file that could not be read is reported and skipped; a later file is still asked. Cancelling before a file is sent writes nothing; a file already sent stays. While it writes, leaving asks, and importing the database, importing a shot log, updating the survey and joining geometry are refused. Applied at keep; refused below keep, with no project, or while the project is read-only |
+| `clear job counts` | `jobConfirmed` (ignored for an agent), `jobSetKind`, `jobKind` (`shot` or `receiver`) | Clears the open project's job counts in one transaction: every count, error, link and fold goes, and the generation advances, so a writer that read the counts before the clear is rejected. Survey stations, the shot log and the preplots stay. With `jobSetKind`, the project then counts `jobKind` files; another word is refused and nothing is cleared. Asked first; an agent's own `jobConfirmed` is ignored. A clear that lands drops the staged selection. Applied at keep; refused below keep, with no project, or while the project is read-only |
 | `vendor map` | `vendorMap` (a loaded map's name, `automatic` or `none`) | Sets the project's vendor map rule, as Project > Vendor map does: only that map is offered to decoding for the project's files (and only decodes those it matches), every map loaded (`automatic`), or none. A project must be open. For the session only: an agent's choice is not saved in the project. `state`'s `vendorMaps.choice` says the rule in force |
 | `reload vendor maps` | (none) | Reads the vendor header maps again from every folder (Tools > Reload vendor maps): the project's, the user's settings folder, beside the program, the environment's; a map dropped in while the program runs is picked up and files open show the new decode. Reads the folders only. `wait`, then `state`'s `vendorMaps` and `messages` |
 | `list references` | (none) | Reads the reference archive in force (the project's when one is open, otherwise the main archive) and, with a project open, the main archive too |
@@ -587,9 +589,9 @@ agent is told, for a kind that needs a higher level:
 (with the kind's name, the level it needs and this run's level). A change that holds for this
 run only, because the level is below what it would keep, is answered with `"kept": false`.
 At keep an agent may change what the project keeps, its stored survey, its stored
-shot table, its stored references and a backup of its records database included
+shot table, its stored references, its stored job counts and a backup of its records database included
 (importing a shot log, updating the survey, clearing either, storing, generating,
-renaming, deleting or copying a reference, storing a reference from a record, and backing up the
+renaming, deleting or copying a reference, storing a reference from a record, adding or clearing the job counts, and backing up the
 records database into the project folder);
 supported writes outside the project require write and your approval. With no project open,
 importing a shot log, updating the survey and those reference commands also require write
@@ -777,6 +779,8 @@ The table says, for each kind, its class and whether it is offered today.
 | `export SPS` | write | no |
 | `underlay` | change | yes |
 | `window settings` | keep | yes |
+| `add job counts` | keep | yes |
+| `clear job counts` | keep | yes |
 | `agent level` | never | no |
 
 <!-- command-table:end -->
@@ -844,6 +848,8 @@ Turn agent control on for agents you would let do what you can do in the windows
   You answer in the Messages window; an unanswered ask is refused after
   ten minutes. Saving or importing a layout, resetting the settings (which keeps a backup),
   importing trace edits and removing entries of File memory stay refused at every level.
+  So does confirming `add job counts` or `clear job counts` for itself: an overwrite and a clear
+  are asked of you first, and the agent's own `jobConfirmed` is ignored.
   So does answering a shot-log import's open question (`answer shot import`). An agent's
   `import shot log` may give its own answer instead, `logAnswer`: `"remove"` (the shots of
   the project's shot table the file lacks go, with their results) or `"keep"`; `"cancel"` is
