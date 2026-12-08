@@ -358,8 +358,10 @@ proc toolList*(): string =
                "(default all)"},
            "limit": {"type": "integer", "minimum": 1, "maximum": MaxCountPage,
              "description": "the rows in a page (default " & $DefaultRows & ")"},
-           "after": {"type": "string",
-             "description": "the `next` of the page before; leave out for the first page"}}}},
+            "after": {"type": "string",
+              "description": "the `next` of the page before; it binds that page's side, " &
+                "rows, sort, component and revision, and one made under another question " &
+                "is refused; leave out for the first page"}}}},
        "additionalProperties": false}},
     {"name": "headers",
      "description": "One trace's keys (geometry, stations, offset, status) and every " &

@@ -541,10 +541,11 @@ default: a positive missing count only; or `all`), `sort` (`station`, the defaul
 by line and point, shots by time; or `missing`, `faults`, `unusable`: the most first; ties go
 by row id), `component` (`all`, or `hydrophone`, `vertical`, `inline`, `crossline` for that
 group's quality figures), `limit` (200, at most 2000) and `after` (the `next` of the page
-before). The answer's `state` is `pending`, `page`, `empty` ("No job counts yet": nothing was
-added, or the counts were cleared), `stale` (the counts changed since the `after` page: read
-again from the first page), `unavailable` (no project is open: job counts belong to a
-project) or `failed`, with `why`. A `page` has its `revision`, `columns`, `table`, `returned`,
+before; it binds that page's side, rows, sort, component and revision, and one made under
+another question is refused). The answer's `state` is `pending`, `page`, `empty` ("No job
+counts yet": nothing was added, or the counts were cleared), `stale` (the counts changed
+since the `after` page: read again from the first page), `unavailable` (no project is open:
+job counts belong to a project) or `failed`, with `why`. A `page` has its `revision`, `columns`, `table`, `returned`,
 `next` (null on the last page) and, on the first page, `summary` of the valid shots only
 (an invalid shot is left out of every figure): the rows, the expected, loaded and missing
 counts of those with both measured, `missingPercent` of those (null with none), the traces,

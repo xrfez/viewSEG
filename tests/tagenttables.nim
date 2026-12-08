@@ -46,12 +46,15 @@
 ##
 ## The stored job counts (`jobCounts`): pending, unavailable and failed say so in words;
 ## an empty table says no counts yet, a stale cursor says to start again; a page gives the
-## CSV's columns and values, its revision, the summary and a `next` that `after` takes back.
-## A limit past the hard cap, an unknown side, component or argument, and a broken `after`
-## are refused. With the page cap not checked in `countAskOf`, "a limit past the cap was
-## taken"; with `after` not checked, "a broken after was taken". One read is under way at
-## a time: the same question does not send it again, an answer is taken only for the read
-## under way and given once, and only for its own question and store. With the request id
+## CSV's columns and values, its revision, the summary and a `next` that binds the question
+## (side, rows, sort, component) so `after` takes it back only for that question. A limit
+## past the hard cap, an unknown side, component or argument, a broken `after`, and a cursor
+## of another question are refused. With the page cap not checked in `countAskOf`, "a limit
+## past the cap was taken"; with `after` not checked, "a broken after was taken"; with the
+## question left out of the token, "a cursor made under another question was taken". One
+## read is under way at a time: the same question does not send it again, an answer is
+## taken only for the read under way and given once, and only for its own question and
+## store. With the request id
 ## not compared in `take`, "another request's answer was taken"; with the question not
 ## compared in `poll`, "an answer held for one question was given for another".
 
@@ -155,11 +158,21 @@ proc jobCountTables() =
   doAssert cells.join(",") == csvLine(cnSources, row), cells.join(",")
   doAssert page["summary"]["rmsMean"].getFloat == 1.5 and
     page["summary"]["missingPercent"].kind == JNull, $page["summary"]
+  doAssert page["next"].getStr.startsWith("sources:all:station:all:"), page["next"].getStr
   var problems: seq[string]
-  let back = countAskOf(%*{"after": page["next"].getStr, "side": "sources",
-    "component": "inline", "sort": "unusable"}, problems)
-  doAssert problems.len == 0 and back.after == next and back.component == 2 and
-    back.sort == byUnusable, $problems
+  let back = countAskOf(%*{"after": page["next"].getStr, "side": "sources", "rows": "all",
+    "sort": "station", "component": "all"}, problems)
+  doAssert problems.len == 0 and back.after == next and back.side == cnSources and
+    back.rows == crAll and back.sort == byStation and back.component == -1, $problems
+  for (patch, words) in [(%*{"sort": "unusable"}, "sort"), (%*{"side": "receivers"}, "side"),
+      (%*{"rows": "missing"}, "rows"), (%*{"component": "inline"}, "component")]:
+    var asked = %*{"after": page["next"].getStr, "side": "sources", "rows": "all",
+      "sort": "station", "component": "all"}
+    for k, v in patch: asked[k] = v
+    var found: seq[string]
+    discard countAskOf(asked, found)
+    doAssert found.len == 1 and "another side, rows, sort or component" in found[0],
+      words & ": a cursor made under another question was taken " & $found
   let plain = countAskOf(nil, problems)
   doAssert plain.side == cnReceivers and plain.rows == crMissing and plain.component == -1 and
     plain.limit == DefaultRows and not plain.after.started

@@ -608,21 +608,33 @@ const
   StaleWords* = "the counts changed since that page: read again from the first page " &
     "(leave out `after`)"
 
-func cursorToken*(c: CountCursor): string =
-  ## The `next` of a `jobCounts` page, given back as `after`.
-  [$c.revision.counts, $c.revision.shots, $c.value, $c.line, $c.point, $c.time,
+func cursorToken*(ask: CountAsk; c: CountCursor): string =
+  ## The `next` of a `jobCounts` page, given back as `after`. It binds the question
+  ## (side, rows, sort, component) and the revision, so a later page cannot follow
+  ## a cursor made for another question.
+  [$ask.side, $ask.rows, $ask.sort, CountComponents[ask.component + 1],
+    $c.revision.counts, $c.revision.shots, $c.value, $c.line, $c.point, $c.time,
     $c.id].join(":")
 
-proc cursorOf(token: string; c: var CountCursor): bool =
+proc cursorOf(token: string; ask: CountAsk; c: var CountCursor): string =
+  ## "" when `token` is a `next` of `ask`. A token of another side, rows, sort or
+  ## component, or one that is not a `next`, is refused in words. A revision that
+  ## no longer stands is not refused here: the read says stale.
+  const
+    broken = "jobCounts.after: the `next` of an earlier page"
+    other = "jobCounts.after: made under another side, rows, sort or component: " &
+      "read again from the first page (leave out `after`)"
   let p = token.split(':')
-  if p.len != 7: return false
+  if p.len != 11 or ask.component notin -1 .. 3: return broken
+  if p[0] != $ask.side or p[1] != $ask.rows or p[2] != $ask.sort or
+      p[3] != CountComponents[ask.component + 1]:
+    return other
   try:
-    c = CountCursor(started: true, revision: CountRevision(counts: parseBiggestInt(p[0]),
-      shots: parseBiggestInt(p[1])), value: parseBiggestInt(p[2]), line: toFloatGuarded(p[3]),
-      point: toFloatGuarded(p[4]), time: parseBiggestInt(p[5]), id: parseBiggestInt(p[6]))
-    result = true
+    c = CountCursor(started: true, revision: CountRevision(counts: parseBiggestInt(p[4]),
+      shots: parseBiggestInt(p[5])), value: parseBiggestInt(p[6]), line: toFloatGuarded(p[7]),
+      point: toFloatGuarded(p[8]), time: parseBiggestInt(p[9]), id: parseBiggestInt(p[10]))
   except ValueError:
-    result = false
+    return broken
 
 proc wordOf[T: enum](n: JsonNode; key: string; default: T; problems: var seq[string]): T =
   result = default
@@ -663,8 +675,11 @@ proc countAskOf*(n: JsonNode; problems: var seq[string]): CountAsk =
     else:
       result.limit = int(l.num)
   let a = n.getOrDefault("after")
-  if a != nil and (a.kind != JString or not cursorOf(a.str, result.after)):
-    problems.add "jobCounts.after: the `next` of an earlier page"
+  if a != nil:
+    if a.kind != JString: problems.add "jobCounts.after: the `next` of an earlier page"
+    else:
+      let why = cursorOf(a.str, result, result.after)
+      if why.len > 0: problems.add why
 
 func cellJson(x: Option[int64]): JsonNode =
   if x.isSome: %x.get else: newJNull()
@@ -726,7 +741,7 @@ func jobCountsPart*(answer: CountPollAnswer; ask: CountAsk): JsonNode =
       result["table"] = rows
       result["returned"] = %page.rows.len
       if page.summary.isSome: result["summary"] = summaryJson(page.summary.get)
-      result["next"] = if page.next.isSome: %cursorToken(page.next.get) else: newJNull()
+      result["next"] = if page.next.isSome: %cursorToken(ask, page.next.get) else: newJNull()
 
 proc jobCountsPart*(state: var AppState; ask: CountAsk): JsonNode =
   ## The `jobCounts` part of the records database open now: sends the read when it is

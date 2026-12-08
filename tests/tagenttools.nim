@@ -131,6 +131,10 @@
 ## and CSV (figures and errors, 64-bit), its `next` page, then stale once the revision moved;
 ## a limit past the cap, an unknown side, a broken `after`, or `jobCounts` without its part
 ## are refused; a state call for all parts sends no read; no job or seismic file is opened.
+## A `next` token made under another sort, side, rows filter or component is refused,
+## so the page is not followed and a row is not skipped (receivers missing 1/9/2 at
+## lines -10/5/6). With the cursor followed under another sort, "a cursor made under
+## sort missing was followed".
 ## Without the mail arm in `takeRecords`, "the job-count read was never answered"; without
 ## the part check in `reportOf`, `{"parts":["map"],"jobCounts":{}}` was answered; with the
 ## read sent for every call, "a read was sent unasked".
@@ -228,6 +232,37 @@ proc jobCountsPart() =
     let stale = st.jobCounts(next)
     doAssert stale["state"].getStr == "stale" and stale["revision"]["counts"].getInt == 3, $stale
     d.close()
+    ## A `next` made under sort missing is refused under sort station, so line -10
+    ## is not dropped. The same token continues the missing page, which keeps it.
+    d = open(st.recordsFile, RecordsAppId, Migrations)
+    d.exec "DELETE FROM job_receiver"
+    d.exec "INSERT INTO job_receiver(id, line, point, expected_sources, loaded_sources) " &
+      "VALUES(1, -10, 1, 1, 0), (2, 5, 1, 9, 0), (3, 6, 1, 2, 0)"
+    d.exec "UPDATE job_meta SET counts_started = 1, count_revision = 4, shot_revision = 1"
+    d.close()
+    let missing = %*{"parts": ["jobCounts"], "jobCounts": {"rows": "missing",
+      "sort": "missing", "limit": 1}}
+    let bound = st.jobCounts(missing)
+    doAssert bound["state"].getStr == "page" and bound["returned"].getInt == 1 and
+      bound["table"][0][0].getFloat == 5.0, $bound
+    let token = bound["next"].getStr
+    doAssert token.startsWith("receivers:missing:missing:all:"), token
+    var otherAsk = missing.copy
+    otherAsk["jobCounts"]["sort"] = %"station"
+    otherAsk["jobCounts"]["after"] = %token
+    let refused = st.stateReport(Frontend(), $otherAsk)
+    doAssert refused.isError and "another side, rows, sort or component" in refused,
+      "a cursor made under sort missing was followed: " & refused
+    var same = missing.copy
+    same["jobCounts"]["after"] = %token
+    let followed = st.jobCounts(same)
+    doAssert followed["returned"].getInt == 1 and followed["table"][0][0].getFloat == 6.0,
+      $followed
+    var thirdAsk = missing.copy
+    thirdAsk["jobCounts"]["after"] = followed["next"]
+    let third = st.jobCounts(thirdAsk)
+    doAssert third["returned"].getInt == 1 and third["table"][0][0].getFloat == -10.0,
+      "line -10 was dropped: " & $third
     for bad in [%*{"parts": ["jobCounts"], "jobCounts": {"limit": MaxCountPage + 1}},
         %*{"parts": ["jobCounts"], "jobCounts": {"side": "shots"}},
         %*{"parts": ["jobCounts"], "jobCounts": {"after": "1:2"}},
