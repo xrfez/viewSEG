@@ -31,6 +31,7 @@ type
     inputs*: string
     generation*, shotRevision*: int64
     grid*: int64
+    gridSpec*: JobGridSpec ## stored with the first file when no grid is stored yet
     files*: seq[CountedFile]
 
 func kindName(kind: JobGatherKind): string =
@@ -53,7 +54,7 @@ proc fileCommit(f: CountedFile; c: CountedSelection; token: int64; ordinal: int;
   ## File `f` as the store's commit of one selection step.
   result = JobFileCommit(token: token, shotRevision: c.shotRevision, generation: c.generation,
     ordinal: ordinal, files: c.files.len, kind: f.rows.kindOf, switches: switches,
-    content: f.content, grid: c.grid)
+    content: f.content, grid: c.grid, gridSpec: c.gridSpec)
   for o in f.rows.owners:
     let key = f.rows.ownerKey(o)
     result.owners.add f.rows.ownerRow(o)

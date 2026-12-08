@@ -20,7 +20,7 @@ import ../../core/[edits, exporttaken, filesystem, jobs, qualityjobs, qualityrep
 import ../../core/app/jobcountexport
 import ../../core/records as filerecs
 import ../../view/[jobcountwords, qualitywords]
-import focus, icons, jobcountpages, marks, overflow, windows
+import focus, icons, jobcountbutton, jobcountpages, marks, overflow, windows
 
 type
   ExportAsk* = object
@@ -476,6 +476,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     out0: var QualityOutput) =
   ## What a tab shows below its own controls: a sentence for what is missing, the job in
   ## progress, or the figures and the table.
+  st.drawAddJobCounts(marks, "quality", folderTab, jcQuality, jcQualityFolder, out0.commands)
   template s: untyped = (if folderTab: ui.folder else: ui.file)
   if not folderTab and ui.file.key.len == 0:
     if st.shownIsSignature:

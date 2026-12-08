@@ -13101,7 +13101,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.shotTableEnded(job): return
   if state.takeCorrelate(job): return
   state.compare.ended(job, state.jobs, state.inbox, state.log)
-  let said = state.jobCounts.ended(job)
+  let said = state.jobCounts.ended(job, state.jobs)
   if said.len > 0: state.log.add(sevInfo, "job counts", said)
   if state.endProjectWork(job): return
   if state.endMapWork(job): return
@@ -16236,8 +16236,9 @@ proc readOnlyWhy(state: AppState): string =
   else: ""
 
 proc addJobCounts(state: var AppState; cmd: Command) =
-  let why = state.jobCounts.commitAdd(state.jobs, state.recordsAccess, state.recordsPath,
-    cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject, state.readOnlyWhy)
+  let why = state.jobCounts.beginAdd(state.jobs, state.recordsAccess, state.recordsPath,
+    cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject, state.readOnlyWhy,
+    cmd.jobConsumer)
   if why.len > 0: state.ignore(cmd, why)
 
 proc clearJobCounts(state: var AppState; cmd: Command) =

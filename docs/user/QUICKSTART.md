@@ -464,8 +464,8 @@ keeps the place you last gave it. It has three tabs.
   **Missing** goes up by one for every shot record (for receivers, every receiver) that
   lacks the station.
 - **Database** shows the whole job, from the counts stored in the project's database,
-  whatever file is shown. No command of the program adds to those counts yet, so it says
-  **No job counts yet.**, as it does after they are cleared. With counts stored, choose
+  whatever file is shown. Until **Add job counts** on the File or Folder tab has committed
+  a preview, it says **No job counts yet.**, as it does after they are cleared. With counts stored, choose
   **Receivers** or **Shots**; the rows listed are those with something missing, or every
   row with **All rows**. The line above the table is always of all rows: expected, loaded,
   missing and the percent missing, for shots over the valid shots only. A dash is a figure
@@ -477,7 +477,9 @@ keeps the place you last gave it. It has three tabs.
   writes, nothing is written and it says to export again.
 
 The File and Folder tabs and Trace quality's measure a selection once: when both windows
-look at the same file or folder with the same choices, one scan serves both.
+look at the same file or folder with the same choices, one scan serves both. **Add job
+counts**, on those File and Folder tabs, commits that preview into the project's database.
+The Database tab has no such button.
 
 While a check runs, a progress bar and **Stop** show; the Jobs window lists it too.
 **Skipped** lists files that were not seismic or could not be read, **Unmatched**
@@ -512,8 +514,9 @@ With shots in the shot table, the File and Folder tabs also say how many of the 
 match the shot log and the survey (the **job subtotal**); the figures and the table are of
 every trace measured.
 
-**Database** shows the whole job from the counts stored in the project's database (no
-command of the program adds to them yet: the tab then says **No job counts yet.**). Choose
+**Database** shows the whole job from the counts stored in the project's database (until
+**Add job counts** on the File or Folder tab has committed a preview, the tab says **No
+job counts yet.**). Choose
 **Receivers** or **Shots**, and **All** traces or one component (**Hydrophone**,
 **Vertical**, **Inline**, **Crossline**). The columns are the traces, the unusable ones,
 each fault, the RMS sum and count, the mean RMS (blank when nothing was counted) and its

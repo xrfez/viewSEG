@@ -213,7 +213,7 @@ proc main*() =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: folder / "one.sgd",
         listFolder: false)
     proc fileStats(f: FrameInfo): bool =
-      result = f.has("quality.ready") and f.has("quality.header Line")
+      result = f.has("quality.ready") and f.has("quality.header Line") and f.has("quality.addjob")
       if result:
         for line in ["Receiver stations in the file: 3", "Traces: 5, 0 killed, 5 measured",
             "Bad traces: 1 (20% of the measured)",

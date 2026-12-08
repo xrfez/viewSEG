@@ -240,6 +240,7 @@ proc main*() =
         doAssert f.markNames("missing.stat Counted per record").len == 0,
           "per record figures for one record"
         doAssert f.has("missing.counts 1 record")
+        doAssert f.has("missing.addjob"), "no Add job counts button"
         doAssert f.has("missing.row 10 3 1") and f.has("missing.row 10 4 1"),
           $f.markNames("missing.row ")
         var headers: seq[string] = @[]

@@ -68,6 +68,15 @@ type
     fold*: int64
     owner*: int = -1
 
+  JobGridSpec* = object
+    ## A fold grid to store with the first file that brings one, when none is stored.
+    on*: bool
+    projection*: string
+    x0*, y0*, azimuthDeg*, binAlong*, binAcross*: float64
+    firstInline*, firstCrossline*: float64
+    inlines*, crosslines*: int
+    madeAt*: int64
+
   JobFileCommit* = object
     ## One file of one selection. `ordinal` counts from 0. `files` is the
     ## selection's length. `shotRevision` is the shot table's revision
@@ -85,6 +94,7 @@ type
     content*: ContentId
     freshFold*: bool
     grid*: int64
+    gridSpec*: JobGridSpec
     adding*: seq[JobOwnerAdd]
     owners*: seq[JobKeyedRow]
     destinations*: seq[JobKeyedRow]
@@ -733,7 +743,43 @@ func stepOf(steps: openArray[OwnerStep]; owner: int): OwnerStep =
   let k = max(owner, 0)
   if k < steps.len: steps[k] else: OwnerStep()
 
-proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
+proc storedGridId(db: Database): int64 =
+  let st = db.prepare("SELECT grid_id FROM job_meta WHERE id = 1")
+  if st.step() and not st.columnIsNull(0): result = st.columnInt(0)
+
+proc insertGrid(db: Database; spec: JobGridSpec): int64 =
+  let st = db.prepare("INSERT INTO job_grid(projection, x0, y0, azimuth_deg, " &
+    "bin_along, bin_across, first_inline, first_crossline, inlines, crosslines, " &
+    "made_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")
+  st.bindText(1, spec.projection)
+  st.bindFloat(2, spec.x0)
+  st.bindFloat(3, spec.y0)
+  st.bindFloat(4, spec.azimuthDeg)
+  st.bindFloat(5, spec.binAlong)
+  st.bindFloat(6, spec.binAcross)
+  st.bindFloat(7, spec.firstInline)
+  st.bindFloat(8, spec.firstCrossline)
+  st.bindInt(9, int64(spec.inlines))
+  st.bindInt(10, int64(spec.crosslines))
+  st.bindInt(11, if spec.madeAt == 0: 1 else: spec.madeAt)
+  discard st.step()
+  db.lastInsertRowId
+
+proc ensureGrid(db: Database; file: var JobFileCommit) =
+  ## The bins of a file need the grid they were counted on. A stored grid is reused.
+  ## The first file that brings a spec stores it and later files of the add use that id.
+  if file.grid > 0: return
+  let stored = db.storedGridId()
+  if stored > 0:
+    file.grid = stored
+    return
+  if file.gridSpec.on and file.gridSpec.binAlong > 0 and file.gridSpec.binAcross > 0 and
+      file.gridSpec.inlines > 0 and file.gridSpec.crosslines > 0:
+    file.grid = db.insertGrid(file.gridSpec)
+
+proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
+  var file = given
+  db.ensureGrid(file)
   let prior = db.appliedContent(file.token, file.ordinal)
   if prior.found:
     if prior.content == int64(file.content):

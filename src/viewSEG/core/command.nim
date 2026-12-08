@@ -901,6 +901,8 @@ type
     of ckAddJobCounts, ckClearJobCounts:
       jobConfirmed*: bool
         ## ckAddJobCounts, ckClearJobCounts: the person confirmed it; an agent is asked instead, and this is ignored
+      jobConsumer*: int
+        ## ckAddJobCounts: which ready preview to capture; 0 is any, otherwise the reader's ord plus one
       jobSetKind*: bool
         ## ckClearJobCounts: also set the project's gather kind in that clear
       jobKind*: string

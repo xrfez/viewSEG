@@ -66,12 +66,15 @@
 ## the keys the Missing traces report would read, unjoined, so its figures are unchanged, and
 ## the file is not opened again for them. Nothing is written to the project's database.
 
-import std/[algorithm, atomics, math, options, os, sets, sequtils, strutils, tables]
+import std/[algorithm, atomics, math, options, os, sets, sequtils, strutils, tables, times]
 import parseSEG
 import processSEG/core/pool
 import processSEG/qc/amplitude
 import processSEG/stack/binning
-import records/jobcountrows
+import identity
+import records/[jobcountrows, jobcountswitches, jobcountwrite, queries, storeprotocol,
+  storethread]
+import app/jobcountplan
 import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
   foldjobs, itempool, jobs, join, noisearea, qualityreport, qualitysamples, recordingkind, recordqc,
   relationside, reportside, session, settings, shotfollow, shotfollowtarget, shotlog, state,
@@ -914,7 +917,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
     into: ptr QualitySinkObj; cacheDir: string; noise: NoiseSettings;
     forced: Table[string, RecordingKind]; untold: UntoldKind; folderRun: bool;
     relations, receivers: ptr SurveyGeometry; traceMatch: TraceMatch; join: QualityJoin;
-    amplitude: AmplitudeParams; jobCounts: JobCountScan; folder = "") =
+    amplitude: AmplitudeParams; jobCounts: JobCountScan; folder = "";
+    fileOut: ptr JobFileRows = nil) =
   ## The scan of `scanQuality`, on the job's thread, filling `into` (nil: nothing).
   ctx.checkCancelled()
   var st = ScanState(builds: [initQualityBuild(), initQualityBuild()], job: jobCounts.inputs)
@@ -1010,6 +1014,10 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
             jobCounts.receiversDerived, untold, ctx)
         else:
           into.result.missing = MissingJobResult(ok: false, reason: NoSurvey)
+    if fileOut != nil and into == nil and st.job != nil and not st.counts.isMixed and
+        st.jobWhy.len == 0:
+      fileOut[] = finishJobFileRows(move st.rows, st.plan,
+        st.counts.unanimousSide == rsShot)
   except JobCancelledError:
     raise
   except SegCancelledError:
@@ -1188,6 +1196,128 @@ proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: st
       scratchDir = (if st.indexCache.len > 0: st.indexCache else: getTempDir()))
     st.keepJobCountInputs(result.key, result.inputs)
 
+proc contentIdOf(ctx: JobContext; access: RecordsAccess; path: string): ContentId =
+  ## The content of `path`, made or found. `ContentId(0)` when it cannot be read or written.
+  result = ContentId(0)
+  if access.isNone: return
+  try:
+    var modified: times.Time
+    let id = quickIdentity(path, modified)
+    let stamp = stampOf(id, modified)
+    let now = nsOf(getTime())
+    let asked = access.link.ask(writeRequest(access.store, @[makeOp(id.size, id.quick,
+      none(uint64), 0, now, path, path.extractFilename, stamp.modified)]), jobAskMs)
+    if asked.kind == akOk and asked.results.len > 0 and asked.results[0].failed.len == 0:
+      result = asked.results[0].id
+  except IOError, OSError:
+    result = ContentId(0)
+
+proc specOf(grid: Binning): JobGridSpec =
+  ## The fold grid as a row to store. Origin from bin 0; sizes measured, else 1.
+  ## The first inline and crossline are 1: the binning does not keep them.
+  if grid.inlines <= 0 or grid.crosslines <= 0: return
+  let c0 = grid.location(0)
+  result.on = true
+  result.x0 = c0.x
+  result.y0 = c0.y
+  result.firstInline = 1
+  result.firstCrossline = 1
+  result.inlines = grid.inlines
+  result.crosslines = grid.crosslines
+  result.madeAt = nsOf(getTime())
+  var (ux, uy) = (0.0, 1.0)
+  var sizeAlong = NaN
+  var sizeAcross = NaN
+  if result.crosslines > 1:
+    let c1 = grid.location(1)
+    let d = hypot(c1.x - c0.x, c1.y - c0.y)
+    if d > 0:
+      sizeAlong = d
+      (ux, uy) = ((c1.x - c0.x) / d, (c1.y - c0.y) / d)
+  if result.inlines > 1:
+    let c1 = grid.location(result.crosslines)
+    let d = hypot(c1.x - c0.x, c1.y - c0.y)
+    if d > 0:
+      sizeAcross = d
+      if result.crosslines <= 1:
+        let (vx, vy) = ((c1.x - c0.x) / d, (c1.y - c0.y) / d)
+        (ux, uy) = (-vy, vx)
+  if sizeAlong != sizeAlong or sizeAlong <= 0:
+    sizeAlong = if sizeAcross != sizeAcross or sizeAcross <= 0: 1.0 else: sizeAcross
+  if sizeAcross != sizeAcross or sizeAcross <= 0: sizeAcross = sizeAlong
+  result.binAlong = sizeAlong
+  result.binAcross = sizeAcross
+  result.azimuthDeg = radToDeg(arctan2(ux, uy))
+  if result.azimuthDeg != result.azimuthDeg: result.azimuthDeg = 0
+
+proc captureWork(fromFolder: bool; paths: seq[string]; snap: EditsSnapshot; sink: QualitySink;
+    inputs: JobCountInputs; shots, receivers: ref SurveyGeometry; joined: JoinedSurvey;
+    cacheDir: string; noise: NoiseSettings; forced: Table[string, RecordingKind];
+    untold: UntoldKind; traceMatch: TraceMatch; rules: TraceRules; amplitude: AmplitudeParams;
+    derived: bool; box: CaptureBox): JobWork =
+  ## Re-reduces the preview one file at a time (each build is finished and dropped before the
+  ## next file is opened) and fills `box.plan`. A folder's paths are the preview's, which may
+  ## not be the keys the edits were stored under, so a folder capture can miss an edit. A file
+  ## list uses the paths the preview was asked with.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    try:
+      ctx.checkCancelled()
+      if box == nil: return
+      if box.access.isNone:
+        box.why = "the records database is not open"
+        return
+      let listed = if fromFolder: (if sink.isNil: @[] else: sink.result.paths) else: paths
+      if listed.len == 0:
+        box.why = "no file is staged"
+        return
+      let edits = editsFor(listed, snap)
+      let xAt = shots.addrOf
+      let oAt = receivers.addrOf
+      let join = QualityJoin(survey: joined.addrOf, rules: rules)
+      let scan = JobCountScan(inputs: inputs.addrOf, receiversDerived: derived)
+      var files: seq[CountedFile] = @[]
+      var kindSet = false
+      var kind: JobGatherKind
+      var readableN = 0
+      for path in listed:
+        ctx.checkCancelled()
+        var rows: JobFileRows
+        var read = true
+        try:
+          scanInto(ctx, @[path], edits, nil, cacheDir, noise, forced, untold, false, xAt, oAt,
+            traceMatch, join, amplitude, scan, fileOut = addr rows)
+        except JobCancelledError:
+          raise
+        except CatchableError:
+          read = false
+        if read and rows.owners.len == 0 and rows.rows.traces == 0: read = false
+        var content = ContentId(0)
+        if read:
+          content = contentIdOf(ctx, box.access, path)
+          if int64(content) == 0: read = false
+        if read:
+          if not kindSet:
+            kind = rows.kindOf
+            kindSet = true
+          elif rows.kindOf != kind:
+            box.why = "the selection mixes shot and receiver files"
+            return
+          inc readableN
+        files.add CountedFile(path: path, content: content, readable: read, rows: rows)
+      if readableN == 0:
+        box.why = "the file could not be read"
+        return
+      let token = max(1'i64, nsOf(getTime()))
+      var counted = CountedSelection(kind: kind, inputs: box.previewKey, generation: 0,
+        shotRevision: 0, files: files)
+      if not inputs.isNil and inputs.fold: counted.gridSpec = specOf(inputs.grid)
+      box.plan = capturePlan(counted, box.inputsNow, token, defaultSwitches(kind))
+    except JobCancelledError:
+      raise
+    except CatchableError as e:
+      if box != nil and box.why.len == 0:
+        box.why = if e.msg.len > 0: e.msg else: $e.name
+
 proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; inputs: JobCountInputs;
     inputsKey: string; paths: seq[string] = @[]; folder = ""; subfolders = false;
     untold = none(UntoldKind); title = "Job counts preview"; auto = false;
@@ -1240,8 +1370,13 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   var spec = qualitySpec(if folder.len > 0: @[folder] else: paths)
   spec.title = title
   spec.auto = auto
+  let box = CaptureBox(previewKey: key)
+  let capture = captureWork(folder.len > 0, paths, st.editsSnapshot, sink, inputs, x, o,
+    joined, st.indexCache, st.noiseInEffect, st.forcedKinds, choice,
+    st.settings.join.traceMatch, st.traceRules, st.amplitudeInEffect,
+    jobCounts.receiversDerived, box)
   let id = st.requestJobCounts(consumer, JobCountRequest(key: key, spec: spec, work: work,
-    sink: sink, fresh: fresh))
+    sink: sink, fresh: fresh, capture: capture, box: box))
   if id != NoJob:
     # the job reads them, and fills the sink, in place: the state keeps them until its work is
     # back

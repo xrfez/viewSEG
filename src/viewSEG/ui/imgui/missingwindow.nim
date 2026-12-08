@@ -21,7 +21,7 @@ import ../../core/[edits, exporttaken, filelist, filesystem, jobs, missingjobs, 
 import ../../core/app/jobcountexport
 import ../../core/records as filerecs
 import ../../view/[jobcountwords, missingwords]
-import focus, icons, jobcountpages, marks, overflow
+import focus, icons, jobcountbutton, jobcountpages, marks, overflow
 
 type
   MissingTab* = enum
@@ -479,6 +479,7 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
     out0: var MissingOutput) =
   ## What a tab shows below its own controls: a sentence for what is missing, the
   ## job in progress, or the figures and the table.
+  st.drawAddJobCounts(marks, "missing", folderTab, jcMissing, jcMissingFolder, out0.commands)
   template s: untyped = (if folderTab: ui.folder else: ui.file)
   if st.relationsLayer < 0:
     igPushTextWrapPos(0)
