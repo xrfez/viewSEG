@@ -10,7 +10,9 @@
 ## holds; the second file of a new or replacing add set the row again; a file
 ## left out of the list of its add made a replacement; a second file of an
 ## owner counted its called pairs again, on the owner or on a called row, or a
-## row reset by a part lost them; a call with no bin was
+## row reset by a part lost them; a later file of the same shot added to the
+## earlier one, or the earlier one was left on the rows and bins its add had
+## written; a call with no bin was
 ## dropped from the fold;
 ## a fold change was not netted or listed nothing; a sum
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
@@ -207,16 +209,18 @@ proc main*() =
                     decisions[live].add d
                     m.take(other, i, d)
                     earlier.add Ids[i]
-                  if owned == jswOverwrite:
-                    doAssert m.row == added, "the row is not the sum of the add: " & where
-                  else:
+                  if owned == jswAppend:
                     doAssert m.row == both, "an appended row lost or repeated a file: " & where
-                  if other == jswOverwrite:
-                    doAssert m.others == added, "the reset side is not the add: " & where
+                  elif kind == jgkReceiver:
+                    doAssert m.row == added, "the row is not the sum of the add: " & where
+                    doAssert m.debits == ord(other == jswAppend and lacks),
+                      "the old share does not come off once: " & where
                   else:
+                    doAssert m.row == only(order[^1]), "a shot is not its last file: " & where
+                  if other == jswAppend or (kind == jgkShot and owned == jswOverwrite):
                     doAssert m.others == m.row, "the other side differs from the row: " & where
-                  doAssert m.debits == ord(owned == jswOverwrite and other == jswAppend and lacks),
-                    "the old share does not come off once: " & where
+                  else:
+                    doAssert m.others == added, "the reset side is not the add: " & where
                   doAssert m.plans == 1, "the row counts its called pairs " & $m.plans &
                     " times: " & where
                   doAssert m.otherPlans == 1, "the other side counts the called pairs " &
@@ -224,6 +228,36 @@ proc main*() =
                 doAssert decisions[false] == decisions[true],
                   "the stored set read before the add decides otherwise: " & where
                 if not order.nextPermutation: break
+
+  block shotFileOverwrites:
+    # The sum within an add is for receivers. A shot keeps its last file.
+    let switches = defaultSwitches(jgkShot)
+    let replace = JobDecision(class: jfcReplace, owner: jraSet, destinations: true, called: true,
+      debit: true, fold: jfaReplace)
+    doAssert decide(jgkShot, switches, [Old], [New, C], C, earlier = [New]) == replace,
+      "a later file of the same shot adds to the earlier one"
+    doAssert decide(jgkShot, switches, [], [New, C], C, earlier = [New]) == replace,
+      "a later file of a new shot adds to the earlier one"
+    doAssert decide(jgkReceiver, defaultSwitches(jgkReceiver), [Old], [New, C], C,
+      earlier = [New]).class == jfcAppend
+    # Stored bytes after another file of the add: the row is not them any more.
+    doAssert decide(jgkShot, switches, [X], [X, B], X).class == jfcDuplicate
+    doAssert decide(jgkShot, switches, [X], [X, B], X, earlier = [B]) == replace,
+      "a stored file is skipped after another file replaced it"
+    doAssert decide(jgkShot, switches, [X, B], [X], X) == replace,
+      "one file of a shot that mixes two is skipped as known"
+    # Both sides overwritten: the receivers were reset by the earlier file and
+    # hold its share, and the fold being rebuilt holds its bins.
+    let both = JobSwitches(receivers: jswOverwrite, sources: jswOverwrite)
+    doAssert not decide(jgkShot, both, [Old], [New, C], New).debit
+    doAssert decide(jgkShot, both, [Old], [New, C], C, earlier = [New]).debit,
+      "the share of a replaced earlier file stays on the rows this add reset"
+    doAssert decide(jgkShot, both, [Old], [New, C], New, freshFold = true).fold == jfaAdd
+    doAssert decide(jgkShot, both, [Old], [New, C], C, earlier = [New], freshFold = true).fold ==
+      jfaReplace, "the bins of a replaced earlier file stay in the rebuilt fold"
+    # Appended shots still add up.
+    let append = JobSwitches(receivers: jswAppend, sources: jswAppend)
+    doAssert decide(jgkShot, append, [Old], [New, C], C, earlier = [New]).owner == jraAddPart
 
   block expectedOncePerReceiver:
     # Ten called shots, four recorded on day 1 and six on day 2 (D475). Each

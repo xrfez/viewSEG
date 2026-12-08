@@ -125,9 +125,10 @@ holds for that owner (confirmed content ids), and gives the changes as signed va
 gather owns its source row, a sliced receiver gather its receiver row. Bytes already counted
 are skipped, except that an overwrite of the other side reads them again to repair it. Such
 an overwrite resets a row at its first reach in a selection and leaves rows it never reaches.
-The files one add holds for an owner sum up, in any order: when the add holds every file the
+The files one add holds for a receiver sum up, in any order: when the add holds every file the
 row was counted from, only the new ones are added, and when it lacks one, the first file
-replaces the row and the rest are added. Each file carries the whole plan of its owner, so a
+replaces the row and the rest are added. A shot's file overwrites its shot, so a later file
+of the same shot replaces the earlier one and takes its share off again. Each file carries the whole plan of its owner, so a
 file added to a row that already holds one adds what it saw and not the called pairs again,
 on the owner and on the rows it calls. When other bytes replace an owner, the
 old file's share comes off the appended rows and fold bins in full, not clamped to what a row

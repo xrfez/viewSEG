@@ -29,7 +29,7 @@ type
   JobFileClass* = enum ## A file against the owner row it names.
     jfcNew,            ## the row holds no file of its own
     jfcDuplicate,      ## these bytes are already in
-    jfcReplace,        ## the first file of an add that lacks a file the row holds
+    jfcReplace,        ## other bytes that overwrite what the row holds
     jfcAppend          ## other bytes, added to the files the row holds
 
   JobFoldAction* = enum
@@ -91,11 +91,17 @@ func decide*(kind: JobGatherKind; switches: JobSwitches; stored, adding: openArr
   ##
   ## Bytes decided earlier in the add are skipped whole. Under append a stored
   ## file is skipped and any other is added to the row. Under overwrite the
-  ## files of the add sum up and that sum is what the row ends as (D472, D475).
-  ## When the add holds every stored file, those are skipped and only the new
-  ## ones are added, without a debit. When it lacks one, the first file decided
-  ## replaces the row, the old share comes off once, and the rest are added,
-  ## stored bytes among them.
+  ## files an add holds for one receiver sum up and that sum is what the row
+  ## ends as (D472, D475). When the add holds every stored file, those are
+  ## skipped and only the new ones are added, without a debit. When it lacks
+  ## one, the first file decided replaces the row, the old share comes off once,
+  ## and the rest are added, stored bytes among them.
+  ##
+  ## A shot's file overwrites its shot (D320, D324): only the one file the row
+  ## was counted from is skipped, and a later file of the same shot replaces the
+  ## earlier one. The earlier one's share went onto rows and bins this add
+  ## already wrote, so it comes off them whatever the switches, and `oldShare`
+  ## and `foldChange` take the owner row as it is then.
   ##
   ## Every file carries the whole plan of its owner as `expected`, so the called
   ## pairs are counted once per owner (D475): a file added to a row that holds
@@ -105,8 +111,11 @@ func decide*(kind: JobGatherKind; switches: JobSwitches; stored, adding: openArr
   let owned = ownerSwitch(kind, switches)
   let other = destinationSwitch(kind, switches)
   let opened = earlier.len > 0
+  let sums = owned == jswAppend or kind == jgkReceiver
   # The row's own files stay in it: nothing replaces them.
-  let kept = owned == jswAppend or stored.within(adding, file)
+  let kept =
+    if sums: owned == jswAppend or stored.within(adding, file)
+    else: not opened and stored.within([], file)
   if kept and file in stored:
     # Only an overwrite of the other side reads known bytes again, to repair it.
     # The rows reset in this add get the called pairs from the owner's first file.
@@ -115,14 +124,15 @@ func decide*(kind: JobGatherKind; switches: JobSwitches; stored, adding: openArr
   elif stored.len == 0 and not opened:
     result = JobDecision(class: jfcNew, owner: (if owned == jswOverwrite: jraSet else: jraAdd),
       destinations: true, called: true, fold: jfaAdd)
-  elif kept or opened:
+  elif sums and (kept or opened):
     result = JobDecision(class: jfcAppend, owner: jraAddPart, destinations: true,
       called: other == jswOverwrite and not opened, fold: jfaAdd)
   else:
-    # Destinations that are overwritten lose the old share with their reset.
+    # Destinations that are overwritten lose the old share with their reset,
+    # unless this add put it there.
     result = JobDecision(class: jfcReplace, owner: jraSet, destinations: true, called: true,
-      debit: other == jswAppend, fold: jfaReplace)
-  if freshFold:
+      debit: other == jswAppend or opened, fold: jfaReplace)
+  if freshFold and not (result.class == jfcReplace and opened):
     result.fold = jfaAdd
 
 func destinationAction*(switch: JobSwitch; inFile, reached: bool; called = true): JobRowAction =
