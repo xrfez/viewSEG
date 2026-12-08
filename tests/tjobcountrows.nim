@@ -12,8 +12,11 @@
 ## Seen to fail when the component plan omitted codes outside the named groups.
 ## Seen to fail when two reshoots at one point could establish a source component.
 ## Repeating an unlisted receiver with another component initially diagnosed it twice.
+## Seen to fail when the components seen at each source were kept in a table in memory (200 000
+## sources over receiver gathers grew the peak memory by 138 MB, one table of their components
+## alone by 67 MB; in the workspace, 38 MB: the rows kept in memory).
 
-import std/[assertions, importutils, options, os, sets, tables]
+import std/[assertions, importutils, options, os, sets, strutils, tables]
 import parseSEG
 from parseSEG/model/traceindex import mindex
 import processSEG/qc/record
@@ -41,6 +44,11 @@ func trace(receiver: float64; sensor = 2'u8; code = 0'u8): JobTraceObservation =
   JobTraceObservation(keys: TraceKeys(srcLine: 5, srcPoint: 1, rcvLine: 20, rcvPoint: receiver,
     status: tsLive,
     sensorType: sensor, component: (if code == 0: sensor else: code)))
+
+proc ownedOf(rows: JobCountRows): seq[int64] =
+  ## The shots of the log that the rows mark as the selection's own gathers.
+  for shot in [First, Again, Void, Extra, Unplaced]:
+    if shot in rows.sources and rows.sources[shot].owned: result.add shot
 
 proc issues(rows: JobCountRows; kind: JobCountIssue): int64 =
   for key, count in rows.issues:
@@ -120,7 +128,7 @@ proc main*() =
     let r = b.finishJobCountRows(plan)
     doAssert workspaceFiles().len == 0, "finishing a build removes its workspace file"
     doAssert First in r.sources and 0'i64 notin r.sources, "a shot is keyed by its time, not its row"
-    doAssert r.path == "shots.sgy" and r.ownedSources == [First].toHashSet
+    doAssert r.path == "shots.sgy" and r.ownedOf == @[First]
     let s = r.sources[First]
     doAssert s.expected == 4 and s.loaded == 2, "shot presence includes kills and excludes extras"
     doAssert r.issues(jciUnlisted) == 1, "extra receivers are diagnosed"
@@ -179,6 +187,8 @@ proc main*() =
     b.addReceiverGather(plan, o, at(Inf), [extra])
     let r = b.finishJobCountRows(plan)
     doAssert r.ownedReceivers == [at(1)].toHashSet, "only placed receivers with O are owners"
+    doAssert r.ownedOf.len == 0 and not r.receivers[at(1)].owned,
+      "a receiver gather owns no shot, and an R row is never owned"
     doAssert r.receivers[at(1)].expected == 2 and r.receivers[at(1)].loaded == 2,
       "overlapping O covers both timed valid reshoots once"
     doAssert r.receivers[at(1)].all.traces == 4, "unknown codes stay distinct and void traces stay off R"
@@ -231,7 +241,7 @@ proc main*() =
     var b = initJobCountBuild("repeated-shot.sgy", scratch)
     b.addShotGather(twice, second.shot, calls, [second])
     var r = b.finishJobCountRows(twice)
-    doAssert r.sources.len == 0 and r.ownedSources.len == 0,
+    doAssert r.sources.len == 0 and r.ownedOf.len == 0,
       "a gather of the later row must not join the first row's shot"
     doAssert r.issues.getOrDefault((jciUnmatched, "shot time is repeated in the log")) == 1,
       "a gather of the later row is diagnosed: " & $r.issues
@@ -304,7 +314,7 @@ proc main*() =
     b.addShotGather(plan, queryOfTrace(recording, 0, key), selected,
       [JobTraceObservation(keys: key)])
     let r = b.finishJobCountRows(plan)
-    doAssert r.ownedSources == [Again].toHashSet and r.receivers[at(1)].loaded == 1,
+    doAssert r.ownedOf == @[Again] and r.receivers[at(1)].loaded == 1,
       "trace time zero selects the reshoot and X supplies its station calls"
 
   block unmatchedAndMeasuredZero:
@@ -318,14 +328,14 @@ proc main*() =
     b = initJobCountBuild("empty.sgy", scratch)
     b.addShotGather(plan, shot, calls, [trace(9)])
     let zero = b.finishJobCountRows(plan)
-    doAssert First in zero.ownedSources and zero.sources[First].loaded == 0
+    doAssert zero.sources[First].owned and zero.sources[First].loaded == 0
     doAssert zero.receivers[at(2)].expected == 1 and zero.receivers[at(2)].loaded == 0
 
   block voidShotGather:
     var b = initJobCountBuild("void.sgy", scratch)
     b.addShotGather(plan, query(Void, 2), calls, [trace(1)])
     let r = b.finishJobCountRows(plan)
-    doAssert r.ownedSources == [Void].toHashSet and r.sources[Void].all.nonKilled == 1
+    doAssert r.ownedOf == @[Void] and r.sources[Void].all.nonKilled == 1
     doAssert r.receivers.len == 0, "void X contributes to the shot and neither R field"
 
   block amplitudesWithoutWeight:
@@ -522,6 +532,49 @@ proc main*() =
     let copy = r
     doAssert copy.sources[int64(n - 1)].expected == 1, "a copied result shares the spill file"
     doAssert r.receivers.len == 0
+
+  block a_receiver_gather_selection_holds_no_table_per_source:
+    when defined(linux):
+      proc peakKb(): int =
+        for line in lines("/proc/self/status"):
+          if line.startsWith("VmHWM:"): return parseInt(line.splitWhitespace()[1])
+      # 20 receivers, each hearing 10 000 shots of its own source line: 200 000 sources
+      const receivers = 20
+      const perReceiver = 10_000
+      var log = ShotView()
+      var relations: seq[SpsRelation] = @[]
+      var roster: seq[StationKey] = @[]
+      for r in 1 .. receivers:
+        relations.add SpsRelation(recordType: 'O', fieldRecord: r, recordIncrement: 1,
+          srcLine: 20, srcPoint: float64(r), srcIndex: 1, fromChannel: 1,
+          toChannel: perReceiver, channelIncrement: 1, rcvLine: float64(100 + r),
+          fromReceiver: 1, toReceiver: float64(perReceiver), rcvIndex: 1)
+        roster.add at(float64(r))
+        for p in 1 .. perReceiver:
+          log.rows.add Shot(timeUtcUs: some(int64(r * 1_000_000 + p) * 1000),
+            sourceLine: float64(100 + r), shotPoint: float64(p))
+      var o = SurveyGeometry()
+      o.addSps(SpsFile(relations: relations))
+      let many = initJobCountPlan(log, roster, false)
+      writeFile("/proc/self/clear_refs", "5") # the peak from here on
+      let before = peakKb()
+      var b = initJobCountBuild("selection", scratch)
+      for r in 1 .. receivers:
+        var traces = newSeqOfCap[JobTraceObservation](perReceiver)
+        for p in 1 .. perReceiver:
+          var t = trace(float64(r))
+          (t.keys.srcLine, t.keys.srcPoint) = (float64(100 + r), float64(p))
+          t.shot = queryOfKeys(some(int64(r * 1_000_000 + p) * 1000), true, NaN,
+            float64(100 + r), float64(p), 1)
+          t.rms = some(1.0)
+          traces.add t
+        b.addReceiverGather(many, o, at(float64(r), 1), traces)
+      let r = b.finishJobCountRows(many)
+      let grown = peakKb() - before
+      doAssert r.sources.len == receivers * perReceiver and r.memorySources == 16_384
+      doAssert r.sources[int64(1_000_005) * 1000].loaded == 1
+      doAssert grown < 50_000,
+        "200 000 sources must not be held in memory: the peak grew by " & $grown & " kB"
 
   block overflowingRms:
     var b = initJobCountBuild("rms.sgy", scratch)

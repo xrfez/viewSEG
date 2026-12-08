@@ -44,10 +44,13 @@ type
     missingComponents*: int64      ## Component gaps among present stations for this file.
 
   JobCountRow* = object ## Called and present stations, with their trace totals.
+    owned*: bool
+      ## On S: the selection holds this shot's own gather, matched to it, measured or not.
+      ## Always false on R (`ownedReceivers`).
     expected*: int64 ## Distinct called shot/receiver pairs. On R, only valid shots count.
     loaded*: int64 ## Called pairs with any eligible trace. On R, only valid shots count.
     all*: JobTraceCounts ## Aggregate across all components, including unclassified codes.
-    components*: array[ckHydrophone .. ckCrossline, JobTraceCounts]         ## Totals by named group.
+    components*: array[ckHydrophone .. ckCrossline, JobTraceCounts] ## Totals by named group.
 
   JobCountIssue* = enum ## What was excluded, or why two trace copies competed.
     jciUnmatched, jciUnplaced, jciUnlisted, jciDuplicate
@@ -72,7 +75,6 @@ type
     path*: string ## The recording path carried with row contributions and diagnostics.
     sources*: HeldRows[int64]                      ## Shot time, UTC microseconds since 1970.
     receivers*: HeldRows[StationKey]               ## Rounded line and point, index zero.
-    ownedSources*: HashSet[int64]                  ## Matched shot times, including measured zero.
     ownedReceivers*: HashSet[StationKey]           ## Matched sliced receiver gathers.
     issues*: Table[(JobCountIssue, string), int64] ## Counts by category and reason.
     fold*: JobFoldCounts ## Fold of the called traces of valid shots; empty without a grid.
@@ -93,10 +95,7 @@ type
 
   ComponentId = range[0..260]
   ComponentSet = set[ComponentId]
-
-  ComponentPopulation[K] = object
-    present: Table[K, ComponentSet]
-    kinds: array[ComponentId, set[ComponentKind]]
+  ComponentKinds = array[ComponentId, set[ComponentKind]] ## the kinds each component was seen as
 
   Measurement = object
     kind: ComponentKind
@@ -108,7 +107,7 @@ type
   JobCountBuild* = object ## One file's temporary calls and deduplicated observations.
     rows: JobCountRows
     workspace: Database
-    call, called, seen, unlisted, trace: Statement
+    call, called, seen, unlisted, trace, own, sourceSeen, receiverSeen: Statement
       ## after `workspace`: fields are destroyed last first, so the statements are
       ## finalised before the connection closes and its file can be removed
     fold: JobFoldReducer
@@ -167,6 +166,13 @@ proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
       weak_tested INTEGER, weak INTEGER, duplicates INTEGER NOT NULL DEFAULT 0,
       UNIQUE (shot, line, point, component)
     );
+    CREATE TABLE owned (shot INTEGER PRIMARY KEY) WITHOUT ROWID;
+    CREATE TABLE source_seen (
+      line REAL, point REAL, component INTEGER, PRIMARY KEY (line, point, component)
+    ) WITHOUT ROWID;
+    CREATE TABLE receiver_seen (
+      line REAL, point REAL, component INTEGER, PRIMARY KEY (line, point, component)
+    ) WITHOUT ROWID;
     """)
   result.call = result.workspace.prepare(
     "INSERT OR IGNORE INTO calls(shot, line, point) VALUES (?, ?, ?)")
@@ -176,6 +182,11 @@ proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
     "UPDATE calls SET seen=1 WHERE shot=? AND line=? AND point=? AND seen=0")
   result.unlisted = result.workspace.prepare(
     "INSERT OR IGNORE INTO unlisted VALUES (?, ?, ?)")
+  result.own = result.workspace.prepare("INSERT OR IGNORE INTO owned VALUES (?)")
+  result.sourceSeen = result.workspace.prepare(
+    "INSERT OR IGNORE INTO source_seen VALUES (?, ?, ?)")
+  result.receiverSeen = result.workspace.prepare(
+    "INSERT OR IGNORE INTO receiver_seen VALUES (?, ?, ?)")
   result.trace = result.workspace.prepare("""
     INSERT INTO observations(
       shot, line, point, component, kind, rank, non_killed, unusable,
@@ -315,7 +326,9 @@ proc addShotGather*(b: var JobCountBuild; plan: JobCountPlan; shot: ShotQuery;
     b.issue(jciUnmatched, calls.why)
   else:
     let time = key.get
-    b.rows.ownedSources.incl time
+    b.own.bindInt(1, time)
+    discard b.own.step()
+    b.own.reset()
     for (line, point) in calls.receivers:
       discard b.call.runPair((time, stationKey(line, point, 0)))
     for trace in traces:
@@ -401,29 +414,53 @@ proc tally(row: var JobCountRow; kind: ComponentKind; m: Measurement) =
   row.all.tally(m)
   if kind != ckOther: row.components[kind].tally(m)
 
-proc noteComponent[K](population: var ComponentPopulation[K]; key: K;
-    component: ComponentId; kind: ComponentKind) =
-  population.present.mgetOrPut(key, {}).incl component
-  population.kinds[component].incl kind
+proc noteSeen(stmt: Statement; station: StationKey; component: ComponentId) =
+  stmt.bindFloat(1, station.line)
+  stmt.bindFloat(2, station.point)
+  stmt.bindInt(3, component.int64)
+  discard stmt.step()
+  stmt.reset()
 
-func componentPlan[K](present: Table[K, ComponentSet]): ComponentSet =
-  # The file's component plan requires at least two seen stations and at least half.
+iterator componentSets[K](stmt: Statement; keyOf: proc (s: Statement): K {.nimcall, gcsafe.};
+    column: int): tuple[key: K; seen: ComponentSet] =
+  ## The components of each key of `stmt`, whose rows come ordered by key, the component in
+  ## `column`: one key's rows at a time, so no table of every key is held.
+  var seen: ComponentSet = {}
+  var at: K
+  var started = false
+  while stmt.step():
+    let key = keyOf(stmt)
+    if started and key != at:
+      yield (at, seen)
+      seen = {}
+    at = key
+    started = true
+    seen.incl ComponentId(stmt.columnInt(column))
+  if started: yield (at, seen)
+
+proc stationOf(s: Statement): StationKey =
+  StationKey(line: s.columnFloat(0), point: s.columnFloat(1))
+
+proc shotOf(s: Statement): int64 = s.columnInt(0)
+
+proc componentPlan(stations: Statement): ComponentSet =
+  ## The plan of the stations of `stations` (line, point, component in station order): a
+  ## component is planned when at least two stations and at least half of them have it.
   var seenAt: array[ComponentId, int]
-  for seen in present.values:
+  var count = 0
+  for _, seen in stations.componentSets(stationOf, 2):
+    inc count
     for component in seen:
       inc seenAt[component]
   for component, n in seenAt:
-    if n >= 2 and n >= present.len - n:
+    if n >= 2 and n >= count - n:
       result.incl component
 
-func sourceComponentPlan(sources: ComponentPopulation[int64]; plan: JobCountPlan): ComponentSet =
-  var stations: Table[StationKey, ComponentSet]
-  for time, seen in sources.present:
-    let station = plan.stateOf(time).station
-    if station.placed:
-      let previous = stations.mgetOrPut(station, {})
-      stations[station] = previous + seen
-  result = componentPlan(stations)
+proc noteMissing(row: var JobCountRow; missing: ComponentSet; kinds: ComponentKinds) =
+  for component in missing:
+    inc row.all.missingComponents
+    for kind in ckHydrophone .. ckCrossline:
+      if kinds[component] == {kind}: inc row.components[kind].missingComponents
 
 proc countPair(row: var JobCountRow; present: int64) =
   inc row.expected
@@ -616,19 +653,21 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
   ## R applies validity. Raises ValueError if a finite RMS sum overflows and
   ## StoreError if the scratch workspace cannot be read. A side past
   ## `InMemoryRows` spills further rows to a scratch file in the build's folder
-  ## as they are accumulated, not after the whole table is in memory.
+  ## as they are accumulated, not after the whole table is in memory; the
+  ## components seen at each station are gathered in the workspace, not in memory.
   let dir = b.scratchDir
   result = move(b.rows)
   if b.folding: result.fold = b.fold.foldCounts
-  for shot in result.ownedSources:
-    editSource(result, shot, dir): discard
-  for receiver in result.ownedReceivers:
-    editReceiver(result, receiver, dir): discard
-  var sources: ComponentPopulation[int64]
-  var receivers: ComponentPopulation[StationKey]
+  var sourceKinds, receiverKinds: ComponentKinds
   var duplicates = 0'i64
   block: # its statements are finalised at its end, before `b` closes the workspace and
     # removes its file (a file with a statement still open cannot be removed on Windows)
+    let owned = b.workspace.prepare("SELECT shot FROM owned")
+    while owned.step():
+      editSource(result, owned.columnInt(0), dir):
+        row.owned = true
+    for receiver in result.ownedReceivers:
+      editReceiver(result, receiver, dir): discard
     let calls = b.workspace.prepare("SELECT shot, line, point, seen FROM calls")
     while calls.step():
       let pair = calls.columnPair()
@@ -650,27 +689,28 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
       let component = ComponentId(observations.columnInt(3))
       editSource(result, pair.shot, dir):
         row.tally(m.kind, m)
-      sources.noteComponent(pair.shot, component, m.kind)
-      if plan.stateOf(pair.shot).valid:
+      sourceKinds[component].incl m.kind
+      let shot = plan.stateOf(pair.shot)
+      if shot.station.placed: b.sourceSeen.noteSeen(shot.station, component)
+      if shot.valid:
         editReceiver(result, pair.receiver, dir):
           row.tally(m.kind, m)
-        receivers.noteComponent(pair.receiver, component, m.kind)
+        receiverKinds[component].incl m.kind
+        b.receiverSeen.noteSeen(pair.receiver, component)
       inc duplicates, observations.columnInt(13)
+    # A source's plan is its station's: reshoots at one point pool their components.
+    let sourcePlan = componentPlan(b.workspace.prepare(
+      "SELECT line, point, component FROM source_seen ORDER BY line, point"))
+    let shots = b.workspace.prepare(
+      "SELECT shot, component FROM observations ORDER BY shot")
+    for shot, seen in shots.componentSets(shotOf, 1):
+      editSource(result, shot, dir):
+        row.noteMissing(sourcePlan - seen, sourceKinds)
+    const receiversSeen = "SELECT line, point, component FROM receiver_seen ORDER BY line, point"
+    let receiverPlan = componentPlan(b.workspace.prepare(receiversSeen))
+    let receivers = b.workspace.prepare(receiversSeen)
+    for receiver, seen in receivers.componentSets(stationOf, 2):
+      editReceiver(result, receiver, dir):
+        row.noteMissing(receiverPlan - seen, receiverKinds)
   if duplicates > 0:
     result.issues[(jciDuplicate, "repeated shot, receiver and component")] = duplicates
-  let sourcePlan = sources.sourceComponentPlan(plan)
-  for key, seen in sources.present:
-    editSource(result, key, dir):
-      for component in sourcePlan - seen:
-        inc row.all.missingComponents
-        let kinds = sources.kinds[component]
-        for kind in ckHydrophone .. ckCrossline:
-          if kinds == {kind}: inc row.components[kind].missingComponents
-  let receiverPlan = componentPlan(receivers.present)
-  for key, seen in receivers.present:
-    editReceiver(result, key, dir):
-      for component in receiverPlan - seen:
-        inc row.all.missingComponents
-        let kinds = receivers.kinds[component]
-        for kind in ckHydrophone .. ckCrossline:
-          if kinds == {kind}: inc row.components[kind].missingComponents
