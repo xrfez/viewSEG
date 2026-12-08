@@ -159,7 +159,7 @@ proc startLook(p: var RecordsPage; jobs: var Jobs; to: Poster; access: RecordsAc
   if access.store != p.store: (p.counted, p.planned, p.store) = (false, false, access.store)
   # nobody waits on a look the program starts itself: a busy store holds it, never an open
   p.looking = jobs.submit(JobSpec(title: "Count what the records database holds",
-    lane: if auto: jlBackground else: jlInteractive),
+    lane: if auto: jlBackground else: jlInteractive, auto: auto),
     lookWork(access, seenBefore, spare, auto, to))
   inc p.revision
 
