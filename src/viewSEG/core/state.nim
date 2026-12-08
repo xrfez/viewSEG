@@ -7401,8 +7401,8 @@ proc takeRecords(state: var AppState; m: sink Msg) =
           state.takeTheirs(c, row.edits.get.toEditLists(problems, high(int), outside))
   of mkRecordsChanged:
     let ch = m.recChange
-    if not state.mapCounts.isNil: state.mapCounts.noteExternal(ch.store)
-    if not state.mapFold.isNil: state.mapFold.noteExternal(ch.store)
+    if not state.mapCounts.isNil: state.mapCounts.noteChanged(ch.store)
+    if not state.mapFold.isNil: state.mapFold.noteChanged(ch.store)
     if ch.store == state.recordsStore and state.recordsOn:
       var ids: seq[ContentId] = @[]
       for c in state.bound.keys:

@@ -4,7 +4,9 @@
 ## not pan outside the survey, and the discs must not cover the bins. Ticking
 ## Stored fold draws those bins (actual, then the difference), the hover names
 ## the shortfall and the bin's error, and changing the bin size or the listed
-## folder leaves the pixels and the copy's generation alone.
+## folder leaves the pixels and the copy's generation alone. A clear of the shot table
+## through the program's own store thread reads the copy again (broken once: only
+## another connection's commit was reported, and stage 11 never saw a new generation).
 ##
 ## Needs a display.
 
@@ -12,7 +14,7 @@ import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[foldgrid, foldjobs, geometry, state]
 import viewSEG/core/app/mapfold
 import viewSEG/core/store/db
-import viewSEG/core/records/[schema, storethread]
+import viewSEG/core/records/[schema, storeprotocol, storethread]
 import viewSEG/ui/imgui/app
 import utils/[defaultproj, fixtures, waiting]
 
@@ -151,6 +153,12 @@ proc main*() =
         elif wait > 16 and f.markOf("map.fold stored").size.x == 0 and
             f.core.mapFold.generation == gen and
             f.nearColour(xShort, yShort, ShortInk) and f.nearColour(xMore, yMore, MoreInk):
+          # a write of the program's own, through its store thread: the copy is read again
+          let access = f.core.recordsAccess
+          doAssert access.link.send(jobRequest(access.store, clearShotsPayload())) != NoRequest
+          next()
+      of 11:
+        if wait > 2 and f.core.mapFold.finished and f.core.mapFold.generation != gen:
           next()
           f.stop()
       else:
@@ -161,7 +169,7 @@ proc main*() =
       logDir: some(fx.dir / "logs"), project: some(proj), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
-    doAssert stage == 11, "stopped at stage " & $stage
+    doAssert stage == 12, "stopped at stage " & $stage
 
 when isMainModule:
   main()

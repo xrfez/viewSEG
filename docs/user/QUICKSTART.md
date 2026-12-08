@@ -1479,8 +1479,9 @@ and **All traces** or one component (Hydrophone, Vertical, Inline, Crossline), c
 figure. A station with no stored count stays the labelled no-data colour. The legend in the
 top-left runs from 0 to the highest value, with a no-data swatch. Point at a station and the
 description adds "faults 8 (error 0.5)" or "mean RMS 2.5 (4 samples)", or "no stored count".
-Another connection's commit recolours the stations. The frame that draws them does not read
-the store.
+Another connection's commit recolours the stations, and so does this program's own write to
+the project's job tables (a shot log stored, the shot table cleared, the survey's rows filled).
+The frame that draws them does not read the store.
 
 A shot log whose columns include an X and a Y adds **Shot log** to the list: its shots, as
 diamonds, on their own tick (on when the log is loaded). See [Import a shot log](#import-a-shot-log).
@@ -1560,7 +1561,8 @@ a bin whose stored error is not zero adds it: "recorded 1 (planned 4) at inline 
 21 (error 1.5)", or "3 short of the plan" on the difference. A count past 32 bits is divided
 by one scale for the whole grid, the same scale for the planned and the recorded fold, so the
 difference keeps its sign. A grid of more than four million bins is refused. It is read in
-the background and drawn from that copy; a frame does not read the store.
+the background and drawn from that copy; a frame does not read the store. It is read again
+when another connection commits, or this program writes the project's job tables.
 
 Under the bin sizes, **Offsets** and **Azimuth sectors** restrict the fold layers to one class
 of offsets or one sector of bearings. Type the edges of the offset classes in the survey's

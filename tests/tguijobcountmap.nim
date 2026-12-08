@@ -4,7 +4,9 @@
 ## connection's commit recolours the tooltip. Hiding the Preplot leaves no disc, and the
 ## same sources loaded again at other places after the copy are drawn there, coloured
 ## (broken once: the discs were made again only when the copy's generation moved, so
-## stage 20 still found the hidden source's disc).
+## stage 20 still found the hidden source's disc). A clear of the shot table through the
+## program's own store thread recolours the source as no data (broken once: only another
+## connection's commit was reported, and stage 24 never saw the no-data colour).
 ##
 ## Needs a display.
 
@@ -12,7 +14,7 @@ import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/core/app/mapcounts
 import viewSEG/core/store/db
-import viewSEG/core/records/[schema, storethread]
+import viewSEG/core/records/[schema, storeprotocol, storethread]
 import viewSEG/ui/imgui/app
 import utils/[defaultproj, fixtures, waiting]
 
@@ -216,6 +218,17 @@ proc main*() =
       of 23:
         if wait > 4 and f.nearColour(sx, sy + North, ColourHigh) and
             not f.nearColour(sx, sy, ColourHigh):
+          # a write of the program's own, through its store thread, not another connection
+          let access = f.core.recordsAccess
+          doAssert access.link.send(jobRequest(access.store, clearShotsPayload())) != NoRequest
+          next()
+      of 24:
+        if wait > 4 and f.nearColour(sx, sy + North, ColourNone):
+          f.moveMouse(f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot,
+            mapPoint(sx, sy + North)))
+          next()
+      of 25:
+        if f.says("no stored count"):
           next()
           f.stop()
       else:
@@ -225,7 +238,7 @@ proc main*() =
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
       onFrame: onFrame))
     doAssert code == 0 and failed.len == 0, failed & " (exit " & $code & ", stage " & $stage & ")"
-    doAssert stage == 24, "stopped at stage " & $stage
+    doAssert stage == 26, "stopped at stage " & $stage
     echo "tguijobcountmap: ok"
 
 when isMainModule:

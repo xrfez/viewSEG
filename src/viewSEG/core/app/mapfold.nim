@@ -1,8 +1,8 @@
 ## The map's copy of the stored fold (`readFoldTiles`), filled by asks to the store
 ## thread and never by a read on the UI thread. The map draws this bounded copy.
-## A change of store drops it and asks again. Another connection's commit
-## (`noteExternal`) does the same; this connection's own writes are not reported,
-## so they do not. The folder, the bin size and the azimuth do not.
+## A change of store drops it and asks again. A commit to the job tables
+## (`noteChanged`), another connection's or one of this program's own job-table
+## writes, asks again too. The folder, the bin size and the azimuth do not.
 
 import std/[options, strutils]
 import ../records/[foldread, jobcountread, storeprotocol, storethread]
@@ -118,8 +118,10 @@ proc noteClosed*(c: MapFold) =
     c.again = false
     c.clearCopy()
 
-proc noteExternal*(c: MapFold; store: StoreId) =
-  ## Another connection committed. The next `follow` reads again when this is that store.
+proc noteChanged*(c: MapFold; store: StoreId) =
+  ## The job tables of `store` changed: another connection committed, or one of this
+  ## program's own job-table writes did. The next `follow` reads again when this is
+  ## that store.
   if c.isNil or not c.on or store != c.store: return
   c.dirty = true
   if c.pending != NoRequest: c.again = true

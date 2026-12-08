@@ -1,8 +1,8 @@
 ## The map's copy of stored station figures (`readStationAttrs`), filled by asks to the
 ## store thread and never by a read on the UI thread. Colour by faults or mean RMS draws
-## from here. A change of side, component or store drops the copy and asks again. Another
-## connection's commit (`noteExternal`) does the same; this connection's own writes are
-## not reported, so they do not.
+## from here. A change of side, component or store drops the copy and asks again. A commit
+## to the job tables (`noteChanged`), another connection's or one of this program's own
+## job-table writes (a shot-log merge, a clear, a survey fill), asks again too.
 
 import std/[math, options, strutils, tables]
 import ../geometry
@@ -144,8 +144,10 @@ proc noteClosed*(c: MapCounts) =
     c.again = false
     c.clearRows()
 
-proc noteExternal*(c: MapCounts; store: StoreId) =
-  ## Another connection committed. The next `follow` reads again when this is that store.
+proc noteChanged*(c: MapCounts; store: StoreId) =
+  ## The job tables of `store` changed: another connection committed, or one of this
+  ## program's own job-table writes did. The next `follow` reads again when this is
+  ## that store.
   if c.isNil or c.by == cbOff or store != c.store: return
   c.dirty = true
   if c.pending != NoRequest: c.again = true

@@ -79,6 +79,8 @@
 ## `MaxChanged` of them) and posts `mkRecordsChanged` with those ids, then takes the
 ## database's current change number as known. Its own commits do not move its
 ## `data_version`, and a change number that follows its own is taken as its own.
+## A job-table write it commits (`rqJob`, not a plan) is posted as `mkRecordsChanged`
+## with `own` and `tables` set, so a reader of the job tables reads them again.
 ##
 ## **Stop.** `stop(deadline)` refuses further requests, then: interactive requests
 ## still queued are run, and their writes committed; a bulk request is dropped at
@@ -686,8 +688,12 @@ proc jobTurn(w: var Worker; q: var Queued) =
   else:
     try:
       var ans = q.answerFor()
+      let writes = q.req.job.op != joPlanShots
       applyJob(w.slots[i].db, move q.req.job, ans)
       w.d.reply(q, ans)
+      if writes:
+        w.d.poster.post Msg(kind: mkRecordsChanged, recChange: StoreChange(store: q.req.store,
+          changeSeq: w.slots[i].lastSeq, tables: true, own: true))
     except CatchableError as e:
       w.d.reply(q, q.answerFor(akFailed, e.msg))
 

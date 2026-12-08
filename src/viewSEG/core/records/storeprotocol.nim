@@ -53,6 +53,9 @@ type
     tables*: bool
       ## the database changed and `ids` names no content: job tables, or another table
       ## this connection does not list. A content change leaves this false
+    own*: bool
+      ## a job-table write of this connection committed (`rqJob`), not another
+      ## connection's: `tables` is true and `ids` empty
 
   WriteKind* = enum
     wkEdits           ## `writeEdits`: compare-and-set of a content's edits
