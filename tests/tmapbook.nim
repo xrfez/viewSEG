@@ -12,7 +12,10 @@
 ## ProjectLayoutName))` and the file still held the layer. With a map patch that only applied
 ## book entries still present, a loaded layer returned to untouched stayed at scale 2 ("stayed
 ## at 2.0") and a hidden one stayed hidden. With the shot layer named by the imported file,
-## `unloadedShotLog` found a project-relative path. With `setShotLayer` putting a loaded log's
+## `unloadedShotLog` found a project-relative path; with the table's layer given no book
+## name (`mapFileToken` without its `ShotTablePath` arm), "the table layer has no book name",
+## and with that arm but no `adoptMapFile` when the table's layer appears, "the table layer's
+## size did not survive reopen". With `setShotLayer` putting a loaded log's
 ## layer back while the table has rows, a remap left two shot layers ("a remap put the loaded
 ## log's layer beside the table's"). With every map tick cleared on project open, "opening a
 ## project cleared the highlight tick". With a map patch that reset only a loaded layer, a
@@ -56,6 +59,9 @@ func drawnScale(st: AppState; key: MapLayerKey): float32 =
 func drawnOwn(st: AppState; key: MapLayerKey): bool =
   for v in st.mapLayers(MapInk()):
     if v.key == key: return v.own
+
+func logText(st: AppState): string =
+  for e in st.log: result.add e.text & " | "
 
 func layerPath(st: AppState; origin: LayerOrigin): string =
   for l in st.survey.layers:
@@ -512,8 +518,9 @@ proc main*() =
 
   block unloadedShotLog:
     # The map's shot layer is the project's shot table, not a copy of the imported file.
-    # "shot table" is not a project file, so the book cannot name it: size and tick last
-    # the session, including a close and open. Removing the loaded log leaves the layer.
+    # The book names it "shot table": its size and tick are kept with the project and come
+    # back after a close and open and after a restart. Removing the loaded log leaves the
+    # layer.
     let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
     withFixtures fx:
       let field = fx.dir / "field"
@@ -535,17 +542,19 @@ proc main*() =
         if l.origin == loShotLog:
           path = l.path
           id = l.shotLog
-      doAssert path == "shot table" and id == ShotTableLogId, path & " id " & $id
-      doAssert mapFileToken(st.project.dir, path).len == 0, "the table layer has a book name"
+      doAssert path == ShotTablePath and id == ShotTableLogId, path & " id " & $id
+      doAssert mapFileToken(st.project.dir, path) == ShotTablePath,
+        "the table layer has no book name: " & mapFileToken(st.project.dir, path)
       var listed = ""
       for v in st.mapLayers(MapInk()):
         if v.key.kind == mlShotLog: listed = v.name
       doAssert listed == "Shots of Shot table", listed
       let key = MapLayerKey(kind: mlShotLog, path: path, role: prSource)
       st.apply Command(kind: ckMapLayer, mapLayer: key, shown: false, mapScale: 2)
+      st.setMap(@[layer(ShotTablePath, mbrSource, mbkShotLog, 2, shown = false)])
       doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key)
-      doAssert st.windows.mapAt("shot table", mbrSource, mbkShotLog) < 0,
-        "a session-only size was written"
+      doAssert st.windows.mapAt(ShotTablePath, mbrSource, mbkShotLog) >= 0,
+        "the table layer's size was not kept"
       let again = st.shotLogMap(0)
       st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: again)
       doAssert settle(st, st.jobs.active.len == 0 and st.shotTableOnMap.layers == 1 and
@@ -570,8 +579,24 @@ proc main*() =
         "reopen did not bring the table layer back without a log"
       doAssert st.layerPath(loShotLog) == "shot table", st.layerPath(loShotLog)
       doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key),
-        "a session-only size did not survive reopen"
+        "the table layer's size did not survive reopen"
+      st.flushFiles()
+      doAssert "shottable" in squeezed(readFile(fx.dir / "JobL" / ProjectLayoutName)),
+        "layout.nif does not name the table layer"
       st.shutdown()
+      # A restart: a new session, nothing remembered but what the project keeps.
+      var again2 = start(fx.dir / "cfg")
+      again2.rememberFilesIn(fx.dir / "cfg")
+      doAssert again2.map.scaleOf(key) == 1 and again2.map.shown(key)
+      again2.apply Command(kind: ckOpenProject, projectPath: fx.dir / "JobL")
+      doAssert settle(again2, again2.inProject and again2.recordsReady and
+        again2.jobs.active.len == 0 and again2.shotTableOnMap.layers == 1),
+        "the table layer did not come back after a restart: " & again2.logText
+      doAssert again2.map.scaleOf(key) == 2 and not again2.map.shown(key) and
+        again2.drawnScale(key) == 2 and not again2.drawnOwn(key),
+        "the table layer's size or tick did not survive a restart: " &
+        $again2.map.scaleOf(key) & " shown " & $again2.map.shown(key)
+      again2.shutdown()
 
   block sessionOnlySurvives:
     # A size and a tick set by the map-layer command alone still survive the file being

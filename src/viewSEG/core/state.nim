@@ -1489,9 +1489,12 @@ func windowsRevision*(state: AppState): int {.inline.} =
 
 proc mapFileToken*(dir, path: string): string =
   ## The project-relative path a map layer is named by in the window book, when `path`
-  ## is inside the project folder `dir`. "" when there is no project, or the file is
-  ## outside it: that layer's size and tick last the session only.
-  if dir.len == 0 or path.len == 0 or not isInside(path, dir): return
+  ## is inside the project folder `dir`; `ShotTablePath` for the shot table's layer. ""
+  ## when there is no project, or the file is outside it: that layer's size and tick
+  ## last the session only.
+  if dir.len == 0 or path.len == 0: return
+  if path == ShotTablePath: return path
+  if not isInside(path, dir): return
   let rel = placeOf(dir, path).path
   if rel.isMapToken: result = rel
 
@@ -9893,9 +9896,10 @@ proc adoptShotTable(state: var AppState; before: ref ShotTableView) =
   else:
     var layer = now.layer[]
     layer.shotLog = ShotTableLogId
-    layer.path = "shot table"
+    layer.path = ShotTablePath
     layer.name = "Shot table"
     discard state.survey.add(layer)
+    if old < 0: state.adoptMapFile(loShotLog, ShotTablePath)
   if before != nil and state.shotRows.log == ShotTableLogId:
     let carried = carryRows(state.shotRows, before.view, now.view)
     state.selectShotRows(ShotTableLogId, carried.rows, false)

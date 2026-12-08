@@ -75,6 +75,9 @@ const
     ## The id follow, the map layer and a row choice use for the shot table. It is not a
     ## loaded log's id (those start at 0). It is not negative: a map click treats a
     ## negative shot-log id as not a shot.
+  ShotTablePath* = "shot table"
+    ## The path of the shot table's map layer, and its name in the window book: the table
+    ## is the project's, so the layer's size and tick are kept with the project.
   TimeNotEditable* = "A shot's time is its key and cannot be edited in the grid: " &
     "correct it in the log file and import the file again."
   EditBusy* = "The last cell edit is still being written."
