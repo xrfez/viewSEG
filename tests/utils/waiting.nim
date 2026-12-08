@@ -10,7 +10,8 @@
 ## - `settle` polls it as a frame does: the program's inbox drained first,
 ##   and it must still hold after the next drain. A job posts what it made,
 ##   then ends, so "no job active" can hold while its last message waits in
-##   the inbox; the second drain takes it.
+##   the inbox; the second drain takes it. A project just opened has read its
+##   station moves and trace rules by then (an edit of them is refused before).
 ## - `overdue` is the deadline of a step in a frame hook: past both its
 ##   frames and `Patience`. A count of frames alone is a time under load
 ##   (the frames go on while the job threads wait for a core); a time alone
@@ -35,11 +36,12 @@ template settle*(st, cond: untyped): bool =
   ## Polls `cond` after draining the inbox of `st` (an `AppState`), as a
   ## frame does, until it holds after a drain and again after the next one
   ## (true), or `Patience` passes (false). `cond` may declare names: each
-  ## look at it is a scope of its own.
+  ## look at it is a scope of its own. An open project's lists are read
+  ## (`listSync.opening`).
   template look(): bool =
     block:
       discard st.drainInbox()
-      bool(cond)
+      bool(cond) and not st.listSync.opening
   waitUntil(look() and look())
 
 proc overdue*(frames, limit: int; since: MonoTime): bool =

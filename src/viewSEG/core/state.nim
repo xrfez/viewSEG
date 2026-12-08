@@ -153,13 +153,13 @@ import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
-import app/[joinreports, recordspage, surveycount, surveygrids, surveywork]
+import app/[joinreports, listsync, recordspage, surveycount, surveygrids, surveywork]
 import app/refindexask
 import app/relaunch
 import app/shotimport
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
-    jobs, join,
+    jobs, join, listsync,
     shotfollowtarget, shotselect,
     layouts, log, windowbook,
   mapstate, panels, persist, pick, project, outputnames, recordqc, references, selection, session,
@@ -996,7 +996,7 @@ type
       ## the store thread (`core/records/storethread`); none until `rememberFilesIn`
     recordsStore: StoreId ## the records database open now (`storeFor`)
     recordsState: StoreState ## where it stands; `ssClosed` until it is started
-    listsPending: bool ## a lists write is owed; an open-read must not replace it
+    lists: ListSync ## the station moves and trace rules with the database (`app/listsync`)
     recordsWhy: string ## `ssUnavailable`: why
     recordsPath: string ## its file
     recordsHome: string ## the configuration folder `rememberFilesIn` was given
@@ -1753,6 +1753,10 @@ func recordsStatus*(state: AppState): tuple[state: StoreState; path, why: string
   ## Where the records database stands (`ssClosed`: nothing is remembered in this run), its
   ## file, and why it cannot be used when it cannot.
   (state.recordsState, state.recordsPath, state.recordsWhy)
+
+func listSync*(state: AppState): lent ListSync {.inline.} =
+  ## The station moves and trace rules with the records database (`opening`).
+  state.lists
 
 func recordsFile*(state: AppState): string =
   ## The records database's file; "" when nothing is remembered in this run.
@@ -7272,7 +7276,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
         state.shotTable.loadShotTable(state.jobs, state.tableAccess)
         state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
           state.settings.recordsAgeDays, state.spared)
-      if st.hasLists and not state.listsPending:
+      if state.lists.takeStatus(st):
         state.project.doc.stationMoves = st.stationMoves
         state.project.doc.traceRules = st.traceRules
         state.followMoves(false)
@@ -9223,11 +9227,8 @@ proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFil
 
 proc writeLists(state: var AppState) =
   ## The lists, owed when they change. Not on every document write (that races the open-read).
-  if state.project.readOnly or state.project.dir.len == 0 or
-      state.recordsPath == state.userRecordsPath or state.recordsStore == NoStore: return
-  state.listsPending = true
-  discard state.records.send(listsWriteRequest(state.recordsStore,
-    state.project.doc.stationMoves, state.project.doc.traceRules))
+  if state.project.readOnly or state.project.dir.len == 0: return
+  state.lists.write(state.records, state.project.doc.stationMoves, state.project.doc.traceRules)
 
 proc projectChanged(state: var AppState) =
   ## The project's document changed: written `SaveDelay` later. A survey file the project
@@ -9809,10 +9810,10 @@ proc adoptRecords(state: var AppState; force = false) =
       "before the records database changed", stderrToo = false)
   state.dropShotTableView()
   if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
-  state.listsPending = false
   state.recordsPath = path
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
   state.recordsStore = state.records.openStore(path, kind)
+  state.lists.restart(state.recordsStore, kind == skProject)
   if state.recordsStore == NoStore:
     (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")
   if state.sessions.len > 0 or state.remembered.len > 0: state.rebindRecords()
@@ -10639,19 +10640,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     (if p.readOnly: ", read-only: " & p.whyReadOnly & "; nothing is written to it" else: "") &
     ".")
   state.askFolderCopy()
-  if carried.len > 0:
-    state.log.add(sevInfo, "project", plural(carried.len, "station move") & " made before the " &
-      "project " & (if carried.len == 1: "is" else: "are") & (if p.readOnly: " not kept in it " &
-      "(it is read-only): they hold for this run only" else: " kept in it") & ".")
-  for (n, what) in [(droppedMoves, "station move"), (droppedRules, "trace rule")]:
-    if n > 0:
-      state.log.add(sevWarning, "project", plural(n, what) & " made with no project open " &
-        (if n == 1: "is" else: "are") & " dropped: the project's own hold.")
-  if carriedRules.len > 0:
-    state.log.add(sevInfo, "project", plural(carriedRules.len, "trace rule") & " made before " &
-      "the project " & (if carriedRules.len == 1: "is" else: "are") &
-      (if p.readOnly: " not kept in it (it is read-only) and " & (if carriedRules.len == 1:
-        "is" else: "are") & " dropped" else: " kept in it") & ".")
+  state.log.sayCarried(carried.len, carriedRules.len, droppedMoves, droppedRules, p.readOnly)
   var missing: seq[string] = @[]
   var first = ""
   for i, f in p.folders:
@@ -17134,8 +17123,10 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckTreatAs: state.treatAs(cmd)
   of ckFileAuxMark: state.fileAuxMark(cmd)
   of ckProjectAuxMark: state.projectAuxMark(cmd)
-  of ckStationMove: state.stationMove(cmd)
-  of ckTraceRule: state.traceRuleCommand(cmd)
+  of ckStationMove, ckTraceRule:
+    if state.lists.opening: state.ignore(cmd, StillOpeningWords)
+    elif cmd.kind == ckStationMove: state.stationMove(cmd)
+    else: state.traceRuleCommand(cmd)
   of ckSensor: state.sensorCommand(cmd)
   of ckOwnPosition: state.askOwnPosition(cmd)
   of ckVibProfile: state.storeVibProfile(cmd.origin, cmd.vibProfile)

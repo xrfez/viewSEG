@@ -1907,6 +1907,8 @@ type
                              # reversed, all reversed, as shown and as kept, and the
                              # session's history of steps (undo, redo)
     records: StoreThread     # the records database of now: a writable project's own, or the user's
+    lists: ListSync          # core/app/listsync: the project's station moves and trace rules
+                             # with that database: read yet (edits wait), a write owed
     remembered: PathList[Remembered] # per file opened: its stamp and where it stands
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
     survey: Survey           # core/survey: the survey files loaded, the open files' positions
