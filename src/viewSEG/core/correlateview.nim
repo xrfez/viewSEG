@@ -60,6 +60,7 @@ proc `==`*(a, b: CorrelateView): bool {.inline.} =
   a.p == b.p
 
 proc `==`*(a: CorrelateView; b: typeof(nil)): bool {.inline.} =
+  ## Whether `a` is an empty handle, as `isNil` says.
   a.p == nil
 
 template plan*(v: CorrelateView): untyped =

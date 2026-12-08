@@ -17,7 +17,7 @@ import std/[os, times]
 import parseSEG
 import processSEG
 import viewSEG/core/[analysis, analysisreader, correlatejobs, correlateread, edits,
-  filesystem, inbox, jobs, processing, recordqc, session, spectrumreader]
+  inbox, jobs, processing, recordqc, session, spectrumreader]
 import viewSEG/core/inspector
 
 const
