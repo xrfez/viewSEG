@@ -275,7 +275,7 @@ proc exportSpsDefaults() =
     st.apply Command(kind: ckNewProject, projectPath: dir / "job")
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
       st.shotTableView != nil and st.shotTableView.view.rows.len == 2),
       "the log did not reach the shot table"
     st.agentLevel = alWrite
