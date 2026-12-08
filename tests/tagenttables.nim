@@ -46,7 +46,7 @@
 ##
 ## The trace rule and station move parts, seen to fail: without them, "parts: each is one of";
 ## with the list in the `project` part again, "the project part still lists the rules"; with
-## each branch of `kept` and its note removed in turn (a failed write, no project, read-only,
+## each branch of `kept` and its note removed in turn (a failed write, no project,
 ## no id, a change below keep, still opening), the check of that case; without the past-the-end note or the
 ## named-in-parts note, the check of that reply.
 ##
@@ -344,7 +344,7 @@ proc listParts() =
     unlockWrites(other)
     st.apply Command(kind: ckCloseProject)
 
-    # a project with no id, and a read-only one
+    # a project with no id
     makeIdless(fx.dir / "idless", fx.dir / "idlessConfig")
     st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "idless")
     doAssert st.settle(st.inProject and not st.listSync.opening), "the id-less one"
@@ -352,14 +352,8 @@ proc listParts() =
       let p = part(name)
       doAssert p["kept"] == %"session only" and NoIdKept in p["notes"].elems.mapIt(it.getStr),
         name & " of an id-less project: " & $p
-    privateAccess(AppState)
-    st.project.readOnly = true
-    for name in Names:
-      let p = part(name)
-      doAssert p["kept"] == %"session only" and "read-only" in $p["notes"],
-        name & " of a read-only project: " & $p
     # while the database is still opening, the lists are not read yet
-    st.project.readOnly = false
+    privateAccess(AppState)
     st.lists.restart(StoreId(99), project = true)
     for name in Names:
       let p = part(name)

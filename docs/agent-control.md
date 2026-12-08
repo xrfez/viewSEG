@@ -548,8 +548,8 @@ page at a time; with no project open, those made in this run. They are read here
 
 Each reply is `{kept, rows, notes, total, offset, limit, returned, next, hardCap}`, paged as
 `flaggedStations` is, in station order. `kept` is `"kept"` (the project keeps the list),
-`"not kept"` (its last write failed) or `"session only"` (no project is open, the project is
-read-only or has no id, or a change below the **keep** level is in the list), and `notes` says
+`"not kept"` (its last write failed) or `"session only"` (no project is open, the project
+has no id, or a change below the **keep** level is in the list), and `notes` says
 why. While a project is still opening, `notes` says its lists are being read. A state request
 for all parts gives `kept`, `total` and `notes` with no rows.
 

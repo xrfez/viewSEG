@@ -181,8 +181,6 @@ proc listPart(state: AppState; part: ListPart; total: int; changed: bool; page: 
       "): they hold for this run, and the next change tries again"
   elif not state.inProject:
     notes.add "no project is open: these " & $part & " hold for this run only"
-  elif state.project.readOnly:
-    notes.add "the project is read-only: a change of its " & $part & " holds for this run only"
   elif noId.len > 0: notes.add noId
   elif changed:
     notes.add "changes made below the keep level are in this list for this run only: the " &
