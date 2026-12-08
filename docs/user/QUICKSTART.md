@@ -535,7 +535,8 @@ files as for the table's export, below).
 
 The stored counts follow the shot log. When an import, a status edit in the shot table, or
 its undo or redo makes a counted shot void (or an import removes it), its share comes off
-the receivers it called and off the fold, and it goes back on when the shot is valid again;
+the receivers it called and off the fold (never below zero), and it goes back on when the
+shot is valid again;
 what cannot be told exactly (a shot seen at only some of its receivers) stays in the counts
 and shows in the ± error instead, so voiding a shot and restoring it gives the same counts.
 The shot's own row keeps its figures; the summaries count valid shots only. Clear shot log

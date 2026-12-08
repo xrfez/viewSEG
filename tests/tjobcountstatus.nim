@@ -11,7 +11,9 @@
 ## The worker places a call with the survey join it is given, at the shot's stored index: a
 ## reshoot listed as index 2 comes off its own bins, and a survey file loaded after the
 ## join was made changes nothing (the worker has no way to the survey but that join; this
-## one was not seen to fail). A bin row is found by the grid's first line numbers.
+## one was not seen to fail). A bin row is found by the grid's first line numbers. A
+## bin that holds less than a void takes stays at zero, the stored fold can still be read,
+## and the restore gives back what the void took.
 ##
 ## Seen to fail: without moving part rows, "a one-call void left the component fault";
 ## without the worker placing the calls (`placeCalls` skipped), "a void did not take the
@@ -19,7 +21,9 @@
 ## shot 2 at receiver 1.0 is in bin 1, not its midpoint's 2"; with it not read from the
 ## shot's row (`flipsOf`), "the store did not name the shot's stored index"; with
 ## the grid's first lines left out of a bin's row (`moveBins`), "a void on a grid that
-## starts at line 3 moved another row";
+## starts at line 3 moved another row"; without the floor, "a void took a bin below zero";
+## without the deficit kept in the balance, "a bin at the floor did not keep the deficit";
+## without the restore leaving it off, "the restore did not give back what the void took";
 ## without asking for calls, a merge or an edit "a flip without its calls";
 ## without the measured check, "removing a never-measured shot asked for calls"; without the
 ## credit check, "a repeated void moved the counts again"; without the station check, "calls
@@ -32,7 +36,7 @@ import parseSEG
 import processSEG/stack/binning
 import viewSEG/core/[filekinds, inbox, jobs, joinedsurvey, survey]
 import viewSEG/core/store/db
-import viewSEG/core/records/[jobqueries, schema, storeprotocol, storethread]
+import viewSEG/core/records/[foldread, jobqueries, schema, storeprotocol, storethread]
 import viewSEG/core/app/shotcalls
 from viewSEG/core/app/shottable import ShotEditSink, editShotSpec, editShotWork
 import utils/waiting
@@ -337,13 +341,24 @@ proc main*() =
         "a receiver that saw every shot did not give the partial shot back exactly"
       doAssert d.rcv(3, "loaded_sources") == 1 and d.rcv(3, "error_loaded") == 0.5,
         "a partial shot's presence at a partial receiver is not an estimate"
-      doAssert d.bin(1) == 1 and d.bin(2) == -1, "a partial shot's plan did not come off"
-      doAssert d.bin(1, "balance") == 0.5 and d.bin(2, "error_fold") == 0.5,
-        "a partial shot's unknown share is not in the bins' balance and error"
+      doAssert d.bin(1) == 1, "a partial shot's plan did not come off"
+      doAssert d.bin(1, "balance") == 0.5 and d.bin(1, "error_fold") == 0.5,
+        "a partial shot's unknown share is not in the bin's balance and error"
+      # bin 2 held nothing of the shot (it was loaded at one of its two calls): the floor
+      doAssert d.bin(2) == 0, "a void took a bin below zero: " & $d.bin(2)
+      doAssert d.bin(2, "balance") == 1.5 and d.bin(2, "error_fold") == 1.5,
+        "a bin at the floor did not keep the deficit: balance " & $d.bin(2, "balance") &
+        ", error " & $d.bin(2, "error_fold")
+      let page = d.readFoldTiles(FoldTileAsk(countedGrid: true, limit: 16))
+      doAssert page.grid.id == g and page.rows.len == 3,
+        "the stored fold was not read after the void: " & $page.rows.len & " bins"
       doAssert d.merge(logOf(AllValid), remove = false, calls).committed
+      doAssert d.bin(2) == 0 and d.bin(1) == 2,
+        "the restore did not give back what the void took: bin 1 " & $d.bin(1) & ", bin 2 " &
+        $d.bin(2)
       doAssert d.counts == before, "a partial void and restore did not give the same counts"
-      doAssert d.bin(1, "balance") == 0 and d.bin(2, "error_fold") == 0,
-        "the restore did not take the balance back"
+      doAssert d.bin(1, "balance") == 0 and d.bin(2, "error_fold") == 0 and
+        d.bin(2, "balance") == 0, "the restore did not take the balance back"
       d.exec "UPDATE job_receiver SET expected_sources = NULL, loaded_sources = NULL, " &
         "traces = NULL WHERE point = 4"
       d.exec "UPDATE job_receiver SET expected_sources = 0 WHERE point = 3"

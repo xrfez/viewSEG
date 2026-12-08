@@ -152,8 +152,11 @@ template supplied moves its traces, components and fold exactly; a figure it did
 moves nothing), and each component's part row moves by the same rule (a row left all
 zeros is not stored); otherwise the receivers keep their counts and carry the estimate in their
 errors, and a partial shot's plan moves in its bins with the unknown share in each bin's
-signed balance, which the inverse change takes back. A bin's row is found by the grid's
-first inline and crossline numbers, as the add writes it. The S rows keep their figures: the
+signed balance, which the inverse change takes back. A bin never goes below zero: one that
+holds less than a void takes stays at zero and its balance keeps the deficit, which a
+restore onto a bin at zero leaves off, so it gives back what the void took. A bin's row is
+found by the grid's first inline and crossline numbers, as the add writes it. The S rows
+keep their figures: the
 summaries filter on the current validity. Clear shot log drops every shot's credit
 (`dropShotCredit`): the receivers' counts become unmeasured, the fold bins go, and the
 files a row lists go with them, so the same file added again counts; the plans stay.

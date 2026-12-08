@@ -37,10 +37,15 @@
 ##   bins and the difference from the shot's estimated share goes to the bin's signed
 ##   `balance`, which the inverse change takes back; the bin's error follows the
 ##   balance's size, so a void and then a restore leave fold, error and balance as they
-##   were.
+##   were. A bin that holds less than a void takes stays at zero and its balance keeps
+##   the deficit; a restore onto a bin at zero leaves that deficit off, so it gives back
+##   what the void took. (The balance is one figure a bin: a restore of another shot
+##   onto a bin at zero whose balance holds a whole unit of partial shots' shares is
+##   held back by it, and the bin's error says so.)
 ##
-## A count that would go below zero stays at zero and the deficit goes to its error.
-## A figure no move changes is not written, so an unmeasured one stays NULL.
+## A count that would go below zero stays at zero and the deficit goes to its error
+## (a fold bin's to its balance). A figure no move changes is not written, so an
+## unmeasured one stays NULL.
 
 import std/[math, sets, tables]
 import parseSEG
@@ -335,6 +340,8 @@ proc jobGrid(db: Database): JobGrid =
     result = JobGrid(id: st.columnInt(0), firstInline: int64(round(st.columnFloat(1))),
       firstCrossline: int64(round(st.columnFloat(2))), crosslines: int(st.columnInt(3)))
 
+const WholeSlack = 1e-6 ## what a balance may lack of a whole unit and still hold it
+
 proc moveBins(db: Database; grid: JobGrid; shot: ShotFigures; sign: float64;
     calls: openArray[CalledStation]; perCall: int) =
   ## The shot's template fold off (or on) its bins, each bin's row found by the grid's
@@ -368,11 +375,21 @@ proc moveBins(db: Database; grid: JobGrid; shot: ShotFigures; sign: float64;
       (fold, error, balance) = (read.columnInt(0), read.columnFloat(1), read.columnFloat(2))
     read.reset()
     let moved = int64(plan * receivers)
-    let after = if exact: balance
+    var after = if exact: balance
                 else: balance - sign * (plan.float64 - share) * receivers.float64
+    var count = fold + int64(sign) * moved
+    if count < 0:
+      # the bin holds less than the void takes: it stays at zero, the balance keeps the rest
+      after -= count.float64
+      count = 0
+    elif sign > 0 and fold == 0 and after > 0:
+      # a restore onto a bin at zero: the deficit a void left in the balance stays off
+      let kept = min(moved, int64(floor(after + WholeSlack)))
+      count -= kept
+      after -= kept.float64
     put.bindInt(1, inline)
     put.bindInt(2, crossline)
-    put.bindInt(3, fold + int64(sign) * moved)
+    put.bindInt(3, count)
     put.bindFloat(4, max(0.0, error + abs(after) - abs(balance)))
     put.bindFloat(5, after)
     discard put.step()

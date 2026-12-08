@@ -157,7 +157,8 @@ the fold count valid shots only: when an import, a status edit in the grid, or i
 redo turns a counted shot void, or an import removes it, its share comes off the receivers it
 called and off its template's bins in the same write; turned valid again, it goes back on.
 The bins are those the survey places the shot's station and index in, as when it was
-counted (a reshoot listed under index 2 has its own). A
+counted (a reshoot listed under index 2 has its own). A bin never goes below zero: what a
+void could not take is remembered, and the restore gives back only what was taken. A
 shot present at all of its calls, or at none, moves exactly; so does the fold of a shot that
 supplied its whole template, and a killed shot moves no fold. Otherwise the counts stay and
 the part that cannot be told goes to the errors beside them (D323), so a void and then a
