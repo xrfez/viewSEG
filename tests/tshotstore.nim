@@ -44,6 +44,12 @@
 ## the table for this run not keeping them (`tookShotTable`), "the run's table lacks the
 ## repeated rows: @[]"; with Clear shot log keeping them in a project (`clearShotLogCmd`),
 ## "Clear shot log kept the repeated rows".
+## The problems the last import's reader found are on the table's row of their time.
+## Seen to fail: with a committed merge not keeping them (`tookShotMerge`), "the bad X is
+## not on its shot's row: @[]"; with them not placed again when a view comes
+## (`tookShotTable`), "the bad X is not on its shot's row: @[-1]"; with the table for this
+## run not keeping them (`tookShotImport`), "the run's table lost the bad X: @[]"; with
+## Clear shot log keeping them, "Clear shot log kept the problems".
 ## Seen to fail: with a cell sorted by the map in force instead of its stored key,
 ## `writer_format_sort` ordered the shot points `@[2, 4, 1, 0, 3]` (2, 4.5, 10, 1.5,
 ## empty) instead of `@[0, 2, 4, 1, 3]`. With a stored empty key sorted as text, or
@@ -721,6 +727,32 @@ proc main*() =
     free.apply Command(kind: ckClearShotLog)
     doAssert free.settle(not free.shotTableListed and free.jobs.active.len == 0)
     doAssert free.leftRows.len == 0, "Clear shot log kept the run's repeated rows"
+    discard free.shutdown()
+
+  block import_problems_on_table_rows:
+    # the last import's reader problems are on the table's row of their time, with a
+    # project and with none, until the next import or a clear
+    let found = root / "found.csv"
+    writeFile(found, "shot point,X,UTC microseconds\n1,abc,1300000030000000\n" &
+      "2,5,1300000010000000\n")
+    proc foundAt(st: AppState): seq[int] =
+      ## The rows of the problems that name the bad X.
+      for p in st.shotTableState.problems.items:
+        if "abc" in p.text: result.add p.row
+    var st = start(root / "config-found")
+    st.openNew(root / "JobFound")
+    st.apply Command(kind: ckImportShotLog, logPath: found)
+    doAssert st.settle(st.imported == 1 and st.jobs.active.len == 0)
+    doAssert st.shotTableView.view.rowOfTime(1300000030000000) == 1
+    doAssert st.foundAt == @[1], "the bad X is not on its shot's row: " & $st.foundAt
+    st.apply Command(kind: ckClearShotLog)
+    doAssert st.settle(not st.shotTableListed and st.jobs.active.len == 0), "not cleared"
+    doAssert st.shotTableState.problems.count == 0, "Clear shot log kept the problems"
+    discard st.shutdown()
+    var free = start(root / "config-found-free")
+    free.apply Command(kind: ckImportShotLog, logPath: found)
+    doAssert free.settle(free.shotTableListed and free.jobs.active.len == 0), "not shown"
+    doAssert free.foundAt == @[1], "the run's table lost the bad X: " & $free.foundAt
     discard free.shutdown()
 
   block transitions:

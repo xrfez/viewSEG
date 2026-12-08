@@ -21,11 +21,12 @@
 ##
 ## The rows the last import left out because their file holds their time twice (the
 ## first row is kept) are kept beside the view (`leftOut`), for the grid's problems,
-## until the next import, a clear, or the project changes.
+## until the next import, a clear, or the project changes; so are the problems its reader
+## found, by the time of their row, shown on the table's row of that time (`problems`).
 
 import std/[algorithm, math, options, strutils, tables, times]
-import ../[inbox, jobrows, jobs, log, shotfollow, shotlayout, shotlog, shotmap, shotsort,
-  survey]
+import ../[inbox, jobrows, jobs, log, shotfollow, shotlayout, shotlog, shotlogjobs, shotmap,
+  shotsort, survey]
 import ../records/[jobqueries, storeprotocol, storethread]
 
 type
@@ -91,6 +92,10 @@ type
     session: bool ## the view is an import's for this run only: no database holds it
     read: seq[string] ## the shot-log files imports read for this table, each once
     left: seq[ShotDuplicate] ## the rows the last import left out for a repeated time
+    found: seq[TimedProblem] ## the last import's reader's problems, by time
+    foundCount: int ## the reader's problems in all
+    problems: ProblemList ## `found` on the rows of the view in force
+    imports: int ## moves with each import taken and each clear (`noteFound`)
 
 const
   ShotEditCap* = 1000 ## steps of the edit history
@@ -163,6 +168,33 @@ proc noteLeftOut*(t: var ShotTable; rows: seq[ShotDuplicate]) =
   ## Keeps `rows`, those the last import left out for a time its file held twice, in
   ## place of the ones before (an import that repeats no time clears them).
   t.left = rows
+
+proc placeProblems(t: var ShotTable) =
+  ## `found` on the rows of the view in force: a problem of a row whose time the table
+  ## holds is on that row; one of a row it does not hold, or of no row, is on none (-1).
+  t.problems = ProblemList(count: t.foundCount)
+  for f in t.found:
+    var p = f.problem
+    p.row = if f.time.isSome and t.current != nil: t.current.view.rowOfTime(f.time.get)
+            else: -1
+    t.problems.items.add p
+
+proc noteFound*(t: var ShotTable; found: seq[TimedProblem]; count: int) =
+  ## Keeps the problems the last import's reader found (`count` in all), in place of the
+  ## ones before.
+  t.found = found
+  t.foundCount = count
+  inc t.imports
+  t.placeProblems()
+
+func importCount*(t: ShotTable): int {.inline.} =
+  ## Moves with each import the table takes and each clear: a grid can tell a new log
+  ## from an edit, which moves the revision only.
+  t.imports
+
+func problems*(t: ShotTable): lent ProblemList {.inline.} =
+  ## The last import's problems on the rows of the view in force (`noteFound`).
+  t.problems
 
 func leftOut*(t: ShotTable): lent seq[ShotDuplicate] {.inline.} =
   ## The rows the last import left out for a time its file held twice (`noteLeftOut`).
@@ -369,6 +401,7 @@ proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsA
   if sink != nil and sink.table != nil:
     if t.current == nil or sink.table.revision >= t.current.revision:
       t.current = sink.table
+      t.placeProblems()
       if t.session:
         t.left = sink.left
         if sink.left.len > 0: log.add(sevWarning, "shot log", leftOutWords(sink.left))

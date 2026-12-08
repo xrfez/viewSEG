@@ -9341,6 +9341,7 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
   else:
     state.dropShotLogs()
     state.shotTable.noteLeftOut(@[])
+    state.shotTable.noteFound(@[], 0)
     if session: state.shotTable.loadShotTable(state.jobs, state.tableAccess)
     elif state.inProject: state.submitShotTableClear()
     state.log.add(sevInfo, "shot log", "The shot log was cleared" &
@@ -9450,6 +9451,7 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     elif state.readOnlyProject: state.log.add(sevWarning, "shot log", ReadOnlyImport)
     else: state.log.add(sevWarning, "shot log", ShotLogNotKept)
     state.shotTable.holdSessionTable(state.jobs, r.staged)
+    state.shotTable.noteFound(r.found, r.foundCount)
     state.settleShotMap(r.log, r.map)
     if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
   else:
@@ -9466,6 +9468,7 @@ proc tookShotMerge(state: var AppState; job: JobInfo): bool =
   result = state.shotImport.ended(job, state.jobs, state.log, done)
   for d in done:
     state.shotTable.noteLeftOut(d.left)
+    state.shotTable.noteFound(d.read.found, d.read.foundCount)
     state.settleShotMap(d.read.log, d.read.map)
     if d.read.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
   if done.len > 0:

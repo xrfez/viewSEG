@@ -2,10 +2,11 @@
 ## Import is Project > Import shot log...; this window opens, docked as a tab,
 ## once a file is chosen, and View shows or hides it. When the project's shot table
 ## has rows, the grid, Follow the plot and the map read that table (one list), its own
-## columns, edited by the shot's time. Problems lists the table's faults, then the rows
-## the last import left out because their file holds their time twice. One cell can
-## be edited at a time, and only while Allow editing is ticked. A shot's time cannot
-## be edited. Follow the plot, off until ticked, shows the row the plot is on.
+## columns, edited by the shot's time. Problems lists what the last import's reader found,
+## on the table's rows, then the rows it left out because their file holds their time
+## twice. One cell can be edited at a time, and only while Allow editing is ticked (another
+## import or Clear shot log unticks it). A shot's time cannot be edited. Follow the plot,
+## off until ticked, shows the row the plot is on.
 
 import std/[algorithm, math, options, os, strutils, tables]
 from ../../core/numbertext import toFloatGuarded
@@ -42,7 +43,8 @@ type
     onlyRows: seq[int]                ## the rows listed while `onlySelected`
     chosenRows: ChosenRows            ## the rows marked this frame
     scrolledFor: ScrollKey            ## what the grid last scrolled to, or would have
-    allowEditing: bool                ## cell edits, undo and revert; off until ticked
+    allowEditing: bool                ## cell edits, undo and redo; off until ticked
+    seenImports: int                  ## the table's `importCount` the tick was set under
     tab: int                          ## 0 grid, 1 problems
     forceGrid: bool                   ## the grid tab is selected next frame
     selected: int
@@ -333,8 +335,8 @@ proc hasBreak(s: string): bool =
   '\n' in s or '\r' in s
 
 proc gridProblems(st: AppState): ProblemList =
-  ## The problems of the shot table (one with shots).
-  tableView(st).view.problems
+  ## The problems the last import's reader found, on the shot table's rows.
+  st.shotTableState.problems
 
 proc gridMap(st: AppState): ShotLogMap =
   ## How the grid reads its columns: the shot table's catalogue (`shotTableMap`).
@@ -1052,6 +1054,10 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
     marks: var Marks): seq[Command] =
   ## The window, titled `title`, while it is open. Edits are commands.
   ui.bindTable(st)
+  if st.shotTableState.importCount != ui.seenImports:
+    # another log imported, or the log cleared: editing is ticked again before it starts
+    ui.seenImports = st.shotTableState.importCount
+    ui.allowEditing = false
   if beginClosable(awShotLog, title.cstring):
     ui.focus.watch()
     marks.markWindow("shotlog")

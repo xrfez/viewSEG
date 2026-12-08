@@ -13,7 +13,7 @@
 ## `reparseShotLog` parses text already read, with a map the user accepted,
 ## and does not open the file again.
 
-import std/[os, strutils]
+import std/[options, os, strutils]
 import filesystem, jobs, project, shotlog, shotlogstore
 import records/jobqueries
 
@@ -22,6 +22,12 @@ const
   ReadChunk = 1 shl 20
 
 type
+  TimedProblem* = object
+    ## A problem the reader found, with the time of the row it is on: none for a row
+    ## without a readable time, or a problem of no row.
+    time*: Option[int64]
+    problem*: ShotProblem
+
   ShotLogJobResult* = object
     ## What the job did. `ok` false: `reason` is a sentence for the user.
     ## A cancel does not fill this.
@@ -33,6 +39,8 @@ type
     usedLast*: bool ## the project's last column map was used; a guess leaves this false
     staged*: ref ShotInput
       ## an import's rows as the shot table's merge input (`shotInput`); nil for the other jobs
+    found*: seq[TimedProblem] ## the reader's first `ProblemCap` problems, by time
+    foundCount*: int ## the reader's problems in all
 
   ShotLogSink* = ref object
     ## Filled when the job ends, except when it is cancelled. Read it after
@@ -99,15 +107,23 @@ proc readCapped(ctx: JobContext; path: string; sink: ShotLogSink): string =
   text
 
 proc fill(sink: ShotLogSink; log: ShotLog; map: ShotLogMap; text: string;
-    staged: ref ShotInput; usedLast = false) =
+    staged: ref ShotInput; found: seq[TimedProblem]; count: int; usedLast = false) =
   if sink != nil:
     sink.result = ShotLogJobResult(ok: true, log: log, map: map, text: text,
-      usedLast: usedLast, staged: staged)
+      usedLast: usedLast, staged: staged, found: found, foundCount: count)
 
-proc stagedInput(log: ShotLog; map: ShotLogMap): ref ShotInput =
-  ## The rows of `log` read with `map`, as the shot table's merge input.
+proc stagedInput(log: ShotLog; map: ShotLogMap; found: var seq[TimedProblem];
+    count: var int): ref ShotInput =
+  ## The rows of `log` read with `map`, as the shot table's merge input; the reader's
+  ## problems go to `found`, each with its row's time, and their number to `count`.
+  let view = shots(log, map)
   new result
-  result[] = shotInput(shots(log, map), map, columnNames(log, map, log.width))
+  result[] = shotInput(view, map, columnNames(log, map, log.width))
+  count = view.problems.count
+  for p in view.problems.items:
+    let time = if p.row in 0 ..< result.rows.len: result.rows[p.row].timeUtcUs
+               else: none(int64)
+    found.add TimedProblem(time: time, problem: p)
 
 proc clippedHeader(name: string): string =
   ## `name` as a remembered header is compared: ends trimmed, capitals ignored.
@@ -163,9 +179,11 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSin
       var parsed = text
       log = parseShotLog(parsed, used)
     ctx.checkCancelled()
-    let staged = stagedInput(log, used)
+    var found: seq[TimedProblem] = @[]
+    var count = 0
+    let staged = stagedInput(log, used, found, count)
     ctx.checkCancelled()
-    fill(sink, log, used, text, staged, usedLast = usedLast)
+    fill(sink, log, used, text, staged, found, count, usedLast = usedLast)
 
 proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSink): JobWork =
   ## `importShotLog` that guesses a map when `given` is false.
@@ -180,6 +198,8 @@ proc reparseShotLog*(text: string; map: ShotLogMap; sink: ShotLogSink): JobWork 
     let log = parseShotLog(parsed, map)
     ctx.checkCancelled()
     if log == nil: fail(sink, "The shot log could not be read.")
-    let staged = stagedInput(log, map)
+    var found: seq[TimedProblem] = @[]
+    var count = 0
+    let staged = stagedInput(log, map, found, count)
     ctx.checkCancelled()
-    fill(sink, log, map, text, staged)
+    fill(sink, log, map, text, staged, found, count)
