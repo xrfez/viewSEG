@@ -62,9 +62,14 @@
 ## With an ignored export held for a job, "an export that never started was not
 ## answered". With a held export put in the Open's place, "the Open's answer or the
 ## export's was lost".
+## Without `prefill`'s `export SPS` arm, "no options wrote no file" (the refusal is
+## "revision auto does not fit"); with that check skipped, "a revision alone": two rows
+## written, the one with no line as line 0.00.
 
 import std/[atomics, json, monotimes, options, os, posix, strutils, times]
-import viewSEG/core/[agentask, agentlevels, filesystem, jobs, project, projectnif, state]
+import parseSEG
+import viewSEG/core/[agentask, agentlevels, filesystem, jobs, project, projectnif,
+  shotlogsps, state]
 import viewSEG/core/shotlog except Shot
 import viewSEG/remote/[client, control, prompts, protocol, server]
 from viewSEG/remote/tools import Picture
@@ -252,9 +257,71 @@ proc exportSpsAnswers() =
     doAssert answerTo("next"), "wait was not answered"
     doAssert "export SPS" notin line, "an old export answered a new call: " & line
 
+proc exportSpsDefaults() =
+  ## An agent's `export SPS` starts from the options the window starts with.
+  withFixtures fx:
+    let dir = canonical(fx.dir / "defaults")
+    createDir(dir)
+    let log = dir / "shots.csv"
+    # the second shot has no line
+    writeFile(log, "point,line,x,y,time\n1000,10,500.5,2000.5,1709251200000000\n" &
+      "1001,,501.5,2001.5,1709251210000000\n")
+    var map = initShotLogMap()
+    map.hasHeader = true
+    map.roles = @[crShotPoint, crSourceLine, crX, crY, crTime]
+    map.dateTimePattern = EpochMicros
+    var st = initAppState()
+    st.rememberFilesIn(dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: dir / "job")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
+    st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0 and
+      st.shotTableView != nil and st.shotTableView.view.rows.len == 2),
+      "the log did not reach the shot table"
+    st.agentLevel = alWrite
+    let fe = Frontend()
+    var ctl: AgentControl
+    let path = socketPath(fx, "defaults.sock")
+    doAssert ctl.start(st, path, "test")
+    var c = connectAgent(path)
+    doAssert c.fd >= 0 and c.initialize() != nil
+    defer:
+      c.close()
+      ctl.stop(st)
+      st.shutdown()
+    let window = toSps(st.shotTableView.view, initShotSpsOptions())
+    doAssert window.written == 1
+
+    let bare = %*{"kind": "export SPS", "spsDest": dir / "bare.sps"}
+    var ids: seq[string]
+    for _ in 1 .. 2:
+      let asked = ctl.ask(st, fe, c, "command", bare)
+      ids.add parseJson(asked["content"][0]["text"].getStr)["ask"].getStr
+    doAssert ids[0] == ids[1], "the same export asked twice: " & $ids
+    doAssert st.answer(ids[0], aaRun) == ""
+    doAssert ctl.pump(st, fe, proc (): bool = not st.spsRunning and st.spsOutcome.len > 0),
+      "the allowed export did not finish"
+    doAssert fileExists(dir / "bare.sps"), "no options wrote no file: " & st.spsOutcome
+    doAssert readFile(dir / "bare.sps") == window.text, "not the window's file"
+
+    let revision = ctl.ask(st, fe, c, "command",
+      %*{"kind": "export SPS", "spsDest": dir / "rev.sps", "spsOptions": {"revision": "2.1"}})
+    doAssert "Wrote 1 row to rev.sps" in $revision, "a revision alone: " & $revision
+    let rev = readSps(dir / "rev.sps", SpsOptions(revision: sps21))
+    doAssert rev.points.len == 1 and rev.points[0].line == 10.0 and
+      rev.points[0].index == 1, "a revision alone: " & readFile(dir / "rev.sps")
+
+    let given = ctl.ask(st, fe, c, "command", %*{"kind": "export SPS",
+      "spsDest": dir / "given.sps", "spsOptions": {"defaultLine": 7, "defaultIndex": 3}})
+    doAssert "Wrote 2 rows to given.sps" in $given, "given fields: " & $given
+    let over = readSps(dir / "given.sps", SpsOptions(revision: sps21))
+    doAssert over.points.len == 2 and over.points[1].line == 7.0 and
+      over.points[1].index == 3, "given fields: " & readFile(dir / "given.sps")
+
 proc main*() =
 
   exportSpsAnswers()
+  exportSpsDefaults()
 
   var descriptors = newJArray()
   for guide in promptItems():

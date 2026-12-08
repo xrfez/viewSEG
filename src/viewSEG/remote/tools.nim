@@ -31,8 +31,8 @@ import std/[algorithm, base64, json, math, monotimes, os, sequtils, sets, struti
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
   mapunits, optiondocs,
-  pickstrip, properties, reportdocs, rulewords, shortcuts, state, traceorder, tracerules,
-  treatas, units, versions]
+  pickstrip, properties, reportdocs, rulewords, shortcuts, shotlogsps, state, traceorder,
+  tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/relaunch import startsAgainWords
 from ../core/records/jobcountread import MaxCountPage, crAll
@@ -473,7 +473,8 @@ proc mapFilterResults(state: AppState; limit: int): JsonNode =
 proc prefill(state: AppState; given: Command; c: var Command) =
   ## What a command of `c`'s kind keeps when not given: its panel's display,
   ## filters, display header, view, trace filter, order and polarity now (`c` is
-  ## fresh; `given` is the command as first read, for its panel).
+  ## fresh; `given` is the command as first read, for its panel). An SPS export
+  ## starts from the options its window starts with.
   if c.kind in PanelKinds:
     c.panel = if given.panel == NoPanel: MainPanel else: given.panel
     let k = state.findPanel(c.panel)
@@ -494,6 +495,7 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   of ckNoiseOptions: c.noiseOptions = state.settings.noise.noiseOptionsOf
   of ckHeadersOptions: c.headersOptions = state.settings.headers.headersOptionsOf
   of ckShotLogOptions: c.shotLogOptions = state.settings.shotLog
+  of ckExportShotSps: c.spsOptions = initShotSpsOptions()
   of ckComponentColours:
     c.componentColours = state.settings.componentColours.componentColourOptionsOf
   of ckMapLayer: c.shown = true
