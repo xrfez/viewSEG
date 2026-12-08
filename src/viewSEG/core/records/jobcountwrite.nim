@@ -71,10 +71,13 @@ type
   JobFileCommit* = object
     ## One file of one selection. `ordinal` counts from 0. `files` is the
     ## selection's length. `shotRevision` is the shot table's revision
-    ## (`job_meta.shot_revision`) the file's rows were keyed against. `failAfter` 1
-    ## raises after the owner side, before the fold, so a test can see the rollback.
+    ## (`job_meta.shot_revision`) the file's rows were keyed against. `generation`
+    ## is the job-count generation (`job_meta.generation`) those rows were read at.
+    ## `failAfter` 1 raises after the owner side, before the fold, so a test can see
+    ## the rollback.
     token*: int64
     shotRevision*: int64
+    generation*: int64
     ordinal*: int
     files*: int
     kind*: JobGatherKind
@@ -647,6 +650,12 @@ proc lastOrdinal(db: Database; token: int64): tuple[has: bool; ordinal: int] =
 func kindName(kind: JobGatherKind): string =
   if kind == jgkShot: "shot" else: "receiver"
 
+proc jobGeneration(db: Database): int64 =
+  ## The generation Clear advances. A commit read at another one is rejected.
+  let st = db.prepare("SELECT generation FROM job_meta WHERE id = 1")
+  if st.step():
+    result = st.columnInt(0)
+
 proc heldInputs(db: Database): tuple[kind: string; shotRevision: int64] =
   ## The gather kind the project counts ("" before the first commit) and the shot
   ## table's revision.
@@ -748,6 +757,9 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   if held.shotRevision != file.shotRevision:
     return JobFileResult(status: jfsRejected, why: "the shot table changed since the " &
       "file was read", revision: db.selectionRev)
+  if db.jobGeneration != file.generation:
+    return JobFileResult(status: jfsRejected, why: "the job counts were cleared since " &
+      "the file was read", revision: db.selectionRev)
   let rev = db.selectionRev + 1
   let side = sideOf(file.kind)
   let destSide = otherSide(file.kind)
@@ -836,8 +848,8 @@ proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
   ## Commits `file` in one transaction. A failure after the owner side and before
   ## the fold leaves nothing. The same token, step and content sent again does not
   ## count twice. A file of the other gather kind than the project counts, or read
-  ## against another revision of the shot table, is rejected. Not called from
-  ## inside a transaction.
+  ## against another revision of the shot table, or read at another generation of
+  ## the job counts, is rejected. Not called from inside a transaction.
   doAssert not db.inTransaction, "commitJobFile: already in a transaction"
   let why = jobFileProblem(file)
   if why.len > 0:
@@ -968,3 +980,94 @@ proc removeJobFiles*(db: Database; group: JobFileRemove): seq[JobFileResult] =
     db.transaction:
       one = db.removeInside(file, group.grid)
     result.add one
+
+type
+  JobCountClear* = object
+    ## One clear of the project's job counts. `setKind` writes `kind` in the same
+    ## transaction (a confirmed kind change); otherwise the kind is left. `failAfter`
+    ## 1 raises after that write and before the commit, so a test sees the rollback.
+    setKind*: bool
+    kind*: JobGatherKind
+    failAfter*: int
+
+  JobClearResult* = object
+    ## What a clear came to: the generation and count revision it advanced to, and
+    ## the gather kind left in the project ("" when none).
+    generation*: int64
+    revision*: int64
+    kind*: string
+
+const
+  SourceZero = "UPDATE job_source SET template_receivers = NULL, " &
+    "expected_receivers = NULL, loaded_receivers = NULL, traces = NULL, " &
+    "unusable = NULL, non_killed = NULL, comp_hydrophone = NULL, " &
+    "comp_vertical = NULL, comp_inline = NULL, comp_crossline = NULL, " &
+    "fault_header_dead = NULL, fault_all_zero = NULL, fault_constant = NULL, " &
+    "fault_clipped = NULL, fault_spiky = NULL, fault_dc_offset = NULL, " &
+    "fault_non_finite = NULL, rms_sum = NULL, rms_count = NULL, " &
+    "content_id = NULL, owned = 0, mixed_append = 0, contribution_rev = NULL, " &
+    "reset_rev = NULL, error_template = NULL, error_expected = NULL, " &
+    "error_loaded = NULL, error_traces = NULL, error_unusable = NULL, " &
+    "error_non_killed = NULL, error_hydrophone = NULL, error_vertical = NULL, " &
+    "error_inline = NULL, error_crossline = NULL, error_header_dead = NULL, " &
+    "error_all_zero = NULL, error_constant = NULL, error_clipped = NULL, " &
+    "error_spiky = NULL, error_dc_offset = NULL, error_non_finite = NULL, " &
+    "error_rms_sum = NULL, error_rms_count = NULL"
+  ReceiverZero = "UPDATE job_receiver SET template_sources = NULL, " &
+    "loaded_sources = NULL, expected_sources = NULL, traces = NULL, " &
+    "unusable = NULL, non_killed = NULL, comp_hydrophone = NULL, " &
+    "comp_vertical = NULL, comp_inline = NULL, comp_crossline = NULL, " &
+    "fault_header_dead = NULL, fault_all_zero = NULL, fault_constant = NULL, " &
+    "fault_clipped = NULL, fault_spiky = NULL, fault_dc_offset = NULL, " &
+    "fault_non_finite = NULL, rms_sum = NULL, rms_count = NULL, " &
+    "content_id = NULL, owned = 0, mixed_append = 0, contribution_rev = NULL, " &
+    "reset_rev = NULL, error_template = NULL, error_loaded = NULL, " &
+    "error_expected = NULL, error_traces = NULL, error_unusable = NULL, " &
+    "error_rms_sum = NULL, error_rms_count = NULL, error_non_killed = NULL, " &
+    "error_header_dead = NULL, error_all_zero = NULL, error_constant = NULL, " &
+    "error_clipped = NULL, error_spiky = NULL, error_dc_offset = NULL, " &
+    "error_non_finite = NULL, error_hydrophone = NULL, error_vertical = NULL, " &
+    "error_inline = NULL, error_crossline = NULL"
+
+proc clearInside(db: Database; clear: JobCountClear): JobClearResult =
+  db.exec SourceZero
+  db.exec ReceiverZero
+  db.exec "DELETE FROM job_source_part"
+  db.exec "DELETE FROM job_receiver_part"
+  db.exec "DELETE FROM job_owner_file"
+  db.exec "DELETE FROM job_reached"
+  db.exec "DELETE FROM job_applied"
+  db.exec "DELETE FROM job_bin"
+  if clear.setKind:
+    let st = db.prepare("UPDATE job_meta SET counts_started = 0, " &
+      "count_revision = count_revision + 1, generation = generation + 1, " &
+      "selection_token = NULL, selection_file = NULL, selection_files = 0, " &
+      "selection_complete = 0, gather_kind = ?1 WHERE id = 1")
+    st.bindText(1, kindName(clear.kind))
+    discard st.step()
+  else:
+    db.exec "UPDATE job_meta SET counts_started = 0, count_revision = " &
+      "count_revision + 1, generation = generation + 1, selection_token = NULL, " &
+      "selection_file = NULL, selection_files = 0, selection_complete = 0 WHERE id = 1"
+  if clear.failAfter == 1:
+    raise newException(StoreError, "injected failure during the kind change")
+  let st = db.prepare("SELECT generation, count_revision, gather_kind FROM job_meta " &
+    "WHERE id = 1")
+  doAssert st.step(), "job_meta has no row"
+  result.generation = st.columnInt(0)
+  result.revision = st.columnInt(1)
+  if not st.columnIsNull(2):
+    result.kind = st.columnText(2)
+
+proc clearJobCounts*(db: Database; clear: JobCountClear): JobClearResult =
+  ## Zeros every stored job count, its planned total, its RMS and its field error,
+  ## and empties the owned links, the reached keys, the applied steps and the fold
+  ## bins, in one transaction. Survey stations, the shot log's rows, text and
+  ## validity, and the preplots stay. Counts are unstarted and the generation and
+  ## the count revision advance, so a writer that read the old generation is
+  ## rejected. With `setKind`, the gather kind becomes `kind` in that same
+  ## transaction. A failure before the commit, `failAfter` included, leaves the
+  ## counts and the kind as they were. Not called from inside a transaction.
+  doAssert not db.inTransaction, "clearJobCounts: already in a transaction"
+  db.transaction:
+    result = db.clearInside(clear)

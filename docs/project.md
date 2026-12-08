@@ -102,7 +102,13 @@ shot table, `job_source`, one row per shot keyed by the shot's time (UTC microse
 1970), with the shot's cells by column (`job_source_text`, the columns named in
 `shot_column`) and its stored job counts. A cell's text is kept as the file wrote it; beside
 that text the sort stores how the import that wrote the cell read it as a number, so a later
-import's decimal point does not re-read it. A database written before the shot table was keyed
+import's decimal point does not re-read it. `job_meta.generation` starts at 0 and advances
+by one when the job counts are cleared, in the same transaction that zeros every receiver
+and source count, RMS sum and count, field error, fold bin, owned link and reached state,
+and sets the counts unstarted. A commit read at an older generation is rejected and writes
+nothing. A clear can also set the project to count shot files or receiver files; a failure
+in that change rolls the clear back whole. Survey stations, the shot table and the preplots
+stay. A database written before the shot table was keyed
 by time is set aside once, as for any older version (below), and a new one starts. The two preplot tables,
 `preplot_receiver` and `preplot_source`, hold easting, northing and elevation keyed
 by line and point. Import survey and Update survey fill these tables from the copies they

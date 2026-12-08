@@ -65,7 +65,7 @@ const
   BinCols = ["grid_id", "inline", "crossline", "fold", "error_fold", "balance"]
   MetaCols = ["id", "gather_kind", "counts_started", "count_revision", "shot_revision",
     "x_identity", "o_identity", "selection_token", "selection_file", "selection_files",
-    "selection_complete", "grid_id", "shown_grid_id"]
+    "selection_complete", "grid_id", "shown_grid_id", "generation"]
   Big = 5_000_000_123'i64 ## above 32 bits
 
 proc tempFolder(): string =

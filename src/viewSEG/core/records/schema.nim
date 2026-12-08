@@ -292,7 +292,8 @@ CREATE TABLE job_meta(
   selection_files INTEGER NOT NULL DEFAULT 0,
   selection_complete INTEGER NOT NULL DEFAULT 0 CHECK(selection_complete IN (0, 1)),
   grid_id INTEGER REFERENCES job_grid(id) ON DELETE SET NULL,
-  shown_grid_id INTEGER REFERENCES job_grid(id) ON DELETE SET NULL
+  shown_grid_id INTEGER REFERENCES job_grid(id) ON DELETE SET NULL,
+  generation INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 INSERT INTO job_meta(id) VALUES(1);
 
@@ -370,7 +371,8 @@ END;
   ## committed. `job_grid` is a fold grid's definition and
   ## `job_bin` its totals per occupied bin, with the error and the signed balance
   ## an inverse change carries. `job_meta` is one row: the gather kind, whether
-  ## counts have started, the count and shot-table revisions, the accepted X and
+  ## counts have started, the count and shot-table revisions, the generation Clear
+  ## advances (a writer that read an older one is rejected), the accepted X and
   ## O identities, the last committed selection token and file ordinal, the number
   ## of files in the selection and whether it completed (`selection_files` is its
   ## total, `selection_complete` 1 once every file of it is committed; a rebuild cut

@@ -126,6 +126,7 @@ type
     joCommitFile        ## `commitJobFile` of `fileCommit`, one transaction
     joRemoveFiles       ## `removeJobFiles` of `fileRemove`, one transaction a file
     joEditShot          ## `editShotCell` of `edit`; the answer's `shotEdited`
+    joClearCounts       ## `clearJobCounts` of `countClear`, one transaction
 
   JobPayload* = object
     ## One job-table operation and the rows it writes. The fields an operation does
@@ -146,6 +147,7 @@ type
       ## rows bring none
     fileCommit*: JobFileCommit ## `joCommitFile`
     fileRemove*: JobFileRemove ## `joRemoveFiles`
+    countClear*: JobCountClear ## `joClearCounts`
 
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
@@ -241,6 +243,7 @@ type
     shotMerge*: ShotMerge ## `rqJob` of `joMergeShots`
     jobFile*: JobFileResult ## `rqJob` of `joCommitFile`
     jobFiles*: seq[JobFileResult] ## `rqJob` of `joRemoveFiles`
+    jobClear*: JobClearResult ## `rqJob` of `joClearCounts`
     countPage*: CountPage ## `rqJobCountRead`
     stationPage*: StationPage ## `rqStationAttr`
     foldPage*: FoldTilePage ## `rqFoldTiles`
@@ -413,6 +416,10 @@ func removeFilesPayload*(group: sink JobFileRemove): JobPayload =
   ## `removeJobFiles` of `group`.
   JobPayload(op: joRemoveFiles, fileRemove: group)
 
+func clearCountsPayload*(clear: JobCountClear): JobPayload =
+  ## `clearJobCounts` of `clear`: one transaction, the kind change included.
+  JobPayload(op: joClearCounts, countClear: clear)
+
 func jobRequest*(store: StoreId; job: sink JobPayload): Request =
   ## The job-table write `job` for `store`, the project store's id captured at
   ## submit. Refused, not applied to another database, when that store is no longer
@@ -491,7 +498,7 @@ func whyJob(job: JobPayload): string =
           return "a template station is not finite"
   of joEditShot:
     return shotEditProblem(job.edit)
-  of joClearShots, joClearSurvey:
+  of joClearShots, joClearSurvey, joClearCounts:
     discard
   of joCommitFile:
     return jobFileProblem(job.fileCommit)
