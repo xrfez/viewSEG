@@ -2323,15 +2323,17 @@ traces off in their files, and nothing else of those files (a file's reverse-all
 edit is one step in each file's history and one step of the gather: **Edit > Undo** on the
 gather takes it back in every file, and Redo makes it again; Undo or Redo on the gather is
 refused, naming the file, when that file has a newer step of its own (undo it there first).
-Undo in a file opened alone takes back its part only. Before an edit is made, the first and
-last bytes of every file it touches are read again in one job: a file that changed on disk
-since the gather read it refuses the whole edit, and Messages names it (gather again). The
-edit controls are off, saying why on hover, while a file of the gather open in this session
-is being checked or its edits are being written, and while an edit made on a gather is checked
-or written. An edit is refused too, naming the file, for a file whose edits are being written,
-for a file whose remembered edits are not shown because it is not yet known to be the same
-content (open it to have it checked: the check of every byte starts when you open it, never
-for each file of a gather) or because it changed on disk. What every file keeps is written to
+Undo in a file opened alone takes back its part only. The edit is made at once. It is saved
+in the background. A file changed on disk since the gather read it will not take it: the edit
+is kept for the content the gather read, and shows when that file is next opened only if its
+content still matches. A file open in a panel takes the edit there too, so a later edit of
+that file keeps it. The edit controls are off, saying why on hover, while a file of the gather
+open in this session is being checked or its edits are being written, and while an edit made
+on a gather is being written. An edit is refused too, naming the file, for a file whose edits
+are being written, for a file whose remembered edits are not shown because it is not yet known
+to be the same content (open it to have it checked: the check of every byte starts when you
+open it, never for each file of a gather) or because it changed on disk since its edits were
+kept. What every file keeps is written to
 the records database in one go, all or nothing (a file with nothing remembered yet is added in
 the same write): when another viewSEG changed one of the files' edits first, nothing is
 written, the edit is taken back in every file, and Messages names that file; the gather then

@@ -790,7 +790,7 @@ type
       ## the receiver gather being collected; `NoJob` for none
     gatherSources: GatherSources
       ## the source files of each receiver gather open, and what is remembered of each
-    gatherEdits: GatherEdits ## the edits made on receiver gathers: history, check, write
+    gatherEdits: GatherEdits ## the edits made on receiver gathers: history and the write
     backupJob: JobId = NoJob
       ## the records-database backup under way; `NoJob` for none
     importJob: JobId = NoJob
@@ -8623,35 +8623,35 @@ func gathersBound*(state: AppState): int {.inline.} = state.gatherSources.len
   ## How many receiver gathers open are bound to their source files.
 
 proc editGather(state: var AppState; cmd: Command; i, k: int) =
-  ## An edit asked on receiver gather `sessions[i]` (shown in `panels[k]`): made in its source
-  ## files once they are checked (`gatheredits.ask`), or refused with words.
+  ## An edit asked on receiver gather `sessions[i]` (shown in `panels[k]`): made now in its
+  ## source files (`gatheredits.ask`), or refused with words. A kept edit goes to the records
+  ## database in ONE request, each file open in this run bound as for its own write.
+  ## An agent's edit is not written (`keeps` is the window only). A file whose kept edits are
+  ## unchanged since they were last written is left out of the request.
+  let looks = state.gatherSources.sourcesOf(state.sessions[i].path)
   var facts: seq[SourceFacts]
-  for look in state.gatherSources.sourcesOf(state.sessions[i].path):
+  var keys, paths: seq[string]
+  for look in looks:
     let r = state.rememberedAt(look.path)
     facts.add SourceFacts(opened: r >= 0, same: r >= 0 and state.showsOpen(look),
       wait: state.editsWaitWords(look.path))
+    keys.add state.keyOf(look.path)
   let dt = if state.panels[k].laidOut and not state.panels[k].layout.noInterval:
     state.panels[k].layout.dtMs else: 0.0
-  let why = state.gatherEdits.ask(cmd, state.sessions[i], state.gatherSources.sourcesOf(
-    state.sessions[i].path), facts, dt, keeps(cmd.origin), state.jobs, state.inbox.poster)
-  if why.len > 0: state.ignore(cmd, why)
-
-proc takeGatherChecked(state: var AppState; m: Msg) =
-  ## The source files of an edit asked on a receiver gather were read again: the edit is made
-  ## in them (`gatheredits.take`); its kept edits go to the records database in ONE request,
-  ## each file open in this run bound as for its own write (`writeEdits`, `makeContent`).
-  ## An agent's edit is not written, as an agent's edit of one file is not (`keeps` is the
-  ## window only; the level does not keep a trace edit; `stores` is not used). A file whose
-  ## kept edits are unchanged since they were last written is left out of the request.
-  let key = state.gatherEdits.plannedFor(m.job)
-  let looks = state.gatherSources.sourcesOf(key)
-  var keys, paths: seq[string]
-  for look in looks: keys.add state.keyOf(look.path)
-  let said = state.gatherEdits.take(m.job, m, looks, keys, state.edits, paths)
-  if said.len > 0: state.log.add(if paths.len > 0: sevInfo else: sevWarning, "receiver gather", said)
+  var refused: bool
+  var said = state.gatherEdits.ask(cmd, state.sessions[i], looks, facts, dt, keeps(cmd.origin),
+    keys, state.edits, paths, refused)
+  if refused:
+    if said.len > 0: state.ignore(cmd, said)
+    return
+  let saving = paths.len > 0 and state.recordsOn and not state.importHold and
+    state.gatherEdits.writesKept
+  if saving: said.add " It is saved in the background. A file changed on disk since the " &
+    "gather read it will not take it."
+  if said.len > 0:
+    state.log.add(if paths.len > 0: sevInfo else: sevWarning, "receiver gather", said)
   for p in paths: state.editsChanged(p)
-  if paths.len == 0 or not state.recordsOn or state.importHold: return
-  if not state.gatherEdits.writesKept: return
+  if not saving: return
   var opened = newSeq[OpenedWrite](looks.len)
   for f, look in looks:
     let r = state.rememberedAt(look.path)
@@ -13401,7 +13401,6 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.shotTableEnded(job): return
   if state.takeCorrelate(job): return
   state.compare.ended(job, state.jobs, state.inbox, state.log)
-  if job.state != jsDone: state.gatherEdits.ended(job.id) # (done: its answer came)
   let said = state.jobCounts.ended(job, state.jobs)
   if said.len > 0: state.log.add(sevInfo, "job counts", said)
   if state.endProjectWork(job): return
@@ -17593,7 +17592,6 @@ proc drainInbox*(state: var AppState): bool =
         state.log.add(move m.entry)
         if backed: state.askFolderCopy()
     of mkGathered: state.takeGathered(move m)
-    of mkGatherChecked: state.takeGatherChecked(m)
     of mkRead: state.takeIn(m)
     of mkListed: state.takeListed(move m)
     of mkDropped:

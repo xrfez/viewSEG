@@ -2,31 +2,30 @@
 ## binds the gather to its files), as one step of that file's history, kept in the records
 ## database in one request for all the files.
 ##
-## An edit asked on a gather (`ask`) is refused, naming the file, when a file it touches is being
-## checked (its edits wait), is not known to be the content whose edits are remembered, could
-## not be read, or changed on disk since the gather read it. Else one job (`checkWork`) reads
-## the quick identity of every file it touches again: one that differs from what the gather
-## read refuses the whole edit (`take`). Then the edit is made in each file (`apply`), as one
-## step marked with the gather step's tag (`noteStep`): Undo and Redo on the gather take it back
-## and make it again in every file, refused, naming the file, when a file has a newer step
-## (`newestUndoIs`, `newestRedoIs`). The step's kept edits go to the store in ONE request
-## (`writeOps`, `Request.whole`): another program's write to any of the files first refuses
-## the whole edit, nothing written, and the step is taken back in every file (`taken`), a file
-## whose edits are for this session only included. A file that has no content in the records
-## database yet gets one in the same request. An agent's edit is not written, as an agent's
-## edit of one file is not (`keeps` is the window only). With the records database unavailable,
-## the edits are kept for this session only, as for a file edited alone.
+## An edit asked on a gather (`ask`) is made at once, or refused, naming the file, when a file
+## it touches is being checked (its edits wait), is not known to be the content whose edits are
+## remembered, or could not be read. A file not open is stored for the content identity the
+## gather read: it shows when that file is next opened and only if its content still matches; a
+## file changed on disk since the gather read it does not take it. A file open in a panel takes
+## the edit in memory too, so its own later writes carry it. The edit is one step marked with
+## the gather step's tag (`noteStep`): Undo and Redo on the gather take it back and make it
+## again in every file, refused, naming the file, when a file has a newer step (`newestUndoIs`,
+## `newestRedoIs`). The step's kept edits go to the store in ONE request (`writeOps`,
+## `Request.whole`): another program's write to any of the files first refuses the whole edit,
+## nothing written, and the step is taken back in every file (`taken`), a file whose edits are
+## for this session only included. A file that has no content in the records database yet gets
+## one in the same request. An agent's edit is not written, as an agent's edit of one file is
+## not (`keeps` is the window only). With the records database unavailable, the edits are kept
+## for this session only, as for a file edited alone.
 ##
 ## Reverse polarity of all traces on a gather reverses every gathered trace in its own file
 ## (a trace's own reversal, so that it shows reversed whatever its file's reverse-all); Clear all
 ## edits takes the edits of the gathered traces off in their files, and nothing else.
 
 import std/[options, os, sets, tables, times]
-import ../[command, edits, identity, inbox, jobs, processing, session]
+import ../[command, edits, processing, session]
 import ../records/[queries, storeprotocol]
 import ./gathersources
-
-const MaxNamed = 5 ## files named one by one in a sentence; the rest are counted
 
 type
   SourceFacts* = object
@@ -66,13 +65,6 @@ type
   History = object
     undos, redos: seq[GatherStep] ## the newest last
 
-  Planned = object
-    gather: string        ## the gather's key
-    cmd: Command
-    traces: seq[seq[int]] ## per source file of the gather, its traces the edit acts on
-    dt: float64           ## the sample interval of a time shift, ms
-    keep: bool            ## kept with the files (the user's), else for this session only (an agent's)
-
   SourceBind = object
     ## A source file not open in this run, as this run last wrote its edits.
     content: ContentId
@@ -106,27 +98,18 @@ type
     failed*: string           ## the request failed: why
 
   GatherEdits* = object
-    ## The edits made on the receiver gathers open: their history by the gather's key, the edit
-    ## being checked, and the write under way.
+    ## The edits made on the receiver gathers open: their history by the gather's key, and the
+    ## write under way.
     history: Table[string, History]
-    planned: Table[int64, Planned] ## by the check job's id
     binds: Table[string, SourceBind] ## by path: source files not open, as last written
     writes: Table[uint64, GatherWrite] ## by request id
     nextTag: int
     sent: int ## gather write requests handed over
-    made: GatherWrite ## the step `take` made, undid or made again last (its write to be sent)
-
-func names(paths: openArray[string]): string =
-  ## The files' names, the first `MaxNamed`, then how many more.
-  for i, p in paths:
-    if i < MaxNamed: result.add (if i > 0: ", " else: "") & p.extractFilename
-  if paths.len > MaxNamed: result.add " and " & $(paths.len - MaxNamed) & " more"
+    made: GatherWrite ## the step `ask` made, undid or made again last (its write to be sent)
 
 func busy*(ge: GatherEdits): string =
-  ## Why no edit can be made on a gather now: one is being checked or written; "" when none is.
-  if ge.planned.len > 0: "the source files of the last edit made on a receiver gather are " &
-    "being checked"
-  elif ge.writes.len > 0: "the last edit made on a receiver gather is being written"
+  ## Why no edit can be made on a gather now: one is being written; "" when none is.
+  if ge.writes.len > 0: "the last edit made on a receiver gather is being written"
   else: ""
 
 func undoText*(ge: GatherEdits; gather: string): string =
@@ -180,79 +163,6 @@ func tracesOf(s: Session; edited: openArray[int]; all: bool): seq[seq[int]] =
       if id in s: add(id - s.base)
   for list in result.mitems: list = sortedTraces(list)
 
-proc checkWork*(paths: seq[string]; identities: seq[FileIdentity]; to: Poster): JobWork =
-  ## The work of a job that reads the quick identity of each file of `paths` again and posts
-  ## those that differ from `identities` (or cannot be read), with why (`mkGatherChecked`).
-  result = proc (ctx: JobContext) {.gcsafe.} =
-    var changed, why: seq[string]
-    for i, path in paths:
-      if i mod 64 == 0:
-        ctx.checkCancelled()
-        discard ctx.progress(i, paths.len)
-      var modified: Time
-      try:
-        let now = quickIdentity(path, modified)
-        if now.size != identities[i].size or now.quick != identities[i].quick:
-          changed.add path
-          why.add "it has changed on disk since the gather read it"
-      except IOError, OSError:
-        changed.add path
-        why.add "it cannot be read: " & getCurrentExceptionMsg()
-    to.post Msg(job: ctx.id, kind: mkGatherChecked, gatherChanged: changed,
-      gatherWhy: why)
-
-proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[SourceLook];
-    facts: openArray[SourceFacts]; dt: float64; keep: bool; jobs: Jobs; to: Poster): string =
-  ## An edit `cmd` (`ckEdit`, `ckOwnFilter`, `ckTimeShift`, `ckReverseAll`, `ckClearEdits`,
-  ## `ckUndoEdit`, `ckRedoEdit`) asked on gather `s`, whose source files are `looks` with
-  ## `facts`: refused, with the words returned, when a file it touches cannot be edited now;
-  ## else its files are checked on a job (`checkWork`) and it is made when they are (`take`).
-  ## `dt` is the sample interval of a time shift (ms); with `keep` the edit is kept with the
-  ## files, else it is for this session only.
-  if ge.busy.len > 0: return ge.busy
-  if cmd.kind == ckTimeShift and cmd.on and not shiftStorable(cmd.ms):
-    return shiftRefusal(cmd.ms)
-  if cmd.kind == ckTimeShift and cmd.on and not (dt > 0): return "the sample interval is not known"
-  let key = s.path
-  var traces: seq[seq[int]]
-  case cmd.kind
-  of ckUndoEdit, ckRedoEdit:
-    traces = newSeq[seq[int]](s.gatherSources.len)
-    let h = ge.history.getOrDefault(key)
-    let steps = if cmd.kind == ckUndoEdit: h.undos else: h.redos
-    if steps.len == 0: return (if cmd.kind == ckUndoEdit: "nothing to undo" else: "nothing to redo")
-    for f, look in looks:
-      if f < traces.len and look.path in steps[^1].paths: traces[f] = @[-1]
-  of ckReverseAll, ckClearEdits: traces = s.tracesOf([], all = true)
-  else:
-    if cmd.edited.len == 0: return "no trace was named"
-    traces = s.tracesOf(cmd.edited, all = false)
-  var paths: seq[string]
-  var identities: seq[FileIdentity]
-  for f in 0 ..< min(traces.len, looks.len):
-    if traces[f].len > 0:
-      let why = refusal(looks[f], facts[f])
-      if why.len > 0: return why
-      paths.add looks[f].path
-      identities.add looks[f].identity
-  if paths.len == 0: return "no trace of the gather was named"
-  let job = jobs.submit(JobSpec(title: "Check the files of an edit made on a receiver gather",
-    lane: jlInteractive, reads: paths), checkWork(paths, identities, to))
-  ge.planned[int64(job)] = Planned(gather: key, cmd: cmd, traces: traces, dt: dt,
-    keep: keep)
-
-func plannedAs*(ge: GatherEdits; job: JobId): bool {.inline.} =
-  ## Whether `job` checks the files of an edit asked on a gather.
-  int64(job) in ge.planned
-
-func plannedFor*(ge: GatherEdits; job: JobId): string =
-  ## The key of the gather the edit checked by `job` was asked on; "" for none.
-  if int64(job) in ge.planned: ge.planned[int64(job)].gather else: ""
-
-proc ended*(ge: var GatherEdits; job: JobId) =
-  ## The check `job` ended without its answer (cancelled or failed): its edit is not made.
-  ge.planned.del int64(job)
-
 proc seeded(edits: var Table[string, FileEdits]; key: string; look: SourceLook) =
   ## The edits of a source file not open in this run start from what is remembered of it.
   if key notin edits:
@@ -260,10 +170,9 @@ proc seeded(edits: var Table[string, FileEdits]; key: string; look: SourceLook) 
     if look.standing == ssRemembered: e.remembered(look.lists)
     edits[key] = e
 
-proc editOne(e: var FileEdits; p: Planned; traces: seq[int]; keep: bool): int =
-  ## Makes the edit `p` asks in one file, on its traces `traces`, as one step; how many
-  ## traces changed (0: no step).
-  let cmd = p.cmd
+proc editOne(e: var FileEdits; cmd: Command; dt: float64; traces: seq[int]; keep: bool): int =
+  ## Makes the edit `cmd` asks in one file, on its traces `traces`, as one step; how many
+  ## traces changed (0: no step). `dt` is the sample interval of a time shift, ms.
   case cmd.kind
   of ckEdit:
     if not cmd.on and (cmd.alsoDrop != {} or cmd.alsoFilter or cmd.alsoShift):
@@ -279,7 +188,7 @@ proc editOne(e: var FileEdits; p: Planned; traces: seq[int]; keep: bool): int =
       place: cmd.filterPlace)), keep)
     else: e.clearOwnFilters(traces, keep)
   of ckTimeShift:
-    if cmd.on: e.setTimeShifts(traces, cmd.ms, p.dt, keep) else: e.clearTimeShifts(traces, keep)
+    if cmd.on: e.setTimeShifts(traces, cmd.ms, dt, keep) else: e.clearTimeShifts(traces, keep)
   of ckReverseAll: e.change(teReversed, traces, cmd.reverse != e.allReversed, keep)
   of ckClearEdits: e.dropEdits(traces, {teReversed, teKilled, teExcluded}, true, keep,
     shifts = true)
@@ -301,24 +210,52 @@ func sayOf(cmd: Command; files: int): string =
   of ckClearEdits: "cleared the edits of the gather's traces" & where
   else: ""
 
-proc take*(ge: var GatherEdits; job: JobId; m: Msg; looks: openArray[SourceLook];
-    keys: openArray[string]; edits: var Table[string, FileEdits];
-    paths: var seq[string]): string =
-  ## The check of job `job` came (`mkGatherChecked`): a file that changed refuses the whole
-  ## edit, and the words returned name it; else the edit is made in every file it touches, as
-  ## one step each, `paths` getting the files changed (none: nothing changed). `looks` are the
-  ## gather's source files, `keys` their keys in `edits`.
-  var p: Planned
-  if not ge.planned.pop(int64(job), p) or looks.len == 0: return "" # (the gather was closed)
-  if m.gatherChanged.len > 0:
-    return "Not edited: " & names(m.gatherChanged) & (if m.gatherChanged.len == 1: ": " &
-      m.gatherWhy[0] else: ": they have changed on disk since the gather read them") &
-      ". Nothing was changed in any file."
-  let keep = p.keep
-  var h = ge.history.getOrDefault(p.gather)
-  case p.cmd.kind
+proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[SourceLook];
+    facts: openArray[SourceFacts]; dt: float64; keep: bool; keys: openArray[string];
+    edits: var Table[string, FileEdits]; paths: var seq[string]; refused: var bool): string =
+  ## An edit `cmd` (`ckEdit`, `ckOwnFilter`, `ckTimeShift`, `ckReverseAll`, `ckClearEdits`,
+  ## `ckUndoEdit`, `ckRedoEdit`) asked on gather `s`, whose source files are `looks` with
+  ## `facts`: refused, `refused` set and the words returned, when a file it touches cannot be
+  ## edited now. Else it is made now, in every file it touches, as one step each, `paths` the
+  ## files changed (none: nothing changed, or a newer step: the words say so and nothing was
+  ## changed). `keys` are the files' keys in `edits`, in the order of `looks`. `dt` is the
+  ## sample interval of a time shift (ms); with `keep` the edit is kept with the files, else
+  ## it is for this session only. A file not open is stored for the content the gather read.
+  refused = true
+  paths.setLen 0
+  if ge.busy.len > 0: return ge.busy
+  if cmd.kind == ckTimeShift and cmd.on and not shiftStorable(cmd.ms):
+    return shiftRefusal(cmd.ms)
+  if cmd.kind == ckTimeShift and cmd.on and not (dt > 0):
+    return "the sample interval is not known"
+  let key = s.path
+  var traces: seq[seq[int]]
+  case cmd.kind
   of ckUndoEdit, ckRedoEdit:
-    let undo = p.cmd.kind == ckUndoEdit
+    traces = newSeq[seq[int]](s.gatherSources.len)
+    let h = ge.history.getOrDefault(key)
+    let steps = if cmd.kind == ckUndoEdit: h.undos else: h.redos
+    if steps.len == 0:
+      return (if cmd.kind == ckUndoEdit: "nothing to undo" else: "nothing to redo")
+    for f, look in looks:
+      if f < traces.len and look.path in steps[^1].paths: traces[f] = @[-1]
+  of ckReverseAll, ckClearEdits: traces = s.tracesOf([], all = true)
+  else:
+    if cmd.edited.len == 0: return "no trace was named"
+    traces = s.tracesOf(cmd.edited, all = false)
+  for f in 0 ..< min(traces.len, looks.len):
+    if traces[f].len > 0:
+      let why = refusal(looks[f], if f < facts.len: facts[f] else: SourceFacts())
+      if why.len > 0: return why
+  var touched = 0
+  for list in traces:
+    if list.len > 0: inc touched
+  if touched == 0: return "no trace of the gather was named"
+  refused = false
+  var h = ge.history.getOrDefault(key)
+  case cmd.kind
+  of ckUndoEdit, ckRedoEdit:
+    let undo = cmd.kind == ckUndoEdit
     if (if undo: h.undos.len else: h.redos.len) == 0: return ""
     let step = if undo: h.undos[^1] else: h.redos[^1]
     var stepKeys, stepPaths: seq[string]
@@ -340,32 +277,31 @@ proc take*(ge: var GatherEdits; job: JobId; m: Msg; looks: openArray[SourceLook]
       discard (if undo: edits[k].undo(keep) else: edits[k].redo(keep))
     if undo: h.redos.add h.undos.pop() else: h.undos.add h.redos.pop()
     paths = step.paths
-    ge.made = GatherWrite(gather: p.gather, tag: step.tag, act: if undo: gaUndo else: gaRedo,
+    ge.made = GatherWrite(gather: key, tag: step.tag, act: if undo: gaUndo else: gaRedo,
       keep: keep, files: stepFiles)
-    ge.history[p.gather] = h
+    ge.history[key] = h
     return (if undo: "Undone on the receiver gather: " else: "Redone on the receiver gather: ") &
       step.said & "."
   else: discard
   inc ge.nextTag
   var step = GatherStep(tag: ge.nextTag)
   var stepFiles: seq[WriteEntry]
-  for f in 0 ..< min(p.traces.len, looks.len):
-    if p.traces[f].len > 0:
+  for f in 0 ..< min(traces.len, min(looks.len, keys.len)):
+    if traces[f].len > 0:
       let k = keys[f]
       edits.seeded(k, looks[f])
       edits.withValue(k, e):
-        if editOne(e[], p, p.traces[f], keep) > 0:
+        if editOne(e[], cmd, dt, traces[f], keep) > 0:
           e[].noteStep(step.tag)
           step.paths.add looks[f].path
           stepFiles.add WriteEntry(path: looks[f].path, key: k)
   if step.paths.len == 0: return "Nothing changed: the traces were so already."
-  step.said = sayOf(p.cmd, step.paths.len)
+  step.said = sayOf(cmd, step.paths.len)
   paths = step.paths
-  ge.made = GatherWrite(gather: p.gather, tag: step.tag, act: gaEdit, keep: keep,
-    files: stepFiles)
+  ge.made = GatherWrite(gather: key, tag: step.tag, act: gaEdit, keep: keep, files: stepFiles)
   h.undos.add step
   h.redos.setLen 0
-  ge.history[p.gather] = h
+  ge.history[key] = h
   result = "Edited on the receiver gather: " & step.said & " (Edit > Undo on the gather takes " &
     "it back in every file)."
   if not keep: result.add " For this session only: an agent's change is not remembered."
@@ -422,7 +358,7 @@ proc writeOps*(ge: GatherEdits; paths: seq[string]; looks: openArray[SourceLook]
         entries.add entry
 
 proc noteSent*(ge: var GatherEdits; id: RequestId; entries: sink seq[WriteEntry]) =
-  ## The writes of `writeOps` for the step `take` made last were handed over as request `id`.
+  ## The writes of `writeOps` for the step `ask` made last were handed over as request `id`.
   var w = ge.made
   w.entries = entries
   ge.writes[uint64(id)] = w
@@ -433,7 +369,7 @@ func writing*(ge: GatherEdits; id: RequestId): bool {.inline.} =
   uint64(id) in ge.writes
 
 func writesKept*(ge: GatherEdits): bool {.inline.} =
-  ## Whether the step `take` made last is kept with the files. An agent's is not, and is not
+  ## Whether the step `ask` made last is kept with the files. An agent's is not, and is not
   ## written, as an agent's edit of one file is not (`keeps` is the window only).
   ge.made.keep
 

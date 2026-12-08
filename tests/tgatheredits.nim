@@ -4,22 +4,26 @@
 ##
 ## - The edit's module: a kill of traces from two files is one step in each, marked with the
 ##   gather step's tag; Undo and Redo on the gather act in both, and Undo is refused, naming the
-##   file, while a file has a newer step of its own. A file changed on disk since the gather
-##   read it refuses the whole edit; one being checked, or not known to be the content whose
-##   edits are remembered, refuses it before any job. Reverse-all reverses each gathered trace
-##   as shown, a file's own reverse-all counted. The write is one request: an edits write for a
-##   remembered content at its revision, a content made for a file with none; another
-##   program's write to one file first takes the step back in every file and nothing is bound;
-##   a write made binds the files to the revisions written.
-## - 5000 sources: one check job, the step made and its one request built on the UI thread in
-##   well under a frame, the request of 5000 made contents written in one store task under 1 s.
+##   file, while a file has a newer step of its own. The edit is made in the step that asks it:
+##   no job reads the files again. A file rewritten after the gather read it still takes the
+##   edit, stored for the identity the gather read. One being checked, or not known to be the
+##   content whose edits are remembered, refuses it before anything is changed. Reverse-all
+##   reverses each gathered trace as shown, a file's own reverse-all counted. The write is one
+##   request: an edits write for a remembered content at its revision, a content made for a file
+##   with none; another program's write to one file first takes the step back in every file and
+##   nothing is bound; a write made binds the files to the revisions written.
+## - 5000 sources: no job, the step made and its one request built on the UI thread in well
+##   under a frame, the request of 5000 made contents written in one store task under 1 s.
 ## - The program: an edit on a real gather reaches the source files never opened in the run,
 ##   Undo and Redo on the gather act in each, a source opened alone shows the gather's edit and
 ##   undoes it there; a later run's gather shows what was kept. Another viewSEG's write to one
-##   source first refuses the whole edit and the gather says which file; a source rewritten on
-##   disk refuses the edit, naming it; two files opened in the run with nothing remembered get
-##   a content each in the one request; with the records database unavailable, the edit is
-##   kept for the session.
+##   source first refuses the whole edit and the gather says which file. A source rewritten on
+##   disk after the gather read it does not show the edit when opened; an unchanged one does.
+##   A source open in a panel takes the edit in memory and in the one request, so its own next
+##   write keeps it. The edit is applied in the step that asks it: no re-read job, and opening
+##   a source afterwards cannot apply it late. Two files opened in the run with nothing
+##   remembered get a content each in the one request; with the records database unavailable,
+##   the edit is kept for the session.
 ##
 ## Seen to fail: with an agent's gather edit written (the send not skipped when `keeps` is
 ## false), "an agent's gather edit sent a write"; with a file left out of `taken`, "the
@@ -28,29 +32,31 @@
 ## unchanged bound file is written", "an empty new file is written", "an unchanged bound file
 ## not open is written" or "a file with nothing kept is written".
 ## Seen to fail: with every gather edit refused as before (`GatherReadOnly` in `editTraces`),
-## the program's first edit on the gather, "the gather's edit controls are on while its edit
-## is checked" (no check began); with `noteStep` giving no tag, "Undone" (the undo
-## said a file had a newer step); with the newer-step test in `take` taken out, "a newer step
-## refuses the undo"; with the check job's answer not looked at, "f2 changed: refused"; with
-## `refusal`'s tests taken out one at a time, "checking refuses", "not yet known to be the file",
-## "ssChanged", "ssUnread" and "changed on disk since the gather read it"; with no refusal while
-## an edit is checked, "a second edit while one is checked is refused"; with `withdraw` not
-## called in `taken`, "f1's step is taken back"; with the gather's request not `whole`, "a's
-## exclusion was written though b's write was refused"; with every made file taking the
-## request's first content (`takeMade` matching the request alone), "b and c bound to one
-## content"; with `editsWaitTip` not asking the
-## gather, "the gather's edit controls are on while its edit is checked".
+## the program's first edit on the gather; with `noteStep` giving no tag, "Undone" (the undo
+## said a file had a newer step); with the newer-step test in `ask` taken out, "a newer step
+## refuses the undo"; with the edit still refused when a file was rewritten after the gather
+## read it, "a rewrite after the gather read is not a refusal"; with `refusal`'s tests taken
+## out one at a time, "checking refuses", "not yet known to be the file", "ssChanged",
+## "ssUnread" and "changed on disk since the gather read it"; with `withdraw` not called in
+## `taken`, "f1's step is taken back"; with the gather's request not `whole`, "a's exclusion
+## was written though b's write was refused"; with every made file taking the request's first
+## content (`takeMade` matching the request alone), "b and c bound to one content"; with the
+## open file left out of the request, "the open source was left out of the gather's write";
+## with the edit applied only after a re-read, "the edit was not applied in the step that
+## asked it"; with the disk-change sentence left off the message, "will not take it".
 
 import std/[atomics, monotimes, options, os, sequtils, strutils, tables, times]
 import std/importutils
 import parseSEG
-import viewSEG/core/[command, edits, identity, inbox, jobs, receivergather, session, state]
+import viewSEG/core/[command, edits, identity, jobs, receivergather, session]
+import viewSEG/core/state {.all.}
 import viewSEG/core/app/[gatheredits, gathersources]
 import viewSEG/core/records/[queries, storeprotocol, storethread]
 import viewSEG/view/editwait
 import utils/[fixtures, gatherfiles, records, waiting]
 
 privateAccess(AppState)
+privateAccess(Bound)
 
 const
   Samples = 16
@@ -70,44 +76,30 @@ proc looksOf(paths: openArray[string]; standing = ssNothing): seq[SourceLook] =
     result.add SourceLook(path: p, traces: 30, identity: id, modified: modified,
       standing: standing)
 
-proc checked(inbox: var Inbox): Msg =
-  ## The check job's answer.
-  var mail: seq[Msg]
-  doAssert waitUntil((inbox.drainInto(mail); mail.anyIt(it.kind == mkGatherChecked))),
-    "the check job did not answer"
-  for m in mail:
-    if m.kind == mkGatherChecked: result = m
-
 proc run(ge: var GatherEdits; cmd: Command; s: Session; looks: seq[SourceLook];
-    edits: var Table[string, FileEdits]; jobs: Jobs; inbox: var Inbox;
-    facts: seq[SourceFacts] = @[]; paths: var seq[string]): string =
-  ## Asks `cmd` on gather `s` and takes the check's answer: what it said.
+    edits: var Table[string, FileEdits]; facts: seq[SourceFacts] = @[];
+    paths: var seq[string]): string =
+  ## Asks `cmd` on gather `s`: what it said. The edit is made in this call, or refused.
   let facts = if facts.len > 0: facts else: newSeq[SourceFacts](looks.len)
-  let why = ge.ask(cmd, s, looks, facts, 2.0, true, jobs, inbox.poster)
-  if why.len > 0: return "refused: " & why
-  doAssert ge.busy.len > 0, "an edit being checked is said"
-  doAssert ge.ask(cmd, s, looks, facts, 2.0, true, jobs, inbox.poster) == ge.busy,
-    "a second edit while one is checked is refused"
-  let m = inbox.checked
   var keys: seq[string]
   for look in looks: keys.add look.path
-  doAssert ge.plannedAs(m.job), "the answer names its job"
-  result = ge.take(m.job, m, looks, keys, edits, paths)
+  var refused: bool
+  let said = ge.ask(cmd, s, looks, facts, 2.0, true, keys, edits, paths, refused)
+  if refused: return "refused: " & said
+  said
 
 proc module(dir: string) =
   let paths = @[dir / "f0.sgy", dir / "f1.sgy", dir / "f2.sgy"]
   for i, p in paths: smallFile(p, char(ord('a') + i))
   let s = gatherSession([0, 1, 2]) # trace g from file g, its trace shotTrace(g) there
   var looks = looksOf(paths)
-  var jobs = initJobs()
-  var inbox = initInbox()
   var ge = GatherEdits()
   var edits = initTable[string, FileEdits]()
   var changed: seq[string]
   let (t0, t1, t2) = (shotTrace(0), shotTrace(1), shotTrace(2))
   block oneStepEach:
     let said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true,
-      edited: @[s.base + 0, s.base + 1]), s, looks, edits, jobs, inbox, paths = changed)
+      edited: @[s.base + 0, s.base + 1]), s, looks, edits, paths = changed)
     doAssert said.startsWith("Edited on the receiver gather"), said
     doAssert changed == paths[0 .. 1], $changed
     doAssert edits[paths[0]].has(teKilled, t0) and edits[paths[1]].has(teKilled, t1)
@@ -115,55 +107,56 @@ proc module(dir: string) =
     doAssert ge.undoText(s.path).len > 0 and ge.busy.len == 0
   block undoRedo:
     changed.setLen 0
-    var said = ge.run(Command(kind: ckUndoEdit), s, looks, edits, jobs, inbox, paths = changed)
+    var said = ge.run(Command(kind: ckUndoEdit), s, looks, edits, paths = changed)
     doAssert said.startsWith("Undone"), said
     doAssert not edits[paths[0]].has(teKilled, t0), "undo: f0 is killed"
     doAssert not edits[paths[1]].has(teKilled, t1), "undo: f1 is killed"
-    said = ge.run(Command(kind: ckRedoEdit), s, looks, edits, jobs, inbox, paths = changed)
+    said = ge.run(Command(kind: ckRedoEdit), s, looks, edits, paths = changed)
     doAssert said.startsWith("Redone"), said
     doAssert edits[paths[0]].has(teKilled, t0) and edits[paths[1]].has(teKilled, t1)
   block newerStepRefuses:
     discard edits[paths[1]].change(teExcluded, [0], true) # (f1 opened alone: a newer step)
-    var said = ge.run(Command(kind: ckUndoEdit), s, looks, edits, jobs, inbox, paths = changed)
+    var said = ge.run(Command(kind: ckUndoEdit), s, looks, edits, paths = changed)
     doAssert "f1.sgy has a newer edit step" in said, "a newer step refuses the undo: " & said
     doAssert edits[paths[0]].has(teKilled, t0), "nothing changed in f0"
     discard edits[paths[1]].undo()
-    said = ge.run(Command(kind: ckUndoEdit), s, looks, edits, jobs, inbox, paths = changed)
+    said = ge.run(Command(kind: ckUndoEdit), s, looks, edits, paths = changed)
     doAssert said.startsWith("Undone") and not edits[paths[0]].has(teKilled, t0), said
-  block changedOnDisk:
+  block storedForReadIdentity:
+    # f2 rewritten after the looks were taken: no re-read, so the edit is made for the
+    # identity the gather read. Seen to fail when the re-read still refused the edit.
     smallFile(paths[2], 'z')
     let said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 2]),
-      s, looks, edits, jobs, inbox, paths = changed)
-    doAssert "f2.sgy" in said and "changed on disk" in said, "f2 changed: refused: " & said
-    doAssert paths[2] notin edits or not edits[paths[2]].has(teKilled, t2)
+      s, looks, edits, paths = changed)
+    doAssert said.startsWith("Edited"), "a rewrite after the gather read is not a refusal: " & said
+    doAssert edits[paths[2]].has(teKilled, t2), "f2's edit was not stored for the identity read"
     looks = looksOf(paths) # (gathered again)
   block refusedBeforeAnyJob:
     var facts = newSeq[SourceFacts](3)
     facts[0] = SourceFacts(opened: true, same: true, wait: "f0.sgy is being checked")
-    let before = jobs.list.len
     var said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 0]),
-      s, looks, edits, jobs, inbox, facts, changed)
+      s, looks, edits, facts, changed)
     doAssert said == "refused: its edits wait: f0.sgy is being checked", "checking refuses: " &
       said
     var unconfirmed = looks
     unconfirmed[1].standing = ssUnconfirmed
     said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 1]),
-      s, unconfirmed, edits, jobs, inbox, paths = changed)
+      s, unconfirmed, edits, paths = changed)
     doAssert "not yet known to be the file its edits were kept for" in said, said
     for (standing, words) in [(ssChanged, "has changed on disk since its edits were kept"),
         (ssUnread, "what is remembered of f1.sgy is not known")]:
       unconfirmed[1].standing = standing
       said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 1]),
-        s, unconfirmed, edits, jobs, inbox, paths = changed)
+        s, unconfirmed, edits, paths = changed)
       doAssert words in said, $standing & ": " & said
     facts[0] = SourceFacts(opened: true, same: false)
     said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 0]),
-      s, looks, edits, jobs, inbox, facts, changed)
+      s, looks, edits, facts, changed)
     doAssert "f0.sgy has changed on disk since the gather read it" in said, said
-    doAssert jobs.list.len == before, "a refused edit started a job"
+    doAssert ge.busy.len == 0, "a refused edit left a write under way"
   block reverseAll:
     discard edits[paths[0]].setAllReversed(true) # (f0 reversed as a whole already)
-    let said = ge.run(Command(kind: ckReverseAll, reverse: true), s, looks, edits, jobs, inbox,
+    let said = ge.run(Command(kind: ckReverseAll, reverse: true), s, looks, edits,
       paths = changed)
     doAssert changed == paths[1 .. 2], said & " " & $changed
     doAssert edits[paths[0]].effectivelyReversed(t0) and edits[paths[1]].has(teReversed, t1) and
@@ -249,7 +242,7 @@ proc module(dir: string) =
     (mine[0].content, mine[0].revision) = (ContentId(11), 2'i64)
     changed.setLen 0
     let said = ge2.run(Command(kind: ckEdit, edit: teExcluded, on: true,
-      edited: @[s.base + 0, s.base + 1]), s, mine, edits2, jobs, inbox, paths = changed)
+      edited: @[s.base + 0, s.base + 1]), s, mine, edits2, paths = changed)
     doAssert said.startsWith("Edited"), said
     var opened = newSeq[OpenedWrite](3)
     opened[1].kind = okApart
@@ -268,21 +261,20 @@ proc module(dir: string) =
     var ge2 = GatherEdits()
     var edits2 = initTable[string, FileEdits]()
     changed.setLen 0
-    let why = ge2.ask(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 2]),
-      s, looks, newSeq[SourceFacts](looks.len), 2.0, false, jobs, inbox.poster)
-    doAssert why.len == 0, why
-    let m = inbox.checked
     var keys: seq[string]
     for look in looks: keys.add look.path
-    discard ge2.take(m.job, m, looks, keys, edits2, changed)
+    var refused: bool
+    let why = ge2.ask(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 2]),
+      s, looks, newSeq[SourceFacts](looks.len), 2.0, false, keys, edits2, changed, refused)
+    doAssert not refused and why.startsWith("Edited"), why
+    doAssert "saved in the background" notin why, "an agent's edit was said to be saved: " & why
     doAssert not ge2.writesKept, "an agent's gather edit would be written"
     doAssert edits2[paths[2]].has(teKilled, t2) and
       not edits2[paths[2]].keptOf(t2).contains(teKilled)
-  jobs.stop()
 
 proc manySources(dir: string) =
-  ## 5000 sources, every trace edited: one job, the UI's share in well under a frame, the one
-  ## request written in one store task under 1 s.
+  ## 5000 sources, every trace edited: no job, the step and its one request built on the UI
+  ## thread in well under a frame, the request written in one store task under 1 s.
   const N = 5000
   createDir(dir)
   var paths: seq[string]
@@ -293,26 +285,18 @@ proc manySources(dir: string) =
     order.add i
   let s = gatherSession(order)
   let looks = looksOf(paths)
-  var jobs = initJobs()
-  var inbox = initInbox()
   var ge = GatherEdits()
   var edits = initTable[string, FileEdits]()
-  let jobsBefore = jobs.list.len
-  var t = getMonoTime()
-  doAssert ge.ask(Command(kind: ckReverseAll, reverse: true), s, looks,
-    newSeq[SourceFacts](N), 2.0, true, jobs, inbox.poster).len == 0
-  let askMs = (getMonoTime() - t).inMilliseconds
-  doAssert jobs.list.len - jobsBefore == 1, "one job checks every source"
-  let m = inbox.checked
   var keys = paths
   var changed: seq[string]
-  t = getMonoTime()
-  let said = ge.take(m.job, m, looks, keys, edits, changed)
-  let takeMs = (getMonoTime() - t).inMilliseconds
+  var refused: bool
+  var t = getMonoTime()
+  let said = ge.ask(Command(kind: ckReverseAll, reverse: true), s, looks,
+    newSeq[SourceFacts](N), 2.0, true, keys, edits, changed, refused)
   var entries: seq[WriteEntry]
   let ops = ge.writeOps(changed, looks, keys, newSeq[OpenedWrite](N), edits, entries)
   let uiMs = (getMonoTime() - t).inMilliseconds
-  doAssert changed.len == N and ops.len == N, said
+  doAssert not refused and changed.len == N and ops.len == N, said
   let config = dir / "db.vsdb"
   var box = initInbox()
   let th = newStoreThread(box.poster)
@@ -328,16 +312,13 @@ proc manySources(dir: string) =
   let storeMs = (getMonoTime() - t).inMilliseconds
   doAssert ans.kind == akOk and ans.results.allIt(it.failed.len == 0 and
     it.edits.outcome == ewWritten), "the 5000 writes were not all made"
-  echo "5000 sources: ask ", askMs, " ms, take ", takeMs, " ms, take and request ", uiMs,
-      " ms (UI thread), store ",
-    storeMs, " ms"
+  echo "5000 sources: the step ", uiMs, " ms (UI thread), store ", storeMs, " ms"
   when defined(release): # (as the program is built; a debug build is several times slower)
-    doAssert askMs + uiMs < 33, "the UI thread's share took " & $(askMs + uiMs) & " ms"
+    doAssert uiMs < 33, "the UI thread's share took " & $uiMs & " ms"
   else:
-    doAssert askMs + uiMs < 500, "the UI thread's share took " & $(askMs + uiMs) & " ms"
+    doAssert uiMs < 500, "the UI thread's share took " & $uiMs & " ms"
   doAssert storeMs < 1000, "the store task took " & $storeMs & " ms"
   th.stop()
-  jobs.stop()
 
 # ----------------------------------------------------------------- the program ---
 
@@ -444,8 +425,6 @@ proc onGather(st: var AppState; g: Session; edit: TraceEdit; on: bool; names: op
   for n in names: ids.add g.base + g.indexOf(n)
   st.apply Command(kind: ckEdit, panel: MainPanel, edit: edit, edited: ids, on: on,
     origin: origin)
-  doAssert "being checked" in st.editsWaitTip(g.path), "the gather's edit controls are on " &
-    "while its edit is checked"
   doAssert st.settle(st.gatherEditsWait(g.path).len == 0 and st.allWritten and
     st.jobs.active.len == 0), "the gather's edit did not end: " & st.gatherEditsWait(g.path)
 
@@ -529,13 +508,25 @@ proc program(fx: Fixtures) =
       o.shutdown()
     doAssert st.settle(bAt in st.editsAt(g.path).shown.lists[teKilled]),
       "the gather shows b's edits as kept now: " & $st.editsAt(g.path).shown
-    # c rewritten on disk: an edit of its trace is refused, naming it
+    # c rewritten on disk after the gather read it: the edit is stored for that content.
+    # Opening the rewritten file does not show it; an unchanged file does.
+    # Seen to fail when the re-read refused the whole edit.
     shotFile(c, 3, Time0 + 100, extra = 0.5)
     let before = st.log.len
-    st.onGather(g, teKilled, true, ["c-shot3.sgy", "a-shot1.sgy"])
-    doAssert st.log.len > before and "c-shot3.sgy" in st.lastText and
-      "changed on disk" in st.lastText, st.lastText
-    doAssert st.editsAt(a).keptOf(AtStation) == {teKilled, teReversed}, "nothing changed in a"
+    st.onGather(g, teExcluded, true, ["c-shot3.sgy", "a-shot1.sgy"])
+    doAssert st.log.len > before, st.lastText
+    doAssert st.log.anyIt("saved in the background" in it.text and "will not take it" in it.text),
+      st.lastText
+    doAssert st.editsAt(a).has(teExcluded, AtStation), "unchanged a was not edited"
+    block opened:
+      var o = start(config)
+      o.openFile(a)
+      doAssert o.editsAt(a).has(teExcluded, AtStation),
+        "unchanged a does not show the edit"
+      o.openFile(c)
+      doAssert not o.editsAt(c).has(teExcluded, AtStation),
+        "rewritten c shows an edit stored for the content the gather read"
+      o.shutdown()
     st.shutdown()
   block newFiles:
     # two files opened in this run with nothing remembered: each gets its own content, made
@@ -694,6 +685,113 @@ proc program(fx: Fixtures) =
       st.editsAt(c).has(teKilled, AtStation) and st.allWritten),
       "redo after a refusal: " & st.lastText
     st.shutdown()
+  block appliedInTheStep:
+    # The edit is applied before the call returns: no re-read job, so a file opened
+    # afterwards cannot be edited while it is being checked. Seen to fail when the
+    # edit waited for a check job.
+    let cfg = fx.dir / "config-step"
+    var st = start(cfg)
+    st.openFile(d)
+    st.joinSurvey(fx)
+    var g = st.gather(dir)
+    let before = st.gatherWrites
+    st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[
+      g.base + g.indexOf("b-shot2.sgy")], on: true)
+    doAssert st.editsAt(b).has(teKilled, AtStation),
+      "the edit was not applied in the step that asked it"
+    doAssert st.gatherWrites == before + 1, "the write was not sent in that step"
+    doAssert not st.jobs.list.anyIt(it.spec.title.startsWith("Check the files")),
+      "a re-read job was started"
+    doAssert "saved in the background" in st.lastText and "will not take it" in st.lastText,
+      st.lastText
+    doAssert st.settle(st.allWritten)
+    st.shutdown()
+  block openKeepsNextWrite:
+    # A source open and confirmed takes the edit in memory and in the one request, so
+    # its own next write keeps it. Seen to fail when the open file was left out.
+    let cfg = fx.dir / "config-open"
+    block remember:
+      var st = start(cfg)
+      st.openFile(a)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+        edited: @[st.sessions[^1].base + AtStation], on: true)
+      doAssert st.settle(st.allWritten)
+      st.shutdown()
+    var st = start(cfg)
+    st.openFile(d)
+    st.joinSurvey(fx)
+    var g = st.gather(dir)
+    let side = st.addPanel()
+    st.apply Command(kind: ckShowFile, panel: side, path: a)
+    let sk = st.findPanel(side)
+    doAssert st.settle(sk >= 0 and st.shownFile(sk) >= 0 and
+      st.sessions[st.shownFile(sk)].diskPath == a and
+      st.remembering(a).state == rsConfirmed and not st.remembering(a).looking),
+      "a was not confirmed: " & $st.remembering(a).state & " " & st.lastText
+    let before = st.gatherWrites
+    st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[
+      g.base + g.indexOf("a-shot1.sgy"), g.base + g.indexOf("b-shot2.sgy")], on: true)
+    let content = st.remembering(a).content
+    doAssert int64(content) in st.bound and st.bound[int64(content)].writing != NoRequest,
+      "the open source was left out of the gather's write (" & $st.remembering(a).state &
+      ", " & st.lastText & ")"
+    doAssert st.editsAt(a).has(teReversed, AtStation)
+    doAssert st.gatherWrites == before + 1, "the open source was a second write"
+    doAssert st.settle(st.allWritten and st.gatherEditsWait(g.path).len == 0)
+    let base = st.showShot(a)
+    st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded,
+      edited: @[base + AtStation], on: true)
+    doAssert st.settle(st.allWritten)
+    st.shutdown()
+    var o = start(cfg)
+    o.openFile(a)
+    doAssert o.editsAt(a).has(teReversed, AtStation), "a's own write dropped the gather edit"
+    doAssert o.editsAt(a).has(teExcluded, AtStation)
+    o.openFile(b)
+    doAssert o.editsAt(b).has(teReversed, AtStation), "the closed source was not stored"
+    o.shutdown()
+  block checkedRefusesWhole:
+    # A source being checked when the edit is asked refuses the whole edit. Nothing is
+    # written, and the edit is not applied after the check ends.
+    let cfg = fx.dir / "config-checking"
+    var st = start(cfg)
+    try:
+      st.openFile(d)
+      st.joinSurvey(fx)
+      var g = st.gather(dir)
+      laneHold.close()
+      discard st.jobs.submit(JobSpec(title: "Holds the lane", lane: jlInteractive),
+        proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}:
+          laneHold.waitAt(ctx))
+      let side = st.addPanel()
+      st.apply Command(kind: ckShowFile, panel: side, path: b)
+      afterHold.close()
+      discard st.jobs.submit(JobSpec(title: "Holds after the open", lane: jlInteractive),
+        proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}:
+          afterHold.waitAt(ctx))
+      laneHold.open()
+      doAssert waitUntil(st.jobs.list.anyIt(it.spec.title == "Holds after the open" and
+        it.state == jsRunning)), "the second holder did not take the lane"
+      doAssert st.settle(st.jobs.list.anyIt(it.spec.title.startsWith(
+        "Look up what is remembered about") and it.state == jsQueued)),
+        "the lookup was not queued"
+      doAssert "being checked" in st.editsWaitTip(b), st.editsWaitTip(b)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[
+        g.base + g.indexOf("b-shot2.sgy"), g.base + g.indexOf("a-shot1.sgy")], on: true)
+      doAssert "being checked" in st.lastText and "b-shot2.sgy" in st.lastText, st.lastText
+      doAssert st.gatherSteps(g.path).undo.len == 0, "a refused edit made a step"
+      doAssert not st.editsAt(a).has(teKilled, AtStation)
+      doAssert not st.editsAt(b).has(teKilled, AtStation)
+      afterHold.open()
+      doAssert st.settle(st.decided(b) and st.jobs.active.len == 0)
+      doAssert not st.editsAt(b).has(teKilled, AtStation), "the refused edit was applied later"
+      doAssert not st.editsAt(a).has(teKilled, AtStation)
+    finally:
+      laneHold.open()
+      afterHold.open()
+      st.shutdown()
 
 proc main*() =
   let dir = getTempDir() / "tgatheredits-" & $getCurrentProcessId()
