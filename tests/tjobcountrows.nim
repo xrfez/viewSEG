@@ -8,6 +8,8 @@
 ## Seen to fail when a sliced trace could use a timed match with different or missing keys.
 ## Seen to fail with the workspace in SQLite's own temporary storage (`openTemporary`, TEMP
 ## tables: no file in the scratch folder), and without its configured cache size.
+## The spill file's size is read through a handle (`getFileInfo`): Windows' directory entry
+## (`getFileSize`) keeps a file's old size while another handle writes it.
 ## Seen to fail when an all-NaN first copy kept its place over a finite RMS copy.
 ## Seen to fail when the component plan omitted codes outside the named groups.
 ## Seen to fail when two reshoots at one point could establish a source component.
@@ -81,7 +83,7 @@ proc main*() =
       doAssert payload.step() and payload.columnInt(0) == 600 and
         payload.columnInt(1) == 2_457_600, "workspace preserves data past its cache target"
       let files = workspaceFiles()
-      doAssert files.len == 1 and getFileSize(files[0]) > 64 * 1024,
+      doAssert files.len == 1 and getFileInfo(files[0]).size > 64 * 1024,
         "the workspace must spill to a file in the scratch folder: " & $files
     doAssert workspaceFiles().len == 0, "the workspace file must go with the build"
     doAssertRaises(StoreError):

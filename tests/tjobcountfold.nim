@@ -5,6 +5,8 @@
 ## in-grid records (instead of the record listed first), and with either the effective trace-kill check
 ## or the workspace limit removed, and with the spill in an unnamed SQLite temporary (no file
 ## in the scratch folder; also with ":memory:").
+## The spill file's size is read through a handle (`getFileInfo`): Windows' directory entry
+## (`getFileSize`) keeps a file's old size while another handle writes it.
 
 import std/[assertions, importutils, os, tables, times]
 import parseSEG
@@ -244,7 +246,7 @@ proc main*() =
       fresh.shot = shot
       reduced.add(fresh)
     let files = spillFiles()
-    doAssert files.len == 1 and getFileSize(files[0]) > 64 * 1024,
+    doAssert files.len == 1 and getFileInfo(files[0]).size > 64 * 1024,
       "the spill must write its pages to a file in the scratch folder: " & $files
     reduced.add(placed)
     placed.shot = 1
