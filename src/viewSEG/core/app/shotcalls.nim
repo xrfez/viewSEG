@@ -1,54 +1,63 @@
-## The fold a shot-table write moves, asked on the worker, not the UI thread.
+## The calls and the fold a shot-table write moves, found on the worker, not the UI thread.
 ##
-## The UI holds only the relation records (`shotCallSource`). The worker reads the job's
-## stored grid (`countedGrid`) and the survey files' station positions, the first listed
-## of a line and point, a station move replacing that position, and places each call at
-## the midpoint as the add does (D440, D445).
+## The UI thread gives the write a `ShotCallSource`: the relation records and the survey
+## join a job-count Add places its traces with (`joinedsurvey`), each a `ref` it keeps
+## until the job ends. The worker reads them in place (`reader`) and nothing else of the
+## survey: a layer that comes or goes while it runs changes nothing. It finds each moved
+## shot's calls (`jobcountstatus.callsFor`), reads the job's stored grid (`countedGrid`)
+## and gives each call its bin as the add does (D440, D445): the join places a key of the
+## shot's stored line, point and index and the receiver's line and point, and the bin is
+## the midpoint's (`placeCalls`). There is no other position step: a station move is not
+## applied, as the add's fold applies none.
 
-import std/[math, tables]
+import std/math
 import parseSEG
 import processSEG/stack/binning
-import ../[stationmoves, survey]
+import ../[jobs, joinedsurvey]
 import ../records/[foldread, jobcountstatus, storeprotocol, storethread]
 
-proc putFirst(into: var Table[(float64, float64), Coordinates]; line, point, x, y: float64) =
-  if line != line or point != point or abs(x) >= Inf or abs(y) >= Inf: return
-  let k = stationKey(line, point, 0)
-  let key = (k.line, k.point)
-  if key notin into: into[key] = Coordinates(x: x, y: y)
+type
+  ShotCallSource* = object
+    ## What a write's worker finds and places calls with, held on the UI thread until the
+    ## job ends: the project's relation records (`x`, `o`; nil: none) and the survey join
+    ## (`join`; nil: no call gets a bin), shared and not changed. A job reads it through
+    ## `reader`, so it shares no `ref` with the UI thread.
+    x*, o*: ref SurveyGeometry
+    join*: JoinedSurvey
 
-proc applyMoves(into: var Table[(float64, float64), Coordinates]; moves: StationMoves) =
-  if moves.len == 0: return
-  for key, pos in into.mpairs:
-    let moved = moves.movedPosition(stationKey(key[0], key[1], 0), NaN)
-    if moved.isSome and abs(moved.get.x) < Inf and abs(moved.get.y) < Inf:
-      pos = Coordinates(x: moved.get.x, y: moved.get.y)
+  ShotCallReader* = object
+    ## A `ShotCallSource` as a job reads it: by address.
+    x, o: ptr SurveyGeometry
+    join: ptr JoinedSurveyObj
 
-proc joinPositions*(s: ptr Survey; moves: StationMoves):
-    tuple[sources, receivers: Table[(float64, float64), Coordinates]] =
-  ## Survey-file stations, index dropped, first listed kept, then a station move.
-  ## Nil survey: empty tables (a write that already named positions keeps those).
-  result.sources = initTable[(float64, float64), Coordinates]()
-  result.receivers = initTable[(float64, float64), Coordinates]()
-  if s == nil: return
-  let layers = s[].layers
-  for i in 0 ..< layers.len:
-    if layers[i].origin == loSurveyFile:
-      let sources = layers[i].points[prSource]
-      for k in 0 ..< sources.len:
-        if sources.station[k].known:
-          result.sources.putFirst(sources.station[k].line, sources.station[k].point,
-            sources.index.x(k), sources.index.y(k))
-      let receivers = layers[i].points[prReceiver]
-      for k in 0 ..< receivers.len:
-        let code = if layers[i].receiverCode.len > 0: layers[i].receiverCode[k] else: 0'u16
-        if receivers.station[k].known and code != SeveralCodes:
-          result.receivers.putFirst(receivers.station[k].line, receivers.station[k].point,
-            receivers.index.x(k), receivers.index.y(k))
-      for row in layers[i].codedRows:
-        result.receivers.putFirst(row.station.line, row.station.point, row.x, row.y)
-  result.sources.applyMoves(moves)
-  result.receivers.applyMoves(moves)
+func reader*(src: ShotCallSource): ShotCallReader =
+  ## `src` for a job; the caller keeps `src` alive until the job ends.
+  ShotCallReader(x: (if src.x.isNil: nil else: addr src.x[]),
+    o: (if src.o.isNil: nil else: addr src.o[]),
+    join: (if src.join.isNil: nil else: addr src.join[]))
+
+proc binOf(survey: SurveyGeometry; binning: Binning; flip: ShotFlip; call: CalledStation): int =
+  ## The bin of `flip`'s trace at `call`, at the survey's positions alone; -1 for none.
+  var k = TraceKeys(srcLine: flip.line, srcPoint: flip.point, srcIndex: flip.index,
+    rcvLine: call.line, rcvPoint: call.point, status: tsLive, srcX: NaN, srcY: NaN,
+    rcvX: NaN, rcvY: NaN)
+  discard k.applySurvey(survey)
+  if abs(k.srcX) < Inf and abs(k.srcY) < Inf and abs(k.rcvX) < Inf and abs(k.rcvY) < Inf:
+    binning.binAt(k.srcX * 0.5 + k.rcvX * 0.5, k.srcY * 0.5 + k.rcvY * 0.5)
+  else: -1
+
+proc placeCalls*(calls: var ShotCallSet; flips: openArray[ShotFlip]; grid: int64;
+    binning: Binning; survey: SurveyGeometry) =
+  ## Names `grid` (a `job_grid.id` above 0, laid as `binning`) on `calls` and gives each
+  ## call of `calls.shots[i]`, the calls of `flips[i]` (`callsFor`), its bin: the midpoint of
+  ## the positions `survey` gives the shot's station at its stored index and the receiver's
+  ## line and point, as the add places a trace. A call the survey does not place, or places
+  ## outside the grid, keeps no bin.
+  doAssert calls.shots.len == flips.len, "calls that are not those of the flips"
+  calls.grid = grid
+  for i, flip in flips:
+    for c in calls.shots[i].viaX.mitems: c.bin = binOf(survey, binning, flip, c)
+    for c in calls.shots[i].viaO.mitems: c.bin = binOf(survey, binning, flip, c)
 
 proc countedGrid*(access: RecordsAccess): tuple[id: int64; binning: Binning] =
   ## The job's stored grid, or id 0 when the store has none or does not answer.
@@ -65,8 +74,16 @@ proc countedGrid*(access: RecordsAccess): tuple[id: int64; binning: Binning] =
     firstInline = g.firstInline, firstCrossline = g.firstCrossline)
 
 proc callsWithFold*(access: RecordsAccess; src: ShotCallReader; flips: openArray[ShotFlip];
-    survey: ptr Survey; moves: StationMoves): ShotCallSet {.gcsafe.} =
-  ## `callsFor` with the stored grid and the survey join's positions when `src` has none.
+    ctx: JobContext): ShotCallSet {.gcsafe.} =
+  ## The calls of `flips` in `src`'s relation records, each with its bin on the job's stored
+  ## grid when the store has one and `src` holds a join with relations (`placeCalls`). The
+  ## join's geometry is made here once for every job of the same survey (`joinedGeometry`); a
+  ## cancel while it is made raises.
+  result = callsFor(src.x, src.o, flips)
+  if src.join == nil: return
   let g = access.countedGrid
-  let pos = joinPositions(survey, moves)
-  callsFor(src, flips, g.id, g.binning, pos.sources, pos.receivers)
+  if g.id <= 0: return
+  let survey = joinedGeometry(src.join, ctx)
+  if survey != nil:
+    {.cast(gcsafe).}:
+      result.placeCalls(flips, g.id, g.binning, survey[])

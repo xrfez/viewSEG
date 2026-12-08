@@ -9,10 +9,11 @@
 ##
 ## What a shot calls is found on a worker (`callsFor`): the receivers its template
 ## names at its station, by the X records for a shot-gather job and by the O records
-## for a receiver-gather job, each with its bin on the job's fold grid. When the
-## source names no grid, the worker reads the stored one (`callsWithFold`). The store
-## names the measured shots a write moves (`flipsOf`); a write that does not carry
-## calls for each of them writes nothing and names them (`missingCalls`).
+## for a receiver-gather job. The worker gives each call its bin on the job's stored
+## fold grid, at the position the survey join gives the shot's stored station and
+## index (`app/shotcalls`). The store names the measured shots a write moves
+## (`flipsOf`); a write that does not carry calls for each of them writes nothing and
+## names them (`missingCalls`).
 ##
 ## A move is exact where the shot's own totals determine it; otherwise the count
 ## stays and the called receivers carry the estimate in their errors (D323, D324):
@@ -43,7 +44,6 @@
 
 import std/[math, sets, tables]
 import parseSEG
-import processSEG/stack/binning
 import ../store/db
 import ./jobcounterrors
 
@@ -56,9 +56,11 @@ type
 
   ShotFlip* = object
     ## A measured shot a write turns void or removes (`toValid` false), or turns
-    ## valid (true), with its stored source station (NaN when it has none).
+    ## valid (true), with its stored source station (NaN when it has none) and that
+    ## station's index (0 when the shot table has none).
     time*: int64
     line*, point*: float64
+    index*: int16
     toValid*: bool
 
   CalledStation* = object
@@ -82,24 +84,6 @@ type
     grid*: int64
     shots*: seq[ShotCalls]
     failAfter*: int
-
-  ShotCallSource* = object
-    ## What a write's worker finds calls in, held on the UI thread until the job ends:
-    ## the project's relation records (`x`, `o`; nil: none), shared and not changed,
-    ## and the fold grid's `job_grid.id` with its `binning` and the station positions in
-    ## its basis, by line and point (`grid` 0: no fold). A job reads it through
-    ## `reader`, so it shares no `ref` with the UI thread.
-    x*, o*: ref SurveyGeometry
-    grid*: int64
-    binning*: Binning
-    sources*, receivers*: Table[(float64, float64), Coordinates]
-
-  ShotCallReader* = object
-    ## A `ShotCallSource` as a job reads it: the relation records by address.
-    x, o: ptr SurveyGeometry
-    grid: int64
-    binning: Binning
-    sources, receivers: Table[(float64, float64), Coordinates]
 
   Moved* = object
     ## A measured figure of a row: its S column, R column and error column (the
@@ -144,32 +128,18 @@ func sameCoordinate(a, b: float64): bool {.inline.} =
 
 # ---------------------------------------------------------------- worker ---
 
-func reader*(src: ShotCallSource): ShotCallReader =
-  ## `src` for a job; the caller keeps `src` alive until the job ends.
-  ShotCallReader(x: (if src.x.isNil: nil else: addr src.x[]),
-    o: (if src.o.isNil: nil else: addr src.o[]), grid: src.grid, binning: src.binning,
-    sources: src.sources, receivers: src.receivers)
-
 proc addCall(into: var seq[CalledStation]; seen: var HashSet[(float64, float64)];
     line, point: float64) =
   if hasStation(line, point):
     let k = keyOf(line, point)
     if not seen.containsOrIncl(k): into.add CalledStation(line: k[0], point: k[1])
 
-proc placeBins(src: ShotCallReader; shot: ShotCalls; calls: var seq[CalledStation]) =
-  let s = src.sources.getOrDefault(keyOf(shot.line, shot.point),
-    Coordinates(x: NaN, y: NaN))
-  for c in calls.mitems:
-    let r = src.receivers.getOrDefault((c.line, c.point), Coordinates(x: NaN, y: NaN))
-    if abs(s.x) < Inf and abs(s.y) < Inf and abs(r.x) < Inf and abs(r.y) < Inf:
-      c.bin = src.binning.binAt(s.x * 0.5 + r.x * 0.5, s.y * 0.5 + r.y * 0.5)
-
-proc callsFor*(src: ShotCallReader; flips: openArray[ShotFlip]): ShotCallSet =
-  ## The calls of each of `flips` at its station, on the worker: the union of the X
-  ## records' receivers there (index dropped, as the template totals count them), and
-  ## the receivers whose O records call that station, each with its bin when `src`
-  ## has a grid and both positions. A flip without a station finds no call.
-  result.grid = src.grid
+proc callsFor*(x, o: ptr SurveyGeometry; flips: openArray[ShotFlip]): ShotCallSet =
+  ## The calls of each of `flips` at its station, in the order of `flips`, on the worker:
+  ## the union of the receivers the X records of `x` name there (index dropped, as the
+  ## template totals count them), and the receivers whose O records in `o` call that
+  ## station (nil: none). No call has a bin and the set names no grid. A flip without a
+  ## station finds no call.
   var at = initTable[(float64, float64), seq[int]]()
   var seenX, seenO: seq[HashSet[(float64, float64)]] = @[]
   for f in flips:
@@ -179,39 +149,22 @@ proc callsFor*(src: ShotCallReader; flips: openArray[ShotFlip]): ShotCallSet =
     if hasStation(f.line, f.point):
       at.mgetOrPut(keyOf(f.line, f.point), @[]).add result.shots.high
   if at.len == 0: return
-  if src.x != nil:
-    for rec in src.x[].records(rdSource):
-      for run in src.x[].relationRuns(rec, rdSource):
+  if x != nil:
+    for rec in x[].records(rdSource):
+      for run in x[].relationRuns(rec, rdSource):
         let shots = at.getOrDefault(keyOf(run.fixed.line, run.fixed.point))
         for i in shots:
           for n in 0 ..< run.stations:
             let st = run.station(n)
             result.shots[i].viaX.addCall(seenX[i], st.line, st.point)
-  if src.o != nil:
-    for rec in src.o[].records(rdReceiver):
-      for run in src.o[].relationRuns(rec, rdReceiver):
+  if o != nil:
+    for rec in o[].records(rdReceiver):
+      for run in o[].relationRuns(rec, rdReceiver):
         for n in 0 ..< run.stations:
           let st = run.station(n)
           if hasStation(st.line, st.point):
             for i in at.getOrDefault(keyOf(st.line, st.point)):
               result.shots[i].viaO.addCall(seenO[i], run.fixed.line, run.fixed.point)
-  if src.grid > 0:
-    for shot in result.shots.mitems:
-      src.placeBins(shot, shot.viaX)
-      src.placeBins(shot, shot.viaO)
-
-proc callsFor*(src: ShotCallReader; flips: openArray[ShotFlip]; grid: int64;
-    binning: Binning; sources, receivers: Table[(float64, float64), Coordinates]): ShotCallSet =
-  ## As `callsFor`, filling the job grid and the survey positions when `src` has none.
-  ## A grid or a position table already on `src` is kept, so a write that named its own
-  ## is not retargeted.
-  var filled = src
-  if filled.grid == 0 and grid > 0:
-    filled.grid = grid
-    filled.binning = binning
-  if filled.sources.len == 0 and sources.len > 0: filled.sources = sources
-  if filled.receivers.len == 0 and receivers.len > 0: filled.receivers = receivers
-  callsFor(filled, flips)
 
 # ----------------------------------------------------------------- store ---
 
@@ -221,8 +174,9 @@ proc gatherKind(db: Database): string =
 
 proc flipsOf*(db: Database; moves: openArray[StatusMove]): seq[ShotFlip] =
   ## The measured shots among `moves` whose credit changes, read from their stored
-  ## rows. Caller holds the transaction and asks before writing the moves.
-  let st = db.prepare("SELECT source_line, shot_point FROM job_source " &
+  ## rows (station and index). Caller holds the transaction and asks before writing
+  ## the moves.
+  let st = db.prepare("SELECT source_line, shot_point, point_index FROM job_source " &
     "WHERE time_utc_us = ?1 AND expected_receivers IS NOT NULL")
   for m in moves:
     if m.wasValid != m.isValid:
@@ -230,7 +184,9 @@ proc flipsOf*(db: Database; moves: openArray[StatusMove]): seq[ShotFlip] =
       if st.step():
         let line = if st.columnIsNull(0): NaN else: st.columnFloat(0)
         let point = if st.columnIsNull(1): NaN else: st.columnFloat(1)
-        result.add ShotFlip(time: m.time, line: line, point: point, toValid: m.isValid)
+        let index = if st.columnIsNull(2): 0'i64 else: st.columnInt(2)
+        result.add ShotFlip(time: m.time, line: line, point: point,
+          index: int16(clamp(index, 0'i64, int64(high(int16)))), toValid: m.isValid)
       st.reset()
 
 func callsAt(calls: ShotCallSet; f: ShotFlip): int =
@@ -366,15 +322,25 @@ proc receiverIdAt(db: Database; line, point: float64): int64 =
   st.bindFloat(2, point)
   result = if st.step(): st.columnInt(0) else: -1
 
-proc jobGrid(db: Database): tuple[id: int64; crosslines: int] =
-  let st = db.prepare("SELECT g.id, g.crosslines FROM job_meta m " &
-    "JOIN job_grid g ON g.id = m.grid_id WHERE m.id = 1")
-  if st.step(): result = (st.columnInt(0), int(st.columnInt(1)))
+type JobGrid = object
+  ## The job's stored grid: how a bin index becomes the line numbers its row is keyed by.
+  id: int64
+  firstInline, firstCrossline: int64
+  crosslines: int
 
-proc moveBins(db: Database; crosslines: int; shot: ShotFigures; sign: float64;
+proc jobGrid(db: Database): JobGrid =
+  let st = db.prepare("SELECT g.id, g.first_inline, g.first_crossline, g.crosslines " &
+    "FROM job_meta m JOIN job_grid g ON g.id = m.grid_id WHERE m.id = 1")
+  if st.step():
+    result = JobGrid(id: st.columnInt(0), firstInline: int64(round(st.columnFloat(1))),
+      firstCrossline: int64(round(st.columnFloat(2))), crosslines: int(st.columnInt(3)))
+
+proc moveBins(db: Database; grid: JobGrid; shot: ShotFigures; sign: float64;
     calls: openArray[CalledStation]; perCall: int) =
-  ## The shot's template fold off (or on) its bins; see the module's rules.
+  ## The shot's template fold off (or on) its bins, each bin's row found by the grid's
+  ## line numbers as the add writes them; see the module's rules.
   let nonKilled = shot.figures[NonKilled]
+  let crosslines = grid.crosslines
   if nonKilled == 0 or calls.len == 0 or crosslines <= 0: return
   var perBin = initTable[int, int]()
   for c in calls:
@@ -393,7 +359,8 @@ proc moveBins(db: Database; crosslines: int; shot: ShotFigures; sign: float64;
     "ON CONFLICT(grid_id, inline, crossline) DO UPDATE SET fold = excluded.fold, " &
     "error_fold = excluded.error_fold, balance = excluded.balance")
   for bin, receivers in perBin:
-    let (inline, crossline) = (int64(bin div crosslines), int64(bin mod crosslines))
+    let inline = grid.firstInline + int64(bin div crosslines)
+    let crossline = grid.firstCrossline + int64(bin mod crosslines)
     read.bindInt(1, inline)
     read.bindInt(2, crossline)
     var (fold, error, balance) = (0'i64, 0.0, 0.0)
@@ -597,7 +564,7 @@ proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
   let grid = db.jobGrid
   if grid.id > 0 and grid.id == calls.grid:
     for (shot, sign, called, perCall) in moved:
-      db.moveBins(grid.crosslines, shot, sign, called, perCall)
+      db.moveBins(grid, shot, sign, called, perCall)
   db.exec "UPDATE job_meta SET count_revision = count_revision + 1 WHERE id = 1"
 
 proc dropShotCredit*(db: Database) =

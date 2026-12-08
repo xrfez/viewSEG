@@ -135,9 +135,16 @@ void, or that a merge removes, comes off them, and one turned valid goes back on
 same transaction as the shot-table write (`mergeShotLog`, `editShotCell`). Which
 receivers a shot calls, and their bins on the job's grid, are found on the write's worker
 (`callsFor`: the union of the X records at the shot's station for a shot-gather job, the
-receivers whose O records call that station for a receiver-gather job). The worker reads the
-job's stored grid and the survey files' positions when the UI source has none (`callsWithFold`),
-so an import, a status edit, and its undo and redo move the fold. The store names
+receivers whose O records call that station for a receiver-gather job). The worker
+(`core/app/shotcalls`) reads the job's stored grid and places each call with the survey
+join a job-count Add places its traces with (`core/joinedsurvey`: the survey files'
+stations and X records, copied on the UI thread once for each survey and read in place by
+every job; the write holds its `ref` until its job ends), by the shot's stored line, point
+and index and the receiver's line and point (`callsWithFold`). It has no position step of
+its own and reads nothing else of the survey, so a survey file that comes or goes while it
+runs changes nothing, and an import, a status edit, and its undo and redo move the fold in
+the bins the add counted it in (a reshoot listed under another index in its own). The store
+names
 the measured shots a write moves; a write sent without their calls writes nothing and
 answers `needCalls`, and the worker asks again with them (at most `CallRounds` times).
 The shot's own totals make a move exact (present at every call or at none; a whole
@@ -145,7 +152,8 @@ template supplied moves its traces, components and fold exactly; a figure it did
 moves nothing), and each component's part row moves by the same rule (a row left all
 zeros is not stored); otherwise the receivers keep their counts and carry the estimate in their
 errors, and a partial shot's plan moves in its bins with the unknown share in each bin's
-signed balance, which the inverse change takes back. The S rows keep their figures: the
+signed balance, which the inverse change takes back. A bin's row is found by the grid's
+first inline and crossline numbers, as the add writes it. The S rows keep their figures: the
 summaries filter on the current validity. Clear shot log drops every shot's credit
 (`dropShotCredit`): the receivers' counts become unmeasured, the fold bins go, and the
 files a row lists go with them, so the same file added again counts; the plans stay.

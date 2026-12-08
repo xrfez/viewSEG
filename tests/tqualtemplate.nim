@@ -506,13 +506,13 @@ proc main*() =
       writeFile(shot, shotRows(0, 0, true), false)
       let x = surveyOf(xRec(7, "1.00", "99.00", 1, 5, 10, 1, 5))
       let js = newJoinedSurvey(x, mapSurvey())
-      let before = (scanBuilds[0].load, scanBuilds[1].load)
+      let before = (joinBuilds.load, derivedBuilds.load)
       for i in 1 .. 3:
         let r = scanOne(shot, rkShotGather, x, nil, join = QualityJoin(survey: addr js[]))
         doAssert r.receivers.totals.traces == 5, $r.receivers.totals
       # one geometry for the three scans of one survey; no O records for shot gathers
-      doAssert scanBuilds[0].load == before[0] + 1 and scanBuilds[1].load == before[1],
-        $(scanBuilds[0].load - before[0]) & " joins, " & $(scanBuilds[1].load - before[1]) &
+      doAssert joinBuilds.load == before[0] + 1 and derivedBuilds.load == before[1],
+        $(joinBuilds.load - before[0]) & " joins, " & $(derivedBuilds.load - before[1]) &
         " derivations"
       # receiver gathers on four threads: their O records derived once for the job
       var lines: seq[string] = @[]
@@ -527,7 +527,7 @@ proc main*() =
         forcedKinds(paths, rkReceiverSliced), relations = addr xs[]), paths, sink, 4)
       doAssert sink.result.sources.totals.traces == 12 and
         sink.result.sources.totals.outside == 8, $sink.result.sources.totals
-      doAssert scanBuilds[1].load == before[1] + 1, $(scanBuilds[1].load - before[1])
+      doAssert derivedBuilds.load == before[1] + 1, $(derivedBuilds.load - before[1])
 
   block the_app_makes_what_a_scan_joins_once_for_each_survey:
     withFixtures fx:

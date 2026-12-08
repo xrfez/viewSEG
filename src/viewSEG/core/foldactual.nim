@@ -347,10 +347,6 @@ func movesKey(moves: StationMoves): string =
     result.add $m.station.line & "," & $m.station.point & "," & $m.station.index & "," &
       $m.x & "," & $m.y & "," & $m.elev & "," & $m.fromTime & ";"
 
-func joinOptions*(st: AppState): JoinOptions =
-  ## The project's join options, else the session's.
-  if st.inProject: st.project.doc.options else: st.settings.join
-
 proc otherSurvey(st: AppState): bool =
   ## Whether the project has a stored survey and a survey file on the map is neither one of
   ## its copies nor one of their originals.

@@ -71,9 +71,10 @@ import std/options
 import colourmaps, geometry
 import processSEG/qc/fold
 import processSEG/stack/binning
-import foldactual, jobs, survey
+import foldactual, jobs, joinedsurvey, survey
 
 export foldsplit
+export FoldStations, geometryOf, surveySignature, surveyStations
 
 const
   NoRelations* = "The survey has no relation (X) records: the pre-plot fold counts " &
@@ -163,14 +164,6 @@ type
     fresh*: seq[ActualPart]
       ## the recorded fold and the difference: for each file, its part as the job read it (an
       ## empty part for one it was lent, `FoldInputs.known`)
-
-  FoldStations* = object
-    stations*: seq[Station]
-    xs*, ys*: seq[float64]
-    codes*: seq[uint16]
-      ## receivers: each record's point code id (`codeNames`), 0 for none; a station given
-      ## with several codes has a record for each
-    codeNames*: seq[string] ## receivers: code id k names `codeNames[k - 1]`
 
   FoldInputs* = object
     key*: string                   ## names the survey files and the bin sizes
@@ -270,18 +263,6 @@ func foldReason*(s: Survey): string =
   elif not (sources and receivers): NoStations
   else: ""
 
-func surveySignature*(s: Survey): string =
-  ## Names the survey files as loaded (the layer's id, which a load makes anew,
-  ## its path, size and time, and how many stations and X records it read):
-  ## what a fold map depends on, apart from the bin sizes. A file read again
-  ## is another survey, whatever its names.
-  for i in 0 ..< s.layers.len:
-    template l: untyped = s.layers[i]
-    if l.isSurveyFile:
-      result.add $int(l.id) & "|" & l.path & "|" & $l.size & "|" & $l.modified.toUnix & "|" &
-          $l.xRuns & "|" &
-        $l.points[prSource].len & "|" & $l.points[prReceiver].len & ";"
-
 func binText(v: float64): string = (if v.isNaN: "natural" else: $v)
 
 func isActual(kind: FoldKind): bool {.inline.} = kind in {fkActual, fkDifference}
@@ -300,41 +281,6 @@ func foldKey(s: Survey; along, across: float64; kind = fkPreplot;
     $cellsOf(maxCells)
   if kind != fkPreplot: result.add "#" & $kind & (if actual.isNil: "" else: "#" & actual.key)
   result.add splitKey(kind, split)
-
-proc surveyStations*(s: Survey):
-    tuple[relations: ref SurveyGeometry; stations: array[PointRole, FoldStations]] =
-  ## The survey files' X records (the first file's that has some; nil for none) and their
-  ## known stations with coordinates, copied: what a count, or a trace quality scan, joins
-  ## to the files' keys (`geometryOf`).
-  for i in 0 ..< s.layers.len:
-    template l: untyped = s.layers[i]
-    if l.isSurveyFile:
-      if result.relations.isNil and l.xRuns > 0: result.relations = l.relations
-      template sources: untyped = l.points[prSource]
-      for k in 0 ..< sources.len:
-        if sources.station[k].known:
-          result.stations[prSource].stations.add sources.station[k]
-          result.stations[prSource].xs.add sources.index.x(k)
-          result.stations[prSource].ys.add sources.index.y(k)
-      template receivers: untyped = result.stations[prReceiver]
-      var ids = newSeq[uint16](l.pointCodes.len + 1) # the layer's code ids → these
-      for i, code in l.pointCodes:
-        let at = receivers.codeNames.find(code)
-        if at < 0: receivers.codeNames.add code
-        ids[i + 1] = uint16(if at < 0: receivers.codeNames.len else: at + 1)
-      template p: untyped = l.points[prReceiver]
-      for k in 0 ..< p.len:
-        let code = if l.receiverCode.len > 0: l.receiverCode[k] else: 0'u16
-        if p.station[k].known and code != SeveralCodes:
-          receivers.stations.add p.station[k]
-          receivers.xs.add p.index.x(k)
-          receivers.ys.add p.index.y(k)
-          receivers.codes.add ids[code]
-      for row in l.codedRows:
-        receivers.stations.add row.station
-        receivers.xs.add row.x
-        receivers.ys.add row.y
-        receivers.codes.add ids[row.code]
 
 proc foldInputs*(s: Survey; along, across: float64; kind = fkPreplot;
     actual: ref ActualInputs = nil; split = FoldSplit(); maxCells = 0): FoldInputs =
@@ -464,27 +410,6 @@ func bytes*(r: FoldResult): int =
   ## About how much memory the counts and levels of `r` take.
   result = (r.counts.len + r.planned.len + r.totals.len + r.plannedTotals.len) * 4
   for l in r.levels: result += l.colours.len * 4
-
-proc geometryOf*(rel: ptr SurveyGeometry; stations: array[PointRole, FoldStations]):
-    SurveyGeometry =
-  ## The relations and the stations as one geometry: the survey a recorded count, or a trace
-  ## quality scan, joins to the files' keys. The receivers go in as SPS records with their
-  ## point codes, so the join picks each sensor's record as it does from the files (D89).
-  result = rel[]
-  for k, st in stations[prSource].stations:
-    result.addSource(st.line, st.point, st.index, stations[prSource].xs[k],
-      stations[prSource].ys[k])
-  template receivers: untyped = stations[prReceiver]
-  const Chunk = 4096 # records a call: the join's work, without a copy of them all
-  var part = SpsFile(points: newSeqOfCap[SpsPoint](min(receivers.stations.len, Chunk)))
-  for k, st in receivers.stations:
-    let code = if k < receivers.codes.len: receivers.codes[k] else: 0'u16
-    part.points.add SpsPoint(kind: pkReceiver, line: st.line, point: st.point,
-      index: st.index.int, code: (if code == 0: "" else: receivers.codeNames[code - 1]),
-      easting: receivers.xs[k], northing: receivers.ys[k], elevation: NaN)
-    if part.points.len == Chunk or k == receivers.stations.high:
-      result.addSps(part)
-      part.points.setLen 0
 
 proc surveyFoldGrid*(s: Survey; along, across: float64): Option[Binning] =
   ## The grid the map's pre-plot fold lays on `s` (`surveyGrid` of its stations).

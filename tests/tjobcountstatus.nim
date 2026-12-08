@@ -8,8 +8,18 @@
 ## leaves nothing. Clearing the shot table drops the shots' credit. A new shot at a
 ## removed one's time starts with no results. Reopening changes nothing.
 ##
+## The worker places a call with the survey join it is given, at the shot's stored index: a
+## reshoot listed as index 2 comes off its own bins, and a survey file loaded after the
+## join was made changes nothing (the worker has no way to the survey but that join; this
+## one was not seen to fail). A bin row is found by the grid's first line numbers.
+##
 ## Seen to fail: without moving part rows, "a one-call void left the component fault";
-## without the worker filling the stored grid, "a void did not take the fold off";
+## without the worker placing the calls (`placeCalls` skipped), "a void did not take the
+## fold off"; with the index left out of the key the join places (`binOf`), "the call of
+## shot 2 at receiver 1.0 is in bin 1, not its midpoint's 2"; with it not read from the
+## shot's row (`flipsOf`), "the store did not name the shot's stored index"; with
+## the grid's first lines left out of a bin's row (`moveBins`), "a void on a grid that
+## starts at line 3 moved another row";
 ## without asking for calls, a merge or an edit "a flip without its calls";
 ## without the measured check, "removing a never-measured shot asked for calls"; without the
 ## credit check, "a repeated void moved the counts again"; without the station check, "calls
@@ -17,12 +27,13 @@
 ## credited gave a shot back"; without the clamp, "a count went below zero or lost its
 ## deficit"; without the grid check, "calls on another grid moved the fold".
 
-import std/[math, options, os, tables, times]
+import std/[atomics, math, options, os, times]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[filekinds, inbox, jobs, stationmoves, survey]
+import viewSEG/core/[filekinds, inbox, jobs, joinedsurvey, survey]
 import viewSEG/core/store/db
 import viewSEG/core/records/[jobqueries, schema, storeprotocol, storethread]
+import viewSEG/core/app/shotcalls
 from viewSEG/core/app/shottable import ShotEditSink, editShotSpec, editShotWork
 import utils/waiting
 
@@ -119,17 +130,18 @@ proc callsOf(grid: int64): ShotCallSet =
 const AllValid = [(1000'i64, 1, "1"), (2000'i64, 2, "1"), (3000'i64, 3, "1"),
   (4000'i64, 4, "1")]
 
-proc seeded(path: string): (Database, int64) =
+proc seeded(path: string; firstInline = 0; firstCrossline = 0): (Database, int64) =
   ## A shot-gather job whose four shots are valid: 1000 full (two calls present, one
   ## vertical trace each), 2000 partial (one of two present), 3000 killed (both present,
   ## every trace killed), 4000 never measured; the receivers and bins hold what they gave.
+  ## The grid's first bin is inline `firstInline`, crossline `firstCrossline`.
   var d = open(path, RecordsAppId, Migrations)
   doAssert d.merge(logOf(AllValid), remove = false).committed
   d.replaceReceivers(@[JobReceiverRow(line: 1, point: 1), JobReceiverRow(line: 1, point: 2),
     JobReceiverRow(line: 1, point: 3), JobReceiverRow(line: 1, point: 4)])
   d.exec "INSERT INTO job_grid(projection, x0, y0, azimuth_deg, bin_along, bin_across, " &
     "first_inline, first_crossline, inlines, crosslines, made_at) VALUES('t', 0, 0, 0, " &
-    "1, 1, 0, 0, 1, 4, 1)"
+    "1, 1, " & $firstInline & ", " & $firstCrossline & ", 1, 4, 1)"
   let g = d.lastInsertRowId
   d.exec "UPDATE job_meta SET gather_kind = 'shot', counts_started = 1, grid_id = " & $g
   d.exec """
@@ -158,9 +170,52 @@ INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) VALUES(1, 1
 INSERT INTO job_owner_file(side, owner_id, content_id, contribution_rev)
   SELECT 1, id, (SELECT max(id) FROM content), 1 FROM job_receiver WHERE point = 1;
 """
-  d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold) VALUES(" & $g & ", 0, 0, 1)"
-  d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold) VALUES(" & $g & ", 0, 1, 2)"
+  d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold) VALUES(" & $g & ", " &
+    $firstInline & ", " & $firstCrossline & ", 1)"
+  d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold) VALUES(" & $g & ", " &
+    $firstInline & ", " & $(firstCrossline + 1) & ", 2)"
   (d, g)
+
+proc stationsFile(name: string; id: int; source: (float64, float64, float64, float64);
+    receiverTwoY = 1.0): SurveyLayer =
+  ## A survey file of shot station 10/1, index 1 at `source`'s first position and index 2
+  ## (a reshoot) at its second, and receivers 1/1 at (0.2, 0.2) and 1/2 at (0.2,
+  ## `receiverTwoY`). (A point at 0, 0 is not a placed one.)
+  var b = initSurveyFileBuilder(name, fkSps, id, fromUnix(0))
+  b.addPoint(prSource, 10, 1, 1, source[0], source[1], 0)
+  b.addPoint(prSource, 10, 1, 2, source[2], source[3], 0)
+  b.addPoint(prReceiver, 1, 1, 1, 0.2, 0.2, 0)
+  b.addPoint(prReceiver, 1, 2, 1, 0.2, receiverTwoY, 0)
+  b.finish()
+
+proc joinOf(survey: Survey; x: ref SurveyGeometry): JoinedSurvey =
+  ## The join as the app makes it at a press: the survey files' stations, copied.
+  var (_, stations) = surveyStations(survey)
+  newJoinedSurvey(x, move stations)
+
+proc runEdit(path: string; edit: ShotEdit; src: ShotCallSource;
+    meanwhile: proc () = nil): ShotEditSink =
+  ## Writes `edit` through a store thread and the edit's own job. `meanwhile` runs on this
+  ## thread after the job is queued and before it starts (a job ahead of it holds the lane).
+  var box = initInbox()
+  let th = newStoreThread(box.poster())
+  let store = th.openStore(path, skProject, dmReadWrite)
+  result = ShotEditSink()
+  let jobs = initJobs()
+  var go: Atomic[bool]
+  let gate = addr go
+  let ahead = jobs.submit(JobSpec(title: "ahead", lane: jlInteractive),
+    proc (ctx: JobContext) {.gcsafe.} =
+    while not gate[].load: sleep 1)
+  let id = jobs.submit(editShotSpec(), editShotWork(RecordsAccess(link: th.link,
+    store: store), edit, result, src.reader))
+  if meanwhile != nil: meanwhile()
+  go.store true
+  doAssert waitUntil(jobs.info(ahead).get.state in {jsDone, jsFailed, jsCancelled}) and
+    waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
+    "the edit job did not end"
+  jobs.stop()
+  doAssert th.stop()
 
 proc main*() =
   let dir = tempFolder()
@@ -183,26 +238,42 @@ proc main*() =
         recordIncrement: 1, srcLine: 1, srcPoint: 7, srcIndex: 1, fromChannel: 1,
         toChannel: 2, channelIncrement: 1, rcvLine: 10, fromReceiver: 1, toReceiver: 2,
         rcvIndex: 1)]), rdReceiver)
-      let grid = gridBinning(x0 = 0.5, y0 = 0.5, azimuthDeg = 90, crosslineSpacing = 1,
+      let grid = gridBinning(x0 = 0, y0 = 0, azimuthDeg = 90, crosslineSpacing = 1,
         inlineSpacing = 1, inlines = 4, crosslines = 4)
-      var src = ShotCallSource(x: x, o: o, grid: 7, binning: grid)
-      src.sources[(10.0, 1.0)] = Coordinates(x: 0, y: 0)
-      for p in 1 .. 3: src.receivers[(1.0, p.float64)] = Coordinates(x: 2.0 * p.float64, y: 0)
-      let found = src.reader.callsFor([ShotFlip(time: 5, line: 10, point: 1),
-        ShotFlip(time: 6, line: NaN, point: NaN)])
-      doAssert found.grid == 7 and found.shots.len == 2
+      let flips = [ShotFlip(time: 5, line: 10, point: 1, index: 1),
+        ShotFlip(time: 6, line: NaN, point: NaN), ShotFlip(time: 7, line: 10, point: 1, index: 2)]
+      var found = callsFor(addr x[], addr o[], flips)
+      doAssert found.grid == 0 and found.shots.len == 3
       var points: seq[float64] = @[]
       for c in found.shots[0].viaX:
         points.add c.point
-        let r = src.receivers[(1.0, c.point)]
-        doAssert c.bin == grid.binAt(r.x * 0.5, r.y * 0.5), "a call's bin is not its midpoint's"
+        doAssert c.bin < 0, "a call has a bin before it is placed"
       doAssert points == @[1.0, 2.0, 3.0], "the X calls are not the union at the station: " &
         $points
       doAssert found.shots[0].viaO.len == 1 and found.shots[0].viaO[0].point == 7,
         "the O calls of the shot's station were not found"
       doAssert found.shots[1].viaX.len == 0 and found.shots[1].viaO.len == 0
-      doAssert ShotCallSource().reader.callsFor([ShotFlip(time: 5, line: 10, point: 1)]).
-        shots[0].viaX.len == 0
+      doAssert callsFor(nil, nil, [ShotFlip(time: 5, line: 10, point: 1)]).shots[0].viaX.len == 0
+      # placed by the survey join: index 1 at x = 0.2, the reshoot (index 2) at x = 2.2;
+      # receiver 1/p at x = 2p; receiver 1/3 and the O call's 1/7 are not in the survey
+      var survey = Survey()
+      var b = initSurveyFileBuilder("stations.sps", fkSps, 1, fromUnix(0))
+      b.addPoint(prSource, 10, 1, 1, 0.2, 0.1, 0)
+      b.addPoint(prSource, 10, 1, 2, 2.2, 0.1, 0)
+      for p in 1 .. 2: b.addPoint(prReceiver, 1, p.float64, 1, 2.0 * p.float64, 0.1, 0)
+      discard survey.add(b.finish())
+      let (_, stations) = surveyStations(survey)
+      let geometry = geometryOf(addr x[], stations)
+      found.placeCalls(flips, 7, grid, geometry)
+      doAssert found.grid == 7
+      for (shot, sourceX) in [(0, 0.2), (2, 2.2)]:
+        for c in found.shots[shot].viaX:
+          let want = if c.point > 2: -1 else: grid.binAt(sourceX * 0.5 + c.point, 0.1)
+          doAssert c.bin == want, "the call of shot " & $shot & " at receiver " & $c.point &
+            " is in bin " & $c.bin & ", not its midpoint's " & $want
+      doAssert found.shots[0].viaX[0].bin != found.shots[2].viaX[0].bin,
+        "a reshoot was placed at the first-listed index"
+      doAssert found.shots[0].viaO[0].bin < 0, "a call the survey does not place has a bin"
 
     block editUndoRedo:
       # A full shot voided by an edit comes off exactly; the undo puts it back.
@@ -381,16 +452,63 @@ proc main*() =
         "a two-call fault was moved instead of charged"
       d.close()
 
+    block firstLines:
+      # A bin's row is keyed by the grid's line numbers, as the add writes it.
+      var (d, g) = seeded(dir / "lines.vsdb", firstInline = 3, firstCrossline = 7)
+      doAssert d.setStatus(1000, "0", callsOf(g)).done
+      doAssert d.num("SELECT count(*) FROM job_bin") == 2 and
+        d.num("SELECT fold FROM job_bin WHERE inline = 3 AND crossline = 7") == 0 and
+        d.num("SELECT fold FROM job_bin WHERE inline = 3 AND crossline = 8") == 1,
+        "a void on a grid that starts at line 3 moved another row: " &
+        d.dump("SELECT inline, crossline, fold FROM job_bin ORDER BY inline, crossline")
+      d.close()
+
     block editJob:
-      # The edit's job asks, finds the shot's calls on its worker, and asks again.
+      # The edit's job asks, finds the shot's calls on its worker, places them with the
+      # survey join it was given, and asks again.
+      let x = new SurveyGeometry
+      x[] = initSurveyGeometry()
+      x[].addSps(SpsFile(relations: @[SpsRelation(recordType: 'X', fieldRecord: 1,
+        recordIncrement: 1, srcLine: 10, srcPoint: 1, srcIndex: 1, fromChannel: 1,
+        toChannel: 2, channelIncrement: 1, rcvLine: 1, fromReceiver: 1, toReceiver: 2,
+        rcvIndex: 1)]))
+      # the shot at (0.2, 0.2): its midpoints are in bins 0 and 1 (receiver 1/2 at y = 2)
+      var survey = Survey()
+      discard survey.add(stationsFile("stations.sps", 1, (0.2, 0.2, 0.2, 9.0), 2.0))
       let path = dir / "job.vsdb"
       var (d, _) = seeded(path)
       let edit = d.statusEdit(1000, "0")
       let restore = d.statusEdit(1000, "1")
+      doAssert d.setStatus(1000, "0").needCalls[0].index == 0,
+        "a shot without an index was not asked at index 0"
       d.close()
-      var box = initInbox()
-      let th = newStoreThread(box.poster())
-      let store = th.openStore(path, skProject, dmReadWrite)
+      let sink = runEdit(path, edit, ShotCallSource(x: x, join: joinOf(survey, x)))
+      doAssert sink.asked and sink.edited.done, "the edit job did not write: " & sink.why
+      d = open(path, RecordsAppId, Migrations)
+      doAssert d.rcv(1, "expected_sources") == 0 and d.rcv(2, "expected_sources") == 1,
+        "the edit job did not move the shot with the calls it found"
+      doAssert d.bin(0) == 0 and d.bin(1) == 1, "a void did not take the fold off"
+      d.close()
+      let back = runEdit(path, restore, ShotCallSource(x: x, join: joinOf(survey, x)))
+      doAssert back.asked and back.edited.done, "the restore job did not write: " & back.why
+      d = open(path, RecordsAppId, Migrations)
+      doAssert d.rcv(1, "expected_sources") == 1 and d.bin(0) == 1 and d.bin(1) == 2,
+        "a restore through the edit job did not put the fold back"
+      d.close()
+      # The same worker with no join moves the receivers and places no bin.
+      var (bare, _) = seeded(dir / "job-bare.vsdb")
+      let bareEdit = bare.statusEdit(1000, "0")
+      bare.close()
+      doAssert runEdit(dir / "job-bare.vsdb", bareEdit, ShotCallSource(x: x)).edited.done
+      bare = open(dir / "job-bare.vsdb", RecordsAppId, Migrations)
+      doAssert bare.rcv(1, "expected_sources") == 0 and bare.bin(0) == 1,
+        "calls with no station position moved the fold"
+      bare.close()
+
+    block reshootAndHeldJoin:
+      # A reshoot (index 2 in the shot table) at another position than index 1 comes off
+      # its own bins: index 1 is listed first, 4 bins away. The join is the one made at
+      # the press: a survey file loaded while the job waits places nothing.
       let x = new SurveyGeometry
       x[] = initSurveyGeometry()
       x[].addSps(SpsFile(relations: @[SpsRelation(recordType: 'X', fieldRecord: 1,
@@ -398,83 +516,30 @@ proc main*() =
         toChannel: 2, channelIncrement: 1, rcvLine: 1, fromReceiver: 1, toReceiver: 2,
         rcvIndex: 1)]))
       var survey = Survey()
-      var b = initSurveyFileBuilder("stations.sps", fkSps, 1, fromUnix(0))
-      b.addPoint(prSource, 10, 1, 1, 0.2, 0.2, 0)
-      b.addPoint(prReceiver, 1, 1, 1, 0.2, 0.2, 0)
-      b.addPoint(prReceiver, 1, 2, 1, 0.2, 9.0, 0)
-      discard survey.add(b.finish())
-      var moves = StationMoves()
-      moves.add StationMove(station: stationKey(1.0, 2.0, 0), x: 0.2, y: 1.8)
-      let sink = ShotEditSink()
-      let jobs = initJobs()
-      let id = jobs.submit(editShotSpec(), editShotWork(RecordsAccess(link: th.link,
-        store: store), edit, sink, ShotCallSource(x: x).reader, addr survey, moves))
-      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
-        "the edit job did not end"
-      jobs.stop()
-      doAssert th.stop()
+      discard survey.add(stationsFile("stations.sps", 1, (0.2, 4.2, 0.2, 0.2), 2.0))
+      let path = dir / "reshoot.vsdb"
+      var (d, _) = seeded(path)
+      d.exec "UPDATE job_source SET point_index = 2 WHERE time_utc_us = 1000"
+      let edit = d.statusEdit(1000, "0")
+      doAssert d.setStatus(1000, "0").needCalls[0].index == 2,
+        "the store did not name the shot's stored index"
+      d.close()
+      let src = ShotCallSource(x: x, join: joinOf(survey, x))
+      let pressed = surveySignature(survey)
+      let sink = runEdit(path, edit, src, proc () =
+        # a file loaded after the press takes the first one's place: the reshoot elsewhere
+        discard survey.add(stationsFile("later.sps", 2, (0.2, 4.2, 0.2, 6.2), 8.0)))
       doAssert sink.asked and sink.edited.done, "the edit job did not write: " & sink.why
+      doAssert surveySignature(survey) != pressed, "the survey did not change under the job"
       d = open(path, RecordsAppId, Migrations)
-      doAssert d.rcv(1, "expected_sources") == 0 and d.rcv(2, "expected_sources") == 1,
-        "the edit job did not move the shot with the calls it found"
-      doAssert d.bin(0) == 0 and d.bin(1) == 1, "a void did not take the fold off"
+      doAssert d.rcv(1, "expected_sources") == 0
+      doAssert d.num("SELECT count(*) FROM job_bin WHERE crossline > 1 AND (fold != 0 OR " &
+        "balance != 0)") == 0, "a reshoot did not come off its own bins: " &
+        d.dump("SELECT crossline, fold, balance FROM job_bin ORDER BY crossline")
+      doAssert d.bin(0) == 0 and d.bin(1) == 1,
+        "a survey file added during the job moved the bins, or the reshoot kept its fold: " &
+        d.dump("SELECT crossline, fold, balance FROM job_bin ORDER BY crossline")
       d.close()
-      var boxBack = initInbox()
-      let thBack = newStoreThread(boxBack.poster())
-      let storeBack = thBack.openStore(path, skProject, dmReadWrite)
-      let back = ShotEditSink()
-      let jobsBack = initJobs()
-      let rid = jobsBack.submit(editShotSpec(), editShotWork(RecordsAccess(link: thBack.link,
-        store: storeBack), restore, back, ShotCallSource(x: x).reader, addr survey, moves))
-      doAssert waitUntil(jobsBack.info(rid).get.state in {jsDone, jsFailed, jsCancelled}),
-        "the restore job did not end"
-      jobsBack.stop()
-      doAssert thBack.stop()
-      doAssert back.asked and back.edited.done, "the restore job did not write: " & back.why
-      d = open(path, RecordsAppId, Migrations)
-      doAssert d.rcv(1, "expected_sources") == 1 and d.bin(0) == 1 and d.bin(1) == 2,
-        "a restore through the edit job did not put the fold back"
-      d.close()
-      # The same worker with no positions attaches the grid and places no bin.
-      var (bare, _) = seeded(dir / "job-bare.vsdb")
-      let bareEdit = bare.statusEdit(1000, "0")
-      bare.close()
-      var box2 = initInbox()
-      let th2 = newStoreThread(box2.poster())
-      let store2 = th2.openStore(dir / "job-bare.vsdb", skProject, dmReadWrite)
-      let sink2 = ShotEditSink()
-      let jobs2 = initJobs()
-      let id2 = jobs2.submit(editShotSpec(), editShotWork(RecordsAccess(link: th2.link,
-        store: store2), bareEdit, sink2, ShotCallSource(x: x).reader))
-      doAssert waitUntil(jobs2.info(id2).get.state in {jsDone, jsFailed, jsCancelled})
-      jobs2.stop()
-      doAssert th2.stop()
-      bare = open(dir / "job-bare.vsdb", RecordsAppId, Migrations)
-      doAssert bare.rcv(1, "expected_sources") == 0 and bare.bin(0) == 1,
-        "calls with no station position moved the fold"
-      bare.close()
-      # A grid the write already named is kept, so the stored grid does not retarget it.
-      var (named, _) = seeded(dir / "job-named.vsdb")
-      let namedEdit = named.statusEdit(1000, "0")
-      named.close()
-      var box3 = initInbox()
-      let th3 = newStoreThread(box3.poster())
-      let store3 = th3.openStore(dir / "job-named.vsdb", skProject, dmReadWrite)
-      var held = ShotCallSource(x: x, grid: 99)
-      held.sources[(10.0, 1.0)] = Coordinates(x: 0.2, y: 0.2)
-      held.receivers[(1.0, 1.0)] = Coordinates(x: 0.2, y: 0.2)
-      held.receivers[(1.0, 2.0)] = Coordinates(x: 0.2, y: 1.8)
-      let sink3 = ShotEditSink()
-      let jobs3 = initJobs()
-      let id3 = jobs3.submit(editShotSpec(), editShotWork(RecordsAccess(link: th3.link,
-        store: store3), namedEdit, sink3, held.reader, addr survey))
-      doAssert waitUntil(jobs3.info(id3).get.state in {jsDone, jsFailed, jsCancelled})
-      jobs3.stop()
-      doAssert th3.stop()
-      named = open(dir / "job-named.vsdb", RecordsAppId, Migrations)
-      doAssert named.rcv(1, "expected_sources") == 0 and named.bin(0) == 1,
-        "a grid the write named was replaced by the stored grid"
-      named.close()
   finally:
     removeDir(dir)
 

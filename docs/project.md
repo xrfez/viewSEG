@@ -155,7 +155,9 @@ times became valid, void, new or removed.
 A shot's status follows the log into the stored job counts (D308). The receiver counts and
 the fold count valid shots only: when an import, a status edit in the grid, or its undo or
 redo turns a counted shot void, or an import removes it, its share comes off the receivers it
-called and off its template's bins in the same write; turned valid again, it goes back on. A
+called and off its template's bins in the same write; turned valid again, it goes back on.
+The bins are those the survey places the shot's station and index in, as when it was
+counted (a reshoot listed under index 2 has its own). A
 shot present at all of its calls, or at none, moves exactly; so does the fold of a shot that
 supplied its whole template, and a killed shot moves no fold. Otherwise the counts stay and
 the part that cannot be told goes to the errors beside them (D323), so a void and then a

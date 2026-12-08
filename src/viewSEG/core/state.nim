@@ -123,7 +123,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
   filelist, filememory, filesystem, firstbreakjobs, firstbreaks, identity, inbox, inspector, jobs,
-      join, layouts, leapfile, log,
+      join, joinedsurvey, layouts, leapfile, log,
   mapstate, memoryjobs, panels, persist, pick, project, projectjobs, projectnif, qclimits,
     receivergather,
     outputbinary, outputnames, outputtext, reader,
@@ -146,6 +146,7 @@ import app/browsedrop
 import app/comparestate
 import app/leaveask
 import app/jobcountsstate
+import app/shotcalls
 import app/shottable
 import app/defaultproject
 import app/crsstate
@@ -159,7 +160,7 @@ import app/relaunch
 import app/shotimport
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
-    jobs, join, listsync,
+    jobs, join, joinedsurvey, listsync,
     shotfollowtarget, shotselect,
     layouts, log, windowbook,
   mapstate, panels, persist, pick, project, outputnames, recordqc, references, selection, session,
@@ -9498,7 +9499,7 @@ proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
   state.projectChanged()
 
 proc shotTableAccess(state: AppState): RecordsAccess
-func shotCallSource(state: AppState): ShotCallSource
+proc shotCallSource(state: AppState): ShotCallSource
 
 proc tookShotImport(state: var AppState; w: ShotLogWork) =
   ## A read import goes to the shot table's merge and its question when the project's
@@ -9521,8 +9522,7 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
   else:
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
-      state.jobs, state.log, w.showMap, w.answer, state.shotCallSource, addr state.survey,
-      state.stationMoves)
+      state.jobs, state.log, w.showMap, w.answer, state.shotCallSource)
 
 proc submitShotTotals(state: var AppState)
 
@@ -9606,21 +9606,21 @@ proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
   ## Writes one cell of the shot table, by the shot's id and the column, through the
   ## store (`editShotTable`); a refusal is logged. Returns why it was refused, or "".
   result = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
-    before, after, state.tableMap, state.shotCallSource, addr state.survey, state.stationMoves)
+    before, after, state.tableMap, state.shotCallSource)
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## Takes the last shot table edit back (`undoShotTable`); a refusal is logged.
   ## Returns why it was refused, or "".
   result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap,
-    state.shotCallSource, addr state.survey, state.stationMoves)
+    state.shotCallSource)
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## Writes the last undone shot table edit again (`redoShotTable`). Returns why it
   ## was refused, or "".
   result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap,
-    state.shotCallSource, addr state.survey, state.stationMoves)
+    state.shotCallSource)
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc adoptShotTable(state: var AppState; before: ref ShotTableView) =
@@ -11989,11 +11989,33 @@ func qcRelations*(state: AppState; domain: RelationDomain): (ref SurveyGeometry,
     (state.spreads.relations, "the template generated")
   else: (nil, "")
 
-func shotCallSource(state: AppState): ShotCallSource =
-  ## Where a shot-table write's worker finds a moved shot's calls: the relation records
-  ## a check reads (`qcRelations`). The worker reads the stored grid and the survey's
-  ## positions itself (`callsWithFold`); this thread does not.
-  ShotCallSource(x: state.qcRelations(rdSource)[0], o: state.qcRelations(rdReceiver)[0])
+func joinOptions*(state: AppState): JoinOptions =
+  ## The project's join options, else the session's.
+  if state.inProject: state.project.doc.options else: state.settings.join
+
+proc qualityJoinKey*(state: AppState): string =
+  ## Names what `qualityJoin` gives, cheaply enough for every frame: the survey files loaded
+  ## (`surveySignature`), the join options, in a project its revision (the station moves are
+  ## its), and the vendor maps' load.
+  surveySignature(state.survey) & "|" & $state.joinOptions & "|" &
+    (if state.inProject: $state.project.revision else: "-") & "|" & $state.vendorGen
+
+proc qualityJoin*(state: AppState): JoinedSurvey =
+  ## The survey a job joins (`joinedsurvey`), taken on the UI thread as the recorded fold
+  ## takes it: the survey files loaded on the map, the join options (the project's, else the
+  ## session's) and the station moves; made once for each `qualityJoinKey`. The app keeps it
+  ## until the survey changes (`keepJoin`); the caller holds it until its job's work is back.
+  result = joinedSurveyFor(state.keptJoin, state.qualityJoinKey, state.survey,
+    state.joinOptions, state.stationMoves)
+  if state.keptJoin != RootRef(result): state.keepJoin(result)
+
+proc shotCallSource(state: AppState): ShotCallSource =
+  ## Where a shot-table write's worker finds a moved shot's calls and places them: the
+  ## relation records a check reads (`qcRelations`) and the survey join a job-count Add
+  ## places its traces with (`qualityJoin`), all held by the write until its job ends. The
+  ## worker reads nothing else of the survey.
+  ShotCallSource(x: state.qcRelations(rdSource)[0], o: state.qcRelations(rdReceiver)[0],
+    join: state.qualityJoin)
 
 func viewOfPanel(state: AppState; k: int): tuple[bi: int; view: BreakView] =
   ## What `shownBreaks` shows for record panel `panels[k]`, without its lists: the result

@@ -17,6 +17,13 @@
 ## counted; a void shot credits no fold; a folder of both kinds writes nothing; a file in
 ## the middle that cannot be read is skipped and the files after it are asked.
 ##
+## A counted shot voided in the shot table comes off the bins the add counted it in, by the
+## edit, its redo and an import's merge, and the undo and a restoring import put the same
+## fold back (`flipMovesFold`). Seen to fail: with the survey join left off the write's
+## call source (`state.shotCallSource`), "a void in the shot table did not take the fold
+## off the bins the add counted: 4 fold, 0 bins off"; with a bin's row found without the
+## grid's first lines (`jobcountstatus.moveBins`), the same with "4 fold, 2 bins off".
+##
 ## Seen to fail: with `surveyFoldGrid` returning none, "no survey fold grid". With
 ## `specOf` storing first inline and crossline 0, "stored first inline 0.0, crossline 0.0
 ## is not the survey grid's 1.0, 1.0"; with `putBins` writing the cell index, the fold
@@ -70,6 +77,7 @@ import viewSEG/core/[agentask, foldjobs, jobs, qualityjobs, shotlog, state]
 import viewSEG/core/app/[foldcopy, jobcountadd, jobcountcommit, jobcountpark, jobcountsstate,
   mapfold]
 from viewSEG/core/records/jobcountrows import JobCountRow, JobFileRows, JobOwner
+from viewSEG/core/records/jobqueries import ShotColumn
 import viewSEG/core/records/[foldread, jobcountread, jobcountswitches, jobcountwrite,
   queries, schema, storeprotocol, storethread]
 import viewSEG/core/store/db
@@ -944,6 +952,97 @@ proc voidShot() =
     discard st.shutdown()
     removeDir(opened.dir)
 
+proc flipMovesFold() =
+  ## A counted shot voided in the shot table comes off the bins the add counted it in, by
+  ## the edit, its redo and an import's merge; the undo and an import that restores it put
+  ## the same fold back. The grid's first lines are the survey grid's (1, 1).
+  let opened = projectWith("flip")
+  var st = opened.st
+  try:
+    let shot = opened.dir / "data" / "shot.sgd"
+    writeShot(shot, 1_700_000_000.0)
+    let logged = shotTime(shot)
+    seedShot(st.recordsFile, logged)
+    block seedReceivers:
+      # a receiver's counts go onto a row that is already there, and only a call such a row
+      # holds moves with its shot
+      let db = open(st.recordsFile, RecordsAppId, Migrations)
+      for p in 1 .. 4: db.exec "INSERT INTO job_receiver(line, point) VALUES(10, " & $p & ")"
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+      opened.dir / "scratch")
+    discard st.requestJobCountPreview(jcQuality, inputs, "flip", @[shot])
+    doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+      "the preview did not finish"
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+    doAssert st.settled(st.jobCounts.commitRun.applied),
+      "the add did not land: " & st.jobCounts.commitRun.why
+    let path = st.recordsFile
+    let counted = storedBins(path)
+    doAssert storedSums(path).bins > 0, "the add stored no fold"
+    proc number(sql: string): int64 =
+      let db = open(path, RecordsAppId, Migrations, dmReadOnly)
+      db.scalar(sql)
+    proc left(): string =
+      ## What a void left: the fold still stored and the bins that kept a deficit.
+      $storedSums(path).bins & " fold, " & $number("SELECT COUNT(*) FROM job_bin " &
+        "WHERE balance != 0 OR error_fold != 0 OR fold < 0") & " bins off"
+    template quiet(): bool =
+      st.jobs.active.len == 0 and not st.shotTableState.editing and
+        not st.shotTableState.loading
+    let id = number("SELECT id FROM job_source")
+    let status = ShotColumn(role: $crStatus)
+    let serial = st.log.nextSerial
+    proc heard(): string =
+      for e in st.log.since(serial): result.add e.text & " | "
+      result.add $st.jobs.active.len & " jobs, editing " & $st.shotTableState.editing &
+        ", loading " & $st.shotTableState.loading
+      let db = open(path, RecordsAppId, Migrations, dmReadOnly)
+      let row = db.prepare("SELECT quote(status_text) || '/' || valid || '/' || " &
+        "status_known || '/' || (SELECT COUNT(*) FROM job_source_text) || '/' || " &
+        "(SELECT COUNT(*) FROM shot_column) FROM job_source")
+      if row.step(): result.add ", row " & row.columnText(0)
+    doAssert st.editShotTableCell(id, status, "", "1") == ""
+    doAssert st.settled(quiet and
+      number("SELECT COUNT(*) FROM job_source WHERE status_text = '1'") == 1),
+      "the status was not written: " & heard()
+    doAssert storedBins(path) == counted, "a status that keeps the shot valid moved the fold"
+    doAssert st.editShotTableCell(id, status, "1", "0") == ""
+    doAssert st.settled(quiet and number("SELECT valid FROM job_source") == 0),
+      "the void was not written"
+    doAssert left() == "0 fold, 0 bins off",
+      "a void in the shot table did not take the fold off the bins the add counted: " & left()
+    doAssert st.undoShotTableEdit() == ""
+    doAssert st.settled(quiet and number("SELECT valid FROM job_source") == 1),
+      "the undo was not written"
+    doAssert storedBins(path) == counted, "the undo did not put the fold back"
+    doAssert st.redoShotTableEdit() == ""
+    doAssert st.settled(quiet and number("SELECT valid FROM job_source") == 0),
+      "the redo was not written"
+    doAssert left() == "0 fold, 0 bins off", "the redo did not take the fold off: " & left()
+    # an import's merge that restores the shot, then one that voids it (GPS time: UTC less
+    # the epochs' 315 964 800 s, plus 18 leap seconds)
+    let gps = logged - 315_964_800_000_000 + 18_000_000
+    for (text, valid) in [("1", 1), ("0", 0)]:
+      let log = opened.dir / ("status" & text & ".csv")
+      writeFile(log, "source line,shot point,index,status,gpstb\n1,99,1," & text & "," &
+        $gps & "\n")
+      st.apply Command(kind: ckImportShotLog, logPath: log)
+      doAssert st.settled(quiet and number("SELECT valid FROM job_source") == valid),
+        "the import of status " & text & " did not change the shot: " &
+        $number("SELECT COUNT(*) FROM job_source") & " shots"
+      if valid == 1:
+        doAssert storedBins(path) == counted, "an import that restores the shot did not " &
+          "put the fold back"
+      else:
+        doAssert left() == "0 fold, 0 bins off",
+          "an import that voids the shot did not take the fold off: " & left()
+  finally:
+    discard st.shutdown()
+    removeDir(opened.dir)
+
 proc mixedFolder() =
   ## A folder of both kinds writes nothing.
   let opened = projectWith("mixed")
@@ -1155,6 +1254,7 @@ proc main*() =
   listedAndStatus()
   noLog()
   voidShot()
+  flipMovesFold()
   mixedFolder()
   nothingSelected()
   unreadableMiddle()

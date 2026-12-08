@@ -48,9 +48,9 @@
 ## is not found is measured whole and counted by why (`Totals.unknown`): never left unsaid. In
 ## a record whose template is known, a trace that neither the headers nor the survey place at
 ## a station cannot be in it: it is left out and counted on its own (`Totals.noStation`).
-## What is joined is made on the UI thread once for each survey and join (`qualityJoin`,
-## `JoinedSurveyObj`), its geometry on the first job's thread that needs it; a scan asked for
-## again copies nothing of the survey.
+## What is joined is made on the UI thread once for each survey and join (`state.qualityJoin`,
+## `joinedsurvey.JoinedSurveyObj`), its geometry on the first job's thread that needs it; a
+## scan asked for again copies nothing of the survey.
 ##
 ## `folderScan` lists a folder (its subfolders only when asked) and scans its files.
 ##
@@ -78,8 +78,8 @@ import records/[foldread, jobcountrows, jobcountwrite, queries,
   storeprotocol, storethread]
 import app/[jobcountadd, jobcountcommit]
 import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
-  foldjobs, itempool, jobs, join, memoryjobs, noisearea, qualityreport, qualitysamples,
-      recordingkind, recordqc,
+  foldjobs, itempool, jobs, join, joinedsurvey, memoryjobs, noisearea, qualityreport,
+      qualitysamples, recordingkind, recordqc,
   relationside, reportside, session, settings, shotfollow, shotfollowtarget, shotlog, state,
   stationmoves, surveyjobs, threads, tracerules
 from missingjobs import MissingFile, MissingJobResult, MissingRun, NoSurvey, finishMissingRun,
@@ -87,11 +87,9 @@ from missingjobs import MissingFile, MissingJobResult, MissingRun, NoSurvey, fin
 from missingreport import StationSide
 from relationcheck import gatherReceiver, jobShotCalls, JobShotCalls
 export StationSide
+export JoinedSurvey, JoinedSurveyObj, newJoinedSurvey
 
 const
-  Unbuilt = 0
-  Building = 1
-  Built = 2
   Listing* = "Listing the folder."
   CannotList* = "The folder could not be listed."
   QcChunk = 512            ## traces read and measured at a time
@@ -131,31 +129,6 @@ type
     missing*: MissingJobResult
       ## that count, from the keys before the survey join (`missingOfSession`): empty reports
       ## and `ok` false with `NoSurvey` when the scan was given no relation records
-
-  OnceGeometry = object
-    ## A geometry made once, by the first thread that asks for it (`builtOnce`), and read in
-    ## place by every thread after.
-    stage: Atomic[int] ## `Unbuilt`, `Building` or `Built`
-    geometry: SurveyGeometry ## written only by the thread that builds it, before `Built`
-
-  JoinedSurveyObj* = object of RootObj
-    ## What a scan joins to each file's keys in memory before it tells the file's side and
-    ## finds its records' templates, as the recorded fold joins it (`foldactual`): the survey
-    ## files loaded on the map, the join options and the station moves. A file is never
-    ## written. Made on the UI thread once for each `key` (`qualityJoin`) and kept by the app;
-    ## the jobs reach it by its address (`QualityJoin`). The relations and the stations are
-    ## made into one geometry once, on the first job's thread that needs it, and every later
-    ## scan of the same key reads that one.
-    key*: string ## names what it holds (`qualityJoinKey`)
-    relations: ref SurveyGeometry ## kept for `rel`; touched on the UI thread only
-    rel: ptr SurveyGeometry
-      ## the first survey file's X records; nil: no survey is joined, only the moves applied
-    stations: array[PointRole, FoldStations] ## the survey files' stations with coordinates
-    options: JoinOptions
-    moves: StationMoves
-    joined: OnceGeometry ## `rel` and `stations` as one geometry, once built
-
-  JoinedSurvey* = ref JoinedSurveyObj
 
   QualityJoin* = object
     ## What a scan joins: `survey`, read in place (nil: nothing is joined). The caller keeps it
@@ -211,18 +184,8 @@ type
     station: StationKey ## the receiver gather's receiver
     traces: seq[JobTraceObservation]
 
-var scanBuilds*: array[2, Atomic[int]]
-  ## How many times scans made a joined survey's geometry (0) and derived O records (1):
-  ## read only by tests.
-
-proc newJoinedSurvey*(relations: ref SurveyGeometry; stations: sink array[PointRole,
-    FoldStations]; options = JoinOptions(); moves = StationMoves(); key = ""): JoinedSurvey =
-  ## What a scan joins (`JoinedSurveyObj`): `relations` (nil: none) and `stations`, the join
-  ## `options` and the station `moves`, named `key`. The joined geometry is made later, by the
-  ## first job that needs it.
-  JoinedSurvey(key: key, relations: relations,
-    rel: (if relations.isNil: nil else: addr relations[]), stations: stations,
-    options: options, moves: moves)
+var derivedBuilds*: Atomic[int]
+  ## How many times scans derived O records: read only by tests.
 
 proc newJobCountInputs*(logs: sink seq[ref ShotView]; joined: JoinedSurvey;
     shots, receivers: ref SurveyGeometry; scratchDir = ""): JobCountInputs =
@@ -255,36 +218,6 @@ proc newJobCountInputs*(log: sink ShotView; hasStatusColumn: bool;
     receivers: receivers, shotsAt: (if shots.isNil: nil else: addr shots[]),
     receiversAt: (if receivers.isNil: nil else: addr receivers[]), fold: grid.isSome,
     grid: grid.get(Binning()), scratchDir: scratchDir)
-
-proc builtOnce[C: JobContext | ItemContext](o: ptr OnceGeometry; ctx: C;
-    build: proc (g: var SurveyGeometry) {.gcsafe.}): ptr SurveyGeometry =
-  ## The geometry of `o`, made by `build` on the first thread that asks for it; another that
-  ## asks meanwhile waits for it, and sees its own cancel while it waits. A build that raises
-  ## (a cancel) leaves it unmade, for the next thread that asks.
-  while true:
-    var stage = o.stage.load
-    if stage == Built: return addr o.geometry
-    if stage == Unbuilt and o.stage.compareExchange(stage, Building):
-      try:
-        build(o.geometry)
-      except CatchableError:
-        o.geometry = SurveyGeometry()
-        o.stage.store Unbuilt
-        raise
-      o.stage.store Built
-      return addr o.geometry
-    ctx.checkCancelled()
-    sleep 1
-
-proc joinedGeometry(j: ptr JoinedSurveyObj; ctx: JobContext): ptr SurveyGeometry =
-  ## The relations and the stations of `j` as one geometry (nil when `j` has no relations),
-  ## made once for every scan of `j` (`geometryOf`, as the recorded fold makes it).
-  if j.rel == nil: return nil
-  builtOnce(addr j.joined, ctx, proc (g: var SurveyGeometry) {.gcsafe.} =
-    ctx.setPhase "gathering the survey"
-    {.cast(gcsafe).}:
-      g = geometryOf(j.rel, j.stations)
-      discard scanBuilds[0].fetchAdd(1))
 
 proc qualitySpec*(paths: openArray[string]): JobSpec =
   ## The job that scans `paths`: background, reading each path.
@@ -762,7 +695,7 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
             relation = builtOnce(a.derived, it, proc (g: var SurveyGeometry) {.gcsafe.} =
               {.cast(gcsafe).}:
                 g = derivedReceiverRecords(x[])
-                discard scanBuilds[1].fetchAdd(1))
+                discard derivedBuilds.fetchAdd(1))
             it.checkCancelled()
           var killed = a.files[i].killed
           if a.rules.anyKill: # one pass over this file's keys, only with a rule that kills
@@ -1134,28 +1067,6 @@ proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: Edits
     ctx.checkCancelled()
     scanInto(ctx, paths, editsFor(paths, snap), into, cacheDir, noise, forced, untold, true,
       relations, receivers, traceMatch, join, amplitude, jobCounts, folder)
-
-proc qualityJoinKey*(st: AppState): string =
-  ## Names what `qualityJoin` gives, cheaply enough for every frame: the survey files loaded
-  ## (`surveySignature`), the join options, in a project its revision (the station moves are
-  ## its), and the vendor maps' load.
-  surveySignature(st.survey) & "|" & $st.joinOptions & "|" &
-    (if st.inProject: $st.project.revision else: "-") & "|" & $st.vendorGen
-
-proc qualityJoin*(st: AppState): JoinedSurvey =
-  ## What a scan joins (`JoinedSurveyObj`), taken from `st` on the UI thread as the recorded
-  ## fold takes it (`surveyStations`, `actualInputs`): the survey files loaded on the map, in a
-  ## project and outside one, the join options (the project's, else the session's) and the
-  ## station moves; made once for each `qualityJoinKey`: asked for again with the same key, it
-  ## is the one made before, and nothing is copied. The app keeps it until the survey changes
-  ## (`keepJoin`); the caller holds it for its job (`holdRef`) and gives the job its address.
-  let key = st.qualityJoinKey
-  let kept = st.keptJoin
-  if kept of JoinedSurvey and JoinedSurvey(kept).key == key: return JoinedSurvey(kept)
-  var (relations, stations) = surveyStations(st.survey)
-  result = newJoinedSurvey(relations, move stations, st.joinOptions,
-    st.stationMoves, key)
-  st.keepJoin(result)
 
 proc relationsKey(st: AppState; domain: RelationDomain): string =
   ## Names the relation records of `domain` a scan is given (`qcRelations`), or for a receiver
