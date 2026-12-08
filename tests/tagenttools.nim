@@ -153,12 +153,16 @@
 ## Two named questions alternated (x6) are both answered. With one slot for every named
 ## question, "a named question was not answered"; with no fresh read sent when a kept answer
 ## is given, "the job-count read was never answered" (the page once the table was filled).
+## `add job counts` over the agent door is asked first, and the user's yes commits the
+## ready preview's file. With the add left out of the kinds the door asks, the first call
+## "was not asked" ("an add is asked first").
 
 import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
 import parseSEG
-import viewSEG/core/[agentlevel, components, coords, crsdef, explain, geometry, noisearea,
-  outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
+import viewSEG/core/[agentask, agentlevel, components, coords, crsdef, explain, geometry,
+  noisearea, outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
+from viewSEG/core/shotlog import ShotView
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/units
 import viewSEG/core/app/joinreports
@@ -167,7 +171,7 @@ import viewSEG/remote/[prompts, protocol, schema, tools]
 import viewSEG/view/maplayers
 import viewSEG/core/store/db
 import viewSEG/core/records/[jobcountread, schema]
-import utils/[fixtures, noisefiles, sigfiles, waiting]
+import utils/[fixtures, jobcountfiles, noisefiles, sigfiles, waiting]
 from utils/breakfiles import arrivalMs, customShot
 
 const OverviewBytes = 55_000
@@ -367,6 +371,51 @@ proc jobCountsOverview() =
     doAssert switched["state"].getStr == "pending",
       "the last project's summary was given: " & $switched
     doAssert st.part(overview)["state"].getStr == "empty"
+
+proc agentAdd() =
+  ## The agent's `add job counts`: asked first, nothing written; the user's yes commits
+  ## the ready preview's file against the shot table.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    let data = fx.dir / "data"
+    createDir(data)
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project", dataFolders: @[data])
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and
+      st.recordsStatus.state == ssReady), "project did not open"
+    st.apply Command(kind: ckLoadSurvey, paths: writeSurvey(data))
+    doAssert st.settle(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
+      "the survey did not load"
+    var sized = st.settings
+    sized.map.foldAlong = 50
+    sized.map.foldAcross = 50
+    st.apply Command(kind: ckSettings, settings: sized)
+    let shot = data / "shot.sgd"
+    writeShot(shot, 1_700_000_000.0)
+    seedShot(st.recordsFile, shotTime(shot))
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    var roster: seq[StationKey] = @[]
+    for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
+    let inputs = newJobCountInputs(ShotView(), false, roster, x, o, some(grid.get),
+      fx.dir / "project")
+    discard st.requestJobCountPreview(jcQuality, inputs, "agent add", @[shot])
+    doAssert st.settle(st.jobCounts.previewStatus(jcQuality) == psReady),
+      "the preview did not finish"
+    st.agentLevel = alKeep
+    var applied = false
+    let first = st.runCommand(Frontend(), $(%*{"kind": "add job counts"}), applied)
+    let asked = first.body
+    doAssert not applied and asked{"status"}.getStr == "asked",
+      "the agent's add was not asked: " & first
+    doAssert storedSums(st.recordsFile).traces == 0, "an add was written before its ask"
+    doAssert st.answer(asked["ask"].getStr, aaOnce) == ""
+    st.takeAsks()
+    doAssert st.settle(not st.jobCounts.writing and st.jobCounts.commitRun.applied),
+      "the approved add did not commit: " & st.jobCounts.commitRun.why
+    doAssert storedSums(st.recordsFile).traces > 0, "the approved add stored no traces"
 
 proc main*() =
 
@@ -1981,6 +2030,7 @@ proc main*() =
 
   jobCountsPart()
   jobCountsOverview()
+  agentAdd()
   echo "tagenttools: ok"
 
 when isMainModule:
