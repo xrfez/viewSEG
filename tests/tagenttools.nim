@@ -140,12 +140,18 @@
 ## the part check in `reportOf`, `{"parts":["map"],"jobCounts":{}}` was answered; with the
 ## read sent for a part list that leaves it out, "a read was sent unasked"; with the
 ## overview returning no summary, "the overview has no count summary".
+## The overview's summary has a slot of its own: called alone, every call after the first
+## landing carries it; alternated with a named page (x6, the store answering in between),
+## both get answers. With the summary read sharing the page's slot, "the overview had no
+## summary" (the overview alone: every other call pending; with the page: every call).
+## Another project's first overview says pending.
 
 import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
 import parseSEG
 import viewSEG/core/[agentlevel, components, coords, crsdef, explain, geometry, noisearea,
   outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
+import viewSEG/core/app/jobcountpoll
 import viewSEG/core/units
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
@@ -282,6 +288,51 @@ proc jobCountsPart() =
     doAssert not mapOnly.hasKey("jobCounts"), "a read was sent unasked"
     doAssert st.sessions.len == 0 and st.jobs.list.len == jobsBefore,
       "a job or a seismic file was opened"
+
+proc part(st: var AppState; arguments: JsonNode): JsonNode =
+  ## The `jobCounts` part of one call, then the store's answer to what it sent taken in.
+  privateAccess(AppState)
+  result = st.stateReport(Frontend(), $arguments).body["jobCounts"]
+  doAssert st.settle(not st.jobCountPoll.reading), "the job-count read was never answered"
+
+proc jobCountsOverview() =
+  ## The overview's summary and a named page do not replace each other.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project did not open"
+    let overview = %*{}
+    let page = %*{"parts": ["jobCounts"], "jobCounts": {"rows": "all", "limit": 2}}
+    doAssert st.part(overview)["state"].getStr == "pending"
+    var d = open(st.recordsFile, RecordsAppId, Migrations)
+    d.exec "INSERT INTO job_receiver(id, line, point, expected_sources, loaded_sources) " &
+      "VALUES(1, 10, 1, 10, 7), (2, 10, 2, 10, 10), (3, 10, 3, 4, 1)"
+    d.exec "UPDATE job_meta SET counts_started = 1, count_revision = 2"
+    d.close()
+    discard st.part(overview) # the summary read before the rows went in, or pending
+    for i in 1 .. 6:
+      let o = st.part(overview)
+      doAssert o["state"].getStr == "page" and o["summary"]["rows"].getInt == 3 and
+        o["revision"]["counts"].getInt == 2, "the overview had no summary, call " & $i & ": " & $o
+    var pages = 0
+    for i in 1 .. 6:
+      let p = st.part(page)
+      if p["state"].getStr == "page":
+        doAssert p["returned"].getInt == 2, $p
+        inc pages
+      let o = st.part(overview)
+      doAssert o["state"].getStr == "page" and o["summary"]["rows"].getInt == 3,
+        "the overview had no summary after a page, call " & $i & ": " & $o
+    doAssert pages >= 3, "the page was answered " & $pages & " times in 6"
+    # another project's store: its first overview says pending, not the last one's summary
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "other")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the other project did not open"
+    let switched = st.part(overview)
+    doAssert switched["state"].getStr == "pending",
+      "the last project's summary was given: " & $switched
+    doAssert st.part(overview)["state"].getStr == "empty"
 
 proc main*() =
 
@@ -1864,6 +1915,7 @@ proc main*() =
     st.shutdown()
 
   jobCountsPart()
+  jobCountsOverview()
   echo "tagenttools: ok"
 
 when isMainModule:
