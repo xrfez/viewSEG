@@ -6647,8 +6647,8 @@ proc takeIdentified(state: var AppState; m: sink Msg) =
       identity: m.identity, modified: m.identModified)
     state.askLookup(i)
     return
-  (r.identity, r.modified) = (m.identity, m.identModified)
-  r.stamped = true
+  (r.identity, r.modified, r.stamped) = (m.identity, m.identModified, true)
+  state.gatherEdits.seen(r.path, r.identity, state.edits, state.parked)
   if not state.recordsOn:
     if state.records.isNone: r.state = rsSession
     else: state.lostRecords(i, state.recordsWhy) # (said once; the stamp is kept)
@@ -8562,17 +8562,16 @@ proc adoptDerived*(state: var AppState; s: sink Session) =
 func surveyLengthUnit(state: AppState): SurveyUnit
 
 func showsOpen(state: AppState; look: SourceLook): bool =
-  ## Whether a receiver gather shows, for `look`'s file, the edits of that file opened in this
-  ## run: it holds what the gather read (`gathersources.showsOpen`). The same when its edits are
-  ## for this session only (`rsSession`), against the stamp read at open; until that stamp is
-  ## read, whenever it has edits.
+  ## Whether a receiver gather shows, for `look`'s file, its edits in this run: it holds what the
+  ## gather read (`gathersources.showsOpen`; `rsSession`: by the stamp read at open, until it is
+  ## read whenever it has edits; not open: those a gather made on that content, `holds`).
   let r = state.rememberedAt(look.path)
   if r >= 0 and state.remembered[r].state != rsSession:
     return look.showsOpen(state.remembered[r].identity)
   if r >= 0 and state.remembered[r].stamped and
       not look.showsOpen(state.remembered[r].identity):
     return false
-  state.keyOf(look.path) in state.edits
+  state.keyOf(look.path) in state.edits and state.gatherEdits.holds(look)
 
 proc noteSessionFiles(state: AppState; looks: var seq[SourceLook]) =
   ## A source whose session edits were made on other content than the gather read is named with
@@ -8743,6 +8742,7 @@ proc takeGathered(state: var AppState; m: sink Msg) =
   let i = state.sessions.high
   var looks = move m.gatherLooks
   state.noteSessionFiles(looks)
+  state.gatherEdits.seen(looks, state.edits, state.parked) # (a source rewritten leaves the old)
   state.gatherSources.bindGather(state.sessions[i].path, move looks)
   state.mirrorGather(i) # (its edits are its files')
   state.log.add(sevInfo, "receiver gather", m.gatherSaid & state.gatherWords(i))

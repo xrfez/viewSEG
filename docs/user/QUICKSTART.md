@@ -2325,9 +2325,10 @@ gather takes it back in every file, and Redo makes it again; Undo or Redo on the
 refused, naming the file, when that file has a newer step of its own (undo it there first).
 Undo in a file opened alone takes back its part only. The edit is made at once. It is saved
 in the background. A file changed on disk since the gather read it will not take it: the edit
-is kept for the content the gather read, and shows when that file is next opened only if its
-content still matches. A file open in a panel takes the edit there too, so a later edit of
-that file keeps it. The edit controls are off, saying why on hover, while a file of the gather
+is kept for the content the gather read, and shows when that file is next opened, in this
+session or a later one, only if its content still matches; gathered again, the file shows the
+edits kept for the content read then. A file open in a panel takes the edit there too, so a
+later edit of that file keeps it. The edit controls are off, saying why on hover, while a file of the gather
 open in this session is being checked or its edits are being written, and while an edit made
 on a gather is being written. An edit is refused too, naming the file, for a file whose edits
 are being written, for a file whose remembered edits are not shown because it is not yet known

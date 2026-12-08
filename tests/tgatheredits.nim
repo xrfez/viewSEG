@@ -6,7 +6,9 @@
 ##   gather step's tag; Undo and Redo on the gather act in both, and Undo is refused, naming the
 ##   file, while a file has a newer step of its own. The edit is made in the step that asks it:
 ##   no job reads the files again. A file rewritten after the gather read it still takes the
-##   edit, stored for the identity the gather read. One being checked, or not known to be the
+##   edit, stored for the identity the gather read; gathered again holding other content, an
+##   edit on it is refused until the edits held for the first content leave it (`seen`). One
+##   being checked, or not known to be the
 ##   content whose edits are remembered, refuses it before anything is changed. Reverse-all
 ##   reverses each gathered trace as shown, a file's own reverse-all counted. The write is one
 ##   request: an edits write for a remembered content at its revision, a content made for a file
@@ -18,7 +20,9 @@
 ##   Undo and Redo on the gather act in each, a source opened alone shows the gather's edit and
 ##   undoes it there; a later run's gather shows what was kept. Another viewSEG's write to one
 ##   source first refuses the whole edit and the gather says which file. A source rewritten on
-##   disk after the gather read it does not show the edit when opened; an unchanged one does.
+##   disk after the gather read it does not show the edit when opened, in a later run or in
+##   the same one; an unchanged one does. A source not open, rewritten and gathered again: the
+##   gather shows none of the edits held for its earlier content, parked for that content.
 ##   A source open in a panel takes the edit in memory and in the one request, so its own next
 ##   write keeps it. The edit is applied in the step that asks it: no re-read job, and opening
 ##   a source afterwards cannot apply it late. Two files opened in the run with nothing
@@ -130,7 +134,20 @@ proc module(dir: string) =
       s, looks, edits, paths = changed)
     doAssert said.startsWith("Edited"), "a rewrite after the gather read is not a refusal: " & said
     doAssert edits[paths[2]].has(teKilled, t2), "f2's edit was not stored for the identity read"
-    looks = looksOf(paths) # (gathered again)
+  block heldForReadContent:
+    # Gathered again, f2 reads other content: an edit on it is refused while the edits held for
+    # the content read first are f2's; once seen, they leave it (no content: none is parked).
+    # Seen to fail with `held` taken out of `refusal` ("not refused"), with `seen` a no-op
+    # ("did not leave"), and with a file of no content parked ("parked for no content").
+    looks = looksOf(paths)
+    let said = ge.run(Command(kind: ckEdit, edit: teExcluded, on: true, edited: @[s.base + 2]),
+      s, looks, edits, paths = changed)
+    doAssert said.startsWith("refused: f2.sgy has changed on disk since the gather read it"),
+      "an edit on other content than the held edits' was not refused: " & said
+    var parked = initTable[int64, FileEdits]()
+    ge.seen(looks, edits, parked)
+    doAssert paths[2] notin edits, "f2's edits for the content read first did not leave it"
+    doAssert parked.len == 0, "parked for no content"
   block refusedBeforeAnyJob:
     var facts = newSeq[SourceFacts](3)
     facts[0] = SourceFacts(opened: true, same: true, wait: "f0.sgy is being checked")
@@ -527,6 +544,49 @@ proc program(fx: Fixtures) =
       doAssert not o.editsAt(c).has(teExcluded, AtStation),
         "rewritten c shows an edit stored for the content the gather read"
       o.shutdown()
+    # The same run: rewritten c opened now does not take the edit held for the content the
+    # gather read, nor is a content made for it with that edit. Seen to fail with `seen` not
+    # called when the stamp is read ("rewritten c opened in the same run").
+    var bLook = SourceLook()
+    for look in st.gatherSourcesOf(g):
+      if look.path == b: bLook = look
+    st.openFile(c)
+    doAssert not st.editsAt(c).has(teExcluded, AtStation) and st.editsAt(c).kept.isEmpty,
+      "rewritten c opened in the same run takes the edit made for the content the gather read"
+    doAssert st.editsAt(a).has(teExcluded, AtStation), "a, not open, keeps the gather's edit"
+    # b, not open, rewritten and gathered again: the gather shows none of the edits held for
+    # b's earlier content, parked for that content. Seen to fail without `seen` at the
+    # gather's answer ("were not parked"), and with `seen` on opening leaving an unchanged file
+    # too (b opened alone in the second run has no step to undo).
+    doAssert st.editsAt(b).has(teKilled, AtStation) and bLook.standing == ssRemembered
+    shotFile(b, 2, Time0 + 200, extra = 0.5)
+    let old = g.id
+    discard st.gather(dir)
+    doAssert st.settle(st.sessions.anyIt(it.gathered and it.id != old)), "no new gather came"
+    var g2: Session = nil
+    for s in st.sessions:
+      if s.gathered and s.id != old: g2 = s
+    let bNow = g2.indexOf("b-shot2.sgy")
+    doAssert bNow notin st.editsAt(g2.path).shown.lists[teKilled],
+      "the regather shows b's edits held for its earlier content"
+    doAssert st.keyOf(b) notin st.edits and int64(bLook.content) in st.parked,
+      "b's edits for its earlier content were not parked for it"
+    # A gather still open on b's earlier content edits it again (as `ask` from it would): the
+    # new gather does not show that edit. Seen to fail with `holds` taken out of `showsOpen`
+    # ("shows edits held for b's earlier content").
+    var looks = st.gatherSourcesOf(g2)
+    var facts = newSeq[SourceFacts](looks.len)
+    var keys, paths: seq[string]
+    for f in 0 ..< looks.len:
+      keys.add st.keyOf(looks[f].path)
+      if looks[f].path == b: looks[f] = bLook
+    var refused: bool
+    let said = st.gatherEdits.ask(Command(kind: ckEdit, edit: teExcluded, on: true,
+      edited: @[g2.base + bNow]), g2, looks, facts, 2.0, false, keys, st.edits, paths, refused)
+    doAssert not refused and st.keyOf(b) in st.edits, said
+    for look in st.gatherSourcesOf(g2):
+      if look.path == b:
+        doAssert not st.showsOpen(look), "the gather shows edits held for b's earlier content"
     st.shutdown()
   block newFiles:
     # two files opened in this run with nothing remembered: each gets its own content, made

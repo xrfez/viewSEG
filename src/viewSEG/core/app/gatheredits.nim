@@ -6,7 +6,10 @@
 ## it touches is being checked (its edits wait), is not known to be the content whose edits are
 ## remembered, or could not be read. A file not open is stored for the content identity the
 ## gather read: it shows when that file is next opened and only if its content still matches; a
-## file changed on disk since the gather read it does not take it. A file open in a panel takes
+## file changed on disk since the gather read it does not take it. Held in memory by its path
+## until then, the edits leave the file when it is seen holding other content (`seen`: opened in
+## this run, or gathered again), parked for the content they were made for: it opens, and a
+## gather shows it, clean, as at the next start. A file open in a panel takes
 ## the edit in memory too, so its own later writes carry it. The edit is one step marked with
 ## the gather step's tag (`noteStep`): Undo and Redo on the gather take it back and make it
 ## again in every file, refused, naming the file, when a file has a newer step (`newestUndoIs`,
@@ -23,7 +26,7 @@
 ## edits takes the edits of the gathered traces off in their files, and nothing else.
 
 import std/[options, os, sets, tables, times]
-import ../[command, edits, processing, session]
+import ../[command, edits, identity, processing, session]
 import ../records/[queries, storeprotocol]
 import ./gathersources
 
@@ -65,6 +68,12 @@ type
   History = object
     undos, redos: seq[GatherStep] ## the newest last
 
+  Held = object
+    ## A source file not open in this run whose edits a gather made, held by its path.
+    key: string            ## its key in the edits
+    identity: FileIdentity ## its quick identity as the gather read it
+    content: ContentId     ## the content its edits are for; 0: none yet
+
   SourceBind = object
     ## A source file not open in this run, as this run last wrote its edits.
     content: ContentId
@@ -102,6 +111,7 @@ type
     ## write under way.
     history: Table[string, History]
     binds: Table[string, SourceBind] ## by path: source files not open, as last written
+    held: Table[string, Held] ## by path: source files not open whose edits a gather made
     writes: Table[uint64, GatherWrite] ## by request id
     nextTag: int
     sent: int ## gather write requests handed over
@@ -124,17 +134,55 @@ func redoText*(ge: GatherEdits; gather: string): string =
     ge.history[gather].redos[^1].said
   else: ""
 
+func reads(h: Held; id: FileIdentity): bool {.inline.} =
+  ## Whether `id` is the content the gather read of the file `h` holds.
+  id.size == h.identity.size and id.quick == h.identity.quick
+
+func holds*(ge: GatherEdits; look: SourceLook): bool =
+  ## Whether the edits a gather made on `look`'s file, not open in this run, are for the
+  ## content `look` read (or it has none held).
+  look.path notin ge.held or ge.held[look.path].reads(look.identity)
+
+proc leave(ge: var GatherEdits; path: string; edits: var Table[string, FileEdits];
+    parked: var Table[int64, FileEdits]) =
+  ## The gather's edits of `path`'s file leave it: parked for the content they were made for
+  ## (given back, with their history, when a file is confirmed as that content again), or
+  ## dropped when it had none when they were made.
+  var h: Held
+  if not ge.held.pop(path, h): return
+  ge.binds.del path
+  var e: FileEdits
+  if edits.pop(h.key, e) and int64(h.content) != 0: parked[int64(h.content)] = move e
+
+proc seen*(ge: var GatherEdits; path: string; holding: FileIdentity;
+    edits: var Table[string, FileEdits]; parked: var Table[int64, FileEdits]) =
+  ## The file at `path`, not open when a gather edited it, is opened in this run holding
+  ## `holding`: the gather's edits are its own from now on when it is the content the gather
+  ## read, else they leave it (`leave`), so it opens clean, as at the next start.
+  if path in ge.held:
+    if ge.held[path].reads(holding): ge.held.del path
+    else: ge.leave(path, edits, parked)
+
+proc seen*(ge: var GatherEdits; looks: openArray[SourceLook];
+    edits: var Table[string, FileEdits]; parked: var Table[int64, FileEdits]) =
+  ## A gather read its source files as `looks`: the edits an earlier gather made on a file not
+  ## open leave it (`leave`) when it reads other content now, so the gather shows it, and
+  ## writes its edits, for the content it reads.
+  for look in looks:
+    if not ge.holds(look): ge.leave(look.path, edits, parked)
+
 proc drop*(ge: var GatherEdits; gather: string) =
   ## Forgets the history of the gather of key `gather` (it was closed). Its steps stay in each
   ## file's own history; a write under way is still taken.
   ge.history.del gather
 
-func refusal(look: SourceLook; f: SourceFacts): string =
-  ## Why an edit of a trace of `look`'s file is refused; "" when it is not.
+func refusal(look: SourceLook; f: SourceFacts; held: bool): string =
+  ## Why an edit of a trace of `look`'s file is refused; "" when it is not. `held`: the edits
+  ## held for the file, not open, are for the content the gather read.
   let name = look.path.extractFilename
   if f.opened and f.wait.len > 0: "its edits wait: " & f.wait
-  elif f.opened and not f.same: name & " has changed on disk since the gather read it " &
-    "(gather again)"
+  elif f.opened and not f.same or not (f.opened or held): name & " has changed on disk " &
+    "since the gather read it (gather again)"
   else:
     case look.standing
     of ssUnread: "what is remembered of " & name & " is not known (" & look.why & ")"
@@ -245,7 +293,8 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
     traces = s.tracesOf(cmd.edited, all = false)
   for f in 0 ..< min(traces.len, looks.len):
     if traces[f].len > 0:
-      let why = refusal(looks[f], if f < facts.len: facts[f] else: SourceFacts())
+      let why = refusal(looks[f], if f < facts.len: facts[f] else: SourceFacts(),
+        ge.holds(looks[f]))
       if why.len > 0: return why
   var touched = 0
   for list in traces:
@@ -289,6 +338,9 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
   for f in 0 ..< min(traces.len, min(looks.len, keys.len)):
     if traces[f].len > 0:
       let k = keys[f]
+      if k notin edits and f < facts.len and not facts[f].opened:
+        ge.held[looks[f].path] = Held(key: k, identity: looks[f].identity, content:
+          if looks[f].standing == ssRemembered: looks[f].content else: ContentId(0))
       edits.seeded(k, looks[f])
       edits.withValue(k, e):
         if editOne(e[], cmd, dt, traces[f], keep) > 0:
