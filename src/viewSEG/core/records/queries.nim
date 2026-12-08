@@ -17,7 +17,7 @@
 ## schema says. Failures are `StoreError`. A compare-and-set that loses is not a
 ## failure: `writeEdits` says so in its result.
 
-import std/[math, options, sets, strutils, times]
+import std/[math, options, sequtils, sets, strutils, times]
 import ../store/db
 import ../[edits, filememory, identity, nif, recordingkind, traceorder, treatas]
 
@@ -121,7 +121,11 @@ type
     modified*, seenAt*: int64
 
   Counts* = object
+    ## What the records database holds (`counts`).
     contents*, withEdits*, withTreat*, sightings*, apart*: int64
+    jobRows*: int64   ## the rows of the job tables together (`JobTablePrefixes`)
+    bytes*: int64     ## the database file's size, all its pages
+    freeBytes*: int64 ## the part of `bytes` that is free pages: what a vacuum gives back
 
 proc `==`*(a, b: ContentId): bool {.borrow.}
 proc `$`*(a: ContentId): string {.borrow.}
@@ -355,14 +359,35 @@ proc sightingsUnder*(db: Database; prefix: string): seq[Sighting] =
     result.add Sighting(path: st.columnText(0), contentId: ContentId(st.columnInt(1)),
       name: st.columnText(2), modified: st.columnInt(3), seenAt: st.columnInt(4))
 
+const JobTablePrefixes* = ["job_", "preplot_", "shot_"]
+  ## the tables of the project's job (its sources, receivers, preplot, shots, grids and
+  ## counts), whose rows `Counts.jobRows` adds up
+
+proc pragmaInt(db: Database; name: string): int64 =
+  let st = db.prepare("PRAGMA " & name)
+  if st.step(): result = st.columnInt(0)
+
 proc counts*(db: Database): Counts =
-  ## How many rows each table holds.
+  ## How many contents, edits rows, chosen treats, sightings and set-apart edit sets the
+  ## database holds, the rows of its job tables together, and the size of its file (its
+  ## pages, and the free ones among them). Every row is counted: for the store thread,
+  ## never the UI thread.
   proc one(db: Database; table: string): int64 =
     let st = db.prepare("SELECT count(*) FROM " & table)
     if st.step(): result = st.columnInt(0)
-  Counts(contents: db.one("content"), withEdits: db.one("edits"),
+  result = Counts(contents: db.one("content"), withEdits: db.one("edits"),
     withTreat: db.one("treat WHERE kind IS NOT NULL OR grouping IS NOT NULL OR " &
       "sub IS NOT NULL"), sightings: db.one("sighting"), apart: db.one("apart"))
+  var tables: seq[string] = @[]
+  let names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+  while names.step():
+    let name = names.columnText(0)
+    if JobTablePrefixes.anyIt(name.startsWith(it)): tables.add name
+  for t in tables:
+    result.jobRows += db.one("\"" & t & "\"")
+  let page = db.pragmaInt("page_size")
+  result.bytes = db.pragmaInt("page_count") * page
+  result.freeBytes = db.pragmaInt("freelist_count") * page
 
 proc compactionPlan*(db: Database; seenBefore: int64;
     keep: openArray[ContentId]): seq[ContentRow] =

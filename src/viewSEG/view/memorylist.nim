@@ -1,9 +1,11 @@
 ## The File memory window's rows: what is remembered about each file, in
 ## words, and which entries each of the window's removals takes away, so
-## that the window can say so before anything goes.
+## that the window can say so before anything goes; and what the records
+## database holds, in words.
 
-import std/times
+import std/[strutils, times]
 import ../core/filememory
+import ../core/records/queries
 import filetable
 
 type
@@ -41,3 +43,17 @@ func goneRows*(rows: openArray[MemoryRow]): seq[int] =
   ## The rows of files that are not where they were last seen.
   for i, r in rows:
     if r.gone: result.add i
+
+func counted(n: int64; one, many: string): string =
+  insertSep($n, ',') & " " & (if n == 1: one else: many)
+
+func countsWords*(c: Counts): string =
+  ## What the records database holds, in a sentence: its files (those with edits kept and
+  ## with a choice made among them), the places they were seen, the edit sets set apart,
+  ## its job rows and its size on disk.
+  "It holds " & counted(c.contents, "file", "files") & " (" & insertSep($c.withEdits, ',') &
+    " with edits kept, " & insertSep($c.withTreat, ',') & " with a choice made), " &
+    counted(c.sightings, "place seen", "places seen") & ", " &
+    counted(c.apart, "edit set set apart", "edit sets set apart") & " and " &
+    counted(c.jobRows, "job row", "job rows") & ": " & sizeText(c.bytes) & " on disk, " &
+    sizeText(c.freeBytes) & " of it free."

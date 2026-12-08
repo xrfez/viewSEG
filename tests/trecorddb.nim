@@ -10,7 +10,8 @@
 ## duplicate full hash was accepted"; with `writeEdits` not testing the revision,
 ## "cas: a stale write was accepted"; with the `modified` test taken out of the
 ## lookup, "confirmed: another modification time was confirmed"; with `dropIfBare`
-## never removing, "bare: the content stayed".
+## never removing, "bare: the content stayed"; with the job tables left out of `counts`,
+## "job rows: 0".
 ##
 ## Travel meta: with the write bumping `changeSeq`, "seq: a meta write bumped changeSeq"; with `aheadOf` always false, "ahead: an edit write is not ahead".
 
@@ -42,6 +43,11 @@ proc scalar(d: Database; sql: string): int64 =
   doAssert st.step()
   st.columnInt(0)
 
+func rows(c: Counts): Counts =
+  ## `c` without its job rows and size: what the tables of remembered files hold.
+  Counts(contents: c.contents, withEdits: c.withEdits, withTreat: c.withTreat,
+    sightings: c.sightings, apart: c.apart)
+
 proc main*() =
   let dir = tempFolder("main")
   try:
@@ -50,7 +56,7 @@ proc main*() =
       doAssert d.scalar("PRAGMA user_version") == Migrations.len
       doAssert d.scalar("PRAGMA application_id") == RecordsAppId
       doAssert d.currentSeq == 0
-      doAssert d.counts == Counts()
+      doAssert d.counts.rows == Counts() and d.counts.bytes > 0
       doAssert RecordsFolder == "records" and RecordsFile == "records.vsdb"
       doAssert d.integrityCheck().len == 0
 
@@ -280,7 +286,22 @@ proc main*() =
       d.writing ch:
         doAssert d.removeBare(ch, [id]) == 0
         doAssert d.removeBare(ch, []) == 1
-      doAssert d.counts == Counts(), $d.counts # sightings went with it
+      doAssert d.counts.rows == Counts(), $d.counts # sightings went with it
+
+    block job_rows_and_size:
+      # the rows of the job tables together, and the file's size in pages; seen to fail with
+      # the job tables left out of `counts`: "job rows: 0"
+      let d = newDb(dir, "jobs.vsdb")
+      let made = d.counts.jobRows # (rows a new database is made with, as job_meta's)
+      d.exec "INSERT INTO preplot_receiver(line, point) VALUES(1, 1), (1, 2), (2, 1)"
+      d.exec "INSERT INTO preplot_source(line, point) VALUES(5, 5)"
+      let c = d.counts
+      doAssert c.jobRows == made + 4, "job rows: " & $(c.jobRows - made)
+      doAssert c.rows == Counts(), $c
+      doAssert c.bytes > 0 and c.freeBytes in 0 .. c.bytes, $c
+      d.exec "PRAGMA wal_checkpoint(TRUNCATE)"
+      doAssert c.bytes == getFileSize(dir / "jobs.vsdb"), $c.bytes & " bytes counted, " &
+        $getFileSize(dir / "jobs.vsdb") & " on disk"
 
     block two_paths:
       # one content seen at /p1 and /p2: its edits undone at /p1, then written at /p2

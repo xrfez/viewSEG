@@ -109,6 +109,8 @@ type
     ckImportEdits = "import edits"       ## take in edits for a panel's file from such a file
     ckFileMemory = "list file memory"    ## read what is remembered about files, for its window
     ckForgetFiles = "forget files"       ## remove what is remembered about some files
+    ckLookDatabase = "look at records database"
+      ## read what the records database holds, for the File memory window
     ckHover = "hover"                    ## the trace under the cursor
     ckSelect = "select"                  ## change the selected traces
     ckClearSelection = "clear selection" ## no trace selected
@@ -433,7 +435,7 @@ type
       all*: bool
         ## true: `traces` is every trace the Seismic window shows (the Seismic / Aux choice
         ## and the hidden killed traces applied), whatever `traces` says (Edit > Select all)
-    of ckClearSelection, ckResetSettings, ckFileMemory: discard
+    of ckClearSelection, ckResetSettings, ckFileMemory, ckLookDatabase: discard
     of ckForgetFiles:
       forget*: seq[string]
         ## the store's documents (`FileRecord.doc`) whose files are forgotten

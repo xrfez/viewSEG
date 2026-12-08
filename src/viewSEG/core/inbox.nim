@@ -77,6 +77,9 @@ type
       ## the contents a compaction would remove
     mkRecordsDone
       ## a fence reached, or a bulk write over (done or dropped)
+    mkRecordsInfo
+      ## what the records database holds, its compaction plan or a compaction's outcome,
+      ## from a job of the File memory window (`core/app/recordspage`)
     mkEditsList ## a file's list of edits, as the text of the file it is exported to
     mkEditsRead ## a file's list of edits the user imports, read
     mkSpectrum ## a spectrum window's spectrum, from the spectrum reader
@@ -351,7 +354,8 @@ type
       listProblems*: seq[string] ## documents that could not be read
     of mkRecordsState:
       recStatus*: StoreStatus
-    of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone:
+    of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone,
+        mkRecordsInfo:
       recAnswer*: Answer
         ## carries its store and its request's id: a receiver drops one it no longer waits for
     of mkRecordsChanged:

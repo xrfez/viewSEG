@@ -169,6 +169,7 @@ type
       ## `foldPage`
     rqBackup ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
     rqInspect ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
+    rqCounts ## `counts` (interactive); the answer's `counts`
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
     rqPage ## `listContents` (bulk); the answer is `rows`
     rqPlan ## `compactionPlan` (bulk); the answer is `rows`
@@ -225,6 +226,7 @@ type
     foldPage*: FoldTilePage ## `rqFoldTiles`
     shotTable*: StoredShotTable ## `rqShots`
     shotEdited*: ShotEdited ## `rqJob` of `joEditShot`
+    counts*: Counts ## `rqCounts`
 
 const
   NoStore* = StoreId(0)
@@ -515,7 +517,7 @@ func whyInvalid*(req: Request): string =
     if req.store == NoStore:
       return "a fold read names no store"
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
-      rqPage, rqPlan, rqShots:
+      rqPage, rqPlan, rqShots, rqCounts:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =
@@ -523,6 +525,10 @@ func pageRequest*(store: StoreId; limit, offset: int): Request =
 
 func planRequest*(store: StoreId; seenBefore: int64; keep: seq[ContentId]): Request =
   Request(store: store, kind: rqPlan, seenBefore: seenBefore, ids: keep)
+
+func countsRequest*(store: StoreId): Request =
+  ## What `store` holds and the size of its file (`counts`).
+  Request(store: store, kind: rqCounts)
 
 func shotsRequest*(store: StoreId): Request =
   ## The whole shot table of `store`, one revision (`readShotTable`).

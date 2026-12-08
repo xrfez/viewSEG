@@ -69,7 +69,8 @@ const
     StatePart(name: "headers",
       about: "The Headers window: its tab, options and what it has on screen.", args: @["limit"]),
     StatePart(name: "memory",
-      about: "What is remembered about files, as File memory listed it last.", args: @["limit"]),
+      about: "What is remembered about files, as File memory listed it last, and what " &
+        "the records database holds.", args: @["limit"]),
     StatePart(name: "spectra",
       about: "The live Spectrum panel and the FFT windows, with their curves.", args: @["limit"]),
     StatePart(name: "displayPresets",
@@ -1846,10 +1847,16 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
         keptWords(f.edits), "size": f.identity.size, "gone": f.gone, "unreached": f.unreached,
         "looking": f.looking, "notAnswering": f.silent, "key": f.doc}
     let rec = state.recordsStatus
+    let page = state.recordsPage
+    let c = page.dbCounts
     r["memory"] = %*{"records": {"state": (if state.recordsFile.len == 0: "none"
       else: storeWord(rec.state)), "path": state.recordsFile, "why": rec.why},
       "listed": m.listed, "listing": m.listing, "count": m.records.len,
-      "files": files, "problems": m.problems}
+      "files": files, "problems": m.problems,
+      "database": {"counted": page.counted, "looking": page.looking, "why": page.lookWhy,
+        "files": c.contents, "withEdits": c.withEdits, "withChoice": c.withTreat,
+        "placesSeen": c.sightings, "setApart": c.apart, "jobRows": c.jobRows,
+        "bytes": c.bytes, "freeBytes": c.freeBytes}}
   textResult($r)
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =

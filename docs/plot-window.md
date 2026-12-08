@@ -2072,7 +2072,11 @@ does not answer holds only its own entries: after 3 seconds they say "not answer
 entry selected, those not opened for a number of days (90 to begin with), or those whose
 file is gone; each removal lists what it takes away and asks first (a listing that comes
 meanwhile does not change what it takes), and Messages names each entry forgotten.
-Nothing is ever dropped on its own.
+Nothing is ever dropped on its own. Below the list it says what the records database holds,
+read on the store thread when the window opens and on Refresh: its files (those with edits
+kept and those with a choice made), the places they were seen, the edit sets set apart, the
+rows of its job tables (sources, receivers, preplot, shots, grids and counts) together, and
+the size of its file with the free part of it.
 
 **Handing a list over.** Edit > Export trace edits... writes the edits of the file shown,
 as remembered: an edit shown for the session only (agent control's) is left out, since a

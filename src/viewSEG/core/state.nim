@@ -153,7 +153,7 @@ import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
-import app/[joinreports, surveycount, surveygrids, surveywork]
+import app/[joinreports, recordspage, surveycount, surveygrids, surveywork]
 import app/refindexask
 import app/relaunch
 import app/shotimport
@@ -174,7 +174,7 @@ export StoreState, ContentId, RecordsAccess
 export command
 export JoinOutcome, JoinReport
 export comparestate
-export jobcountsstate, jobcounttabs
+export jobcountsstate, jobcounttabs, recordspage
 export ShotQuestion
 export shottable
 export crsstate except placeOf
@@ -1066,6 +1066,7 @@ type
     refIndexAsk: RefIndexAsk
       ## a window's stores and generates in flight, and the last refused for its index
     compare: CompareState
+    recordsPage: RecordsPage # core/app/recordspage: File memory's look at the database itself
     jobCounts: JobCountsState ## the job counts' shared preview (D326)
     shotTable: ShotTable # core/app/shottable: the shot table's view, its load and edit history
     projectGap: ProjectGap ## the default project, and what waits while no project is open
@@ -6954,6 +6955,10 @@ proc takeMemoryList(state: var AppState; m: sink Msg) =
 func memoryList*(state: AppState): lent MemoryList {.inline.} =
   ## What the File memory window lists (`ckFileMemory` reads it again).
   state.memoryList
+
+func recordsPage*(state: AppState): lent RecordsPage {.inline.} =
+  ## What the File memory window shows of the records database itself (`ckLookDatabase`).
+  state.recordsPage
 
 proc forgetFiles(state: var AppState; cmd: Command) =
   ## `ckForgetFiles`: the contents and the edit sets set apart named by their keys
@@ -16972,6 +16977,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckExportEdits: state.exportEdits(cmd)
   of ckImportEdits: state.importEdits(cmd)
   of ckFileMemory: state.listMemory()
+  of ckLookDatabase:
+    state.recordsPage.look(state.jobs, state.inbox.poster, state.log, state.recordsAccess, cmd)
   of ckForgetFiles: state.forgetFiles(cmd)
   of ckHover:
     # The UI sends a hover on every move, so one on a trace of a file closed
@@ -17283,6 +17290,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkHashed: state.takeHashed(move m)
     of mkMemoryList: state.takeMemoryList(move m)
     of mkMemoryLooked: state.takeLooked(move m)
+    of mkRecordsInfo: state.recordsPage.take(move m)
     of mkSaved: state.takeSaved(m)
     of mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged, mkRecordsPage,
         mkRecordsPlan, mkRecordsDone:

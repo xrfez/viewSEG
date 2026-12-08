@@ -71,6 +71,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckImportEdits: nNever,
     ckFileMemory: nLook,
     ckForgetFiles: nNever,
+    ckLookDatabase: nLook,
     ckHover: nLook,
     ckSelect: nChange,
     ckClearSelection: nChange,

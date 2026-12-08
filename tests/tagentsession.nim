@@ -491,6 +491,10 @@ proc main*() =
       st.agent(%*{"kind": "time shift", "edited": [st.firstTrace]})
       doAssert st.editsOf(0).shiftOf(trace) == 0.0, "an absent shift did not clear"
       st.agent(%*{"kind": "list file memory"})
+      st.agent(%*{"kind": "look at records database"})
+      let held = parseJson(parseJson(st.stateReport(fe, """{"parts": ["memory"]}"""))[
+        "content"][0]["text"].getStr)["memory"]["database"]
+      doAssert held["counted"].getBool and held["bytes"].getInt > 0, $held
       st.flushFiles()
       doAssert st.remembered(dir) == 0, "the agent's edits are remembered: " & dumpRows(dir)
       st.agent(%*{"kind": "clear edits"})

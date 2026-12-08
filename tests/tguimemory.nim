@@ -9,7 +9,9 @@
 ##   mouse;
 ## - the kill is written to the records database a moment later; Edit > File
 ##   memory... lists it beside two entries put there before (one not opened
-##   for years, one whose file is gone), each named by its key; "Remove those
+##   for years, one whose file is gone), each named by its key, and below them
+##   what the records database holds (three files with edits kept, its size);
+##   "Remove those
 ##   not opened for 90 days" asks first, naming the entry, then removes it
 ##   from the database, and Messages says so; "Remove the gone" the same; the
 ##   file shown, selected and removed, is shown as the file has it, and its
@@ -24,7 +26,9 @@
 ## those not opened for 90 days did not happen" (no confirmation came);
 ## with the confirmation keeping row numbers (the window before), "Remove
 ## those not opened for 90 days: remove did not happen" (it removed the
-## gone file's entry, the row that had moved under it).
+## gone file's entry, the row that had moved under it); with the window not
+## asking what the database holds (`ckLookDatabase` left out), "what the
+## database holds shown did not happen".
 ##
 ## With `VIEWSEG_SCREENSHOTS=<dir>`, the Edit menu, the window and a
 ## confirmation are saved there as PNG files.
@@ -149,7 +153,7 @@ proc main*() =
       ## A click in the window (it acts only once focused), the button, the
       ## confirmation naming what goes, then Remove; with `relist`, the list
       ## asked for again with an entry more while the confirmation is open.
-      clickOn(name & ": the window", "memory", proc (f: FrameInfo): bool = wait > 3)
+      clickOn(name & ": the window", "memory.about", proc (f: FrameInfo): bool = wait > 3)
       clickOn(name, button, proc (f: FrameInfo): bool =
         result = f.markOf("memory.confirm").size.x > 0 and wait > 4
         if result and shots.len > 0 and goes() == oldKey:
@@ -214,6 +218,10 @@ proc main*() =
         doAssert f.core.memoryList.records.len == 3, $f.core.memoryList.records.len
         doAssert f.core.memoryList.records[0].path == path, "the newest opened is not first"
         if shots.len > 0: doAssert f.savePng(shots / "file-memory.png"))
+    step("what the database holds shown", noop, proc (f: FrameInfo): bool =
+      let page = f.core.recordsPage
+      page.counted and f.markOf("memory.counts").size.x > 0 and
+        page.dbCounts.withEdits == 3 and page.dbCounts.bytes > 0)
     removal("Remove those not opened for 90 days", "memory.old", (proc (): string = oldKey),
       relist = true)
     removal("Remove the gone", "memory.gone", (proc (): string = goneKey))
@@ -224,7 +232,7 @@ proc main*() =
     step("its entry", noop, proc (f: FrameInfo): bool =
       shownDoc = recordKey(ContentId(f.core.remembering(path).content))
       f.core.remembering(path).content > 0)
-    clickOn("Remove: the window", "memory", proc (f: FrameInfo): bool = wait > 3)
+    clickOn("Remove: the window", "memory.about", proc (f: FrameInfo): bool = wait > 3)
     clickOn("Remove", "memory.remove", proc (f: FrameInfo): bool =
       f.markOf("memory.confirm").size.x > 0)
     clickOn("Remove: confirmed", "memory.confirm.remove", proc (f: FrameInfo): bool =

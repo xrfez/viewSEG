@@ -1331,7 +1331,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `recordKey`), then looks at where each file is, folder by folder (`lookWork`: gone, its
   folder not reached, or "not answering" once a folder's look has been silent `StallAfter`,
   the folders after it looked at by a new job) and removes those the user confirms
-  (`ckForgetFiles`, each said in the log). **A file's list** for processing (`ckExportEdits`:
+  (`ckForgetFiles`, each said in the log). What the database holds (`ckLookDatabase`) is
+  read by a job that asks the store thread (`countsRequest`: `counts`, the job tables' rows
+  together and the file's pages) and kept in `core/app/recordspage`. **A file's list** for processing (`ckExportEdits`:
   CSV with each trace's record and channel from its keys, read on a job; or a NIF document,
   `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
   `importEditsWork`, one step).
@@ -1888,6 +1890,8 @@ type
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
                              # how B is aligned, the picture of both
+    recordsPage: RecordsPage # core/app/recordspage: File memory's look at the records
+                             # database itself: what it holds
     jobCounts: JobCountsState # core/app/jobcountsstate: the job counts' previews, one
                              # scan for a selection that Missing and Quality both read,
                              # retired when its last reader leaves, it is cancelled or

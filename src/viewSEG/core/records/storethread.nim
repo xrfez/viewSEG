@@ -302,7 +302,8 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
   of rqBulkWrite:
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
-  of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr, rqFoldTiles, rqShots:
+  of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr, rqFoldTiles, rqShots,
+      rqCounts:
     Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
   of rqFence, rqOpen, rqClose, rqBackup, rqInspect:
@@ -563,7 +564,7 @@ proc answerHeldCloses(w: var Worker) =
 # ---------------------------------------------------------------- reading ---
 
 proc readFor(w: Worker; q: var Queued) =
-  ## A lookup, contents by id, page, plan or the shot table.
+  ## A lookup, contents by id, page, plan, the shot table or the counts.
   let i = w.find(q.req.store)
   let why = w.whyNot(q.req.store, i, false)
   if why.len > 0:
@@ -581,6 +582,7 @@ proc readFor(w: Worker; q: var Queued) =
         ans.rows = w.slots[i].db.listContents(max(q.req.limit, 0), max(q.req.offset, 0))
       of rqPlan: ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids)
       of rqShots: ans.shotTable = w.slots[i].db.readShotTable()
+      of rqCounts: ans.counts = w.slots[i].db.counts()
       else: discard
     except CatchableError as e:
       ans = q.answerFor(akFailed, e.msg)

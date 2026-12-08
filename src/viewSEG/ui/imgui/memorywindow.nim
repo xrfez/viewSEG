@@ -7,8 +7,11 @@
 ## gone; each removal first lists what it takes away and waits for a
 ## confirmation, and each entry removed is said in Messages.
 ##
+## Below the list, what the records database holds: its files, edits, job rows and
+## size on disk (`ckLookDatabase`, read on the store thread).
+##
 ## A floating window, as "Import survey" is; it reads the store again
-## (`ckFileMemory`) when it opens and on Refresh.
+## (`ckFileMemory`, `ckLookDatabase`) when it opens and on Refresh.
 
 import std/sequtils
 import imguin/cimgui
@@ -112,6 +115,7 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
   if not ui.shown: return
   if ui.ask:
     result.commands.add Command(kind: ckFileMemory)
+    result.commands.add Command(kind: ckLookDatabase)
     ui.ask = false
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)
@@ -139,13 +143,20 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       "the records database " & st.recordsFile) &
       ". The files themselves are never changed.").cstring)
     igPopStyleColor(1)
+    marks.mark("memory.about")
     if list.listing: igTextDisabled("Reading...")
     elif list.listed and rows.len == 0: igTextDisabled("Nothing is remembered.")
     for p in list.problems:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
       igTextWrapped("%s", (IconWarning & "  " & p).cstring)
       igPopStyleColor(1)
-    let footer = (igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y) * 2
+    let page = st.recordsPage
+    let held = if page.counted: page.dbCounts.countsWords
+      elif page.lookWhy.len > 0: "What the database holds cannot be read: " & page.lookWhy
+      else: "Counting what the database holds..."
+    let heldHeight = igCalcTextSize(held.cstring, nil, false, igGetContentRegionAvail().x).y
+    let footer = (igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y) * 2 +
+      heldHeight + igGetStyle().ItemSpacing.y
     const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_BordersInnerV.cint or
       ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_Resizable.cint
     if rows.len > 0 and igBeginTable("##memory", 6, flags, ImVec2_c(x: 0, y: -footer), 0):
@@ -204,6 +215,8 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       ImGuiListClipper_End(clipper)
       ImGuiListClipper_destroy(clipper)
       igEndTable()
+    igTextWrapped("%s", held.cstring)
+    marks.mark("memory.counts")
     let at = block:
       var x = -1
       for i, r in rows:

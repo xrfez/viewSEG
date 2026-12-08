@@ -2765,7 +2765,9 @@ AI agent makes through agent control are not remembered.
 it, when you last opened it, what is kept, its size, the entry's size, and whether the
 file is still where it was. Remove the entry you select, those not opened for a number of
 days, or those whose file is gone: each asks first, listing what goes, and Messages names
-each one. **Edit > Export trace edits...** writes the edits of the file shown as a CSV
+each one. Below the list it says what the records database holds: how many files (those
+with edits kept, those with a choice made), the places they were seen, the edit sets set
+apart, the rows of the project's job tables, and its size on disk with the free part. **Edit > Export trace edits...** writes the edits of the file shown as a CSV
 table (`trace,record,channel,edit,file`, for a processing system) or as viewSEG's own `.nif`;
 **Edit > Import trace edits...** takes either back in (here or on another computer;
 one step that Undo takes back).

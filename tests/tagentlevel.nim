@@ -31,7 +31,8 @@ const
     ckRemoveJob,
     ckGather, ckView, ckDisplay, ckHeader, ckSort, ckFilter, ckProcessing, ckReverseAll, ckBack,
     ckEdit, ckOwnFilter, ckTimeShift, ckUndoEdit, ckRedoEdit, ckClearEdits, ckFileMemory,
-    ckHover, ckSelect, ckClearSelection, ckLoadSurvey, ckUnloadSurvey, ckMapView, ckMapBack,
+    ckLookDatabase, ckHover, ckSelect, ckClearSelection, ckLoadSurvey, ckUnloadSurvey, ckMapView,
+    ckMapBack,
     ckMapFilters, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions, ckComponentColours,
     ckMapLayer, ckSelectPoints, ckHoverPoints,
     ckSelectShotRows,
@@ -111,8 +112,8 @@ proc main*() =
   block classesAreTheDesignsTable:
     # a literal copy of the design's table; a kind named twice or missing fails
     const
-      Looks = {ckInspect, ckSurveyUnits, ckFileMemory, ckListReferences, ckOwnPosition, ckHover,
-        ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
+      Looks = {ckInspect, ckSurveyUnits, ckFileMemory, ckLookDatabase, ckListReferences,
+        ckOwnPosition, ckHover, ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
       Keeps = {ckMapFilters, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions,
         ckComponentColours, ckReportOptions, ckNamePattern,
         ckOutputText,
@@ -142,7 +143,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 36 and counts[nWrite] == 7 and
+    doAssert counts[nLook] == 10 and counts[nKeep] == 36 and counts[nWrite] == 7 and
       counts[nNever] == 16 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
