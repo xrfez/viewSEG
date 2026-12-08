@@ -161,7 +161,10 @@ its relation records' content, and each station's loss is the old calls the new 
 longer make. The store remembers every identity it accepted (`meta`, `relations-x:` and
 `relations-o:`) and charges a side only when its identity is new, a side was held before,
 and it is the side the project counts by; without the old plans every counted row is charged
-for its stored plan total. Each charge advances the count revision.
+for its stored plan total. A call lost or gained, when the fill has the stored grid and
+the preplot positions, charges that bin's `error_fold` and leaves its fold; the map tooltip
+reads that error. A station that only gained a call is not charged on its R or S row. Each
+charge advances the count revision.
 
 ## Job count switches
 

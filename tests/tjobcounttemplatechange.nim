@@ -6,13 +6,15 @@
 ## without a charge; only the side the project counts by is charged; without the old
 ## plans every counted row is charged for its plan total.
 ##
-## Seen to fail: without the first-identity check, "the first relations of a side were
-## charged"; without the counted-side check, "an X change was charged in a receiver-gather
-## job"; without the accepted-identity check, "the same relations charged again"; without the
-## measured-row filter, a store error on an unmeasured row.
+## Seen to fail: without charging a bin, "a lost call left the fold certain"; without the
+## first-identity check, "the first relations of a side were charged"; without the counted-side
+## check, "an X change was charged in a receiver-gather job"; without the accepted-identity
+## check, "the same relations charged again"; without the measured-row filter, a store error
+## on an unmeasured row.
 
-import std/[math, options, os]
+import std/[math, options, os, tables]
 import parseSEG
+import processSEG/stack/binning
 import viewSEG/core/jobs
 import viewSEG/core/jobsurvey
 import viewSEG/core/store/db
@@ -201,6 +203,36 @@ proc main*() =
       doAssert d.num("SELECT error_expected FROM job_receiver WHERE point = 3").isNaN,
         "a row never counted was charged"
       doAssert d.values == values
+      d.close()
+
+    block foldError:
+      # A lost call in the occupied bin and a gained call in a new one charge error_fold.
+      # The fold stays. A gained station is not charged on its row. A new fold-0 row is
+      # stored, so the fold dump changes; the occupied bin's fold does not.
+      var sources = initTable[(float64, float64), Coordinates]()
+      var receivers = initTable[(float64, float64), Coordinates]()
+      sources[(10.0, 1.0)] = Coordinates(x: 0.2, y: 0.2)
+      receivers[(1.0, 1.0)] = Coordinates(x: 0.2, y: 0.2)
+      receivers[(1.0, 3.0)] = Coordinates(x: 0.2, y: 2.2)
+      let grid = gridBinning(0, 0, 0, crosslineSpacing = 1.0, inlineSpacing = 1.0,
+        inlines = 1, crosslines = 4, firstInline = 0, firstCrossline = 0)
+      let placed = relationChangeOf(addr ab[], addr bc[], JobContext(), grid, sources,
+        receivers)
+      doAssert placed.x.receivers.len == 1 and placed.x.receivers[0].point == 1,
+        "a gained call was charged to a receiver"
+      doAssert placed.x.foldBins.len == 2, "a lost or gained call had no bin"
+      var d = counted(dir / "fold.vsdb", "shot")
+      d.accept(relationChangeOf(nil, addr ab[], JobContext()))
+      d.accept(placed)
+      doAssert d.num("SELECT fold FROM job_bin WHERE inline = 0 AND crossline = 0") == 2,
+        "a relation change moved a stored fold"
+      doAssert d.num("SELECT error_fold FROM job_bin WHERE inline = 0 AND crossline = 0") == 1,
+        "a lost call left the fold certain"
+      doAssert d.num("SELECT fold FROM job_bin WHERE inline = 0 AND crossline = 1") == 0
+      doAssert d.num("SELECT error_fold FROM job_bin WHERE inline = 0 AND crossline = 1") == 1,
+        "a gained call left the fold certain"
+      doAssert d.num("SELECT error_expected FROM job_receiver WHERE point = 3").isNaN,
+        "a receiver that only gained a call was charged"
       d.close()
   finally:
     removeDir(dir)

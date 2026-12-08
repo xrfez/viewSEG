@@ -8,8 +8,9 @@
 
 import std/[hashes, math, options, sets, tables, times]
 import parseSEG
+import processSEG/stack/binning
 import inbox, jobs, log, relationcheck
-import records/[jobqueries, storeprotocol, storethread]
+import records/[foldread, jobqueries, storeprotocol, storethread]
 
 func finitePair(line, point: float64): bool {.inline.} =
   line == line and point == point and abs(line) != Inf and abs(point) != Inf
@@ -143,6 +144,60 @@ proc relationChangeOf*(old, now: ptr SurveyGeometry; ctx: JobContext): RelationC
   ## station lost (D438). A side `now` lacks is left as it is.
   RelationChange(x: sideOf(old, now, rdSource, ctx), o: sideOf(old, now, rdReceiver, ctx))
 
+proc placeBin(binning: Binning; sources, receivers: Table[(float64, float64), Coordinates];
+    source, receiver: (float64, float64)): int =
+  let s = sources.getOrDefault(source, Coordinates(x: NaN, y: NaN))
+  let r = receivers.getOrDefault(receiver, Coordinates(x: NaN, y: NaN))
+  if abs(s.x) < Inf and abs(s.y) < Inf and abs(r.x) < Inf and abs(r.y) < Inf:
+    binning.binAt(s.x * 0.5 + r.x * 0.5, s.y * 0.5 + r.y * 0.5)
+  else: -1
+
+proc noteChanged(fromGeo, other: ptr SurveyGeometry; domain: RelationDomain; ctx: JobContext;
+    binning: Binning; sources, receivers: Table[(float64, float64), Coordinates];
+    into: var Table[(int, int), int64]): bool =
+  ## Calls `fromGeo` makes and `other` does not, tallied by survey bin. True when cancelled.
+  var seen = initHashSet[(float64, float64)]()
+  var n = 0
+  for rec in fromGeo[].records(domain):
+    for run in fromGeo[].relationRuns(rec, domain):
+      inc n
+      if n mod 256 == 0 and ctx.cancelled: return true
+      let k = stationKey(run.fixed.line, run.fixed.point, 0)
+      if finitePair(k.line, k.point) and not seen.containsOrIncl((k.line, k.point)):
+        let there = if other == nil: initHashSet[(float64, float64)]()
+                    else: callsAt(other, domain, k.line, k.point)
+        for called in callsAt(fromGeo, domain, k.line, k.point):
+          if called notin there:
+            let bin = if domain == rdSource:
+              placeBin(binning, sources, receivers, (k.line, k.point), called)
+            else: placeBin(binning, sources, receivers, called, (k.line, k.point))
+            if bin >= 0:
+              let loc = binning.location(bin)
+              inc into.mgetOrPut((int(round(loc.inline)), int(round(loc.crossline))), 0)
+  false
+
+proc foldBinsOf(old, now: ptr SurveyGeometry; domain: RelationDomain; ctx: JobContext;
+    binning: Binning; sources, receivers: Table[(float64, float64), Coordinates]): seq[FoldBin] =
+  ## Bins of calls lost or gained on `domain`. Empty when the plans were not both here,
+  ## or their content matches: a gained station is not a lost one.
+  if old == nil or now == nil or binning.crosslines <= 0: return
+  if identityOf(now, domain).len == 0 or identityOf(old, domain) == identityOf(now, domain):
+    return
+  var bins = initTable[(int, int), int64]()
+  if noteChanged(old, now, domain, ctx, binning, sources, receivers, bins): return
+  if noteChanged(now, old, domain, ctx, binning, sources, receivers, bins): return
+  for k, n in bins: result.add FoldBin(inline: k[0], crossline: k[1], calls: n)
+
+proc relationChangeOf*(old, now: ptr SurveyGeometry; ctx: JobContext; binning: Binning;
+    sources, receivers: Table[(float64, float64), Coordinates]): RelationChange =
+  ## `relationChangeOf` that also records the midpoint bin of each call lost or gained,
+  ## when `binning` is the stored grid and the tables hold the stations' positions.
+  ## A station that only gained a call stays off `sources` and `receivers`.
+  result = relationChangeOf(old, now, ctx)
+  if binning.crosslines <= 0: return
+  result.x.foldBins = foldBinsOf(old, now, rdSource, ctx, binning, sources, receivers)
+  result.o.foldBins = foldBinsOf(old, now, rdReceiver, ctx, binning, sources, receivers)
+
 proc noteSurvey(to: Poster; job: JobId; text: string) =
   if text.len == 0: return
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
@@ -176,6 +231,37 @@ proc fillSurveySpec*(held: string): JobSpec =
   JobSpec(title: "Store the survey", lane: jlBackground, exclusive: @[held], auto: true,
     ordered: true, cancellable: false)
 
+proc storedGrid(access: RecordsAccess): tuple[id: int64; binning: Binning] =
+  ## The job's stored grid, or id 0 when the store has none or does not answer.
+  if access.isNone: return
+  let answer = access.link.ask(foldTileRequest(access.store,
+    FoldTileAsk(countedGrid: true, limit: 1)), jobAskMs)
+  if answer.kind != akOk: return
+  let g = answer.foldPage.grid
+  if g.id <= 0 or g.inlines <= 0 or g.crosslines <= 0 or g.binAlong <= 0 or
+      g.binAcross <= 0: return
+  result.id = g.id
+  result.binning = gridBinning(g.x0, g.y0, g.azimuthDeg, crosslineSpacing = g.binAlong,
+    inlineSpacing = g.binAcross, inlines = g.inlines, crosslines = g.crosslines,
+    firstInline = g.firstInline, firstCrossline = g.firstCrossline)
+
+proc putStation(into: var Table[(float64, float64), Coordinates]; row: PreplotStation) =
+  if row.easting.isNone or row.northing.isNone: return
+  let (x, y) = (row.easting.get, row.northing.get)
+  if x != x or y != y or abs(x) >= Inf or abs(y) >= Inf: return
+  let k = stationKey(row.line, row.point, 0)
+  let key = (k.line, k.point)
+  if key notin into: into[key] = Coordinates(x: x, y: y)
+
+proc positionsOf(preplot: ptr SurveyPreplot):
+    tuple[sources, receivers: Table[(float64, float64), Coordinates]] =
+  ## Preplot stations, index dropped, first listed kept. Nil: empty tables.
+  result.sources = initTable[(float64, float64), Coordinates]()
+  result.receivers = initTable[(float64, float64), Coordinates]()
+  if preplot == nil: return
+  for row in preplot.stations[ppSource]: result.sources.putStation(row)
+  for row in preplot.stations[ppReceiver]: result.receivers.putStation(row)
+
 proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
     to: Poster; preplot: ptr SurveyPreplot = nil; old: ptr SurveyGeometry = nil): JobWork =
   ## Builds the rows and counts from the retained `geo` in one request.
@@ -184,7 +270,8 @@ proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
   ## when cancelled before the ask. A refusal is logged once.
   ## The caller keeps the geometries and preplot alive until the job ends. `old` is the
   ## survey last filled (nil: none this session): the stored counts' errors take what
-  ## the new relation records change of it (`relationChangeOf`, D438).
+  ## the new relation records change of it (`relationChangeOf`, D438), and a call lost
+  ## or gained charges its bin when the stored grid and the preplot positions are known.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or geo == nil or access.isNone: return
     let sources = if geo[].relationCount(rdReceiver) > 0: geo else: nil
@@ -197,7 +284,9 @@ proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
       reportConflicts(preplot[], to, ctx)
       if ctx.cancelled: return
       stations = some(preplot[])
-    let change = relationChangeOf(old, geo, ctx)
+    let g = storedGrid(access)
+    let pos = positionsOf(preplot)
+    let change = relationChangeOf(old, geo, ctx, g.binning, pos.sources, pos.receivers)
     if ctx.cancelled: return
     let answer = access.link.ask(jobRequest(access.store,
       replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep, stations,

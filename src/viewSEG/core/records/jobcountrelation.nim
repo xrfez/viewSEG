@@ -5,7 +5,9 @@
 ##
 ## The survey worker compares the old calls with the new ones while both plans are in
 ## memory (`jobsurvey.relationChangeOf`): what each station lost is the old calls the
-## new relations no longer make, so a swap of A,B for B,C loses one. When the old plans
+## new relations no longer make, so a swap of A,B for B,C loses one. With the stored
+## grid and the stations' positions, a call lost or gained also charges that bin's
+## `error_fold`; the fold itself stays. When the old plans
 ## are not in memory (the project was reopened), every old call of a counted row may
 ## be affected, and its stored plan total is taken. A side's identity is its relation
 ## records' content: identical content changes nothing.
@@ -16,6 +18,7 @@
 ## again, or an older identity arriving late, charges nothing; the first identity of
 ## a side is accepted without a charge, as nothing was counted against another.
 
+import std/math
 import ../store/db
 import ./[jobcounterrors, jobcountstatus]
 
@@ -25,14 +28,21 @@ type
     line*, point*: float64
     removed*: int64
 
+  FoldBin* = object
+    ## One bin a relation change lost or gained calls in, by the grid's survey numbers.
+    inline*, crossline*: int
+    calls*: int64
+
   RelationSide* = object
     ## One side's change: `identity` is the content identity of its relation records
     ## ("" for none: the side is left as it is). With `compared`, `sources` and
     ## `receivers` hold what each station lost; without, the old plans were not in
-    ## memory.
+    ## memory. `foldBins` holds bins of calls lost or gained, and not of a station
+    ## that only gained a call: the R and S rows stay loss-only.
     identity*: string
     compared*: bool
     sources*, receivers*: seq[StationChange]
+    foldBins*: seq[FoldBin]
 
   RelationChange* = object
     ## An accepted survey's X (`x`) and O (`o`) relation change.
@@ -89,6 +99,35 @@ proc chargeRow(db: Database; table, expected, where: string; line, point: float6
     put.bindInt(values.len + 1, id)
     discard put.step()
 
+proc chargeFold(db: Database; bins: openArray[FoldBin]) =
+  ## Adds each bin's lost and gained calls to `error_fold`. The fold stays. An empty
+  ## bin is charged with one opportunity, so it still grows. A bin with no row is
+  ## stored at fold 0.
+  if bins.len == 0: return
+  let meta = db.prepare("SELECT grid_id FROM job_meta WHERE id = 1")
+  if not meta.step() or meta.columnIsNull(0): return
+  let grid = meta.columnInt(0)
+  let read = db.prepare("SELECT fold, error_fold FROM job_bin WHERE grid_id = ?1 " &
+    "AND inline = ?2 AND crossline = ?3")
+  let put = db.prepare("INSERT INTO job_bin(grid_id, inline, crossline, fold, " &
+    "error_fold, balance) VALUES(?1, ?2, ?3, 0, ?4, 0) ON CONFLICT(grid_id, inline, " &
+    "crossline) DO UPDATE SET error_fold = excluded.error_fold")
+  for b in bins:
+    if b.calls != 0:
+      read.bindInt(1, grid)
+      read.bindInt(2, b.inline)
+      read.bindInt(3, b.crossline)
+      var (fold, error) = (0'i64, 0.0)
+      if read.step(): (fold, error) = (read.columnInt(0), read.columnFloat(1))
+      read.reset()
+      let added = relationExposure(max(fold.float64, 1.0), max(fold, 1), b.calls).error
+      put.bindInt(1, grid)
+      put.bindInt(2, b.inline)
+      put.bindInt(3, b.crossline)
+      put.bindFloat(4, error + added)
+      discard put.step()
+      put.reset()
+
 proc chargeSide(db: Database; side: RelationSide) =
   if not side.compared:
     db.chargeRow("job_source", "expected_receivers", "1 = 1", NaN, NaN, -1,
@@ -101,6 +140,7 @@ proc chargeSide(db: Database; side: RelationSide) =
   for c in side.receivers:
     db.chargeRow("job_receiver", "expected_sources", "line = ?1 AND point = ?2",
       c.line, c.point, c.removed, "template_sources")
+  db.chargeFold(side.foldBins)
 
 proc chargeRelations*(db: Database; change: RelationChange) =
   ## Takes `change`'s new identities, charging the counted side's errors when its
