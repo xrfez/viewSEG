@@ -26,24 +26,28 @@
 ##
 ## A window command is an edit of what is in effect, applied again to what a save
 ## writes. It does not copy the list in effect. An agent's move or rule below keep
-## stays out of the file when the user adds another; forgetting one the user kept
-## does not take it out of the file. The same for a plot role. Editing or removing
-## an entry that is only in effect says it was not kept, because that entry is the
-## agent's for this session.
+## stays out of the records database when the user adds another; forgetting one the
+## user kept does not take it out of the database. The same for a plot role, in the
+## project file. Editing or removing an entry that is only in effect says it was
+## not kept, because that entry is the agent's for this session. A project that
+## cannot be written is not opened, so it shows no lists and takes no edits.
 ##
 ## Seen to fail: with `admitsKept` true for a change, "an agent's move at change was
 ## written" (the document held it and needed a save). With a window command writing
-## the list in effect into the document, "the file held the agent's move" (102 was
-## saved, and 101 was gone after the agent's forget). With the saved role list
-## assigned from the list in effect, "the file held the agent's role". With an
-## agent's vibrator profile at change refused instead of held, `hasVibProfileInEffect`
-## (the profile was not in effect). With `applyEdit` not marking an edit that is absent from
-## what a save writes, "a save of an overlay-only pattern at keep was not marked".
+## the list in effect into the document, "the records database held the agent's move"
+## (102 was stored, and 101 was gone after the agent's forget). With `writeLists`
+## sending the lists in effect, the same "the records database held the agent's
+## move". With the saved role list assigned from the list in effect, "the file
+## held the agent's role". With an agent's vibrator profile at change refused
+## instead of held, `hasVibProfileInEffect` (the profile was not in effect). With
+## `applyEdit` not marking an edit that is absent from what a save writes, "a save
+## of an overlay-only pattern at keep was not marked".
 
 import std/[json, os, sequtils, strutils]
 import viewSEG/core/[agentlevels, analysis, edits, inbox, outputnames, outputtext,
   persist, project, references, shotlayout, state, stationmoves, tracerules,
   vibprofile]
+import viewSEG/core/records/liststore
 import viewSEG/remote/[schema, tools]
 import utils/[fixtures, vibfiles, waiting]
 
@@ -107,6 +111,14 @@ proc ruleCmd(line: float64; origin = coWindow; forget = false): Command =
 proc savedFile(st: var AppState; dir: string): string =
   st.flushFiles()
   readFile(dir / "project.nif")
+
+proc lineIn(moves: StationMoves; line: float64): bool =
+  for m in moves:
+    if m.station.line == line: return true
+
+proc ruleIn(rules: TraceRules; line: float64): bool =
+  for r in rules:
+    if r.station.line == line: return true
 
 proc settingsText(st: var AppState; dir: string): string =
   st.flushFiles()
@@ -191,11 +203,15 @@ proc main*() =
       doAssert st.includesSubfolders and not st.project.doc.includeSubfolders,
         "subfolders at change were written"
       doAssert not st.needsSave(sdProject), "subfolders at change dirtied the document"
+      let db = st.recordsFile
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject)
       doAssert st.stationMoves.len == 0 and st.traceRules.len == 0,
         "closing the project left the overlay"
       st.shutdown()
+      let gone = readListsAt(db)
+      doAssert gone.moves.len == 0 and gone.rules.len == 0,
+        "an agent's move at change was written to the records database"
 
     block moveAtKeepIsWritten:
       var st = appIn(cfg / "keep")
@@ -207,7 +223,10 @@ proc main*() =
       doAssert st.needsSave(sdProject), "a kept move does not need a save"
       doAssert st.said("in the project"), "the log did not say it is in the project"
       doAssert not answer.hasKey("kept"), $answer
+      let db = st.recordsFile
       st.shutdown()
+      doAssert lineIn(readListsAt(db).moves, 100),
+        "a kept move was not in the records database"
 
     block windowStillWritesAtChange:
       var st = appIn(cfg / "window")
@@ -217,7 +236,10 @@ proc main*() =
         moveX: 3.0, moveY: 4.0)
       doAssert st.project.doc.stationMoves.len == 1, "a window's move at change was not written"
       doAssert st.needsSave(sdProject)
+      let db = st.recordsFile
       st.shutdown()
+      doAssert lineIn(readListsAt(db).moves, 1),
+        "a window's move was not in the records database"
 
     block dropBelowChange:
       var st = appIn(cfg / "drop")
@@ -230,7 +252,10 @@ proc main*() =
       doAssert st.agentLevel == alLook
       doAssert st.stationMoves.len == 0, "dropping below change left the overlay"
       doAssert st.project.doc.stationMoves.len == 0
+      let db = st.recordsFile
       st.shutdown()
+      doAssert readListsAt(db).moves.len == 0,
+        "dropping below change left a move in the records database"
 
     block agentDeleteLeavesTheKeptChoice:
       var st = appIn(cfg / "refs")
@@ -276,11 +301,13 @@ proc main*() =
       st.apply moveCmd(8102, 12, coAgent)
       doAssert st.stationMoves.len == 2 and st.project.doc.stationMoves.len == 1
       st.apply moveCmd(8103, 13)
-      let file = st.savedFile(fx.dir / "edit-move")
-      doAssert "8101" in file and "8103" in file, "the file lost a kept move: " & file
-      doAssert "8102" notin file, "the file held the agent's move"
       doAssert st.liveLines == @[8101.0, 8102.0, 8103.0], $st.liveLines
+      let db = st.recordsFile
       st.shutdown()
+      let kept = readListsAt(db)
+      doAssert lineIn(kept.moves, 8101) and lineIn(kept.moves, 8103),
+        "the records database lost a kept move"
+      doAssert not lineIn(kept.moves, 8102), "the records database held the agent's move"
 
     block windowAddKeepsWhatTheAgentForgot:
       var st = appIn(cfg / "forget-move")
@@ -290,10 +317,12 @@ proc main*() =
       st.apply moveCmd(8101, 0, coAgent, forget = true)
       doAssert st.stationMoves.len == 0 and st.project.doc.stationMoves.len == 1
       st.apply moveCmd(8103, 13)
-      let file = st.savedFile(fx.dir / "forget-move")
-      doAssert "8101" in file and "8103" in file, "the agent's forget was saved: " & file
       doAssert st.liveLines == @[8103.0], $st.liveLines
+      let db = st.recordsFile
       st.shutdown()
+      let kept = readListsAt(db)
+      doAssert lineIn(kept.moves, 8101) and lineIn(kept.moves, 8103),
+        "the agent's forget was written to the records database"
 
     block windowAddDoesNotSaveTheAgentsRule:
       var st = appIn(cfg / "edit-rule")
@@ -302,11 +331,13 @@ proc main*() =
       st.agentLevel = alChange
       st.apply ruleCmd(9102, coAgent)
       st.apply ruleCmd(9103)
-      let file = st.savedFile(fx.dir / "edit-rule")
-      doAssert "9101" in file and "9103" in file, "the file lost a kept rule: " & file
-      doAssert "9102" notin file, "the file held the agent's rule"
       doAssert st.traceRules.len == 3 and st.project.doc.traceRules.len == 2
+      let db = st.recordsFile
       st.shutdown()
+      let kept = readListsAt(db)
+      doAssert ruleIn(kept.rules, 9101) and ruleIn(kept.rules, 9103),
+        "the records database lost a kept rule"
+      doAssert not ruleIn(kept.rules, 9102), "the records database held the agent's rule"
 
     block windowAddKeepsWhatTheAgentForgotRule:
       var st = appIn(cfg / "forget-rule")
@@ -315,10 +346,12 @@ proc main*() =
       st.agentLevel = alChange
       st.apply ruleCmd(9101, coAgent, forget = true)
       st.apply ruleCmd(9103)
-      let file = st.savedFile(fx.dir / "forget-rule")
-      doAssert "9101" in file and "9103" in file, "the agent's forget was saved: " & file
       doAssert st.traceRules.len == 1
+      let db = st.recordsFile
       st.shutdown()
+      let kept = readListsAt(db)
+      doAssert ruleIn(kept.rules, 9101) and ruleIn(kept.rules, 9103),
+        "the agent's forget was written to the records database"
 
     block overlayOnlyMoveIsNotKept:
       var st = appIn(cfg / "only-move")
@@ -326,11 +359,12 @@ proc main*() =
       st.agentLevel = alChange
       st.apply moveCmd(8102, 12, coAgent)
       st.apply moveCmd(8102, 99)
-      let file = st.savedFile(fx.dir / "only-move")
-      doAssert "8102" notin file, "an overlay-only move was saved"
       doAssert st.stationMoves.len == 1 and st.stationMoves[0].x == 99
       doAssert st.said("the entry is the agent's for this session")
+      let db = st.recordsFile
       st.shutdown()
+      doAssert readListsAt(db).moves.len == 0,
+        "an overlay-only move was written to the records database"
 
     block overlayOnlyRuleIsNotKept:
       var st = appIn(cfg / "only-rule")
@@ -338,26 +372,34 @@ proc main*() =
       st.agentLevel = alChange
       st.apply ruleCmd(9102, coAgent)
       st.apply ruleCmd(9102, forget = true)
-      let file = st.savedFile(fx.dir / "only-rule")
-      doAssert "9102" notin file, "an overlay-only rule was saved"
       doAssert st.traceRules.len == 0
       doAssert st.said("the entry is the agent's for this session")
+      let db = st.recordsFile
       st.shutdown()
+      doAssert readListsAt(db).rules.len == 0,
+        "an overlay-only rule was written to the records database"
 
     block undoWritesBothCopies:
       var st = appIn(cfg / "undo-move")
       st.openJob(fx.dir / "undo-move")
       st.apply moveCmd(8101, 11)
       doAssert st.undoKeptEdit()
-      let file = st.savedFile(fx.dir / "undo-move")
-      doAssert "8101" notin file, "undo left the move in the file"
       doAssert st.stationMoves.len == 0
       doAssert st.said("Undone in what is in effect and in what a save writes.")
       doAssert st.redoKeptEdit()
-      let again = st.savedFile(fx.dir / "undo-move")
-      doAssert "8101" in again, "redo did not write the move"
       doAssert st.stationMoves.len == 1
+      let db = st.recordsFile
       st.shutdown()
+      doAssert lineIn(readListsAt(db).moves, 8101), "redo did not write the move"
+
+    block undoClearsTheRecordsDatabase:
+      var st = appIn(cfg / "undo-db")
+      st.openJob(fx.dir / "undo-db")
+      st.apply moveCmd(8101, 11)
+      doAssert st.undoKeptEdit()
+      let db = st.recordsFile
+      st.shutdown()
+      doAssert readListsAt(db).moves.len == 0, "undo left the move in the records database"
 
     block undoLeavesAnAgentsEntryUnwritten:
       var st = appIn(cfg / "undo-agent")
@@ -366,15 +408,14 @@ proc main*() =
       st.apply moveCmd(8102, 12, coAgent)
       st.apply moveCmd(8102, 99)
       doAssert st.undoKeptEdit()
-      let file = st.savedFile(fx.dir / "undo-agent")
-      doAssert "8102" notin file, "undo wrote an agent's move"
       doAssert st.stationMoves.len == 1 and st.stationMoves[0].x == 12
       doAssert st.said("Undone in what is in effect only")
       doAssert st.redoKeptEdit()
       doAssert st.stationMoves[0].x == 99
-      doAssert "8102" notin st.savedFile(fx.dir / "undo-agent")
       doAssert st.said("Done again in what is in effect only")
+      let db = st.recordsFile
       st.shutdown()
+      doAssert readListsAt(db).moves.len == 0, "undo wrote an agent's move"
 
     block windowAddDoesNotSaveTheAgentsRole:
       var st = appIn(cfg / "edit-role")
