@@ -8,9 +8,10 @@
 ## with the missing count taken after the survey join (a file whose headers name one
 ## wrong receiver, and none on the other traces, counted as holding the survey's), and
 ## with the fold's receiver row left at 0 (the copy seen first decides a receiver listed
-## twice).
+## twice), and with the receiver row found by walking the whole receiver list for each trace
+## (5000 lookups against 200 000 receivers took 18 s, not milliseconds).
 
-import std/[atomics, math, options, os, strutils, tables]
+import std/[atomics, math, monotimes, options, os, strutils, tables, times]
 import parseSEG
 import processSEG/stack/binning
 import viewSEG/core/[edits, filejobs, filesystem, foldjobs, jobs, missingjobs, noisearea,
@@ -136,6 +137,43 @@ proc sum(c: JobFoldCounts): int64 =
   for n in c.bins.values: result += n
 
 proc main*() =
+  block a_trace_finds_its_receiver_row_without_walking_the_list:
+    var list = FoldStations()
+    for l in 0 ..< 200:
+      for p in 0 ..< 1000:
+        list.stations.add Station(line: float64(l), point: float64(p), index: 1)
+        list.xs.add float64(p) * 25
+        list.ys.add float64(l) * 100
+    # 0/5 listed again at the same position (the later of the two), then at another
+    list.stations.add Station(line: 0, point: 5, index: 1)
+    list.xs.add 125.0
+    list.ys.add 0.0
+    list.stations.add Station(line: 0, point: 5, index: 1)
+    list.xs.add 999.0
+    list.ys.add 0.0
+    let rows = initReceiverRows(addr list)
+    var k = initTraceKeys()
+    (k.rcvLine, k.rcvPoint, k.rcvIndex, k.rcvX, k.rcvY) = (0.0, 5.0, 1'i16, 125.0, 0.0)
+    doAssert rows.receiverRecordRow(k, "") == 200_000,
+      "the last listing at the applied position, as the walk found it"
+    k.rcvX = 999.0
+    doAssert rows.receiverRecordRow(k, "") == 200_001
+    k.rcvIndex = 0
+    (k.rcvLine, k.rcvPoint, k.rcvX, k.rcvY) = (3.0, 7.0, 175.0, 300.0)
+    doAssert rows.receiverRecordRow(k, "") == 3007, "index 0 falls back to index 1"
+    k.rcvX = 1.0
+    doAssert rows.receiverRecordRow(k, "") == 0, "no listing at the applied position"
+    let started = getMonoTime()
+    var found = 0
+    for t in 0 ..< 5000:
+      let i = (t * 7919) mod 200_000
+      (k.rcvLine, k.rcvPoint, k.rcvIndex) = (list.stations[i].line, list.stations[i].point, 1'i16)
+      (k.rcvX, k.rcvY) = (list.xs[i], list.ys[i])
+      if rows.receiverRecordRow(k, "") == i: inc found
+    let took = getMonoTime() - started
+    doAssert found == 5000
+    doAssert took < initDuration(seconds = 2),
+      "5000 lookups against 200 000 receivers took " & $took
   withFixtures fx:
     let shotPath = fx.dir / "shot.sgd"
     var rows: seq[Row] = @[]

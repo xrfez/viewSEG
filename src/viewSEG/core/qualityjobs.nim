@@ -362,39 +362,57 @@ func anySeismic(f: ptr SeismicFile; traces: Slice[int]): bool =
 func linearRms(db: float64): Option[float64] =
   if abs(db) < Inf: some(pow(10.0, db / 20)) else: none(float64)
 
-proc receiverRecordRow(list: FoldStations; k: TraceKeys; code: string): int =
-  ## The 0-based index in `list` of the receiver record the survey join applied to `k`:
+type
+  ReceiverRows* = object
+    ## The survey's receiver list indexed by station key, made once for a scan
+    ## (`initReceiverRows`): a trace finds its record without walking the list.
+    list: ptr FoldStations
+    first: Table[StationKey, int32] ## a key's first row in the list
+    next: seq[int32] ## the next row of the same key, in listing order; -1 after the last
+
+proc initReceiverRows*(list: ptr FoldStations): ReceiverRows =
+  ## The rows of `list` by station key, each key's rows in the order the files list them.
+  ## The caller keeps `list` alive and unchanged while the index is read.
+  result = ReceiverRows(list: list, next: newSeq[int32](list.stations.len))
+  for i in countdown(list.stations.high, 0):
+    let st = list.stations[i]
+    let key = stationKey(st.line, st.point, st.index)
+    result.next[i] = result.first.getOrDefault(key, -1)
+    result.first[key] = int32(i)
+
+proc receiverRecordRow*(rows: ReceiverRows; k: TraceKeys; code: string): int =
+  ## The 0-based index in the receiver list of the record the survey join applied to `k`:
   ## the same station the geometry table takes (exact index, then 0, and index 1 when the
   ## trace's is 0), and among those the last whose coordinates are the ones applied. A
   ## point code (`receiverPointCode`) picks among several. 0 when the survey placed no
-  ## receiver: a missing position loses to an in-grid bin whatever the row.
+  ## receiver: a missing position loses to an in-grid bin whatever the row. Walks only the
+  ## rows of those keys.
   if k.rcvLine.isNaN or k.rcvPoint.isNaN or k.rcvX.isNaN or k.rcvY.isNaN: return 0
+  let list = rows.list
   let keys = [stationKey(k.rcvLine, k.rcvPoint, k.rcvIndex),
     stationKey(k.rcvLine, k.rcvPoint, 0), stationKey(k.rcvLine, k.rcvPoint, 1)]
   for n in 0 .. (if k.rcvIndex == 0: 2 else: 1):
-    var seen = false
-    var row = -1
-    for i, st in list.stations:
-      if stationKey(st.line, st.point, st.index) != keys[n]: continue
-      seen = true
-      if list.xs[i] != k.rcvX or list.ys[i] != k.rcvY: continue
-      if code.len > 0:
-        let id = if i < list.codes.len: list.codes[i] else: 0'u16
-        let listed = if id == 0: "" else: list.codeNames[id - 1]
-        if listed != code: continue
-      row = i
-    if seen: return if row >= 0: row else: 0
+    var i = rows.first.getOrDefault(keys[n], -1)
+    if i >= 0:
+      var row = -1
+      while i >= 0:
+        if list.xs[i] == k.rcvX and list.ys[i] == k.rcvY:
+          let id = if i < list.codes.len: list.codes[i] else: 0'u16
+          let listed = if id == 0: "" else: list.codeNames[id - 1]
+          if code.len == 0 or listed == code: row = i
+        i = rows.next[i]
+      return if row >= 0: row else: 0
   0
 
 proc jobFeed(f: ptr SeismicFile; g: Slice[int]; held: openArray[TraceAmplitude];
     missed, killed, noisyAt, weakAt: HashSet[int]; job: ptr JobCountInputsObj; shot: bool;
-    survey: ptr SurveyGeometry; receivers: ptr FoldStations; traceMatch: TraceMatch;
+    survey: ptr SurveyGeometry; receivers: ptr ReceiverRows; traceMatch: TraceMatch;
     it: ItemContext): JobGatherFeed =
   ## Gather `g`'s seismic traces as job observations, from the statistics in `held` (the
   ## gather's, first trace first) and the tests' judgements; a trace whose samples could not
   ## be read (`missed`) keeps its keys. The positions are the survey's alone: a header
-  ## coordinate is never one. `receivers` is the survey's receiver list, in the order the
-  ## files gave it: `receiverRow` is the record the join applied, so the one listed first
+  ## coordinate is never one. `receivers` indexes the survey's receiver list, in the order
+  ## the files gave it: `receiverRow` is the record the join applied, so the one listed first
   ## decides a fold bin (nil: the row stays 0).
   result = JobGatherFeed(shot: shot)
   for t in g:
@@ -439,7 +457,7 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
     noise: NoiseSettings; it: ItemContext; workers: ptr ProcessPool;
     relation: ptr SurveyGeometry; domain: RelationDomain; traceMatch: TraceMatch;
     templates: bool; amplitude: AmplitudeParams; job: ptr JobCountInputsObj;
-    survey: ptr SurveyGeometry; receivers: ptr FoldStations; feeds: var seq[JobGatherFeed]) =
+    survey: ptr SurveyGeometry; receivers: ptr ReceiverRows; feeds: var seq[JobGatherFeed]) =
   ## Measures the file into `b`. With a `relation` (the relation records of `domain`) and
   ## `noise.templateOnly`, only the traces the record's template lists are measured: the
   ## others are counted as left out (`leaveOut`), as the map's check marks them, and apart
@@ -574,6 +592,8 @@ type
     templates: bool ## the template is asked for, and some relation records are given
     join: ptr JoinedSurveyObj ## what is joined to each file (nil: nothing)
     survey: ptr SurveyGeometry ## its geometry (nil: no survey, only the moves)
+    receiverRows: ptr ReceiverRows
+      ## its receiver list indexed, made once for the scan when the job counts fold (nil: none)
     rules: TraceRules ## the project's trace rules
     untold: UntoldKind
     folderRun: bool
@@ -714,10 +734,9 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
             for t in a.rules.ruleTraces(s.filePtr[], 0 ..< s.file.len, rkKilled): killed.incl t
           let job = if fileSide.side in {rsShot, rsReceiver}: a.job else: nil
           var feeds: seq[JobGatherFeed] = @[]
-          let receivers = if a.join == nil: nil else: addr a.join.stations[prReceiver]
           measure(s.filePtr, path, {side}, killed, part, partUnread, s.gathers,
             a.noise, it, addr workers, relation, (if shot: rdSource else: rdReceiver),
-            a.traceMatch, a.templates, a.amplitude, job, a.survey, receivers, feeds)
+            a.traceMatch, a.templates, a.amplitude, job, a.survey, a.receiverRows, feeds)
           result.feeds = move feeds
           result.measured = true
           result.build = part[side]
@@ -856,6 +875,10 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
         st.jobWhy = if e.msg.len > 0: e.msg else: $e.name
     # the survey joined, read by every item: made once for every scan of the same survey
     let survey = if join.survey != nil: joinedGeometry(join.survey, ctx) else: nil
+    # its receiver list by station, once for the scan: a trace's fold row is a lookup
+    var receiverRows = ReceiverRows()
+    let indexed = st.job != nil and st.job.fold and survey != nil
+    if indexed: receiverRows = initReceiverRows(addr join.survey.stations[prReceiver])
     ctx.checkCancelled()
     # no O records given: those of `relations`, else derived from its X records, once, when a
     # receiver gather is measured (a scan of shot gathers derives none)
@@ -871,7 +894,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       shotTemplate: relations, receiverTemplate: oRecords, deriveFrom: deriveFrom,
       derived: addr derived,
       templates: noise.templateOnly and (relations != nil or oRecords != nil),
-      join: join.survey, survey: survey, rules: join.rules, job: st.job)
+      join: join.survey, survey: survey, rules: join.rules, job: st.job,
+      receiverRows: (if indexed: addr receiverRows else: nil))
     var seen = initHashSet[string]()
     var at: seq[int] = @[]
     for path in paths:
@@ -894,7 +918,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
           traceMatch: traceMatch,
           shotTemplate: args.shotTemplate, receiverTemplate: args.receiverTemplate,
           deriveFrom: args.deriveFrom, derived: args.derived, templates: args.templates,
-          join: args.join, survey: args.survey, rules: args.rules, job: args.job)
+          join: args.join, survey: args.survey, rules: args.rules, job: args.job,
+          receiverRows: args.receiverRows)
         for k in st.deferredAt: again.files.add args.files[k]
         st.deferred.setLen 0
         st.deferredAt.setLen 0
