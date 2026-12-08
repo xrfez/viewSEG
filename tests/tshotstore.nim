@@ -93,6 +93,9 @@
 ## (UnpackDefect), a time the table lacks and a column past the catalogue (IndexDefect),
 ## the time's column ("a time column was edited"), the line break ("a line break was
 ## written").
+## Every block shuts its program state down, so its project's lock is closed before the
+## folder is removed: without that in two blocks, Windows (and wine) failed the removal with
+## "Sharing violation" on JobSkipped's lock file.
 
 import std/[math, options, os, strutils]
 import std/importutils
@@ -467,6 +470,7 @@ proc main*() =
     doAssert st.said("1 row was skipped: the time could not be read.") and
       st.said("row 2 was kept and row 3 left out"),
       "the report did not name the repeat and the unreadable time"
+    discard st.shutdown()
   block grown_log_merges_without_a_question:
     let config = root / "config-grow"
     var st = start(config)
@@ -963,6 +967,7 @@ proc main*() =
     doAssert st.settle(quiet())
     doAssert st.shotTableState.undoCount == 0, "the history outlived the project"
     doAssert v == nil or v.view.rows.len == 0, "the old project's table stayed"
+    discard st.shutdown()
 
   block writer_format_sort:
     # a comma decimal written by one import still sorts as a number after a later
