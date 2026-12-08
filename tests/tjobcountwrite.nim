@@ -24,7 +24,9 @@
 ## component part was skipped". Without leaving an unmeasured expectation NULL,
 ## "a part add measured an unmeasured expectation". Without reading that NULL back,
 ## "a reread part add measured an unmeasured expectation". Without rebinding an
-## unmeasured part fault, "a rewritten part measured an unmeasured fault".
+## unmeasured part fault, "a rewritten part measured an unmeasured fault". Without the
+## error_non_killed column in writeRow, "unclassified source errors.all.nonKilled": the
+## round trip compares every figure and error of rows from finishJobCountRows.
 
 import std/[options, os, sets, strutils, tables]
 import parseSEG
@@ -34,7 +36,10 @@ import viewSEG/core/[components, qualityreport]
 from viewSEG/core/relationcheck import JobShotCalls
 from viewSEG/core/shotfollow import queryOfKeys
 from viewSEG/core/shotlog import Shot, ShotView
-import viewSEG/core/records/[jobcountrows, jobcountswitches, jobcountwrite, queries, schema]
+import viewSEG/core/records/[jobcountrows, jobcountswitches, queries, schema]
+# The module is included, not imported, to reach its private row reader and writer
+# (readRow, writeRow); its public API is not widened for it.
+include viewSEG/core/records/jobcountwrite
 
 proc tempFolder(): string =
   result = getTempDir() / ("tjobcountwrite-" & $getCurrentProcessId())
@@ -155,6 +160,76 @@ proc verticalRow(dir: string): tuple[source, call: JobCountRow] =
   let rows = b.finishJobCountRows(plan)
   doAssert Time in rows.sources, "the vertical gather did not join its shot"
   result = (rows.sources[Time], rows.receivers[key])
+
+proc faultRows(dir: string): tuple[source: JobCountRow; calls: seq[JobCountRow]] =
+  ## One shot with a trace in every fault category and in an RMS balance: header-dead,
+  ## all-zero, constant, clipped, spiky, DC offset and non-finite. A vertical and an
+  ## unclassified trace, and a killed one that is counted but not non-killed.
+  const Time = 3000'i64
+  let log = ShotView(rows: @[Shot(timeUtcUs: some(Time), sourceLine: 5.0, shotPoint: 1.0,
+    fileNumber: some(3'i64))])
+  var roster: seq[StationKey] = @[]
+  var called = JobShotCalls(record: 9)
+  let vertical = TraceKeys(srcLine: 5.0, srcPoint: 1.0, rcvLine: 20.0, rcvPoint: 1.0,
+    status: tsLive, sensorType: 2, component: 2)
+  var dead = vertical
+  dead.status = tsDead
+  var unclassified = vertical
+  unclassified.sensorType = 0
+  unclassified.component = 1
+  var traces = @[
+    JobTraceObservation(keys: vertical, flags: {afConstant, afSpiky}, rms: some(2.0)),
+    JobTraceObservation(keys: vertical, flags: {afClipped, afDcOffset, afNonFinite},
+      rms: some(3.0)),
+    JobTraceObservation(keys: dead, rms: none(float64)),
+    JobTraceObservation(keys: vertical, flags: {afDead}, rms: some(1.0)),
+    JobTraceObservation(keys: unclassified, flags: {afClipped}, rms: some(2.0)),
+    JobTraceObservation(keys: vertical, flags: {afSpiky}, rms: some(0.5), killed: true)]
+  # Traces with one key are copies of one trace, so each takes its own receiver.
+  for i in 0 ..< traces.len:
+    traces[i].keys.rcvPoint = float64(i + 1)
+    roster.add stationKey(20.0, float64(i + 1), 0)
+    called.receivers.incl((20.0, float64(i + 1)))
+  let plan = initJobCountPlan(log, roster, false)
+  let shot = queryOfKeys(some(Time), true, 3.0, 5.0, 1.0, 0)
+  var b = initJobCountBuild("faults.sgy", dir)
+  b.addShotGather(plan, shot, called, traces)
+  let rows = b.finishJobCountRows(plan)
+  doAssert Time in rows.sources, "the fault gather did not join its shot"
+  result.source = rows.sources[Time]
+  for i in 0 ..< traces.len:
+    let key = stationKey(20.0, float64(i + 1), 0)
+    doAssert key in rows.receivers, "a called receiver has no row"
+    result.calls.add rows.receivers[key]
+
+proc storedOf(counts: JobCountRow): JobStoredRow =
+  ## The row a commit stores: the figures, each error charged from its figure.
+  result = cleanRow(counts)
+  charge(result, counts)
+
+proc checkCounts[T: JobTraceCounts | JobTraceErrors](got, want: T; where: string) =
+  ## Every field of a trace count or error, compared one by one.
+  doAssert got.traces == want.traces, where & ".traces"
+  doAssert got.unusable == want.unusable, where & ".unusable"
+  doAssert got.nonKilled == want.nonKilled, where & ".nonKilled"
+  doAssert got.rmsSum == want.rmsSum, where & ".rmsSum"
+  doAssert got.rmsCount == want.rmsCount, where & ".rmsCount"
+  for f in Faults:
+    doAssert got.faults[f] == want.faults[f], where & ".faults " & $f
+
+proc checkSide[T: JobCountRow | JobRowErrors](got, want: T; where: string) =
+  doAssert got.expected == want.expected, where & ".expected"
+  doAssert got.loaded == want.loaded, where & ".loaded"
+  checkCounts(got.all, want.all, where & ".all")
+  for kind in CompKinds:
+    checkCounts(got.components[kind], want.components[kind], where & " " & $kind)
+
+proc roundTripRow(d: Database; side, id: int64; row: JobStoredRow; where: string) =
+  ## Writes a row whole, then reads it back and compares it with the row written.
+  writeRow(d, side, id, row, RowNulls())
+  let back = d.readRow(side, id)
+  checkSide(back.row.counts, row.counts, where & " counts")
+  checkSide(back.row.errors, row.errors, where & " errors")
 
 proc main*() =
   let dir = tempFolder()
@@ -573,6 +648,32 @@ proc main*() =
       doAssert d.scalar("SELECT fault_clipped FROM job_receiver_part WHERE component = 1") == 1
       doAssert d.flt("SELECT rms_sum FROM job_receiver_part WHERE component = 1") == 3.0
       doAssert d.scalar("SELECT fold FROM job_bin WHERE inline = 0 AND crossline = 1") == 1
+      discard d
+
+    block roundTrip:
+      # Rows from finishJobCountRows, stored by writeRow and read back by readRow, equal
+      # the rows written in every figure and error the replace restores.
+      let d = open(dir / "roundtrip.vsdb", RecordsAppId, Migrations)
+      d.shot(1000)
+      d.shot(3000)
+      for i in 1..6:
+        d.station(20.0, float64(i))
+      let plain = plainRows(dir)
+      d.roundTripRow(0, d.scalar("SELECT id FROM job_source WHERE time_utc_us = 1000"),
+        storedOf(plain.source), "unclassified source")
+      for i, call in plain.calls:
+        d.roundTripRow(1, d.scalar("SELECT id FROM job_receiver WHERE point = " & $(i + 1)),
+          storedOf(call), "unclassified receiver " & $(i + 1))
+      let faults = faultRows(dir)
+      for f in Faults:
+        doAssert faults.source.all.faults[f] >= 1, "no fault of its category: " & $f
+      doAssert faults.source.all.rmsCount >= 1 and faults.source.all.nonKilled <
+        faults.source.all.traces, "the fault gather has no RMS or no killed trace"
+      d.roundTripRow(0, d.scalar("SELECT id FROM job_source WHERE time_utc_us = 3000"),
+        storedOf(faults.source), "fault source")
+      for i, call in faults.calls:
+        d.roundTripRow(1, d.scalar("SELECT id FROM job_receiver WHERE point = " & $(i + 1)),
+          storedOf(call), "fault receiver " & $(i + 1))
       discard d
 
     block partKept:
