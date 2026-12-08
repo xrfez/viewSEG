@@ -5,7 +5,9 @@
 ## writes for the log, and the outcome line says how many rows were written and
 ## left out; a log with no shot point leaves the button dim, with its reason.
 ## A later log that lacks the shots the table holds asks Remove, Keep or Cancel in
-## its dialog; the steps answer Keep with its button.
+## its dialog; the steps answer Keep with its button. A menu import whose columns are not
+## remembered stops on the column map first; the steps click Apply. Seen to fail: without
+## the click, "import the log did not happen".
 ##
 ## Seen to fail: with the options left out of the command, "the file is not what the
 ## core writes for the panel's options". With a file kept when the log changes, "the first
@@ -39,6 +41,14 @@ proc boxOf(f: FrameInfo; mark: string): Vec2 =
 
 proc hasMark(f: FrameInfo; prefix: string): bool =
   f.markNames(prefix).len > 0
+
+proc answerImport(f: FrameInfo; n: int) =
+  ## A menu import stops on the column map, then may ask about shots the file lacks:
+  ## Apply, then Keep, so the log still loads.
+  if f.hasMark("shotlog.import"):
+    if f.hasMark("shotlog.apply") and n mod 8 == 0: f.click(f.markOf("shotlog.apply").centre)
+  elif f.hasMark("shotlog.question.keep"):
+    if n mod 8 == 0: f.click(f.markOf("shotlog.question.keep").centre)
 
 type Step = object
   name: string
@@ -104,6 +114,7 @@ proc main*() =
       proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
     step("import the log", importNext,
       proc (f: FrameInfo): bool =
+      f.answerImport(wait)
       f.core.shotLogCount == 1 and f.markOf("shotlog.exportsps").size.x > 0 and
         not f.hasMark("shotlog.exportsps.dim") and not f.hasMark("shotlog.sps.run"))
     step("open the panel", proc (f: FrameInfo) = f.click(f.markOf("shotlog.exportsps").centre),
@@ -191,8 +202,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
         if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 1:
           f.click(f.markOf("menu.Import shot log...").centre)
-        if f.hasMark("shotlog.question.keep"):
-          f.click(f.markOf("shotlog.question.keep").centre)
+        f.answerImport(wait)
         if f.core.shotLogCount == 2:
           doAssert not f.hasMark("shotlog.sps.file " & fresh) and
             not f.hasMark("shotlog.sps.outcome"),
@@ -205,8 +215,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
         if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 2:
           f.click(f.markOf("menu.Import shot log...").centre)
-        if f.hasMark("shotlog.question.keep"):
-          f.click(f.markOf("shotlog.question.keep").centre)
+        f.answerImport(wait)
         f.core.shotLogCount == 3 and f.hasMark("shotlog.exportsps.dim"), 2000)
 
     var at = 0
