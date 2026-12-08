@@ -21,7 +21,10 @@
 ## aggregate non-killed column, "a re-exported unclassified shot doubled its fold".
 ## Without a fault, an RMS balance or an error in the part-row skip, "a fault-only
 ## component part was skipped", "an RMS balance part was skipped" or "an error-only
-## component part was skipped".
+## component part was skipped". Without leaving an unmeasured expectation NULL,
+## "a part add measured an unmeasured expectation". Without reading that NULL back,
+## "a reread part add measured an unmeasured expectation". Without rebinding an
+## unmeasured part fault, "a rewritten part measured an unmeasured fault".
 
 import std/[options, os, sets, strutils, tables]
 import parseSEG
@@ -156,6 +159,59 @@ proc verticalRow(dir: string): tuple[source, call: JobCountRow] =
 proc main*() =
   let dir = tempFolder()
   try:
+    block unmeasuredLeft:
+      # A part add writes the figures it measured and leaves an unmeasured expectation NULL.
+      let d = open(dir / "null.vsdb", RecordsAppId, Migrations)
+      let a = d.content(1)
+      let b = d.content(2)
+      let c = d.content(3)
+      d.shot(1000)
+      d.station(1.0, 1.0)
+      d.station(2.0, 2.0)
+      let switches = JobSwitches(sources: jswAppend, receivers: jswAppend)
+      var owner = JobCountRow(expected: 2, loaded: 1)
+      owner.all.traces = 1
+      owner.all.nonKilled = 1
+      var first = JobCountRow(expected: 0, loaded: 1)
+      first.all.traces = 1
+      var part = JobCountRow(expected: 4, loaded: 1)
+      part.all.traces = 3
+      doAssert d.commitJobFile(fileOf(1, 0, 3, a, 0,
+        @[JobKeyedRow(shot: 1000, counts: owner)],
+        @[JobKeyedRow(line: 1.0, point: 1.0, counts: first)], @[], switches)).status ==
+        jfsApplied
+      doAssert not d.isNull("SELECT expected_sources FROM job_receiver WHERE line = 1"),
+        "a measured zero expectation was left unmeasured"
+      doAssert d.scalar("SELECT expected_sources FROM job_receiver WHERE line = 1") == 0
+      doAssert d.commitJobFile(fileOf(1, 1, 3, b, 0,
+        @[JobKeyedRow(shot: 1000, counts: owner)],
+        @[JobKeyedRow(line: 1.0, point: 1.0, counts: first),
+          JobKeyedRow(line: 2.0, point: 2.0, counts: part)], @[], switches)).status ==
+        jfsApplied
+      doAssert d.isNull("SELECT expected_sources FROM job_receiver WHERE line = 2"),
+        "a part add measured an unmeasured expectation"
+      doAssert not d.isNull("SELECT traces FROM job_receiver WHERE line = 2"),
+        "a part add left a measured trace unmeasured"
+      doAssert d.scalar("SELECT traces FROM job_receiver WHERE line = 2") == 3
+      doAssert not d.isNull("SELECT fault_clipped FROM job_receiver WHERE line = 2"),
+        "a part add left a measured zero unmeasured"
+      doAssert d.scalar("SELECT fault_clipped FROM job_receiver WHERE line = 2") == 0
+      doAssert d.isNull("SELECT error_expected FROM job_receiver WHERE line = 2"),
+        "a part add measured an unmeasured expectation error"
+      doAssert not d.isNull("SELECT error_loaded FROM job_receiver WHERE line = 2"),
+        "a part add left a measured error unmeasured"
+      doAssert d.scalar("SELECT expected_sources FROM job_receiver WHERE line = 1") == 0,
+        "a part add turned a measured zero expectation into NULL"
+      part.all.traces = 1
+      doAssert d.commitJobFile(fileOf(1, 2, 3, c, 0,
+        @[JobKeyedRow(shot: 1000, counts: owner)],
+        @[JobKeyedRow(line: 2.0, point: 2.0, counts: part)], @[], switches)).status ==
+        jfsApplied
+      doAssert d.isNull("SELECT expected_sources FROM job_receiver WHERE line = 2"),
+        "a reread part add measured an unmeasured expectation"
+      doAssert d.scalar("SELECT traces FROM job_receiver WHERE line = 2") == 4
+      discard d
+
     block together:
       let d = open(dir / "one.vsdb", RecordsAppId, Migrations)
       let g = d.grid()
@@ -565,6 +621,45 @@ proc main*() =
         "an error-only RMS part was skipped"
       doAssert d.flt("SELECT error_rms_sum FROM job_receiver_part WHERE component = 2 " &
         "AND receiver_id = (SELECT id FROM job_receiver WHERE line = 1)") == 0.75
+      discard d
+
+    block partNullKept:
+      let d = open(dir / "partnull.vsdb", RecordsAppId, Migrations)
+      let a = d.content(1)
+      let b = d.content(2)
+      d.shot(1000)
+      let switches = JobSwitches(sources: jswAppend, receivers: jswAppend)
+      var owner = JobCountRow(expected: 1, loaded: 1)
+      owner.all.traces = 1
+      owner.components[ComponentKind.ckVertical].traces = 1
+      owner.components[ComponentKind.ckVertical].faults[qfClipped] = 1
+      doAssert d.commitJobFile(fileOf(1, 0, 2, a, 0,
+        @[JobKeyedRow(shot: 1000, counts: owner)], @[], @[], switches)).status == jfsApplied
+      doAssert d.commitJobFile(fileOf(1, 1, 2, b, 0,
+        @[JobKeyedRow(shot: 1000, counts: owner)], @[], @[], switches)).status == jfsApplied
+      doAssert d.scalar("SELECT mixed_append FROM job_source") == 1
+      d.exec "UPDATE job_source_part SET fault_clipped = NULL WHERE component = 1"
+      let gone = d.removeJobFiles(JobFileRemove(files: @[JobRemoveFile(content: b,
+        readable: true, path: "b.sgy", owners: @[JobKeyedRow(shot: 1000, counts: owner)])]))
+      doAssert gone[0].status == jfsApplied, $gone[0]
+      doAssert d.isNull("SELECT fault_clipped FROM job_source_part WHERE component = 1"),
+        "a rewritten part measured an unmeasured fault"
+      doAssert d.scalar("SELECT traces FROM job_source_part WHERE component = 1") == 2
+      discard d
+
+    block subtractMeasured:
+      let d = open(dir / "subnull.vsdb", RecordsAppId, Migrations)
+      let a = d.content(1)
+      d.shot(1000)
+      doAssert d.commitJobFile(fileOf(1, 0, 1, a, 0,
+        @[JobKeyedRow(shot: 1000, counts: figures(2, 1, 1))], @[], @[])).status == jfsApplied
+      d.exec "UPDATE job_source SET expected_receivers = NULL"
+      let gone = d.removeJobFiles(JobFileRemove(files: @[JobRemoveFile(content: a,
+        readable: true, path: "a.sgy",
+        owners: @[JobKeyedRow(shot: 1000, counts: figures(2, 1, 1))])]))
+      doAssert gone[0].status == jfsApplied, $gone[0]
+      doAssert not d.isNull("SELECT expected_receivers FROM job_source"),
+        "a subtracted row left a measured figure unmeasured"
       discard d
 
     block inputsChecked:

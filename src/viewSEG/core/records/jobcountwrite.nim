@@ -13,7 +13,9 @@
 ##
 ## A replaced owner's old share comes from that owner's row, including the aggregate
 ## non-killed count, and is spread over its own calls. Its old bins come off under
-## either switch of the other side.
+## either switch of the other side. A NULL figure is unmeasured. A write stores a
+## measured figure, a measured zero included, and leaves a figure this action did
+## not measure NULL.
 ##
 ## A remove debits only owners that table attributes the file to, and only their
 ## calls and bins. One part of a split receiver comes off without the called pairs
@@ -200,17 +202,59 @@ proc nOr0(st: Statement; i: int): int64 =
 proc fOr0(st: Statement; i: int): float64 =
   if st.columnIsNull(i): 0.0 else: st.columnFloat(i)
 
-proc readFaults(st: Statement; at: var int): array[Finding, int64] =
-  for f in Faults:
-    result[f] = st.nOr0(at)
-    inc at
+type
+  FieldNulls = object
+    traces, unusable, nonKilled: bool
+    faults: array[Finding, bool]
+    rmsSum, rmsCount: bool
 
-proc readFaultErr(st: Statement; at: var int): array[Finding, float64] =
-  for f in Faults:
-    result[f] = st.fOr0(at)
-    inc at
+  SideNulls = object
+    expected, loaded: bool
+    all: FieldNulls
+    components: array[ckHydrophone .. ckCrossline, FieldNulls]
 
-proc readRow(db: Database; side, id: int64): JobStoredRow =
+  PartNulls = object
+    counts, errors: FieldNulls
+
+  RowNulls = object
+    ## A true field was NULL: unmeasured. A false field is a stored number, 0 included.
+    counts, errors: SideNulls
+    parts: array[ckHydrophone .. ckCrossline, PartNulls]
+
+  StoredRead = object
+    row: JobStoredRow
+    missing: RowNulls
+
+func missingFields(): FieldNulls =
+  result.traces = true
+  result.unusable = true
+  result.nonKilled = true
+  for f in Faults:
+    result.faults[f] = true
+  result.rmsSum = true
+  result.rmsCount = true
+
+proc takeInt(st: Statement; at: var int; missing: var bool): int64 =
+  missing = st.columnIsNull(at)
+  result = if missing: 0 else: st.columnInt(at)
+  inc at
+
+proc takeFloat(st: Statement; at: var int; missing: var bool): float64 =
+  missing = st.columnIsNull(at)
+  result = if missing: 0.0 else: st.columnFloat(at)
+  inc at
+
+proc readFaults(st: Statement; at: var int; missing: var array[Finding, bool]):
+    array[Finding, int64] =
+  for f in Faults:
+    result[f] = st.takeInt(at, missing[f])
+
+proc readFaultErr(st: Statement; at: var int; missing: var array[Finding, bool]):
+    array[Finding, float64] =
+  for f in Faults:
+    result[f] = st.takeFloat(at, missing[f])
+
+proc readRow(db: Database; side, id: int64): StoredRead =
   let expected = if side == 0: "expected_receivers" else: "expected_sources"
   let loaded = if side == 0: "loaded_receivers" else: "loaded_sources"
   let st = db.prepare("SELECT " & expected & ", " & loaded & ", traces, unusable, " &
@@ -225,28 +269,28 @@ proc readRow(db: Database; side, id: int64): JobStoredRow =
   if not st.step():
     return
   var at = 0
-  result.counts.expected = st.nOr0(at); inc at
-  result.counts.loaded = st.nOr0(at); inc at
-  result.counts.all.traces = st.nOr0(at); inc at
-  result.counts.all.unusable = st.nOr0(at); inc at
+  result.row.counts.expected = st.takeInt(at, result.missing.counts.expected)
+  result.row.counts.loaded = st.takeInt(at, result.missing.counts.loaded)
+  result.row.counts.all.traces = st.takeInt(at, result.missing.counts.all.traces)
+  result.row.counts.all.unusable = st.takeInt(at, result.missing.counts.all.unusable)
   for kind in CompKinds:
-    result.counts.components[kind].nonKilled = st.nOr0(at)
-    inc at
-  result.counts.all.faults = st.readFaults(at)
-  result.counts.all.rmsSum = st.fOr0(at); inc at
-  result.counts.all.rmsCount = st.nOr0(at); inc at
-  result.errors.expected = st.fOr0(at); inc at
-  result.errors.loaded = st.fOr0(at); inc at
-  result.errors.all.traces = st.fOr0(at); inc at
-  result.errors.all.unusable = st.fOr0(at); inc at
+    result.row.counts.components[kind].nonKilled =
+      st.takeInt(at, result.missing.counts.components[kind].nonKilled)
+  result.row.counts.all.faults = st.readFaults(at, result.missing.counts.all.faults)
+  result.row.counts.all.rmsSum = st.takeFloat(at, result.missing.counts.all.rmsSum)
+  result.row.counts.all.rmsCount = st.takeInt(at, result.missing.counts.all.rmsCount)
+  result.row.errors.expected = st.takeFloat(at, result.missing.errors.expected)
+  result.row.errors.loaded = st.takeFloat(at, result.missing.errors.loaded)
+  result.row.errors.all.traces = st.takeFloat(at, result.missing.errors.all.traces)
+  result.row.errors.all.unusable = st.takeFloat(at, result.missing.errors.all.unusable)
   for kind in CompKinds:
-    result.errors.components[kind].nonKilled = st.fOr0(at)
-    inc at
-  result.errors.all.faults = st.readFaultErr(at)
-  result.errors.all.rmsSum = st.fOr0(at); inc at
-  result.errors.all.rmsCount = st.fOr0(at); inc at
-  result.counts.all.nonKilled = st.nOr0(at); inc at
-  result.errors.all.nonKilled = st.fOr0(at)
+    result.row.errors.components[kind].nonKilled =
+      st.takeFloat(at, result.missing.errors.components[kind].nonKilled)
+  result.row.errors.all.faults = st.readFaultErr(at, result.missing.errors.all.faults)
+  result.row.errors.all.rmsSum = st.takeFloat(at, result.missing.errors.all.rmsSum)
+  result.row.errors.all.rmsCount = st.takeFloat(at, result.missing.errors.all.rmsCount)
+  result.row.counts.all.nonKilled = st.takeInt(at, result.missing.counts.all.nonKilled)
+  result.row.errors.all.nonKilled = st.takeFloat(at, result.missing.errors.all.nonKilled)
   let parts = db.prepare("SELECT component, traces, unusable, fault_header_dead, " &
     "fault_all_zero, fault_constant, fault_clipped, fault_spiky, fault_dc_offset, " &
     "fault_non_finite, rms_sum, rms_count, error_traces, error_unusable, " &
@@ -254,32 +298,77 @@ proc readRow(db: Database; side, id: int64): JobStoredRow =
     "error_dc_offset, error_non_finite, error_rms_sum, error_rms_count FROM " &
     partTable(side) & " WHERE " & idColumn(side) & " = ?1")
   parts.bindInt(1, id)
+  var seen: array[4, bool]
   while parts.step():
     let comp = parts.columnInt(0)
     if comp < 0 or comp > 3:
       continue
+    seen[comp] = true
     let kind = CompKinds[comp]
     var p = 1
-    result.counts.components[kind].traces = parts.nOr0(p); inc p
-    result.counts.components[kind].unusable = parts.nOr0(p); inc p
-    result.counts.components[kind].faults = parts.readFaults(p)
-    result.counts.components[kind].rmsSum = parts.fOr0(p); inc p
-    result.counts.components[kind].rmsCount = parts.nOr0(p); inc p
-    result.errors.components[kind].traces = parts.fOr0(p); inc p
-    result.errors.components[kind].unusable = parts.fOr0(p); inc p
-    result.errors.components[kind].faults = parts.readFaultErr(p)
-    result.errors.components[kind].rmsSum = parts.fOr0(p); inc p
-    result.errors.components[kind].rmsCount = parts.fOr0(p)
+    result.row.counts.components[kind].traces =
+      parts.takeInt(p, result.missing.parts[kind].counts.traces)
+    result.row.counts.components[kind].unusable =
+      parts.takeInt(p, result.missing.parts[kind].counts.unusable)
+    result.row.counts.components[kind].faults =
+      parts.readFaults(p, result.missing.parts[kind].counts.faults)
+    result.row.counts.components[kind].rmsSum =
+      parts.takeFloat(p, result.missing.parts[kind].counts.rmsSum)
+    result.row.counts.components[kind].rmsCount =
+      parts.takeInt(p, result.missing.parts[kind].counts.rmsCount)
+    result.row.errors.components[kind].traces =
+      parts.takeFloat(p, result.missing.parts[kind].errors.traces)
+    result.row.errors.components[kind].unusable =
+      parts.takeFloat(p, result.missing.parts[kind].errors.unusable)
+    result.row.errors.components[kind].faults =
+      parts.readFaultErr(p, result.missing.parts[kind].errors.faults)
+    result.row.errors.components[kind].rmsSum =
+      parts.takeFloat(p, result.missing.parts[kind].errors.rmsSum)
+    result.row.errors.components[kind].rmsCount =
+      parts.takeFloat(p, result.missing.parts[kind].errors.rmsCount)
+  for i, kind in CompKinds:
+    if not seen[i]:
+      result.missing.parts[kind].counts = missingFields()
+      result.missing.parts[kind].errors = missingFields()
 
-proc bindFaults(st: Statement; at: var int; faults: array[Finding, int64]) =
-  for f in Faults:
-    st.bindInt(at, faults[f])
-    inc at
+proc putInt(st: Statement; at: var int; value: int64; missing: bool) =
+  if missing: st.bindNull(at) else: st.bindInt(at, value)
+  inc at
 
-proc bindFaultErr(st: Statement; at: var int; faults: array[Finding, float64]) =
+proc putFloat(st: Statement; at: var int; value: float64; missing: bool) =
+  if missing: st.bindNull(at) else: st.bindFloat(at, value)
+  inc at
+
+proc putFaults(st: Statement; at: var int; faults: array[Finding, int64];
+    missing: array[Finding, bool]) =
   for f in Faults:
-    st.bindFloat(at, faults[f])
-    inc at
+    st.putInt(at, faults[f], missing[f])
+
+proc putFaultErr(st: Statement; at: var int; faults: array[Finding, float64];
+    missing: array[Finding, bool]) =
+  for f in Faults:
+    st.putFloat(at, faults[f], missing[f])
+
+func measuredOf(missing: RowNulls; action: JobRowAction; share: JobShare): RowNulls =
+  ## What stays unmeasured after `action`. A set or an add measures every figure.
+  ## A part add measures every figure but `expected`, and `error_expected` only
+  ## when the share charges it.
+  case action
+  of jraKeep:
+    result = missing
+  of jraSet, jraAdd:
+    discard
+  of jraAddPart:
+    result.counts.expected = missing.counts.expected
+    if share.errors.expected == 0.0:
+      result.errors.expected = missing.errors.expected
+
+func afterCharge(missing: RowNulls): RowNulls =
+  ## A charge measures every error and leaves the counts as they were.
+  result = missing
+  result.errors = SideNulls()
+  for kind in CompKinds:
+    result.parts[kind].errors = FieldNulls()
 
 func countsClear(c: JobTraceCounts): bool =
   if c.traces != 0 or c.unusable != 0 or c.rmsCount != 0 or c.rmsSum != 0: return false
@@ -293,7 +382,7 @@ func errorsClear(e: JobTraceErrors): bool =
     if e.faults[f] != 0: return false
   true
 
-proc writeRow(db: Database; side, id: int64; row: JobStoredRow) =
+proc writeRow(db: Database; side, id: int64; row: JobStoredRow; missing: RowNulls) =
   let expected = if side == 0: "expected_receivers" else: "expected_sources"
   let loaded = if side == 0: "loaded_receivers" else: "loaded_sources"
   let st = db.prepare("UPDATE " & tableOf(side) & " SET " & expected & "=?1, " &
@@ -307,28 +396,28 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow) =
     "error_dc_offset=?31, error_non_finite=?32, error_rms_sum=?33, error_rms_count=?34, " &
     "non_killed=?35, error_non_killed=?36 WHERE id=?37")
   var at = 1
-  st.bindInt(at, row.counts.expected); inc at
-  st.bindInt(at, row.counts.loaded); inc at
-  st.bindInt(at, row.counts.all.traces); inc at
-  st.bindInt(at, row.counts.all.unusable); inc at
+  st.putInt(at, row.counts.expected, missing.counts.expected)
+  st.putInt(at, row.counts.loaded, missing.counts.loaded)
+  st.putInt(at, row.counts.all.traces, missing.counts.all.traces)
+  st.putInt(at, row.counts.all.unusable, missing.counts.all.unusable)
   for kind in CompKinds:
-    st.bindInt(at, row.counts.components[kind].nonKilled)
-    inc at
-  st.bindFaults(at, row.counts.all.faults)
-  st.bindFloat(at, row.counts.all.rmsSum); inc at
-  st.bindInt(at, row.counts.all.rmsCount); inc at
-  st.bindFloat(at, row.errors.expected); inc at
-  st.bindFloat(at, row.errors.loaded); inc at
-  st.bindFloat(at, row.errors.all.traces); inc at
-  st.bindFloat(at, row.errors.all.unusable); inc at
+    st.putInt(at, row.counts.components[kind].nonKilled,
+      missing.counts.components[kind].nonKilled)
+  st.putFaults(at, row.counts.all.faults, missing.counts.all.faults)
+  st.putFloat(at, row.counts.all.rmsSum, missing.counts.all.rmsSum)
+  st.putInt(at, row.counts.all.rmsCount, missing.counts.all.rmsCount)
+  st.putFloat(at, row.errors.expected, missing.errors.expected)
+  st.putFloat(at, row.errors.loaded, missing.errors.loaded)
+  st.putFloat(at, row.errors.all.traces, missing.errors.all.traces)
+  st.putFloat(at, row.errors.all.unusable, missing.errors.all.unusable)
   for kind in CompKinds:
-    st.bindFloat(at, row.errors.components[kind].nonKilled)
-    inc at
-  st.bindFaultErr(at, row.errors.all.faults)
-  st.bindFloat(at, row.errors.all.rmsSum); inc at
-  st.bindFloat(at, row.errors.all.rmsCount); inc at
-  st.bindInt(at, row.counts.all.nonKilled); inc at
-  st.bindFloat(at, row.errors.all.nonKilled); inc at
+    st.putFloat(at, row.errors.components[kind].nonKilled,
+      missing.errors.components[kind].nonKilled)
+  st.putFaultErr(at, row.errors.all.faults, missing.errors.all.faults)
+  st.putFloat(at, row.errors.all.rmsSum, missing.errors.all.rmsSum)
+  st.putFloat(at, row.errors.all.rmsCount, missing.errors.all.rmsCount)
+  st.putInt(at, row.counts.all.nonKilled, missing.counts.all.nonKilled)
+  st.putFloat(at, row.errors.all.nonKilled, missing.errors.all.nonKilled)
   st.bindInt(at, id)
   discard st.step()
   let del = db.prepare("DELETE FROM " & partTable(side) & " WHERE " & idColumn(side) &
@@ -347,20 +436,22 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow) =
     let e = row.errors.components[kind]
     if countsClear(c) and errorsClear(e):
       continue
+    let nc = missing.parts[kind].counts
+    let ne = missing.parts[kind].errors
     ins.reset()
     var p = 1
     ins.bindInt(p, id); inc p
     ins.bindInt(p, int64(i)); inc p
-    ins.bindInt(p, c.traces); inc p
-    ins.bindInt(p, c.unusable); inc p
-    ins.bindFaults(p, c.faults)
-    ins.bindFloat(p, c.rmsSum); inc p
-    ins.bindInt(p, c.rmsCount); inc p
-    ins.bindFloat(p, e.traces); inc p
-    ins.bindFloat(p, e.unusable); inc p
-    ins.bindFaultErr(p, e.faults)
-    ins.bindFloat(p, e.rmsSum); inc p
-    ins.bindFloat(p, e.rmsCount)
+    ins.putInt(p, c.traces, nc.traces)
+    ins.putInt(p, c.unusable, nc.unusable)
+    ins.putFaults(p, c.faults, nc.faults)
+    ins.putFloat(p, c.rmsSum, nc.rmsSum)
+    ins.putInt(p, c.rmsCount, nc.rmsCount)
+    ins.putFloat(p, e.traces, ne.traces)
+    ins.putFloat(p, e.unusable, ne.unusable)
+    ins.putFaultErr(p, e.faults, ne.faults)
+    ins.putFloat(p, e.rmsSum, ne.rmsSum)
+    ins.putFloat(p, e.rmsCount, ne.rmsCount)
     discard ins.step()
 
 proc flagOf(db: Database; side, id: int64; column: string): int64 =
@@ -644,11 +735,11 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
     let earlier = db.earlierOf(file.token, adding, file.content)
     let decision = decide(file.kind, file.switches, storedIds, adding, file.content,
       earlier, file.freshFold)
-    let before = db.readRow(side, id)
-    steps[k] = OwnerStep(id: id, decision: decision, before: before)
+    let read = db.readRow(side, id)
+    steps[k] = OwnerStep(id: id, decision: decision, before: read.row)
     if decision.owner != jraKeep:
-      let written = applied(before, rowChange(before, decision.owner, row.counts))
-      db.writeRow(side, id, written)
+      let written = applied(read.row, rowChange(read.row, decision.owner, row.counts))
+      db.writeRow(side, id, written, measuredOf(read.missing, decision.owner, JobShare()))
       db.setFlag(side, id, "owned", 1)
       db.setContent(side, id, int64(file.content))
       db.setFlag(side, id, "contribution_rev", rev)
@@ -686,11 +777,12 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
     let action = destinationAction(destSwitch, true, seen, step.decision.called)
     if action == jraKeep:
       continue
-    let before = db.readRow(destSide, id)
+    let read = db.readRow(destSide, id)
     var share = JobShare()
     if step.decision.debit and action in {jraAdd, jraAddPart}:
       share = oldShare(step.before, oldBins[max(row.owner, 0)].len, position[i])
-    db.writeRow(destSide, id, applied(before, rowChange(before, action, row.counts, share)))
+    db.writeRow(destSide, id, applied(read.row, rowChange(read.row, action, row.counts, share)),
+      measuredOf(read.missing, action, share))
     if action == jraSet:
       db.setFlag(destSide, id, "reset_rev", rev)
     db.markReached(file.token, destSide, id)
@@ -781,17 +873,17 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
     if not link.yes:
       continue
     debited = true
-    let before = db.readRow(ownerSide, id)
+    let read = db.readRow(ownerSide, id)
     let mixed = db.flagOf(ownerSide, id, "mixed_append") == 1
     let others = db.storedFiles(ownerSide, id).len - 1
     steps[k] = RemoveStep(taken: true, mixed: mixed, kept: others, rev: link.rev)
     if mixed:
-      var charged = before
+      var charged = read.row
       charge(charged, row.counts)
-      db.writeRow(ownerSide, id, charged)
+      db.writeRow(ownerSide, id, charged, afterCharge(read.missing))
     else:
       let incoming = partIncoming(row.counts, others)
-      db.writeRow(ownerSide, id, subtractOf(before, incoming))
+      db.writeRow(ownerSide, id, subtractOf(read.row, incoming), RowNulls())
     db.dropLink(ownerSide, id, int64(file.content))
     if others <= 0:
       db.setFlag(ownerSide, id, "owned", 0)
@@ -813,14 +905,15 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
     if id == 0:
       continue
     let reset = db.flagOf(destSide, id, "reset_rev")
-    var dest = db.readRow(destSide, id)
+    let read = db.readRow(destSide, id)
     # While the owner keeps another part, the called pairs stay with it.
     let part = partIncoming(row.counts, step.kept)
     if reset > step.rev or step.mixed:
+      var dest = read.row
       charge(dest, part)
+      db.writeRow(destSide, id, dest, afterCharge(read.missing))
     else:
-      dest = subtractOf(dest, part)
-    db.writeRow(destSide, id, dest)
+      db.writeRow(destSide, id, subtractOf(read.row, part), RowNulls())
   if grid > 0:
     var incoming = initTable[int, int64]()
     for b in file.bins:
