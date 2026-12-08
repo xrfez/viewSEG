@@ -875,9 +875,8 @@ proc countPlan(j: ptr JobCountInputsObj): JobCountPlan {.raises: [].} =
     return initJobCountPlan(j.log, j.roster, j.hasStatusColumn)
   var roster: seq[StationKey] = @[]
   if not j.joined.isNil:
-    let stations = j.joined.stations[prReceiver].stations
-    roster.newSeq(stations.len)
-    for i, s in stations:
+    roster.newSeq(j.joined.stations[prReceiver].stations.len)
+    for i, s in j.joined.stations[prReceiver].stations:
       roster[i] = stationKey(s.line, s.point, 0)
   else:
     roster = j.roster
