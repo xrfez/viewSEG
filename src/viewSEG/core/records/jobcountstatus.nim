@@ -567,16 +567,15 @@ proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
     let sign = if f.toValid: 1.0 else: -1.0
     let called = if receiverKind: calls.shots[at].viaO else: calls.shots[at].viaX
     var ids: seq[int64] = @[]
-    var rostered: seq[CalledStation] = @[] # the calls a receiver row holds
     for c in called:
       let id = db.receiverIdAt(c.line, c.point)
-      if id >= 0:
-        ids.add id
-        rostered.add c
+      if id >= 0: ids.add id
     let perCall = shot.fullTemplate(ids.len)
     db.moveParts(f.time, ids, sign, ids.len, shot.expected)
     for id in ids: db.moveReceiver(id, shot, sign, ids.len, perCall)
-    moved.add (shot, sign, rostered, perCall)
+    # The add stored this shot's fold from its row and the file's bins, not from a
+    # receiver row. The fold moves with every call the template placed.
+    moved.add (shot, sign, called, shot.fullTemplate(called.len))
   if calls.failAfter == 1: raise newException(StoreError, "failing after the receivers")
   let grid = db.jobGrid
   if grid.id > 0 and grid.id == calls.grid:

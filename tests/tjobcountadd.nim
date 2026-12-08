@@ -19,10 +19,12 @@
 ##
 ## A counted shot voided in the shot table comes off the bins the add counted it in, by the
 ## edit, its redo and an import's merge, and the undo and a restoring import put the same
-## fold back (`flipMovesFold`). An edit abandoned while it places the
+## fold back (`flipMovesFold`). A void before any receiver row exists takes that fold off
+## and the undo puts it back (`voidBeforeFill`). An edit abandoned while it places the
 ## calls, then a survey file loaded, still takes the fold off (`abandonedVoid`).
 ## Seen to fail: with the calls source not held until the work is back
-## (`holdShotWrites`), "read a freed join (POISON32): 4 fold, 0 bins off".
+## (`holdShotWrites`), "read a freed join (POISON32): 4 fold, 0 bins off"; with the
+## fold move limited to calls a receiver row holds, "did not take the fold off: 4 fold".
 ## Seen to fail: with the survey join left off the write's
 ## call source (`state.shotCallSource`), "a void in the shot table did not take the fold
 ## off the bins the add counted: 4 fold, 0 bins off"; with a bin's row found without the
@@ -1246,6 +1248,60 @@ proc listedAndStatus() =
     discard st.shutdown()
     removeDir(dir)
 
+proc voidBeforeFill() =
+  ## A counted shot voided before any receiver row exists comes off the fold the add
+  ## stored from the shot's row, and the undo puts that fold back. The receiver counts
+  ## have no row to move.
+  ## Seen to fail: with the fold moved only for a call a receiver row holds, "a void
+  ## before a receiver row did not take the fold off".
+  let opened = projectWith("nofill")
+  var st = opened.st
+  try:
+    let shot = opened.dir / "data" / "shot.sgd"
+    writeShot(shot, 1_700_000_000.0)
+    seedShot(st.recordsFile, shotTime(shot))
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+      opened.dir / "scratch")
+    discard st.requestJobCountPreview(jcQuality, inputs, "nofill", @[shot])
+    doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+      "the preview did not finish"
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+    doAssert st.settled(st.jobCounts.commitRun.applied),
+      "the add did not land: " & st.jobCounts.commitRun.why
+    let path = st.recordsFile
+    let counted = storedBins(path)
+    doAssert storedSums(path).bins > 0, "the add stored no fold"
+    proc number(sql: string): int64 =
+      let db = open(path, RecordsAppId, Migrations, dmReadOnly)
+      db.scalar(sql)
+    doAssert number("SELECT COUNT(*) FROM job_receiver") == 0, "a receiver row was already there"
+    template quiet(): bool =
+      st.jobs.active.len == 0 and not st.shotTableState.editing and
+        not st.shotTableState.loading
+    let id = number("SELECT id FROM job_source")
+    let status = ShotColumn(role: $crStatus)
+    doAssert st.editShotTableCell(id, status, "", "1") == ""
+    doAssert st.settled(quiet and
+      number("SELECT COUNT(*) FROM job_source WHERE status_text = '1'") == 1),
+      "the status was not written"
+    doAssert storedBins(path) == counted, "a status that keeps the shot valid moved the fold"
+    doAssert st.editShotTableCell(id, status, "1", "0") == ""
+    doAssert st.settled(quiet and number("SELECT valid FROM job_source") == 0),
+      "the void was not written"
+    doAssert storedSums(path).bins == 0,
+      "a void before a receiver row did not take the fold off: " & $storedSums(path).bins &
+      " fold"
+    doAssert st.undoShotTableEdit() == ""
+    doAssert st.settled(quiet and number("SELECT valid FROM job_source") == 1),
+      "the undo was not written"
+    doAssert storedBins(path) == counted, "the undo did not put the fold back"
+  finally:
+    discard st.shutdown()
+    removeDir(opened.dir)
+
 proc abandonedVoid() =
   ## A void abandoned while its worker places the calls, then a survey file loaded, still
   ## takes the fold off the bins the add counted. The join address is kept as a pointer
@@ -1347,6 +1403,7 @@ proc main*() =
   noLog()
   voidShot()
   flipMovesFold()
+  voidBeforeFill()
   abandonedVoid()
   mixedFolder()
   nothingSelected()
