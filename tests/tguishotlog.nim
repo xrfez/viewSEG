@@ -6,7 +6,7 @@
 ## and the map layer (each run keeps its own project database); Columns changes a role and
 ## flags a duplicated X; a filter and
 ## Problems only narrow the rows; another log clears the tick; removing the log
-## leaves the window up.
+## leaves the window up, showing the shot table.
 ## A generated log of 100 000 rows is then scrolled, and those frames stay
 ## under the budget the other GUI tests use.
 ## Follow the plot starts unticked: a hover (the command the plot sends for the
@@ -687,9 +687,10 @@ proc main*() =
         while f.core.shotLogCount > 0:
           f.apply Command(kind: ckRemoveShotLog, logIndex: 0)
       step("the log removed", removeLogs, proc (f: FrameInfo): bool =
+        # the loaded log goes; the table stays, so the window shows it
         f.core.shotLogCount == 0 and f.markOf("shotlog").size.x > 0 and
-          f.summaryLine.startsWith("No shot log is loaded.") and
-          f.summaryLine.endsWith("default"))
+          f.markNames("shotlog.catalogue").len > 0 and
+          f.summaryLine.startsWith("Shot table") and f.summaryLine.endsWith("default"))
 
       var at = 0
       var started = false
