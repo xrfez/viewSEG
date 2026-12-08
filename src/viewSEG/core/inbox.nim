@@ -354,8 +354,9 @@ type
       listProblems*: seq[string] ## documents that could not be read
     of mkRecordsState:
       recStatus*: StoreStatus
-    of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone,
-        mkRecordsInfo:
+    of mkRecordsInfo:
+      recordsLook*: RecordsLook
+    of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone:
       recAnswer*: Answer
         ## carries its store and its request's id: a receiver drops one it no longer waits for
     of mkRecordsChanged:

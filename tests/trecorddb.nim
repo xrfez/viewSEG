@@ -11,7 +11,9 @@
 ## "cas: a stale write was accepted"; with the `modified` test taken out of the
 ## lookup, "confirmed: another modification time was confirmed"; with `dropIfBare`
 ## never removing, "bare: the content stayed"; with the job tables left out of `counts`,
-## "job rows: 0".
+## "job rows: 0"; with `compact` removing the plan as given (not what the plan still
+## holds), it removed 199, not 198 (`compact(...) == 198` failed); with `freedBy`
+## releasing its savepoint instead of rolling it back, "freedBy removed what it only tried".
 ##
 ## Travel meta: with the write bumping `changeSeq`, "seq: a meta write bumped changeSeq"; with `aheadOf` always false, "ahead: an edit write is not ahead".
 
@@ -302,6 +304,37 @@ proc main*() =
       d.exec "PRAGMA wal_checkpoint(TRUNCATE)"
       doAssert c.bytes == getFileSize(dir / "jobs.vsdb"), $c.bytes & " bytes counted, " &
         $getFileSize(dir / "jobs.vsdb") & " on disk"
+
+    block compaction:
+      # 200 contents with large edits, last seen at 100: all in the plan at 500; what removing
+      # them frees, tried and rolled back; then the plan shown compacted after one was seen
+      # again and with one kept: those two stay; the vacuum gives the space back
+      let d = newDb(dir, "compact.vsdb")
+      var ids: seq[ContentId] = @[]
+      d.writing ch:
+        for i in 0 ..< 200:
+          let id = d.upsertContent(ch, int64(10_000 + i), uint64(i + 1), none(uint64), 0, 100)
+          discard d.writeEdits(ch, id, 0, editsRow(1, "(editParts " & "x".repeat(4000) & ")"))
+          ids.add id
+      let shown = d.compactionPlan(500, []).mapIt(it.id)
+      doAssert shown.len == 200
+      let freed = d.freedBy(shown)
+      doAssert freed > 200 * 4000, "freed: " & $freed
+      doAssert d.counts.contents == 200 and d.counts.withEdits == 200,
+        "freedBy removed what it only tried"
+      d.writing ch:
+        d.touch(ch, [ids[0]], 1000) # seen again since the plan was shown
+      d.exec "PRAGMA wal_checkpoint(TRUNCATE)"
+      let before = d.fileBytes
+      d.writing ch:
+        doAssert d.compact(ch, shown, 500, [ids[1]]) == 198
+      let left = d.listContents(10).mapIt(it.id)
+      doAssert left.len == 2 and ids[0] in left and ids[1] in left,
+        "a content seen since the plan was shown, or kept, was removed"
+      d.vacuum()
+      doAssert d.fileBytes < before - 200 * 3000 and d.fileBytes == getFileSize(dir /
+        "compact.vsdb"), $before & " before, " & $d.fileBytes & " after"
+      doAssert d.counts.freeBytes == 0
 
     block two_paths:
       # one content seen at /p1 and /p2: its edits undone at /p1, then written at /p2

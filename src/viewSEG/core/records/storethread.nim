@@ -306,7 +306,7 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
       rqCounts:
     Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
-  of rqFence, rqOpen, rqClose, rqBackup, rqInspect:
+  of rqFence, rqOpen, rqClose, rqBackup, rqInspect, rqCompact:
     Msg(kind: mkRecordsDone, recAnswer: ans)
 
 proc reply(d: ptr StoreObj; q: var Queued; ans: sink Answer) =
@@ -580,7 +580,11 @@ proc readFor(w: Worker; q: var Queued) =
           ans.sightings.add w.slots[i].db.sightingsOf(id)
       of rqPage:
         ans.rows = w.slots[i].db.listContents(max(q.req.limit, 0), max(q.req.offset, 0))
-      of rqPlan: ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids)
+      of rqPlan:
+        ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids)
+        var ids = newSeqOfCap[ContentId](ans.rows.len)
+        for r in ans.rows: ids.add r.id
+        ans.freed = w.slots[i].db.freedBy(ids)
       of rqShots: ans.shotTable = w.slots[i].db.readShotTable()
       of rqCounts: ans.counts = w.slots[i].db.counts()
       else: discard
@@ -848,6 +852,30 @@ proc backupTurn(w: var Worker; q: var Queued) =
       except CatchableError: discard
       w.d.reply(q, q.answerFor(akFailed, e.msg))
 
+proc compactTurn(w: var Worker; q: var Queued) =
+  ## Removes what is left of the plan the user was shown, in one write, then vacuums the
+  ## database in place. Refused, and nothing done, for a database a write is refused.
+  let i = w.find(q.req.store)
+  let why = w.whyNot(q.req.store, i, true)
+  if why.len > 0:
+    w.d.reply(q, q.answerFor(akUnavailable, why))
+  else:
+    var ans = q.answerFor()
+    template s: untyped = w.slots[i]
+    try:
+      ans.compacted.before = s.db.fileBytes
+      var number = 0'i64
+      s.db.writing ch:
+        ans.compacted.removed = s.db.compact(ch, q.req.ids, q.req.seenBefore, q.req.spare)
+        number = ch.value
+      if number == s.lastSeq + 1:
+        s.lastSeq = number # no other program wrote between: this one is ours
+      s.db.vacuum()
+      ans.compacted.after = s.db.fileBytes
+    except CatchableError as e:
+      ans = q.answerFor(akFailed, e.msg)
+    w.d.reply(q, ans)
+
 proc inspectTurn(w: var Worker; q: var Queued) =
   ## Reads the fetched copy at `q.req.path` on this thread. Never opens the project folder.
   let reading = inspectCopy(q.req.path, q.req.projectId)
@@ -883,6 +911,9 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqInspect:
       w.inspectTurn(batch[i])
+      inc i
+    of rqCompact:
+      w.compactTurn(batch[i])
       inc i
     of rqJobCountRead, rqStationAttr, rqFoldTiles:
       w.countReadTurn(batch[i])

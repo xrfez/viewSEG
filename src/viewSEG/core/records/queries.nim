@@ -367,6 +367,10 @@ proc pragmaInt(db: Database; name: string): int64 =
   let st = db.prepare("PRAGMA " & name)
   if st.step(): result = st.columnInt(0)
 
+proc fileBytes*(db: Database): int64 =
+  ## The size of the database file: its pages (what a checkpoint leaves on disk).
+  db.pragmaInt("page_count") * db.pragmaInt("page_size")
+
 proc counts*(db: Database): Counts =
   ## How many contents, edits rows, chosen treats, sightings and set-apart edit sets the
   ## database holds, the rows of its job tables together, and the size of its file (its
@@ -385,9 +389,8 @@ proc counts*(db: Database): Counts =
     if JobTablePrefixes.anyIt(name.startsWith(it)): tables.add name
   for t in tables:
     result.jobRows += db.one("\"" & t & "\"")
-  let page = db.pragmaInt("page_size")
-  result.bytes = db.pragmaInt("page_count") * page
-  result.freeBytes = db.pragmaInt("freelist_count") * page
+  result.bytes = db.fileBytes
+  result.freeBytes = db.pragmaInt("freelist_count") * db.pragmaInt("page_size")
 
 proc compactionPlan*(db: Database; seenBefore: int64;
     keep: openArray[ContentId]): seq[ContentRow] =
@@ -700,10 +703,7 @@ proc removeApart*(db: Database; ch: ChangeSeq; id: int64) =
   st.bindInt(1, id)
   discard st.step()
 
-proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): int64 =
-  ## Removes the contents, with their sightings, edits, treat and owner-file links;
-  ## how many existed.
-  need(db, ch)
+proc dropContents(db: Database; ids: openArray[ContentId]): int64 =
   let links = db.prepare("DELETE FROM job_owner_file WHERE content_id = ?1")
   let st = db.prepare("DELETE FROM content WHERE id = ?1")
   for id in ids:
@@ -714,6 +714,39 @@ proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): in
     st.bindInt(1, int64(id))
     discard st.step()
     result += db.changes
+
+proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): int64 =
+  ## Removes the contents, with their sightings, edits, treat and owner-file links;
+  ## how many existed.
+  need(db, ch)
+  db.dropContents(ids)
+
+proc freedBy*(db: Database; ids: openArray[ContentId]): int64 =
+  ## The bytes a vacuum gives back at least once the contents `ids` are removed: the free
+  ## pages there would be then, found by removing them in a savepoint that is rolled back,
+  ## so nothing changes. A vacuum also packs the pages left part full, so it may give back
+  ## more. Not inside a write of the caller's.
+  db.exec "SAVEPOINT freed"
+  try:
+    discard db.dropContents(ids)
+    result = db.pragmaInt("freelist_count") * db.pragmaInt("page_size")
+  finally:
+    db.exec "ROLLBACK TO freed"
+    db.exec "RELEASE freed"
+
+proc compact*(db: Database; ch: ChangeSeq; planned: openArray[ContentId]; seenBefore: int64;
+    keep: openArray[ContentId]): int64 =
+  ## Removes the contents of `planned` (a plan the user was shown) that
+  ## `compactionPlan(seenBefore, keep)` still holds: one given edits, a choice or a job's
+  ## file since, or in `keep`, stays. How many went.
+  need(db, ch)
+  var still = initHashSet[int64]()
+  for r in db.compactionPlan(seenBefore, keep):
+    still.incl int64(r.id)
+  var going: seq[ContentId] = @[]
+  for id in planned:
+    if int64(id) in still: going.add id
+  db.dropContents(going)
 
 proc removeBare*(db: Database; ch: ChangeSeq; keep: openArray[ContentId]): int64 =
   ## Removes every content with no edits and no treat (with its sightings), whenever
@@ -885,6 +918,11 @@ func toTreatAs*(row: TreatRow): TreatAs =
 func treatOf*(row: ContentRow): TreatAs =
   ## What a content is treated as (all automatic when it has no treat row).
   if row.treat.isSome: toTreatAs(row.treat.get) else: TreatAs()
+
+func keepsSomething*(row: ContentRow): bool =
+  ## Whether a content keeps edits or a choice of what it is treated as: what File memory
+  ## lists (the others keep nothing).
+  (row.edits.isSome and row.edits.get.lists.len > 0) or row.treatOf.isSet
 
 # ------------------------------------------------------------- times ---
 

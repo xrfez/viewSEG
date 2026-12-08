@@ -6960,6 +6960,14 @@ func recordsPage*(state: AppState): lent RecordsPage {.inline.} =
   ## What the File memory window shows of the records database itself (`ckLookDatabase`).
   state.recordsPage
 
+func inUseContents(state: AppState): seq[int64] =
+  ## The contents open files are, are bound to, are checked against or hold parked edits of:
+  ## a compaction spares them.
+  result = toSeq(state.bound.keys) & toSeq(state.parked.keys)
+  for i in 0 ..< state.remembered.len:
+    result.add int64(state.remembered[i].content)
+    for c in state.remembered[i].candidates: result.add int64(c.id)
+
 proc forgetFiles(state: var AppState; cmd: Command) =
   ## `ckForgetFiles`: the contents and the edit sets set apart named by their keys
   ## (`recordKey`, `apartKey`: File memory's and the offers' `doc`) are removed from the records
@@ -16978,7 +16986,11 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckImportEdits: state.importEdits(cmd)
   of ckFileMemory: state.listMemory()
   of ckLookDatabase:
-    state.recordsPage.look(state.jobs, state.inbox.poster, state.log, state.recordsAccess, cmd)
+    state.recordsPage.look(state.jobs, state.inbox.poster, state.log, state.recordsAccess, cmd,
+      DefaultAgeLimitDays, state.inUseContents)
+  of ckCompactDatabase:
+    state.recordsPage.compact(state.jobs, state.inbox.poster, state.log, state.recordsAccess,
+      cmd, state.inUseContents)
   of ckForgetFiles: state.forgetFiles(cmd)
   of ckHover:
     # The UI sends a hover on every move, so one on a trace of a file closed
@@ -17290,7 +17302,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkHashed: state.takeHashed(move m)
     of mkMemoryList: state.takeMemoryList(move m)
     of mkMemoryLooked: state.takeLooked(move m)
-    of mkRecordsInfo: state.recordsPage.take(move m)
+    of mkRecordsInfo: state.recordsPage.take(state.log, move m)
     of mkSaved: state.takeSaved(m)
     of mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged, mkRecordsPage,
         mkRecordsPlan, mkRecordsDone:

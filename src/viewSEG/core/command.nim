@@ -110,7 +110,9 @@ type
     ckFileMemory = "list file memory"    ## read what is remembered about files, for its window
     ckForgetFiles = "forget files"       ## remove what is remembered about some files
     ckLookDatabase = "look at records database"
-      ## read what the records database holds, for the File memory window
+      ## read what the records database holds and its compaction plan, for File memory
+    ckCompactDatabase = "compact records database"
+      ## remove what the compaction plan shown names and rebuild the database in place
     ckHover = "hover"                    ## the trace under the cursor
     ckSelect = "select"                  ## change the selected traces
     ckClearSelection = "clear selection" ## no trace selected
@@ -436,6 +438,8 @@ type
         ## true: `traces` is every trace the Seismic window shows (the Seismic / Aux choice
         ## and the hidden killed traces applied), whatever `traces` says (Edit > Select all)
     of ckClearSelection, ckResetSettings, ckFileMemory, ckLookDatabase: discard
+    of ckCompactDatabase:
+      planRevision*: int ## the plan the user was shown (`RecordsPage.planRevision`)
     of ckForgetFiles:
       forget*: seq[string]
         ## the store's documents (`FileRecord.doc`) whose files are forgotten

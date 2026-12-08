@@ -36,6 +36,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/relaunch import startsAgainWords
 from ../core/records/jobcountread import MaxCountPage, crAll
+from ../core/records/queries import keepsSomething
 import protocol, schema, agenttables
 
 type
@@ -1856,7 +1857,9 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
       "database": {"counted": page.counted, "looking": page.looking, "why": page.lookWhy,
         "files": c.contents, "withEdits": c.withEdits, "withChoice": c.withTreat,
         "placesSeen": c.sightings, "setApart": c.apart, "jobRows": c.jobRows,
-        "bytes": c.bytes, "freeBytes": c.freeBytes}}
+        "bytes": c.bytes, "freeBytes": c.freeBytes, "compacting": page.compacting,
+        "plan": {"planned": page.planned, "files": page.plan.len, "keeping": page.plan.countIt(
+          it.keepsSomething), "frees": page.planFrees, "why": page.planWhy}}}
   textResult($r)
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =

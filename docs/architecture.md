@@ -1333,7 +1333,13 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   the folders after it looked at by a new job) and removes those the user confirms
   (`ckForgetFiles`, each said in the log). What the database holds (`ckLookDatabase`) is
   read by a job that asks the store thread (`countsRequest`: `counts`, the job tables' rows
-  together and the file's pages) and kept in `core/app/recordspage`. **A file's list** for processing (`ckExportEdits`:
+  together and the file's pages; then `planRequest`: `compactionPlan`, sparing the contents
+  open files are, are bound to, are checked against or park edits of, and `freedBy`, the
+  free pages after the plan's removal tried in a savepoint rolled back) and kept in
+  `core/app/recordspage`. The compaction the user confirms (`ckCompactDatabase`, never an
+  agent's, never beside a job that writes) is a background job that asks `compactRequest`:
+  on the store thread, one write removes what the plan shown still holds (`compact`), then
+  `vacuum` rebuilds the file in place and checkpoints the log. **A file's list** for processing (`ckExportEdits`:
   CSV with each trace's record and channel from its keys, read on a job; or a NIF document,
   `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
   `importEditsWork`, one step).
@@ -1891,7 +1897,8 @@ type
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
                              # how B is aligned, the picture of both
     recordsPage: RecordsPage # core/app/recordspage: File memory's look at the records
-                             # database itself: what it holds
+                             # database itself: what it holds, the compaction plan, the
+                             # compaction under way
     jobCounts: JobCountsState # core/app/jobcountsstate: the job counts' previews, one
                              # scan for a selection that Missing and Quality both read,
                              # retired when its last reader leaves, it is cancelled or

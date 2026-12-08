@@ -3,7 +3,7 @@
 ## that the window can say so before anything goes; and what the records
 ## database holds, in words.
 
-import std/[strutils, times]
+import std/[strutils, tables, times]
 import ../core/filememory
 import ../core/records/queries
 import filetable
@@ -57,3 +57,28 @@ func countsWords*(c: Counts): string =
     counted(c.apart, "edit set set apart", "edit sets set apart") & " and " &
     counted(c.jobRows, "job row", "job rows") & ": " & sizeText(c.bytes) & " on disk, " &
     sizeText(c.freeBytes) & " of it free."
+
+proc planWords*(plan: openArray[ContentRow]; freed, before: int64): string =
+  ## What a compaction of `plan` (its age limit `before`, Unix ns; 0 for none) removes and
+  ## the space it gives back, in a sentence.
+  var kept = 0
+  for r in plan:
+    if r.keepsSomething: inc kept
+  if plan.len == 0:
+    return "Compacting would remove nothing" & (if before == 0: "." else: ": no file was " &
+      "last seen before " & timeOfNs(before).local.format("yyyy-MM-dd") & ".")
+  "Compacting removes " & counted(plan.len, "file", "files") & ": " &
+    (if before == 0: "" else: $kept & " not seen since " &
+      timeOfNs(before).local.format("yyyy-MM-dd") & " with what is kept of them, and ") &
+    $(plan.len - kept) & " that keep nothing; it gives back at least " & sizeText(freed) & "."
+
+proc planNames*(plan: openArray[ContentRow]; rows: openArray[MemoryRow]): seq[string] =
+  ## The plan's contents that keep edits or a choice, by the name File memory lists them
+  ## under (with what is kept), the oldest first; one the list lacks by its size.
+  var at = initTable[string, int]()
+  for i, r in rows: at[r.doc] = i
+  for r in plan:
+    if r.keepsSomething:
+      let doc = recordKey(r.id)
+      result.add(if doc in at: rows[at[doc]].name & "  (" & rows[at[doc]].kept & ")"
+        else: "a file of " & sizeText(r.size))

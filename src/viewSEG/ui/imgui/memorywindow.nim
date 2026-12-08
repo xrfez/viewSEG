@@ -8,7 +8,9 @@
 ## confirmation, and each entry removed is said in Messages.
 ##
 ## Below the list, what the records database holds: its files, edits, job rows and
-## size on disk (`ckLookDatabase`, read on the store thread).
+## size on disk, and what compacting it would remove and give back (`ckLookDatabase`, read
+## on the store thread); Compact... lists the plan and asks first, then removes it and
+## rebuilds the database in place (`ckCompactDatabase`), and the list is read again.
 ##
 ## A floating window, as "Import survey" is; it reads the store again
 ## (`ckFileMemory`, `ckLookDatabase`) when it opens and on Refresh.
@@ -37,6 +39,9 @@ type
       ## the entries it takes away, as they were listed when it was asked
       ## for (a listing that comes meanwhile changes the rows, not these)
     popup: bool ## open the confirmation next frame
+    compactPopup: bool ## open the compaction's confirmation next frame
+    compactPlan: int ## the plan that confirmation shows (`planRevision`)
+    compactions: int ## the compactions seen ended: one more lists again
     rows: seq[MemoryRow] ## the listing's rows, made again when it changes
     rowsRev: int = -1 ## the listing's revision they were made from
 
@@ -68,7 +73,9 @@ proc button(label, mark, help: string; enabled: bool; marks: var Marks): bool =
   marks.mark(mark)
   tip(help)
 
-const confirmId = "Remove from the file memory?###memory.confirm"
+const
+  confirmId = "Remove from the file memory?###memory.confirm"
+  compactId = "Compact the records database?###memory.compact.confirm"
 
 proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
   ## The confirmation: what the removal asked for takes away, then Remove or
@@ -109,10 +116,49 @@ proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
     tip("Keep them in the file memory (Escape)")
     igEndPopup()
 
+proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
+    res: var MemoryOutput; marks: var Marks) =
+  ## The compaction's confirmation: what the plan shown removes, then Compact or Cancel. A
+  ## plan read again meanwhile closes it: what it named is no longer what would go.
+  if ui.compactPopup:
+    igOpenPopup_Str(compactId.cstring, 0)
+    ui.compactPopup = false
+  igSetNextWindowSize(ImVec2_c(x: igGetFontSize() * 32, y: 0), ImGui_Cond_Appearing.cint)
+  centreModal(compactId)
+  if igBeginPopupModal(compactId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+    marks.markWindow("memory.compact.confirm")
+    let page = st.recordsPage
+    if page.planRevision != ui.compactPlan: igCloseCurrentPopup()
+    igTextWrapped("%s", planWords(page.plan, page.planFrees, page.planBefore).cstring)
+    let names = planNames(page.plan, rows)
+    let shownNames = min(names.len, 12)
+    for j in 0 ..< shownNames: igBulletText("%s", names[j].cstring)
+    if names.len > shownNames: igBulletText("%s", ("and " & $(names.len - shownNames) &
+      " more").cstring)
+    igTextWrapped("%s", ("Their kills and polarity reversals are no longer brought back " &
+      "when they are opened, and the database is rebuilt in place to give the space back. " &
+      "The files themselves are not touched; files open now are kept.").cstring)
+    igSeparator()
+    if igButton((IconTrash & "  Compact").cstring, ImVec2_c(x: 0, y: 0)):
+      res.commands.add Command(kind: ckCompactDatabase, planRevision: ui.compactPlan)
+      igCloseCurrentPopup()
+    marks.mark("memory.compact.go")
+    tip("Remove what is listed and rebuild the database (a background job; work goes on)")
+    igSameLine(0, -1)
+    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
+        false):
+      igCloseCurrentPopup()
+    marks.mark("memory.compact.cancel")
+    tip("Keep everything (Escape)")
+    igEndPopup()
+
 proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     marks: var Marks): MemoryOutput =
   ## The window, titled `title`, while it is open.
   if not ui.shown: return
+  if st.recordsPage.compactions != ui.compactions: # what a compaction removed goes
+    ui.compactions = st.recordsPage.compactions
+    result.commands.add Command(kind: ckFileMemory)
   if ui.ask:
     result.commands.add Command(kind: ckFileMemory)
     result.commands.add Command(kind: ckLookDatabase)
@@ -154,9 +200,14 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     let held = if page.counted: page.dbCounts.countsWords
       elif page.lookWhy.len > 0: "What the database holds cannot be read: " & page.lookWhy
       else: "Counting what the database holds..."
-    let heldHeight = igCalcTextSize(held.cstring, nil, false, igGetContentRegionAvail().x).y
+    let planned = if page.compacting: "Compacting the records database..."
+      elif page.planned: planWords(page.plan, page.planFrees, page.planBefore)
+      elif page.planWhy.len > 0: "What compacting would remove cannot be read: " & page.planWhy
+      else: "Planning a compaction..."
+    let wide = igGetContentRegionAvail().x
     let footer = (igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y) * 2 +
-      heldHeight + igGetStyle().ItemSpacing.y
+      igCalcTextSize(held.cstring, nil, false, wide).y +
+      igCalcTextSize(planned.cstring, nil, false, wide).y + igGetStyle().ItemSpacing.y * 2
     const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_BordersInnerV.cint or
       ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_Resizable.cint
     if rows.len > 0 and igBeginTable("##memory", 6, flags, ImVec2_c(x: 0, y: -footer), 0):
@@ -217,6 +268,8 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       igEndTable()
     igTextWrapped("%s", held.cstring)
     marks.mark("memory.counts")
+    igTextWrapped("%s", planned.cstring)
+    marks.mark("memory.plan")
     let at = block:
       var x = -1
       for i, r in rows:
@@ -236,6 +289,11 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     if button(IconRefresh & "  Refresh", "memory.refresh", "Read the file memory again",
         enabled, marks):
       ui.ask = true
+    igSameLine(0, -1)
+    if button(IconTrash & "  Compact...", "memory.compact", "Remove what the compaction " &
+        "plan names and rebuild the database to give the space back; asks first",
+        page.planned and page.plan.len > 0 and not page.compacting, marks) and ui.focus.acts:
+      (ui.compactPlan, ui.compactPopup) = (page.planRevision, true)
     let old = notOpenedFor(rows, int(ui.days))
     if button(IconTrash & "  Remove those not opened for", "memory.old",
         "Forget the files not opened for this many days or more (" & $old.len & " now)",
@@ -248,6 +306,7 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     marks.mark("memory.days")
     tip("Files not opened for this many days or more are the ones that button forgets")
     ui.drawConfirm(result, marks)
+    ui.drawCompact(st, rows, result, marks)
     ui.focus.settle()
   igEnd()
   if not open: ui.shown = false

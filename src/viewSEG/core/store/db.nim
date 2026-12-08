@@ -1087,6 +1087,14 @@ proc removeIfHeld(r: Reserved; path: string) =
   except OSError:
     discard # nothing there any more
 
+proc vacuum*(db: Database) =
+  ## Rebuilds the database in place (`VACUUM`), so its free pages go back to the disk,
+  ## then checkpoints the log into it (`wal_checkpoint(TRUNCATE)`), so the file has its
+  ## new size. Not inside a transaction. A reader of another connection may hold the
+  ## checkpoint back: the file then shrinks at a later one.
+  db.exec "VACUUM"
+  discard queryTexts(db, "PRAGMA wal_checkpoint(TRUNCATE)", 3)
+
 proc backupTo*(db: Database; path: string) =
   ## Writes a compacted, consistent copy of the database to `path` (`VACUUM INTO`),
   ## even while other connections write. Refuses to overwrite an existing file: the

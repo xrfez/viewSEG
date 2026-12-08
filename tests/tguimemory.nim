@@ -18,6 +18,9 @@
 ##   entry goes; the list asked for again while a confirmation is open (an
 ##   entry more, first, written to the database meanwhile) changes nothing
 ##   of what the confirmation takes away;
+## - Refresh, then Compact... lists the plan (an entry that keeps nothing, which the list
+##   does not show) and asks first; Compact removes it, the database is rebuilt in place, and
+##   Messages says so;
 ## - the data file is never changed.
 ##
 ## Seen to fail: with the Edit menu's shortcuts left out (Ctrl+Z only in
@@ -28,7 +31,8 @@
 ## those not opened for 90 days: remove did not happen" (it removed the
 ## gone file's entry, the row that had moved under it); with the window not
 ## asking what the database holds (`ckLookDatabase` left out), "what the
-## database holds shown did not happen".
+## database holds shown did not happen"; with Compact... sending the command at once
+## (no confirmation), "Compact... did not happen" (no confirmation came).
 ##
 ## With `VIEWSEG_SCREENSHOTS=<dir>`, the Edit menu, the window and a
 ## confirmation are saved there as PNG files.
@@ -64,6 +68,17 @@ proc seed(db: string; size: int64; quick: uint64; name, path: string; seen: Time
   finally:
     conn.close()
 
+proc seedBare(db: string; size: int64; quick: uint64; path: string; seen: Time): ContentId =
+  ## A content that keeps nothing, seen at `path` at `seen` (File memory does not list it).
+  var conn = open(db, RecordsAppId, Migrations, dmReadWrite)
+  try:
+    conn.writing ch:
+      result = conn.upsertContent(ch, size, quick, none(uint64), 0, nsOf(seen))
+      doAssert conn.upsertSighting(ch, result, path, path.extractFilename, nsOf(seen),
+        nsOf(seen))
+  finally:
+    conn.close()
+
 proc main*() =
 
   withFixtures fx:
@@ -84,6 +99,8 @@ proc main*() =
       initTime(1_577_836_800, 0), oldEdits))
     let goneKey = recordKey(seed(db, 7000, 2, "gone.sgy", fx.dir / "gone.sgy",
       getTime() - initDuration(days = 2), goneEdits))
+    # one that keeps nothing: only a compaction removes it
+    let bare = seedBare(db, 3000, 4, fx.dir / "bare.sgy", getTime() - initDuration(days = 3))
 
     var steps: seq[Step]
     var at = 0
@@ -247,6 +264,23 @@ proc main*() =
       doAssert "old.sgy (2 killed" in said[0] and "gone.sgy (all reversed" in said[1] and
         "newer.sgy (1 killed" in said[2], $said
       true)
+    clickOn("Refresh", "memory.refresh", proc (f: FrameInfo): bool =
+      let page = f.core.recordsPage
+      wait > 3 and not page.looking and page.planned and page.plan.len == 1 and
+        page.plan[0].id == bare and f.markOf("memory.plan").size.x > 0)
+    clickOn("Compact...", "memory.compact", proc (f: FrameInfo): bool =
+      result = f.markOf("memory.compact.confirm").size.x > 0 and wait > 4
+      if result and shots.len > 0: doAssert f.savePng(shots / "file-memory-compact.png"))
+    step("Compact... asks first", noop, proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result: doAssert stored(recordKey(bare)), "the compaction did not ask first")
+    clickOn("Compact: confirmed", "memory.compact.go", proc (f: FrameInfo): bool =
+      f.markOf("memory.compact.confirm").size.x == 0 and f.core.recordsPage.compactions == 1 and
+        not f.core.recordsPage.compacting)
+    step("compacted", noop, proc (f: FrameInfo): bool =
+      result = not stored(recordKey(bare)) and f.core.recordsPage.plan.len == 0
+      if result:
+        doAssert f.messages.anyIt("Compacted the records database: 1 file forgotten" in it.text))
 
     proc onFrame(f: FrameInfo) =
       if at >= steps.len or failed.len > 0:

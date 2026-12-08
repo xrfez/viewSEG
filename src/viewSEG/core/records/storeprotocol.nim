@@ -170,6 +170,9 @@ type
     rqBackup ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
     rqInspect ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
     rqCounts ## `counts` (interactive); the answer's `counts`
+    rqCompact
+      ## `compact` of the plan `ids` (`seenBefore`, sparing `spare`), then `vacuum`
+      ## (interactive); the answer's `compacted`
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
     rqPage ## `listContents` (bulk); the answer is `rows`
     rqPlan ## `compactionPlan` (bulk); the answer is `rows`
@@ -183,7 +186,8 @@ type
     storeKind*: StoreKind      ## `rqOpen`
     mode*: DatabaseMode        ## `rqOpen`
     items*: seq[LookupItem]    ## `rqLookup`
-    ids*: seq[ContentId]       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare
+    ids*: seq[ContentId]
+      ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare; `rqCompact`: the plan
     ops*: seq[WriteOp]         ## `rqWrite`
     job*: JobPayload           ## `rqJob`: the operation and its rows
     countAsk*: CountAsk        ## `rqJobCountRead`
@@ -191,10 +195,30 @@ type
     foldAsk*: FoldTileAsk      ## `rqFoldTiles`
     chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
     limit*, offset*: int       ## `rqPage`
-    seenBefore*: int64         ## `rqPlan`
+    seenBefore*: int64         ## `rqPlan`, `rqCompact`
+    spare*: seq[ContentId]     ## `rqCompact`: the contents kept whatever the plan says
     projectId*: string         ## `rqBackup`, `rqInspect`: the project the copy must belong to
     truncateWal*: bool         ## `rqClose`: checkpoint TRUNCATE before the connection goes
     dropClose*: bool           ## `rqClose`: give up a close still held; the connection stays
+
+  Compacted* = object
+    ## What a compaction did.
+    removed*: int64        ## the contents removed
+    before*, after*: int64 ## the database file's size before and after, in bytes
+
+  RecordsLook* = object
+    ## What a job of the File memory window read of a records database (`mkRecordsInfo`):
+    ## a compaction's outcome when it ran one, then the counts and the compaction plan.
+    compactAsked*: bool ## a compaction was asked for
+    compacted*: Compacted
+    compactWhy*: string ## why the compaction failed; "" when it did not
+    counts*: Counts
+    countsWhy*: string ## why the counts could not be read; "" when they were
+    plan*: seq[ContentRow] ## what a compaction would remove, the oldest first
+    planBefore*: int64 ## the plan's age limit: contents last seen before it (Unix ns; 0: none)
+    freed*: int64 ## the bytes the plan gives back at least
+    planWhy*: string ## why the plan could not be made; "" when it was
+    auto*: bool ## the look the opening of the database asked for, with the age limit
 
   AnswerKind* = enum
     akOk          ## made: the payload fields are filled
@@ -227,6 +251,8 @@ type
     shotTable*: StoredShotTable ## `rqShots`
     shotEdited*: ShotEdited ## `rqJob` of `joEditShot`
     counts*: Counts ## `rqCounts`
+    freed*: int64 ## `rqPlan`: the bytes a vacuum after the plan gives back at least (`freedBy`)
+    compacted*: Compacted ## `rqCompact`
 
 const
   NoStore* = StoreId(0)
@@ -517,7 +543,7 @@ func whyInvalid*(req: Request): string =
     if req.store == NoStore:
       return "a fold read names no store"
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
-      rqPage, rqPlan, rqShots, rqCounts:
+      rqPage, rqPlan, rqShots, rqCounts, rqCompact:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =
@@ -529,6 +555,12 @@ func planRequest*(store: StoreId; seenBefore: int64; keep: seq[ContentId]): Requ
 func countsRequest*(store: StoreId): Request =
   ## What `store` holds and the size of its file (`counts`).
   Request(store: store, kind: rqCounts)
+
+func compactRequest*(store: StoreId; planned: seq[ContentId]; seenBefore: int64;
+    spare: seq[ContentId]): Request =
+  ## Removes what is left of the plan `planned` (made with `seenBefore`), sparing `spare`,
+  ## then vacuums `store` in place (`compact`, `vacuum`).
+  Request(store: store, kind: rqCompact, ids: planned, seenBefore: seenBefore, spare: spare)
 
 func shotsRequest*(store: StoreId): Request =
   ## The whole shot table of `store`, one revision (`readShotTable`).

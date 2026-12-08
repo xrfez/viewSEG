@@ -5,12 +5,14 @@
 ## A read-only slot answers with the store's read-only words and writes nothing. A
 ## request aimed at a store id that is not the open one writes nothing and says so,
 ## and is not applied to another store that is open. The user's own database is
-## refused the same way. A stop after the request was handed leaves all of the rows;
-## a stop before it was handed leaves none.
+## refused the same way. A compaction (`rqCompact`) of a read-only slot is refused with
+## the same words. A stop after the request was handed leaves all of the rows; a stop
+## before it was handed leaves none.
 ##
 ## Seen to fail: with the request answered and not applied, `planThenMerge` read
 ## back 0 rows ("the merge was not stored"). With the plan's result not put in the
-## answer, `planThenMerge` read 0 new ("the plan was not answered").
+## answer, `planThenMerge` read 0 new ("the plan was not answered"). With the compaction
+## not asking `whyNot` for a write, "a read-only slot was compacted".
 
 import std/[atomics, monotimes, options, os, strutils, times]
 import viewSEG/core/inbox
@@ -148,6 +150,10 @@ proc main*() =
       doAssert ans.kind == akUnavailable and ans.why == "the database is open read-only",
         ans.why
       doAssert countOf(path, "job_source") == 0, "a read-only slot wrote"
+      # a compaction is a write: refused the same way, nothing removed
+      let compacted = r.th.ask(compactRequest(ro, @[], 0, @[]), 30_000)
+      doAssert compacted.kind == akUnavailable and
+        compacted.why == "the database is open read-only", "a read-only slot was compacted"
       doAssert r.th.stop()
 
     block notTheOpenStore:

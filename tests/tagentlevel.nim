@@ -53,7 +53,8 @@ const
     ckReportOptions, ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
     ckRenameReference, ckCopyReference}
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
-    ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject,
+    ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckCompactDatabase,
+    ckNewProject,
     ckAddLeap, ckRemoveLeap,
     ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps, ckAnswerShotImport}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
@@ -130,7 +131,8 @@ proc main*() =
       Writes = {ckNewProject, ckExportSettings,
         ckExportLayout, ckExportLog, ckExportEdits, ckExportShotSps, ckCutGather}
       Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
-        ckLoadLayout, ckSaveLayout, ckImportLayout, ckImportEdits, ckForgetFiles, ckAddLeap,
+        ckLoadLayout, ckSaveLayout, ckImportLayout, ckImportEdits, ckForgetFiles,
+        ckCompactDatabase, ckAddLeap,
         ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel, ckAnswerShotImport}
     var counts: array[Need, int]
     for k in CommandKind:
@@ -144,7 +146,7 @@ proc main*() =
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
     doAssert counts[nLook] == 10 and counts[nKeep] == 36 and counts[nWrite] == 7 and
-      counts[nNever] == 16 and counts[nChange] == 71, $counts
+      counts[nNever] == 17 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:

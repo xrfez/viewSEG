@@ -72,6 +72,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckFileMemory: nLook,
     ckForgetFiles: nNever,
     ckLookDatabase: nLook,
+    ckCompactDatabase: nNever,
     ckHover: nLook,
     ckSelect: nChange,
     ckClearSelection: nChange,
@@ -194,7 +195,7 @@ const NeedOf*: array[CommandKind, Need] = [
 
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
-      ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject,
+      ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckCompactDatabase, ckNewProject,
       ckAddLeap, ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps,
       ckAnswerShotImport}
     ## The kinds the schema does not offer. A write is asked at write, and the
