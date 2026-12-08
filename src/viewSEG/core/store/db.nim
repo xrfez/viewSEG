@@ -891,11 +891,12 @@ type SchemaLook* = enum
   slNotOlder ## missing, empty, foreign, current, newer, not a database, held, or unreadable
   slUnread   ## the header was read and says ours and older, but the live version cannot be read
 
-proc probeVersion(path: string; busyMs: int): int =
-  ## The `user_version` a read-only connection sees, or -1 when it cannot be read.
-  ## May create `-shm`. Does not change the main file and does not migrate. The
-  ## file is listed while the connection is open, and taken off the list on close.
-  result = -1
+proc probeVersion(path: string; busyMs: int): tuple[version, cookie: int] =
+  ## The `user_version` and schema cookie (`schema_version`) a read-only connection
+  ## sees, in one snapshot; version -1 when they cannot be read. May create `-shm`.
+  ## Does not change the main file and does not migrate. The file is listed while
+  ## the connection is open, and taken off the list on close.
+  result = (-1, 0)
   var h: Sqlite3 = nil
   let rc = sqlite3_open_v2(path.cstring, addr h,
     SQLITE_OPEN_READONLY or SQLITE_OPEN_FULLMUTEX, nil)
@@ -908,9 +909,12 @@ proc probeVersion(path: string; busyMs: int): int =
     list(held.id, real)
     held.listed = true
     discard sqlite3_busy_timeout(h, busyCint(busyMs))
-    result = int(held.queryInt("PRAGMA user_version"))
+    let st = held.prepare("SELECT (SELECT user_version FROM pragma_user_version), " &
+      "(SELECT schema_version FROM pragma_schema_version)")
+    discard st.step() # a SELECT of values always gives its row
+    result = (int(st.columnInt(0)), int(st.columnInt(1)))
   except CatchableError:
-    result = -1
+    result = (-1, 0)
 
 proc schemaVersion*(path: string; appId: int32; newest: int; busyMs = 30_000):
     tuple[look: SchemaLook; version: int] {.raises: [].} =
@@ -919,7 +923,10 @@ proc schemaVersion*(path: string; appId: int32; newest: int; busyMs = 30_000):
   ## schema version is below `newest`: `version` is that. A write-ahead log that
   ## holds a newer version than the header is read through a read-only connection
   ## (`probeVersion`), which may create `-shm`. `slNotOlder` when it is missing,
-  ## empty, foreign, current, newer, or not a database, when this process already
+  ## empty, foreign, current, newer, or not a database, when it is a new file with
+  ## our id and no schema yet (version 0, schema cookie 0: no table was ever made in
+  ## it; another open is making it, or one stopped before its first schema step was
+  ## committed, and `open` makes its schema), when this process already
   ## holds it (the open that holds it already judged it; a second descriptor is
   ## not taken), or when the header cannot be read. An unreadable header does not
   ## show the file is older: the caller opens it, and that open names a real
@@ -948,15 +955,17 @@ proc schemaVersion*(path: string; appId: int32; newest: int; busyMs = 30_000):
     (uint32(head[at]) shl 24) or (uint32(head[at + 1]) shl 16) or
       (uint32(head[at + 2]) shl 8) or uint32(head[at + 3])
   if cast[int32](be32(68)) != appId: return
-  let ver = cast[int32](be32(60))
-  if ver < 0 or ver >= int32(newest): return
+  var ver = int(cast[int32](be32(60)))
+  var cookie = int(be32(40))
+  if ver < 0 or ver >= newest: return
   try:
-    if sideWithData(path).len == 0:
-      return (slOlder, int(ver))
-    let live = probeVersion(path, busyMs)
-    if live < 0: return (slUnread, 0)
-    if live >= newest: return
-    result = (slOlder, live)
+    if sideWithData(path).len > 0:
+      let live = probeVersion(path, busyMs)
+      if live.version < 0: return (slUnread, 0)
+      if live.version >= newest: return
+      (ver, cookie) = live
+    if ver > 0 or cookie != 0: # version 0 with no schema is new, not older
+      result = (slOlder, ver)
   except CatchableError:
     result = (slUnread, 0)
 

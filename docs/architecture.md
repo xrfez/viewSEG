@@ -1253,7 +1253,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   project. A records database written by an older version, the user's or a project's, is
   renamed aside beside itself and a new empty one starts; it is not converted in place. So
   is one whose version is current but that lacks a table, column, index or trigger of it
-  (`schemaGaps`, judged after the open). A project that cannot be written is refused before it opens.
+  (`schemaGaps`, judged after the open). A file of ours at version 0 with no schema yet
+  (schema cookie 0: another open is making it, or one stopped before its first schema step
+  was committed) is new, not older: `schemaVersion` says so and `open` makes its schema.
+  A project that cannot be written is refused before it opens.
   A file this process already holds is not judged again. A header that cannot be read is
   not called older.
   A content is a row (`content`: its size, the XXH64

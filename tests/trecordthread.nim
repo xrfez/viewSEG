@@ -13,7 +13,9 @@
 ## requests queued commits the interactive ones and drops the bulk ones, and with a
 ## short deadline reports that it did not finish; a database that cannot be opened is
 ## unavailable with the reason and its requests are answered; a closed database is off
-## `isStoreFile`'s list, and closing an unknown one is refused.
+## `isStoreFile`'s list, and closing an unknown one is refused; a file another open made
+## but has not given its schema (our id, version 0, no table) is opened and given it, not
+## set aside as older, while a version-0 file whose table is only in its log is older.
 ##
 ## Seen to fail: with a request's writes not in a savepoint of their own, the middle
 ## request's failure failed the other two; with `treatIfOlderOp` run as a plain treat,
@@ -28,7 +30,10 @@
 ## was reported as foreign"; with a close removing the slot before a later write was
 ## taken, the words were "there is no such database" instead of the closing ones
 ## (`writeAfterTheClose`); with `answerHeldCloses` not run before a later open in the
-## batch, the new id's ready arrived before the old id's closed (`closeThenOpenSameBatch`).
+## batch, the new id's ready arrived before the old id's closed (`closeThenOpenSameBatch`);
+## with every version 0 judged older, "a new file with no schema was slOlder", and with
+## the log's schema cookie not read, "a table in the log was (look: slNotOlder, ...)"
+## (`madeNotYetMigrated`).
 ##
 ## Runs alone: it times things (a poll within 2 s, deadlines of tens of milliseconds).
 
@@ -402,6 +407,39 @@ proc main*() =
       let again = b.th.ask(writeRequest(sb, @[editsOp(id, 1, editsRow(33))]), 30_000)
       doAssert again.results[0].edits.outcome == ewWritten and
         again.results[0].edits.revision == 2
+
+    block madeNotYetMigrated:
+      # what a store opening a new file meets when another open (or another program,
+      # or one that stopped) has made it but not yet its schema: our id, version 0,
+      # no table. It is new, not older: it is opened and given the schema, not set aside
+      let sub = dir / "claimed"
+      createDir(sub)
+      let path = sub / "claimed.vsdb"
+      var made = open(path, RecordsAppId, [])
+      made.close()
+      let looked = schemaVersion(path, RecordsAppId, Migrations.len)
+      doAssert looked.look == slNotOlder, "a new file with no schema was " & $looked.look
+      var r = newRig()
+      let st = r.th.openStore(path, skProject)
+      let now = r.mail.stateOf(st, {ssReady, ssUnavailable})
+      doAssert now.state == ssReady, now.why
+      for f in walkDir(sub, relative = true):
+        doAssert f.path.startsWith("claimed.vsdb"), "the new file was set aside: " & f.path
+      for m in r.mail.all:
+        doAssert not (m.kind == mkLog and "older" in m.entry.text), m.entry.text
+      discard r.newContent(st, 1) # the schema is there: a write lands
+      # a version-0 file of ours that holds a table is older, as before, also when the
+      # table is only in its write-ahead log
+      let tabled = sub / "tabled.vsdb"
+      var t = open(tabled, RecordsAppId, [])
+      t.exec "PRAGMA wal_autocheckpoint=0"
+      t.exec "CREATE TABLE t(x)"
+      let copy = sub / "copied.vsdb"
+      copyFile(tabled, copy)
+      copyFile(tabled & "-wal", copy & "-wal")
+      t.close()
+      let old = schemaVersion(copy, RecordsAppId, Migrations.len)
+      doAssert old.look == slOlder and old.version == 0, "a table in the log was " & $old
 
     block failedBatch:
       var r = newRig()

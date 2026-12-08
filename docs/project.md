@@ -27,7 +27,10 @@ an older version, the project's or the user's, is renamed beside that file (unde
 configuration folder, not in the project folder) and a new empty one starts; a newer one is
 left unopened. A project whose folder cannot be written is refused before it opens, so its
 database is not used. A file this process already holds is not judged again. A header that
-cannot be read is not called older; the open says why the file could not be used. A project
+cannot be read is not called older; the open says why the file could not be used. A file
+with the program's id and no schema yet (version 0, no table ever made: another open is
+making it, or one stopped before its schema was written) is new, not older: it is opened
+and given the schema, not set aside. A project
 with no id keeps the user's database, and that file is set aside when it is older.
 Opening, closing, quitting and jobs do
 not write a records file in the project folder. Project > Database > Backup, when the user
