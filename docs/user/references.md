@@ -179,7 +179,14 @@ window, the plots and an agent alike (a store or Generate from the window then a
 whether to overwrite the index, below). Make the file readable again and the archive is as
 it was. An index that is read but is not an index document is damaged: rename and delete
 are refused, and the next reference an agent, a trace of each record or a copy writes into
-the archive moves it aside as `index.nif.damaged` and starts a new index.
+the archive moves it aside as `index.nif.damaged` (replacing an older one) and starts a new
+index. The new index is written before the damaged one is moved: when that write fails (a
+full disk), the folder is left as it was, the damaged index and an older
+`index.nif.damaged` included, the new reference's SEG-Y is removed, and the message says
+why ("cannot write …index.nif: <reason>"). If the new index was written but cannot take
+the index's place, the damaged one is moved back (an older `index.nif.damaged` it replaced
+is not brought back); if that cannot be done either, the message names what is left and
+where.
 
 A store (the plot's Store as reference) or a Generate from the window that meets such an
 index, unreadable or damaged, changes nothing and asks: "The reference archive's index

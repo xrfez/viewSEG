@@ -160,7 +160,7 @@ type
     ## (read, but not an index).
     irNone
       ## an agent's store: one that cannot be read is refused (`IOError`), a damaged one is
-      ## moved aside by the save
+      ## moved aside by the save (and left as it was when the save fails)
     irAsk
       ## a window's store: either is refused with `BrokenIndexError`, so the window can
       ## offer to overwrite it
@@ -1270,27 +1270,66 @@ proc writeAtomic(path, text: string) =
   ## renamed over it. A reader sees the old file or the new one.
   fs.writeTextAtomic(path, text)
 
+proc putAsideBack(folder: string): string =
+  ## Moves `index.nif.damaged` back to `index.nif`. "" when the index is back.
+  ## Otherwise names what is left and where.
+  let path = indexPath(folder)
+  let aside = path & ".damaged"
+  if not fs.fileExists(aside):
+    if fs.fileExists(path): return ""
+    return aside & " is not there and " & path & " is missing"
+  if fs.fileExists(path):
+    return aside & " was left beside " & path
+  try:
+    fs.moveFile(aside, path)
+    ""
+  except CatchableError as e:
+    aside & " was left (" & path & " was not put back: " & e.msg & ")"
+
 proc writeIndex*(folder: string; index: ReferenceIndex) {.gcsafe.} =
   ## Writes `index` atomically. A damaged file already there (read, but not
-  ## an index) is moved aside (`index.nif.damaged`) first, so a write does not
-  ## destroy it. A newer version's file is left alone (`ValueError`), and so
-  ## is one that cannot be read (`IOError`): nothing is written.
+  ## an index) is moved aside (`index.nif.damaged`, replacing an older one)
+  ## once the new index is written beside it, so a write does not destroy it.
+  ## A newer version's file is left alone (`ValueError`), and so is one that
+  ## cannot be read (`IOError`): nothing is written. When the write fails, the
+  ## folder is as it was, the damaged file and an older `index.nif.damaged`
+  ## included; only when the new index cannot be renamed into place after the
+  ## damaged file was moved aside is the older one gone (the damaged file is
+  ## moved back), and if that move back fails too the `IOError` names what is
+  ## left and where.
   assertWorkerThread()
   if index.newer:
     raise newException(ValueError, "the reference index was written by a newer viewSEG: " &
       "it is not changed")
   fs.createDir(folder)
   let path = indexPath(folder)
+  var damaged = false
   if fs.fileExists(path):
     let prior = readIndexDoc(indexText(path), path)
-    if prior.damaged:
-      let aside = path & ".damaged"
-      if fs.fileExists(aside): discard fs.tryRemoveFile(aside)
-      fs.moveFile(path, aside)
-    elif prior.newer:
+    if prior.newer:
       raise newException(ValueError, "the reference index was written by a newer viewSEG: " &
         "it is not changed")
-  writeAtomic(path, indexDocument(index))
+    damaged = prior.damaged
+  if not damaged:
+    writeAtomic(path, indexDocument(index))
+    return
+  # the new index is on the disk before the damaged one is moved: a full disk
+  # fails here, with nothing in the folder changed
+  let tmp = fs.writeTextTemporary(path, indexDocument(index))
+  try:
+    fs.moveFile(path, path & ".damaged")
+  except CatchableError as e:
+    discard fs.tryRemoveFile(tmp)
+    raise newException(IOError, path & " could not be set aside as " &
+      ReferenceIndexName & ".damaged: " & e.msg)
+  try:
+    fs.moveFile(tmp, path)
+  except CatchableError as e:
+    discard fs.tryRemoveFile(tmp)
+    var msg = "cannot write " & path & ": " & e.msg
+    let back = putAsideBack(folder)
+    if back.len > 0: msg.add "; " & back
+    raise newException(IOError, msg)
 
 proc writeReferenceFile*(path, name: string; intervalUs: float64; samples: openArray[float32];
     origin: ReferenceOrigin) {.gcsafe.} =
@@ -1408,35 +1447,21 @@ proc readForStore(folder: string; repair: IndexRepair; fresh: var bool): Referen
     fresh = true
     result = ReferenceIndex(version: ReferenceVersion)
 
-proc putAsideBack(folder: string): string =
-  ## Moves `index.nif.damaged` back to `index.nif`. "" when the index is back.
-  ## Otherwise names what is left and where.
-  let path = indexPath(folder)
-  let aside = path & ".damaged"
-  if not fs.fileExists(aside):
-    if fs.fileExists(path): return ""
-    return aside & " is not there and " & path & " is missing"
-  if fs.fileExists(path):
-    return aside & " was left beside " & path
-  try:
-    fs.moveFile(aside, path)
-    ""
-  except CatchableError as e:
-    aside & " was left (" & path & " was not put back: " & e.msg & ")"
-
-proc undoFreshStore(folder, written: string): string =
-  ## After a fresh index could not be written: remove the new SEG-Y and put the
-  ## old index back. "" when that is done: the folder is as it was, except that
-  ## an older `index.nif.damaged`, replaced by the move aside, is not brought
-  ## back. Otherwise what is left and where.
+proc undoStore(folder, written: string; fresh: bool): string =
+  ## After the index of a store could not be written: remove the new SEG-Y and,
+  ## for a `fresh` index, put the old index back. "" when that is done: the
+  ## folder is as it was, except that an older `index.nif.damaged`, replaced
+  ## by a fresh index's move aside, is not brought back. Otherwise what is
+  ## left and where.
   result = ""
   let sgy = folder / written
   if not fs.tryRemoveFile(sgy):
     result = sgy & " was left"
-  let back = putAsideBack(folder)
-  if back.len > 0:
-    if result.len > 0: result.add "; "
-    result.add back
+  if fresh:
+    let back = putAsideBack(folder)
+    if back.len > 0:
+      if result.len > 0: result.add "; "
+      result.add back
 
 proc setAside(folder, written: string) =
   ## Moves the index file aside as `index.nif.damaged` (over an older one).
@@ -1464,10 +1489,11 @@ proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray
   ## damaged, is handled as `repair` says (`IndexRepair`): refused, writing
   ## nothing, or, with `irOverwrite`, moved aside and replaced by a new index
   ## holding this reference alone (the files of the old one are left). When
-  ## that move aside succeeds but the new index cannot be written, the new
-  ## SEG-Y is removed and the old index is put back (an older
-  ## `index.nif.damaged`, replaced by the move aside, is not brought back); if
-  ## either of those fails too, the `IOError` names what is left and where.
+  ## the new index cannot be written, the new SEG-Y is removed and the index
+  ## is left as it was (`writeIndex`); after `irOverwrite`'s move aside the
+  ## old index is put back (an older `index.nif.damaged`, replaced by that
+  ## move aside, is not brought back). If any of those fails too, the
+  ## `IOError` names what is left and where.
   assertWorkerThread()
   var lock = holdArchive(folder)
   defer: fs.unlock(lock)
@@ -1485,10 +1511,9 @@ proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray
   try:
     writeIndex(folder, index)
   except CatchableError as err:
-    if fresh:
-      let left = undoFreshStore(folder, e.file)
-      if left.len > 0:
-        raise newException(IOError, err.msg & "; " & left)
+    let left = undoStore(folder, e.file, fresh)
+    if left.len > 0:
+      raise newException(IOError, err.msg & "; " & left)
     raise
   e.id
 
@@ -1496,7 +1521,8 @@ proc storePilotRule*(folder: string; r: PilotRule): string {.gcsafe.} =
   ## Stores the rule `r` names (no samples, no file) and returns its id. A
   ## name already used, or a rule that names no pilot, raises `ValueError`
   ## and writes nothing; an index file that cannot be read raises `IOError`
-  ## and writes nothing.
+  ## and writes nothing. A damaged one is moved aside by the index write, and
+  ## left as it was when that write fails (`writeIndex`).
   assertWorkerThread()
   let bad = pilotProblem(r)
   if bad.len > 0: raise newException(ValueError, bad)
@@ -1578,7 +1604,9 @@ proc copyInto*(fromFolder, toFolder, id: string): string {.gcsafe.} =
   ## Copies reference `id` from one archive into the other (a new id, the
   ## same name and samples). Returns the new id. A name already in the
   ## destination raises `ValueError` and copies nothing, and so does a
-  ## destination index file that cannot be read (`IOError`).
+  ## destination index file that cannot be read (`IOError`). A failed write
+  ## of the destination's index leaves it as it was, with no new SEG-Y
+  ## (`storeSamples`).
   assertWorkerThread()
   let src = loadIndex(fromFolder)
   let i = src.findId(id)

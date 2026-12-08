@@ -580,30 +580,45 @@ proc createTemporary*(_: FileSystem; f: var File; dest: string): string {.raises
   refuse(dest)
   makeTemporary(f, dest, "write")
 
-proc writeTextAtomic*(_: FileSystem; path, text: string) {.raises: [IOError, OSError, Exception].} =
-  ## `text` written to `path` through a temporary file beside it (made new, see
-  ## `createTemporary`), flushed, synced to the disk and closed, then moved over
-  ## `path`: a reader sees the old file or the whole new one. When any of those
-  ## steps fails (a full disk, a reached quota, a drive that dropped) `path` is
-  ## left as it was, the temporary file this call made is removed, and `IOError`
-  ## reads "cannot write <path>: <cause>".
+proc writeTextTemporary*(_: FileSystem; path, text: string): string {.
+    raises: [IOError, OSError, Exception].} =
+  ## `text` written to a new temporary file beside `path` (see
+  ## `createTemporary`), flushed, synced to the disk and closed; returns its
+  ## name, for the caller to move over `path`. `path` itself is not touched.
+  ## When any step fails (a full disk, a reached quota, a drive that dropped)
+  ## the temporary file is removed and `IOError` reads
+  ## "cannot write <path>: <cause>".
   var f: File
-  let tmp = fs.createTemporary(f, path)
+  result = fs.createTemporary(f, path)
   var opened = true
   var done = false
   try:
     try:
-      if text.len > 0 and fs.writeBuffer(f, tmp, unsafeAddr text[0], text.len) != text.len:
-        raise newException(IOError, notTaken(tmp))
-      fs.syncChecked(f, tmp)
+      if text.len > 0 and fs.writeBuffer(f, result, unsafeAddr text[0], text.len) != text.len:
+        raise newException(IOError, notTaken(result))
+      fs.syncChecked(f, result)
       opened = false # closed by the next call, whatever it says
-      fs.closeChecked(f, tmp)
+      fs.closeChecked(f, result)
+      done = true
     except IOError as e:
       raise newException(IOError, "cannot write " & path & ": " & e.msg)
+  finally:
+    if opened: close(f)
+    if not done: discard fs.tryRemoveFile(result)
+
+proc writeTextAtomic*(_: FileSystem; path, text: string) {.raises: [IOError, OSError, Exception].} =
+  ## `text` written to `path` through a temporary file beside it
+  ## (`writeTextTemporary`), then moved over `path`: a reader sees the old file
+  ## or the whole new one. When any of those steps fails (a full disk, a
+  ## reached quota, a drive that dropped) `path` is left as it was, the
+  ## temporary file this call made is removed, and `IOError` reads
+  ## "cannot write <path>: <cause>".
+  let tmp = fs.writeTextTemporary(path, text)
+  var done = false
+  try:
     fs.moveFile(tmp, path)
     done = true # (in place: nothing of ours left to remove)
   finally:
-    if opened: close(f)
     if not done: discard fs.tryRemoveFile(tmp)
 
 # ------------------------------------------------- closed database files --
