@@ -25,10 +25,11 @@
 ##   it saw every shot or none and carries no error, else its present share is charged:
 ##   a receiver missing on every shot is not affected, one missing on half of them half
 ##   as much as one missing on none (D323).
-## - traces, unusable, non-killed, components, faults and RMS: a figure the shot did
-##   not have (0) moves nothing, and a shot with one call moves its whole figure there.
-##   Otherwise each called receiver carries its own share per opportunity in that
-##   figure's error.
+## - traces, unusable, non-killed, components, faults and RMS, and each component's
+##   part row: a figure the shot did not have (0) moves nothing, and a shot with one
+##   call moves its whole figure there. Otherwise each called receiver carries its
+##   own share per opportunity in that figure's error. A part row left all zeros is
+##   not stored (a read of it is NULL). The source's part rows stay.
 ## - fold (D440): exact when the shot supplied its whole template (every call present,
 ##   each named component it has on every call, no other trace); a shot without a
 ##   non-killed trace moves nothing. Otherwise the template's plan moves in each of its
@@ -410,6 +411,163 @@ proc moveBins(db: Database; crosslines: int; shot: ShotFigures; sign: float64;
     discard put.step()
     put.reset()
 
+const
+  PartN = 11
+  PartCount = ["traces", "unusable", "fault_header_dead", "fault_all_zero",
+    "fault_constant", "fault_clipped", "fault_spiky", "fault_dc_offset",
+    "fault_non_finite", "rms_sum", "rms_count"]
+  PartErr = ["error_traces", "error_unusable", "error_header_dead", "error_all_zero",
+    "error_constant", "error_clipped", "error_spiky", "error_dc_offset",
+    "error_non_finite", "error_rms_sum", "error_rms_count"]
+
+type
+  PartRow = object
+    found: bool
+    component: int
+    count: array[PartN, float64]
+    countSet: array[PartN, bool]
+    err: array[PartN, float64]
+    errSet: array[PartN, bool]
+
+proc partList(prefix: string): string =
+  result = prefix
+  for c in PartCount: result.add ", " & c
+  for e in PartErr: result.add ", " & e
+
+func partEmpty(p: PartRow): bool =
+  result = true
+  for i in 0 ..< PartN:
+    if p.count[i] != 0 or p.err[i] != 0: return false
+
+proc takePart(st: Statement): PartRow =
+  result.found = true
+  result.component = int(st.columnInt(0))
+  for i in 0 ..< PartN:
+    if not st.columnIsNull(1 + i):
+      result.count[i] = st.columnFloat(1 + i)
+      result.countSet[i] = true
+    if not st.columnIsNull(1 + PartN + i):
+      result.err[i] = st.columnFloat(1 + PartN + i)
+      result.errSet[i] = true
+
+proc readParts(db: Database; table, idCol: string; id: int64): seq[PartRow] =
+  let st = db.prepare("SELECT " & partList("component") & " FROM " & table &
+    " WHERE " & idCol & " = ?1")
+  st.bindInt(1, id)
+  while st.step(): result.add st.takePart()
+  st.reset()
+
+proc bindCount(st: Statement; at, i: int; row: PartRow) =
+  if not row.countSet[i]: st.bindNull(at)
+  elif i == 9: st.bindFloat(at, row.count[i])
+  else: st.bindInt(at, int64(row.count[i]))
+
+proc bindErr(st: Statement; at, i: int; row: PartRow) =
+  if not row.errSet[i]: st.bindNull(at)
+  else: st.bindFloat(at, row.err[i])
+
+proc writePart(db: Database; id: int64; row: PartRow) =
+  ## Stores `row`, or deletes it when every figure and error is zero: a measured-zero
+  ## part is not stored, so a later read is NULL.
+  if row.partEmpty:
+    if row.found:
+      let st = db.prepare("DELETE FROM job_receiver_part WHERE receiver_id = ?1 " &
+        "AND component = ?2")
+      st.bindInt(1, id)
+      st.bindInt(2, int64(row.component))
+      discard st.step()
+    return
+  let st =
+    if row.found:
+      var sql = "UPDATE job_receiver_part SET "
+      for i, c in PartCount:
+        if i > 0: sql.add ", "
+        sql.add c & " = ?" & $(i + 1)
+      for i, e in PartErr: sql.add ", " & e & " = ?" & $(PartN + i + 1)
+      sql.add " WHERE receiver_id = ?" & $(2 * PartN + 1) & " AND component = ?" &
+        $(2 * PartN + 2)
+      db.prepare(sql)
+    else:
+      var sql = "INSERT INTO job_receiver_part(receiver_id, component"
+      for c in PartCount: sql.add ", " & c
+      for e in PartErr: sql.add ", " & e
+      sql.add ") VALUES(?1, ?2"
+      for i in 0 ..< 2 * PartN: sql.add ", ?" & $(i + 3)
+      sql.add ")"
+      db.prepare(sql)
+  var at = 1
+  if not row.found:
+    st.bindInt(at, id)
+    inc at
+    st.bindInt(at, int64(row.component))
+    inc at
+  for i in 0 ..< PartN:
+    st.bindCount(at, i, row)
+    inc at
+  for i in 0 ..< PartN:
+    st.bindErr(at, i, row)
+    inc at
+  if row.found:
+    st.bindInt(at, id)
+    inc at
+    st.bindInt(at, int64(row.component))
+  discard st.step()
+
+proc sharePart(shot: PartRow; row: var PartRow; sign, calls, expected, counted: float64): bool =
+  ## The parent rule on one component: one call moves the whole figure, otherwise the
+  ## receiver's own figure is charged. A figure the shot's part does not have stays.
+  let exact = expected == 1.0 and calls == 1.0
+  for i in 0 ..< PartN:
+    if shot.count[i] != 0:
+      if exact:
+        let after = row.count[i] + sign * shot.count[i]
+        if after >= 0: row.count[i] = after
+        else:
+          row.count[i] = 0
+          row.err[i] = row.err[i] - after
+          row.errSet[i] = true
+        row.countSet[i] = true
+        result = true
+      elif counted > 0 and row.count[i] != 0:
+        row.err[i] = row.err[i] + abs(row.count[i]) / counted
+        row.errSet[i] = true
+        result = true
+
+proc moveParts(db: Database; time: int64; ids: openArray[int64]; sign: float64;
+    calls: int; expected: float64) =
+  ## Moves `time`'s source parts onto each called receiver's part rows. Source parts
+  ## stay. No source part: the receiver parts do not move.
+  let idOf = db.prepare("SELECT id FROM job_source WHERE time_utc_us = ?1")
+  idOf.bindInt(1, time)
+  if not idOf.step():
+    idOf.reset()
+    return
+  let source = idOf.columnInt(0)
+  idOf.reset()
+  let shots = db.readParts("job_source_part", "source_id", source)
+  if shots.len == 0: return
+  for id in ids:
+    let credit = db.prepare("SELECT expected_sources FROM job_receiver WHERE id = ?1")
+    credit.bindInt(1, id)
+    let stepped = credit.step()
+    let known = stepped and not credit.columnIsNull(0)
+    let counted = if not known: 0.0
+                  elif sign < 0: credit.columnFloat(0)
+                  else: credit.columnFloat(0) + 1
+    credit.reset()
+    if sign < 0 and not known: discard
+    else:
+      var have = initTable[int, PartRow]()
+      for p in db.readParts("job_receiver_part", "receiver_id", id):
+        have[p.component] = p
+      for shot in shots:
+        var row = have.getOrDefault(shot.component)
+        if sign < 0 and not row.found: discard
+        else:
+          row.component = shot.component
+          if sharePart(shot, row, sign, calls.float64, expected, counted):
+            db.writePart(id, row)
+
 proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
   ## Moves each of `flips` on the R rows and the fold, with its calls from `calls`
   ## (the project's gather kind chooses X or O calls), and moves the count revision.
@@ -432,6 +590,7 @@ proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
         ids.add id
         rostered.add c
     let perCall = shot.fullTemplate(ids.len)
+    db.moveParts(f.time, ids, sign, ids.len, shot.expected)
     for id in ids: db.moveReceiver(id, shot, sign, ids.len, perCall)
     moved.add (shot, sign, rostered, perCall)
   if calls.failAfter == 1: raise newException(StoreError, "failing after the receivers")

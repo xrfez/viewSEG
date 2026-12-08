@@ -142,7 +142,8 @@ the measured shots a write moves; a write sent without their calls writes nothin
 answers `needCalls`, and the worker asks again with them (at most `CallRounds` times).
 The shot's own totals make a move exact (present at every call or at none; a whole
 template supplied moves its traces, components and fold exactly; a figure it did not have
-moves nothing); otherwise the receivers keep their counts and carry the estimate in their
+moves nothing), and each component's part row moves by the same rule (a row left all
+zeros is not stored); otherwise the receivers keep their counts and carry the estimate in their
 errors, and a partial shot's plan moves in its bins with the unknown share in each bin's
 signed balance, which the inverse change takes back. The S rows keep their figures: the
 summaries filter on the current validity. Clear shot log drops every shot's credit

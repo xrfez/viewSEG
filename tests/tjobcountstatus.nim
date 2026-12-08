@@ -8,7 +8,8 @@
 ## leaves nothing. Clearing the shot table drops the shots' credit. A new shot at a
 ## removed one's time starts with no results. Reopening changes nothing.
 ##
-## Seen to fail: without the worker filling the stored grid, "a void did not take the fold off";
+## Seen to fail: without moving part rows, "a one-call void left the component fault";
+## without the worker filling the stored grid, "a void did not take the fold off";
 ## without asking for calls, a merge or an edit "a flip without its calls";
 ## without the measured check, "removing a never-measured shot asked for calls"; without the
 ## credit check, "a repeated void moved the counts again"; without the station check, "calls
@@ -38,6 +39,13 @@ proc num(d: Database; sql: string): float64 =
 
 proc rcv(d: Database; point: int; column: string): float64 =
   d.num("SELECT " & column & " FROM job_receiver WHERE line = 1 AND point = " & $point)
+
+proc partAt(d: Database; point, component: int; column: string): float64 =
+  ## The part figure, or NaN when the row or the figure is not stored.
+  let st = d.prepare("SELECT p." & column & " FROM job_receiver_part p " &
+    "JOIN job_receiver r ON r.id = p.receiver_id WHERE r.line = 1 AND r.point = " &
+    $point & " AND p.component = " & $component)
+  result = if not st.step() or st.columnIsNull(0): NaN else: st.columnFloat(0)
 
 proc bin(d: Database; crossline: int; column = "fold"): float64 =
   let st = d.prepare("SELECT " & column & " FROM job_bin WHERE crossline = " & $crossline)
@@ -340,6 +348,37 @@ proc main*() =
       doAssert d.num("SELECT count(*) FROM job_owner_file WHERE side = 1") == 1,
         "Clear dropped the files a receiver row lists"
       doAssert d.rcv(1, "template_sources") == 3, "Clear dropped the plan"
+      d.close()
+
+    block partMoves:
+      # A one-call shot moves its component fault whole; a two-call shot charges it.
+      var (d, g) = seeded(dir / "part.vsdb")
+      d.exec "INSERT INTO job_source(time_utc_us, source_line, shot_point, valid, " &
+        "status_text, status_known, source_type, source_id, expected_receivers) " &
+        "VALUES(5000, 10, 9, 1, '1', 1, '', '', 1)"
+      let sid = d.lastInsertRowId
+      d.exec "INSERT INTO job_source_part(source_id, component, fault_clipped) VALUES(" &
+        $sid & ", 1, 5)"
+      let rid = int64(d.num("SELECT id FROM job_receiver WHERE point = 1"))
+      d.exec "INSERT INTO job_receiver_part(receiver_id, component, fault_clipped) " &
+        "VALUES(" & $rid & ", 1, 5)"
+      let one = ShotCallSet(grid: g, shots: @[
+        ShotCalls(time: 5000, line: 10, point: 9, viaX: @[call(1, 0)])])
+      doAssert d.setStatus(5000, "0", one).done
+      doAssert d.partAt(1, 1, "fault_clipped").isNaN,
+        "a one-call void left the component fault"
+      doAssert d.num("SELECT fault_clipped FROM job_source_part WHERE source_id = " &
+        $sid) == 5, "a flip changed the source part"
+      doAssert d.setStatus(5000, "1", one).done
+      doAssert d.partAt(1, 1, "fault_clipped") == 5,
+        "a restore did not put the component fault back"
+      let src = int64(d.num("SELECT id FROM job_source WHERE time_utc_us = 1000"))
+      d.exec "INSERT INTO job_source_part(source_id, component, fault_clipped) VALUES(" &
+        $src & ", 1, 5)"
+      doAssert d.setStatus(1000, "0", callsOf(g)).done
+      doAssert d.partAt(1, 1, "fault_clipped") == 5 and
+        d.partAt(1, 1, "error_clipped") == 5,
+        "a two-call fault was moved instead of charged"
       d.close()
 
     block editJob:
