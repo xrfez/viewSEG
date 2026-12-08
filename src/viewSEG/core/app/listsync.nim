@@ -9,7 +9,8 @@
 ##   read.
 ## - A write's answer (`written`): a failed one (a full disk, a locked or unavailable
 ##   database) is said in Messages, "the station moves were not kept: <why>", and stays
-##   readable (`unkept`) until a later write is kept. The edit stays in effect for the run.
+##   readable (`unkept`, and per list) until a later write is kept. An older write's kept
+##   answer leaves a newer write's lists owed. The edit stays in effect for the run.
 ## - At the open, what an older project file held and the database did not take, and what
 ##   was made before the project, is said (`sayCarried`).
 
@@ -28,8 +29,10 @@ type
     store: StoreId      ## that database; `NoStore` when it is not a project's
     opening: bool       ## its open status has not come: its lists are not read yet
     pending: bool       ## a lists write is owed; the open-read must not replace it
-    owed: set[ListPart] ## the lists changed since a write was last kept
+    owed: set[ListPart] ## the lists changed since a write was last kept, or still out
     unkept: string      ## why the last write failed; "" once one is kept
+    handed: seq[tuple[id: RequestId, parts: set[ListPart]]]
+      ## writes handed over and not answered, oldest first
 
 const BothLists* = {lpMoves, lpRules} ## what a carry into a new project writes
 
@@ -53,6 +56,25 @@ func unkept*(s: ListSync): string {.inline.} =
   ## Why the last write of the lists failed; "" when none failed since one was kept.
   s.unkept
 
+func unkept*(s: ListSync; part: ListPart): string {.inline.} =
+  ## Why `part` was not kept; "" when that list is not among those a failed write left owed.
+  if part in s.owed: s.unkept else: ""
+
+proc takeHanded(s: var ListSync; id: RequestId): set[ListPart] =
+  ## The parts of the write `id`, dropped from those still out; {} when it was not handed.
+  var i = 0
+  while i < s.handed.len:
+    if s.handed[i].id == id:
+      result = s.handed[i].parts
+      s.handed.delete(i)
+      return
+    inc i
+
+proc stillHanded(s: ListSync): set[ListPart] =
+  ## The lists a write still out changed.
+  for w in s.handed:
+    result = result + w.parts
+
 proc restart*(s: var ListSync; store: StoreId; project: bool) =
   ## `store` was opened: a project's (`project`) is read before its lists are edited. Nothing
   ## is owed to it.
@@ -72,15 +94,23 @@ proc write*(s: var ListSync; th: StoreThread; moves: StationMoves; rules: TraceR
   if s.store == NoStore: return NoRequest
   s.pending = true
   s.owed = s.owed + parts
-  th.send(listsWriteRequest(s.store, moves, rules))
+  result = th.send(listsWriteRequest(s.store, moves, rules))
+  if result != NoRequest: s.handed.add (id: result, parts: parts)
 
 proc written*(s: var ListSync; ans: Answer; failed: string; log: var MessageLog) =
   ## What a write of the lists came to. A failure is said, once until a write is kept; one
-  ## of a database no longer open is said and leaves this one's standing alone.
+  ## of a database no longer open is said and leaves this one's standing alone. A kept
+  ## answer drops the lists it owed, and leaves a newer write's lists owed.
   let current = ans.store == s.store and s.store != NoStore
   if failed.len == 0:
-    if current: (s.owed, s.unkept) = (default(set[ListPart]), "")
+    if current:
+      discard s.takeHanded(ans.request)
+      if s.handed.len == 0: (s.owed, s.unkept) = (default(set[ListPart]), "")
+      else:
+        s.owed = s.stillHanded()
+        s.unkept = ""
     return
+  if current: s.owed = s.owed + s.takeHanded(ans.request)
   let parts = if current and s.owed != {}: s.owed else: BothLists
   if not current or s.unkept.len == 0:
     log.add(sevWarning, "project", "The " & partWords(parts) & " were not kept: " & failed &

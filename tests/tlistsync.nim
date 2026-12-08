@@ -22,7 +22,12 @@
 ## said"; with a failure said every time, "a second failure was said again"; with an answer of
 ## another database marking the one open, "a failed write of the database left marked the one
 ## open"; with a kept write not clearing the mark, "a kept write left the mark". With the
-## message said whatever the counts, "a file with no old lists was said".
+## message said whatever the counts, "a file with no old lists was said". With the empty-list
+## mark left out of the Project window, "the empty moves list does not mark a failed write";
+## with it left out of the Trace rules window, "the empty rules list does not mark a failed
+## write". With a failed moves write marking every list, "a moves failure marked the rules".
+## With an older kept answer clearing `owed`, "an older kept answer cleared the newer write's
+## owed list".
 
 import std/[importutils, json, os, sequtils, strutils, tables]
 import viewSEG/core/[agentlevels, log, project, stationmoves, tracerules]
@@ -99,6 +104,67 @@ proc staleAnswer() =
   sync.written(Answer(store: StoreId(2)), "disk full", said)
   doAssert sync.unkept == "disk full" and said.len == 2
 
+proc lastMoveMarked(job, config: string) =
+  ## Removing the only move while the database is locked leaves that list empty and marked,
+  ## and does not mark the rules.
+  storeBusyMs = 300
+  var st = start(config)
+  st.apply Command(kind: ckNewProject, projectPath: job)
+  doAssert st.listsRead(), "the project was not made"
+  st.apply moveCmd(5)
+  st.apply ruleCmd(5)
+  doAssert st.answered(), "the kept writes were not answered"
+  doAssert st.listSync.unkept.len == 0
+  var other = open(st.recordsFile, RecordsAppId, Migrations, dmReadWrite)
+  other.exec("BEGIN IMMEDIATE")
+  st.apply Command(kind: ckStationMove, moveLine: 5, movePoint: 1, moveIndex: 0,
+    moveForget: true)
+  doAssert st.answered(), "the refused write was not answered"
+  doAssert st.stationMoves.len == 0, "the last move was not removed"
+  doAssert st.listSync.unkept(lpMoves).len > 0,
+    "removing the last move while the write fails is not marked"
+  doAssert st.listSync.unkept(lpRules).len == 0, "a moves failure marked the rules"
+  doAssert st.traceRules.len == 1
+  other.exec("COMMIT")
+  other.close()
+  st.shutdown()
+  storeBusyMs = 30_000
+
+proc olderKept() =
+  ## A kept answer of an older write leaves the newer write's list owed, so its failure
+  ## names that list and not both.
+  var sync = ListSync()
+  sync.restart(StoreId(2), project = true)
+  privateAccess(ListSync)
+  sync.owed = {lpMoves, lpRules}
+  sync.handed = @[(id: RequestId(1), parts: {lpMoves}), (id: RequestId(2), parts: {lpRules})]
+  var said = initMessageLog()
+  sync.written(Answer(store: StoreId(2), request: RequestId(1)), "", said)
+  doAssert lpRules in sync.owed, "an older kept answer cleared the newer write's owed list"
+  doAssert lpMoves notin sync.owed, "an older kept answer left its own list owed"
+  sync.written(Answer(store: StoreId(2), request: RequestId(2)), "disk full", said)
+  var text = ""
+  for e in said: text.add e.text
+  doAssert "trace rules" in text, text
+  doAssert "station moves and" notin text, text
+  doAssert sync.unkept(lpRules).len > 0, "the newer write's list is not marked"
+  doAssert sync.unkept(lpMoves).len == 0, "a kept list was marked"
+
+proc emptyBranchMarks() =
+  ## The empty-list branch of each window draws that list's not-kept sentence.
+  let root = currentSourcePath().parentDir.parentDir
+  let moves = readFile(root / "src" / "viewSEG" / "ui" / "imgui" / "projectwindow.nim")
+  let at = moves.find("if moves.len == 0:")
+  doAssert at >= 0, "the moves empty branch is gone"
+  let rest = moves[at ..< moves.find("\n  else:", at)]
+  doAssert "unkept(lpMoves)" in rest, "the empty moves list does not mark a failed write"
+  let rules = readFile(root / "src" / "viewSEG" / "ui" / "imgui" / "ruleswindow.nim")
+  let atRules = rules.find("if ui.rows.len == 0:")
+  doAssert atRules >= 0, "the rules empty branch is gone"
+  let rulesRest = rules[atRules ..< rules.find("\n    else:", atRules)]
+  doAssert "were not kept in the project" in rulesRest,
+    "the empty rules list does not mark a failed write"
+
 proc oldNodes(job, config: string) =
   var st = start(config)
   st.apply Command(kind: ckNewProject, projectPath: job)
@@ -171,6 +237,11 @@ proc main*() =
 
     block oldFile:
       oldNodes(fx.dir / "old", fx.dir / "config3")
+
+    block emptyMarked:
+      lastMoveMarked(fx.dir / "empty", fx.dir / "config4")
+      olderKept()
+      emptyBranchMarks()
 
 when isMainModule:
   main()
