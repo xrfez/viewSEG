@@ -7,12 +7,15 @@
 ## generation check of a finished job removed (a late result published), with the retire at the
 ## last reader's close removed, with the retire at a project's leave removed, with a
 ## cancelled scan left in force, and with the preview key leaving out the edits (the kill is
-## not in the scan asked for again).
+## not in the scan asked for again). With no O file loaded, the preview's missing traces mark
+## their receiver side derived from the X records, as the Missing traces window does: seen to
+## fail with the combined pass marking them not derived.
 
 import std/[math, options, os, strutils, tables]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[filejobs, jobs, qualityjobs, shotfollowtarget, shotlog, state]
+import viewSEG/core/[filejobs, jobs, missingjobs, qualityjobs, reportdocs, shotfollowtarget, shotlog,
+  state]
 import viewSEG/core/app/jobcountsstate
 import utils/[fixtures, waiting]
 
@@ -129,6 +132,36 @@ proc main*() =
       doAssert st.jobCounts.previewGen > forcedBefore and forced != again,
         "a changed forced kind must not reuse the preview"
       st.closeJobCounts(jcQuality)
+
+  block derived_o_records_are_marked_as_the_missing_window_marks_them:
+    withFixtures fx:
+      let sps = fx.mapSps()
+      var st = initAppState()
+      st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r, fx.mapXps])
+      doAssert settle(st, st.jobs.active.len == 0 and st.survey.layers.len >= 3)
+      let gather = fx.mapReceiverSegy(1, 4)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: gather)
+      doAssert settle(st, st.sessions.len > 0 and st.jobs.active.len == 0 and
+        not st.derivedReceivers.isNil), "the O records were not derived"
+      doAssert st.survey.listedLayer(rdReceiver) < 0, "no O file is loaded"
+      let inputs = newJobCountInputs(ShotView(), false, @[], nil, nil)
+      let preview = st.requestJobCountPreview(jcMissing, inputs, "inputs", @[gather])
+      doAssert settle(st, st.jobCounts.previewStatus == psReady), "the preview did not finish"
+      doAssert preview.result.ok and preview.result.missingCounted, preview.result.reason
+      let counted = preview.result.missing
+      doAssert counted.ok, counted.reason
+      # what the Missing traces window asks for: the X file, the derived O records, derived
+      let x = st.survey.layers[st.relationsLayer].relations
+      let alone = MissingSink()
+      let id = st.jobs.submit(missingSpec("", @[gather]), scanMissing("", @[gather], addr x[],
+        alone, "", st.forcedKinds, addr st.derivedReceivers[], true))
+      doAssert waitUntil(st.jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+      doAssert alone.result.ok, alone.result.reason
+      doAssert counted.receiver.stats.derived and
+        $counted.receiver == $alone.result.receiver and $counted.shot == $alone.result.shot,
+        "the preview's missing figures and notes must be the window's: " &
+          $counted.receiver.stats & " vs " & $alone.result.receiver.stats
+      st.closeJobCounts(jcMissing)
 
   block a_late_result_is_not_published:
     let jobs = initJobs()

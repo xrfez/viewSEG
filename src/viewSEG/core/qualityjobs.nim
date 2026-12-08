@@ -186,6 +186,10 @@ type
     ## The job count inputs a scan reads in place (nil: the scan reduces nothing). The caller
     ## keeps them alive and unchanged until the work is back (the app's `holdRef`).
     inputs*: ptr JobCountInputsObj
+    receiversDerived*: bool
+      ## the O records the scan is given (`receivers`) were derived from the X records: the
+      ## missing count of the same open marks its receiver side so, as the Missing traces
+      ## job given them does (`scanMissing`)
 
   JobGatherFeed = object
     ## One gather's observations, made on the item's thread, fed on the job's thread.
@@ -946,8 +950,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
             into.result.jobCountsWhy = if e.msg.len > 0: e.msg else: $e.name
         into.result.missingCounted = true
         if st.missingOn:
-          into.result.missing = finishMissingRun(st.missing, relations, receivers, false,
-            untold, ctx)
+          into.result.missing = finishMissingRun(st.missing, relations, receivers,
+            jobCounts.receiversDerived, untold, ctx)
         else:
           into.result.missing = MissingJobResult(ok: false, reason: NoSurvey)
   except JobCancelledError:
@@ -1121,7 +1125,8 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   ## (`spreads.revision`). The survey and the relation records are in `qualityInputsKey`. A
   ## change of any of them replaces the preview; a changed edit is not the scan in force. The
   ## same open counts missing traces (`QualityJobResult.missing`, unjoined keys) when relation
-  ## records are loaded. The Missing traces report asks with `jcMissing` and reads the rows; the
+  ## records are loaded, its receiver side marked derived from the X records when no O file is
+  ## loaded, as the Missing traces window marks it. The Missing traces report asks with `jcMissing` and reads the rows; the
   ## Trace quality report with `jcQuality`. A selection and inputs already previewed are joined,
   ## not scanned again; others replace the preview. The sink of the preview in force, filled
   ## when its scan is done; nil for an empty selection.
@@ -1138,7 +1143,9 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   let sink = QualitySink()
   let note = QualityNote()
   let join = QualityJoin(survey: addr joined[], rules: st.traceRules)
-  let jobCounts = JobCountScan(inputs: addr inputs[])
+  # (no O file loaded: the O records are derived from the X records, as the Missing window says)
+  let jobCounts = JobCountScan(inputs: addr inputs[],
+    receiversDerived: st.survey.listedLayer(rdReceiver) < 0)
   let (xAt, oAt) = ((if x.isNil: nil else: addr x[]), (if o.isNil: nil else: addr o[]))
   let work = if folder.len > 0:
       folderScan(folder, subfolders, st.indexCache, st.editsSnapshot, sink, note,
