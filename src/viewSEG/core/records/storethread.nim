@@ -770,13 +770,26 @@ proc jobTurn(w: var Worker; q: var Queued) =
     except CatchableError as e:
       w.d.reply(q, q.answerFor(akFailed, e.msg))
 
-proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string):
-    seq[seq[WriteResult]] =
+func refuses(op: WriteOp; r: WriteResult): bool =
+  ## Whether `op` is an edits write that was not made (`ewConflict`, `ewGone`).
+  (op.kind == wkEdits or (op.kind == wkMake and op.encode)) and r.failed.len == 0 and
+    r.edits.outcome != ewWritten
+
+func allMade(ops: openArray[WriteOp]; results: openArray[WriteResult]): bool =
+  ## Whether every edits write of `ops` was made (`refuses`).
+  for o in 0..<ops.len:
+    if refuses(ops[o], results[o]): return false
+  true
+
+proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string;
+    wholes: openArray[bool] = []): seq[seq[WriteResult]] =
   ## The writes of `groups` (one group a request) in ONE transaction of slot `i`,
   ## applied in order, their results in the same shape. A group is a SAVEPOINT of its
   ## own: a `StoreError` in it rolls that group back and answers each of its writes
   ## `failed`; the other groups stand. A failure of the transaction itself fails all.
-  ## `failed` gets the first failure's words.
+  ## `failed` gets the first failure's words. A group whose `wholes` entry is true is
+  ## rolled back too when one of its edits writes is not made (`refuses`): that write
+  ## keeps its result, every other answers `NotWhole`.
   var pause = 0
   var real = false ## some write other than a pause: a transaction is needed
   for g in 0..<groups.len:
@@ -797,6 +810,11 @@ proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string
           try:
             for o in 0..<groups[g].len:
               result[g][o] = applyOp(conn, ch, groups[g][o])
+            if g < wholes.len and wholes[g] and not allMade(groups[g], result[g]):
+              conn.exec "ROLLBACK TO request"
+              for o in 0..<groups[g].len:
+                if not refuses(groups[g][o], result[g][o]):
+                  result[g][o] = WriteResult(failed: NotWhole)
             conn.exec "RELEASE request"
           except StoreError as e:
             if not conn.inTransaction:
@@ -846,10 +864,12 @@ proc writesTurn(w: var Worker; batch: var seq[Queued]; first, last: int) =
         w.d.reply(batch[k], batch[k].answerFor(akUnavailable, why))
     else:
       var groups: seq[seq[WriteOp]]
+      var wholes: seq[bool]
       for k in members:
         groups.add move(batch[k].req.ops)
+        wholes.add batch[k].req.whole
       var failed = ""
-      var results = w.commit(i, groups, failed)
+      var results = w.commit(i, groups, failed, wholes)
       for n in 0..<members.len:
         var ans = batch[members[n]].answerFor()
         ans.results = move results[n]

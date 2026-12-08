@@ -204,14 +204,18 @@ type
     ids*: seq[ContentId]
       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare; `rqCompact`: the plan
     ops*: seq[WriteOp]          ## `rqWrite`
-    job*: JobPayload            ## `rqJob`: the operation and its rows
-    countAsk*: CountAsk         ## `rqJobCountRead`
-    attrAsk*: AttrAsk           ## `rqStationAttr`
-    foldAsk*: FoldTileAsk       ## `rqFoldTiles`
-    chunks*: seq[seq[WriteOp]]  ## `rqBulkWrite`
-    limit*, offset*: int        ## `rqPage`
-    seenBefore*: int64          ## `rqPlan`, `rqCompact`
-    spare*: seq[ContentId]      ## `rqCompact`: the contents kept whatever the plan says
+    whole*: bool
+      ## `rqWrite`: all or none: an edits write another program came first to (`ewConflict`)
+      ## or whose content is gone (`ewGone`) rolls every write of the request back
+      ## (`NotWhole`)
+    job*: JobPayload ## `rqJob`: the operation and its rows
+    countAsk*: CountAsk ## `rqJobCountRead`
+    attrAsk*: AttrAsk ## `rqStationAttr`
+    foldAsk*: FoldTileAsk ## `rqFoldTiles`
+    chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
+    limit*, offset*: int ## `rqPage`
+    seenBefore*: int64 ## `rqPlan`, `rqCompact`
+    spare*: seq[ContentId] ## `rqCompact`: the contents kept whatever the plan says
     projectId*: string
       ## `rqBackup`, `rqInspect`: the project the copy must belong to.
       ## `rqListsRead`: the project the lists are for, copied onto the answer
@@ -275,6 +279,8 @@ type
 
 const
   NoStore* = StoreId(0)
+  NotWhole* = "not written: another write of the same request could not be made"
+    ## what each write of a `whole` request says when another of its writes was not made
   NoRequest* = RequestId(0)
 
 proc `==`*(a, b: StoreId): bool {.borrow.}
@@ -384,8 +390,11 @@ func contentsRequest*(store: StoreId; ids: seq[ContentId]): Request =
 func sightingsRequest*(store: StoreId; ids: seq[ContentId]): Request =
   Request(store: store, kind: rqSightings, ids: ids)
 
-func writeRequest*(store: StoreId; ops: seq[WriteOp]): Request =
-  Request(store: store, kind: rqWrite, ops: ops)
+func writeRequest*(store: StoreId; ops: seq[WriteOp]; whole = false): Request =
+  ## The writes `ops`, one transaction with the others of the store thread's turn: a
+  ## `StoreError` rolls them all back. With `whole`, so does an edits write that is not made
+  ## (`Request.whole`).
+  Request(store: store, kind: rqWrite, ops: ops, whole: whole)
 
 func planShotsPayload*(input: sink ShotInput): JobPayload =
   ## `planShotMerge` of `input`: what a merge would do, nothing written.

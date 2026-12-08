@@ -11,7 +11,8 @@
 ## is rolled back alone; an `ask` at its deadline returns the timeout and the thread
 ## goes on (its late answer dropped); `ask` is refused on the store thread; `stop` with
 ## requests queued commits the interactive ones and drops the bulk ones, and with a
-## short deadline reports that it did not finish; a database that cannot be opened is
+## short deadline reports that it did not finish; a request asked whole is written all or not
+## at all (one stale edits revision rolls back its other writes and the content it made); a database that cannot be opened is
 ## unavailable with the reason and its requests are answered; a closed database is off
 ## `isStoreFile`'s list, and closing an unknown one is refused; a file another open made
 ## but has not given its schema (our id, version 0, no table) is opened and given it, not
@@ -33,7 +34,8 @@
 ## batch, the new id's ready arrived before the old id's closed (`closeThenOpenSameBatch`);
 ## with every version 0 judged older, "a new file with no schema was slOlder", and with
 ## the log's schema cookie not read, "a table in the log was (look: slNotOlder, ...)"
-## (`madeNotYetMigrated`).
+## (`madeNotYetMigrated`); with the whole request's rollback taken out of `commit`, "x: " failed
+## (x was written).
 ##
 ## Runs alone: it times things (a poll within 2 s, deadlines of tens of milliseconds).
 
@@ -174,6 +176,31 @@ proc main*() =
       doAssert page.kind == akOk and page.rows.len == 1
       let plan = r.th.ask(planRequest(st, Now - 1, @[]), 30_000)
       doAssert plan.kind == akOk and plan.rows.len == 0, "the content has edits: not planned"
+
+    block wholeRequest:
+      # a request of edits writes for several contents, all or none: one stale revision rolls
+      # every write of it back, a content it made too; the same writes not whole stand
+      var r = newRig()
+      let st = r.opened(dir / "whole.vsdb")
+      let (x, y) = (r.newContent(st, 1), r.newContent(st, 2))
+      for id in [x, y]:
+        doAssert r.th.ask(writeRequest(st, @[editsOp(id, 0, editsRow(1))]), 30_000).
+          results[0].edits.outcome == ewWritten
+      let ans = r.th.ask(writeRequest(st, @[editsOp(x, 1, editsRow(5)), editsOp(y, 0,
+        editsRow(6)), contentAt(77)], whole = true), 30_000)
+      doAssert ans.kind == akOk and ans.results.len == 3
+      doAssert ans.results[0].failed == NotWhole, "x: " & ans.results[0].failed
+      doAssert ans.results[1].failed.len == 0 and ans.results[1].edits.outcome == ewConflict and
+        ans.results[1].edits.stored.get.revision == 1, "y keeps its conflict"
+      doAssert ans.results[2].failed == NotWhole
+      let rows = r.th.ask(contentsRequest(st, @[x, y]), 30_000).rows
+      doAssert rows.len == 2 and rows[0].edits.get.revision == 1 and
+        rows[1].edits.get.revision == 1, "nothing of the whole request was written"
+      doAssert r.th.ask(pageRequest(st, 10, 0), 30_000).rows.len == 2, "no content was made"
+      let apart = r.th.ask(writeRequest(st, @[editsOp(x, 1, editsRow(5)), editsOp(y, 0,
+        editsRow(6))]), 30_000)
+      doAssert apart.results[0].edits.outcome == ewWritten and
+        apart.results[1].edits.outcome == ewConflict, "not whole: x is written alone"
 
     block oneCommit:
       var r = newRig()
