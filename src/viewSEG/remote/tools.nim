@@ -319,8 +319,10 @@ proc toolList*(): string =
         "`jobCounts` is a page of the project's stored job counts (receivers or shots, the " &
         "Missing and Quality figures with their errors). Named in `parts`, the first call says " &
         "`pending` and a later one with the same `jobCounts` gives the page (`columns`, " &
-        "`table`, `summary` on the first page, `next`), bound to its `revision`. A call that " &
-        "names no parts gives the summary of every receiver row and no rows. `empty` before " &
+        "`table`, `summary` on the first page, `next`), bound to its `revision`; each later " &
+        "call gives the one read last and reads it again, so it is at most one call behind. " &
+        "A call that names no parts gives the summary of every receiver row, read the same " &
+        "way, and no rows. `empty` before " &
         "any count, `stale` when the counts changed since the `after` page.",
      "inputSchema": {"type": "object", "properties": {
        "parts": {"type": "array", "items": {"type": "string", "enum": parts},

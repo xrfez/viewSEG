@@ -528,9 +528,15 @@ and Trace quality reports read (planned, expected, loaded and missing; traces, u
 seven fault counts and RMS as a sum and a count with its mean; each with its error), as
 columns and rows in the order of the reports' CSV. The page is read by the database's own
 thread, never while the program waits: the first call says `pending`; ask again with the same
-`jobCounts` and the page comes, once. Named in `parts`, it gives that page. A state request
-for all parts gives the summary of every receiver row and no rows (`notes` says so). It never
-opens a seismic file.
+`jobCounts` and the page comes. Each later call with the same question gives the page read
+last, with its `revision`, and has it read again: an answer is at most one call behind, so
+after the counts change the next call still gives the older `revision` and the one after it
+the newer. Named in `parts`, it gives that page. A state request for all parts gives the
+summary of every receiver row and no rows (`notes` says so), in the same way: the summary
+read last, with its `revision`, at most one call behind; the first call after a project
+opens says `pending`. Each question keeps its own answer: the all-parts summary and a named
+page, or two named questions (as two connected agents would ask them), do not cancel each
+other. It never opens a seismic file.
 
 ```json
 {"name": "state", "arguments": {"parts": ["jobCounts"],
@@ -552,7 +558,7 @@ job counts belong to a project) or `failed`, with `why`. A `page` has its `revis
 counts of those with both measured, `missingPercent` of those (null with none), the traces,
 unusable and fault totals, and the RMS sum, count and mean (null at a zero count). A
 missing value is `null`: unmeasured, never 0. A call that names no parts gives that summary
-for every receiver row, and `notes` instead of rows.
+for every receiver row, as last read with its `revision`, and `notes` instead of rows.
 
 ## Command kinds and levels
 
