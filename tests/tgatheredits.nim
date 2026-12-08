@@ -15,7 +15,8 @@
 ##   with none; another program's write to one file first takes the step back in every file and
 ##   nothing is bound; a write made binds the files to the revisions written.
 ## - 5000 sources: no job, the step made and its one request built on the UI thread in well
-##   under a frame, the request of 5000 made contents written in one store task under 1 s.
+##   under a frame, the request of 5000 made contents written in one store task under 1 s;
+##   Undo and Redo of that step each well under a frame.
 ## - The program: an edit on a real gather reaches the source files never opened in the run,
 ##   Undo and Redo on the gather act in each, a source opened alone shows the gather's edit and
 ##   undoes it there; a later run's gather shows what was kept. Another viewSEG's write to one
@@ -336,6 +337,22 @@ proc manySources(dir: string) =
     doAssert uiMs < 500, "the UI thread's share took " & $uiMs & " ms"
   doAssert storeMs < 1000, "the store task took " & $storeMs & " ms"
   th.stop()
+  # Undo and Redo of the step over the 5000 files, on the UI thread: each well under a frame.
+  # Seen to fail with the step's files a seq tested per source (O(N^2): "undo edit took").
+  for undo in [true, false]:
+    let cmd = if undo: Command(kind: ckUndoEdit) else: Command(kind: ckRedoEdit)
+    t = getMonoTime()
+    let said = ge.ask(cmd, s, looks, newSeq[SourceFacts](N), 2.0, true, keys,
+      edits, changed, refused)
+    let ms = (getMonoTime() - t).inMilliseconds
+    doAssert not refused and changed.len == N and edits[paths[^1]].steps.undos ==
+      (if undo: 0 else: 1), said
+    echo "5000 sources: ", cmd.kind, " ", ms, " ms (UI thread)"
+    when defined(release):
+      doAssert ms < 33, $cmd.kind & " took " & $ms & " ms"
+    else:
+      doAssert ms < 200, $cmd.kind & " took " & $ms & " ms"
+
 
 # ----------------------------------------------------------------- the program ---
 

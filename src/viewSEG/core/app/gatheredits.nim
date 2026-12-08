@@ -278,6 +278,7 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
     return "the sample interval is not known"
   let key = s.path
   var traces: seq[seq[int]]
+  var inStep: HashSet[string] # (undo, redo: the step's files; a seq's `in` per file is O(N^2))
   case cmd.kind
   of ckUndoEdit, ckRedoEdit:
     traces = newSeq[seq[int]](s.gatherSources.len)
@@ -285,8 +286,9 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
     let steps = if cmd.kind == ckUndoEdit: h.undos else: h.redos
     if steps.len == 0:
       return (if cmd.kind == ckUndoEdit: "nothing to undo" else: "nothing to redo")
+    inStep = steps[^1].paths.toHashSet
     for f, look in looks:
-      if f < traces.len and look.path in steps[^1].paths: traces[f] = @[-1]
+      if f < traces.len and look.path in inStep: traces[f] = @[-1]
   of ckReverseAll, ckClearEdits: traces = s.tracesOf([], all = true)
   else:
     if cmd.edited.len == 0: return "no trace was named"
@@ -309,7 +311,7 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
     let step = if undo: h.undos[^1] else: h.redos[^1]
     var stepKeys, stepPaths: seq[string]
     for f in 0 ..< min(looks.len, keys.len):
-      if looks[f].path in step.paths:
+      if looks[f].path in inStep:
         stepKeys.add keys[f]
         stepPaths.add looks[f].path
     for n, k in stepKeys:
