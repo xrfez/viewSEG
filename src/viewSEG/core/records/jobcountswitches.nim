@@ -70,23 +70,26 @@ func destinationSwitch*(kind: JobGatherKind; switches: JobSwitches): JobSwitch =
   if kind == jgkShot: switches.receivers else: switches.sources
 
 func decide*(kind: JobGatherKind; switches: JobSwitches; stored: Option[ContentId];
-    file: ContentId; taken = false; freshFold = false): JobDecision =
+    file: ContentId; taken = false; freshFold = false; reached = false): JobDecision =
   ## `stored` is the content the owner row was last counted from, none for a row
   ## that holds no file of its own (even if the other side filled it). `file` is
   ## the confirmed id of the file being added. `taken`: this selection has
-  ## already counted these bytes for this owner. `freshFold`: the selection is
-  ## rebuilding the fold from empty, so each file's bins go in once, known or not.
+  ## already counted these bytes for this owner. `reached`: an earlier file of
+  ## this selection already counted other bytes for this owner, so this file adds
+  ## and a gather split over files counts every part. `freshFold`: the selection
+  ## is rebuilding the fold from empty, so each file's bins go in once, known or not.
   if taken:
     return JobDecision(class: jfcDuplicate)
   let owned = ownerSwitch(kind, switches)
   let other = destinationSwitch(kind, switches)
-  let write = if owned == jswOverwrite: jraSet else: jraAdd
-  if stored.isNone:
+  let later = reached and owned == jswOverwrite
+  let write = if owned == jswOverwrite and not later: jraSet else: jraAdd
+  if stored.isNone and not later:
     result = JobDecision(class: jfcNew, owner: write, destinations: true, fold: jfaAdd)
-  elif stored.get == file:
+  elif stored.isSome and stored.get == file:
     # Only an overwrite of the other side reads known bytes again, to repair it.
     result = JobDecision(class: jfcDuplicate, destinations: other == jswOverwrite)
-  elif owned == jswOverwrite:
+  elif owned == jswOverwrite and not later:
     # Destinations that are overwritten lose the old share with their reset.
     result = JobDecision(class: jfcReplace, owner: jraSet, destinations: true,
       debit: other == jswAppend, fold: jfaReplace)

@@ -4,7 +4,8 @@
 ## than the row was left on it; a figure past the 64-bit or finite range was
 ## accepted; a share was told exact with other calls, with an error or from a
 ## total that is not one per call; a share was split over the expected slots
-## instead of the calls; a call with no bin was dropped from the fold;
+## instead of the calls; a second different file of an overwrite selection
+## replaced the owner; a call with no bin was dropped from the fold;
 ## a fold change was not netted or listed nothing; a sum
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
 
@@ -71,6 +72,21 @@ proc main*() =
             JobDecision(class: jfcDuplicate), "consumed once in a selection"
           doAssert decide(kind, switches, some(Old), Old, freshFold = true).fold == jfaAdd
           doAssert decide(kind, switches, some(Old), New, freshFold = true).fold == jfaAdd
+
+  block laterFileAdds:
+    # A gather split over two files, one overwrite selection: the second adds.
+    for kind in JobGatherKind:
+      let switches = defaultSwitches(kind)
+      let second = decide(kind, switches, some(Old), New, reached = true)
+      doAssert second == JobDecision(class: jfcAppend, owner: jraAdd,
+        destinations: true, fold: jfaAdd),
+        "a later file of an overwrite selection replaces the owner"
+      doAssert decide(kind, switches, some(Old), Old, reached = true).class == jfcDuplicate,
+        "known bytes are counted again"
+      doAssert decide(kind, switches, none(ContentId), New, reached = true).owner == jraAdd,
+        "a later file sets an owner the selection already opened"
+      let first = decide(kind, switches, some(Old), New)
+      doAssert first.class == jfcReplace and first.owner == jraSet
 
   block reach:
     doAssert destinationAction(jswOverwrite, inFile = false, reached = false) == jraKeep

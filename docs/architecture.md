@@ -124,10 +124,11 @@ append or overwrite switches and the confirmed content id, and gives the changes
 values. A shot gather owns its source row, a sliced receiver gather its receiver row. Bytes
 already counted are skipped, except that an overwrite of the other side reads them again to
 repair it. Such an overwrite resets a row at its first reach in a selection and leaves rows
-it never reaches. When other bytes replace an owner, the old file's share comes off the
-appended rows and fold bins in full, not clamped to what a row holds: exactly where the totals
-determine it, otherwise as whole units spread over the calls it is given, so those calls add
-back to the owner, with the rate added to the errors.
+it never reaches. A second different file for the same owner in that selection adds to the
+first, so a gather split over files counts every part. When other bytes replace an owner, the
+old file's share comes off the appended rows and fold bins in full, not clamped to what a row
+holds: exactly where the totals determine it, otherwise as whole units spread over the calls
+it is given, so those calls add back to the owner, with the rate added to the errors.
 A call with no bin is counted as not binned, not dropped. A row keeps a signed estimated
 balance. Nothing calls it yet.
 
