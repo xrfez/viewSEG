@@ -1121,7 +1121,8 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   ## or the seismic files of `folder` (its subfolders only when `subfolders`), scanned once with
   ## the report's inputs as the Trace quality tabs scan them, and reduced against `inputs`
   ## (named by `inputsKey`, which changes with them). The key also names the trace edits
-  ## (`editsRevision`), the kinds the user forced, the shot log's revision and the template's
+  ## (`editsRevision`), the kinds the user forced, the choice for files whose kind cannot be
+  ## told (a file list applies it as a folder does), the shot log's revision and the template's
   ## (`spreads.revision`). The survey and the relation records are in `qualityInputsKey`. A
   ## change of any of them replaces the preview; a changed edit is not the scan in force. The
   ## same open counts missing traces (`QualityJobResult.missing`, unjoined keys) when relation
@@ -1133,8 +1134,9 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   if paths.len == 0 and folder.len == 0:
     st.closeJobCounts(consumer)
     return nil
-  let selection = if folder.len > 0: folder & "|" & $subfolders & "|" & $st.settings.quality.untold
-    else: paths.mapIt(it.normalizedPath).join(";")
+  # (a file list takes the files whose kind cannot be told as a folder does: both name the choice)
+  let selection = (if folder.len > 0: folder & "|" & $subfolders
+    else: paths.mapIt(it.normalizedPath).join(";")) & "|" & $st.settings.quality.untold
   let key = selection & "|" & st.qualityInputsKey & "|" & inputsKey & "|e " &
     $st.editsRevision & "|f " & forcedKindsKey(st) & "|logs " & $st.shotLogsRevision &
     "|grid " & $st.spreads.revision

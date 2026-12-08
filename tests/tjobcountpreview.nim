@@ -7,9 +7,10 @@
 ## generation check of a finished job removed (a late result published), with the retire at the
 ## last reader's close removed, with the retire at a project's leave removed, with a
 ## cancelled scan left in force, and with the preview key leaving out the edits (the kill is
-## not in the scan asked for again). With no O file loaded, the preview's missing traces mark
-## their receiver side derived from the X records, as the Missing traces window does: seen to
-## fail with the combined pass marking them not derived.
+## not in the scan asked for again), and leaving out the choice for files whose kind cannot be
+## told on a file list (a file list applies it as a folder does). With no O file loaded, the
+## preview's missing traces mark their receiver side derived from the X records, as the Missing
+## traces window does: seen to fail with the combined pass marking them not derived.
 
 import std/[math, options, os, strutils, tables]
 import parseSEG
@@ -131,6 +132,14 @@ proc main*() =
       let forced = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
       doAssert st.jobCounts.previewGen > forcedBefore and forced != again,
         "a changed forced kind must not reuse the preview"
+      let untoldBefore = st.jobCounts.previewGen
+      var settings = st.settings
+      settings.quality.untold = if settings.quality.untold == ukShot: ukReceiver else: ukShot
+      st.apply Command(kind: ckSettings, settings: settings)
+      doAssert st.settings.quality.untold == settings.quality.untold, "the choice was not taken"
+      let untold = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
+      doAssert st.jobCounts.previewGen > untoldBefore and untold != forced,
+        "a file list takes untold files as the choice says: a changed choice is another preview"
       st.closeJobCounts(jcQuality)
 
   block derived_o_records_are_marked_as_the_missing_window_marks_them:
