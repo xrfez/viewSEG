@@ -464,8 +464,8 @@ keeps the place you last gave it. It has three tabs.
   **Missing** goes up by one for every shot record (for receivers, every receiver) that
   lacks the station.
 - **Database** shows the whole job, from the counts stored in the project's database,
-  whatever file is shown. Until **Add job counts** on the File or Folder tab has committed
-  a preview, it says **No job counts yet.**, as it does after they are cleared. With counts stored, choose
+  whatever file is shown. Until **Add job counts** on the File or Folder tab has written
+  a file, it says **No job counts yet.**, as it does after they are cleared. With counts stored, choose
   **Receivers** or **Shots**; the rows listed are those with something missing, or every
   row with **All rows**. The line above the table is always of all rows: expected, loaded,
   missing and the percent missing, for shots over the valid shots only. A dash is a figure
@@ -477,9 +477,10 @@ keeps the place you last gave it. It has three tabs.
   writes, nothing is written and it says to export again.
 
 The File and Folder tabs and Trace quality's measure a selection once: when both windows
-look at the same file or folder with the same choices, one scan serves both. **Add job
-counts**, on those File and Folder tabs, commits that preview into the project's database.
-The Database tab has no such button.
+look at the same file or folder with the same choices, one scan serves both. That scan is
+only what the tabs show. **Add job counts**, on those File and Folder tabs, counts the
+selected files as they are when it is pressed, one file at a time, and each file has its
+own result. The Database tab has no such button.
 
 While a check runs, a progress bar and **Stop** show; the Jobs window lists it too.
 **Skipped** lists files that were not seismic or could not be read, **Unmatched**
@@ -515,7 +516,7 @@ match the shot log and the survey (the **job subtotal**); the figures and the ta
 every trace measured.
 
 **Database** shows the whole job from the counts stored in the project's database (until
-**Add job counts** on the File or Folder tab has committed a preview, the tab says **No
+**Add job counts** on the File or Folder tab has written a file, the tab says **No
 job counts yet.**). Choose
 **Receivers** or **Shots**, and **All** traces or one component (**Hydrophone**,
 **Vertical**, **Inline**, **Crossline**). The columns are the traces, the unusable ones,
@@ -2821,8 +2822,9 @@ closing the project asks first, and importing the database, importing a shot log
 survey or joining geometry is refused until the writing ends ("Ignored ...: job counts are
 being committed"). Clearing the job counts zeros every stored count, error, link and fold in
 one step. Survey stations, the shot log and the preplots stay, and a count read before the
-clear is not written back: **Add job counts** notes the counts and the shot log as it reads
-the preview, and a file is refused ("the job counts were cleared since the file was read",
+clear is not written back: **Add job counts** counts the selected files as they are when
+pressed, file by file, against the shot table, and each file has its own result. A file
+is refused ("the job counts were cleared since the file was read",
 "the shot table changed since the file was read") when either changed before it is written.
 
 ## Agent control
