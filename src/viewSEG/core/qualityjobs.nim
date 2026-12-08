@@ -299,8 +299,7 @@ proc judgeRecord(f: ptr SeismicFile; path: string; traces: Slice[int];
   try:
     {.cast(gcsafe).}:
       br = breaksOfRecord(f, path, traces, off, tick, shared = workers)
-      if br.state == bkFailed and
-          (cutWords(false) in br.why or cutWords(true) in br.why):
+      if br.state == bkFailed and cutWhy(f[]).len > 0:
         raise newException(IOError, br.why)
       result = true
       let summary = noiseOfRecord(f[], traces, amps, unread, outside, br, noise, amplitude)
