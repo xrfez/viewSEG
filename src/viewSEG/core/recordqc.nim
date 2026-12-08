@@ -434,7 +434,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     traces: Slice[int]; domain: RelationDomain; relations: ptr SurveyGeometry;
     against: string; traceMatch: TraceMatch; placed: Placed;
     samples: bool; own: seq[FilterEntry]; reversed: seq[int]; shifts: seq[ShiftEntry];
-    noise: NoiseWork; to: Poster; view: ref CorrelateView = nil;
+    noise: NoiseWork; to: Poster; view: CorrelateView = CorrelateView();
     geometry = GeometryAsk(); ownOpen = OwnOpen(); cachedOwn = OwnHeaders();
     amplitude = AmplitudeParams()): JobWork =
   ## The work of a job that reads gather `gather` (`traces`) of open file
@@ -502,7 +502,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
         let cols = if view == nil: max(1, f.maxSamples(traces)) else: view.listenSamples
         if cols > 0: ws.reserve(traceAmplitudeWorkspace(cols))
         var viewWs: CorrelateWorkspace
-        if view != nil: viewWs = newWorkspace(view[])
+        if view != nil: viewWs = newWorkspace(view)
         let wantNoise = samples and noise.on
         var br = FirstBreaks()
         if wantNoise:
@@ -544,7 +544,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
             failed.sort()
           else:
             let rows = part.len
-            samples = readListenChunk(view[], file, part, viewWs)
+            samples = readListenChunk(view, file, part, viewWs)
             failed = viewWs.failed
             # (as a plain file's: a cut or a failed drive is unread, not undecodable)
             for k, r in failed:
