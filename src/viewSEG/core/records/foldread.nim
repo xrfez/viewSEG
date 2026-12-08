@@ -1,6 +1,7 @@
 ## Stored fold bins read as bounded pages (`schema` step 4). The database keeps the
 ## recorded fold only; the planned fold is the survey's (the map's pre-plot fold). The
-## grid is `job_meta.shown_grid_id`, or `grid_id` when that is unset. A page is at most
+## grid is `job_meta.shown_grid_id`, or `grid_id` when that is unset. `countedGrid`
+## asks for `grid_id` even before counts have started (the page stays empty). A page is at most
 ## `MaxFoldPage` occupied bins, continued from a `FoldCursor`, bound to the
 ## revision it was read at. Counts are checked 64-bit integers and scaled into
 ## `int32` by one scale for the whole grid (`StoredGrid.scale`, 1 when every
@@ -56,9 +57,12 @@ type
     next*: Option[FoldCursor]
 
   FoldTileAsk* = object
-    ## A page of stored bins to read.
+    ## A page of stored bins to read. `countedGrid` asks for `job_meta.grid_id`,
+    ## not the grid the map is showing, and returns it even when counts have not
+    ## started (the page is still `cpEmpty`).
     limit*: int = 2000
     after*: FoldCursor
+    countedGrid*: bool
 
 proc scaleOf(maxv: int64): int64 =
   ## The integer every count of a grid is divided by so the largest fits in `int32`.
@@ -70,6 +74,23 @@ proc placeOf(number: int64; first: float64; count: int; what: string): int =
   if i < 0 or i >= int64(count):
     raise newException(StoreError, "a stored bin is outside the grid (" & what & ")")
   int(i)
+
+proc loadGrid(db: Database; gridId: int64): StoredGrid =
+  let g = db.prepare("SELECT x0, y0, azimuth_deg, bin_along, bin_across, " &
+    "first_inline, first_crossline, inlines, crosslines FROM job_grid WHERE id = ?1")
+  g.bindInt(1, gridId)
+  if not g.step():
+    raise newException(StoreError, "the stored fold grid is missing")
+  let (inlines, crosslines) = (g.columnInt(7), g.columnInt(8))
+  if inlines < 0 or crosslines < 0 or inlines > int64(high(int)) or
+      crosslines > int64(high(int)):
+    raise newException(StoreError, "the stored fold grid is not a size a map can draw")
+  if inlines > 0 and crosslines > MaxFoldCells div inlines:
+    raise newException(StoreError, "the stored grid has more bins than a map may draw")
+  StoredGrid(id: gridId, x0: g.columnFloat(0), y0: g.columnFloat(1),
+    azimuthDeg: g.columnFloat(2), binAlong: g.columnFloat(3), binAcross: g.columnFloat(4),
+    firstInline: g.columnFloat(5), firstCrossline: g.columnFloat(6),
+    inlines: int(inlines), crosslines: int(crosslines), scale: 1)
 
 proc readFoldTiles*(db: Database; ask: FoldTileAsk): FoldTilePage =
   ## One page of the stored fold, in one read snapshot. Not called inside a
@@ -87,29 +108,21 @@ proc readFoldTiles*(db: Database; ask: FoldTileAsk): FoldTilePage =
     result.revision = CountRevision(counts: meta.columnInt(1), shots: meta.columnInt(2))
     if meta.columnInt(0) == 0:
       result.state = cpEmpty
+      if ask.countedGrid and not meta.columnIsNull(3):
+        result.grid = db.loadGrid(meta.columnInt(3))
     elif ask.after.started and ask.after.revision != result.revision:
       result.state = cpStale
     else:
       result.state = cpPage
       let shown = not meta.columnIsNull(4)
       let counted = not meta.columnIsNull(3)
-      if not shown and not counted: return
-      let gridId = if shown: meta.columnInt(4) else: meta.columnInt(3)
-      let g = db.prepare("SELECT x0, y0, azimuth_deg, bin_along, bin_across, " &
-        "first_inline, first_crossline, inlines, crosslines FROM job_grid WHERE id = ?1")
-      g.bindInt(1, gridId)
-      if not g.step():
-        raise newException(StoreError, "the stored fold grid is missing")
-      let (inlines, crosslines) = (g.columnInt(7), g.columnInt(8))
-      if inlines < 0 or crosslines < 0 or inlines > int64(high(int)) or
-          crosslines > int64(high(int)):
-        raise newException(StoreError, "the stored fold grid is not a size a map can draw")
-      if inlines > 0 and crosslines > MaxFoldCells div inlines:
-        raise newException(StoreError, "the stored grid has more bins than a map may draw")
-      result.grid = StoredGrid(id: gridId, x0: g.columnFloat(0), y0: g.columnFloat(1),
-        azimuthDeg: g.columnFloat(2), binAlong: g.columnFloat(3), binAcross: g.columnFloat(4),
-        firstInline: g.columnFloat(5), firstCrossline: g.columnFloat(6),
-        inlines: int(inlines), crosslines: int(crosslines), scale: 1)
+      let gridId =
+        if ask.countedGrid: (if meta.columnIsNull(3): 0'i64 else: meta.columnInt(3))
+        elif shown: meta.columnInt(4)
+        elif counted: meta.columnInt(3)
+        else: 0'i64
+      if gridId == 0: return
+      result.grid = db.loadGrid(gridId)
       if ask.after.started:
         # the grid was checked and scaled by the first page, at this revision
         if ask.after.grid != gridId or ask.after.scale < 1:

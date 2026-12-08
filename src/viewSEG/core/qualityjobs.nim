@@ -72,8 +72,8 @@ import processSEG/core/pool
 import processSEG/qc/amplitude
 import processSEG/stack/binning
 import identity
-import records/[jobcountrows, jobcountswitches, jobcountwrite, queries, storeprotocol,
-  storethread]
+import records/[foldread, jobcountrows, jobcountswitches, jobcountwrite, queries,
+  storeprotocol, storethread]
 import app/jobcountplan
 import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
   foldjobs, itempool, jobs, join, noisearea, qualityreport, qualitysamples, recordingkind, recordqc,
@@ -1179,14 +1179,54 @@ proc qualityInputsKey*(st: AppState): string =
     "|x " & st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" &
     st.qualityJoinKey & killRulesId(st.traceRules) # (a rule that kills leaves traces out)
 
+proc binningOf(x0, y0, azimuth, along, across, firstInline, firstCrossline: float64;
+    inlines, crosslines: int): Binning =
+  gridBinning(x0, y0, azimuth, crosslineSpacing = along, inlineSpacing = across,
+    inlines = inlines, crosslines = crosslines, firstInline = firstInline,
+    firstCrossline = firstCrossline)
+
+proc binningOf(spec: JobGridSpec): Binning =
+  binningOf(spec.x0, spec.y0, spec.azimuthDeg, spec.binAlong, spec.binAcross,
+    spec.firstInline, spec.firstCrossline, spec.inlines, spec.crosslines)
+
+proc jobFoldGrid*(st: AppState): Option[Binning] =
+  ## The grid a job-count preview bins on: the one the last capture used, when this
+  ## session has one, otherwise the map's survey fold grid. Bin sizes are the map's;
+  ## 0 means the natural size. None when no survey grid can be laid.
+  if st.jobCounts.hasHeldGrid:
+    let spec = st.jobCounts.heldGrid
+    if spec.on and spec.inlines > 0 and spec.crosslines > 0 and spec.binAlong > 0 and
+        spec.binAcross > 0:
+      return some(binningOf(spec))
+  let along = if st.settings.map.foldAlong > 0: st.settings.map.foldAlong else: NaN
+  let across = if st.settings.map.foldAcross > 0: st.settings.map.foldAcross else: NaN
+  surveyFoldGrid(st.survey, along, across)
+
+proc storedBinning(access: RecordsAccess): Option[Binning] =
+  ## The project's stored fold grid, read on the worker. None when none is stored
+  ## or the store did not answer.
+  if access.isNone: return none(Binning)
+  let asked = access.link.ask(foldTileRequest(access.store,
+    FoldTileAsk(limit: 1, countedGrid: true)), jobAskMs)
+  if asked.kind != akOk: return none(Binning)
+  let g = asked.foldPage.grid
+  if g.id <= 0 or g.inlines <= 0 or g.crosslines <= 0 or g.binAlong <= 0 or
+      g.binAcross <= 0:
+    return none(Binning)
+  some(binningOf(g.x0, g.y0, g.azimuthDeg, g.binAlong, g.binAcross, g.firstInline,
+    g.firstCrossline, g.inlines, g.crosslines))
+
 proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: string] =
   ## The job count inputs of what is loaded now, with the name of what they were made from:
   ## the shot table's view, shared, the survey's receiver stations, read by the job, and its
-  ## relation records, and no fold grid. A row is not copied here. Kept until the table or the
-  ## survey change.
+  ## relation records, and the survey fold grid (`jobFoldGrid`). A row is not copied here.
+  ## Kept until the table, the survey or that grid change.
   let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+  let grid = st.jobFoldGrid
+  let gridKey = if grid.isSome: $grid.get.inlines & "x" & $grid.get.crosslines else: "none"
   result.key = $st.shotLogsRevision & "|" & st.qualityJoinKey & "|x " &
-    st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & $(not o.isNil)
+    st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & $(not o.isNil) &
+    "|fold " & gridKey
   let kept = st.jobCounts.keptInputs(result.key)
   if kept of JobCountInputs:
     result.inputs = JobCountInputs(kept)
@@ -1194,6 +1234,9 @@ proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: st
     let table = if st.shotTableListed: st.shotTableView else: nil
     result.inputs = newJobCountInputs(table, st.qualityJoin, x, o,
       scratchDir = (if st.indexCache.len > 0: st.indexCache else: getTempDir()))
+    if grid.isSome:
+      result.inputs.fold = true
+      result.inputs.grid = grid.get
     st.keepJobCountInputs(result.key, result.inputs)
 
 proc contentIdOf(ctx: JobContext; access: RecordsAccess; path: string): ContentId =
@@ -1214,14 +1257,15 @@ proc contentIdOf(ctx: JobContext; access: RecordsAccess; path: string): ContentI
 
 proc specOf(grid: Binning): JobGridSpec =
   ## The fold grid as a row to store. Origin from bin 0; sizes measured, else 1.
-  ## The first inline and crossline are 1: the binning does not keep them.
+  ## The first inline and crossline are 0: `putBins` writes the cell index, not a
+  ## line number, and a read rejects a bin below `first_inline`.
   if grid.inlines <= 0 or grid.crosslines <= 0: return
   let c0 = grid.location(0)
   result.on = true
   result.x0 = c0.x
   result.y0 = c0.y
-  result.firstInline = 1
-  result.firstCrossline = 1
+  result.firstInline = 0
+  result.firstCrossline = 0
   result.inlines = grid.inlines
   result.crosslines = grid.crosslines
   result.madeAt = nsOf(getTime())
@@ -1271,6 +1315,10 @@ proc captureWork(fromFolder: bool; paths: seq[string]; snap: EditsSnapshot; sink
         box.why = "no file is staged"
         return
       let edits = editsFor(listed, snap)
+      let stored = storedBinning(box.access)
+      if stored.isSome and not inputs.isNil:
+        inputs.fold = true
+        inputs.grid = stored.get
       let xAt = shots.addrOf
       let oAt = receivers.addrOf
       let join = QualityJoin(survey: joined.addrOf, rules: rules)
@@ -1310,7 +1358,10 @@ proc captureWork(fromFolder: bool; paths: seq[string]; snap: EditsSnapshot; sink
       let token = max(1'i64, nsOf(getTime()))
       var counted = CountedSelection(kind: kind, inputs: box.previewKey, generation: 0,
         shotRevision: 0, files: files)
-      if not inputs.isNil and inputs.fold: counted.gridSpec = specOf(inputs.grid)
+      if not inputs.isNil and inputs.fold:
+        let spec = specOf(inputs.grid)
+        box.usedSpec = spec
+        if stored.isNone: counted.gridSpec = spec
       box.plan = capturePlan(counted, box.inputsNow, token, defaultSwitches(kind))
     except JobCancelledError:
       raise

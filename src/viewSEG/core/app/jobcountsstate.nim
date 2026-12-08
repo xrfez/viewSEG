@@ -13,7 +13,7 @@
 ## leaves `ended` to stage and commit it. Session only, not saved.
 
 import ../jobs, jobcounttabs
-import ../records/storethread
+import ../records/[jobcountwrite, storethread]
 import jobcountcommit
 
 export JobCountPlan, JobCountRun, jobCountQuestion
@@ -52,6 +52,7 @@ type
     fromAgent*, confirmed*, inProject*: bool
     askPass*: int
     readOnlyWhy*: string
+    usedSpec*: JobGridSpec ## the grid the capture binned on; `on` when it had one
 
   Preview = object
     gen: uint64
@@ -81,6 +82,8 @@ type
     staged: JobCountPlan
     hasStaged: bool
     lastRun: JobCountRun
+    heldSpec: JobGridSpec                ## the grid the last capture binned on
+    hasHeld: bool
 
 func find(j: JobCountsState; consumer: JobCountConsumer): int =
   for i, p in j.previews:
@@ -133,6 +136,14 @@ func needsConfirm*(j: JobCountsState): bool {.inline.} =
 func commitRun*(j: JobCountsState): lent JobCountRun {.inline.} =
   ## The last finished commit or clear.
   j.lastRun
+
+func hasHeldGrid*(j: JobCountsState): bool {.inline.} =
+  ## Whether a capture this session binned on a grid (`heldGrid`).
+  j.hasHeld
+
+func heldGrid*(j: JobCountsState): JobGridSpec {.inline.} =
+  ## The grid the last capture binned on. Meaningful when `hasHeldGrid`.
+  j.heldSpec
 
 func keptInputs*(j: JobCountsState; key: string): RootRef =
   ## The job inputs kept under `key` (`keepInputs`); nil when none are.
@@ -192,6 +203,8 @@ proc leavePreview*(j: var JobCountsState; jobs: Jobs) =
   j.previews.setLen 0
   j.inputs = nil
   j.inputsKey = ""
+  j.hasHeld = false
+  j.heldSpec = JobGridSpec()
   j.tabs = default(array[CountReport, CountView])
   if j.captureOn and j.captureJob != NoJob: discard jobs.cancel(j.captureJob)
   j.captureOn = false
@@ -218,6 +231,13 @@ proc readyAt(j: JobCountsState; consumer: int): int =
   for i, p in j.previews:
     if p.status == psReady and not p.capture.isNil: return i
   -1
+
+proc dropStaged*(j: var JobCountsState) =
+  ## Drops a staged selection that is not being committed, so the next add captures
+  ## the preview again. A commit or a capture in progress is left alone.
+  if j.commitOn or j.captureOn: return
+  j.hasStaged = false
+  j.staged = JobCountPlan()
 
 proc stage*(j: var JobCountsState; plan: sink JobCountPlan): string =
   ## Captures `plan` for the next add. Refused, and the capture kept, while a commit runs.
@@ -334,6 +354,9 @@ proc ended*(j: var JobCountsState; job: JobInfo; jobs: Jobs): string =
       return if job.error.len > 0: job.error else: "the job failed"
     if box == nil: return "no selection is staged"
     if box.why.len > 0: return box.why
+    if box.usedSpec.on:
+      j.heldSpec = box.usedSpec
+      j.hasHeld = true
     let staged = j.stage(box.plan)
     if staged.len > 0: return staged
     return j.commitAdd(jobs, box.access, box.held, box.fromAgent, box.confirmed, box.askPass,

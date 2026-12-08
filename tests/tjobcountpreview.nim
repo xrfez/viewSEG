@@ -202,13 +202,13 @@ proc main*() =
     let first = ask(jcQuality, "a")
     let second = ask(jcQuality, "b") # its only reader moves on: "a" is retired
     doAssert first != NoJob and second != NoJob and first != second
-    discard j.ended(JobInfo(id: first, state: jsDone))
+    discard j.ended(JobInfo(id: first, state: jsDone), jobs)
     doAssert j.previewStatus(jcQuality) == psRunning and j.previewJob(jcQuality) == second,
       "a replaced scan's result must not be published"
-    discard j.ended(JobInfo(id: second, state: jsCancelled))
+    discard j.ended(JobInfo(id: second, state: jsCancelled), jobs)
     doAssert j.previewStatus(jcQuality) == psNone, "a cancelled scan must retire its preview"
     let third = ask(jcQuality, "c")
-    discard j.ended(JobInfo(id: third, state: jsDone))
+    discard j.ended(JobInfo(id: third, state: jsDone), jobs)
     doAssert j.previewStatus(jcQuality) == psReady
     j.leavePreview(jobs)
     doAssert j.previewStatus(jcQuality) == psNone and j.previewConsumers(jcQuality) == {},

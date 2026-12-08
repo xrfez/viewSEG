@@ -7,7 +7,8 @@
 ## writing, so leaving asks, and an import, a shot log, a survey update and a
 ## join are refused while it runs. A clear that lands drops the staged selection.
 ##
-## Seen to fail: without the agent's add ask, "an agent confirmed the add itself".
+## Seen to fail: with `surveyFoldGrid` returning none, "no survey fold grid".
+## Without the agent's add ask, "an agent confirmed the add itself".
 ## Without the agent's clear ask, "an agent confirmed the clear itself".
 ## Without the cancel check before each ask (`runAdd`), "a cancel after the ask
 ## asked the next file", and the held add "sent a file" after its cancel. The test
@@ -23,8 +24,8 @@ import processSEG/stack/binning
 import viewSEG/core/[agentask, filejobs, jobs, qualityjobs, shotfollowtarget, shotlog, state]
 import viewSEG/core/app/[jobcountcommit, jobcountsstate]
 from viewSEG/core/records/jobcountrows import JobCountRow
-import viewSEG/core/records/[jobcountswitches, jobcountwrite, queries,
-  schema, storeprotocol, storethread]
+import viewSEG/core/records/[foldread, jobcountread, jobcountswitches, jobcountwrite,
+  queries, schema, storeprotocol, storethread]
 import viewSEG/core/store/db
 import viewSEG/remote/tools
 import utils/[steps, waiting]
@@ -383,6 +384,30 @@ proc storedSums(path: string): tuple[traces, bins: int64] =
   doAssert bins.step()
   result.bins = bins.columnInt(0)
 
+proc storedGrid(path: string): tuple[rows, id, bins: int64; inlines, crosslines: int] =
+  let db = open(path, RecordsAppId, Migrations, dmReadOnly)
+  let n = db.prepare("SELECT COUNT(*) FROM job_grid")
+  doAssert n.step()
+  result.rows = n.columnInt(0)
+  let meta = db.prepare("SELECT grid_id FROM job_meta WHERE id = 1")
+  doAssert meta.step()
+  if not meta.columnIsNull(0): result.id = meta.columnInt(0)
+  if result.id > 0:
+    let b = db.prepare("SELECT COALESCE(SUM(fold), 0) FROM job_bin WHERE grid_id = ?1")
+    b.bindInt(1, result.id)
+    doAssert b.step()
+    result.bins = b.columnInt(0)
+    let g = db.prepare("SELECT inlines, crosslines FROM job_grid WHERE id = ?1")
+    g.bindInt(1, result.id)
+    doAssert g.step()
+    result.inlines = int(g.columnInt(0))
+    result.crosslines = int(g.columnInt(1))
+
+proc foldFinds(path: string; gridId: int64): bool =
+  let db = open(path, RecordsAppId, Migrations, dmReadOnly)
+  let page = db.readFoldTiles(FoldTileAsk())
+  page.state == cpPage and page.grid.id == gridId and page.rows.len > 0
+
 proc door(agent: bool) =
   ## A ready preview, not a staged plan, is captured and committed. Two projects, so the
   ## first door's staged overwrite does not make the second skip the capture.
@@ -399,14 +424,18 @@ proc door(agent: bool) =
     st.apply Command(kind: ckLoadSurvey, paths: survey)
     doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
       "the survey did not load"
+    var sized = st.settings
+    sized.map.foldAlong = 50
+    sized.map.foldAcross = 50
+    st.apply Command(kind: ckSettings, settings: sized)
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
     let log = ShotView(rows: @[shotlog.Shot(timeUtcUs: some(logged), sourceLine: 1,
       shotPoint: 99)])
     var roster: seq[StationKey] = @[]
     for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
-    let grid = gridBinning(0, 0, 90, crosslineSpacing = 50, inlineSpacing = 50,
-      inlines = 20, crosslines = 20, clockwise = false)
     let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-    let inputs = newJobCountInputs(log, false, roster, x, o, some(grid), dir / "scratch")
+    let inputs = newJobCountInputs(log, false, roster, x, o, some(grid.get), dir / "scratch")
     let sink = st.requestJobCountPreview(jcQuality, inputs, "door", @[shot])
     doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
       "the preview did not finish"
@@ -432,6 +461,57 @@ proc door(agent: bool) =
     doAssert got.traces == wantTraces, name & " stored traces " & $got.traces &
       " preview " & $wantTraces
     doAssert got.bins == wantBins, name & " stored fold " & $got.bins & " preview " & $wantBins
+    let stored = storedGrid(st.recordsFile)
+    doAssert stored.rows == 1, name & " stored " & $stored.rows & " grids"
+    doAssert stored.id > 0, name & " stored no grid id"
+    doAssert stored.inlines == grid.get.inlines and stored.crosslines == grid.get.crosslines,
+      name & " stored " & $stored.inlines & "x" & $stored.crosslines & " not the survey grid " &
+      $grid.get.inlines & "x" & $grid.get.crosslines
+    doAssert foldFinds(st.recordsFile, stored.id), name & " stored fold was not found"
+    if not agent:
+      let records = st.recordsFile
+      let gridId = stored.id
+      discard st.shutdown()
+      st = initAppState()
+      st.rememberFilesIn(dir / "cfg")
+      st.keepDefaultProjectIn(dir / "cfg")
+      st.apply Command(kind: ckOpenProject, projectPath: dir / "job")
+      doAssert st.settled(st.inProject and st.recordsFile == records and
+        st.recordsStatus.state == ssReady and st.jobs.active.len == 0),
+        "the project did not reopen on the stored grid"
+      st.apply Command(kind: ckLoadSurvey, paths: survey)
+      doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
+        "the survey did not reload"
+      var resized = st.settings
+      resized.map.foldAlong = 50
+      resized.map.foldAcross = 50
+      st.apply Command(kind: ckSettings, settings: resized)
+      let later = dir / "data" / "later.sgd"
+      writeShot(later, 1_700_000_100.0)
+      let laterTime = shotTime(later)
+      seedShot(records, laterTime)
+      let again = st.jobFoldGrid
+      doAssert again.isSome, "the later preview has no survey grid"
+      let (lx, lo) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+      let laterInputs = newJobCountInputs(ShotView(rows: @[shotlog.Shot(timeUtcUs: some(laterTime),
+        sourceLine: 1, shotPoint: 99)]), false, roster, lx, lo, some(again.get),
+        dir / "scratch")
+      let laterSink = st.requestJobCountPreview(jcQuality, laterInputs, "later", @[later])
+      doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+        "the later preview did not finish"
+      doAssert laterSink != nil and laterSink.result.jobCounts.traces > 0,
+        "the later preview counted no traces"
+      st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+      doAssert st.settled(st.jobCounts.commitRun.applied),
+        "the later add did not land: " & st.jobCounts.commitRun.why
+      let kept = storedGrid(records)
+      doAssert kept.rows == 1 and kept.id == gridId, "a later commit stored another grid"
+      doAssert kept.bins > 0, "the later commit wrote no bins"
+      doAssert foldFinds(records, kept.id), "the later fold was not found"
+      st.apply Command(kind: ckClearJobCounts, jobConfirmed: true)
+      doAssert st.settled(st.jobCounts.commitRun.applied), "the clear did not land"
+      let left = storedGrid(records)
+      doAssert left.rows == 1 and left.id == gridId, "the clear removed the fold grid"
   finally:
     discard st.shutdown()
     removeDir(dir)

@@ -67,6 +67,7 @@
 
 import std/[algorithm, math, options, strutils, tables, times]
 import parseSEG
+import std/options
 import colourmaps, geometry
 import processSEG/qc/fold
 import processSEG/stack/binning
@@ -484,6 +485,18 @@ proc geometryOf*(rel: ptr SurveyGeometry; stations: array[PointRole, FoldStation
     if part.points.len == Chunk or k == receivers.stations.high:
       result.addSps(part)
       part.points.setLen 0
+
+proc surveyFoldGrid*(s: Survey; along, across: float64): Option[Binning] =
+  ## The grid the map's pre-plot fold lays on `s` (`surveyGrid` of its stations).
+  ## `along` and `across` are the map's bin sizes; NaN takes the natural size.
+  ## None when the survey has no relation records, or the grid cannot be laid.
+  let (rel, stations) = surveyStations(s)
+  if rel.isNil: return none(Binning)
+  try:
+    let g = geometryOf(addr rel[], stations)
+    some(surveyGrid(g, binInline = along, binCrossline = across))
+  except ValueError:
+    none(Binning)
 
 proc describe(res: var FoldResult; grid: Binning; along, across: float64) =
   ## Fills the grid's origin, azimuth and bin sizes and its counts' shape in `res`.

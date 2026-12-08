@@ -1213,6 +1213,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
    row per receiver station; `job_source_part` and
   `job_receiver_part`, the counts per component group; `job_grid` and `job_bin`, a fold
   grid and its occupied bins; `job_meta`, one row of the job's kind, revisions and grid).
+  The first job-count commit writes the map's survey fold grid into `job_grid` and
+  `job_meta.grid_id`; a later commit bins only on that stored grid. Clear leaves the grid.
   The tables `preplot_receiver` and `preplot_source` each hold one placed position
   per line and point. After Import survey and Update survey accept copies, the restore
   worker reads `survey.bin` and captures placed SPS points in file order, skipping
