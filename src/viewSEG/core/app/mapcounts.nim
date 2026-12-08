@@ -1,0 +1,230 @@
+## The map's copy of stored station figures (`readStationAttrs`), filled by asks to the
+## store thread and never by a read on the UI thread. Colour by faults or mean RMS draws
+## from here. A change of side, component or store drops the copy and asks again. Another
+## connection's commit (`noteExternal`) does the same; this connection's own writes are
+## not reported, so they do not.
+
+import std/[math, options, strutils, tables]
+import ../geometry
+import ../records/[jobcountread, storeprotocol, storethread]
+
+type
+  ColourBy* = enum
+    cbOff = "off"
+    cbFaults = "faults"
+    cbRms = "mean RMS"
+
+  StationLook* = object
+    ## What Colour by says of one station.
+    found*: bool
+    measured*: bool
+    value*: float64
+    samples*: int64
+    shots*: int
+    tip*: string
+
+  MapCounts* = ref object
+    by: ColourBy
+    side: int
+    component: int
+    store: StoreId
+    revision: CountRevision
+    rows: Table[(int64, int64), StationAttr]
+    gen: int
+    complete: bool
+    pending: RequestId
+    cursor: AttrCursor
+    dirty, again: bool
+    failed: string
+    maxValue: float64
+
+const
+  ColourLow* = Rgba(r: 37, g: 99, b: 235, a: 255)    ## a measured 0
+  ColourHigh* = Rgba(r: 250, g: 204, b: 21, a: 255)  ## the highest value drawn
+  ColourNone* = Rgba(r: 148, g: 130, b: 168, a: 255) ## unmeasured, or not in the copy
+
+func finished*(c: MapCounts): bool =
+  ## The copy is of a Colour by that is on, and the last page has been read.
+  not c.isNil and c.by != cbOff and c.complete and c.failed.len == 0 and c.pending == NoRequest
+
+func generation*(c: MapCounts): int =
+  ## Bumped whenever the copy the map draws from changes. 0 before the first.
+  if c.isNil: 0 else: c.gen
+
+func failed*(c: MapCounts): string =
+  ## Why the last read failed; "" when it did not.
+  if c.isNil: "" else: c.failed
+
+func status*(c: MapCounts): string =
+  ## What the Layers list says under Colour by; "" when there is nothing to say.
+  if c.isNil or c.by == cbOff: return ""
+  if c.failed.len > 0: return c.failed
+  if not c.complete: return "reading..."
+  ""
+
+func maxValue*(c: MapCounts): float64 =
+  ## The highest measured value in the copy; 0 when there is none.
+  if c.isNil: 0 else: c.maxValue
+
+func readyFor*(c: MapCounts; by: ColourBy; side, component: int): bool =
+  ## Whether the copy is of this Colour by question and has been read at least once.
+  not c.isNil and c.by == by and c.side == side and c.component == component and c.gen > 0
+
+func stationKey(line, point: float64): (int64, int64) =
+  (int64(round(line * 1e6)), int64(round(point * 1e6)))
+
+func countSide(n: int): CountSide =
+  if n == 1: cnSources else: cnReceivers
+
+func trimFloat(x: float64): string =
+  result = formatFloat(x, ffDecimal, 4)
+  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
+  if result[^1] == '.': result.setLen(result.len - 1)
+
+func faultOf(a: StationAttr): tuple[known: bool; value: int64; error: float64; err: bool] =
+  for f in CountFault:
+    if a.faults[f].isSome:
+      result.known = true
+      result.value += a.faults[f].get
+    if a.errorFaults[f].isSome:
+      result.err = true
+      result.error += a.errorFaults[f].get
+
+func lookOf(by: ColourBy; a: StationAttr; found: bool): StationLook =
+  result.found = found
+  result.shots = a.shots
+  if not found:
+    result.tip = "no stored count"
+    return
+  if by == cbFaults:
+    let t = faultOf(a)
+    if not t.known:
+      result.tip = "no stored count"
+      return
+    result.measured = true
+    result.value = float64(t.value)
+    result.tip = "faults " & $t.value
+    if t.err: result.tip.add " (error " & trimFloat(t.error) & ")"
+    if a.shots > 1: result.tip.add ", " & $a.shots & " shots"
+  else:
+    if a.rmsCount.isNone or a.rmsCount.get <= 0 or a.rmsSum.isNone:
+      result.tip = "no stored count"
+      return
+    result.measured = true
+    result.samples = a.rmsCount.get
+    result.value = a.rmsSum.get / float64(a.rmsCount.get)
+    result.tip = "mean RMS " & trimFloat(result.value) & " (" & $a.rmsCount.get & " samples)"
+
+func mix(a, b: Rgba; t: float64): Rgba =
+  func ch(x, y: uint8): uint8 =
+    uint8(round(float64(x) + (float64(y) - float64(x)) * t))
+  Rgba(r: ch(a.r, b.r), g: ch(a.g, b.g), b: ch(a.b, b.b), a: 255)
+
+func attrColour*(value, peak: float64; measured: bool): Rgba =
+  ## Blue at 0, yellow at `peak`. Unmeasured is the no-data colour, not either.
+  if not measured: return ColourNone
+  let t = if peak <= 0: 0.0 else: clamp(value / peak, 0.0, 1.0)
+  mix(ColourLow, ColourHigh, t)
+
+proc clearRows(c: MapCounts) =
+  c.rows.clear()
+  c.complete = false
+  c.cursor = AttrCursor()
+  c.maxValue = 0
+  c.failed = ""
+  inc c.gen
+
+proc noteClosed*(c: MapCounts) =
+  ## The project store is gone: drop the copy and ask nothing.
+  if c.isNil: return
+  if c.by != cbOff or c.rows.len > 0 or c.gen > 0:
+    c.by = cbOff
+    c.pending = NoRequest
+    c.dirty = false
+    c.again = false
+    c.clearRows()
+
+proc noteExternal*(c: MapCounts; store: StoreId) =
+  ## Another connection committed. The next `follow` reads again when this is that store.
+  if c.isNil or c.by == cbOff or store != c.store: return
+  c.dirty = true
+  if c.pending != NoRequest: c.again = true
+
+proc follow*(c: MapCounts; th: StoreThread; store: StoreId; by: ColourBy; side,
+    component: int) =
+  ## Asks for the next page when the copy is not of `by` / `side` / `component`, or not
+  ## finished, or another connection has committed. Does not wait.
+  if c.isNil: return
+  let changed = c.by != by or c.side != side or c.component != component or c.store != store
+  if changed:
+    c.by = by
+    c.side = side
+    c.component = component
+    c.store = store
+    c.pending = NoRequest
+    c.dirty = false
+    c.again = false
+    c.clearRows()
+  if by == cbOff or th.isNone or store == NoStore: return
+  if c.dirty and c.pending == NoRequest:
+    c.dirty = false
+    c.again = false
+    c.clearRows()
+  if c.complete or c.pending != NoRequest or c.failed.len > 0: return
+  c.pending = th.send(stationAttrRequest(store, AttrAsk(side: countSide(side),
+    component: component, limit: MaxStationPage, after: c.cursor)))
+
+proc take*(c: MapCounts; ans: Answer): bool =
+  ## Folds a `mkRecordsPage` into the copy when it is the page asked for. False for
+  ## another request.
+  if c.isNil or ans.request == NoRequest or ans.request != c.pending: return false
+  result = true
+  c.pending = NoRequest
+  if c.again or c.dirty:
+    c.again = false
+    c.dirty = false
+    c.clearRows()
+    return
+  if ans.kind != akOk:
+    if ans.kind == akFailed:
+      c.failed = ans.why
+      inc c.gen
+    return
+  let page = ans.stationPage
+  if page.state == cpStale:
+    c.clearRows()
+    return
+  if page.state == cpEmpty:
+    c.rows.clear()
+    c.complete = true
+    c.revision = page.revision
+    c.maxValue = 0
+    inc c.gen
+    return
+  c.revision = page.revision
+  for row in page.rows:
+    if row.line.isNaN or row.point.isNaN: continue
+    c.rows[stationKey(row.line, row.point)] = row
+    let look = lookOf(c.by, row, true)
+    if look.measured and look.value > c.maxValue: c.maxValue = look.value
+  if page.next.isSome: c.cursor = page.next.get
+  else:
+    c.complete = true
+    c.cursor = AttrCursor()
+  inc c.gen
+
+proc stationAt*(c: MapCounts; line, point: float64): StationLook =
+  ## What the copy says of the station. Not in the copy, or unmeasured, is no stored count.
+  if c.isNil or c.by == cbOff: return StationLook(tip: "no stored count")
+  let key = stationKey(line, point)
+  if key notin c.rows: return StationLook(tip: "no stored count")
+  lookOf(c.by, c.rows[key], true)
+
+proc inkAt*(c: MapCounts; line, point: float64): Rgba =
+  ## The disc colour of the station: no-data when it is not measured.
+  let look = c.stationAt(line, point)
+  attrColour(look.value, c.maxValue, look.measured)
+
+proc tipAt*(c: MapCounts; line, point: float64): string =
+  ## The tooltip line for the station.
+  c.stationAt(line, point).tip

@@ -49,6 +49,9 @@ type
     changeSeq*: int64    ## the highest `changed_seq` read
     ids*: seq[ContentId] ## the contents written since the last report
     overflow*: bool      ## too many to list: `ids` is empty, and everything is read again
+    tables*: bool
+      ## the database changed and `ids` names no content: job tables, or another table
+      ## this connection does not list. A content change leaves this false
 
   WriteKind* = enum
     wkEdits           ## `writeEdits`: compare-and-set of a content's edits
@@ -152,6 +155,9 @@ type
     rqJobCountRead
       ## `readJobCounts` of `countAsk` for a project's store (interactive); the answer's
       ## `countPage`
+    rqStationAttr
+      ## `readStationAttrs` of `attrAsk` for a project's store (interactive); the answer's
+      ## `stationPage`
     rqBackup ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
     rqInspect ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
@@ -170,6 +176,7 @@ type
     ops*: seq[WriteOp]         ## `rqWrite`
     job*: JobPayload           ## `rqJob`: the operation and its rows
     countAsk*: CountAsk        ## `rqJobCountRead`
+    attrAsk*: AttrAsk          ## `rqStationAttr`
     chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
     limit*, offset*: int       ## `rqPage`
     seenBefore*: int64         ## `rqPlan`
@@ -203,6 +210,7 @@ type
     jobFile*: JobFileResult ## `rqJob` of `joCommitFile`
     jobFiles*: seq[JobFileResult] ## `rqJob` of `joRemoveFiles`
     countPage*: CountPage ## `rqJobCountRead`
+    stationPage*: StationPage ## `rqStationAttr`
 
 const
   NoStore* = StoreId(0)
@@ -378,6 +386,12 @@ func jobCountReadRequest*(store: StoreId; ask: CountAsk): Request =
   ## when that store is no longer open or is the user's own database. Not a bulk read.
   Request(store: store, kind: rqJobCountRead, countAsk: ask)
 
+func stationAttrRequest*(store: StoreId; ask: AttrAsk): Request =
+  ## A page of stored station figures of `store` (`readStationAttrs`). Answered
+  ## `akUnavailable`, and nothing read from another database, when that store is no
+  ## longer open or is the user's own database. Not a bulk read.
+  Request(store: store, kind: rqStationAttr, attrAsk: ask)
+
 func fenceRequest*(store: StoreId): Request =
   Request(store: store, kind: rqFence)
 
@@ -466,6 +480,11 @@ func whyInvalid*(req: Request): string =
       return "a job-count read names no store"
     if req.countAsk.component notin -1..3:
       return "a component group is -1 (all) or 0..3, not " & $req.countAsk.component
+  of rqStationAttr:
+    if req.store == NoStore:
+      return "a station read names no store"
+    if req.attrAsk.component notin -1..3:
+      return "a component group is -1 (all) or 0..3, not " & $req.attrAsk.component
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
       rqPage, rqPlan:
     discard

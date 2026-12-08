@@ -299,7 +299,7 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
   of rqBulkWrite:
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
-  of rqContents, rqSightings, rqPage, rqJobCountRead:
+  of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr:
     Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
   of rqFence, rqOpen, rqClose, rqBackup, rqInspect:
@@ -583,8 +583,9 @@ proc readFor(w: Worker; q: var Queued) =
     w.d.reply(q, ans)
 
 proc countReadTurn(w: Worker; q: var Queued) =
-  ## A page of the stored job counts of the store the request names. Refused, and
-  ## nothing read, when that store is gone or is the user's own database.
+  ## A page of the stored job counts, or of station figures, of the store the request
+  ## names. Refused, and nothing read, when that store is gone or is the user's own
+  ## database.
   let i = w.find(q.req.store)
   let why = w.whyNot(q.req.store, i, false)
   if why.len > 0:
@@ -594,7 +595,10 @@ proc countReadTurn(w: Worker; q: var Queued) =
   else:
     var ans = q.answerFor()
     try:
-      ans.countPage = w.slots[i].db.readJobCounts(q.req.countAsk)
+      if q.req.kind == rqStationAttr:
+        ans.stationPage = w.slots[i].db.readStationAttrs(q.req.attrAsk)
+      else:
+        ans.countPage = w.slots[i].db.readJobCounts(q.req.countAsk)
     except CatchableError as e:
       ans = q.answerFor(akFailed, e.msg)
     w.d.reply(q, ans)
@@ -867,7 +871,7 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
     of rqInspect:
       w.inspectTurn(batch[i])
       inc i
-    of rqJobCountRead:
+    of rqJobCountRead, rqStationAttr:
       w.countReadTurn(batch[i])
       inc i
     else:
@@ -901,10 +905,13 @@ proc poll(w: var Worker) =
           let found = s.db.changedIds(s.lastSeq, MaxChanged)
           s.lastVersion = version # only once the read worked: else the next poll tries again
           s.lastSeq = max(s.lastSeq, found.currentSeq)
-          if found.ids.len > 0:
+          if found.ids.len > 0 or found.more:
             w.d.poster.post Msg(kind: mkRecordsChanged, recChange: StoreChange(store: s.id,
               changeSeq: s.lastSeq, ids: if found.more: @[] else: found.ids,
               overflow: found.more))
+          else:
+            w.d.poster.post Msg(kind: mkRecordsChanged, recChange: StoreChange(store: s.id,
+              changeSeq: s.lastSeq, tables: true))
       except CatchableError:
         discard # a read that fails now is tried again at the next poll
 

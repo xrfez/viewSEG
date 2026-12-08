@@ -23,6 +23,11 @@
 ##   the summed count (NaN at a zero count), never a mean of means.
 ## - A component group (0 hydrophone, 1 vertical, 2 inline, 3 crossline) reads the
 ##   quality figures of that group (`job_*_part`); the missing figures are the row's.
+##
+## The map's Colour by reads stations, not rows (`readStationAttrs`): one figure per
+## receiver station, and per source station the valid shots there added (a reshot's
+## RMS is the summed RMS over the summed count). A page is at most `MaxStationPage`
+## stations, continued from an `AttrCursor`.
 
 import std/[math, options, strutils]
 import ../store/db
@@ -338,3 +343,117 @@ func csvLine*(side: CountSide; r: CountRow): string =
   for f in CountFault: cells.add cell(r.errorFaults[f])
   cells.add [cell(r.errorRmsSum), cell(r.errorRmsCount)]
   cells.join(",")
+
+# ------------------------------------------------------- stations for the map ---
+
+type
+  AttrCursor* = object
+    ## Where the next station page starts: after the station given last.
+    started*: bool
+    revision*: CountRevision
+    line*, point*: float64
+
+  StationAttr* = object
+    ## One receiver station, or the valid shots at one source station, added up.
+    line*, point*: float64
+    shots*: int
+    faults*: array[CountFault, Option[int64]]
+    errorFaults*: array[CountFault, Option[float64]]
+    rmsSum*: Option[float64]
+    rmsCount*: Option[int64]
+    errorRmsSum*, errorRmsCount*: Option[float64]
+
+  StationPage* = object
+    ## One page of stations, bound to `revision`.
+    state*: CountState
+    revision*: CountRevision
+    rows*: seq[StationAttr]
+    next*: Option[AttrCursor]
+
+  AttrAsk* = object
+    ## A page of stations to read.
+    side*: CountSide
+    component*: int = -1 ## -1: all traces; 0..3: one component group
+    limit*: int = 2000
+    after*: AttrCursor
+
+const MaxStationPage* = 8192 ## the most stations one page holds
+
+func stationSql(ask: AttrAsk): string =
+  ## One row per station, ordered by line and point. Sources are the valid shots
+  ## at a station, added; a shot with no station is left out.
+  let q = if ask.component < 0: "r" else: "p"
+  var faults, errors: seq[string]
+  for c in FaultColumns:
+    let col = q & "." & c
+    let err = q & ".error_" & c.substr(6)
+    if ask.side == cnReceivers:
+      faults.add col
+      errors.add err
+    else:
+      faults.add "SUM(" & col & ")"
+      errors.add "SUM(" & err & ")"
+  let rms = if ask.side == cnReceivers: q & ".rms_sum, " & q & ".rms_count, "
+            else: "SUM(" & q & ".rms_sum), SUM(" & q & ".rms_count), "
+  let rmsErr = if ask.side == cnReceivers: q & ".error_rms_sum, " & q & ".error_rms_count"
+               else: "SUM(" & q & ".error_rms_sum), SUM(" & q & ".error_rms_count)"
+  let shots = if ask.side == cnReceivers: "1" else: "COUNT(*)"
+  let station = if ask.side == cnReceivers: "r.line, r.point" else: "r.source_line, r.shot_point"
+  result = "SELECT " & station & ", " & shots & ", " & faults.join(", ") & ", " & rms &
+    errors.join(", ") & ", " & rmsErr & " FROM " &
+    (if ask.side == cnReceivers: "job_receiver" else: "job_source") & " r"
+  if ask.component >= 0:
+    let part = if ask.side == cnReceivers: "job_receiver_part" else: "job_source_part"
+    let fk = if ask.side == cnReceivers: "receiver_id" else: "source_id"
+    result.add " LEFT JOIN " & part & " p ON p." & fk & " = r.id AND p.component = " &
+      $ask.component
+  if ask.side == cnSources:
+    result.add " WHERE r.valid = 1 AND r.source_line IS NOT NULL AND r.shot_point IS NOT NULL"
+    result.add " GROUP BY r.source_line, r.shot_point"
+    if ask.after.started: result.add " HAVING (r.source_line, r.shot_point) > (?1, ?2)"
+  elif ask.after.started:
+    result.add " WHERE (r.line, r.point) > (?1, ?2)"
+  result.add " ORDER BY " & station & " LIMIT ?3"
+
+proc stationOf(st: Statement): StationAttr =
+  result = StationAttr(line: st.columnFloat(0), point: st.columnFloat(1),
+    shots: int(st.columnInt(2)), rmsSum: st.optReal(10), rmsCount: st.optInt(11),
+    errorRmsSum: st.optReal(19), errorRmsCount: st.optReal(20))
+  for f in CountFault:
+    result.faults[f] = st.optInt(3 + ord(f))
+    result.errorFaults[f] = st.optReal(12 + ord(f))
+
+proc readStationAttrs*(db: Database; ask: AttrAsk): StationPage =
+  ## One page of stored station figures, in one read snapshot. Not called inside a
+  ## transaction. A component outside -1..3 is a `ValueError`; a failed read is a
+  ## `StoreError`. Sources count valid shots only. A cursor of another revision is
+  ## `cpStale`. Before the first add the page is `cpEmpty`.
+  if ask.component notin -1..3:
+    raise newException(ValueError, "a component group is -1 (all) or 0..3, not " &
+      $ask.component)
+  doAssert not db.inTransaction, "readStationAttrs: already in a transaction"
+  db.exec "BEGIN"
+  try:
+    let meta = db.prepare(MetaSql)
+    doAssert meta.step(), "job_meta has no row"
+    result.revision = CountRevision(counts: meta.columnInt(1), shots: meta.columnInt(2))
+    if meta.columnInt(0) == 0:
+      result.state = cpEmpty
+    elif ask.after.started and ask.after.revision != result.revision:
+      result.state = cpStale
+    else:
+      result.state = cpPage
+      let limit = clamp(ask.limit, 1, MaxStationPage)
+      let st = db.prepare(stationSql(ask))
+      st.bindFloat(1, ask.after.line)
+      st.bindFloat(2, ask.after.point)
+      st.bindInt(3, limit + 1)
+      var last = AttrCursor()
+      while result.rows.len < limit and st.step():
+        result.rows.add stationOf(st)
+        last = AttrCursor(started: true, revision: result.revision,
+          line: result.rows[^1].line, point: result.rows[^1].point)
+      if result.rows.len == limit and st.step():
+        result.next = some(last)
+  finally:
+    db.rollbackQuietly()

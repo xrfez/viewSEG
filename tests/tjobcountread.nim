@@ -16,6 +16,12 @@
 ## copy reads back the same page. Through the store thread the page is the same; the
 ## user's own database, a store that is not open and a bad component are refused.
 ##
+## A station page groups valid shots at one source station (a reshot's RMS is the
+## summed RMS over the summed count; an invalid shot is left out) and keeps one row
+## per receiver, including a component the station has no part for. Pages of one
+## station continue from the cursor. A cursor of another revision, and a read before
+## counts start, give no rows. A component outside -1..3 is refused.
+##
 ## Seen to fail: with the tie-break by row id left out of the order and the cursor
 ## (`orderSql`), `tiedSort` skipped the tied row (read 1, 2, 4). With the cursor's
 ## revision not compared, `stale` read a page ("a stale cursor was followed"). With
@@ -203,6 +209,57 @@ proc main*() =
         doAssert there.revision == here.revision and
           csvOf(side, there.rows) == csvOf(side, here.rows), "the copy reads another page"
       c.close()
+    block stationAttrs:
+      ## Two valid shots and one invalid at one source station: the mean is the summed
+      ## RMS over the summed count, and the invalid shot is left out. A page of one
+      ## receiver continues from the cursor. A cursor of another revision, and a read
+      ## before counts start, give no rows. A component outside -1..3 is refused.
+      d.exec "INSERT INTO job_source(time_utc_us, source_line, shot_point, valid, " &
+        "status_text, status_known, source_type, source_id, rms_sum, rms_count, " &
+        "fault_spiky) VALUES" &
+        "(9001, 9, 9, 1, '', 0, '', '', 10.0, 1, 3), " &
+        "(9002, 9, 9, 1, '', 0, '', '', 2.0, 4, 1), " &
+        "(9003, 9, 9, 0, '', 0, '', '', 100.0, 1, 50)"
+      let shots = d.readStationAttrs(AttrAsk(side: cnSources))
+      doAssert shots.state == cpPage, $shots.state
+      var at99 = false
+      for row in shots.rows:
+        if row.line == 9 and row.point == 9:
+          at99 = true
+          doAssert row.shots == 2, "the invalid shot was counted: " & $row.shots
+          doAssert row.rmsCount == some(5'i64) and abs(row.rmsSum.get - 12.0) < 1e-9,
+            "mean would not be 2.4: " & $row.rmsSum & " / " & $row.rmsCount
+          doAssert row.faults[cfSpiky] == some(4'i64), $row.faults[cfSpiky]
+      doAssert at99, "station 9, 9 was left out"
+      let grouped = d.readStationAttrs(AttrAsk(side: cnReceivers, component: 1))
+      doAssert grouped.rows.len == 4, "a component read collapsed the stations: " &
+        $grouped.rows.len
+      doAssert grouped.rows[0].faults[cfSpiky] == some(2'i64)
+      doAssert grouped.rows[1].faults[cfSpiky].isNone, "a missing component became a number"
+      var ask = AttrAsk(side: cnReceivers, limit: 1)
+      var n = 0
+      var last = -1.0
+      while true:
+        let page = d.readStationAttrs(ask)
+        doAssert page.state == cpPage and page.rows.len == 1, $page.state
+        doAssert page.rows[0].point > last, "the cursor repeated a station"
+        last = page.rows[0].point
+        inc n
+        if page.next.isNone: break
+        ask.after = page.next.get
+      doAssert n == 4, "a page of one receiver gave " & $n
+      let first = d.readStationAttrs(AttrAsk(side: cnReceivers, limit: 1))
+      d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+      doAssert d.readStationAttrs(AttrAsk(side: cnReceivers, limit: 1,
+        after: first.next.get)).state == cpStale, "a stale cursor was followed"
+      d.exec "UPDATE job_meta SET counts_started = 0"
+      doAssert d.readStationAttrs(AttrAsk(side: cnReceivers)).state == cpEmpty,
+        "no counts yet gave stations"
+      d.exec "UPDATE job_meta SET counts_started = 1"
+      doAssertRaises ValueError:
+        discard d.readStationAttrs(AttrAsk(component: 4))
+      d.exec "DELETE FROM job_source WHERE time_utc_us IN (9001, 9002, 9003)"
+
     d.close()
 
     block storePath:
@@ -222,6 +279,12 @@ proc main*() =
       bad.component = 7
       let refused = th.ask(jobCountReadRequest(project, bad), 10_000)
       doAssert refused.kind == akFailed and refused.why.startsWith("refused: "), refused.why
+      let stations = th.ask(stationAttrRequest(project, AttrAsk(side: cnReceivers, limit: 1)),
+        10_000)
+      doAssert stations.kind == akOk and stations.stationPage.rows.len == 1, stations.why
+      let badStation = th.ask(stationAttrRequest(project, AttrAsk(component: 9)), 10_000)
+      doAssert badStation.kind == akFailed and badStation.why.startsWith("refused: "),
+        badStation.why
       doAssert th.stop()
 
     echo "tjobcountread: ok"

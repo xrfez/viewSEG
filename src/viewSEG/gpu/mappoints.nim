@@ -100,6 +100,10 @@ type
       ## bumped by the caller whenever the marked points change
     marksAbove*: int = int.high
       ## the first set of marked points drawn over the highlight (the rest under it)
+    colourGen*: int
+      ## the station-colour overlay's generation; 0 draws none. A change uploads again
+    colourSize*: float32
+      ## the overlay's disc diameter, in pixels, applied without a new upload
     fold*: FoldDraw
       ## the fold layer's bins, drawn under every point (`gpu/mapfold`)
     underlays*: seq[UnderlayDraw]
@@ -127,6 +131,11 @@ type
       ## the marked points (shots with a file, filters), each set after the one before
     mcounts: seq[int]
     morigin: MapPoint
+    cprogram: GLuint
+    cloc: array[3, GLint] ## offset, scale, size
+    cvbo, cvao: GLuint
+    colourN: int
+    corigin: MapPoint
     fold: FoldGpu
     under: UnderlayGpu
     lastUnder: int ## the underlays' `version` the last image was drawn at
@@ -218,6 +227,33 @@ void main() {
   if (colour.a <= 0.0) discard;
 }
 """
+  colourVertex = """
+#version 330 core
+layout(location = 0) in vec2 pos;
+layout(location = 1) in vec4 colour;
+uniform vec2 offset;
+uniform vec2 scale;
+uniform float size;
+out vec4 vColour;
+void main() {
+  gl_Position = vec4((pos + offset) * scale, 0.0, 1.0);
+  gl_PointSize = size;
+  vColour = colour;
+}
+"""
+  colourFragment = """
+#version 330 core
+in vec4 vColour;
+out vec4 colour;
+uniform float size;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  float r = length(q) * size / 2.0;
+  float outer = clamp(size / 2.0 - r + 0.5, 0.0, 1.0);
+  if (outer <= 0.0) discard;
+  colour = vColour * outer; // premultiplied in the upload
+}
+"""
 
 func keyOf(layer: SurveyLayerId; role: PointRole): uint64 {.inline.} =
   (uint64(int(layer)) shl 1) or uint64(ord(role))
@@ -233,6 +269,12 @@ proc newMapRenderer*(): (MapRenderer, string) =
   r.program = program
   for u in MapUniform:
     r.loc[u] = glGetUniformLocation(program, cstring($u))
+  let (colour, colourErr) = buildProgram(colourVertex, colourFragment, "map station colour")
+  if colour == 0: return (r, colourErr)
+  r.cprogram = colour
+  r.cloc[0] = glGetUniformLocation(colour, cstring"offset")
+  r.cloc[1] = glGetUniformLocation(colour, cstring"scale")
+  r.cloc[2] = glGetUniformLocation(colour, cstring"size")
   let (fold, foldErr) = initFoldGpu()
   if foldErr.len > 0: return (r, foldErr)
   r.fold = fold
@@ -394,6 +436,44 @@ proc setMarks*(r: var MapRenderer; origin: MapPoint; sets: openArray[seq[MapPoin
   glBindVertexArray(GLuint(lastVao))
   glBindBuffer(GL_ARRAY_BUFFER, GLuint(lastBuf))
 
+proc setColourPoints*(r: var MapRenderer; origin: MapPoint; points: openArray[MapPoint];
+    colours: openArray[Rgba]) =
+  ## The station-colour discs, relative to `origin`, each point's colour beside it.
+  ## Drawn when `MapFrame.colourGen` is not 0, at `colourSize`. The vertex array and
+  ## buffer bound before are bound again. An empty list clears the overlay.
+  var lastVao, lastBuf: GLint
+  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, addr lastVao)
+  glGetIntegerv(GL_ARRAY_BUFFER_BINDING, addr lastBuf)
+  if r.cvbo == 0:
+    glGenVertexArrays(1, addr r.cvao)
+    glGenBuffers(1, addr r.cvbo)
+    glBindVertexArray(r.cvao)
+    glBindBuffer(GL_ARRAY_BUFFER, r.cvbo)
+    glEnableVertexAttribArray(0)
+    glVertexAttribPointer(0, 2, GL_FLOAT, 0, 24, nil)
+    glEnableVertexAttribArray(1)
+    glVertexAttribPointer(1, 4, GL_FLOAT, 0, 24, cast[pointer](8))
+  let n = min(points.len, colours.len)
+  var data = newSeqOfCap[float32](6 * n)
+  for i in 0 ..< n:
+    let p = points[i]
+    if p.x.isNaN or p.y.isNaN: continue
+    let c = colours[i]
+    let a = float32(c.a) / 255
+    data.add float32(p.x - origin.x)
+    data.add float32(p.y - origin.y)
+    data.add float32(c.r) / 255 * a
+    data.add float32(c.g) / 255 * a
+    data.add float32(c.b) / 255 * a
+    data.add a
+  r.colourN = data.len div 6
+  r.corigin = origin
+  glBindBuffer(GL_ARRAY_BUFFER, r.cvbo)
+  if data.len > 0:
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(data.len * 4), addr data[0], GL_STREAM_DRAW)
+  glBindVertexArray(GLuint(lastVao))
+  glBindBuffer(GL_ARRAY_BUFFER, GLuint(lastBuf))
+
 proc resize(r: var MapRenderer; width, height: int) =
   if r.target != 0 and width == r.width and height == r.height: return
   if r.target != 0: glDeleteTextures(1, addr r.target)
@@ -503,6 +583,17 @@ proc render*(r: var MapRenderer; f: MapFrame; s: Survey): GLuint =
       r.use(f, mapPoint(p.origin.x, p.origin.y), d.style)
       glBindVertexArray(r.buffers[b].vao)
       r.pointsDrawn += drawRuns(runs, r.buffers[b].starts[level + 1])
+  if f.colourGen != 0 and r.cvao != 0 and r.colourN > 0:
+    let a = f.area
+    glUseProgram(r.cprogram)
+    glUniform2f(r.cloc[0], float32(r.corigin.x - (a.minX + a.maxX) / 2),
+      float32(r.corigin.y - (a.minY + a.maxY) / 2))
+    glUniform2f(r.cloc[1], float32(2 / a.width), float32(2 / a.height))
+    glUniform1f(r.cloc[2], f.colourSize)
+    glBindVertexArray(r.cvao)
+    glDrawArrays(GL_POINTS, 0, GLsizei(r.colourN))
+    r.pointsDrawn += r.colourN
+    glUseProgram(r.program)
   template drawMarks(sets: Slice[int]) =
     if r.mvao != 0:
       glBindVertexArray(r.mvao)
@@ -573,6 +664,9 @@ proc free*(r: var MapRenderer) =
   if r.hvao != 0: glDeleteVertexArrays(1, addr r.hvao)
   if r.mvbo != 0: glDeleteBuffers(1, addr r.mvbo)
   if r.mvao != 0: glDeleteVertexArrays(1, addr r.mvao)
+  if r.cvbo != 0: glDeleteBuffers(1, addr r.cvbo)
+  if r.cvao != 0: glDeleteVertexArrays(1, addr r.cvao)
+  if r.cprogram != 0: glDeleteProgram(r.cprogram)
   r.fold.free()
   r.under.free()
   if r.target != 0: glDeleteTextures(1, addr r.target)

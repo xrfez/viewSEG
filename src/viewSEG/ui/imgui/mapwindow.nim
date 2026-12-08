@@ -53,6 +53,7 @@
 import std/[bitops, math, monotimes, options, strutils]
 from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
+import ../../core/app/mapcounts
 import ../../core/[explain, foldactual, foldgrid, foldjobs, geometry, join, jobs, mapthin,
   noisearea, optiondocs, qclimits, receivergather, state]
 import ../../gpu/mappoints
@@ -129,7 +130,7 @@ type
     focus: FocusClicks
     hovered: seq[PointRef] ## under the pointer: the nearest point, and others on its spot
     info: seq[PointInfo]                               ## what the map says of them
-    infoFor: tuple[survey, shots, files, marks: int]
+    infoFor: tuple[survey, shots, files, marks, colour: int]
       ## what `info` was made from, besides the points
     sentHover: seq[PointRef]
       ## the hover last sent to `core` (`ckHoverPoints`)
@@ -230,6 +231,12 @@ type
     foldSplitFor: tuple[offsets: string; sectors: int] ## the settings the text boxes show
     foldSplitSet: bool
     foldSplitError: tuple[offsets, sectors: string]
+    colourBy: ColourBy ## Colour by, for this window only (not a saved setting)
+    colourSide: int ## 0 receivers, 1 sources
+    colourComponent: int = -1 ## -1 all traces, else 0..3
+    colourBuilt: int ## the `MapCounts` generation last uploaded
+    colourPts: seq[MapPoint]
+    colourInk: seq[Rgba]
     toleranceBuf: array[24, char] ## the position filter's tolerance as typed
     toleranceFor: float64 ## the tolerance the box shows
     toleranceSet: bool
@@ -1061,6 +1068,54 @@ proc drawFilters(mu: var MapUi; st: AppState; hits: array[MapFilter, FilterHits]
       " This file is not joined to the project's survey: its headers are compared with it " &
       "by the stations they name." else: ""))
 
+proc colourPick(id, mark, now: string; items, itemMarks: openArray[string]; picked: int;
+    marks: var Marks): int =
+  ## The choice made in the combo, or -1 when it was not changed.
+  result = -1
+  igSetNextItemWidth(round(igCalcTextSize("Crossline".cstring, nil, false, -1).x +
+    2 * igGetStyle().FramePadding.x + 24))
+  if igBeginCombo(id.cstring, now.cstring, 0):
+    for k, item in items:
+      if igSelectable_Bool((item & "##" & id & $k).cstring, k == picked, 0,
+          ImVec2_c(x: 0, y: 0)):
+        result = k
+      if k < itemMarks.len: marks.mark(itemMarks[k])
+    igEndCombo()
+  marks.mark(mark)
+
+func colourRole(side: int): PointRole =
+  if side == 1: prSource else: prReceiver
+
+proc drawColourBy(mu: var MapUi; st: AppState; marks: var Marks) =
+  ## Colour by stored faults or mean RMS, in the Layers list, before the groups.
+  igAlignTextToFramePadding()
+  igTextUnformatted("Colour by", nil)
+  igSameLine(0, 8)
+  const byItems = ["Off", "Faults", "Mean RMS"]
+  let by = colourPick("##map.colour.by", "map.colour by", $mu.colourBy, byItems,
+    ["map.colour by off", "map.colour by faults", "map.colour by mean"], ord(mu.colourBy),
+    marks)
+  if by >= 0: mu.colourBy = ColourBy(by)
+  tip("Colour each survey station by its stored faults, or by its mean RMS. " &
+    "Unmeasured stations stay a labelled no-data colour.")
+  if mu.colourBy != cbOff:
+    igSameLine(0, 8)
+    const sides = ["Receivers", "Sources"]
+    let side = colourPick("##map.colour.side", "map.colour side", sides[mu.colourSide],
+      sides, ["map.colour side receivers", "map.colour side sources"], mu.colourSide, marks)
+    if side >= 0: mu.colourSide = side
+    igSameLine(0, 8)
+    const comps = ["All traces", "Hydrophone", "Vertical", "Inline", "Crossline"]
+    let compAt = mu.colourComponent + 1
+    let comp = colourPick("##map.colour.component", "map.colour component", comps[compAt],
+      comps, ["map.colour component all", "map.colour component 0", "map.colour component 1",
+        "map.colour component 2", "map.colour component 3"], compAt, marks)
+    if comp >= 0: mu.colourComponent = comp - 1
+    let note = st.mapCounts.status
+    if note.len > 0:
+      igTextUnformatted(note.cstring, nil)
+      marks.mark("map.colour status")
+
 proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; marks: var Marks;
     res: var MapOutput; hits: array[MapFilter, FilterHits]; t: Theme) =
   ## The layers popover, in groups: the Preplot (the survey files), then the
@@ -1076,6 +1131,7 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("map.units disagree")
+  mu.drawColourBy(st, marks)
   for g in MapGroup:
     var on = g notin st.settings.map.hiddenGroups
     let label = $g & (case g
@@ -1962,6 +2018,80 @@ proc drawFoldLegend(mu: var MapUi; pos, size: ImVec2_c; scale: tuple[lo, hi: ImV
     high.cstring, nil)
   marks.markRect("map.fold legend", lo, hi)
 
+proc uploadColour(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]) =
+  ## Uploads the station-colour discs when the copy changed. No-data where unmeasured.
+  let gen = st.mapCounts.generation
+  if gen == mu.colourBuilt: return
+  mu.colourBuilt = gen
+  mu.colourPts.setLen 0
+  mu.colourInk.setLen 0
+  let role = colourRole(mu.colourSide)
+  if mu.colourBy != cbOff and st.mapCounts.readyFor(mu.colourBy, mu.colourSide, mu.colourComponent):
+    for l in layers:
+      if not l.shown or l.key.kind != mlSurveyFile or l.role != role: continue
+      let i = st.survey.find(l.layer)
+      if i < 0: continue
+      let ps = st.survey.layers[i].points[role]
+      for k in 0 ..< ps.len:
+        let station = ps.station[k]
+        if station.line.isNaN or station.point.isNaN: continue
+        let (x, y) = (ps.index.x(k), ps.index.y(k))
+        if x.isNaN or y.isNaN: continue
+        mu.colourPts.add mapPoint(x, y)
+        mu.colourInk.add st.mapCounts.inkAt(station.line, station.point)
+  if mu.started:
+    let origin = if mu.colourPts.len > 0: mu.colourPts[0] else: mapPoint(0, 0)
+    mu.renderer.setColourPoints(origin, mu.colourPts, mu.colourInk)
+
+func stationTip(st: AppState; mu: MapUi; p: PointRef): string =
+  if mu.colourBy == cbOff or not st.mapCounts.readyFor(mu.colourBy, mu.colourSide,
+      mu.colourComponent): return ""
+  let i = st.survey.find(p.layer)
+  if i < 0 or p.role != colourRole(mu.colourSide): return ""
+  if st.survey.layers[i].origin != loSurveyFile: return ""
+  if p.point notin 0 ..< st.survey.layers[i].points[p.role].len: return ""
+  let station = st.survey.layers[i].points[p.role].station[p.point]
+  st.mapCounts.tipAt(station.line, station.point)
+
+proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; marks: var Marks) =
+  ## The Colour by bar in the plot's top-left: 0 to the highest value, and a no-data swatch.
+  if mu.colourBy == cbOff or not st.mapCounts.readyFor(mu.colourBy, mu.colourSide,
+      mu.colourComponent): return
+  let dl = igGetWindowDrawList()
+  let title = if mu.colourBy == cbFaults: "Faults" else: "Mean RMS"
+  let peak = st.mapCounts.maxValue
+  var high = formatFloat(peak, ffDecimal, 1)
+  while high.len > 1 and high[^1] == '0': high.setLen(high.len - 1)
+  if high[^1] == '.': high.setLen(high.len - 1)
+  let none = "no data"
+  let ts = igCalcTextSize(title.cstring, nil, false, -1)
+  let hs = igCalcTextSize(high.cstring, nil, false, -1)
+  let pad = 6'f32
+  let barW = 110'f32
+  let barH = 10'f32
+  let w = max(barW, ts.x) + 2 * pad
+  let h = ts.y + barH + hs.y + 16 + 2 * pad
+  let lo = ImVec2_c(x: pos.x + 10, y: pos.y + 10)
+  let hi = ImVec2_c(x: lo.x + w, y: lo.y + h)
+  ImDrawList_AddRectFilled(dl, lo, hi, u32(withAlpha(ink.background, 210)), 3, 0)
+  let c = u32(ink.outline)
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: lo.y + pad), c, title.cstring, nil)
+  let y0 = lo.y + pad + ts.y + 2
+  for k in 0 ..< 32:
+    let a = lo.x + pad + barW * float32(k) / 32
+    let b = lo.x + pad + barW * float32(k + 1) / 32
+    let col = attrColour(float64(k) / 31, 1, true)
+    ImDrawList_AddRectFilled(dl, ImVec2_c(x: a, y: y0), ImVec2_c(x: b + 0.5, y: y0 + barH),
+      u32(col), 0, 0)
+  ImDrawList_AddRectFilled(dl, ImVec2_c(x: lo.x + pad + barW - 10, y: y0 + barH + 14),
+    ImVec2_c(x: lo.x + pad + barW, y: y0 + barH + 24), u32(ColourNone), 0, 0)
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: y0 + barH + 1), c, "0", nil)
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + barW - hs.x, y: y0 + barH + 1), c,
+    high.cstring, nil)
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: y0 + barH + 14), c, none.cstring, nil)
+  marks.markRect("map.colour legend", lo, hi)
+  marks.markRect("map.colour legend " & title.toLowerAscii & " 0 .. " & high, lo, hi)
+
 proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink: MapInk;
     t: Theme; marks: var Marks; res: var MapOutput; ask: MapAskKind) =
   ## The map's plot and the mouse and keys over it.
@@ -2032,6 +2162,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
     mu.plot = Rect(pos: vec2((pos.x - origin.x) * fb.x, (pos.y - origin.y) * fb.y),
       size: vec2(size.x * fb.x, size.y * fb.y))
     if mu.gpuError.len == 0 and mu.started and next.isSet:
+      st.followMapCounts(mu.colourBy, mu.colourSide, mu.colourComponent)
       mu.followHighlight(st, view, not st.map.shown(HighlightKey))
       mu.followMarks(st)
       let s = fb.x
@@ -2076,8 +2207,20 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       for f in MapFilter: # (in the order `followMarks` gives their sets)
         if f in st.settings.map.filters: frame.marks.add markStyle(t, f, ink, s)
       frame.marked = mu.marksRev
+      let colourOn = mu.colourBy != cbOff and st.mapCounts.readyFor(mu.colourBy,
+        mu.colourSide, mu.colourComponent)
+      let coloured = colourRole(mu.colourSide)
+      var colourDisc = MaxMarker
       for l in layers:
-        if l.shown and l.key.kind != mlHighlight:
+        if colourOn and l.shown and l.key.kind == mlSurveyFile and l.role == coloured:
+          colourDisc = max(colourDisc, markerSize(l.spacing, pixel).scaled(l.scale))
+      if colourOn:
+        frame.colourGen = st.mapCounts.generation
+        frame.colourSize = (colourDisc + 2) * s
+        mu.uploadColour(st, layers)
+      for l in layers:
+        if l.shown and l.key.kind != mlHighlight and
+            not (colourOn and l.key.kind == mlSurveyFile and l.role == coloured):
           let disc = markerSize(l.spacing, pixel).scaled(l.scale)
           let ring = ringSize(l.spacing, pixel).scaled(l.scale)
           frame.draws.add MapDraw(layer: l.layer, role: l.role, style:
@@ -2147,7 +2290,8 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
     elif hovered:
       res.cursor = coordinatesText(view.mapAt(plot, v2(igGetIO_Nil().MousePos)),
         view.perPixel, units)
-    let infoFor = (st.survey.revision, st.shots.revision, st.sessions.len, mu.marksRev)
+    let infoFor = (st.survey.revision, st.shots.revision, st.sessions.len, mu.marksRev,
+      st.mapCounts.generation)
     if foldBin >= 0 and not foldShown: foldBin = -1
     if under != mu.hovered or infoFor != mu.infoFor or near != mu.near or
         foldBin != mu.foldBin or (foldShown and mu.foldFor != mu.fold.revision):
@@ -2160,6 +2304,8 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       for i in 0 ..< min(under.len, 3):
         mu.info.add st.pointInfo(under[i], units)
         mu.info[^1].lines.add st.filterLines(under[i], mu.hits, mu.hitIndex)
+        let said = stationTip(st, mu, under[i])
+        if said.len > 0: mu.info[^1].lines.add said
       # Where marks crowd onto one spot (zoomed out), how many of each lie
       # under the pointer, when that is more than the point described says.
       var things = 0
@@ -2199,6 +2345,11 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       mu.drawRuler(view, plot, lengths, ink, t, marks)
       let scale = mu.drawScaleBar(view, pos, size, fb.x, lengths, ink, t, marks)
       mu.drawFoldLegend(pos, size, scale, st.unitsOf, ink, marks)
+      mu.drawColourLegend(st, pos, ink, marks)
+      if mu.hovered.len > 0:
+        let said = stationTip(st, mu, mu.hovered[0])
+        if said.len > 0:
+          marks.markRect(said, pos, ImVec2_c(x: pos.x + 8, y: pos.y + 8))
     if (hovered or held) and mu.info.len > 0 and st.settings.map.info == miPopup and
         mu.drag.kind == mdNone:
       # (beside the menu, not under it)
@@ -2246,8 +2397,10 @@ proc centred(text: string; c: Rgba) =
   igPopStyleColor(1)
 
 proc pollGridFolders*(mu: var MapUi; st: var AppState) =
-  ## Handles grid job results while the Map window or its chooser is closed.
+  ## Handles grid job results while the Map window or its chooser is closed, and keeps
+  ## the station-colour copy moving.
   mu.unders.pollGridFolders(st)
+  st.followMapCounts(mu.colourBy, mu.colourSide, mu.colourComponent)
 
 proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Marks): MapOutput =
   ## The map window, titled "Map" with the ImGui ID `id` (`"###" & id`),
