@@ -2,11 +2,14 @@
 ## owner links, the opposite rows, the field errors, the reached keys, the fold
 ## bins and the revision together. A failure after the owner side leaves nothing.
 ## The same step sent again does not count twice. A selection continues at the next
-## file not yet committed, and a rebuild adds a known file's bins once.
+## file not yet committed, and a rebuild adds a known file's bins once. A file an
+## owner skips credits nothing on the other side, row by row and bin by bin.
 ##
 ## Seen to fail: with the commit answered and not applied, "rows, errors, reaches
 ## and bins disagree". Without the transaction, "a failure after the owner side
-## left rows".
+## left rows". With destination rows credited whatever their owner decided, "the
+## same shot file added again credited its receiver"; with bins added the same way,
+## "a shot that skipped its file added its bins".
 
 import std/[options, os, strutils, tables]
 import viewSEG/core/store/db
@@ -60,12 +63,32 @@ proc figures(expected, loaded, traces: int64; rms = 0.0; weight = 0'i64): JobCou
   result.all.rmsCount = weight
   result.all.faults[qfClipped] = 1
 
+proc seen(expected, loaded, traces: int64): JobCountRow =
+  ## `figures` with every trace in one named component, as the stored row keeps them.
+  result = figures(expected, loaded, traces)
+  result.components[ckVertical].traces = traces
+  result.components[ckVertical].nonKilled = traces
+
 proc fileOf(token: int64; ordinal, files: int; content: ContentId; grid: int64;
     owners, destinations: seq[JobKeyedRow]; bins: seq[JobBinDelta];
     switches = defaultSwitches(jgkShot); fresh = false; failAfter = 0): JobFileCommit =
   JobFileCommit(token: token, ordinal: ordinal, files: files, kind: jgkShot,
     switches: switches, content: content, freshFold: fresh, grid: grid,
     owners: owners, destinations: destinations, bins: bins, failAfter: failAfter)
+
+proc recvOf(token: int64; ordinal, files: int; content: ContentId; line, point: float64;
+    adding: seq[ContentId]; counts: JobCountRow; destinations: seq[JobKeyedRow]): JobFileCommit =
+  JobFileCommit(token: token, ordinal: ordinal, files: files, kind: jgkReceiver,
+    switches: defaultSwitches(jgkReceiver), content: content,
+    adding: @[JobOwnerAdd(line: line, point: point, files: adding)],
+    owners: @[JobKeyedRow(line: line, point: point, counts: counts)],
+    destinations: destinations)
+
+proc loadedAt(d: Database; line: float64): int64 =
+  d.scalar("SELECT loaded_sources FROM job_receiver WHERE line = " & $line)
+
+proc loadedOf(d: Database; time: int64): int64 =
+  d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = " & $time)
 
 proc main*() =
   let dir = tempFolder()
@@ -200,6 +223,81 @@ proc main*() =
       let retry = d.commitJobFile(again)
       doAssert retry.again
       doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 4
+      discard d
+
+    block skippedCreditsNothing:
+      # A file decide skips credits no row on the other side and no bin.
+      let d = open(dir / "skip.vsdb", RecordsAppId, Migrations)
+      let g = d.grid()
+      let a = d.content(1)
+      d.shot(1000)
+      d.station(3.0, 4.0)
+      let one = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1))],
+        @[JobKeyedRow(line: 3.0, point: 4.0, counts: figures(1, 1, 1), bin: 1)],
+        @[JobBinDelta(bin: 1, fold: 1)])
+      doAssert d.commitJobFile(one).status == jfsApplied
+      var again = one
+      again.token = 2
+      doAssert d.commitJobFile(again).status == jfsApplied
+      doAssert d.loadedAt(3.0) == 1, "the same shot file added again credited its receiver"
+      doAssert d.scalar("SELECT expected_sources FROM job_receiver") == 1
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 1
+      discard d
+
+    block grownReceiverSet:
+      # Day 1 adds X; a later add of {X, B} reads only B. Adding {X, B} again adds nothing.
+      let d = open(dir / "days.vsdb", RecordsAppId, Migrations)
+      let x = d.content(1)
+      let b = d.content(2)
+      d.station(8.0, 9.0)
+      d.shot(1000)
+      d.shot(2000)
+      let first = @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1))]
+      let second = @[JobKeyedRow(shot: 2000, counts: figures(1, 1, 1))]
+      doAssert d.commitJobFile(recvOf(1, 0, 1, x, 8.0, 9.0, @[x], figures(2, 1, 1),
+        first)).status == jfsApplied
+      for token in 2'i64 .. 3:
+        doAssert d.commitJobFile(recvOf(token, 0, 2, x, 8.0, 9.0, @[x, b], figures(2, 1, 1),
+          first)).status == jfsApplied
+        doAssert d.commitJobFile(recvOf(token, 1, 2, b, 8.0, 9.0, @[x, b], figures(2, 1, 1),
+          second)).status == jfsApplied
+        doAssert d.loadedOf(1000) == 1 and d.loadedOf(2000) == 1,
+          "a receiver file already counted credited its shots again"
+        doAssert d.scalar("SELECT loaded_sources FROM job_receiver") == 2
+      discard d
+
+    block ownersDecideApart:
+      # A two-shot file: each destination row and bin follows the shot that calls it.
+      let d = open(dir / "two.vsdb", RecordsAppId, Migrations)
+      let g = d.grid()
+      let a = d.content(1)
+      let b = d.content(2)
+      d.shot(1000)
+      d.shot(2000)
+      d.station(1.0, 1.0)
+      d.station(2.0, 2.0)
+      var both = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 1000, counts: seen(1, 1, 1)),
+        JobKeyedRow(shot: 2000, counts: seen(1, 1, 1))],
+        @[JobKeyedRow(line: 1.0, point: 1.0, counts: seen(1, 1, 1), bin: 1, owner: 0),
+        JobKeyedRow(line: 2.0, point: 2.0, counts: seen(1, 1, 1), bin: 2, owner: 1)],
+        @[JobBinDelta(bin: 1, fold: 1, owner: 0), JobBinDelta(bin: 2, fold: 1, owner: 1)])
+      var unnamed = both
+      unnamed.destinations[1].owner = -1
+      doAssert d.commitJobFile(unnamed).status == jfsRejected,
+        "a destination of a two-owner file named no owner"
+      doAssert d.commitJobFile(both).status == jfsApplied
+      doAssert d.commitJobFile(fileOf(2, 0, 1, b, g,
+        @[JobKeyedRow(shot: 2000, counts: seen(1, 1, 1))],
+        @[JobKeyedRow(line: 2.0, point: 2.0, counts: seen(1, 1, 1), bin: 2)],
+        @[JobBinDelta(bin: 2, fold: 1)])).status == jfsApplied
+      both.token = 3
+      doAssert d.commitJobFile(both).status == jfsApplied
+      doAssert d.loadedAt(1.0) == 1, "a shot that skipped its file credited its receiver"
+      doAssert d.loadedAt(2.0) == 1
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 1") == 1,
+        "a shot that skipped its file added its bins"
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 2") == 1,
+        "a replaced shot's bins were not taken off"
       discard d
   finally:
     removeDir(dir)

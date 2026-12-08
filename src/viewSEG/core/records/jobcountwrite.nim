@@ -4,8 +4,11 @@
 ##
 ## A commit writes the owner and content links, the opposite-side rows, each field
 ## error, the reached keys, the fold bins and the count revision together. `decide`
-## reads the stored file set from `job_owner_file`. Sending the same selection step
-## again writes nothing. A selection continues at the next step not yet committed.
+## reads the stored file set from `job_owner_file`. Each destination row and bin
+## names the owner whose call it is and follows that owner's decision: an owner
+## that skips the file credits nothing on the other side. Sending the same
+## selection step again writes nothing. A selection continues at the next step not
+## yet committed.
 ##
 ## A remove debits only owners that table attributes the file to. One part of a
 ## split receiver comes off without the called pairs the other part still holds.
@@ -39,16 +42,22 @@ type
     files*: seq[ContentId]
 
   JobKeyedRow* = object
-    ## One owner or destination row of a file, with the bin of that call (`bin`
-    ## negative: the call has none).
+    ## One owner row of a file, or one owner's call of a destination row, with the
+    ## bin of that call (`bin` negative: the call has none). `owner` is the index
+    ## in the file's `owners` of the owner whose call a destination row is; -1
+    ## names the one owner of a file that has no other. A destination two owners
+    ## call is two rows.
     shot*: int64
     line*, point*: float64
     counts*: JobCountRow
     bin*: int = -1
+    owner*: int = -1
 
   JobBinDelta* = object
+    ## One owner's fold in one bin; `owner` as `JobKeyedRow.owner`.
     bin*: int
     fold*: int64
+    owner*: int = -1
 
   JobFileCommit* = object
     ## One file of one selection. `ordinal` counts from 0. `files` is the
@@ -105,6 +114,13 @@ proc partTable(side: int): string {.inline.} =
 proc idColumn(side: int): string {.inline.} =
   if side == 0: "source_id" else: "receiver_id"
 
+func ownerProblem(owners: int; owner: int): string =
+  ## Why a destination row or bin does not name one of `owners`; "" when it does.
+  if owner >= owners or owner < -1 or (owner == -1 and owners > 1):
+    "a destination names no owner of the file"
+  else:
+    ""
+
 func jobFileProblem*(file: JobFileCommit): string =
   ## Why `file` is not a whole commit; "" when it is.
   if file.token == 0:
@@ -119,6 +135,13 @@ func jobFileProblem*(file: JobFileCommit): string =
   for row in file.destinations:
     if file.kind == jgkShot and (notFinite(row.line) or notFinite(row.point)):
       return "a destination station is not finite"
+    result = ownerProblem(file.owners.len, row.owner)
+    if result.len > 0:
+      return
+  for b in file.bins:
+    result = ownerProblem(file.owners.len, b.owner)
+    if result.len > 0:
+      return
 
 func jobRemoveProblem*(group: JobFileRemove): string =
   ## Why `group` is not a whole remove; "" when it is.
@@ -131,6 +154,13 @@ func jobRemoveProblem*(group: JobFileRemove): string =
     for row in file.destinations:
       if notFinite(row.line) or notFinite(row.point):
         return "a destination station is not finite"
+      result = ownerProblem(file.owners.len, row.owner)
+      if result.len > 0:
+        return
+    for b in file.bins:
+      result = ownerProblem(file.owners.len, b.owner)
+      if result.len > 0:
+        return
 
 proc sourceId(db: Database; time: int64): int64 =
   let st = db.prepare("SELECT id FROM job_source WHERE time_utc_us = ?1")
@@ -445,10 +475,6 @@ proc clearBins(db: Database; grid: int64) =
   st.bindInt(1, grid)
   discard st.step()
 
-proc incomingBins(bins: openArray[JobBinDelta]): Table[int, int64] =
-  for b in bins:
-    result[b.bin] = b.fold
-
 proc selectionRev(db: Database): int64 =
   let st = db.prepare("SELECT count_revision FROM job_meta WHERE id = 1")
   if st.step():
@@ -510,6 +536,19 @@ proc negated(row: JobCountRow): JobCountRow =
 proc subtractOf(stored: JobStoredRow; incoming: JobCountRow): JobStoredRow =
   applied(stored, rowChange(stored, jraAdd, negated(incoming)))
 
+type OwnerStep = object
+  ## What one owner of a file decided: its row (`id` 0: not in the job) and the
+  ## row as it was before the file.
+  id: int64
+  decision: JobDecision
+  before: JobStoredRow
+
+func stepOf(steps: openArray[OwnerStep]; owner: int): OwnerStep =
+  ## The step of the owner a destination row or bin names; a file with no owner
+  ## has none, and a row of it follows nothing.
+  let k = max(owner, 0)
+  if k < steps.len: steps[k] else: OwnerStep()
+
 proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   let prior = db.appliedContent(file.token, file.ordinal)
   if prior.found:
@@ -531,9 +570,9 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
   var foldAction = jfaSkip
   var debitOwner = JobStoredRow()
   var haveDebit = false
-  var called = false
   var oldBins: seq[int] = @[]
-  for row in file.owners:
+  var steps = newSeq[OwnerStep](file.owners.len)
+  for k, row in file.owners:
     let id = db.ownerId(side, row)
     if id == 0:
       continue
@@ -543,6 +582,7 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
     let decision = decide(file.kind, file.switches, storedIds, adding, file.content,
       earlier, file.freshFold)
     let before = db.readRow(side, id)
+    steps[k] = OwnerStep(id: id, decision: decision, before: before)
     if decision.debit and not haveDebit:
       debitOwner = before
       haveDebit = true
@@ -550,8 +590,6 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
       foldAction = decision.fold
       if not haveDebit:
         debitOwner = before
-    if decision.called:
-      called = true
     if decision.owner != jraKeep:
       let written = applied(before, rowChange(before, decision.owner, row.counts))
       db.writeRow(side, id, written)
@@ -572,11 +610,16 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
     raise newException(StoreError, "injected failure after the owner side")
   let destSwitch = destinationSwitch(file.kind, file.switches)
   for i, row in file.destinations:
+    let step = steps.stepOf(row.owner)
+    # A row follows the decision of the owner that calls it: one that skips the
+    # file credits nothing here.
+    if step.id == 0 or not step.decision.destinations:
+      continue
     let id = db.ownerId(destSide, row)
     if id == 0:
       continue
     let seen = db.isReached(file.token, destSide, id)
-    let action = destinationAction(destSwitch, true, seen, called)
+    let action = destinationAction(destSwitch, true, seen, step.decision.called)
     oldBins.add row.bin
     if action == jraKeep:
       continue
@@ -594,7 +637,12 @@ proc commitInside(db: Database; file: JobFileCommit): JobFileResult =
     var bins = oldBins
     if not haveDebit:
       bins.setLen(0)
-    db.putBins(file.grid, foldChange(foldAction, incomingBins(file.bins), debitOwner, bins))
+    var incoming = initTable[int, int64]()
+    for b in file.bins:
+      let step = steps.stepOf(b.owner)
+      if step.id != 0 and step.decision.fold != jfaSkip:
+        incoming[b.bin] = incoming.getOrDefault(b.bin) + b.fold
+    db.putBins(file.grid, foldChange(foldAction, incoming, debitOwner, bins))
   db.writeMeta(file, rev)
   db.recordApplied(file.token, file.ordinal, int64(file.content), rev)
   JobFileResult(status: jfsApplied, revision: rev)

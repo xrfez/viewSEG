@@ -154,8 +154,11 @@ dropped. A row keeps a signed estimated balance. Nothing calls it yet.
 
 One file is committed in one transaction: the links from each owner row to that
 file, the rows on the other side, each field error, the keys reached in the
-selection, the fold bins and the count revision. The same step sent again writes
-nothing. A selection that stopped continues at the next file not yet committed.
+selection, the fold bins and the count revision. Each row on the other side and
+each bin names the owner whose call it is, and follows that owner's decision: an
+owner that skips the file (bytes it already holds) credits nothing there, so a
+two-shot file whose one shot is already in adds only the other. The same step sent
+again writes nothing. A selection that stopped continues at the next file not yet committed.
 Removing a file group debits only owners that file is attributed to. One part of
 a split receiver comes off without the called pairs another part still holds. A
 moved copy is the same content. Changed bytes, and a file that could not be read,
