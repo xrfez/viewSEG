@@ -1,8 +1,8 @@
-## A saved shot log of a writable project is merged into the shot table by time.
+## An imported shot log of a writable project is merged into the shot table by time.
 ##
-## Import, a cell edit and a re-map each save, and that save submits one merge of
-## the view in memory in Keep mode. A re-map that turns the status into a user
-## defined column leaves the stored status as it was and stores the text as a cell.
+## The import is the only writer from a shot log: the save of the loaded log, a cell
+## edit, undo, redo and a re-map write no row, so after an import answered Remove an
+## old log still loaded cannot bring the removed shots or its own columns back.
 ## A project with no id and no project write no job row. A close while the store
 ## job is still queued writes nothing, and does not log a refusal. A refused ask is
 ## logged once, with the store's words, and not asked again.
@@ -16,8 +16,9 @@
 ## time, a time that cannot be read) says so in one info line with the counts and
 ## the repeat; a clean save says nothing of it.
 ##
-## Seen to fail: with the submit left out of `tookShotSave`, `import_edit_remap`
-## rejected "a saved log did not store three rows". With every row's validity
+## Seen to fail: with the Keep merge of the loaded log put back in `tookShotSave`,
+## `loaded_log_never_writes` rejected "an edit of the old log wrote the table", and
+## `import_edit_remap` "an edit of a loaded log wrote the table". With every row's validity
 ## compared whether or not the file supplies a status, `transitions` listed a change
 ## for a file without one ("a file without a status changed validity"). With the
 ## removals left out of the changes, `transitions` missed the removed times of a
@@ -40,9 +41,11 @@
 
 import std/[options, os, strutils]
 import std/importutils
+from parseSEG import SurveyGeometry, initSurveyGeometry
 import viewSEG/core/[command, jobs, shotlog, shotlogstore, state]
 import viewSEG/core/app/shotimport
 import viewSEG/core/records/[jobqueries, schema, storeprotocol]
+from viewSEG/core/records/storethread import ask, jobAskMs
 import viewSEG/core/store/db
 import utils/[records, waiting]
 
@@ -141,6 +144,18 @@ proc storeQueued(st: AppState; path: string): bool =
     let info = st.jobs.info(id)
     if info.isSome and path in info.get.spec.exclusive: return true
 
+proc mergeKeep(st: AppState; text: string) =
+  ## Merges the log `text` into the shot table in Keep mode, asked from this thread.
+  let m = guessMap(text)
+  let log = parseShotLog(text, m)
+  let input = shotInput(shots(log, m), m, columnNames(log, m, log.width))
+  let access = st.recordsAccess
+  let plan = access.link.ask(jobRequest(access.store, planShotsPayload(input)), jobAskMs)
+  doAssert plan.kind == akOk, plan.why
+  let merged = access.link.ask(jobRequest(access.store,
+    mergeShotsPayload(input, answerShotPlan(plan.shotPlan, remove = false))), jobAskMs)
+  doAssert merged.kind == akOk and merged.shotMerge.committed, merged.why
+
 proc openNew(st: var AppState; job: string) =
   st.apply Command(kind: ckNewProject, projectPath: job)
   doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0),
@@ -165,8 +180,8 @@ proc main*() =
       "the log was not stored"
     doAssert st.shotLogStored(0).len > 0
     doAssert jobCount(db) == 3, "a saved log did not store three rows"
-    doAssert not st.said("left out of the shot table"), "a clean save reported rows left out"
-    doAssert not st.said("no readable time"), "a clean save reported a time"
+    doAssert not st.said("is in the file more than once"), "a clean save reported a repeat"
+    doAssert not st.said("could not be read"), "a clean save reported a time"
     doAssert cellInt(db, "SELECT count(DISTINCT time_utc_us) FROM job_source") == 3
     doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(0)) == 1
     doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(1)) == 0
@@ -189,8 +204,8 @@ proc main*() =
     doAssert st.settle(st.shotCell(0, 0, note) == "EDITED" and st.jobs.active.len == 0),
       "the edited cell was not saved"
     doAssert jobCount(db) == 3, "an edit changed the row count"
-    doAssert textCount(db, "EDITED", 0) == 1, "the edited cell was not stored"
-    doAssert textCount(db, "alpha", 0) == 0, "the old text stayed"
+    doAssert textCount(db, "EDITED", 0) == 0, "an edit of a loaded log wrote the table"
+    doAssert textCount(db, "alpha", 0) == 1, "the imported text was lost"
     var mapped = st.shotLogMap(0)
     let statusCol = st.roleCol(crStatus)
     doAssert statusCol >= 0, "status was not a status column"
@@ -202,8 +217,52 @@ proc main*() =
     doAssert cellInt(db, "SELECT status_known FROM job_source WHERE id = " & nth(0)) == 1,
       "a status the re-mapped log no longer supplies was cleared"
     doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(2)) == 0
-    doAssert textCount(db, "void", 2) == 1, "the old status text was not stored as a cell"
-    doAssert textCount(db, "EDITED", 0) == 1
+    doAssert textCount(db, "void", 2) == 0, "a re-map of a loaded log wrote the table"
+    doAssert cellText(db, "SELECT status_text FROM job_source WHERE id = " & nth(2)) == "void"
+    doAssert textCount(db, "EDITED", 0) == 0
+    discard st.shutdown()
+
+  block loaded_log_never_writes:
+    # a,b imported, then B,c answered Remove: the first log stays loaded; its edit, undo,
+    # redo and re-map each save it, and the table still holds B and c with B's cells
+    var st = start(root / "config-loaded")
+    st.openNew(root / "JobLoaded")
+    let db = st.recordsFile
+    let first = root / "loaded-first.csv"
+    let later = root / "loaded-later.csv"
+    writeFile(first, Head & "1300000010000000,a\n1300000020000000,b\n")
+    writeFile(later, Head & "1300000020000000,B\n1300000030000000,c\n")
+    st.apply Command(kind: ckImportShotLog, logPath: first)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    st.apply Command(kind: ckImportShotLog, logPath: later)
+    doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
+    st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
+      shotAnswer: siaRemove)
+    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0)
+    let revision = cellInt(db, ShotRevision)
+    proc holdsLater(db: string; revision: int64): bool =
+      jobCount(db) == 2 and cellInt(db, NoteSql & "'B'") == 1 and
+        cellInt(db, NoteSql & "'c'") == 1 and cellInt(db, NoteSql & "'a'") == 0 and
+        cellInt(db, NoteSql & "'b'") == 0 and cellInt(db, ShotRevision) == revision
+    doAssert holdsLater(db, revision), "the Remove import did not leave B and c"
+    let note = st.headerCol("note")
+    doAssert note >= 0 and st.shotCell(0, 0, note) == "a", "the first log is not loaded"
+    st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 1, logCol: note,
+      logCell: "EDITED")
+    doAssert st.settle(st.shotCell(0, 1, note) == "EDITED" and st.jobs.active.len == 0)
+    doAssert holdsLater(db, revision), "an edit of the old log wrote the table"
+    st.apply Command(kind: ckUndoShotEdit, logIndex: 0)
+    doAssert st.settle(st.shotCell(0, 1, note) == "b" and st.jobs.active.len == 0)
+    doAssert holdsLater(db, revision), "an undo in the old log wrote the table"
+    st.apply Command(kind: ckRedoShotEdit, logIndex: 0)
+    doAssert st.settle(st.shotCell(0, 1, note) == "EDITED" and st.jobs.active.len == 0)
+    doAssert holdsLater(db, revision), "a redo in the old log wrote the table"
+    var mapped = st.shotLogMap(0)
+    mapped.roles[note] = crSourceId
+    st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: mapped)
+    doAssert st.settle(st.jobs.active.len == 0 and st.roleCol(crSourceId) == note),
+      "the re-map did not finish"
+    doAssert holdsLater(db, revision), "a re-map of the old log wrote the table"
     discard st.shutdown()
 
   block no_project:
@@ -271,8 +330,10 @@ proc main*() =
     let before = st.timesSaid("there is no such database")
     var access = st.recordsAccess
     access.store = StoreId(999)
-    let id = st.jobs.submit(storeShotLogSpec("x.csv", st.recordsFile),
-      storeShotLogWork(ShotView(), ShotLogMap(), @[], access, st.inbox.poster))
+    let geo = new SurveyGeometry
+    geo[] = initSurveyGeometry()
+    let id = st.jobs.submit(templateTotalsSpec(st.recordsFile),
+      templateTotalsWork(addr geo[], access, st.inbox.poster))
     doAssert st.settle(st.jobs.info(id).get.state == jsDone and
       st.timesSaid("there is no such database") == before + 1),
       "a refused ask was not logged once"
@@ -291,13 +352,10 @@ proc main*() =
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
       "the log was not stored"
     doAssert jobCount(db) == 2, "the table does not hold the first two rows only"
-    let second = cellInt(db, "SELECT time_utc_us FROM job_source ORDER BY time_utc_us " &
-      "LIMIT 1 OFFSET 1")
-    doAssert st.timesSaid("left out of the shot table") == 1,
-      "the save did not report its rows left out once"
-    doAssert st.said("1 shot row was left out of the shot table: the time repeats an " &
-      "earlier row. The first repeat, at time " & $second & " us, has row 2 kept and " &
-      "row 3 left out. 1 row has no readable time and is left out."),
+    doAssert st.timesSaid("imported into the shot table") == 1,
+      "the import did not report its merge once"
+    doAssert st.said("1 row was skipped: the time could not be read.") and
+      st.said("row 2 was kept and row 3 left out"),
       "the report did not name the repeat and the unreadable time"
   block grown_log_merges_without_a_question:
     let config = root / "config-grow"
@@ -378,13 +436,8 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: later)
     doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
     let q = st.shotImportQuestion
-    # another merge in Keep mode adds time 40 while the question is open
-    var other = Head & "1300000040000000,d\n"
-    let m = guessMap(other)
-    let view = shots(parseShotLog(other, m), m)
-    let id = st.jobs.submit(storeShotLogSpec("other", st.recordsPath), storeShotLogWork(view,
-      m, columnNames(parseShotLog(other, m), m, 2), st.recordsAccess, st.inbox.poster))
-    doAssert st.settle(st.jobs.info(id).get.state == jsDone and st.jobs.active.len == 0)
+    # another writer merges time 40 in Keep mode while the question is open
+    st.mergeKeep(Head & "1300000040000000,d\n")
     doAssert jobCount(db) == 3
     st.apply Command(kind: ckAnswerShotImport, shotAsked: q.asked, shotAnswer: siaRemove)
     doAssert st.settle(st.shotImportQuestion.asked > q.asked and st.jobs.active.len == 0),

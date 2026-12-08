@@ -1025,8 +1025,8 @@ type
     jobCountPoll: JobCountPoll ## the agent's read of the stored job counts
     writeSaid: bool ## that a write failed was said (until a write is made)
     shotStoreJobs: seq[JobId]
-      ## merges of a shot log into the shot table and clears of it still listed
-      ## (`submitShotStore`, `submitShotTableClear`); cancelled in `leaveProject`
+      ## template totals of the shot table and clears of it still listed
+      ## (`submitShotTotals`, `submitShotTableClear`); cancelled in `leaveProject`
       ## before the project is forgotten
     shotImport: ShotImport
       ## shot-log imports between their read and their merge into the shot table, with the
@@ -9724,8 +9724,8 @@ proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
 proc shotTableAccess(state: AppState): RecordsAccess
 
 proc keepImported(state: var AppState; name, source: string; r: ShotLogJobResult) =
-  ## Loads an imported log and saves the project's copy. The save merges it into the
-  ## shot table again in Keep mode and asks the template totals (`submitShotStore`).
+  ## Loads an imported log and saves the project's copy. Neither writes the shot table:
+  ## a committed import has merged it already (`tookShotMerge`).
   let loaded = LoadedShotLog(id: state.nextShotId, name: name, source: source,
     map: r.map, log: r.log, view: r.view, revision: 1)
   var names: seq[string] = @[]
@@ -9750,18 +9750,19 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
       state.jobs, state.log, w.showMap)
 
+proc submitShotTotals(state: var AppState)
+
 proc tookShotMerge(state: var AppState; job: JobInfo): bool =
   ## An import's ask of the shot table ended; true when `job` was one. A committed
-  ## merge loads its log.
+  ## merge loads its log and asks the template totals of the shots it added.
   var done: seq[ShotImported] = @[]
   result = state.shotImport.ended(job, state.jobs, state.log, done)
   for d in done: state.keepImported(d.name, d.source, d.read)
+  if done.len > 0: state.submitShotTotals()
 
 proc answerShotImportCmd(state: var AppState; cmd: Command) =
   let why = state.shotImport.answer(cmd.shotAsked, cmd.shotAnswer, state.jobs, state.log)
   if why.len > 0: state.ignore(cmd, why)
-
-proc submitShotStore(state: var AppState; loaded: LoadedShotLog)
 
 proc tookShotLoad(state: var AppState; w: ShotLogWork) =
   if not state.inProject: return
@@ -9809,21 +9810,18 @@ proc shotTableAccess(state: AppState): RecordsAccess =
   let access = state.recordsAccess
   if not access.isNone and access.store == state.recordsStore: result = access
 
-proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
-  ## One background merge of `loaded` into the project's shot table, from the view
-  ## in memory, in Keep mode (`storeShotLogWork`): a time another log brought stays.
-  ## Nothing is submitted when that database is not the one open, or when the
-  ## project is not a writable one with an id.
-  if loaded.stored.len == 0: return
+proc submitShotTotals(state: var AppState) =
+  ## One background ask of the shot table's template totals from the survey geometry
+  ## loaded now (`templateTotalsWork`), after an import's merge committed. Nothing is
+  ## submitted when no geometry is loaded, when that database is not the one open, or
+  ## when the project is not a writable one with an id.
+  if state.project.geometry.isNil: return
   let access = state.shotTableAccess
   if access.isNone: return
-  let width = if loaded.log == nil: 0 else: loaded.log.width
-  let headers = columnNames(loaded.log, loaded.map, width)
-  let geo = if state.project.geometry.isNil: nil else: addr state.project.geometry[]
   state.dropEndedStores()
-  let id = state.jobs.submit(storeShotLogSpec(loaded.name, state.recordsPath),
-    storeShotLogWork(loaded.view, loaded.map, headers, access, state.inbox.poster, geo))
-  if geo != nil: state.holdGeometry(id, state.project.geometry)
+  let id = state.jobs.submit(templateTotalsSpec(state.recordsPath),
+    templateTotalsWork(addr state.project.geometry[], access, state.inbox.poster))
+  state.holdGeometry(id, state.project.geometry)
   state.shotStoreJobs.add id
 
 proc submitShotTableClear(state: var AppState) =
@@ -9896,7 +9894,6 @@ proc tookShotSave(state: var AppState; w: ShotLogWork) =
     state.project.doc.shotLogs.add StoredShotLog(name: w.name, file: w.stored, map: w.map,
       layout: loaded.layout)
   state.projectChanged()
-  if w.sink.result.ok: state.submitShotStore(loaded)
 
 proc tookShotRemap(state: var AppState; w: ShotLogWork) =
   let i = state.findShot(w.id)
