@@ -2,7 +2,8 @@
 ## a trace (a header of (0, 0) too) with the options the file was opened with; it is offered
 ## only when the file's units are the survey's; "Remove" takes only the moves that serve this
 ## station's index; a hostile note or position is refused or cleaned; moves made with no project
-## are kept in the project made next; a header move says that a dated move of the station keeps
+## are kept in the project made next, with a rule made then, and the new database's empty
+## open-read does not replace them; a header move says that a dated move of the station keeps
 ## its time.
 ##
 ## Seen to fail: with the cap applied to a sampled SEG-Y file, "a sampled file above the cap not
@@ -10,11 +11,13 @@
 ## position";  with `askOwnPosition` not remembering a "no position" answer, the second ask of
 ## a (0, 0) header started a second read; with `movesAppliedTo` listing every index's move, the
 ## "any index" move was returned for a station with a move of its own; with `headerMoveOffered`
-## still refusing moves under 1 m, "a move of half a metre is not offered".
+## still refusing moves under 1 m, "a move of half a metre is not offered". With the open-read
+## applied although the carry's write is owed (`not s.pending` left out of `takeStatus`), "the
+## moves did not come along".
 
 import std/[math, options, os, sequtils, strutils, unicode]
 import parseSEG
-import viewSEG/core/[openchoice, project, state, stationmoves]
+import viewSEG/core/[openchoice, project, state, stationmoves, tracerules]
 import viewSEG/core/records/liststore
 import utils/[farsurvey, fixtures, waiting]
 
@@ -198,18 +201,24 @@ proc main*() =
       st.rememberFilesIn(fx.dir / "config")
       st.apply moveCmd(101, 7000, 1)
       st.apply moveCmd(102, 7100, 1)
+      st.apply Command(kind: ckTraceRule, ruleLine: 100, rulePoint: 101, ruleIndex: 1,
+        ruleComponent: 2, ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
       let field = fx.dir / "field"
       let job = fx.dir / "job"
       createDir(field)
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
       doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
         not st.project.readOnly), "the project was not made"
+      # (`settle` waits for the new database's open-read too: it is empty and comes after)
+      doAssert not st.listSync.opening, "the new database's lists were not read"
       doAssert st.project.doc.stationMoves.len == 2, "the moves did not come along"
+      doAssert st.project.doc.traceRules.len == 1, "the rule did not come along"
       doAssert st.said("2 station moves made before the project are kept in it")
       let db = st.recordsFile
       st.shutdown()
       doAssert "(move" notin readFile(documentOf(job)), "the moves were written into the project file"
       doAssert readListsAt(db).moves.len == 2, "the moves were not kept in the records database"
+      doAssert readListsAt(db).rules.len == 1, "the rule was not kept in the records database"
 
 when isMainModule:
   main()
