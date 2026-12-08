@@ -13,8 +13,12 @@ the user's own. What is
 remembered about each file (its kills, reversals and the like, keyed by the file's content)
 lives in a records database under the configuration folder, never in the project folder.
 With no project, that is `<config>/records/records.vsdb`. A writable project with an id
-uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`. A project's
-records start empty. Records made with the project open in an earlier version are in the
+uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`: the project's
+working database, on this computer. Edit > File memory... names it and its path, lists the
+files it remembers, says what it holds (its files, edits, job rows and size on disk) and
+what compacting it would remove (the files not seen for the age limit, a setting of 365 days
+to begin with, and those that keep nothing), and compacts it in place once you confirm
+(docs/plot-window.md). A project's records start empty. Records made with the project open in an earlier version are in the
 program's own database and are not shown in the project; they are shown with no project
 open. Edits made with no project are not brought into a new project. A database written by
 an older version, the project's or the user's, is renamed beside that file (under the
@@ -224,7 +228,7 @@ open says why the file could not be used. A rename that cannot be made leaves th
 and says why it is not used.
 With no project, or a project with no id, it is the user's database
 (`<config>/records/records.vsdb`), renamed aside beside itself the same way when it is older.
-A project made by an earlier version may have a `files/` folder, which is not read. Opening,
+A project made by an earlier version may have a `files/` folder, which is neither read nor removed. Opening,
 closing, quitting and jobs do not write a records file in the project folder. Project >
 Database > Backup, when the user asks, writes a copy there as `records.vsdb`. A cancel
 before that copy is in place leaves the earlier one. Nothing else writes that copy.
@@ -869,7 +873,7 @@ the new time is recorded in `project.nif`, so the next open does not read it aga
 survey from it are jobs on the background lane (`keepSurveyWork`, `updateSurveyWork`,
 `restoreWork`: `survey.bin` can be large, so its job writes it, not the disk thread,
 which must stay free for the settings and the log). These three are exclusive on the project's survey folder, so two never run at once, and each names its temporary files for its own job; copying and hashing a file have places for a cancel. The disk thread writes the project
-document, its layout and the file documents. A project on a drive that does not answer
+document and its layout. A project on a drive that does not answer
 holds only its own jobs.
 
 The modules: `core/project` (the types and rules: parts, paths, re-pointing),

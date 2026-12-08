@@ -82,3 +82,16 @@ proc planNames*(plan: openArray[ContentRow]; rows: openArray[MemoryRow]): seq[st
       let doc = recordKey(r.id)
       result.add(if doc in at: rows[at[doc]].name & "  (" & rows[at[doc]].kept & ")"
         else: "a file of " & sizeText(r.size))
+
+func aboutWords*(recordsFile, project: string): string =
+  ## The File memory window's first words: what it lists, and where that is kept: the
+  ## working database of the open project `project` (its local file `recordsFile`, never in
+  ## the project folder, D148), the records database of a run with no project ("" for
+  ## `project`), or nothing in a run that keeps nothing ("" for `recordsFile`).
+  "What viewSEG remembers about the files you opened: their kills and polarity reversals, " &
+    "kept by each file's content (so a file renamed or moved keeps them) in " &
+    (if recordsFile.len == 0: "nothing in this run"
+    elif project.len > 0: "the working database of the project " & project &
+      ", kept on this computer at " & recordsFile & " (the project folder holds only " &
+      "the copy Project > Database > Backup writes)"
+    else: "the records database " & recordsFile) & ". The files themselves are never changed."

@@ -7,7 +7,9 @@
 ## gone; each removal first lists what it takes away and waits for a
 ## confirmation, and each entry removed is said in Messages.
 ##
-## Below the list, what the records database holds: its files, edits, job rows and
+## Above the list, where what it lists is kept: the open project's working database and its
+## file on this computer (never in the project folder). Below the list, what the records
+## database holds: its files, edits, job rows and
 ## size on disk, and what compacting it would remove and give back (`ckLookDatabase`, read
 ## on the store thread); Compact... lists the plan and asks first, then removes it and
 ## rebuilds the database in place (`ckCompactDatabase`), and the list is read again. The
@@ -190,11 +192,8 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       ui.rowsRev = list.revision
     template rows: untyped = ui.rows
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-    igTextWrapped("%s", ("What viewSEG remembers about the files you opened: their kills " &
-      "and polarity reversals, kept by each file's content (so a file renamed or moved " &
-      "keeps them) in " & (if st.recordsFile.len == 0: "nothing in this run" else:
-      "the records database " & st.recordsFile) &
-      ". The files themselves are never changed.").cstring)
+    let project = if st.inProject and not st.project.readOnly: st.project.doc.name else: ""
+    igTextWrapped("%s", aboutWords(st.recordsFile, project).cstring)
     igPopStyleColor(1)
     marks.mark("memory.about")
     if list.listing: igTextDisabled("Reading...")

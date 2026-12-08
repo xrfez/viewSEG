@@ -2062,7 +2062,9 @@ records database cannot be opened, Messages says so once and edits are kept for 
 only. Edits an agent makes through agent control are shown for the session only
 (docs/agent-control.md), marked so in the row of edits.
 
-**Edit > File memory...** lists what is remembered: the name a file was last seen under,
+**Edit > File memory...** says where what is remembered is kept (the open project's working
+database and its file on this computer, never in the project folder, which holds only the
+copy Project > Database > Backup writes) and lists it: the name a file was last seen under,
 when it was last opened, what is kept, the file's size, and whether the
 file is gone from where it was ("not found" when its folder is not there, as a network
 drive not connected: that is not counted as gone). The entries come at once; where each

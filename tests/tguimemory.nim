@@ -9,7 +9,8 @@
 ##   mouse;
 ## - the kill is written to the records database a moment later; Edit > File
 ##   memory... lists it beside two entries put there before (one not opened
-##   for years, one whose file is gone), each named by its key, and below them
+##   for years, one whose file is gone), each named by its key, above them where they are
+##   kept (the default project's working database, its file on this computer), and below them
 ##   what the records database holds (three files with edits kept, its size);
 ##   "Remove those
 ##   not opened for 90 days" asks first, naming the entry, then removes it
@@ -37,7 +38,9 @@
 ## asking what the database holds (`ckLookDatabase` left out), "what the
 ## database holds shown did not happen"; with Compact... sending the command at once
 ## (no confirmation), "Compact... did not happen" (no confirmation came); with the window
-## not opening on an offer, "File memory opens by itself on the plan did not happen".
+## not opening on an offer, "File memory opens by itself on the plan did not happen"; with
+## the project's branch of `aboutWords` left out (the database named only), "where it is
+## kept said" failed on the words.
 ##
 ## With `VIEWSEG_SCREENSHOTS=<dir>`, the Edit menu, the window and a
 ## confirmation are saved there as PNG files.
@@ -49,6 +52,7 @@ import viewSEG/core/[edits, geometry, state]
 import viewSEG/core/store/db
 import viewSEG/core/records/schema
 import viewSEG/ui/imgui/app
+import viewSEG/view/memorylist
 import utils/[defaultproj, fixtures, records, waiting]
 
 type
@@ -247,6 +251,11 @@ proc main*() =
         doAssert f.core.memoryList.records.len == 3, $f.core.memoryList.records.len
         doAssert f.core.memoryList.records[0].path == path, "the newest opened is not first"
         if shots.len > 0: doAssert f.savePng(shots / "file-memory.png"))
+    step("where it is kept said", noop, proc (f: FrameInfo): bool =
+      let words = aboutWords(f.core.recordsFile, f.core.project.doc.name)
+      doAssert f.core.recordsFile == db and "working database of the project " &
+        f.core.project.doc.name & ", kept on this computer at " & db in words, words
+      f.markOf("memory.about").size.x > 0)
     step("what the database holds shown", noop, proc (f: FrameInfo): bool =
       let page = f.core.recordsPage
       page.counted and f.markOf("memory.counts").size.x > 0 and
