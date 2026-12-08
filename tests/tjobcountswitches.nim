@@ -8,14 +8,17 @@
 ## replaced the owner; a stored file was skipped although the add lacked
 ## another file of its row; a new file replaced a row whose files the add all
 ## holds; the second file of a new or replacing add set the row again; a file
-## left out of the list of its add made a replacement; a call with no bin was
+## left out of the list of its add made a replacement; a second file of an
+## owner counted its called pairs again, on the owner or on a called row, or a
+## row reset by a part lost them; a call with no bin was
 ## dropped from the fold;
 ## a fold change was not netted or listed nothing; a sum
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
 
-import std/[algorithm, assertions, tables]
-import viewSEG/core/components
-import viewSEG/core/qualityreport
+import std/[algorithm, assertions, options, tables]
+from parseSEG import SurveyGeometry, SpsFile, SpsRelation, StationKey, TraceKeys, tsLive, addSps,
+  stationKey, hash, `==`
+import viewSEG/core/[components, qualityreport, shotfollow, shotlog]
 import viewSEG/core/records/[jobcounterrors, jobcountrows, jobcountswitches]
 from viewSEG/core/records/queries import ContentId, `==`, `$`
 
@@ -31,11 +34,12 @@ const
 type
   Files = array[4, int] ## How many times each of `Ids` is counted in.
 
-  Model = object         ## One owner row and the rows of the other side it calls.
+  Model = object           ## One owner row and the rows of the other side it calls.
     row, others: Files
-    held: seq[ContentId] ## the files the store holds for the owner
-    reached: bool        ## an earlier file of the add reached the other side
+    held: seq[ContentId]   ## the files the store holds for the owner
+    reached: bool          ## an earlier file of the add reached the other side
     debits: int
+    plans, otherPlans: int ## times the owner's called pairs are in the row and the other side
 
 func row(expected, loaded: int64; rms = 0.0): JobCountRow =
   ## A one-component row: each loaded station gave one live trace.
@@ -61,18 +65,28 @@ proc take(m: var Model; other: JobSwitch; i: int; d: JobDecision) =
   of jraSet:
     m.row = only(i)
     m.held = @[Ids[i]]
-  of jraAdd:
+    m.plans = 1
+  of jraAdd, jraAddPart:
     inc m.row[i]
     m.held.add Ids[i]
+    if d.owner == jraAdd: inc m.plans
   if d.debit:
     inc m.debits
+    dec m.otherPlans
     for j, n in before:
       m.others[j] -= n
   if d.destinations:
-    case destinationAction(other, inFile = true, m.reached)
-    of jraKeep: discard
-    of jraSet: m.others = only(i)
-    of jraAdd: inc m.others[i]
+    case destinationAction(other, inFile = true, m.reached, d.called)
+    of jraKeep:
+      discard
+    of jraSet:
+      m.others = only(i)
+      m.otherPlans = 1
+    of jraAdd:
+      inc m.others[i]
+      inc m.otherPlans
+    of jraAddPart:
+      inc m.others[i]
     m.reached = true
 
 proc main*() =
@@ -99,19 +113,21 @@ proc main*() =
           let write = if owned == jswOverwrite: jraSet else: jraAdd
           doAssert ownerSwitch(kind, switches) == owned
           doAssert destinationSwitch(kind, switches) == other
-          doAssert decide(kind, switches, [], [New], New) ==
-            JobDecision(class: jfcNew, owner: write, destinations: true, fold: jfaAdd)
+          doAssert decide(kind, switches, [], [New], New) == JobDecision(class: jfcNew,
+            owner: write, destinations: true, called: true, fold: jfaAdd)
           # The same bytes: only an overwrite of the other side repairs from them.
-          doAssert decide(kind, switches, [Old], [Old], Old) ==
-            JobDecision(class: jfcDuplicate, destinations: other == jswOverwrite)
+          doAssert decide(kind, switches, [Old], [Old], Old) == JobDecision(class: jfcDuplicate,
+            destinations: other == jswOverwrite, called: other == jswOverwrite)
           # Other bytes, whatever their counts.
           let changed = decide(kind, switches, [Old], [New], New)
           if owned == jswOverwrite:
             doAssert changed == JobDecision(class: jfcReplace, owner: jraSet,
-              destinations: true, debit: other == jswAppend, fold: jfaReplace)
+              destinations: true, called: true, debit: other == jswAppend, fold: jfaReplace)
           else:
-            doAssert changed == JobDecision(class: jfcAppend, owner: jraAdd,
-              destinations: true, fold: jfaAdd)
+            # More data of an owner the row already counts: its called pairs are in.
+            doAssert changed == JobDecision(class: jfcAppend, owner: jraAddPart,
+              destinations: true, called: other == jswOverwrite, fold: jfaAdd),
+              "an appended file counts the called pairs of its owner again"
           doAssert decide(kind, switches, [Old], [Old], Old, earlier = [Old]) ==
             JobDecision(class: jfcDuplicate), "consumed once in a selection"
           doAssert decide(kind, switches, [Old], [Old], Old, freshFold = true).fold == jfaAdd
@@ -121,9 +137,9 @@ proc main*() =
     # One receiver over several files, the default switches (R overwrite, S append).
     let switches = defaultSwitches(jgkReceiver)
     let skip = JobDecision(class: jfcDuplicate)
-    let add = JobDecision(class: jfcAppend, owner: jraAdd, destinations: true, fold: jfaAdd)
-    let replace = JobDecision(class: jfcReplace, owner: jraSet, destinations: true, debit: true,
-      fold: jfaReplace)
+    let add = JobDecision(class: jfcAppend, owner: jraAddPart, destinations: true, fold: jfaAdd)
+    let replace = JobDecision(class: jfcReplace, owner: jraSet, destinations: true, called: true,
+      debit: true, fold: jfaReplace)
     # Day 1 is loaded and the folder of both days is added, in either order.
     doAssert decide(jgkReceiver, switches, [X], [X, B], X) == skip, "day 1 is read again"
     doAssert decide(jgkReceiver, switches, [X], [X, B], B, earlier = [X]) == add,
@@ -182,7 +198,8 @@ proc main*() =
                 let where = $kind & " " & $switches & " stored " & $stored & " order " & $order
                 var decisions: array[bool, seq[JobDecision]]
                 for live in [false, true]:
-                  var m = Model(row: start, others: start, held: stored)
+                  var m = Model(row: start, others: start, held: stored,
+                    plans: ord(stored.len > 0), otherPlans: ord(stored.len > 0))
                   var earlier: seq[ContentId]
                   for i in order:
                     let d = decide(kind, switches, (if live: m.held else: stored), adding, Ids[i],
@@ -200,9 +217,85 @@ proc main*() =
                     doAssert m.others == m.row, "the other side differs from the row: " & where
                   doAssert m.debits == ord(owned == jswOverwrite and other == jswAppend and lacks),
                     "the old share does not come off once: " & where
+                  doAssert m.plans == 1, "the row counts its called pairs " & $m.plans &
+                    " times: " & where
+                  doAssert m.otherPlans == 1, "the other side counts the called pairs " &
+                    $m.otherPlans & " times: " & where
                 doAssert decisions[false] == decisions[true],
                   "the stored set read before the add decides otherwise: " & where
                 if not order.nextPermutation: break
+
+  block expectedOncePerReceiver:
+    # Ten called shots, four recorded on day 1 and six on day 2 (D475). Each
+    # file carries the whole plan. The receiver and every shot count it once.
+    const Shots = 10
+    let receiver = stationKey(20, 1, 0)
+    var shots: seq[Shot]
+    for i in 1 .. Shots:
+      shots.add Shot(timeUtcUs: some(int64(i) * 1_000_000), sourceLine: 5,
+        shotPoint: float64(i), fileNumber: some(int64(i)))
+    let plan = initJobCountPlan(ShotView(rows: shots), [receiver], true)
+    var o = SurveyGeometry()
+    o.addSps(SpsFile(relations: @[SpsRelation(recordType: 'O', fieldRecord: 7,
+      recordIncrement: 1, srcLine: 20, srcPoint: 1, srcIndex: 1, fromChannel: 1,
+      toChannel: Shots, channelIncrement: 1, rcvLine: 5, fromReceiver: 1,
+      toReceiver: float64(Shots), rcvIndex: 1)]))
+
+    proc day(path: string; first, last: int): JobCountRows =
+      var traces: seq[JobTraceObservation]
+      for i in first .. last:
+        traces.add JobTraceObservation(keys: TraceKeys(srcLine: 5, srcPoint: float64(i),
+          rcvLine: 20, rcvPoint: 1, status: tsLive, sensorType: 2, component: 2),
+          shot: queryOfKeys(some(int64(i) * 1_000_000), true, float64(i), 5, float64(i), 1))
+      var b = initJobCountBuild(path)
+      b.addReceiverGather(plan, o, receiver, traces)
+      b.finishJobCountRows(plan)
+
+    let days = [day("day1.sgy", 1, 4), day("day2.sgy", 5, Shots)]
+    for i, loaded in [4'i64, 6]:
+      let counts = days[i].receivers[receiver]
+      doAssert counts.expected == Shots and counts.loaded == loaded and
+        counts.all.traces == loaded, "a file carries the whole plan"
+      doAssert days[i].sources.len == Shots
+    let switches = defaultSwitches(jgkReceiver)
+    for order in [[0, 1], [1, 0]]:
+      var owner: JobStoredRow
+      var sources: Table[int64, JobStoredRow]
+      var held: seq[ContentId]
+      for i in order:
+        let d = decide(jgkReceiver, switches, held, [X, B], Ids[i], held)
+        owner = owner.after(d.owner, days[i].receivers[receiver])
+        for time, counts in days[i].sources:
+          let action = destinationAction(switches.sources, inFile = true,
+            reached = time in sources, d.called)
+          sources[time] = sources.getOrDefault(time).after(action, counts)
+        held.add Ids[i]
+      doAssert owner.counts.expected == Shots,
+        "a receiver over two files expects " & $owner.counts.expected & " of " & $Shots
+      doAssert owner.counts.loaded == Shots and owner.counts.all.traces == Shots
+      doAssert owner.errors == JobRowErrors() and sources.len == Shots
+      for time, stored in sources:
+        doAssert stored.counts.expected == 1, "a called shot expects its receiver " &
+          $stored.counts.expected & " times"
+        doAssert stored.counts.loaded == 1 and stored.errors == JobRowErrors()
+    # The whole job again with both sides overwritten: the reset shots take the
+    # plan from the receiver's first file, known bytes or not.
+    block:
+      let both = JobSwitches(receivers: jswOverwrite, sources: jswOverwrite)
+      var sources: Table[int64, JobStoredRow]
+      var earlier: seq[ContentId]
+      for i in 0 .. 1:
+        let d = decide(jgkReceiver, both, [X, B], [X, B], Ids[i], earlier)
+        doAssert d.owner == jraKeep and d.destinations
+        for time, counts in days[i].sources:
+          let action = destinationAction(jswOverwrite, inFile = true, reached = time in sources,
+            d.called)
+          sources[time] = sources.getOrDefault(time).after(action, counts)
+        earlier.add Ids[i]
+      for time, stored in sources:
+        doAssert stored.counts.expected == 1, "a rebuilt shot expects its receiver " &
+          $stored.counts.expected & " times"
+        doAssert stored.counts.loaded == 1
 
   block reach:
     doAssert destinationAction(jswOverwrite, inFile = false, reached = false) == jraKeep
@@ -210,6 +303,14 @@ proc main*() =
     doAssert destinationAction(jswOverwrite, inFile = true, reached = false) == jraSet
     doAssert destinationAction(jswOverwrite, inFile = true, reached = true) == jraAdd
     doAssert destinationAction(jswAppend, inFile = true, reached = false) == jraAdd
+    # A part adds what it saw. A row reset by this file still takes it whole.
+    doAssert destinationAction(jswAppend, inFile = true, reached = false, called = false) ==
+      jraAddPart
+    doAssert destinationAction(jswOverwrite, inFile = true, reached = true, called = false) ==
+      jraAddPart
+    doAssert destinationAction(jswOverwrite, inFile = true, reached = false, called = false) ==
+      jraSet, "a reset row loses the called pairs of the file that resets it"
+    doAssert destinationAction(jswAppend, inFile = false, reached = true, called = false) == jraKeep
 
   block signedChanges:
     var stored = cleanRow(row(10, 8))
@@ -223,6 +324,9 @@ proc main*() =
     doAssert added.counts.expected == 11 and added.counts.loaded == 9
     doAssert added.errors.loaded == 2
     doAssert rowChange(stored, jraKeep, row(1, 1)) == JobRowChange()
+    let part = stored.after(jraAddPart, row(1, 1))
+    doAssert part.counts.expected == 10 and part.counts.loaded == 9, "a part is expected again"
+    doAssert part.counts.all == added.counts.all and part.errors == added.errors
 
   block fullReplacement:
     # Three called, three supplied: each destination loses exactly its one.

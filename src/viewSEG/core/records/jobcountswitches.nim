@@ -23,7 +23,8 @@ type
   JobRowAction* = enum ## What one stored row takes from a file.
     jraKeep,           ## nothing: the row keeps its value and error
     jraSet,            ## the file's figures replace the row, without error
-    jraAdd             ## the file's figures are added
+    jraAdd,            ## the file's figures are added
+    jraAddPart         ## added without `expected`: the row counts those called pairs already
 
   JobFileClass* = enum ## A file against the owner row it names.
     jfcNew,            ## the row holds no file of its own
@@ -40,6 +41,7 @@ type
     class*: JobFileClass
     owner*: JobRowAction
     destinations*: bool ## the other side's rows take the file, by `destinationAction`
+    called*: bool       ## they take its called pairs too: no earlier file of the owner brought them
     debit*: bool        ## take the replaced file's share (`oldShare`) off the other side
     fold*: JobFoldAction
 
@@ -94,6 +96,10 @@ func decide*(kind: JobGatherKind; switches: JobSwitches; stored, adding: openArr
   ## ones are added, without a debit. When it lacks one, the first file decided
   ## replaces the row, the old share comes off once, and the rest are added,
   ## stored bytes among them.
+  ##
+  ## Every file carries the whole plan of its owner as `expected`, so the called
+  ## pairs are counted once per owner (D475): a file added to a row that holds
+  ## one is a part (`jraAddPart`), and `called` says the same for the other side.
   if file in earlier:
     return JobDecision(class: jfcDuplicate)
   let owned = ownerSwitch(kind, switches)
@@ -103,26 +109,32 @@ func decide*(kind: JobGatherKind; switches: JobSwitches; stored, adding: openArr
   let kept = owned == jswAppend or stored.within(adding, file)
   if kept and file in stored:
     # Only an overwrite of the other side reads known bytes again, to repair it.
-    result = JobDecision(class: jfcDuplicate, destinations: other == jswOverwrite)
+    # The rows reset in this add get the called pairs from the owner's first file.
+    result = JobDecision(class: jfcDuplicate, destinations: other == jswOverwrite,
+      called: other == jswOverwrite and not opened)
   elif stored.len == 0 and not opened:
     result = JobDecision(class: jfcNew, owner: (if owned == jswOverwrite: jraSet else: jraAdd),
-      destinations: true, fold: jfaAdd)
+      destinations: true, called: true, fold: jfaAdd)
   elif kept or opened:
-    result = JobDecision(class: jfcAppend, owner: jraAdd, destinations: true, fold: jfaAdd)
+    result = JobDecision(class: jfcAppend, owner: jraAddPart, destinations: true,
+      called: other == jswOverwrite and not opened, fold: jfaAdd)
   else:
     # Destinations that are overwritten lose the old share with their reset.
-    result = JobDecision(class: jfcReplace, owner: jraSet, destinations: true,
+    result = JobDecision(class: jfcReplace, owner: jraSet, destinations: true, called: true,
       debit: other == jswAppend, fold: jfaReplace)
   if freshFold:
     result.fold = jfaAdd
 
-func destinationAction*(switch: JobSwitch; inFile, reached: bool): JobRowAction =
+func destinationAction*(switch: JobSwitch; inFile, reached: bool; called = true): JobRowAction =
   ## `inFile`: the file calls this row, with or without a trace present.
   ## `reached`: an earlier file of this selection was committed to it. An
-  ## overwrite resets a row at its first reach only.
+  ## overwrite resets a row at its first reach only, and the reset row takes the
+  ## file whole. `called`: the decision's `called`. Without it an added row
+  ## takes the file as a part, its called pairs being counted already.
   if not inFile: jraKeep
   elif switch == jswOverwrite and not reached: jraSet
-  else: jraAdd
+  elif called: jraAdd
+  else: jraAddPart
 
 func finite(x: float64): float64 =
   if x != x or abs(x) == Inf:
@@ -180,8 +192,8 @@ func rowChange*(stored: JobStoredRow; action: JobRowAction; incoming: JobCountRo
     share = JobShare()): JobRowChange =
   ## The signed change `action` gives a row. `share` is taken off an added row
   ## in full, the figures this file credited, even past what the row holds, and
-  ## its errors are charged. A set row ends as `cleanRow(incoming)` and a kept
-  ## row does not change.
+  ## its errors are charged. A part adds everything but `expected`. A set row
+  ## ends as `cleanRow(incoming)` and a kept row does not change.
   case action
   of jraKeep:
     discard
@@ -190,8 +202,10 @@ func rowChange*(stored: JobStoredRow; action: JobRowAction; incoming: JobCountRo
     result = JobRowChange(counts: clean.counts, errors: clean.errors)
     zipRows(result.counts, stored.counts, subtractFrom)
     zipRows(result.errors, stored.errors, subtractFrom)
-  of jraAdd:
+  of jraAdd, jraAddPart:
     result = JobRowChange(counts: incoming, errors: share.errors)
+    if action == jraAddPart:
+      result.counts.expected = 0
     zipRows(result.counts, share.counts, subtractFrom)
 
 func part(total, opportunities: int64; position: Natural): int64 =

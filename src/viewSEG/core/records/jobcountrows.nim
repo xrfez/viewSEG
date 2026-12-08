@@ -292,7 +292,10 @@ proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: Surv
     station: StationKey; traces: openArray[JobTraceObservation]) =
   ## Reduce a part of a sliced receiver gather. O can be loaded or derived.
   ## Every timed reshoot at a called source contributes its own opportunity;
-  ## a row whose time an earlier row holds contributes none.
+  ## a row whose time an earlier row holds contributes none. Each file carries
+  ## its receiver's whole plan as `expected`, on the receiver and on every
+  ## called shot; a receiver split over files has that plan counted once, by
+  ## `jobcountswitches.decide`.
   ## Trace presence requires joined source keys at the matched log station.
   ## Use the same O snapshot for all the parts of a file.
   let receiver = stationKey(station.line, station.point, 0)
