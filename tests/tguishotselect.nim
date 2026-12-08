@@ -22,6 +22,9 @@
 ## applies a map that reads `time` and ignores GPSTB, and clicks Keep if the table asks.
 ## Seen to fail: without that answer, "import did not happen (shot logs 0, ...)".
 ##
+## The map's shot layer is the shot table's. The gate waits for that layer, and a cleared
+## choice names it; the loaded log's layer is not kept beside it.
+##
 ## Seen to fail: with the click choosing the clicked point's own row alone, "the twice-taken
 ## shot chose rows [40]"; with the grid scrolling whatever the option, "the grid scrolled
 ## with Follow the pointer off"; with Only selected ignoring the filter, "the filter did not
@@ -155,7 +158,7 @@ proc runMain() =
     proc remap(f: FrameInfo) =
       f.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: columns())
     step("the columns as they are", remap, proc (f: FrameInfo): bool =
-      result = f.core.survey.findShotLog(f.core.shotLogId(0)) >= 0 and wait > 8 and
+      result = f.core.survey.findShotLog(ShotTableLogId) >= 0 and wait > 8 and
         f.markNames("shotlog.time 0 2026").len > 0)
     proc dragged(f: FrameInfo; a, b: Vec2): bool =
       ## Called each frame of a step from its third: presses at `a`, moves to `b`, lets go.
@@ -261,7 +264,8 @@ proc runMain() =
       f.click(f.markOf("shotlog.filter").centre)
       typed = false, proc (f: FrameInfo): bool =
       if wait == 5 and not typed:
-        f.typeText($((BaseS + int64(Twice.again) * 10) * 1_000_000))
+        # the time cell is the formatted UTC, not the file's raw microseconds
+        f.typeText("00:16:40")
         typed = true
       result = wait > 10 and f.has("shotlog.only 1 of")
       if result:
@@ -271,7 +275,7 @@ proc runMain() =
           "filtering changed the selection")
 
     proc clearRows(f: FrameInfo) =
-      f.apply Command(kind: ckSelectShotRows, shotLogId: f.core.shotLogId(0), shotRows: @[])
+      f.apply Command(kind: ckSelectShotRows, shotLogId: ShotTableLogId, shotRows: @[])
     step("nothing chosen", clearRows, proc (f: FrameInfo): bool =
       result = wait > 6 and f.has("shotlog.only No rows are selected.")
       if result: f.shot("shotselect-empty.png"))
@@ -306,7 +310,8 @@ proc runMain() =
           started = false
         elif overdue(wait, 600, since):
           failed = steps[at].name & " did not happen (shot logs " & $f.core.shotLogCount &
-            ", layers " & $f.core.survey.layers.len & ", map marks " & $f.markNames("map") & ")"
+            ", layers " & $f.core.survey.layers.len & ", only " & $f.markNames("shotlog.only") &
+            ", map marks " & $f.markNames("map") & ")"
           f.shot("shotselect-failed.png")
           f.stop()
     let code = run(RunOptions(openPaths: @[sliced], windowSize: (1920, 1080),
