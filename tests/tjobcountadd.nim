@@ -75,6 +75,10 @@
 ## choice"; without `ended` clearing at all, "a kind change that took effect kept the
 ## choice"; without `leavePreview` dropping `commitSetsKind`, "a kind change that ended
 ## after its project was left took the next project's choice".
+## The two copies of a landed file are given their own modification times, as a copy on
+## Linux has and a copy on Windows has not: seen to fail with the copies given their
+## source's time to the nanosecond (`touch -r`, what a Windows copy keeps), "the add did not
+## hash".
 
 import std/[atomics, math, options, os, strutils, tables, times]
 import parseSEG
@@ -803,7 +807,12 @@ proc door(agent: bool) =
       # two copies of `later` after that add landed: the add counts them, not the landed
       # selection again, and the second copy is found by its hash as the first's content
       let twins = @[dir / "data" / "twin.sgd", dir / "data" / "twin2.sgd"]
-      for t in twins: copyFile(later, t)
+      # each copy its own modification time: a Windows copy keeps its source's, and a file
+      # with a seen content's size, ends and time is that content without a hash
+      for i, t in twins:
+        copyFile(later, t)
+        setLastModificationTime(t, getLastModificationTime(later) +
+          initDuration(seconds = 10 * (i + 1)))
       discard st.requestJobCountPreview(jcQuality, laterInputs, "twins", twins)
       doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
         "the copies' preview did not finish"
