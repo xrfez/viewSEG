@@ -612,6 +612,8 @@ proc main*() =
       st.agent(%*{"kind": "project folder", "folderAction": "add", "folderPath": agentDir})
       st.agent(%*{"kind": "backup database"}) # no project: ignored, nothing written
       st.agent(%*{"kind": "import database"}) # no project: ignored, nothing written
+      st.agent(%*{"kind": "add job counts"}) # no project: ignored, nothing written
+      st.agent(%*{"kind": "clear job counts"}) # no project: ignored, nothing written
       st.agent(%*{"kind": "project crs"})
       st.agent(%*{"kind": "vibrator profile", "vibProfile": {"harmonics": 7}})
       st.agent(%*{"kind": "vibrator weights", "vibWeights": {"holdDownKg": 1000}})
