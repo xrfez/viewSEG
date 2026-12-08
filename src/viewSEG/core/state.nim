@@ -7278,10 +7278,14 @@ proc takeRecords(state: var AppState; m: sink Msg) =
         state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
           state.settings.recordsAgeDays, state.spared)
       if state.lists.takeStatus(st):
+        # the panels are read again only when the lists read differ from the document's
+        let differ = st.stationMoves != state.project.doc.stationMoves or
+          st.traceRules != state.project.doc.traceRules
         state.project.doc.stationMoves = st.stationMoves
         state.project.doc.traceRules = st.traceRules
-        state.followMoves(false)
-        state.followRules(false)
+        if differ:
+          state.followMoves(false)
+          state.followRules(false)
       if st.state == ssUnavailable:
         if not state.recordsSaid:
           state.recordsSaid = true
