@@ -866,6 +866,121 @@ proc unreadableMiddle() =
     discard st.shutdown()
     removeDir(opened.dir)
 
+proc writeListedShot(path: string; time: float64) =
+  ## As `writeShot` (source 1/99, receivers 10/1 .. 10/4), with a second copy of receiver
+  ## 10/1: the first trace joins its listing of index 2, the last one its index 1. The copy
+  ## seen first in the file is the one of index 2.
+  const layout = [(1, 2'i16), (2, 1'i16), (3, 1'i16), (4, 1'i16), (1, 1'i16)]
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+    numSamples: 40, time: time))
+  for c in 0 ..< layout.len:
+    let (p, index) = layout[c]
+    var k = initTraceKeys()
+    k.record = 7
+    k.channel = float64(c + 1)
+    (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, 99.0, 1'i16)
+    (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, float64(p), index)
+    k.intervalUs = 2000
+    k.component = 1
+    k.sensorType = 1
+    var data = newSeq[float32](40)
+    for i in 0 ..< 40: data[i] = float32(sin(float64(i + c + 1) * 0.7))
+    w.writeTrace(k, data)
+  doAssert w.close().len == 0, "file was not written: " & path
+
+proc writeListedSurvey(dir: string): seq[string] =
+  ## As `writeSurvey` (source 1/99, receivers 10/1 .. 10/4), but receiver 10/1 is listed
+  ## twice: index 1 at x=25 first in the file, then index 2 at x=900.
+  let header = SpsHeader(code: "00", description: "SPS format version num.", data: "SPS 2.1;")
+  proc point(kind: SpsPointKind; line, pt, x, y: float64): SpsPoint =
+    SpsPoint(kind: kind, line: line, point: pt, index: 1, code: "G1", easting: x,
+      northing: y, dayOfYear: -1, hour: -1, minute: -1, second: -1)
+  var s, r = SpsFile(headers: @[header])
+  s.points.add point(pkSource, 1, 99, 500, 0)
+  r.points.add point(pkReceiver, 10, 1, 25, 100)
+  var later = point(pkReceiver, 10, 1, 900, 100)
+  later.index = 2
+  r.points.add later
+  for p in 2 .. 4:
+    r.points.add point(pkReceiver, 10, float64(p), float64(p) * 25, 100)
+  var x = SpsFile(headers: @[header])
+  x.relations.add SpsRelation(fieldRecord: 7, recordIncrement: 1, instrumentCode: '1',
+    srcLine: 1, srcPoint: 99, srcIndex: 1, fromChannel: 1, toChannel: 4,
+    channelIncrement: 1, rcvLine: 10, fromReceiver: 1, toReceiver: 4, rcvIndex: 1)
+  result = @[dir / "listed.s", dir / "listed.r", dir / "listed.x"]
+  doAssert writeSps(s, result[0]).len == 0
+  doAssert writeSps(r, result[1]).len == 0
+  doAssert writeSps(x, result[2]).len == 0
+
+proc listedAndStatus() =
+  ## The rows a window add stores for the file it counts on its own pass (`countOne`): a
+  ## shot the log marks not valid credits no receiver row; and where a shot holds two copies
+  ## of one receiver record, listed twice in the survey (index 1 at x 25, index 2 at x 900),
+  ## the fold keeps the copy of the record listed first (x 25), not the copy seen first.
+  ## Seen to fail with the log's status text never read (`countPlan`: receiver 10/1
+  ## "loaded_sources" 2, not 1), and with the fold's receiver row set to 0 (the copy seen
+  ## first decides: the bin of x 900 holds the fold).
+  let dir = tempFolder("tjobcountadd-listed")
+  createDir(dir / "scratch")
+  createDir(dir / "data")
+  let valid = dir / "data" / "valid.sgd"
+  let notValid = dir / "data" / "void.sgd"
+  writeListedShot(valid, 1_700_000_000.0)
+  writeShot(notValid, 1_700_000_100.0)
+  let (validAt, voidAt) = (shotTime(valid), shotTime(notValid))
+  var st = start(dir / "cfg", dir / "job", @[dir / "data"])
+  try:
+    let survey = writeListedSurvey(dir / "data")
+    st.apply Command(kind: ckLoadSurvey, paths: survey)
+    doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
+      "the survey did not load"
+    var sized = st.settings
+    sized.map.foldAlong = 50
+    sized.map.foldAcross = 50
+    st.apply Command(kind: ckSettings, settings: sized)
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let log = ShotView(rows: @[
+      shotlog.Shot(timeUtcUs: some(validAt), sourceLine: 1, shotPoint: 99, status: "1"),
+      shotlog.Shot(timeUtcUs: some(voidAt), sourceLine: 1, shotPoint: 99, status: "0")])
+    var roster: seq[StationKey] = @[]
+    for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    let inputs = newJobCountInputs(log, true, roster, x, o, some(grid.get), dir / "scratch")
+    let sink = st.requestJobCountPreview(jcQuality, inputs, "listed", @[valid, notValid])
+    doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+      "the preview did not finish"
+    doAssert sink != nil and sink.result.jobCounted and sink.result.jobCountsWhy.len == 0,
+      sink.result.jobCountsWhy
+    seedShot(st.recordsFile, validAt)
+    seedShot(st.recordsFile, voidAt, valid = 0)
+    block seedReceivers:
+      # the store writes a receiver's counts onto a row that is already there
+      let db = open(st.recordsFile, RecordsAppId, Migrations)
+      for p in 1 .. 4: db.exec "INSERT INTO job_receiver(line, point) VALUES(10, " & $p & ")"
+    advanceMeta(st.recordsFile, generation = 3, shots = 2)
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+    doAssert st.settled(st.jobCounts.commitRun.applied),
+      "the add did not land: " & st.jobCounts.commitRun.why & " " &
+        $st.jobCounts.commitRun.outcomes
+    block receiverRows:
+      let db = open(st.recordsFile, RecordsAppId, Migrations, dmReadOnly)
+      let loaded = db.scalar("SELECT COALESCE(SUM(loaded_sources), 0) FROM job_receiver " &
+        "WHERE line = 10 AND point = 1")
+      doAssert loaded == 1, "receiver 10/1 stored " & $loaded &
+        " loaded sources, the valid shot's one: the void shot's status was not read"
+    block fold:
+      let bins = storedBins(st.recordsFile)
+      let near = grid.get.binAt((500.0 + 25.0) * 0.5, 50.0)
+      let far = grid.get.binAt((500.0 + 900.0) * 0.5, 50.0)
+      doAssert near >= 0 and bins.getOrDefault(near) > 0,
+        "the trace on 10/1 (x 25) is not in its bin: " & $bins
+      doAssert far < 0 or far notin bins,
+        "the fold went to the bin of the copy seen first (x 900): " & $bins
+  finally:
+    discard st.shutdown()
+    removeDir(dir)
+
 proc main*() =
   installSteps()
   policy()
@@ -874,6 +989,7 @@ proc main*() =
   parkedRows()
   onceEach()
   doors()
+  listedAndStatus()
   noLog()
   voidShot()
   mixedFolder()
