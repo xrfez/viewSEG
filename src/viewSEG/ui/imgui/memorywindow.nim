@@ -154,7 +154,7 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     marks.mark("memory.compact.go")
     if identifying: marks.mark("memory.compact.go.disabled")
     tip(if identifying: IdentifyingWhy else:
-      "Remove what is listed and rebuild the database (a background job; work goes on)")
+      "Remove what is listed and rebuild the database (it starts at once; work goes on)")
     igSameLine(0, -1)
     if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
         false):

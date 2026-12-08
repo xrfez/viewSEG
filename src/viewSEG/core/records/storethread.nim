@@ -854,14 +854,10 @@ proc backupTurn(w: var Worker; q: var Queued) =
 
 proc compactTurn(w: var Worker; q: var Queued) =
   ## Removes what is left of the plan the user was shown, in one write, then vacuums the
-  ## database in place. Refused, and nothing done, while a file open now is still being
-  ## identified (`Request.identifying`), and for a database a write is refused. Once the
-  ## removal has committed, a vacuum that fails still answers `akOk` with how many went
+  ## database in place. Refused, and nothing done, for a database a write is refused. Once
+  ## the removal has committed, a vacuum that fails still answers `akOk` with how many went
   ## (`Compacted.shrinkWhy`): the space was not given back, and that is not "not compacted".
   let i = w.find(q.req.store)
-  if q.req.identifying:
-    w.d.reply(q, q.answerFor(akUnavailable, FileIdentifying))
-    return
   let why = w.whyNot(q.req.store, i, true)
   if why.len > 0:
     w.d.reply(q, q.answerFor(akUnavailable, why))

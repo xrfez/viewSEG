@@ -197,8 +197,6 @@ type
     limit*, offset*: int       ## `rqPage`
     seenBefore*: int64         ## `rqPlan`, `rqCompact`
     spare*: seq[ContentId]     ## `rqCompact`: the contents kept whatever the plan says
-    identifying*: bool
-      ## `rqCompact`: a file open now is still being identified (no content id yet); refused
     projectId*: string         ## `rqBackup`, `rqInspect`: the project the copy must belong to
     truncateWal*: bool         ## `rqClose`: checkpoint TRUNCATE before the connection goes
     dropClose*: bool           ## `rqClose`: give up a close still held; the connection stays
@@ -213,10 +211,7 @@ type
 
   RecordsLook* = object
     ## What a job of the File memory window read of a records database (`mkRecordsInfo`):
-    ## a compaction's outcome when it ran one, then the counts and the compaction plan.
-    compactAsked*: bool ## a compaction was asked for
-    compacted*: Compacted
-    compactWhy*: string ## why the compaction failed; "" when it did not
+    ## the counts and the compaction plan.
     counts*: Counts
     countsWhy*: string ## why the counts could not be read; "" when they were
     plan*: seq[ContentRow] ## what a compaction would remove, the oldest first
@@ -561,16 +556,11 @@ func countsRequest*(store: StoreId): Request =
   ## What `store` holds and the size of its file (`counts`).
   Request(store: store, kind: rqCounts)
 
-const FileIdentifying* = "a file is still being identified: try again when it is ready"
-  ## Why a compaction is refused while a file open now has no content id yet.
-
 func compactRequest*(store: StoreId; planned: seq[ContentId]; seenBefore: int64;
-    spare: seq[ContentId]; identifying = false): Request =
+    spare: seq[ContentId]): Request =
   ## Removes what is left of the plan `planned` (made with `seenBefore`), sparing `spare`,
-  ## then vacuums `store` in place (`compact`, `vacuum`). With `identifying`, refused and
-  ## nothing removed (`FileIdentifying`).
-  Request(store: store, kind: rqCompact, ids: planned, seenBefore: seenBefore, spare: spare,
-    identifying: identifying)
+  ## then vacuums `store` in place (`compact`, `vacuum`).
+  Request(store: store, kind: rqCompact, ids: planned, seenBefore: seenBefore, spare: spare)
 
 func shotsRequest*(store: StoreId): Request =
   ## The whole shot table of `store`, one revision (`readShotTable`).

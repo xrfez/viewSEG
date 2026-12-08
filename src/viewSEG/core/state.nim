@@ -6960,12 +6960,13 @@ func recordsPage*(state: AppState): lent RecordsPage {.inline.} =
   ## What the File memory window shows of the records database itself (`ckLookDatabase`).
   state.recordsPage
 
-func openContents(state: AppState): seq[OpenContent] =
-  ## What this run remembers of each file, as ids (`spareIds` spares them, with what files
-  ## are bound to and park). Wiring only: the spare list is `recordspage`'s.
+func spared(state: AppState): seq[ContentId] =
+  ## What a compaction spares now (`spareIds`): what files are bound to and park, and what
+  ## this run remembers of each file, as ids. Wiring only: the spare list is `recordspage`'s.
+  var open: seq[OpenContent] = @[]
   for r in state.remembered:
-    result.add OpenContent(content: int64(r.content),
-      candidates: r.candidates.mapIt(int64(it.id)))
+    open.add OpenContent(content: int64(r.content), candidates: r.candidates.mapIt(int64(it.id)))
+  spareIds(toSeq(state.bound.keys), toSeq(state.parked.keys), open)
 
 func fileIdentifying*(state: AppState): bool =
   ## Whether a file open now is still being identified: no content id yet
@@ -7264,8 +7265,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
       if st.state in {ssReady, ssReadOnly}:
         state.shotTable.loadShotTable(state.jobs, state.tableAccess)
         state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
-          state.settings.recordsAgeDays, toSeq(state.bound.keys), toSeq(state.parked.keys),
-          state.openContents)
+          state.settings.recordsAgeDays, state.spared)
       if st.state == ssUnavailable:
         if not state.recordsSaid:
           state.recordsSaid = true
@@ -7282,6 +7282,8 @@ proc takeRecords(state: var AppState; m: sink Msg) =
         else: state.lostRecords(i, ans.why)
         return
   of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
+    if m.kind == mkRecordsDone and state.recordsPage.takeCompacted(state.jobs,
+        state.inbox.poster, state.log, state.recordsAccess, m.recAnswer, state.spared): return
     if m.kind == mkRecordsPage and not state.mapCounts.isNil:
       discard state.mapCounts.take(m.recAnswer)
     if m.kind == mkRecordsPage and not state.mapFold.isNil:
@@ -16995,11 +16997,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckFileMemory: state.listMemory()
   of ckLookDatabase:
     state.recordsPage.look(state.jobs, state.inbox.poster, state.log, state.recordsAccess, cmd,
-      state.settings.recordsAgeDays, toSeq(state.bound.keys), toSeq(state.parked.keys),
-      state.openContents)
+      state.settings.recordsAgeDays, state.spared)
   of ckCompactDatabase:
-    state.recordsPage.compact(state.jobs, state.inbox.poster, state.log, state.recordsAccess,
-      cmd, toSeq(state.bound.keys), toSeq(state.parked.keys), state.openContents,
+    state.recordsPage.compact(state.jobs, state.log, state.recordsAccess, cmd, state.spared,
       state.fileIdentifying)
   of ckForgetFiles: state.forgetFiles(cmd)
   of ckHover:

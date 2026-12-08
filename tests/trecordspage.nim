@@ -9,12 +9,16 @@
 ##   says what it frees; the file open now, whose content keeps nothing (seen in a run
 ##   before), is not in it;
 ## - a compaction is refused for an agent, for a plan other than the one shown, while a
-##   job that writes runs, for an empty plan, with no database, and while a file open now
-##   is still being identified, each in words and nothing removed; the store request is
-##   refused the same way; confirmed, it removes the plan, rebuilds the database in place, says
-## so in Messages, and the file open keeps its content; a rebuild that fails after the
-## removal committed says how many files were removed and why the database could not be
-## made smaller, and the removal stays;
+##   job that writes runs or another compaction is under way, for an empty plan, with no
+##   database, and while a file open now is still being identified, each in words and
+##   nothing removed; confirmed, it removes the plan, rebuilds the database in place, says
+##   so in Messages, and the file open keeps its content; a rebuild that fails after the
+##   removal committed says how many files were removed and why the database could not be
+##   made smaller, and the removal stays;
+## - a confirmed compaction is sent at once, never behind a long background job: an old
+##   file in the plan opened straight after the confirm, its hash check held, is looked up
+##   after the compaction, shows no edit the compaction removed, and a kill made on it is
+##   kept;
 ## - the age limit is a setting kept across a restart (365 days to begin with); each open
 ##   of the database with a limit has the plan read by itself, and one holding an older file
 ##   said and offered (a plan by hand never is), nothing removed; with 0 nothing is read by
@@ -29,15 +33,21 @@
 ## jobs not looked at, "a compaction ran beside a job that writes"; with an empty plan not
 ## refused, "an empty plan was compacted"; with the store not compared, "a compaction with
 ## no database was not refused"; with the identifying refusal taken out of `compact`,
-## "a file still being identified was compacted"; with it taken out of `compactTurn`,
-## "the store compacted a file still being identified"; with a failed rebuild answered as
+## "a file still being identified was compacted"; with the refusal of a compaction under
+## way taken out, "a second compaction was sent while one was under way"; with the
+## answer's request not compared, "Compacted the records database: 2 files forgotten"
+## (another answer was taken as the compaction's); with no check of the answer at all, the
+## wait for one compaction ended (other answers were counted as compactions); with the
+## compaction sent by a job of the background lane, as it once was, "the compaction waited
+## behind a background job" and, without that check, "the file shows kills the compaction
+## removed"; with a failed rebuild answered as
 ## `akFailed`, "a failed rebuild was reported as if nothing was removed"; with `autoLook`
 ## not stopping at 0
 ## days, "a plan was made with no age limit"; with the offer not asking for an old file,
 ## "a plan with no file older than the limit was offered"; with a look by hand offered too,
 ## "a look by hand was offered".
 
-import std/[options, os, sequtils, strutils, times]
+import std/[monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, identity, jobs, state]
 import viewSEG/core/store/db
 import viewSEG/core/records/[schema, storeprotocol, storethread]
@@ -48,6 +58,14 @@ var held: Gate ## holds the test's job that writes
 proc failVacuum() {.nimcall, gcsafe, raises: [CatchableError].} =
   ## The next rebuild fails after the removal has committed (`setVacuumHook`).
   raise newException(StoreError, "disk I/O error")
+
+proc beatAt(g: var Gate; ctx: JobContext) =
+  ## `waitAt`, reporting as a long job does, so that its lane is never handed on.
+  let deadline = getMonoTime() + Patience * 2
+  while not g.isOpen:
+    ctx.setPhase "checking traces"
+    doAssert getMonoTime() < deadline, "the gate never opened"
+    sleep 1
 
 proc seed(config: string; n: int; seen: Time): seq[ContentId] =
   ## `n` contents with a kill each, last seen at `seen` at a path of their own, written by a
@@ -85,6 +103,7 @@ proc looked(st: var AppState; by = coWindow) =
   doAssert st.settle(not st.recordsPage.looking and st.recordsPage.pageRevision > before + 1)
 
 proc main*() =
+  installSteps()
   block spare_ids:
     let ids = spareIds([1'i64], [2'i64],
       [OpenContent(content: 3, candidates: @[4'i64])])
@@ -160,9 +179,15 @@ proc main*() =
       doAssert st.settle(not st.jobs.workingOn(writer) and st.jobs.active.len == 0)
       doAssert countsIn(config).contents == 6, "a compaction ran beside a job that writes"
 
+      # another request of the store, answered just before the compaction, is not its answer
+      discard st.recordsAccess.link.send(fenceRequest(st.recordsAccess.store))
       st.apply Command(kind: ckCompactDatabase, planRevision: shown)
       doAssert st.recordsPage.compacting
-      doAssert st.settle(not st.recordsPage.compacting and st.recordsPage.compactions == 1)
+      st.apply Command(kind: ckCompactDatabase, planRevision: shown) # before its answer
+      doAssert st.said("Ignored \"compact records database\": a compaction is under way"),
+        "a second compaction was sent while one was under way"
+      doAssert st.settle(not st.recordsPage.compacting and st.recordsPage.compactions == 1 and
+        not st.recordsPage.looking)
       doAssert st.said("Compacted the records database: 2 files forgotten"), $st.log.mapIt(
         it.text)
       let after = countsIn(config)
@@ -179,8 +204,7 @@ proc main*() =
 
     block still_identifying:
       # the plan is read first (the file is not open, so its old content is in it); then
-      # the file is shown and its identification held: Compact is refused, in the command
-      # and in the store request, and its edits stay
+      # the file is shown and its identification held: Compact is refused and its edits stay
       let home = fx.dir / "ident"
       let path = fx.surveySegy()
       var modified: Time
@@ -189,7 +213,6 @@ proc main*() =
       let open = seedContentWithChoice(home, quickIdentity(path, modified), path,
         getTime() - initDuration(days = 800), none(uint64), edits = kept)
       const phase = "reading its first and last bytes"
-      installSteps()
       var st = start(home)
       st.looked()
       doAssert open in st.recordsPage.plan.mapIt(it.id), "the old content is not in the plan"
@@ -201,23 +224,60 @@ proc main*() =
           "the identification was not held"
         doAssert st.recordState(path) == rsReading and st.fileIdentifying
         st.apply Command(kind: ckCompactDatabase, planRevision: shown)
-        doAssert st.said("Ignored \"compact records database\": " & FileIdentifying),
+        doAssert st.said("Ignored \"compact records database\": " & IdentifyingWhy),
           "a file still being identified was compacted"
-        doAssert not st.recordsPage.compacting and st.recordsPage.compactions == 0
+        doAssert not st.recordsPage.compacting and st.recordsPage.compactions == 0,
+          "an answer that was not the compaction's was taken as it"
         doAssert editsAt(home, path).lists[teKilled] == @[1, 2], "its edits were removed"
         doAssert countsIn(home).contents == 1, "a compaction removed the open file"
-        var planned: seq[ContentId] = @[]
-        for r in st.recordsPage.plan: planned.add r.id
-        let access = st.recordsAccess
-        let ans = access.link.ask(compactRequest(access.store, planned,
-          st.recordsPage.planBefore, @[], identifying = true), 30_000)
-        doAssert ans.kind == akUnavailable and ans.why == FileIdentifying,
-          "the store compacted a file still being identified: " & ans.why
-        doAssert editsAt(home, path).lists[teKilled] == @[1, 2],
-          "the store compacted a file still being identified"
-        doAssert countsIn(home).contents == 1, "the store request removed the open file"
       finally:
         releaseStep(phase)
+      st.shutdown()
+
+    block opened_after_confirm:
+      # a long background job runs (not one that writes), Compact is confirmed, and an old
+      # file with kills, in the plan, is opened at once, its hash check held: its lookup comes
+      # after the compaction, so it opens as it is on disk; what it shows is what the
+      # database keeps, and a kill made on it is kept
+      let home = fx.dir / "behind"
+      let path = fx.surveySegy()
+      var modified: Time
+      var kept = EditLists()
+      kept.lists[teKilled] = @[1, 2]
+      let old = seedContentWithChoice(home, quickIdentity(path, modified), home / "moved.sgy",
+        getTime() - initDuration(days = 800), some(fullHash(path)), edits = kept)
+        # seen at another path: the open checks it by its hash, and that is held
+      const hashing = "reading every byte"
+      var st = start(home)
+      st.looked()
+      doAssert old in st.recordsPage.plan.mapIt(it.id), "the old content is not in the plan"
+      held.close()
+      holdStep(hashing)
+      let quality = st.jobs.submit(JobSpec(title: "Trace quality", lane: jlBackground),
+        proc (ctx: JobContext) {.gcsafe.} = held.beatAt(ctx))
+      try:
+        st.apply Command(kind: ckCompactDatabase, planRevision: st.recordsPage.planRevision)
+        doAssert st.recordsPage.compacting, "the compaction was refused"
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.recordState(path) in {rsNew, rsConfirmed} or
+          inStep(hashing).len == 1),
+          "the file was not identified: " & $st.recordState(path)
+        doAssert st.settle(not st.recordsPage.compacting),
+          "the compaction waited behind a background job"
+      finally:
+        held.open()
+        releaseStep(hashing)
+      doAssert st.settle(not st.jobs.workingOn(quality) and st.jobs.active.len == 0 and
+        not st.recordsPage.looking and st.decided(path))
+      doAssert st.recordsPage.compactions == 1 and st.said("1 file forgotten"),
+        $st.log.mapIt(it.text)
+      doAssert editsAt(home, path).lists[teKilled].len == 0, "the plan was not removed"
+      doAssert not st.hasEditAt(path, 1, teKilled) and not st.hasEditAt(path, 2, teKilled),
+        "the file shows kills the compaction removed"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+        edited: @[st.sessions[0].base + 3], on: true)
+      doAssert st.settle(st.allWritten and editsAt(home, path).lists[teKilled] == @[3]),
+        "a kill made after the compaction was not kept: " & dumpRows(home)
       st.shutdown()
 
     block vacuum_fails:
@@ -232,7 +292,8 @@ proc main*() =
       setVacuumHook(failVacuum)
       try:
         st.apply Command(kind: ckCompactDatabase, planRevision: shown)
-        doAssert st.settle(not st.recordsPage.compacting and st.recordsPage.compactions == 1)
+        doAssert st.settle(not st.recordsPage.compacting and st.recordsPage.compactions == 1 and
+          not st.recordsPage.looking)
         doAssert st.said("2 files removed; the database could not be made smaller: " &
           "disk I/O error"), "a failed rebuild was reported as if nothing was removed"
         doAssert not st.said("was not compacted"),

@@ -2083,15 +2083,18 @@ every file not seen for the age limit with what is kept of it, and every file th
 nothing, but never a file open now nor one a job's file holds, and the space it gives back
 at least. **Compact...** lists those that keep something (by name, with what is kept) and
 asks first; Compact then removes what the plan still names (a file opened or edited since
-stays), rebuilds the database in place to give the space back (a background job: work goes
-on), and Messages says how many files were forgotten and the size before and after. When
+stays), rebuilds the database in place to give the space back, and Messages says how many
+files were forgotten and the size before and after. It starts at once, never waiting
+behind a job such as quality control: a file opened after you confirm is opened after the
+compaction (as it is on disk when the compaction removed it), and work goes on meanwhile. When
 the files were removed but the database could not be rebuilt smaller, Messages says how
 many were removed and why the space was not given back, never that nothing was compacted.
 It is
 refused while a file open now is still being identified (its content is not known yet):
 Compact... is dimmed, and the reason is "a file is still being identified: try again when
 it is ready". It is also refused while a job that writes runs (an import, a backup, a
-slice), and an agent cannot run it. The age limit is a setting, edited at the window's foot
+slice) or a compaction is under way, and an agent cannot run it. The age limit is a
+setting, edited at the window's foot
 (**days: the age limit for
 compacting**, 365 to begin with, kept in `settings.nif` as `recordsAgeDays`): each time the
 records database opens, the plan is read for it, and when it holds a file not seen for that
