@@ -21,7 +21,9 @@
 ## was read"); without its `held.read` check, "a capture that could not read the job tables
 ## was not refused". With the landed add's selection kept staged, "the add after a landed
 ## add committed that selection again"; with `findContent` making a content without its
-## lookup and hash, "a copy of a remembered file was made another content".
+## lookup and hash, "a copy of a remembered file was made another content". Without
+## `beginAdd`'s busy check, "an add during a capture was not refused"; without
+## `ensureGrid` reusing the stored grid, "the later commit's bins are not on the stored grid".
 ## Without the agent's add ask, "an agent confirmed the add itself".
 ## Without the agent's clear ask, "an agent confirmed the clear itself".
 ## Without the cancel check before each ask (`runAdd`), "a cancel after the ask
@@ -552,7 +554,10 @@ proc door(agent: bool) =
         "the later add did not land: " & st.jobCounts.commitRun.why
       let kept = storedGrid(records)
       doAssert kept.rows == 1 and kept.id == gridId, "a later commit stored another grid"
-      doAssert kept.bins > 0, "the later commit wrote no bins"
+      var laterBins = 0'i64
+      for _, fold in laterSink.result.jobCounts.fold.bins: laterBins += fold
+      doAssert kept.bins == stored.bins + laterBins, "the later commit's bins are not on the " &
+        "stored grid: " & $kept.bins & " not " & $stored.bins & " + " & $laterBins
       doAssert foldFinds(records, kept.id), "the later fold was not found"
       # two copies of `later` after that add landed: the add captures them, not the landed
       # selection again, and the second copy is found by its hash as the first's content
@@ -561,7 +566,15 @@ proc door(agent: bool) =
       discard st.requestJobCountPreview(jcQuality, laterInputs, "twins", twins)
       doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
         "the copies' preview did not finish"
+      # held while it hashes the first copy: another add is refused, not a second capture
+      holdStep("reading every byte")
       st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+      doAssert st.settled(inStep("reading every byte").len == 1), "the capture did not hash"
+      let busy = st.log.nextSerial
+      st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+      let refused = st.said(busy, "job counts are being committed")
+      releaseStep("reading every byte")
+      doAssert refused, "an add during a capture was not refused"
       doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0 and
         st.jobCounts.commitRun.outcomes.len > 0 and
         st.jobCounts.commitRun.outcomes[0].path != later),
