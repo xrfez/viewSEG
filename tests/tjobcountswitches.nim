@@ -154,7 +154,8 @@ proc main*() =
         "the same set is counted again"
     for file in [X, B]:
       doAssert decide(jgkReceiver, switches, [X, B], [X, B, C], file) == skip
-    doAssert decide(jgkReceiver, switches, [X, B], [X, B, C], C) == add, "a grown set is not added to"
+    doAssert decide(jgkReceiver, switches, [X, B], [X, B, C], C) == add,
+      "a grown set is not added to"
     doAssert decide(jgkReceiver, switches, [X, B], [B], B) == replace,
       "a part of the stored set alone is skipped as known"
     # The add lacks a stored file: the first decided replaces, whichever it is.

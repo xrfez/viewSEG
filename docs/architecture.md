@@ -119,23 +119,38 @@ Nothing calls it yet.
 
 ## Job count switches
 
-`core/records/jobcountswitches` says what one file does to the stored rows, from the two
-append or overwrite switches, the files the owner row was counted from and the files the add
-holds for that owner (confirmed content ids), and gives the changes as signed values. A shot
-gather owns its source row, a sliced receiver gather its receiver row. Bytes already counted
-are skipped, except that an overwrite of the other side reads them again to repair it. Such
-an overwrite resets a row at its first reach in a selection and leaves rows it never reaches.
-The files one add holds for a receiver sum up, in any order: when the add holds every file the
-row was counted from, only the new ones are added, and when it lacks one, the first file
-replaces the row and the rest are added. A shot's file overwrites its shot, so a later file
-of the same shot replaces the earlier one and takes its share off again. Each file carries the whole plan of its owner, so a
-file added to a row that already holds one adds what it saw and not the called pairs again,
-on the owner and on the rows it calls. When other bytes replace an owner, the
-old file's share comes off the appended rows and fold bins in full, not clamped to what a row
-holds: exactly where the totals determine it, otherwise as whole units spread over the calls
-it is given, so those calls add back to the owner, with the rate added to the errors.
-A call with no bin is counted as not binned, not dropped. A row keeps a signed estimated
-balance. Nothing calls it yet.
+`core/records/jobcountswitches` says what one file does to the stored rows and gives the
+changes as signed values. A shot gather owns its source row, a sliced receiver gather its
+receiver row, and the rows on the other side that the file calls are its destinations. Each
+side has an append or overwrite switch.
+
+`decide` is asked per owner row with two sets of confirmed content ids: every file the row
+was counted from and every file the add holds for that owner. The answer does not depend on
+the order of the files, nor on whether the stored set is read before the add or between two
+of its files.
+
+- Append on the owner's side: a stored file is skipped and any other is added to the row.
+- Overwrite, a receiver: the files of the add sum up and the row ends as that sum. The same
+  set is skipped. A set grown by new files adds only those, with no debit. An add that lacks
+  a file the row holds, one part of the stored set alone included, replaces: its first file
+  sets the row, the old share comes off once and the rest are added.
+- Overwrite, a shot: a shot gather overwrites its shot. Only the one file the row was counted
+  from is skipped. A later file of the same shot in one add replaces the earlier one, whose
+  share comes off the rows and bins that add wrote.
+
+Bytes already counted are read again only when the other side is overwritten, to repair it.
+Such an overwrite resets a row at its first reach in a selection and leaves rows it never
+reaches. Every file carries the whole plan of its owner as `expected`, so the called pairs
+are counted once per owner: a file added to a row that already holds one adds what it saw
+and not the called pairs again, on the owner and on the rows it calls. A receiver with ten
+called shots, four in one file and six in another, expects ten, and each of those shots
+expects it once.
+
+When other bytes replace an owner, the old file's share comes off the appended rows and fold
+bins in full, not clamped to what a row holds: exactly where the totals determine it,
+otherwise as whole units spread over the calls it is given, so those calls add back to the
+owner, with the rate added to the errors. A call with no bin is counted as not binned, not
+dropped. A row keeps a signed estimated balance. Nothing calls it yet.
 
 ## Trace panels and their roles
 

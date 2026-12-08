@@ -14,8 +14,9 @@ type
   JobGatherKind* = enum ## The gathers a project counts.
     jgkShot, jgkReceiver
 
-  JobSwitch* = enum
-    jswAppend, jswOverwrite
+  JobSwitch* = enum ## The append or overwrite choice of one side of an add (D323).
+    jswAppend,      ## the file's figures are added to what the rows of that side hold
+    jswOverwrite    ## an owner row ends as the add's files, another row is reset at its first reach
 
   JobSwitches* = object ## The two choices of an add.
     receivers*, sources*: JobSwitch
@@ -32,10 +33,10 @@ type
     jfcReplace,        ## other bytes that overwrite what the row holds
     jfcAppend          ## other bytes, added to the files the row holds
 
-  JobFoldAction* = enum
-    jfaSkip,   ## the bins stay
-    jfaAdd,    ## add the file's bins
-    jfaReplace ## take the replaced file's share off and add the file's bins
+  JobFoldAction* = enum ## What one file does to the stored fold bins, by `foldChange`.
+    jfaSkip,            ## the bins stay: the file's fold is in already
+    jfaAdd,             ## add the file's bins
+    jfaReplace          ## take the replaced file's share off and add the file's bins
 
   JobDecision* = object ## What one file does for one owner row.
     class*: JobFileClass
