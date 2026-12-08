@@ -6,7 +6,9 @@
 ## `job_source` has none. A shot whose station is in the X file gets
 ## `template_receivers` 96, one that is not gets 0, whether the log is stored
 ## before the survey or after it. Closing and opening the project does not
-## double the rows. Clear survey deletes the receiver rows and sets the totals
+## double the rows, and brings back the shot table (no log is loaded: the table is
+## the log's only home); seen to fail: with the table's read at open left out, the
+## reopen never settled. Clear survey deletes the receiver rows and sets the totals
 ## NULL; the shot-log rows and their valid flags stay. Close waits for a queued fill.
 ##
 ## An import of `.s` and `.r` only (no X, no O) provides 96 receiver rows
@@ -1119,9 +1121,13 @@ proc main*() =
       d.exec "UPDATE job_source SET valid=0"
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
+    # the shot table is the log's only home (D386): no log is loaded, the table is read
     doAssert again.settle(again.inProject and again.project.survey == srLoaded and
-      again.shotLogCount == 1 and not again.oFileRunning and again.jobs.active.len == 0),
+      again.shotTableView != nil and not again.oFileRunning and again.jobs.active.len == 0),
       "the project did not come back with its survey"
+    doAssert again.shotLogCount == 0, "reopening loaded a shot log"
+    doAssert again.shotTableView.view.rows.len == 2,
+      "the shot table did not come back with its 2 shots"
     doAssert again.surveyInEffect, "the survey map was not restored"
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver WHERE point=101") == 0,
       "reopening recreated deleted receivers"
