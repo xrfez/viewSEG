@@ -6503,6 +6503,21 @@ proc checkingWords*(state: AppState; path: string): string =
         "the files remembered of its size and first and last bytes"
   else: result = ""
 
+proc editsWriteWait*(state: AppState; path: string): string =
+  ## Why an edit of open file `path` waits for a write of its own; "" when none is in flight.
+  let i = state.rememberedAt(path)
+  if i < 0: return ""
+  let r = state.remembered[i]
+  let writing = r.making != NoRequest or (r.state == rsConfirmed and int64(r.content) in
+    state.bound and state.bound[int64(r.content)].writing != NoRequest)
+  if writing: r.path.extractFilename & " is being written: its edits are going to the " &
+    "records database" else: ""
+
+proc editsWaitWords(state: AppState; path: string): string =
+  ## What the edits of open file `path` wait for, a check or a write of its own; "" for neither.
+  result = state.checkingWords(path)
+  if result.len == 0: result = state.editsWriteWait(path)
+
 proc refusesEdits(state: var AppState; cmd: Command; path: string): bool =
   ## Refuses, with words, an edit of the open file at `path` while what is remembered of it is
   ## not decided (`editsChecking`): an edit made on a base that may still change is never right.
@@ -8614,7 +8629,7 @@ proc editGather(state: var AppState; cmd: Command; i, k: int) =
   for look in state.gatherSources.sourcesOf(state.sessions[i].path):
     let r = state.rememberedAt(look.path)
     facts.add SourceFacts(opened: r >= 0, same: r >= 0 and state.showsOpen(look),
-      wait: state.checkingWords(look.path))
+      wait: state.editsWaitWords(look.path))
   let dt = if state.panels[k].laidOut and not state.panels[k].layout.noInterval:
     state.panels[k].layout.dtMs else: 0.0
   let why = state.gatherEdits.ask(cmd, state.sessions[i], state.gatherSources.sourcesOf(
@@ -8625,6 +8640,9 @@ proc takeGatherChecked(state: var AppState; m: Msg) =
   ## The source files of an edit asked on a receiver gather were read again: the edit is made
   ## in them (`gatheredits.take`); its kept edits go to the records database in ONE request,
   ## each file open in this run bound as for its own write (`writeEdits`, `makeContent`).
+  ## An agent's edit is not written, as an agent's edit of one file is not (`keeps` is the
+  ## window only; the level does not keep a trace edit; `stores` is not used). A file whose
+  ## kept edits are unchanged since they were last written is left out of the request.
   let key = state.gatherEdits.plannedFor(m.job)
   let looks = state.gatherSources.sourcesOf(key)
   var keys, paths: seq[string]
@@ -8633,6 +8651,7 @@ proc takeGatherChecked(state: var AppState; m: Msg) =
   if said.len > 0: state.log.add(if paths.len > 0: sevInfo else: sevWarning, "receiver gather", said)
   for p in paths: state.editsChanged(p)
   if paths.len == 0 or not state.recordsOn or state.importHold: return
+  if not state.gatherEdits.writesKept: return
   var opened = newSeq[OpenedWrite](looks.len)
   for f, look in looks:
     let r = state.rememberedAt(look.path)
@@ -8643,7 +8662,8 @@ proc takeGatherChecked(state: var AppState; m: Msg) =
     elif r >= 0 and state.remembered[r].state == rsConfirmed and c in state.bound and
         not state.bound[c].unreadable and state.bound[c].writing == NoRequest:
       opened[f] = OpenedWrite(kind: okBound, content: ContentId(c),
-        revision: state.bound[c].revision, extra: state.bound[c].extra)
+        revision: state.bound[c].revision, extra: state.bound[c].extra,
+        savedRev: state.bound[c].savedRev)
   var entries: seq[WriteEntry]
   let ops = state.gatherEdits.writeOps(paths, looks, keys, opened, state.edits, entries)
   let id = if ops.len == 0: NoRequest
@@ -8690,13 +8710,17 @@ func gatherSteps*(state: AppState; path: string): tuple[undo, redo: string] {.in
   ## What Undo and Redo on receiver gather `path` act on, in words; "" for nothing.
   (state.gatherEdits.undoText(path), state.gatherEdits.redoText(path))
 
+func gatherWrites*(state: AppState): int {.inline.} =
+  ## How many gather write requests were handed to the records database.
+  state.gatherEdits.writesSent
+
 func gatherEditsWait*(state: AppState; path: string): string =
   ## Why no edit can be made on receiver gather `path` now: an edit on a gather under way, or a
-  ## source file of it open in this run being checked; "" when one can.
+  ## source file of it open in this run being checked or written; "" when one can.
   if state.gatherSources.sourcesOf(path).len == 0: return ""
   result = state.gatherEdits.busy
   for r in 0 ..< state.remembered.len: # (the files open in this run: few, the sources many)
-    let words = if result.len > 0: "" else: state.checkingWords(state.remembered[r].path)
+    let words = if result.len > 0: "" else: state.editsWaitWords(state.remembered[r].path)
     if words.len > 0 and state.gatherSources.sourcesOf(path).anyIt(
         it.path == state.remembered[r].path): result = words
 

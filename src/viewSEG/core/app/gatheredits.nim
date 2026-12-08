@@ -11,10 +11,11 @@
 ## and make it again in every file, refused, naming the file, when a file has a newer step
 ## (`newestUndoIs`, `newestRedoIs`). The step's kept edits go to the store in ONE request
 ## (`writeOps`, `Request.whole`): another program's write to any of the files first refuses
-## the whole edit, nothing written, and the step is taken back in every file (`taken`). A file
-## that has no content in the records database yet gets one in the same request. With the
-## records database unavailable, the edits are kept for this session only, as for a file edited
-## alone.
+## the whole edit, nothing written, and the step is taken back in every file (`taken`), a file
+## whose edits are for this session only included. A file that has no content in the records
+## database yet gets one in the same request. An agent's edit is not written, as an agent's
+## edit of one file is not (`keeps` is the window only). With the records database unavailable,
+## the edits are kept for this session only, as for a file edited alone.
 ##
 ## Reverse polarity of all traces on a gather reverses every gathered trace in its own file
 ## (a trace's own reversal, so that it shows reversed whatever its file's reverse-all); Clear all
@@ -50,6 +51,7 @@ type
     content*: ContentId ## `okBound`
     revision*: int64    ## `okBound`: its edits row's revision as last known (0: no row)
     extra*: string      ## `okBound`: what a later version wrote in its row
+    savedRev*: int      ## `okBound`: the `keptRevision` the row holds; -1: to be written
 
   Act = enum
     gaEdit ## an edit made
@@ -76,6 +78,7 @@ type
     content: ContentId
     revision: int64
     extra: string
+    savedRev: int ## the `keptRevision` last written
 
   WriteEntry* = object
     ## One file of a gather step's write.
@@ -91,6 +94,8 @@ type
     gather: string
     tag: int
     act: Act
+    keep: bool             ## kept with the files; an agent's step is not written
+    files: seq[WriteEntry] ## every file of the step, written or not
     entries: seq[WriteEntry]
 
   Written* = object
@@ -108,6 +113,7 @@ type
     binds: Table[string, SourceBind] ## by path: source files not open, as last written
     writes: Table[uint64, GatherWrite] ## by request id
     nextTag: int
+    sent: int ## gather write requests handed over
     made: GatherWrite ## the step `take` made, undid or made again last (its write to be sent)
 
 func names(paths: openArray[string]): string =
@@ -328,17 +334,21 @@ proc take*(ge: var GatherEdits; job: JobId; m: Msg; looks: openArray[SourceLook]
         return (if undo: "Not undone: " else: "Not redone: ") & path.extractFilename &
           " has a newer edit step of its own (" & (if undo: "undo" else: "redo") &
           " it there first). Nothing was changed in any file."
-    for k in stepKeys:
+    var stepFiles: seq[WriteEntry]
+    for n, k in stepKeys:
+      stepFiles.add WriteEntry(path: stepPaths[n], key: k)
       discard (if undo: edits[k].undo(keep) else: edits[k].redo(keep))
     if undo: h.redos.add h.undos.pop() else: h.undos.add h.redos.pop()
     paths = step.paths
-    ge.made = GatherWrite(gather: p.gather, tag: step.tag, act: if undo: gaUndo else: gaRedo)
+    ge.made = GatherWrite(gather: p.gather, tag: step.tag, act: if undo: gaUndo else: gaRedo,
+      keep: keep, files: stepFiles)
     ge.history[p.gather] = h
     return (if undo: "Undone on the receiver gather: " else: "Redone on the receiver gather: ") &
       step.said & "."
   else: discard
   inc ge.nextTag
   var step = GatherStep(tag: ge.nextTag)
+  var stepFiles: seq[WriteEntry]
   for f in 0 ..< min(p.traces.len, looks.len):
     if p.traces[f].len > 0:
       let k = keys[f]
@@ -347,10 +357,12 @@ proc take*(ge: var GatherEdits; job: JobId; m: Msg; looks: openArray[SourceLook]
         if editOne(e[], p, p.traces[f], keep) > 0:
           e[].noteStep(step.tag)
           step.paths.add looks[f].path
+          stepFiles.add WriteEntry(path: looks[f].path, key: k)
   if step.paths.len == 0: return "Nothing changed: the traces were so already."
   step.said = sayOf(p.cmd, step.paths.len)
   paths = step.paths
-  ge.made = GatherWrite(gather: p.gather, tag: step.tag, act: gaEdit)
+  ge.made = GatherWrite(gather: p.gather, tag: step.tag, act: gaEdit, keep: keep,
+    files: stepFiles)
   h.undos.add step
   h.redos.setLen 0
   ge.history[p.gather] = h
@@ -365,7 +377,9 @@ proc writeOps*(ge: GatherEdits; paths: seq[string]; looks: openArray[SourceLook]
   ## each file's kept edits as they are now: ONE request (`noteSent`). `looks` are the
   ## gather's source files, `keys` their keys in `edits`, and `opened` how each is written when
   ## it is open in this run (`okSession` for one that is not open). A file whose edits are for
-  ## this session only gets no write; one with no content gets it made with its edits.
+  ## this session only gets no write; one with no content gets it made with its edits. A file
+  ## whose kept edits are unchanged since they were last written is left out, so a write does
+  ## not bump the revision another viewSEG read. The caller sends nothing for an agent's step.
   let now = nsOf(getTime())
   var want = initHashSet[string]()
   for p in paths: want.incl p
@@ -377,25 +391,30 @@ proc writeOps*(ge: GatherEdits; paths: seq[string]; looks: openArray[SourceLook]
         (entry.sent, entry.sentRev) = (e.kept, e.keptRevision)
       let o = opened[f]
       if o.kind == okBound:
+        if entry.sentRev == o.savedRev or (o.revision == 0 and entry.sent.isEmpty): continue
         entry.opened = true
         entry.content = o.content
         result.add editsOp(o.content, o.revision, entry.sent, now, o.extra)
         entries.add entry
       elif o.kind == okNew:
+        if entry.sent.isEmpty: continue
         (entry.opened, entry.make) = (true, true)
         result.add makeOp(look.identity.size, look.identity.quick, none(uint64), look.traces,
           now, look.path, look.path.extractFilename, nsOf(look.modified), entry.sent)
         entries.add entry
       elif o.kind == okSession and look.path in ge.binds:
         let b = ge.binds[look.path]
+        if entry.sentRev == b.savedRev: continue
         entry.content = b.content
         result.add editsOp(b.content, b.revision, entry.sent, now, b.extra)
         entries.add entry
       elif o.kind == okSession and look.standing == ssRemembered:
+        if entry.sent == look.lists and entry.sentRev == 0: continue
         entry.content = look.content
         result.add editsOp(look.content, look.revision, entry.sent, now)
         entries.add entry
       elif o.kind == okSession and look.standing == ssNothing:
+        if entry.sent.isEmpty: continue
         entry.make = true
         result.add makeOp(look.identity.size, look.identity.quick, none(uint64), look.traces,
           now, look.path, look.path.extractFilename, nsOf(look.modified), entry.sent)
@@ -406,10 +425,20 @@ proc noteSent*(ge: var GatherEdits; id: RequestId; entries: sink seq[WriteEntry]
   var w = ge.made
   w.entries = entries
   ge.writes[uint64(id)] = w
+  inc ge.sent
 
 func writing*(ge: GatherEdits; id: RequestId): bool {.inline.} =
   ## Whether request `id` is a gather step's write.
   uint64(id) in ge.writes
+
+func writesKept*(ge: GatherEdits): bool {.inline.} =
+  ## Whether the step `take` made last is kept with the files. An agent's is not, and is not
+  ## written, as an agent's edit of one file is not (`keeps` is the window only).
+  ge.made.keep
+
+func writesSent*(ge: GatherEdits): int {.inline.} =
+  ## How many gather write requests were handed over.
+  ge.sent
 
 proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits];
     said: var string): Written =
@@ -436,8 +465,7 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
     return
   if who.len > 0:
     result.refused = true
-    for i, entry in w.entries:
-      let k = entry.key
+    template takeBack(k: string) =
       if k in edits:
         case w.act
         of gaEdit: discard edits[k].withdraw(w.tag)
@@ -445,6 +473,14 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
           if edits[k].newestRedoIs(w.tag): discard edits[k].redo()
         of gaRedo:
           if edits[k].newestUndoIs(w.tag): discard edits[k].undo()
+    var written = initHashSet[string]()
+    for entry in w.entries: written.incl entry.key
+    for entry in w.files:
+      if entry.key notin written: takeBack(entry.key)
+    for i, entry in w.entries:
+      let k = entry.key
+      if k in edits:
+        takeBack(k)
         if not entry.opened and i < ans.results.len:
           # (a file not open: what another program kept is what it shows now)
           let r = ans.results[i].edits
@@ -453,7 +489,8 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
             var outside = 0
             edits[k].adopt(r.stored.get.toEditLists(problems, high(int), outside))
             ge.binds[entry.path] = SourceBind(content: entry.content,
-              revision: r.stored.get.revision, extra: r.stored.get.extra)
+              revision: r.stored.get.revision, extra: r.stored.get.extra,
+              savedRev: edits[k].keptRevision)
           elif r.outcome == ewGone: ge.binds.del entry.path
     if w.gather in ge.history:
       template h: untyped = ge.history[w.gather]
@@ -473,4 +510,4 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
       let r = ans.results[i]
       let content = if e.make: r.id else: e.content
       ge.binds[e.path] = SourceBind(content: content, revision: r.edits.revision,
-        extra: ge.binds.getOrDefault(e.path).extra)
+        extra: ge.binds.getOrDefault(e.path).extra, savedRev: e.sentRev)

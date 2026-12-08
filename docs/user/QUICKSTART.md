@@ -2327,16 +2327,19 @@ Undo in a file opened alone takes back its part only. Before an edit is made, th
 last bytes of every file it touches are read again in one job: a file that changed on disk
 since the gather read it refuses the whole edit, and Messages names it (gather again). The
 edit controls are off, saying why on hover, while a file of the gather open in this session
-is being checked, and while an edit made on a gather is checked or written. An edit is refused
-too, naming the file, for a file whose remembered edits are not shown because it is not yet
-known to be the same content (open it to have it checked: the check of every byte starts
-when you open it, never for each file of a gather) or because it changed on disk. What every
-file keeps is written to the records database in one go, all or nothing (a file with nothing
-remembered yet is added in the same write): when another viewSEG changed one of the files'
-edits first, nothing is written, the edit is taken back in every file, and Messages names that
-file; the gather then shows that file's edits as they are kept now. When the records database
-cannot be opened, the edit is kept for this session only, as an edit made in a file. An
-agent's edit on a gather, as on a file, is for this session only. Station moves, auxiliary
+is being checked or its edits are being written, and while an edit made on a gather is checked
+or written. An edit is refused too, naming the file, for a file whose edits are being written,
+for a file whose remembered edits are not shown because it is not yet known to be the same
+content (open it to have it checked: the check of every byte starts when you open it, never
+for each file of a gather) or because it changed on disk. What every file keeps is written to
+the records database in one go, all or nothing (a file with nothing remembered yet is added in
+the same write): when another viewSEG changed one of the files' edits first, nothing is
+written, the edit is taken back in every file, and Messages names that file; the gather then
+shows that file's edits as they are kept now. A file whose edits are for this session only
+keeps its part of that step; if the write is refused, that file's step is taken back too.
+When the records database cannot be opened, the edit is kept for this session only, as an edit
+made in a file. An agent's edit on a gather, as on a file, is for this session only and is not
+written to the records database, at every agent level. Station moves, auxiliary
 marks and **Treat as** are not made on a gather: show the file itself for those.
 
 **First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces

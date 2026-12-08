@@ -21,6 +21,12 @@
 ##   a content each in the one request; with the records database unavailable, the edit is
 ##   kept for the session.
 ##
+## Seen to fail: with an agent's gather edit written (the send not skipped when `keeps` is
+## false), "an agent's gather edit sent a write"; with a file left out of `taken`, "the
+## session-only file is taken back too"; with a write in flight not refused before the edit,
+## "being written"; with an unchanged list written, "unchanged lists are written", "an
+## unchanged bound file is written", "an empty new file is written", "an unchanged bound file
+## not open is written" or "a file with nothing kept is written".
 ## Seen to fail: with every gather edit refused as before (`GatherReadOnly` in `editTraces`),
 ## the program's first edit on the gather, "the gather's edit controls are on while its edit
 ## is checked" (no check began); with `noteStep` giving no tag, "Undone" (the undo
@@ -35,13 +41,16 @@
 ## content"; with `editsWaitTip` not asking the
 ## gather, "the gather's edit controls are on while its edit is checked".
 
-import std/[monotimes, options, os, sequtils, strutils, tables, times]
+import std/[atomics, monotimes, options, os, sequtils, strutils, tables, times]
+import std/importutils
 import parseSEG
 import viewSEG/core/[command, edits, identity, inbox, jobs, receivergather, session, state]
 import viewSEG/core/app/[gatheredits, gathersources]
 import viewSEG/core/records/[queries, storeprotocol, storethread]
 import viewSEG/view/editwait
 import utils/[fixtures, gatherfiles, records, waiting]
+
+privateAccess(AppState)
 
 const
   Samples = 16
@@ -190,10 +199,85 @@ proc module(dir: string) =
     let made = Answer(request: RequestId(42), kind: akOk, results: @[WriteResult(id: ContentId(9),
       done: true, edits: EditsWrite(outcome: ewWritten, revision: 1))])
     discard ge.taken(made, edits, said)
+    var held: seq[WriteEntry]
+    let skipped = ge.writeOps(@[paths[1]], remembered, paths, opened, edits, held)
+    doAssert skipped.len == 0, "an unchanged bound file not open is written: " & $skipped.len
+    discard edits[paths[1]].change(teExcluded, [0], true)
     var e3: seq[WriteEntry]
     let again = ge.writeOps(@[paths[1]], remembered, paths, opened, edits, e3)
     doAssert again.len == 1 and again[0].kind == wkEdits and again[0].id == ContentId(9) and
       again[0].expected == 1, "the made content is bound: " & $again[0].kind
+  block unchangedNotWritten:
+    var fresh = GatherEdits()
+    var e = initTable[string, FileEdits]()
+    var entries: seq[WriteEntry]
+    let remembered = looksOf(paths, ssRemembered)
+    let ops = fresh.writeOps(@[paths[0], paths[1]], remembered, paths, newSeq[OpenedWrite](3),
+      e, entries)
+    doAssert ops.len == 0 and entries.len == 0, "unchanged lists are written: " & $ops.len
+  block boundUnchanged:
+    var fresh = GatherEdits()
+    var e = initTable[string, FileEdits]()
+    discard e.mgetOrPut(paths[0], FileEdits()).change(teKilled, [0], true)
+    var opened = newSeq[OpenedWrite](1)
+    opened[0] = OpenedWrite(kind: okBound, content: ContentId(3), revision: 1,
+      savedRev: e[paths[0]].keptRevision)
+    var entries: seq[WriteEntry]
+    let ops = fresh.writeOps(@[paths[0]], looksOf(@[paths[0]], ssRemembered), @[paths[0]],
+      opened, e, entries)
+    doAssert ops.len == 0, "an unchanged bound file is written: " & $ops.len
+  block newEmpty:
+    var fresh = GatherEdits()
+    var e = initTable[string, FileEdits]()
+    var opened = newSeq[OpenedWrite](1)
+    opened[0].kind = okNew
+    var entries: seq[WriteEntry]
+    let ops = fresh.writeOps(@[paths[0]], looksOf(@[paths[0]]), @[paths[0]], opened, e, entries)
+    doAssert ops.len == 0, "an empty new file is written: " & $ops.len
+  block nothingEmpty:
+    var fresh = GatherEdits()
+    var e = initTable[string, FileEdits]()
+    var entries: seq[WriteEntry]
+    let ops = fresh.writeOps(@[paths[0]], looksOf(@[paths[0]]), @[paths[0]],
+      newSeq[OpenedWrite](1), e, entries)
+    doAssert ops.len == 0, "a file with nothing kept is written: " & $ops.len
+  block sessionOnlyTakenBack:
+    var ge2 = GatherEdits()
+    var edits2 = initTable[string, FileEdits]()
+    var mine = looksOf(paths)
+    mine[0].standing = ssRemembered
+    (mine[0].content, mine[0].revision) = (ContentId(11), 2'i64)
+    changed.setLen 0
+    let said = ge2.run(Command(kind: ckEdit, edit: teExcluded, on: true,
+      edited: @[s.base + 0, s.base + 1]), s, mine, edits2, jobs, inbox, paths = changed)
+    doAssert said.startsWith("Edited"), said
+    var opened = newSeq[OpenedWrite](3)
+    opened[1].kind = okApart
+    var entries: seq[WriteEntry]
+    let ops = ge2.writeOps(@[paths[0], paths[1]], mine, paths, opened, edits2, entries)
+    doAssert ops.len == 1 and entries[0].path == paths[0], "a session-only file was written"
+    ge2.noteSent(RequestId(77), entries)
+    let ans = Answer(request: RequestId(77), kind: akOk, results: @[
+      WriteResult(edits: EditsWrite(outcome: ewConflict, stored: some(EditsRow(revision: 3,
+        changedAt: 1))))])
+    var said2 = ""
+    let w = ge2.taken(ans, edits2, said2)
+    doAssert w.refused and "f0.sgy" in said2, said2
+    doAssert not edits2[paths[1]].has(teExcluded, t1), "the session-only file is taken back too"
+  block agentNotKept:
+    var ge2 = GatherEdits()
+    var edits2 = initTable[string, FileEdits]()
+    changed.setLen 0
+    let why = ge2.ask(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 2]),
+      s, looks, newSeq[SourceFacts](looks.len), 2.0, false, jobs, inbox.poster)
+    doAssert why.len == 0, why
+    let m = inbox.checked
+    var keys: seq[string]
+    for look in looks: keys.add look.path
+    discard ge2.take(m.job, m, looks, keys, edits2, changed)
+    doAssert not ge2.writesKept, "an agent's gather edit would be written"
+    doAssert edits2[paths[2]].has(teKilled, t2) and
+      not edits2[paths[2]].keptOf(t2).contains(teKilled)
   jobs.stop()
 
 proc manySources(dir: string) =
@@ -256,6 +340,54 @@ proc manySources(dir: string) =
   jobs.stop()
 
 # ----------------------------------------------------------------- the program ---
+
+var laneHold, afterHold: Gate
+
+proc shownBase(st: AppState; path: string): int =
+  ## The base of the file `path` when the main panel shows it; -1 otherwise.
+  let k = st.findPanel(MainPanel)
+  if k < 0: return -1
+  let i = st.shownFile(k)
+  if i >= 0 and (st.sessions[i].path == path or st.sessions[i].diskPath == path):
+    st.sessions[i].base
+  else: -1
+
+proc showShot(st: var AppState; path: string): int =
+  ## Shows `path` in the main panel, in place of a gather, and returns its base.
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.shownBase(path) >= 0 and st.panel(MainPanel).laidOut),
+    "not shown: " & path
+  st.shownBase(path)
+
+proc sessionOnly(st: var AppState; path: string) =
+  ## Opens `path` and stops its lookup while queued, so its edits are for this session only.
+  laneHold.close()
+  discard st.jobs.submit(JobSpec(title: "Holds the lane", lane: jlInteractive),
+    proc (ctx: JobContext) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      laneHold.waitAt(ctx))
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  afterHold.close()
+  discard st.jobs.submit(JobSpec(title: "Holds after the open", lane: jlInteractive),
+    proc (ctx: JobContext) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      afterHold.waitAt(ctx))
+  laneHold.open()
+  doAssert waitUntil(st.jobs.list.anyIt(it.spec.title == "Holds after the open" and
+    it.state == jsRunning)), "the second holder did not take the lane"
+  doAssert st.settle(st.jobs.list.anyIt(it.spec.title.startsWith(
+    "Look up what is remembered about") and it.state == jsQueued)),
+    "the lookup was not queued"
+  var id = NoJob
+  for j in st.jobs.list:
+    if j.spec.title.startsWith("Look up what is remembered about") and j.state == jsQueued:
+      id = j.id
+  doAssert id != NoJob and st.jobs.cancel(id)
+  afterHold.open()
+  doAssert st.settle(st.remembering(path).state == rsSession and
+    not st.remembering(path).looking and st.jobs.active.len == 0 and
+    st.log.anyIt("cannot be looked up" in it.text and "it was stopped" in it.text)),
+    "not session-only: " & $st.remembering(path).state
 
 proc shotFile(path: string; record: int64; time: float64; extra = 0'f32) =
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
@@ -438,6 +570,129 @@ proc program(fx: Fixtures) =
     st.onGather(g, teKilled, true, ["b-shot2.sgy"])
     doAssert st.editsAt(b).has(teKilled, AtStation), "session edit: " & st.lastText
     doAssert st.editsAt(g.path).shown.lists[teKilled].len >= 1
+    st.shutdown()
+  block agentNotWritten:
+    # an agent's gather edit, at change and at keep, sends no write: two files never opened,
+    # and one remembered, matching that agent's edit of one file
+    let cfg = fx.dir / "config-agent"
+    block remember:
+      var st = start(cfg)
+      st.openFile(a)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+        edited: @[st.sessions[^1].base + AtStation], on: true)
+      doAssert st.settle(st.allWritten)
+      st.shutdown()
+    var st = start(cfg)
+    st.openFile(d)
+    st.joinSurvey(fx)
+    var g = st.gather(dir)
+    let db = st.recordsFile
+    let (sent, contents, rev) = (st.gatherWrites, countsOf(db).contents,
+      rowAtDb(db, a).get.edits.get.revision)
+    discard st.edits.mgetOrPut(st.editKeyOf(a), FileEdits()).change(teKilled, [AtStation], true)
+    for level in [alChange, alKeep]:
+      st.useLiveAgentLevel(level)
+      st.onGather(g, teExcluded, level == alChange, ["b-shot2.sgy", "c-shot3.sgy",
+        "a-shot1.sgy"], coAgent)
+      doAssert st.gatherWrites == sent, "an agent's gather edit sent a write"
+      doAssert countsOf(db).contents == contents, "an agent's gather edit made a content"
+      doAssert rowAtDb(db, b).isNone and rowAtDb(db, c).isNone
+      doAssert rowAtDb(db, a).get.edits.get.revision == rev, "a's revision moved"
+    doAssert st.editsAt(b).has(teExcluded, AtStation) == false
+    doAssert not st.editsAt(a).keptOf(AtStation).contains(teExcluded)
+    st.useLiveAgentLevel(alKeep)
+    let base = st.showShot(a)
+    let one = rowAtDb(db, a).get.edits.get.revision
+    st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed,
+      edited: @[base + AtStation], on: true, origin: coAgent)
+    doAssert st.settle(st.allWritten and st.editsAt(a).has(teReversed, AtStation) and
+      not st.editsAt(a).keptOf(AtStation).contains(teReversed)), st.lastText
+    doAssert st.gatherWrites == sent and rowAtDb(db, a).get.edits.get.revision == one,
+      "the same agent's edit of one file was written"
+    st.shutdown()
+  block writeInFlight:
+    # the write is started while d is shown, and held, before the gather opens: showing d
+    # afterwards would close the gather
+    let cfg = fx.dir / "config-inflight"
+    var st = start(cfg)
+    try:
+      st.openFile(d)
+      st.joinSurvey(fx)
+      pauseHits.store(0)
+      pauseRelease.store(0)
+      pauseGate = true
+      doAssert st.records.send(bulkWriteRequest(st.recordsStore, @[@[pauseOp(1)]])) != NoRequest
+      doAssert waitUntil(pauseHits.load >= 1), "the store did not pause"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded,
+        edited: @[st.sessions[^1].base + AtStation], on: true)
+      doAssert st.settle(st.editsWriteWait(d).len > 0), "no write in flight: " & st.lastText
+      var g = st.gather(dir)
+      doAssert "being written" in st.editsWaitTip(g.path) and "d-shot5.sgy" in
+        st.editsWaitTip(g.path), "being written: " & st.editsWaitTip(g.path)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[
+        g.base + g.indexOf("a-shot1.sgy"), g.base + g.indexOf("d-shot5.sgy")], on: true)
+      doAssert "being written" in st.lastText and "d-shot5.sgy" in st.lastText, st.lastText
+      doAssert st.gatherSteps(g.path).undo.len == 0, "a refused edit made a step"
+      doAssert not st.editsAt(a).has(teKilled, AtStation)
+      doAssert not st.editsAt(d).has(teKilled, AtStation)
+      pauseRelease.store(1_000_000)
+      pauseGate = false
+      doAssert st.settle(st.allWritten)
+      doAssert not st.editsAt(a).has(teKilled, AtStation), "the refused edit was applied later"
+    finally:
+      pauseRelease.store(1_000_000)
+      pauseGate = false
+      st.shutdown()
+  block sessionAndStale:
+    let cfg = fx.dir / "config-session"
+    block remember:
+      var st = start(cfg)
+      st.openFile(a)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+        edited: @[st.sessions[^1].base + AtStation], on: true)
+      doAssert st.settle(st.allWritten)
+      st.shutdown()
+    var st = start(cfg)
+    st.openFile(d)
+    st.joinSurvey(fx)
+    st.sessionOnly(b)
+    # an edit while it is shown, so the gather shows this session's edits of it
+    st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed,
+      edited: @[st.shownBase(b) + AtStation], on: true)
+    doAssert st.editsAt(b).has(teReversed, AtStation), "b's session edit was not made"
+    var g = st.gather(dir)
+    st.onGather(g, teKilled, true, ["b-shot2.sgy", "c-shot3.sgy"])
+    doAssert st.editsAt(b).has(teKilled, AtStation) and st.editsAt(c).has(teKilled, AtStation)
+    st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+    doAssert st.settle(not st.editsAt(b).has(teKilled, AtStation) and
+      not st.editsAt(c).has(teKilled, AtStation) and st.allWritten), "undo: " & st.lastText
+    st.apply Command(kind: ckRedoEdit, panel: MainPanel)
+    doAssert st.settle(st.editsAt(b).has(teKilled, AtStation) and
+      st.editsAt(c).has(teKilled, AtStation) and st.allWritten), "redo: " & st.lastText
+    block other:
+      var o = start(cfg)
+      o.openFile(a)
+      o.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed,
+        edited: @[o.sessions[^1].base + AtStation], on: true)
+      doAssert o.settle(o.allWritten)
+      o.shutdown()
+    st.onGather(g, teExcluded, true, ["a-shot1.sgy", "b-shot2.sgy"])
+    doAssert st.log.anyIt("another viewSEG changed the edits of a-shot1.sgy" in it.text),
+      st.lastText
+    doAssert not st.editsAt(a).has(teExcluded, AtStation), "a's step is taken back"
+    doAssert st.editsAt(a).has(teReversed, AtStation), "a does not show what was kept"
+    doAssert not st.editsAt(b).has(teExcluded, AtStation),
+      "the session-only file kept the refused step"
+    doAssert st.editsAt(b).has(teKilled, AtStation), "b's earlier step stays"
+    doAssert st.editsAt(b).has(teReversed, AtStation), "b's session edit is gone"
+    st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+    doAssert st.settle(not st.editsAt(b).has(teKilled, AtStation) and
+      not st.editsAt(c).has(teKilled, AtStation) and st.allWritten),
+      "undo after a refusal: " & st.lastText
+    st.apply Command(kind: ckRedoEdit, panel: MainPanel)
+    doAssert st.settle(st.editsAt(b).has(teKilled, AtStation) and
+      st.editsAt(c).has(teKilled, AtStation) and st.allWritten),
+      "redo after a refusal: " & st.lastText
     st.shutdown()
 
 proc main*() =
