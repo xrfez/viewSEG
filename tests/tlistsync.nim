@@ -22,15 +22,13 @@
 ## said"; with a failure said every time, "a second failure was said again"; with an answer of
 ## another database marking the one open, "a failed write of the database left marked the one
 ## open"; with a kept write not clearing the mark, "a kept write left the mark". With the
-## message said whatever the counts, "a file with no old lists was said". With the empty-list
-## mark left out of the Project window, "the empty moves list does not mark a failed write";
-## with it left out of the Trace rules window, "the empty rules list does not mark a failed
-## write". With a failed moves write marking every list, "a moves failure marked the rules".
+## message said whatever the counts, "a file with no old lists was said". With a failed
+## moves write marking every list, "a moves failure marked the rules".
 ## With an older kept answer clearing `owed`, "an older kept answer cleared the newer write's
 ## owed list". With the session-only notice not said at open, "the notice was not said";
 ## with it said for a project that has an id, "a project with an id was said to keep lists
-## for this session"; with the window line left out, "does not say the session-only
-## notice".
+## for this session". What the two windows draw is checked in `tguiruleslist` and
+## `tguiproject`.
 
 import std/[importutils, json, os, sequtils, strutils, tables]
 import viewSEG/core/[agentlevels, log, project, stationmoves, tracerules]
@@ -38,7 +36,7 @@ import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
 import viewSEG/core/records/[liststore, schema, storeprotocol, storethread]
 import viewSEG/remote/tools
-import utils/[fixtures, waiting]
+import utils/[fixtures, listprojects, waiting]
 
 proc start(config: string): AppState =
   createDir(config)
@@ -153,28 +151,6 @@ proc olderKept() =
   doAssert sync.unkept(lpRules).len > 0, "the newer write's list is not marked"
   doAssert sync.unkept(lpMoves).len == 0, "a kept list was marked"
 
-proc emptyBranchMarks() =
-  ## The empty-list branch of each window draws that list's not-kept sentence.
-  let root = currentSourcePath().parentDir.parentDir
-  let moves = readFile(root / "src" / "viewSEG" / "ui" / "imgui" / "projectwindow.nim")
-  let at = moves.find("if moves.len == 0:")
-  doAssert at >= 0, "the moves empty branch is gone"
-  let rest = moves[at ..< moves.find("\n  else:", at)]
-  doAssert "unkept(lpMoves)" in rest, "the empty moves list does not mark a failed write"
-  let rules = readFile(root / "src" / "viewSEG" / "ui" / "imgui" / "ruleswindow.nim")
-  let atRules = rules.find("if ui.rows.len == 0:")
-  doAssert atRules >= 0, "the rules empty branch is gone"
-  let rulesRest = rules[atRules ..< rules.find("\n    else:", atRules)]
-  doAssert "were not kept in the project" in rulesRest,
-    "the empty rules list does not mark a failed write"
-
-proc cutId(text: var string) =
-  let at = text.find("(id ")
-  doAssert at >= 0, text
-  let ending = text.find(')', at)
-  doAssert ending > at, text
-  text.delete(at .. ending)
-
 proc noIdProject(job, config: string) =
   ## A writable project whose file has no id says, at each open, that its lists are kept
   ## for this session only, and an edit of a move is gone at the next open.
@@ -187,9 +163,7 @@ proc noIdProject(job, config: string) =
   doAssert st.listsRead(), "the project was not made"
   doAssert st.said(NoIdKept) == 0, "a project with an id was said to keep lists for this session"
   st.shutdown()
-  var text = readFile(documentOf(job))
-  cutId(text)
-  writeFile(documentOf(job), text)
+  cutId(job)
   var again = start(config)
   again.apply Command(kind: ckOpenProject, projectPath: job)
   doAssert again.listsRead(), "the id-less project was not opened"
@@ -203,10 +177,6 @@ proc noIdProject(job, config: string) =
   doAssert third.said(NoIdKept) == 1, "the notice was not said again"
   doAssert third.stationMoves.len == 0, "a session-only move was kept"
   third.shutdown()
-  let root = currentSourcePath().parentDir.parentDir / "src" / "viewSEG" / "ui" / "imgui"
-  for name in ["projectwindow.nim", "ruleswindow.nim"]:
-    let src = readFile(root / name)
-    doAssert "noIdNotice(" in src, name & " does not say the session-only notice"
 
 proc oldNodes(job, config: string) =
   var st = start(config)
@@ -284,7 +254,6 @@ proc main*() =
     block emptyMarked:
       lastMoveMarked(fx.dir / "empty", fx.dir / "config4")
       olderKept()
-      emptyBranchMarks()
 
     block noId:
       noIdProject(fx.dir / "noid", fx.dir / "config5")

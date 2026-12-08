@@ -3,12 +3,21 @@
 ## with the count above, a click on Remove takes the row's rule away (the same command the
 ## trace menu's "Remove this rule" sends), the list follows a rule made elsewhere (a
 ## command) without reopening, and with none it says so. There is no undo for a trace rule,
-## so none is tested. Uses `samples/land/shots.sgy`.
+## so none is tested.
+##
+## The window marks a failed write of the trace rules, empty or not, while another
+## connection holds the records database's write lock, and not a failed write of the
+## station moves alone; a project whose file has no id is marked as keeping its rules for
+## this session only, empty or not. Uses `samples/land/shots.sgy`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves rules-1.png (two rules) and rules-2.png (none).
 ##
 ## Seen to fail: with Remove sending nothing, "Remove did not take the rule away"; with the
 ## window keyed on the rule count alone, "the list did not follow a rule made elsewhere"; with
-## the empty line not drawn, "the empty list is not said".
+## the empty line not drawn, "the empty list is not said". With the window reading the failure
+## of either list, "a failed moves write marked the rules"; with the not-kept line left out of
+## the filled or the empty list, "the filled list marks the failed write" or "the empty list
+## marks the failed write" did not happen; with the notice always "", "the empty list of an
+## id-less project says session only" did not happen.
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -16,8 +25,11 @@
 import std/[math, monotimes, options, os]
 import parseSEG
 import viewSEG/core/[geometry, state, tracerules]
+import viewSEG/core/app/listsync
+import viewSEG/core/records/storethread
+import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[fixtures, listprojects, waiting]
 
 const Land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
 
@@ -44,6 +56,11 @@ proc main*() =
     createDir(fx.dir / "config")
     createDir(fx.dir / "logs")
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
+    let idless = fx.dir / "idless"
+    makeIdless(idless, fx.dir / "maker")
+    storeBusyMs = 300 # (a locked database answers soon)
+    defer: storeBusyMs = 30_000
+    var other: Database
     let opts = RunOptions(openPaths: @[Land], windowSize: (1600, 1000), theme: forceDark,
       persist: true, configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
@@ -76,12 +93,14 @@ proc main*() =
       f.apply f.ruleOf(rkExcluded, true)
     step("two rules are made", makeTwo,
       proc (f: FrameInfo): bool = f.core.project.doc.traceRules.len == 2)
-    step("Project > Trace rules... opens the window", noop, proc (f: FrameInfo): bool =
-      if f.hasMark("rules"): return true
-      if f.hasMark("menu.Trace rules..."):
-        if wait mod 8 == 3: f.click(f.markOf("menu.Trace rules...").centre)
-      elif wait mod 8 == 3: f.click(f.markOf("menu.Project").centre)
-      false)
+    proc openWindow() =
+      step("Project > Trace rules... opens the window", noop, proc (f: FrameInfo): bool =
+        if f.hasMark("rules"): return true
+        if f.hasMark("menu.Trace rules..."):
+          if wait mod 8 == 3: f.click(f.markOf("menu.Trace rules...").centre)
+        elif wait mod 8 == 3: f.click(f.markOf("menu.Project").centre)
+        false)
+    openWindow()
     step("it lists both rules", noop, proc (f: FrameInfo): bool =
       if not f.hasMark("rules.count 2") or wait < 8: return false
       doAssert f.hasMark("rules.remove 0") and f.hasMark("rules.remove 1")
@@ -108,7 +127,38 @@ proc main*() =
       if not f.hasMark("rules.empty") or wait < 8: return false
       doAssert not f.hasMark("rules.remove 0")
       f.shot "rules-2.png"
+      doAssert not f.hasMark("rules.unkept") and not f.hasMark("rules.session")
       true)
+
+    proc failMove(f: FrameInfo) =
+      other = lockWrites(f.core.recordsFile)
+      f.apply Command(kind: ckStationMove, moveLine: 5, movePoint: 1, moveX: 50, moveY: 2)
+    step("a moves write fails", failMove, proc (f: FrameInfo): bool =
+      if f.core.listSync.unkept(lpMoves).len == 0 or wait < 8: return false
+      doAssert f.hasMark("rules.empty")
+      doAssert not f.hasMark("rules.unkept"), "a failed moves write marked the rules"
+      true)
+    step("the filled list marks the failed write", makeOne, proc (f: FrameInfo): bool =
+      f.hasMark("rules.count 1") and f.hasMark("rules.unkept"))
+    step("the empty list marks the failed write", noop, proc (f: FrameInfo): bool =
+      if f.core.project.doc.traceRules.len == 0:
+        return f.hasMark("rules.empty") and f.hasMark("rules.unkept")
+      if wait mod 6 == 3: f.click(f.markOf("rules.remove 0").centre)
+      false)
+
+    proc openIdless(f: FrameInfo) =
+      unlockWrites(other)
+      f.apply Command(kind: ckOpenProject, projectPath: idless)
+    step("the id-less project is open", openIdless, proc (f: FrameInfo): bool =
+      f.core.inProject and f.core.project.dir == idless and not f.core.listSync.opening)
+    openWindow()
+    step("the empty list of an id-less project says session only", noop,
+      proc (f: FrameInfo): bool = f.hasMark("rules.empty") and f.hasMark("rules.session"))
+    proc makeFixed(f: FrameInfo) =
+      f.apply Command(kind: ckTraceRule, ruleLine: 5, rulePoint: 1, ruleComponent: 2,
+        ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
+    step("the filled list of an id-less project says session only", makeFixed,
+      proc (f: FrameInfo): bool = f.hasMark("rules.count 1") and f.hasMark("rules.session"))
 
     var at = 0
     var started = false

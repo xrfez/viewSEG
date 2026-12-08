@@ -15,7 +15,11 @@
 ## - a survey original that changed: Project > Open project... opens it, the
 ##   Project window comes forward with Update from the original, and its
 ##   click copies the original in again;
-## - the program started again opens the project that was open at the quit.
+## - the program started again opens the project that was open at the quit;
+## - the Project window marks a failed write of the station moves, the list filled or
+##   emptied, while another connection holds the records database's write lock, and not a
+##   failed write of the trace rules alone; a project whose file has no id is marked as
+##   keeping its moves for this session only, empty or not.
 ##
 ## Seen to fail: with the project entries still under File, "Project > New
 ## project..." did not happen. With the Project window not brought forward
@@ -23,15 +27,23 @@
 ## did not happen (twice of two). With the "Use the survey loaded now" tick drawn for a loaded survey, "the
 ## New project window offers the survey loaded now".
 ## With Open restarting before the check, the refused menu or toolbar choice ends the run.
+## With the empty or the filled moves list reading the failure of either list, "a failed rules
+## write marked the moves"; with the mark left out of the filled or the empty list, "the filled moves list
+## marks the failed write" or "the emptied moves list marks the failed write" did not happen;
+## with the notice always "", "the empty moves of an id-less project say session only" did
+## not happen.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
-import viewSEG/core/[geometry, persist, settingsnif, state]
+import viewSEG/core/[geometry, persist, settingsnif, state, tracerules]
+import viewSEG/core/app/listsync
+import viewSEG/core/records/storethread
+import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
-import utils/[fixtures, waiting]
+import utils/[fixtures, listprojects, waiting]
 
 type
   Step = object
@@ -84,6 +96,74 @@ proc runSteps(steps: seq[Step]; opts: RunOptions) =
   doAssert code == 0, "run() exit code " & $code
   doAssert failed.len == 0, failed
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+
+proc listMarks(fx: Fixtures) =
+  ## The Station moves marks of the Project window, in a run of its own.
+  let idless = fx.dir / "idless"
+  makeIdless(idless, fx.dir / "maker")
+  createDir(fx.dir / "marks-config")
+  storeBusyMs = 300 # (a locked database answers soon)
+  defer: storeBusyMs = 30_000
+  var other: Database
+  var steps: seq[Step]
+  proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
+    steps.add Step(name: name, act: act, done: done)
+  proc noop(f: FrameInfo) = discard
+  proc has(f: FrameInfo; mark: string): bool = f.markOf(mark).size.x > 0
+  proc openWindow() =
+    step("Project > Project... shows the window", noop, proc (f: FrameInfo): bool =
+      if f.projectWindows.shown and f.has("project.moves"): return true
+      if f.has("menu.Project..."):
+        if wait mod 8 == 3: f.click(f.markOf("menu.Project...").centre)
+      elif wait mod 8 == 3: f.click(f.markOf("menu.Project").centre)
+      false)
+  proc move(forget: bool): proc (f: FrameInfo) =
+    result = proc (f: FrameInfo) =
+      f.apply Command(kind: ckStationMove, moveLine: 5, movePoint: 1, moveX: 50, moveY: 2,
+        moveForget: forget)
+
+  step("the lists are read", noop, proc (f: FrameInfo): bool =
+    f.core.inProject and not f.core.listSync.opening)
+  openWindow()
+  proc failRule(line: float64): proc (f: FrameInfo) =
+    result = proc (f: FrameInfo) =
+      other = lockWrites(f.core.recordsFile)
+      f.apply Command(kind: ckTraceRule, ruleLine: line, rulePoint: 1, ruleComponent: 2,
+        ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
+  proc rulesFailed(filled: bool): proc (f: FrameInfo): bool =
+    result = proc (f: FrameInfo): bool =
+      if f.core.listSync.unkept(lpRules).len == 0 or wait < 8: return false
+      doAssert f.has("project.moves") and f.has("project.move.remove.0") == filled
+      doAssert not f.has("project.moves.unkept"), "a failed rules write marked the moves"
+      true
+  step("a rules write fails, no move yet", failRule(5), rulesFailed(false))
+  proc keepMove(f: FrameInfo) =
+    unlockWrites(other)
+    move(false)(f)
+  step("a move is kept", keepMove, proc (f: FrameInfo): bool =
+    f.core.listSync.unkept(lpRules).len == 0 and f.has("project.move.remove.0"))
+  step("a rules write fails beside a move", failRule(6), rulesFailed(true))
+  step("the emptied moves list marks the failed write", move(true), proc (f: FrameInfo): bool =
+    not f.has("project.move.remove.0") and f.has("project.moves.unkept"))
+  step("the filled moves list marks the failed write", move(false), proc (f: FrameInfo): bool =
+    f.has("project.move.remove.0") and f.has("project.moves.unkept"))
+  proc openIdless(f: FrameInfo) =
+    unlockWrites(other)
+    f.apply Command(kind: ckOpenProject, projectPath: idless)
+  step("the id-less project is open", openIdless, proc (f: FrameInfo): bool =
+    f.core.inProject and f.core.project.dir == idless and not f.core.listSync.opening)
+  openWindow()
+  step("the empty moves of an id-less project say session only", noop,
+    proc (f: FrameInfo): bool =
+    not f.has("project.move.remove.0") and f.has("project.moves.session"))
+  step("the filled moves of an id-less project say session only", move(false),
+    proc (f: FrameInfo): bool =
+    f.has("project.move.remove.0") and f.has("project.moves.session"))
+  runSteps(steps, RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
+    configDir: some(fx.dir / "marks-config"), logDir: some(fx.dir / "marks-logs"),
+    indexCacheDir: some(fx.dir / "marks-cache"),
+    userThemeDir: some(fx.dir / "no-user-themes"),
+    assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
 
 proc main*() =
 
@@ -239,6 +319,9 @@ proc main*() =
     o2.relaunch = true
     runSteps(steps, o2)
   echo "tguiproject: done"
+
+  withFixtures marksFx:
+    listMarks(marksFx)
 
 when isMainModule:
   main()

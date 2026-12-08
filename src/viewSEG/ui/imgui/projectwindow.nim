@@ -273,6 +273,8 @@ proc drawMoves(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
       "No project is open: these moves hold for this run only") & ". They change a station's " &
       "position on the map, in the checks and in written output; they never change the survey " &
       "files or the recordings.")
+    if unkept.len > 0: marks.mark("project.moves.unkept")
+    elif notice.len > 0: marks.mark("project.moves.session")
     let unit = st.stationMoveUnit.abbreviation
     for i, m in moves:
       igPushID_Int(cint(i))
