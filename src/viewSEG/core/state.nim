@@ -2786,6 +2786,14 @@ proc holdRef*(state: AppState; job: JobId; pin: RootRef) =
   if job != NoJob and not pin.isNil:
     state.batchSurvey.pins.add (job, pin)
 
+proc holdShotCalls(state: AppState; job: JobId; calls: ShotCallSource) =
+  ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
+  ## is back. The write drops its own copy when the job is listed ended, which an
+  ## abandoned job is while its worker still reads (`holdGeometry`, `holdRef`).
+  state.holdGeometry(job, calls.x)
+  state.holdGeometry(job, calls.o)
+  state.holdRef(job, calls.join)
+
 proc keepJoin*(state: AppState; joined: RootRef) =
   ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
   ## the next scan, which is given it again (`keptJoin`); let go of when the survey changes.
@@ -9345,14 +9353,18 @@ proc busyJobCounts(state: var AppState; cmd: Command): bool =
   state.ignore(cmd, "job counts are being committed")
   true
 
+proc holdShotWrites(state: AppState)
+
 proc importShotLogCmd(state: var AppState; cmd: Command) =
   if state.busyJobCounts(cmd): return
   if cmd.logDropMap:
     let why = state.shotImport.cancelMap(cmd.logReview, state.jobs, state.log)
+    state.holdShotWrites()
     if why.len > 0: state.ignore(cmd, why)
     return
   if cmd.logAcceptMap:
     let why = state.shotImport.acceptMap(cmd.logReview, cmd.logMap, state.jobs, state.log)
+    state.holdShotWrites()
     if why.len > 0: state.ignore(cmd, why)
     return
   if cmd.logPath.len == 0:
@@ -9501,6 +9513,14 @@ proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
 proc shotTableAccess(state: AppState): RecordsAccess
 proc shotCallSource(state: AppState): ShotCallSource
 
+proc holdShotWrites(state: AppState) =
+  ## The edit and any staged import just asked: their workers read the calls source by
+  ## address, so it stays until each job's work is back.
+  let edit = state.shotTable.pendingEdit
+  state.holdShotCalls(edit.job, edit.calls)
+  for held in state.shotImport.pendingImports:
+    state.holdShotCalls(held.job, held.calls)
+
 proc tookShotImport(state: var AppState; w: ShotLogWork) =
   ## A read import goes to the shot table's merge and its question when the project's
   ## table can take it (`core/app/shotimport`). In a project that cannot (read-only, or
@@ -9523,6 +9543,7 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
   else:
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
       state.jobs, state.log, w.showMap, w.answer, state.shotCallSource)
+    state.holdShotWrites()
 
 proc submitShotTotals(state: var AppState)
 
@@ -9532,6 +9553,7 @@ proc tookShotMerge(state: var AppState; job: JobInfo): bool =
   ## names the table's cells) and asks the template totals of the shots it added.
   var done: seq[ShotImported] = @[]
   result = state.shotImport.ended(job, state.jobs, state.log, done)
+  state.holdShotWrites()
   for d in done:
     state.shotTable.noteLeftOut(d.left)
     state.shotTable.noteFound(d.read.found, d.read.foundCount)
@@ -9544,6 +9566,7 @@ proc tookShotMerge(state: var AppState; job: JobInfo): bool =
 
 proc answerShotImportCmd(state: var AppState; cmd: Command) =
   let why = state.shotImport.answer(cmd.shotAsked, cmd.shotAnswer, state.jobs, state.log)
+  state.holdShotWrites()
   if why.len > 0: state.ignore(cmd, why)
 
 func recordsWanted(state: AppState): string
@@ -9601,12 +9624,17 @@ func shotTableState*(state: AppState): lent ShotTable {.inline.} =
   ## The shot table's view, load and edit history.
   state.shotTable
 
+func pendingShotEdit*(state: AppState): tuple[job: JobId; calls: ShotCallSource] {.inline.} =
+  ## The shot-table edit being written and the calls source its worker reads.
+  state.shotTable.pendingEdit
+
 proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
     before, after: string): string {.discardable.} =
   ## Writes one cell of the shot table, by the shot's id and the column, through the
   ## store (`editShotTable`); a refusal is logged. Returns why it was refused, or "".
   result = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
     before, after, state.tableMap, state.shotCallSource)
+  state.holdShotWrites()
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
@@ -9614,6 +9642,7 @@ proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## Returns why it was refused, or "".
   result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap,
     state.shotCallSource)
+  state.holdShotWrites()
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
@@ -9621,6 +9650,7 @@ proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## was refused, or "".
   result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap,
     state.shotCallSource)
+  state.holdShotWrites()
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc adoptShotTable(state: var AppState; before: ref ShotTableView) =
@@ -12012,7 +12042,7 @@ proc qualityJoin*(state: AppState): JoinedSurvey =
 proc shotCallSource(state: AppState): ShotCallSource =
   ## Where a shot-table write's worker finds a moved shot's calls and places them: the
   ## relation records a check reads (`qcRelations`) and the survey join a job-count Add
-  ## places its traces with (`qualityJoin`), all held by the write until its job ends. The
+  ## places its traces with (`qualityJoin`), all held by the write until its work is back. The
   ## worker reads nothing else of the survey.
   ShotCallSource(x: state.qcRelations(rdSource)[0], o: state.qcRelations(rdReceiver)[0],
     join: state.qualityJoin)

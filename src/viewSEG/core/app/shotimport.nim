@@ -63,7 +63,7 @@ type
     answer: Option[ShotImportAnswer]
       ## the import's own answer to the question (remove or keep); none asks the user
     calls: ShotCallSource  ## where the merge's worker finds a moved shot's calls and the
-                           ## survey join that places them; held here until the import ends
+                           ## survey join that places them; held until that job's work is back
 
   ShotImport* = object
     ## Shot-log imports between their read and their commit: the first is in hand,
@@ -182,7 +182,7 @@ proc stage*(imp: var ShotImport; read: sink ShotLogJobResult; name, source: stri
   ## said in Messages, and nothing is asked. `answer` (remove or keep) is taken at the
   ## question in place of the user's. `calls` is where the merge finds the calls of a
   ## measured shot whose status it changes, with the survey join that places them on the
-  ## stored grid; it is held here until the import ends.
+  ## stored grid; it is held until the merge's work is back.
   doAssert read.staged != nil, "an import without its staged input"
   doAssert answer != some(siaCancel), "an import's own answer is remove or keep"
   let heldMap = review and not (read.usedLast and mappedTime(read.map))
@@ -356,6 +356,11 @@ proc cancelMap*(imp: var ShotImport; review: int; jobs: var Jobs; log: var Messa
 func busy*(imp: ShotImport): bool {.inline.} =
   ## An import is staged, asked or being merged.
   imp.staged.len > 0
+
+func pendingImports*(imp: ShotImport): seq[tuple[job: JobId; calls: ShotCallSource]] =
+  ## Each staged import's job and the calls source its worker reads, while one runs.
+  for s in imp.staged:
+    if s.job != NoJob: result.add (s.job, s.calls)
 
 proc drop*(imp: var ShotImport; jobs: var Jobs) =
   ## Forgets every import and cancels its ask; nothing more is written. An ask already

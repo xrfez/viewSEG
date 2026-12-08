@@ -2,7 +2,7 @@
 ##
 ## The UI thread gives the write a `ShotCallSource`: the relation records and the survey
 ## join a job-count Add places its traces with (`joinedsurvey`), each a `ref` it keeps
-## until the job ends. The worker reads them in place (`reader`) and nothing else of the
+## until the job's work is back. The worker reads them in place (`reader`) and nothing else of the
 ## survey: a layer that comes or goes while it runs changes nothing. It finds each moved
 ## shot's calls (`jobcountstatus.callsFor`), reads the job's stored grid (`countedGrid`)
 ## and gives each call its bin as the add does (D440, D445): the join places a key of the
@@ -19,7 +19,7 @@ import ../records/[foldread, jobcountstatus, storeprotocol, storethread]
 type
   ShotCallSource* = object
     ## What a write's worker finds and places calls with, held on the UI thread until the
-    ## job ends: the project's relation records (`x`, `o`; nil: none) and the survey join
+    ## job's work is back: the project's relation records (`x`, `o`; nil: none) and the survey join
     ## (`join`; nil: no call gets a bin), shared and not changed. A job reads it through
     ## `reader`, so it shares no `ref` with the UI thread.
     x*, o*: ref SurveyGeometry
@@ -31,7 +31,7 @@ type
     join: ptr JoinedSurveyObj
 
 func reader*(src: ShotCallSource): ShotCallReader =
-  ## `src` for a job; the caller keeps `src` alive until the job ends.
+  ## `src` for a job; the caller keeps `src` alive until the job's work is back.
   ShotCallReader(x: (if src.x.isNil: nil else: addr src.x[]),
     o: (if src.o.isNil: nil else: addr src.o[]),
     join: (if src.join.isNil: nil else: addr src.join[]))
@@ -78,7 +78,8 @@ proc callsWithFold*(access: RecordsAccess; src: ShotCallReader; flips: openArray
   ## The calls of `flips` in `src`'s relation records, each with its bin on the job's stored
   ## grid when the store has one and `src` holds a join with relations (`placeCalls`). The
   ## join's geometry is made here once for every job of the same survey (`joinedGeometry`); a
-  ## cancel while it is made raises.
+  ## cancel while it is made raises. Names this part "placing the calls" before any read.
+  ctx.setPhase("placing the calls")
   result = callsFor(src.x, src.o, flips)
   if src.join == nil: return
   let g = access.countedGrid

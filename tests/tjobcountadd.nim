@@ -19,7 +19,11 @@
 ##
 ## A counted shot voided in the shot table comes off the bins the add counted it in, by the
 ## edit, its redo and an import's merge, and the undo and a restoring import put the same
-## fold back (`flipMovesFold`). Seen to fail: with the survey join left off the write's
+## fold back (`flipMovesFold`). An edit abandoned while it places the
+## calls, then a survey file loaded, still takes the fold off (`abandonedVoid`).
+## Seen to fail: with the calls source not held until the work is back
+## (`holdShotWrites`), "read a freed join (POISON32): 4 fold, 0 bins off".
+## Seen to fail: with the survey join left off the write's
 ## call source (`state.shotCallSource`), "a void in the shot table did not take the fold
 ## off the bins the add counted: 4 fold, 0 bins off"; with a bin's row found without the
 ## grid's first lines (`jobcountstatus.moveBins`), the same with "4 fold, 2 bins off".
@@ -70,10 +74,11 @@
 ## choice"; without `leavePreview` dropping `commitSetsKind`, "a kind change that ended
 ## after its project was left took the next project's choice".
 
-import std/[atomics, math, options, os, strutils, tables]
+import std/[atomics, math, options, os, strutils, tables, times]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[agentask, foldjobs, jobs, qualityjobs, shotlog, state]
+import viewSEG/core/[agentask, filesystem, foldjobs, jobs, joinedsurvey, qualityjobs,
+  shotlog, state]
 import viewSEG/core/app/[foldcopy, jobcountadd, jobcountcommit, jobcountpark, jobcountsstate,
   mapfold]
 from viewSEG/core/records/jobcountrows import JobCountRow, JobFileRows, JobOwner
@@ -1241,6 +1246,93 @@ proc listedAndStatus() =
     discard st.shutdown()
     removeDir(dir)
 
+proc abandonedVoid() =
+  ## A void abandoned while its worker places the calls, then a survey file loaded, still
+  ## takes the fold off the bins the add counted. The join address is kept as a pointer
+  ## only: a ref here would keep it alive and hide the drop.
+  ## Seen to fail: with the calls source dropped when the job is listed ended, before its
+  ## work is back, "read a freed join (POISON32)".
+  let opened = projectWith("left")
+  var st = opened.st
+  try:
+    let shot = opened.dir / "data" / "shot.sgd"
+    writeShot(shot, 1_700_000_000.0)
+    seedShot(st.recordsFile, shotTime(shot))
+    block seedReceivers:
+      let db = open(st.recordsFile, RecordsAppId, Migrations)
+      for p in 1 .. 4: db.exec "INSERT INTO job_receiver(line, point) VALUES(10, " & $p & ")"
+    let grid = st.jobFoldGrid
+    doAssert grid.isSome, "no survey fold grid"
+    let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+    let inputs = newJobCountInputs(ShotView(), false, rosterOf(), x, o, some(grid.get),
+      opened.dir / "scratch")
+    discard st.requestJobCountPreview(jcQuality, inputs, "left", @[shot])
+    doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+      "the preview did not finish"
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+    doAssert st.settled(st.jobCounts.commitRun.applied),
+      "the add did not land: " & st.jobCounts.commitRun.why
+    let path = st.recordsFile
+    doAssert storedSums(path).bins > 0, "the add stored no fold"
+    proc number(sql: string): int64 =
+      let db = open(path, RecordsAppId, Migrations, dmReadOnly)
+      db.scalar(sql)
+    proc left(): string =
+      $storedSums(path).bins & " fold, " & $number("SELECT COUNT(*) FROM job_bin " &
+        "WHERE balance != 0 OR error_fold != 0 OR fold < 0") & " bins off"
+    template quiet(): bool =
+      st.jobs.active.len == 0 and not st.shotTableState.editing and
+        not st.shotTableState.loading
+    let id = number("SELECT id FROM job_source")
+    let status = ShotColumn(role: $crStatus)
+    doAssert st.editShotTableCell(id, status, "", "1") == ""
+    doAssert st.settled(quiet and
+      number("SELECT COUNT(*) FROM job_source WHERE status_text = '1'") == 1),
+      "the status was not written"
+    holdStep("placing the calls")
+    doAssert st.editShotTableCell(id, status, "1", "0") == ""
+    doAssert st.settled(inStep("placing the calls").len == 1), "the void did not place calls"
+    let job = inStep("placing the calls")[0]
+    let joinAt = block:
+      let held = st.pendingShotEdit
+      if held.calls.join.isNil: nil else: cast[pointer](addr held.calls.join[])
+    doAssert joinAt != nil, "the void's join was not held to read"
+    st.apply Command(kind: ckCancelJob, job: job)
+    advanceFsClock(CancelGrace + initDuration(seconds = 1))
+    doAssert st.settled(st.jobs.info(job).isSome and st.jobs.info(job).get.abandoned),
+      "the void was not left running"
+    doAssert not st.shotTableState.editing, "the listed end kept the calls source"
+    let header = SpsHeader(code: "00", description: "SPS format version num.", data: "SPS 2.1;")
+    var moreS = SpsFile(headers: @[header])
+    moreS.points.add SpsPoint(kind: pkSource, line: 2, point: 1, index: 1, code: "G1",
+      easting: 1, northing: 1, dayOfYear: -1, hour: -1, minute: -1, second: -1)
+    let more = opened.dir / "data" / "more.s"
+    doAssert writeSps(moreS, more).len == 0
+    let told = st.log.len
+    st.apply Command(kind: ckLoadSurvey, paths: @[more])
+    doAssert st.settled(st.said(told, "Loaded more.s")),
+      "the later survey file did not load"
+    var poison: JoinedSurvey = nil
+    var spare: seq[JoinedSurvey] = @[]
+    for i in 1 .. 64:
+      let made = JoinedSurvey(key: "POISON32" & $i)
+      if cast[pointer](addr made[]) == joinAt:
+        poison = made
+        break
+      spare.add made
+    spare.setLen 0
+    releaseStep("placing the calls")
+    doAssert waitUntil(cameBack(job)), "the void's work did not come back"
+    doAssert st.settled(number("SELECT valid FROM job_source") == 0),
+      "the abandoned void was not written"
+    doAssert left() == "0 fold, 0 bins off",
+      "a void abandoned while it placed the calls read a freed join (POISON32): " & left()
+    doAssert poison.isNil or poison.key.startsWith("POISON32")
+  finally:
+    releaseStep("placing the calls")
+    discard st.shutdown()
+    removeDir(opened.dir)
+
 proc main*() =
   installSteps()
   policy()
@@ -1255,6 +1347,7 @@ proc main*() =
   noLog()
   voidShot()
   flipMovesFold()
+  abandonedVoid()
   mixedFolder()
   nothingSelected()
   unreadableMiddle()

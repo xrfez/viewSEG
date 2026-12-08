@@ -82,7 +82,7 @@ type
     again: bool ## the table changed while a load ran: load once more after it
     editJob: JobId = NoJob
     editSink: ShotEditSink
-    editCalls: ShotCallSource ## the edit job's calls source, held until the job ends
+    editCalls: ShotCallSource ## the edit job's calls source, held until its work is back
     asking: ShotStep ## the step being written
     editKind: StepKind
     editEra: int ## `era` when the edit was asked
@@ -607,6 +607,10 @@ proc typedEdit*(shot: int64; column: ShotColumn; text: string;
   of crText, crIgnored, crTime, crGpsMicros: discard
   result.typed = r
 
+func pendingEdit*(t: ShotTable): tuple[job: JobId; calls: ShotCallSource] {.inline.} =
+  ## The edit being written and the calls source its worker reads, while one is.
+  (t.editJob, t.editCalls)
+
 proc editShotSpec*(): JobSpec =
   ## One cell edit of the shot table; it holds no file.
   JobSpec(title: "Edit the shot table", lane: jlInteractive, auto: true)
@@ -616,7 +620,7 @@ proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ShotEditSink;
   ## Asks `access.store` to write `edit`. Sends nothing when cancelled before the ask.
   ## A status edit that moves a measured shot's counts is asked again with the shot's
   ## calls, found here in `src` and placed on the stored grid by its survey join
-  ## (`callsWithFold`). The caller keeps what `src` reads alive until the job ends.
+  ## (`callsWithFold`). The caller keeps what `src` reads alive until the job's work is back.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or access.isNone: return
     var calls = ShotCallSet()
@@ -674,7 +678,7 @@ proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: i
   ## or no project database. An edit that changes nothing is not written. `calls`
   ## is where the edit's worker finds the shot's calls, and the survey join that
   ## places them on the stored grid, when a status change moves its stored counts; it
-  ## is held here until the edit's job ends.
+  ## is held here until the edit's work is back.
   if roleOf(column) in {crTime, crGpsMicros}: return TimeNotEditable
   if '\n' in after or '\r' in after or '\t' in after: return CellBreak
   if t.session: return SessionNotEdited
