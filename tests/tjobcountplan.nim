@@ -4,6 +4,9 @@
 ## by file: the database's receiver and shot rows and its fold equal the selection's rows.
 ## The invalid shot's calls carry no bin and credit no fold. A file of the other kind
 ## than the add, or read at another generation, is refused and asks nothing.
+## The temporary folder is removed after the database in it is closed: with the removal
+## deferred in the proc that holds it open, Windows (and wine) failed with "Sharing
+## violation" on job.vsdb.
 
 import std/[options, os, strutils, tables]
 import parseSEG
@@ -54,9 +57,7 @@ proc feedFile2(b: var JobCountBuild; plan: jobcountrows.JobCountPlan) =
   b.addShotGather(plan, shotQuery(B, 2, 2.0), calls(2, [1.0, 2.0]),
     [trace(1.0, 2.0), trace(1.0, 2.0, component = 3'u8)])
 
-proc main*() =
-  let dir = tempFolder()
-  defer: removeDir(dir)
+proc check(dir: string) =
   let log = ShotView(rows: @[
     Shot(timeUtcUs: some(A), sourceLine: 5.0, shotPoint: 1.0, fileNumber: some(1'i64)),
     Shot(timeUtcUs: some(B), sourceLine: 5.0, shotPoint: 2.0, fileNumber: some(2'i64)),
@@ -170,6 +171,13 @@ proc main*() =
       # the grid's first inline and crossline are 1: a bin row names its line numbers
       stored[int((bins.columnInt(0) - 1) * 4 + bins.columnInt(1) - 1)] = bins.columnInt(2)
   doAssert stored == preview.fold.bins, "fold " & $stored & " is not " & $preview.fold.bins
+
+proc main*() =
+  # The folder goes once `check` has closed the database in it: Windows removes no file that
+  # is open.
+  let dir = tempFolder()
+  try: check(dir)
+  finally: removeDir(dir)
   echo "tjobcountplan: ok"
 
 when isMainModule:
