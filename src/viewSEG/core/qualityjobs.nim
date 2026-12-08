@@ -1256,16 +1256,16 @@ proc contentIdOf(ctx: JobContext; access: RecordsAccess; path: string): ContentI
     result = ContentId(0)
 
 proc specOf(grid: Binning): JobGridSpec =
-  ## The fold grid as a row to store. Origin from bin 0; sizes measured, else 1.
-  ## The first inline and crossline are 0: `putBins` writes the cell index, not a
-  ## line number, and a read rejects a bin below `first_inline`.
+  ## The fold grid as a row to store. Origin, first inline and first crossline from
+  ## bin 0 (the map's pre-plot fold numbers its lines the same way, so the two grids
+  ## compare equal); sizes measured, else 1. `putBins` writes line numbers from them.
   if grid.inlines <= 0 or grid.crosslines <= 0: return
   let c0 = grid.location(0)
   result.on = true
   result.x0 = c0.x
   result.y0 = c0.y
-  result.firstInline = 0
-  result.firstCrossline = 0
+  result.firstInline = c0.inline
+  result.firstCrossline = c0.crossline
   result.inlines = grid.inlines
   result.crosslines = grid.crosslines
   result.madeAt = nsOf(getTime())

@@ -25,7 +25,7 @@
 ## read are not debited. A destination reset after the file was counted, and a
 ## mixed append, are charged as error instead of subtracted.
 
-import std/[sets, tables]
+import std/[math, sets, tables]
 import ../store/db
 import ../[components, qualityreport]
 import ./[jobcounterrors, jobcountrows, jobcountswitches, queries]
@@ -604,16 +604,26 @@ proc addingOf(file: JobFileCommit; row: JobKeyedRow): seq[ContentId] =
       return a.files
   @[file.content]
 
-proc crosslinesOf(db: Database; grid: int64): int =
-  let st = db.prepare("SELECT crosslines FROM job_grid WHERE id = ?1")
+type BinLines = object
+  ## How a bin index of a stored grid becomes its inline and crossline numbers.
+  firstInline, firstCrossline: int64
+  crosslines: int
+
+proc linesOf(db: Database; grid: int64): BinLines =
+  let st = db.prepare("SELECT first_inline, first_crossline, crosslines FROM job_grid " &
+    "WHERE id = ?1")
   st.bindInt(1, grid)
   if st.step():
-    result = int(st.columnInt(0))
+    result = BinLines(firstInline: int64(round(st.columnFloat(0))),
+      firstCrossline: int64(round(st.columnFloat(1))), crosslines: int(st.columnInt(2)))
 
 proc putBins(db: Database; grid: int64; changes: Table[int, JobBinChange]) =
+  ## Adds `changes` (bin index -> fold) to `grid`'s bins, keyed by the line numbers the
+  ## grid row gives (its first inline and crossline, one number a bin), as the map reads them.
   if grid <= 0 or changes.len == 0:
     return
-  let across = db.crosslinesOf(grid)
+  let lines = db.linesOf(grid)
+  let across = lines.crosslines
   if across <= 0:
     return
   let st = db.prepare("INSERT INTO job_bin(grid_id, inline, crossline, fold, " &
@@ -625,8 +635,8 @@ proc putBins(db: Database; grid: int64; changes: Table[int, JobBinChange]) =
       continue
     st.reset()
     st.bindInt(1, grid)
-    st.bindInt(2, int64(bin div across))
-    st.bindInt(3, int64(bin mod across))
+    st.bindInt(2, lines.firstInline + int64(bin div across))
+    st.bindInt(3, lines.firstCrossline + int64(bin mod across))
     st.bindInt(4, change.fold)
     st.bindFloat(5, change.error)
     discard st.step()

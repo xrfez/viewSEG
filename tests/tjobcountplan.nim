@@ -163,7 +163,8 @@ proc main*() =
   let bins = d.prepare("SELECT inline, crossline, fold FROM job_bin WHERE grid_id = " & $gridId)
   while bins.step():
     if bins.columnInt(2) != 0:
-      stored[int(bins.columnInt(0) * 4 + bins.columnInt(1))] = bins.columnInt(2)
+      # the grid's first inline and crossline are 1: a bin row names its line numbers
+      stored[int((bins.columnInt(0) - 1) * 4 + bins.columnInt(1) - 1)] = bins.columnInt(2)
   doAssert stored == preview.fold.bins, "fold " & $stored & " is not " & $preview.fold.bins
   echo "tjobcountplan: ok"
 

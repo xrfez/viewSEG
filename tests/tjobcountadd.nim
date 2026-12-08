@@ -7,7 +7,12 @@
 ## writing, so leaving asks, and an import, a shot log, a survey update and a
 ## join are refused while it runs. A clear that lands drops the staged selection.
 ##
-## Seen to fail: with `surveyFoldGrid` returning none, "no survey fold grid".
+## The map's copy of the stored fold holds the preview's bins on its pre-plot grid.
+##
+## Seen to fail: with `surveyFoldGrid` returning none, "no survey fold grid". With
+## `specOf` storing first inline and crossline 0, "stored first inline 0.0, crossline 0.0
+## is not the survey grid's 1.0, 1.0"; with `putBins` writing the cell index, the fold
+## read's "a stored bin is outside the grid (inline)".
 ## Without the agent's add ask, "an agent confirmed the add itself".
 ## Without the agent's clear ask, "an agent confirmed the clear itself".
 ## Without the cancel check before each ask (`runAdd`), "a cancel after the ask
@@ -21,8 +26,9 @@
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[agentask, filejobs, jobs, qualityjobs, shotfollowtarget, shotlog, state]
-import viewSEG/core/app/[jobcountcommit, jobcountsstate]
+import viewSEG/core/[agentask, filejobs, foldjobs, jobs, qualityjobs, shotfollowtarget, shotlog,
+  state]
+import viewSEG/core/app/[foldcopy, jobcountcommit, jobcountsstate, mapfold]
 from viewSEG/core/records/jobcountrows import JobCountRow
 import viewSEG/core/records/[foldread, jobcountread, jobcountswitches, jobcountwrite,
   queries, schema, storeprotocol, storethread]
@@ -408,6 +414,26 @@ proc foldFinds(path: string; gridId: int64): bool =
   let page = db.readFoldTiles(FoldTileAsk())
   page.state == cpPage and page.grid.id == gridId and page.rows.len > 0
 
+proc mapReads(st: var AppState; grid: Binning; want: Table[int, int64]; name: string) =
+  ## The map's copy of the stored fold (`app/mapfold`) holds the preview's bins, at the
+  ## survey grid's places, on a grid equal to the map's own pre-plot fold grid.
+  doAssert st.settled((st.followMapFold(true); st.mapFold.finished)),
+    name & " map did not read the stored fold: " & st.mapFold.failed
+  doAssert st.mapFold.hasGrid, name & " map found no stored grid"
+  let g = st.mapFold.gridOf
+  let c0 = grid.location(0)
+  doAssert g.firstInline == c0.inline and g.firstCrossline == c0.crossline,
+    name & " stored first inline " & $g.firstInline & ", crossline " & $g.firstCrossline &
+    " is not the survey grid's " & $c0.inline & ", " & $c0.crossline
+  var got = initTable[int, int64]()
+  for t in st.mapFold.tiles[]: got[t.inline * g.crosslines + t.crossline] = int64(t.fold)
+  doAssert got == want, name & " map read " & $got & " not the preview's " & $want
+  let plan = FoldSink()
+  discard st.jobs.submit(foldSpec(), foldWork(foldInputs(st.survey, 50, 50), plan))
+  doAssert st.settled(st.jobs.active.len == 0 and plan.result.ok), "no pre-plot fold"
+  doAssert g.sameGrid(plan.result), name & " stored grid is not the map's pre-plot grid"
+  st.followMapFold(false)
+
 proc door(agent: bool) =
   ## A ready preview, not a staged plan, is captured and committed. Two projects, so the
   ## first door's staged overwrite does not make the second skip the capture.
@@ -468,6 +494,7 @@ proc door(agent: bool) =
       name & " stored " & $stored.inlines & "x" & $stored.crosslines & " not the survey grid " &
       $grid.get.inlines & "x" & $grid.get.crosslines
     doAssert foldFinds(st.recordsFile, stored.id), name & " stored fold was not found"
+    st.mapReads(grid.get, sink.result.jobCounts.fold.bins, name)
     if not agent:
       let records = st.recordsFile
       let gridId = stored.id
