@@ -218,16 +218,6 @@ proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsA
     t.again = false
     t.loadShotTable(jobs, access)
 
-func numberText(x: float64): string =
-  if x != x or abs(x) == Inf: return ""
-  if x == trunc(x) and abs(x) <= 9.0e15: return $int64(x)
-  result = formatFloat(x, ffDecimal, 6)
-  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
-  if result.len > 0 and result[^1] == '.': result.setLen(result.len - 1)
-
-func intText(v: Option[int64]): string =
-  if v.isSome: $v.get else: ""
-
 func roleOf*(column: ShotColumn): ColumnRole =
   result = crText
   if column.role.len > 0:
@@ -263,24 +253,7 @@ func shownCell*(v: ShotTableView; row: int; role: ColumnRole; name: string): str
   let shot = v.view.rows[row]
   let col = v.columnFor(role, name)
   if col >= 0 and col < shot.texts.len and shot.texts[col].len > 0: return shot.texts[col]
-  if role == crText: return ""
-  case role
-  of crSequence: intText(shot.sequence)
-  of crFileNumber: intText(shot.fileNumber)
-  of crStatus: shot.status
-  of crSailLine: numberText(shot.sailLine)
-  of crSourceLine: numberText(shot.sourceLine)
-  of crShotPoint: numberText(shot.shotPoint)
-  of crPointIndex: intText(shot.pointIndex)
-  of crSourceDepth: numberText(shot.sourceDepth)
-  of crWaterDepth: numberText(shot.waterDepth)
-  of crX: numberText(shot.x)
-  of crY: numberText(shot.y)
-  of crZ: numberText(shot.z)
-  of crSourceType: shot.sourceType
-  of crSourceId: shot.sourceId
-  of crUphole: numberText(shot.uphole)
-  of crText, crIgnored, crTime, crGpsMicros: ""
+  fieldText(shot, role)
 
 type TableRows = object
   table: ref ShotTableView

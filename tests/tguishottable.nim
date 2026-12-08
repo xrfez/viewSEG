@@ -5,10 +5,16 @@
 ## the row of the same number; the row left out is listed and its button shows
 ## nothing. A column sort orders the table's rows by their own cells.
 ##
+## A cell shows the text as stored ("1000.0", every decimal of "29.123456789") and
+## is marked edited only when it is not the file's; an edit and its undo bring the
+## exact text back.
+##
 ## Seen to fail: with `gridRowOf` giving the log's own row number, "the problem
 ## mark is not on the shot with the bad X"; with the sort reading the log's cells,
 ## "the sort did not follow the table's cells"; with the dropped rows left out of
-## the summary and the list, "the top line did not count the table".
+## the summary and the list, "the top line did not count the table". With the
+## file's text not stored, "the file's text is not shown"; with the time's column
+## compared with the file's text, "an untouched cell is marked edited".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -81,6 +87,23 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
           f.markOf("shotlog.columns").size.x > 0)
+    step("the file's text is not shown", noop, proc (f: FrameInfo): bool =
+      why = $f.markNames("shotlog.cell 0 ")
+      f.cellOf(0) == "1000.0" and f.cellOf(1) == "29.123456789")
+    step("an untouched cell is marked edited", noop, proc (f: FrameInfo): bool =
+      why = $f.markNames("shotlog.edited ")
+      f.markNames("shotlog.edited ").len == 0)
+    step("an edit", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0,
+        logCell: "2000")),
+      proc (f: FrameInfo): bool =
+        why = $f.markNames("shotlog.cell 0 ")
+        f.cellOf(0) == "2000" and f.has("shotlog.edited 0 0"))
+    step("undo did not bring the exact text back", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckUndoShotEdit, logIndex: 0)),
+      proc (f: FrameInfo): bool =
+        why = $f.markNames("shotlog.cell 0 ") & $f.markNames("shotlog.edited ")
+        f.cellOf(0) == "1000.0" and f.markNames("shotlog.edited ").len == 0)
     step("the top line did not count the table", noop, proc (f: FrameInfo): bool =
       why = f.summary
       "4 rows" in why and "2 problems" in why)

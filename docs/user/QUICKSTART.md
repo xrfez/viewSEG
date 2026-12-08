@@ -2106,7 +2106,9 @@ Enter keeps the text. Escape leaves the cell as it was.
 Tab keeps the text and moves to the next cell. The time column and the status column are
 not edited, and neither is a cell of the GPSTB or Time (UTC) column: the time is the
 shot's key. A double-click or F2 there opens no text box and Messages says to correct the
-time in the log file and import it again; Tab passes over that column. A cell whose text is not the file's is marked, and the tooltip shows the
+time in the log file and import it again; Tab passes over that column. A cell shows its text
+as it was written ("1000.0" stays "1000.0", no decimals are rounded away). A cell whose text
+is not the file's is marked, and the tooltip shows the
 file's own text. A right-click on a marked cell can revert it to the file's value. Two
 buttons in the top line, and Ctrl+Z and Ctrl+Y while the window has the focus, undo and
 redo cell edits (up to 1000). Elsewhere, Ctrl+Z still undoes an edit of the file the

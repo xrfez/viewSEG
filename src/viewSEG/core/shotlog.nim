@@ -164,6 +164,13 @@ type
     row*: int32 ## the data row, 0-based
     first*: int32 ## the earlier row with its time; -1 when it has none
 
+  VerbatimCell* = object
+    ## A cell of a system column whose text is not `fieldText` of the row's
+    ## typed field ("1000.0", "007", a sentinel, a text that does not read).
+    row*: int32 ## the data row, 0-based
+    role*: ColumnRole
+    text*: string
+
   ShotView* = object
     ## `shots`: one entry per data row, and every fault of the log and of
     ## the typed reading.
@@ -173,6 +180,8 @@ type
       ## the rows the shot table takes (the first row of each time), ascending
       ## by time
     dropped*: seq[DroppedRow] ## every other row, ascending by row
+    verbatim*: seq[VerbatimCell]
+      ## the cells whose text the typed fields do not give back, ascending by row
 
   ShotLog* = ref object
     ## The text and an index of field bounds. Edits live in `edits` and do
@@ -205,6 +214,42 @@ proc ownShotView*(view: sink ShotView): ref ShotView =
   ## A shared view. The rows move; they are not copied.
   new result
   result[] = move(view)
+
+const FieldRoles* = {low(ColumnRole) .. high(ColumnRole)} -
+  {crIgnored, crTime, crGpsMicros, crText}
+  ## the system columns a `Shot` holds as a typed field of its own
+
+func numberText*(x: float64): string =
+  ## A typed number as text: no decimals when it is whole, at most six otherwise;
+  ## "" when it is missing (NaN or infinite).
+  if x != x or abs(x) == Inf: return ""
+  if x == trunc(x) and abs(x) <= 9.0e15: return $int64(x)
+  result = formatFloat(x, ffDecimal, 6)
+  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
+  if result.len > 0 and result[^1] == '.': result.setLen(result.len - 1)
+
+func fieldText*(shot: Shot; role: ColumnRole): string =
+  ## The typed field of `role` (one of `FieldRoles`) as text; "" when it is
+  ## missing, and for any other role.
+  template whole(v: Option[int64]): string =
+    if v.isSome: $v.get else: ""
+  case role
+  of crSequence: whole(shot.sequence)
+  of crFileNumber: whole(shot.fileNumber)
+  of crStatus: shot.status
+  of crSailLine: numberText(shot.sailLine)
+  of crSourceLine: numberText(shot.sourceLine)
+  of crShotPoint: numberText(shot.shotPoint)
+  of crPointIndex: whole(shot.pointIndex)
+  of crSourceDepth: numberText(shot.sourceDepth)
+  of crWaterDepth: numberText(shot.waterDepth)
+  of crX: numberText(shot.x)
+  of crY: numberText(shot.y)
+  of crZ: numberText(shot.z)
+  of crSourceType: shot.sourceType
+  of crSourceId: shot.sourceId
+  of crUphole: numberText(shot.uphole)
+  of crText, crIgnored, crTime, crGpsMicros: ""
 
 func label*(role: ColumnRole): string {.inline.} =
   ## The plain words a later column map shows for `role`.
@@ -2359,6 +2404,11 @@ proc shots*(log: ShotLog; map: ShotLogMap): ShotView {.raises: [].} =
         result.byTime.add int32(row)
         if us < latest: ascending = false
         else: latest = us
+    for col, role in map.roles:
+      if role in FieldRoles:
+        var text = cell(log, row, col)
+        if text != fieldText(shot, role):
+          result.verbatim.add VerbatimCell(row: int32(row), role: role, text: move text)
     result.rows[row] = shot
   if not ascending:
     let rows = addr result.rows

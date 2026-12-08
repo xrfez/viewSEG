@@ -4,6 +4,9 @@
 ## An import is merged by time with the question Remove or Keep
 ## (`core/app/shotimport`, from `shotInput` of its read); it is the only way a shot log
 ## reaches the table. A loaded log's save, cell edit, undo, redo or re-map writes no row.
+## The typed fields of the mapped system columns and the cells of the user defined
+## columns are supplied, and the text of a system column's cell where the typed field
+## does not give it back, so the table keeps the file's text.
 ## After an import's merge committed while a survey geometry is loaded, the template
 ## totals are asked again from that geometry, so the new shots get them. A cancel
 ## before an ask sends nothing. A refused ask is logged once, with the store's words,
@@ -39,8 +42,10 @@ const RoleFields: array[ColumnRole, set[ShotField]] = [
   ## the typed field a mapped system column supplies; the time is the key
 
 proc shotInput*(view: ShotView; map: ShotLogMap; headers: seq[string]): ShotInput =
-  ## The view as a merge input: the typed fields of the mapped system columns, and
-  ## a column of cells per user defined column, named as the grid names it. Validity
+  ## The view as a merge input: the typed fields of the mapped system columns, a
+  ## column of cells per user defined column, named as the grid names it, and one
+  ## per system column holding its `ShotView.verbatim` texts ("" elsewhere, which
+  ## drops a text an earlier merge stored). Validity
   ## is `shotValid`. A missing or non-finite real is none. `inputRow` is one-based.
   let hasStatus = crStatus in map.roles
   var cols: seq[int] = @[]
@@ -51,6 +56,12 @@ proc shotInput*(view: ShotView; map: ShotLogMap; headers: seq[string]): ShotInpu
     if role == crText:
       cols.add c
       result.columns.add ShotColumn(name: textName(headers, c))
+  var columnOf: array[ColumnRole, int] ## a system column's place in `cells`
+  for role in map.roles:
+    if role in FieldRoles and columnOf[role] == 0:
+      columnOf[role] = result.columns.len + 1
+      result.columns.add ShotColumn(role: $role)
+  var kept = 0 ## the next of `view.verbatim`
   for i, shot in view.rows:
     var row = ShotRow(inputRow: i + 1, timeUtcUs: shot.timeUtcUs,
       sourceLine: keptReal(shot.sourceLine), shotPoint: keptReal(shot.shotPoint),
@@ -63,9 +74,13 @@ proc shotInput*(view: ShotView; map: ShotLogMap; headers: seq[string]): ShotInpu
       x: keptReal(shot.x), y: keptReal(shot.y), z: keptReal(shot.z),
       uphole: keptReal(shot.uphole),
       sourceType: shot.sourceType, sourceId: shot.sourceId,
-      cells: newSeq[string](cols.len))
+      cells: newSeq[string](result.columns.len))
     for t in 0 ..< min(shot.texts.len, cols.len):
       row.cells[t] = shot.texts[t]
+    while kept < view.verbatim.len and view.verbatim[kept].row == int32(i):
+      let at = columnOf[view.verbatim[kept].role] - 1
+      if at >= 0: row.cells[at] = view.verbatim[kept].text
+      inc kept
     result.rows.add row
 
 proc noteStore(to: Poster; job: JobId; text: string; severity = sevError) =

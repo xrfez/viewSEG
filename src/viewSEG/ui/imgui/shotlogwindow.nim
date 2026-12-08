@@ -601,8 +601,10 @@ proc gridFileCell(st: AppState; i, row, col: int): string =
   if fr < 0: "" else: st.shotFileCell(i, fr, col)
 
 proc gridDiffers(st: AppState; i, row, col: int): bool =
-  ## Whether the shown cell is not this log's file text at the same time.
+  ## Whether the shown cell is not this log's file text at the same time. The time's
+  ## columns are the shot's key, shown as the table has it: never marked.
   if tableView(st) == nil: return st.shotCellDiffers(i, row, col)
+  if columnRoleName(st, i, col).role in {crTime, crGpsMicros}: return false
   let fr = fileRowAt(st, i, row)
   if fr < 0: return false
   st.gridCell(i, row, col) != st.shotFileCell(i, fr, col)
