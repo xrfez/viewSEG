@@ -586,7 +586,7 @@ agent is told, for a kind that needs a higher level:
 (with the kind's name, the level it needs and this run's level). A change that holds for this
 run only, because the level is below what it would keep, is answered with `"kept": false`.
 At keep an agent may change what the project keeps, its stored survey, its stored
-shot-log copy, its stored references and a backup of its records database included
+shot table, its stored references and a backup of its records database included
 (importing a shot log, updating the survey, clearing either, storing, generating,
 renaming, deleting or copying a reference, storing a reference from a record, and backing up the
 records database into the project folder);
@@ -832,7 +832,7 @@ Turn agent control on for agents you would let do what you can do in the windows
 - **Write a file outside the project without approval.** Exporting messages or trace edits
   and creating a project need write and your approval. A run grant supplies approval for the
   same kind of write into the same folder. The project's own
-  survey, shot-log copy and references are keep, not asked. With no project, storing,
+  survey, shot table and references are keep, not asked. With no project, storing,
   generating, renaming, deleting or copying a reference, and storing a reference from a record, are
   asked the same way (a copy is then ignored: it never writes the program's own archive).
   You answer in the Messages window; an unanswered ask is refused after
@@ -847,6 +847,10 @@ Turn agent control on for agents you would let do what you can do in the windows
   else a guess, and is refused at once when that map has no GPSTB and no Time (UTC).
   An `edit shot log cell` of a GPSTB or Time (UTC) column is ignored, as in the grid: the
   time is the shot's key, corrected in the log file and imported again.
+  The shot log lives in the project's database only. A user can no longer switch or remove
+  logs by name, keep the file's original row order, re-map a stored log offline, or restore
+  a cell to the archived file's value. Importing again overwrites edits in the columns the
+  file supplies.
   Killing and reversing traces never changes the file: the edits are kept beside it,
   as when you make them. A loaded file is never changed. A change of what a save keeps
   follows the level this run is at.
@@ -856,7 +860,7 @@ Turn agent control on for agents you would let do what you can do in the windows
   showing and hiding them). Those are not commands at all: the windows are arranged by the
   window itself, which saves what it arranges as yours, so they stay with you. The Files
   window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick, are job settings, not
-  among these: at keep or write an agent may set them, and it is kept in `layout.nif` (an Output window, Slice dialog or map layer choice only with a project open). A Slice file name with a `/` or `\` in it, or over 255 bytes, is refused in words and the name stays. A map layer's scale outside 0.25 to 8, one that is not a number, a layer given twice or a list over 64 is refused in words. A file outside the project is not written. A shot-log layer is named by the copy the project holds, from the moment it holds one. A window setting for the map is taken onto the loaded layers and onto what the session remembers of a layer that is not loaded, so the map drawn agrees with the book, including a layer returned to untouched and loaded again. The group ticks, the pan and zoom, the filters, the ruler and the underlay rows are not among these. An underlay command is project data, not a window setting: `add`, `remove`, `show`, `opacity`, `moveUp`, `moveDown`, `system`, `clearSystem` and `find` (relink a missing file). Below keep an agent cannot change an underlay the project keeps and its own underlays last the session; at keep an agent's fade or hide lasts the session, its add, move, remove and Find are kept. The row says it was added by an agent when that add was kept, and that a project does not keep it when the add lasts the session. With no project, an agent may show, hide and set the opacity of one the user added, and may not remove, move or find that one. An agent may not choose the system of an underlay the user added.
+  among these: at keep or write an agent may set them, and it is kept in `layout.nif` (an Output window, Slice dialog or map layer choice only with a project open). A Slice file name with a `/` or `\` in it, or over 255 bytes, is refused in words and the name stays. A map layer's scale outside 0.25 to 8, one that is not a number, a layer given twice or a list over 64 is refused in words. A file outside the project is not written. The shot table's layer is not a file the project holds, so its size and tick last the session. A window setting for the map is taken onto the loaded layers and onto what the session remembers of a layer that is not loaded, so the map drawn agrees with the book, including a layer returned to untouched and loaded again. The group ticks, the pan and zoom, the filters, the ruler and the underlay rows are not among these. An underlay command is project data, not a window setting: `add`, `remove`, `show`, `opacity`, `moveUp`, `moveDown`, `system`, `clearSystem` and `find` (relink a missing file). Below keep an agent cannot change an underlay the project keeps and its own underlays last the session; at keep an agent's fade or hide lasts the session, its add, move, remove and Find are kept. The row says it was added by an agent when that add was kept, and that a project does not keep it when the add lasts the session. With no project, an agent may show, hide and set the opacity of one the user added, and may not remove, move or find that one. An agent may not choose the system of an underlay the user added.
 - **Reach anything but this viewSEG.** The socket is a file only you can use (mode 0600);
   on Linux and macOS a client must run as your user, and `--mcp-stdio` and `--mcp-call`
   talk only to a viewSEG of your user. Nothing listens on the network. Every program that

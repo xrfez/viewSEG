@@ -1917,8 +1917,12 @@ button; View brings it back). It works with no project open: the window then say
 is for this run only. With a project
 open, the window names the project.
 
-In a project the log goes into the project's shot table, matched by each shot's time: a
-time already there takes the file's values, a new time is added. Before anything is written,
+In a project the log goes into the project's shot table, in the database only, matched by
+each shot's time: a time already there takes the file's values, a new time is added. There
+is no copy of the file in the project, and reopening does not load it again. A user can no
+longer switch or remove logs by name, keep the file's original row order, re-map a stored
+log offline, or restore a cell to the archived file's value. Importing again overwrites
+edits in the columns the file supplies; a column it does not supply keeps its value. Before anything is written,
 the column map is shown: the same choices as **Columns...**, on the file just read. **Apply**
 accepts that map and the import goes on; **Cancel** discards the file and writes nothing.
 A remembered map that matches the file and already has **GPSTB** or **Time (UTC)** skips that
@@ -2056,12 +2060,12 @@ is remembered, and Messages says nothing extra. A project that cannot be written
 opened, so it does not write a new map.
 With no project open, nothing is remembered.
 
-**Shots on the map.** When the columns include X and Y, the Map shows the log's shots as a
-layer of their own, "Shots of <file>", as diamonds, under **Layers > Shot log**. Rows
-with no X, or at (0, 0), are left off; every other row is drawn, as the window lists every
-row. Hover a shot to see its line, point and the row's identifying columns. Edit an X or Y
-cell and the shot moves; remove the log and the layer goes. A log without X and Y columns
-has no layer and no entry in the list.
+**Shots on the map.** When the project holds a shot table with positions, the Map shows
+that table's shots as one layer, "Shots of Shot table", as diamonds, under **Layers >
+Shot log**. Removing a loaded log leaves the layer. With no table, a log whose columns
+include X and Y is shown for the run, and removing it takes the layer off. Rows with no
+X, or at (0, 0), are left off. Hover a shot to see its line, point and the row's
+identifying columns. Edit an X or Y cell and the shot moves.
 
 **Choosing shots on the map.** A click on a shot chooses the rows of the shot table (or, when
 it has none, of the log) taken there:
@@ -2111,10 +2115,12 @@ shot's key. A double-click or F2 there opens no text box and Messages says to co
 time in the log file and import it again; Tab passes over that column. A cell shows its text
 as it was written ("1000.0" stays "1000.0", no decimals are rounded away). A cell whose text
 is not the file's is marked, and the tooltip shows the
-file's own text. A right-click on a marked cell can revert it to the file's value. Two
+file's own text. While that file is loaded, a right-click on a marked cell can set it
+back to the file's text. There is no archived copy, so that restore is not there once the
+log is not loaded. Two
 buttons in the top line, and Ctrl+Z and Ctrl+Y while the window has the focus, undo and
 redo cell edits (up to 1000). Elsewhere, Ctrl+Z still undoes an edit of the file the
-Seismic window shows. Edits to a shot log the project keeps are saved with the project. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose cells hold the text typed.
+Seismic window shows. An edit is written to the shot table in the project's database. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose cells hold the text typed.
 **Problems only** keeps rows that have a problem. The **Problems** list names each
 problem by its row in the file; a click shows that row's shot in the grid. A row of the
 file that the shot table does not take (it has no time, or an earlier row has the same
@@ -2166,12 +2172,12 @@ a value that does not fit its columns, such as a missing easting, is not rounded
 The window stays open if the log is read again, if a project is opened or closed, or if
 the log is removed. `samples/land/shotlog.csv` is a small table of this kind.
 
-**Project > Clear shot log...** takes the loaded shot logs away again (all of them, when
-there are several; the question says how many). The Shot log window empties, the map loses the
-shots, and an open project keeps no copy of them and no longer brings them back when it is
-opened. The log files on disk are never opened for writing or removed. The item is dim, with a
-tooltip saying why, while no log is loaded; a project that cannot be written is not opened,
-so its log is not changed. Edits to cells are not kept, and there is no undo.
+**Project > Clear shot log...** empties the project's shot table. The Shot log window
+empties, the map loses the shots, and the project brings none back when it is opened.
+The log files on disk are never opened for writing or removed. The item is dim, with a
+tooltip saying why, while no log is loaded and the table has no shots. A project that
+cannot be written is not opened, so its table is not changed. Edits to cells are not
+kept, and there is no undo.
 
 ### Slice by shot log
 

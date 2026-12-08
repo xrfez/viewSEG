@@ -60,7 +60,7 @@ Land 2026/                  the project folder: this is what is opened
     survey.bin              the survey as imported: what parseSEG read from the copies
   cache/                    what can be made again; safe to delete
   vendormaps/               the project's vendor header maps (*.nif), with a note and the guide to writing one
-  shotlogs/                 copies of shot logs imported; the document keeps the name and the map
+  shotlogs/                 copies an earlier version kept; neither read nor written
   owner.nif                 who has the project open (a note; the lock is below)
   .lock                     the lock between programs, held while the project is open
   records.vsdb              a copy of the records database, written only by Project > Database > Backup
@@ -159,11 +159,13 @@ the first time the file holds twice with its kept and left-out rows. One import 
 at a time; a later one waits for it. Closing or switching the project, Clear shot log and
 Database > Import drop an import still waiting. With no writable project with an id the log
 is loaded for the session as before and not refused.
-While a project can still hold several shot logs, the log an import committed is then
-loaded and saved as before; that save and a re-map of a loaded log never write the table, so an old log still listed after Remove cannot bring removed shots
-or its own cells back. Removing one leaves the table as it is, and clearing all shot logs
-empties the table. When a survey is loaded, a committed import sets the template totals
-of the shots again. When the table has rows, the Shot log window's grid, Follow the plot and
+The shot log lives in the project's database only: the shot table. No copy is kept under
+`shotlogs/`, and the document does not name a log. A user can no longer switch or remove
+logs by name, keep the file's original row order, re-map a stored log offline, or restore
+a cell to the archived file's value. Importing again overwrites edits in the columns the
+file supplies; a column the file omits keeps its value. Removing a loaded log leaves the
+table as it is, and Clear shot log empties it. When a survey is loaded, a committed
+import sets the template totals of the shots again. When the table has rows, the Shot log window's grid, Follow the plot and
 the map's shot layer read that one list (one immutable view per revision); a cell edit, undo
 and redo write it through the store, and a shot's time is not edited. The loaded logs remain
 what the column map, the Columns dialog, the problems list, SPS and the summary line describe.
@@ -203,19 +205,10 @@ Database > Backup, when the user asks, writes a copy there as `records.vsdb`. A 
 before that copy is in place leaves the earlier one. Nothing else writes that copy.
 - **`survey/files/`** holds copies of the survey files imported, so a project handed over
   carries its survey. Each copy keeps its original's path and identity (below).
-- **`shotlogs/`** holds copies of shot logs imported into the project. The document
-  names each one (`shotLogs`: a short name, the copy's file name, and the column map).
-  The map writes `decimalComma` when a comma is the decimal point; a document
-  without it reads as not. It writes `timeSplit` (`found` or `old`) when the log's
-  time is spread over several columns, which are not read; a document without it
-  reads as not. The text is the copy, never a node of `project.nif`,
-  and the file it was imported from is not changed. A document without the node
-  has none. A field inside a log that this version does not know is kept and
-  written back. A role that is not one,
-  a map with more columns than this version keeps, or a file name that is not a
-  plain name in `shotlogs/` is said and left out. A name Windows keeps for a device
-  (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, any extension)
-  or one that ends in a dot or a space is not a plain name. The document also keeps
+- **`shotlogs/`** is where an earlier version kept copies of imported shot logs. This
+  version neither reads nor writes it. The shot log lives in the project's database only.
+  A `(shotLogs ...)` node an earlier document wrote is not read; it is kept and written
+  back as a field this version does not know. The document also keeps
   the column map used last (`lastShotMap`: a `map` written and read as a stored log's
   map, and `headerName` entries beside it, one per column). An import with no map
   given uses it when the column count is the same and, when there is a header, the
@@ -593,7 +586,7 @@ second.
 | The project's coordinate system, and a survey file's system when the user chose it | yes | |
 | Underlays (GeoTIFF pictures under the map: path, order, opacity, a chosen system) | yes | |
 | Trace rules, station moves, sensors, the vibrator profile | yes | |
-| Copies of the shot logs imported (`shotlogs/`) and the project's vendor header maps (`vendormaps/`) | yes | |
+| The shot table, in the project's database, and the project's vendor header maps (`vendormaps/`) | yes | |
 | Binary header sets | yes | |
 | The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) | yes | |
 | Flags, notes (per project, per file, per trace) | | yes |
@@ -713,7 +706,7 @@ before has none of these and takes their defaults, without a message.
 While a project is open, a change of the display presets or of the plot's filters made in
 a window is kept in the project, not in the settings, and the windows' arrangement and
 the windows' job settings (the Files window's sort order, filter text, and controller and
-vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) are saved in the project's `layout.nif`. The Output window's choices are the project's alone: its format (SEG-Y or SEG-D), the name filter of its file list and the ticks (reversals, killed traces, own filters, shifts, correlated records, sort, own positions, keep folders) come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The Processing tick is never kept: it is off at the start of every session. The Slice dialog's choices are the project's alone in the same way: the alignment, the format (SEG-D or SEG-Y), the trace order, whether the project's text header template and binary header set are used, and the file name when the user typed one come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The record length (in the settings), the correlated tick, the folders, the shot log and every result are not part of it. The source, the destination, the files ticked and the revisions are not part of it (the revisions are in the settings). A map layer's size scale and show tick are the project's alone in the same way, named by the file as the project holds it (a survey file's project-relative path, a shot log by its copy under `shotlogs/`, from the moment the project holds one), its role and its kind: they come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. A window setting for the map is taken onto the loaded layers and onto what the session remembers of a layer that is not loaded, so what is drawn agrees with the book, and a layer returned to untouched is drawn at scale 1 and shown, also when it is loaded again. A file the project does not hold is not written, and a size or tick set on it lasts the session, as does the highlight's tick. An entry whose layer is not loaded is kept. The group ticks, the pan and zoom, the filters, the ruler and the underlay rows are not part of it. Closing the project brings the user's own presets, filters, windows
+vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) are saved in the project's `layout.nif`. The Output window's choices are the project's alone: its format (SEG-Y or SEG-D), the name filter of its file list and the ticks (reversals, killed traces, own filters, shifts, correlated records, sort, own positions, keep folders) come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The Processing tick is never kept: it is off at the start of every session. The Slice dialog's choices are the project's alone in the same way: the alignment, the format (SEG-D or SEG-Y), the trace order, whether the project's text header template and binary header set are used, and the file name when the user typed one come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The record length (in the settings), the correlated tick, the folders, the shot log and every result are not part of it. The source, the destination, the files ticked and the revisions are not part of it (the revisions are in the settings). A map layer's size scale and show tick are the project's alone in the same way, named by the file as the project holds it (a survey file's project-relative path; the shot table's layer is not a file the project holds, so its size and tick last the session), its role and its kind: they come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. A window setting for the map is taken onto the loaded layers and onto what the session remembers of a layer that is not loaded, so what is drawn agrees with the book, and a layer returned to untouched is drawn at scale 1 and shown, also when it is loaded again. A file the project does not hold is not written, and a size or tick set on it lasts the session, as does the highlight's tick. An entry whose layer is not loaded is kept. The group ticks, the pan and zoom, the filters, the ruler and the underlay rows are not part of it. Closing the project brings the user's own presets, filters, windows
 and window settings back.
 
 ## Opening, making and closing a project
