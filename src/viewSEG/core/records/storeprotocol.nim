@@ -195,28 +195,28 @@ type
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
     store*: StoreId
     kind*: RequestKind
-    path*: string              ## `rqOpen`; `rqListsRead`: a file to read, else the open store
-    storeKind*: StoreKind      ## `rqOpen`
-    mode*: DatabaseMode        ## `rqOpen`
-    items*: seq[LookupItem]    ## `rqLookup`
+    path*: string               ## `rqOpen`; `rqListsRead`: a file to read, else the open store
+    storeKind*: StoreKind       ## `rqOpen`
+    mode*: DatabaseMode         ## `rqOpen`
+    items*: seq[LookupItem]     ## `rqLookup`
     ids*: seq[ContentId]
       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare; `rqCompact`: the plan
-    ops*: seq[WriteOp]         ## `rqWrite`
-    job*: JobPayload           ## `rqJob`: the operation and its rows
-    countAsk*: CountAsk        ## `rqJobCountRead`
-    attrAsk*: AttrAsk          ## `rqStationAttr`
-    foldAsk*: FoldTileAsk      ## `rqFoldTiles`
-    chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
-    limit*, offset*: int       ## `rqPage`
-    seenBefore*: int64         ## `rqPlan`, `rqCompact`
-    spare*: seq[ContentId]     ## `rqCompact`: the contents kept whatever the plan says
+    ops*: seq[WriteOp]          ## `rqWrite`
+    job*: JobPayload            ## `rqJob`: the operation and its rows
+    countAsk*: CountAsk         ## `rqJobCountRead`
+    attrAsk*: AttrAsk           ## `rqStationAttr`
+    foldAsk*: FoldTileAsk       ## `rqFoldTiles`
+    chunks*: seq[seq[WriteOp]]  ## `rqBulkWrite`
+    limit*, offset*: int        ## `rqPage`
+    seenBefore*: int64          ## `rqPlan`, `rqCompact`
+    spare*: seq[ContentId]      ## `rqCompact`: the contents kept whatever the plan says
     projectId*: string
       ## `rqBackup`, `rqInspect`: the project the copy must belong to.
       ## `rqListsRead`: the project the lists are for, copied onto the answer
     stationMoves*: StationMoves ## `rqListsWrite`
-    traceRules*: TraceRules    ## `rqListsWrite`
-    truncateWal*: bool         ## `rqClose`: checkpoint TRUNCATE before the connection goes
-    dropClose*: bool           ## `rqClose`: give up a close still held; the connection stays
+    traceRules*: TraceRules ## `rqListsWrite`
+    truncateWal*: bool ## `rqClose`: checkpoint TRUNCATE before the connection goes
+    dropClose*: bool ## `rqClose`: give up a close still held; the connection stays
 
   Compacted* = object
     ## What a removal of old records did. The file is not rebuilt: it keeps its size and a
