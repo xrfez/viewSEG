@@ -2,22 +2,21 @@
 ## at and after each `fromTime`; two moves of one station; an undated move;
 ## replace; remove; a trace with no time; `applyMoves` changing only the
 ## receiver position; a move found as the join finds a station; station-key
-## rounding equal to the join's; the project
-## document written and read back, and an old project reading as no moves.
+## rounding equal to the join's; the project file does not hold them, and an
+## old `(stationMoves)` node is discarded.
 ##
 ## Seen to fail: with the dated move taken only when `fromTime` is strictly
 ## before the trace (the `<=` in `movedPosition` written as `<`), "at the
 ## fromTime the move applies" (the trace at 1000 kept its old position); with
-## `stationMoves` left out of `projectDocument`, "the project document writes
-## the moves" (the written document had no `(stationMoves`); with `readMove`
-## adding a finite line that `stationKey` turns non-finite and not calling
-## `r.problem`, "and a problem is reported" (problems stayed empty); with `add`
+## `stationMoves` written into `projectDocument`, "the project file does not
+## hold station moves" (the written document had `(stationMoves`); with `add`
 ## storing a non-finite x, "a non-finite x, y or elevation is not stored"
 ## (`projectDocument` then died in `nifFloat`'s assert); with lookup by exact
 ## index only, "a trace with index 0 takes the move stored at index 1" (the
 ## move at index 1 was not applied); with `cleanNote` cutting always at the last edge, "a
 ## character ending at the cap was dropped"; with `readMove` keeping the note as read, the
-## note read from a document was 1200 bytes long.
+## note read from a document was 1200 bytes long. With an old `(stationMoves)`
+## node kept on the unknown-node list, a later save wrote it back.
 
 import std/[math, options, strutils, unicode]
 import parseSEG
@@ -187,22 +186,10 @@ proc main*() =
     var d = ProjectDoc(name: "Land 2026")
     d.stationMoves = moves
     let text = projectDocument(d)
-    doAssert "(stationMoves" in text and "fromTime" in text, "the project document writes the moves"
-    doAssert "1.2345678901234567" in text, text
+    doAssert "stationMoves" notin text, "the project file does not hold station moves"
     var problems: seq[string]
     let back = readProject(text, "project.nif", problems)
-    doAssert problems.len == 0, $problems
-    doAssert back.stationMoves.len == 2
-    doAssert back.stationMoves[0].station == stationKey(10, 20, 0)
-    doAssert back.stationMoves[0].fromTime.isNone
-    doAssert back.stationMoves[0].note == "survey"
-    doAssert back.stationMoves[1].station == stationKey(100.004, 199.996, 1)
-    doAssert back.stationMoves[1].fromTime == some(1000.5)
-    doAssert back.stationMoves[1].x == 1.2345678901234567
-    doAssert back.stationMoves[1].y == -2.5 and back.stationMoves[1].elev == some(3.25)
-    doAssert back.stationMoves[1].note == "moved after \"flooding\""
-    let again = projectDocument(back)
-    doAssert again == text, "written again as read"
+    doAssert problems.len == 0 and back.stationMoves.len == 0, $problems
 
   block old_project:
     var problems: seq[string]
@@ -213,20 +200,19 @@ proc main*() =
     doAssert "stationMoves" notin projectDocument(old)
 
   block unknown_kept:
-    var moves = StationMoves()
-    moves.add moveAt(1, 2, 1, some(10.0), 3, 4)
     var d = ProjectDoc(name: "Land 2026")
-    d.stationMoves = moves
-    let withExtra = projectDocument(d).replace("(version 1)", "(version 1)\n (picks (file \"x\"))")
+    let withExtra = projectDocument(d).replace("(version 1)",
+      "(version 1)\n (picks (file \"x\"))\n (stationMoves (move (line 1.0) (point 2.0) (x 3.0) (y 4.0)))")
     var problems: seq[string]
     let back = readProject(withExtra, "project.nif", problems)
     doAssert problems.len == 0, $problems
     doAssert back.later.len == 1 and back.later[0].tag == "picks"
-    doAssert back.stationMoves.len == 1 and back.stationMoves[0].x == 3
+    doAssert back.stationMoves.len == 0, "an old stationMoves node is not read"
     var again: seq[string]
     let kept = readProject(projectDocument(back), "project.nif", again)
     doAssert kept.later.len == 1 and kept.later[0].tag == "picks",
       "a later version's part is kept"
+    doAssert "stationMoves" notin projectDocument(back), "an old node is not written back"
 
   block bad_move:
     let text = """(.nif27)
@@ -238,11 +224,9 @@ proc main*() =
 """
     var problems: seq[string]
     let back = readProject(text, "project.nif", problems)
-    doAssert back.stationMoves.len == 1, "a bad move is left out; a bad fromTime is not undated"
-    doAssert back.stationMoves[0].station == stationKey(5, 6, 0), "a missing index is 0"
-    doAssert back.stationMoves[0].elev.isNone and back.stationMoves[0].note == "kept"
-    doAssert back.later.len == 0, "a field inside a move is not a later version's part"
-    doAssert problems.len > 0
+    doAssert back.stationMoves.len == 0, "an old stationMoves node is discarded"
+    doAssert back.later.len == 0, "a discarded node is not a later version's part"
+    doAssert problems.len == 0
 
   block key_not_storable:
     let text = """(.nif27)
@@ -254,10 +238,8 @@ proc main*() =
 """
     var problems: seq[string]
     let back = readProject(text, "project.nif", problems)
-    doAssert back.stationMoves.len == 1, "a line or point stationKey cannot store is left out"
-    doAssert back.stationMoves[0].station == stationKey(1.0, 2.0, 0)
-    doAssert back.stationMoves[0].x == 3.0 and back.stationMoves[0].y == 4.0
-    doAssert problems.len > 0, "and a problem is reported"
+    doAssert back.stationMoves.len == 0, "an old stationMoves node is discarded"
+    doAssert problems.len == 0
 
   block nonfinite_position_refused:
     var moves = StationMoves()
@@ -279,8 +261,7 @@ proc main*() =
     doAssert moves.len == 1 and moves[0].x == 3.0 and moves[0].y == 4.0
     doAssert moves[0].elev == some(5.0), "a refused move does not replace a stored one"
     d.stationMoves = moves
-    let text = projectDocument(d)
-    doAssert "(x 3.0)" in text and "(y 4.0)" in text and "(elev 5.0)" in text
+    doAssert "stationMoves" notin projectDocument(d)
 
   block index_as_the_join:
     var exact = StationMoves()
@@ -325,18 +306,15 @@ proc main*() =
     doAssert cleanNote(exact & "zzz") == exact, "a character ending at the cap was dropped"
     doAssert cleanNote(repeat('a', MaxMoveNote - 1) & "éz").len == MaxMoveNote - 1
     doAssert cleanNote("a\nb\x01") == "a b "
-    var d = ProjectDoc(name: "Notes")
-    var moves = StationMoves()
-    moves.add moveAt(10, 20, 0, none(float64), 8, 9, note = "x")
-    d.stationMoves = moves
     let long = repeat("é\n", 600)
-    let text = projectDocument(d).replace("(note \"x\")", "(note \"" & long & "\")")
-    doAssert long in text, "the document was not edited"
+    let text = """(.nif27)
+(project (version 1) (name "Notes")
+ (stationMoves (move (line 10.0) (point 20.0) (x 8.0) (y 9.0) (note """ & "\"" & long & "\"" & """))))
+"""
     var problems: seq[string]
     let back = readProject(text, "project.nif", problems)
-    doAssert back.stationMoves.len == 1
-    let note = back.stationMoves[0].note
-    doAssert note.len <= MaxMoveNote and '\n' notin note and note.validateUtf8 == -1, $note.len
+    doAssert back.stationMoves.len == 0 and back.later.len == 0, "an old node is discarded"
+    doAssert "stationMoves" notin projectDocument(back)
 
   echo "tstationmoves: done"
 

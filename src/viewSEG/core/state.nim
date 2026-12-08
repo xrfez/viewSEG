@@ -996,6 +996,7 @@ type
       ## the store thread (`core/records/storethread`); none until `rememberFilesIn`
     recordsStore: StoreId ## the records database open now (`storeFor`)
     recordsState: StoreState ## where it stands; `ssClosed` until it is started
+    listsPending: bool ## a lists write is owed; an open-read must not replace it
     recordsWhy: string ## `ssUnavailable`: why
     recordsPath: string ## its file
     recordsHome: string ## the configuration folder `rememberFilesIn` was given
@@ -2210,6 +2211,8 @@ func unwritten(state: AppState): seq[string] =
       result.add "an earlier content (" & keptWords(e.kept) & ")"
 
 proc takeRecords(state: var AppState; m: sink Msg)
+proc followMoves(state: var AppState; docChanged: bool)
+proc writeLists(state: var AppState)
 proc reopenIfImportClosed(state: var AppState; store: StoreId)
 
 const HandOverWait* = initDuration(seconds = 2)
@@ -6133,6 +6136,7 @@ proc editsChanged(state: var AppState; path: string; step = EditStep(kind: skCha
 proc followRules(state: var AppState; docChanged: bool) =
   if docChanged and state.project.dir.len > 0 and not state.project.readOnly:
     state.projectChanged()
+    state.writeLists()
   inc state.rulesRevision
   inc state.project.revision
   for j in 0 ..< state.panels.len:
@@ -7268,6 +7272,11 @@ proc takeRecords(state: var AppState; m: sink Msg) =
         state.shotTable.loadShotTable(state.jobs, state.tableAccess)
         state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
           state.settings.recordsAgeDays, state.spared)
+      if st.hasLists and not state.listsPending:
+        state.project.doc.stationMoves = st.stationMoves
+        state.project.doc.traceRules = st.traceRules
+        state.followMoves(false)
+        state.followRules(false)
       if st.state == ssUnavailable:
         if not state.recordsSaid:
           state.recordsSaid = true
@@ -9212,6 +9221,14 @@ proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFil
   before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false;
   grids = none(SurveyGrids))
 
+proc writeLists(state: var AppState) =
+  ## The lists, owed when they change. Not on every document write (that races the open-read).
+  if state.project.readOnly or state.project.dir.len == 0 or
+      state.recordsPath == state.userRecordsPath or state.recordsStore == NoStore: return
+  state.listsPending = true
+  discard state.records.send(listsWriteRequest(state.recordsStore,
+    state.project.doc.stationMoves, state.project.doc.traceRules))
+
 proc projectChanged(state: var AppState) =
   ## The project's document changed: written `SaveDelay` later. A survey file the project
   ## named that no layer uses (another of its kind was loaded in its place) is dropped from
@@ -9792,6 +9809,7 @@ proc adoptRecords(state: var AppState; force = false) =
       "before the records database changed", stderrToo = false)
   state.dropShotTableView()
   if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
+  state.listsPending = false
   state.recordsPath = path
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
   state.recordsStore = state.records.openStore(path, kind)
@@ -10573,6 +10591,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   if carriedRules.len > 0 and not p.readOnly:
     p.doc.traceRules = carriedRules
     state.projectChanged()
+  if (carried.len > 0 or carriedRules.len > 0) and not p.readOnly: state.writeLists()
   if carriedSensors.len > 0 and not p.readOnly:
     p.doc.sensors = carriedSensors
     state.projectChanged()
@@ -10989,6 +11008,7 @@ proc queueOpenMoves(state: var AppState) =
 proc followMoves(state: var AppState; docChanged: bool) =
   if docChanged and state.project.dir.len > 0 and not state.project.readOnly:
     state.projectChanged()
+    state.writeLists()
   elif docChanged and state.project.dir.len > 0 and state.project.readOnly:
     state.log.add(sevWarning, "project", "The project is read-only: the station moves are for " &
       "this run only.")
@@ -14968,21 +14988,10 @@ proc stationMove(state: var AppState; cmd: Command) =
   let move = StationMove(station: key, fromTime: whenFrom, x: cmd.moveX, y: cmd.moveY,
     elev: (if cmd.moveHasElev: some(cmd.moveElev) else: none(float64)),
     note: cleanNote(cmd.moveNote))
-  if not forgetting:
-    var trial = state.stationMoves
-    trial.add move
-    if state.project.doc.breaksDocument(trial, state.traceRules):
-      state.ignore(cmd, "The project is too large to hold more station moves: remove some first.")
+  if not forgetting and not present and stores(cmd.origin, knKeep, state.agentLevel):
+    if not state.project.doc.stationMoves.fits(key, whenFrom):
+      state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
       return
-    if not present and stores(cmd.origin, knKeep, state.agentLevel):
-      if not state.project.doc.stationMoves.fits(key, whenFrom):
-        state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
-        return
-      var trialKept = state.project.doc.stationMoves
-      trialKept.add move
-      if state.project.doc.breaksDocument(trialKept, state.traceRules):
-        state.ignore(cmd, "The project is too large to hold more station moves: remove some first.")
-        return
   let dated = not forgetting and not cmd.moveHasFrom and
     state.stationMoves.anyIt(it.station == key and it.fromTime.isSome)
   let outcome = state.applyMoveEdit(cmd.origin, proc(value: var StationMoves): KeptFit =
@@ -15061,17 +15070,11 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
       state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
         $MaxFilterRules & " of them with a filter")
       return
-    if state.project.doc.breaksDocument(state.stationMoves, trial):
-      state.ignore(cmd, "The project is too large to hold more trace rules: remove some first.")
-      return
     if not present and stores(cmd.origin, knKeep, state.agentLevel):
       var trialKept = state.project.doc.traceRules
       if not trialKept.put(rule):
         state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
           $MaxFilterRules & " of them with a filter")
-        return
-      if state.project.doc.breaksDocument(state.project.doc.stationMoves, trialKept):
-        state.ignore(cmd, "The project is too large to hold more trace rules: remove some first.")
         return
   let outcome = state.applyRuleEdit(cmd.origin, proc(value: var TraceRules): KeptFit =
     if forgetting or present:

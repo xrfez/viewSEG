@@ -33,6 +33,7 @@ import std/[math, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[edits, processing, project, projectnif, state, stationindex, stationmoves,
   tracerules]
+import viewSEG/core/records/liststore
 import utils/[fixtures, records, waiting]
 
 const
@@ -136,38 +137,18 @@ proc main*() =
     doAssert rules.put(TraceRule(station: Station, component: Comp, kind: rkKilled, on: true,
       always: true, fromTime: 77)) and rules.len == 3
     doAssert rules.alwaysOf(Station, Comp, rkKilled).get.fromTime == 0
-    # the round trip through the project file
+    # the project file does not hold the rules; an old node is discarded
     var d = ProjectDoc(name: "All")
     d.traceRules = rules
-    let text = projectDocument(d)
-    doAssert "(always true)" in text, "the document writes it"
+    doAssert "traceRules" notin projectDocument(d), "the project file does not hold trace rules"
+    let old = """(.nif27)
+(project (version 1) (name "All")
+ (traceRules (rule (line 1.0) (point 2.0) (component 1) (kind killed) (always true))))
+"""
     var problems: seq[string]
-    let back = readProject(text, "project.nif", problems)
-    doAssert problems.len == 0, $problems
-    doAssert back.traceRules.len == 3 and back.traceRules.alwaysOf(Station, Comp, rkKilled)
-      .isSome, "the round trip keeps it"
-    doAssert back.traceRules.holds(Station, Comp, rkKilled, 100.0) and
-      not back.traceRules.holds(Station, Comp, rkKilled, 250.0)
-    # an old project's rule has a start and no `always`: it reads as before
-    var dated: TraceRules
-    doAssert dated.put(rule(rkKilled, Second))
-    d.traceRules = dated
-    let old = projectDocument(d)
-    doAssert "always" notin old, "a dated rule writes no field"
-    let was = readProject(old, "project.nif", problems)
-    doAssert was.traceRules.len == 1 and not was.traceRules[0].always and
-      was.traceRules[0].fromTime == Second and not was.traceRules.holds(Station, Comp,
-      rkKilled, NaN)
-    # a rule with neither a start nor `always` is left out and said
-    problems.setLen 0
-    let none = readProject(old.replace("(fromTime ", "(nothing "), "project.nif", problems)
-    doAssert none.traceRules.len == 0 and problems.anyIt("a trace rule is left out" in it)
-    # a rule with both a start and `always` is ambiguous: left out and said
-    problems.setLen 0
-    let both = readProject(old.replace("(fromTime ", "(always true) (fromTime "), "project.nif",
-      problems)
-    doAssert both.traceRules.len == 0 and
-      problems.anyIt("gives both a start time and all records" in it), $problems
+    let back = readProject(old, "project.nif", problems)
+    doAssert back.traceRules.len == 0 and back.later.len == 0 and problems.len == 0,
+      "an old traceRules node is discarded"
     # forgetting it
     doAssert rules.forget(Station, Comp, rkKilled, 0.0, always = true) and
       not rules.forget(Station, Comp, rkKilled, 0.0, always = true)
@@ -200,24 +181,18 @@ proc main*() =
     doAssert rules.put(f)
     d.traceRules = rules
     let text = projectDocument(d)
-    doAssert "(traceRules" in text, "the document writes the rules"
+    doAssert "traceRules" notin text, "the project file does not hold trace rules"
     var problems: seq[string]
     let back = readProject(text, "project.nif", problems)
-    doAssert problems.len == 0, $problems
-    doAssert back.traceRules.len == 2
-    let g = back.traceRules.inForce(Station, 2, rkFilter, 1.6e9).get
-    doAssert g.filter.place == fpInstead and g.filter.spec.band == pbBandPass and
-      g.filter.spec.f3 == 50 and g.filter.spec.notches.len == 1 and
-      g.filter.spec.notches[0].harmonics == 3 and g.fromTime == 1.5e9 + 0.25
-    doAssert back.traceRules.holds(Station, Comp, rkKilled, Second)
-    # an old project has none; one with nothing to write writes no node
+    doAssert problems.len == 0 and back.traceRules.len == 0, $problems
     doAssert readProject(projectDocument(ProjectDoc(name: "Old")), "x", problems)
       .traceRules.len == 0
-    doAssert "traceRules" notin projectDocument(ProjectDoc(name: "Old"))
-    # a rule that cannot be used is said and left out
-    problems.setLen 0
-    let bad = text.replace("(component 12)", "(component 300)")
-    doAssert readProject(bad, "x", problems).traceRules.len == 1 and problems.len > 0
+    let bad = """(.nif27)
+(project (version 1) (name "Rules")
+ (traceRules (rule (line 1.0) (point 2.0) (component 300) (kind killed) (always true))))
+"""
+    doAssert readProject(bad, "x", problems).traceRules.len == 0 and
+      "traceRules" notin projectDocument(readProject(bad, "x", problems))
     # hostile: the list stops at what a project keeps (the NIF reader's own node bound is
     # reached first through a document)
     var full: TraceRules
@@ -243,33 +218,17 @@ proc main*() =
     var moves: StationMoves
     moves.add StationMove(station: Station, fromTime: some(1e300), x: 1, y: 2)
     doAssert moves.len == 0, "a move from 1e300 was kept"
-    func withTime(text, node, number: string): string =
-      ## `text` with the number of the first `(fromTime ...)` after `node` made `number`
-      let at = text.find("(fromTime ", text.find(node)) + "(fromTime ".len
-      doAssert text.find(node) >= 0 and at >= "(fromTime ".len
-      text[0 ..< at] & number & text[text.find(')', at) .. ^1]
-    var d = ProjectDoc(name: "Far")
-    var one: TraceRules
-    doAssert one.put(rule(rkKilled, Second))
-    d.traceRules = one
-    d.stationMoves.add StationMove(station: Station, fromTime: some(Second), x: 1, y: 2)
-    let text = projectDocument(d)
+    let text = """(.nif27)
+(project (version 1) (name "Far")
+ (traceRules (rule (line 1001.0) (point 101.0) (component 12) (kind killed) (fromTime 1.0e300)))
+ (stationMoves (move (line 1001.0) (point 101.0) (fromTime -1.0e300) (x 1.0) (y 2.0))))
+"""
     var problems: seq[string]
-    let near = readProject(text.withTime("(traceRules", "5.0"), "project.nif", problems)
-    doAssert near.traceRules.len == 1 and near.stationMoves.len == 1 and problems.len == 0,
-      $problems
-    let far = readProject(text.withTime("(traceRules", "1.0e300"), "project.nif", problems)
-    doAssert far.traceRules.len == 0 and far.stationMoves.len == 1 and
-      problems.anyIt("(fromTime) needs a time (UTC seconds from 1970" in it) and
-      problems.anyIt("a trace rule is left out" in it), $problems
-    problems.setLen 0
-    let farMove = readProject(text.withTime("(stationMoves", "-1.0e300"), "project.nif",
-      problems)
-    doAssert farMove.stationMoves.len == 0 and farMove.traceRules.len == 1 and
-      problems.anyIt("(fromTime) needs a time (UTC seconds from 1970" in it) and
-      problems.anyIt("a station move is left out" in it), $problems
+    let far = readProject(text, "project.nif", problems)
+    doAssert far.traceRules.len == 0 and far.stationMoves.len == 0 and far.later.len == 0 and
+      problems.len == 0, "old list nodes are discarded"
     withFixtures fx:
-      # a project file holding such a time opens; the rule is left out and said in Messages
+      # a bad node in the project file is discarded; the rule kept in the database is loaded
       var st = initAppState()
       st.rememberFilesIn(fx.dir / "config")
       let job = fx.dir / "job"
@@ -277,20 +236,21 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
       doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
       st.apply ruleCmd(rkKilled, Second)
-      st.flushFiles()
-      let saved = readFile(documentOf(job))
-      doAssert "(traceRules" in saved
+      doAssert st.project.doc.traceRules.len == 1, "not stored: " & $st.log.mapIt(it.text)
+      let db = st.recordsFile
       st.shutdown() # the project is not held when the second program opens it
-      writeFile(documentOf(job), saved.withTime("(traceRules", "1.0e300"))
+      doAssert readListsAt(db).rules.len == 1, "not in the database " & db
+      doAssert "traceRules" notin readFile(documentOf(job))
+      writeFile(documentOf(job), readFile(documentOf(job)).replace("(version 1)",
+        "(version 1)\n (traceRules (rule (fromTime 1.0e300)))"))
       var other = initAppState()
       other.rememberFilesIn(fx.dir / "config")
       other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.projectOpening.len == 0)
-      doAssert other.project.doc.traceRules.len == 0 and other.said("a trace rule is left out"),
-        $other.log.mapIt(it.text)
-      # the command refuses such a time with words, for a rule and for a move
+      doAssert other.settle(other.inProject and other.project.doc.traceRules.len == 1),
+        "a rule kept in the records database is loaded: " & $other.project.doc.traceRules.len
+      # the command refuses such a time with words, and the kept rule stays
       other.apply ruleCmd(rkKilled, 1e300)
-      doAssert other.project.doc.traceRules.len == 0 and
+      doAssert other.project.doc.traceRules.len == 1 and
         other.said("a time is UTC seconds from 1970"), $other.log.mapIt(it.text)
       other.apply Command(kind: ckStationMove, moveLine: 1001, movePoint: 101, moveIndex: 1,
         moveX: 1, moveY: 2, moveHasFrom: true, moveFrom: -1e300)

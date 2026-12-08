@@ -15,6 +15,7 @@
 import std/[math, options, os, sequtils, strutils, unicode]
 import parseSEG
 import viewSEG/core/[openchoice, project, state, stationmoves]
+import viewSEG/core/records/liststore
 import utils/[farsurvey, fixtures, waiting]
 
 func near(a, b: float64): bool =
@@ -205,9 +206,10 @@ proc main*() =
         not st.project.readOnly), "the project was not made"
       doAssert st.project.doc.stationMoves.len == 2, "the moves did not come along"
       doAssert st.said("2 station moves made before the project are kept in it")
-      st.flushFiles()
-      doAssert readFile(documentOf(job)).count("(move") >= 2, "the moves were not saved"
+      let db = st.recordsFile
       st.shutdown()
+      doAssert "(move" notin readFile(documentOf(job)), "the moves were written into the project file"
+      doAssert readListsAt(db).moves.len == 2, "the moves were not kept in the records database"
 
 when isMainModule:
   main()

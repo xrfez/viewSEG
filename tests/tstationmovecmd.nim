@@ -13,6 +13,7 @@
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[project, projectnif, state, stationmoves]
+import viewSEG/core/records/liststore
 import utils/[farsurvey, fixtures, waiting]
 
 func near(a, b: float64): bool =
@@ -71,9 +72,11 @@ proc main*() =
       st.apply moveCmd(101, 7000, 1)
       doAssert st.project.revision > rev, "the project was not marked changed"
       doAssert st.said("in the project") and not st.said("for this run only")
-      st.flushFiles()
-      doAssert "stationMoves" in readFile(documentOf(job)), "the move was not saved"
+      let db = st.recordsFile
       st.shutdown()
+      doAssert "stationMoves" notin readFile(documentOf(job)), "the move was written into the project file"
+      let kept = readListsAt(db)
+      doAssert kept.moves.len == 1 and near(kept.moves[0].x, 7000), "the move was not kept in the records database"
 
   block keysFollowAndOwnPosition:
     withFixtures fx:

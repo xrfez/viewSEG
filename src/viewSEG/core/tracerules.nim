@@ -35,10 +35,7 @@ import edits, processing, stationindex
 const
   MaxTraceRules* = 10_000 ## entries a project keeps
   MaxFilterRules* = 1_000 ## of them, rules that carry a filter
-  # In the project document a rule takes 16 nodes and about 140 bytes, a rule with a filter
-  # up to 105 nodes and 1,000 bytes. The document is held to 1,000,000 nodes and 4 MB, so with
-  # every list at its cap the size may bind first: `breaksDocument` (core/projectnif) refuses,
-  # exactly, a rule that would make the document too large to save.
+  # The records database holds any list the caps allow.
 
 type
   RuleKind* = enum

@@ -134,21 +134,9 @@
 ## shift that is not a finite number a mark may hold is said and left out. A child this
 ## version does not know is kept and written back. Absent means no position is marked.
 ##
-## A station moved during a deployment is
-## `(stationMoves (move (line ...) (point ...) (index ...) (x ...) (y ...)))`.
-## `fromTime` (the same absolute time as `TraceKeys.time`) and `elev` are
-## written when given; a move with no `fromTime` holds for every trace of
-## the station. Absent means no moves. The position is not written into the
-## seismic file or the survey file.
-##
-## The edits that hold for one receiver from a record on are
-## `(traceRules (rule (line ...) (point ...) (index ...) (component 2) (kind killed) (on true)
-## (fromTime ...)))`; `(always true)` stands in place of `(fromTime)` for a rule that holds in
-## all records. `(kind filter)` adds `(place after)` and a `(processing ...)` tree. Absent
-## means none; an older program keeps the node as a child it does not know. A rule with no
-## usable station, component, kind or time, one with both a time and `always`, and any past
-## `MaxTraceRules`, is said and left out; a move is kept whatever their number, up to the
-## document's own bounds (`MaxNifBytes`, `MaxNifNodes`).
+## Station moves and trace rules are not in this file. They are kept in the
+## project's records database. An old `(stationMoves)` or `(traceRules)` node
+## is discarded: not read, and not written back.
 ##
 ## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)))`: one
 ## per component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`,
@@ -228,37 +216,6 @@ proc value(w: var NifWriter; tag: string; x: float64) =
 
 proc finite(x: float64): bool {.inline.} =
   x == x and x != Inf and x != -Inf
-
-proc writeMove(w: var NifWriter; m: StationMove) =
-  w.open "move"
-  w.value("line", m.station.line)
-  w.value("point", m.station.point)
-  w.value("index", int64(m.station.index))
-  if m.fromTime.isSome: w.value("fromTime", m.fromTime.get)
-  w.value("x", m.x)
-  w.value("y", m.y)
-  if m.elev.isSome: w.value("elev", m.elev.get)
-  if m.note.len > 0: w.value("note", m.note)
-  w.close
-
-proc writeRule(w: var NifWriter; t: TraceRule) =
-  w.open "rule"
-  w.value("line", t.station.line)
-  w.value("point", t.station.point)
-  w.value("index", int64(t.station.index))
-  w.value("component", int64(t.component))
-  w.open "kind"
-  w.ident $t.kind
-  w.close
-  w.value("on", t.on)
-  if t.always: w.value("always", true)
-  else: w.value("fromTime", t.fromTime)
-  if t.kind == rkFilter:
-    w.open "place"
-    w.ident $t.filter.place
-    w.close
-    w.writeProcessing t.filter.spec
-  w.close
 
 proc writeSensors(w: var NifWriter; d: ProjectDoc) =
   w.open "sensors"
@@ -624,9 +581,9 @@ proc projectDocumentProblem*(text: string): string =
         result = "The project document could not be opened again, so it is not saved (" &
           why & ")."
 
-proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWriter =
-  ## The writer holding the project document of `d`, its station moves and trace rules being
-  ## `moves` and `rules`.
+proc writeProject(d: ProjectDoc): NifWriter =
+  ## The writer holding the project document of `d`. Station moves and trace rules are not
+  ## written: the records database holds them.
   var w = initNifWriter(breakDepth = 2)
   w.open "project"
   w.value("version", int64(ProjectVersion))
@@ -701,14 +658,6 @@ proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWri
   if d.hasVibProfile: w.writeVibProfile(d.vibProfile)
   if d.vibJobWeights.weightsSet: w.writeVibWeights(d.vibJobWeights)
   if d.qcLimits.stored: w.writeQcLimits(d.qcLimits)
-  if moves.len > 0:
-    w.open "stationMoves"
-    for m in moves: w.writeMove m
-    w.close
-  if rules.len > 0:
-    w.open "traceRules"
-    for t in rules: w.writeRule t
-    w.close
   if d.sensors.len > 0 or d.sensorsLater.len > 0: w.writeSensors d
   if d.lastFolder.len > 0: w.value("lastFolder", d.lastFolder)
   if d.includeSubfolders: w.value("includeSubfolders", true)
@@ -734,32 +683,23 @@ proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWri
 
 proc projectDocument*(d: ProjectDoc): string =
   ## `d` as the project document (the module's documentation).
-  writeProject(d, d.stationMoves, d.traceRules).finish
+  writeProject(d).finish
 
 proc projectDocumentChecked*(d: ProjectDoc): tuple[text, problem: string] =
   ## `d` as the project document, and why it must not be saved ("" when it can be): the
   ## writer's own counts (`exceeded`) say whether the reader would refuse it, with no second
   ## walk over the text.
-  let w = writeProject(d, d.stationMoves, d.traceRules)
+  let w = writeProject(d)
   (w.finish, limitWords(w.exceeded, w.bytes))
 
-proc fitsDocument*(d: ProjectDoc; moves: StationMoves; rules: TraceRules): bool =
-  ## What the save would answer, exactly: whether the project document of `d`, with `moves`
-  ## and `rules` for its station moves and trace rules, can be saved. It writes the document
-  ## (the work the save does) and asks the writer's counts.
-  writeProject(d, moves, rules).exceeded == nlNone
+proc fitsDocument*(d: ProjectDoc): bool =
+  ## What the save would answer: whether the project document of `d` can be saved. Lists are
+  ## not part of it. It writes the document (the work the save does) and asks the writer's counts.
+  writeProject(d).exceeded == nlNone
 
-proc breaksDocument*(d: ProjectDoc; moves: StationMoves; rules: TraceRules): bool =
-  ## Whether putting `moves` and `rules` into `d` is to be refused at the click: the document
-  ## with them cannot be saved and the add is what makes it so, or the document did not save
-  ## already and this makes it larger (in bytes or in nodes). An add or a replacement that
-  ## leaves a document that does not save the same size or smaller is taken, so the user can
-  ## work back to a document that saves; removals are never asked.
-  let with = writeProject(d, moves, rules)
-  if with.exceeded == nlNone: return false
-  let now = writeProject(d, d.stationMoves, d.traceRules)
-  if now.exceeded == nlNone: return true
-  with.bytes > now.bytes or with.nodes > now.nodes
+proc breaksDocument*(d: ProjectDoc): bool =
+  ## Whether `d` cannot be saved. Lists are not part of the document, so they never make it so.
+  not d.fitsDocument
 
 # ----------------------------------------------------------------- reading --
 
@@ -1041,151 +981,6 @@ proc finiteNumber(n: NifNode; x: var float64): bool =
   of nkInt: x = float64(n.kids[0].intVal)
   else: return false
   finiteValue(x)
-
-const TimeBounds = " (UTC seconds from 1970, no further from it than " &
-  $int64(MaxKeptTime) & ")"
-
-proc readMove(r: var Reading; n: NifNode; moves: var StationMoves) =
-  ## One `(move ...)`. A move without a line, a point, an x or a y, or with a
-  ## `fromTime` or an index that is not usable, or whose line or point
-  ## `stationKey` cannot store, is left out. An elevation that is not a
-  ## number is said and left out; the move is kept. A field this version
-  ## does not know is skipped.
-  var
-    line, point, x, y: float64
-    index: int16
-    fromTime, elev: Option[float64]
-    note = ""
-    hasLine, hasPoint, hasX, hasY, badFrom, badIndex, badElev: bool
-  for k in n.kids:
-    if k.kind != nkTree: r.problem(k, "(move) holds trees")
-    else:
-      case k.tag
-      of "line":
-        if finiteNumber(k, line): hasLine = true
-        else: r.problem(k, "(line) needs a number")
-      of "point":
-        if finiteNumber(k, point): hasPoint = true
-        else: r.problem(k, "(point) needs a number")
-      of "index":
-        if k.kids.len == 1 and k.kids[0].kind == nkInt and
-            k.kids[0].intVal >= low(int16).int64 and k.kids[0].intVal <= high(int16).int64:
-          index = int16(k.kids[0].intVal)
-        else:
-          badIndex = true
-          r.problem(k, "(index) needs a whole number from " & $low(int16) & " to " &
-            $high(int16))
-      of "fromTime":
-        var t = 0.0
-        if finiteNumber(k, t) and keptTime(t): fromTime = some(t)
-        else:
-          badFrom = true
-          r.problem(k, "(fromTime) needs a time" & TimeBounds)
-      of "x":
-        if finiteNumber(k, x): hasX = true
-        else: r.problem(k, "(x) needs a number")
-      of "y":
-        if finiteNumber(k, y): hasY = true
-        else: r.problem(k, "(y) needs a number")
-      of "elev":
-        var z = 0.0
-        if finiteNumber(k, z): elev = some(z)
-        else:
-          badElev = true
-          r.problem(k, "(elev) needs a number; the move is kept without an elevation")
-      of "note": r.text(k, note)
-      else: discard
-  if badFrom or badIndex or not hasLine or not hasPoint or not hasX or not hasY:
-    r.problem(n, "a station move is left out")
-  else:
-    if badElev: elev = none(float64)
-    let key = stationKey(line, point, index)
-    if not finiteValue(key.line) or not finiteValue(key.point):
-      r.problem(n, "a station's line or point cannot be stored; the move is left out")
-    else:
-      moves.add StationMove(station: StationKey(line: line, point: point, index: index),
-        fromTime: fromTime, x: x, y: y, elev: elev, note: cleanNote(note)), high(int)
-
-proc readMoves(r: var Reading; n: NifNode; moves: var StationMoves) =
-  for c in n.kids:
-    if c.isTree("move"): r.readMove(c, moves)
-    else: r.problem(c, "(stationMoves) holds moves")
-
-proc wordOf[T: enum](word: string; x: var T): bool =
-  ## Puts the value of `T` spelled `word` into `x`; false when none is.
-  for v in T:
-    if $v == word:
-      x = v
-      return true
-
-proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
-  ## One `(rule ...)`. A rule without a usable line, point, component, kind or time is said
-  ## and left out; so is one the list has no room for.
-  var
-    rule = TraceRule(on: true, filter: OwnFilter())
-    kind = ""
-    place = ""
-    index: int16
-    hasLine, hasPoint, hasComponent, hasFrom, bad: bool
-    spec = Processing()
-    hasSpec = false
-  for k in n.kids:
-    if k.kind != nkTree: r.problem(k, "(rule) holds trees")
-    else:
-      case k.tag
-      of "line":
-        if finiteNumber(k, rule.station.line): hasLine = true
-        else: r.problem(k, "(line) needs a number")
-      of "point":
-        if finiteNumber(k, rule.station.point): hasPoint = true
-        else: r.problem(k, "(point) needs a number")
-      of "index":
-        if k.kids.len == 1 and k.kids[0].kind == nkInt and
-            k.kids[0].intVal >= low(int16).int64 and k.kids[0].intVal <= high(int16).int64:
-          index = int16(k.kids[0].intVal)
-        else:
-          bad = true
-          r.problem(k, "(index) needs a whole number from " & $low(int16) & " to " &
-            $high(int16))
-      of "component":
-        if k.kids.len == 1 and k.kids[0].kind == nkInt and k.kids[0].intVal in 0 .. 255:
-          rule.component = int(k.kids[0].intVal)
-          hasComponent = true
-        else: r.problem(k, "(component) needs a whole number from 0 to 255")
-      of "kind":
-        if k.kids.len == 1 and k.kids[0].kind == nkIdent: kind = k.kids[0].text
-        else: r.problem(k, "(kind) needs a word")
-      of "place":
-        if k.kids.len == 1 and k.kids[0].kind == nkIdent: place = k.kids[0].text
-        else: r.problem(k, "(place) needs a word")
-      of "on": r.flag(k, rule.on)
-      of "always": r.flag(k, rule.always)
-      of "fromTime":
-        if finiteNumber(k, rule.fromTime) and keptTime(rule.fromTime): hasFrom = true
-        else: r.problem(k, "(fromTime) needs a time" & TimeBounds)
-      of "processing":
-        spec = readProcessing(k, "project", Processing(), r.problems)
-        hasSpec = true
-      else: discard
-  if rule.always and hasFrom:
-    r.problem(n, "a trace rule is left out: it gives both a start time and all records")
-    return
-  if bad or not hasLine or not hasPoint or not hasComponent or not (hasFrom or rule.always) or
-      not wordOf(kind, rule.kind):
-    r.problem(n, "a trace rule is left out")
-    return
-  rule.station.index = index
-  if rule.kind == rkFilter:
-    rule.filter.spec = spec
-    if place.len > 0 and not wordOf(place, rule.filter.place):
-      r.problem(n, "\"" & place & "\" is not after or instead; after is used")
-  if not rules.put(rule, MaxTraceRules, MaxTraceRules):
-    r.problem(n, "a trace rule is left out: it cannot be kept")
-
-proc readRules(r: var Reading; n: NifNode; rules: var TraceRules) =
-  for c in n.kids:
-    if c.isTree("rule"): r.readRule(c, rules)
-    else: r.problem(c, "(traceRules) holds rules")
 
 proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## One `(underlay ...)`: left out, and said, when it names no file or is the same picture
@@ -2237,8 +2032,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         else:
           sawQcLimits = true
           r.readQcLimits(c, result)
-      of "stationMoves": r.readMoves(c, result.stationMoves)
-      of "traceRules": r.readRules(c, result.traceRules)
+      of "stationMoves", "traceRules": discard # the records database holds these; not written back
       of "sensors": r.readSensors(c, result)
       of "vendorMap":
         var name = ""
