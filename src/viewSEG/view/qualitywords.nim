@@ -229,3 +229,10 @@ func notCheckedNote*(rows: openArray[tuple[path, why: string]]): string =
 func countLabel*(what: string; n: int): string =
   ## A button label with its count.
   what & " (" & $n & ")"
+
+func jobSubtotalLine*(eligible: int64; measured: int; why: string): string =
+  ## Under a File or Folder tab's figures: how much of what was measured the job would
+  ## count (traces matched to the shot log and the survey), or why there is no such figure.
+  if why.len > 0: "No job subtotal: " & why
+  else: "Job subtotal: " & $eligible & " of the " & $measured & " traces measured match " &
+    "the shot log and survey."

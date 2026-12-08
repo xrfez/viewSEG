@@ -76,6 +76,7 @@ type
 
   JobCountRows* = object                           ## A file's measured rows and diagnostic counts.
     path*: string ## The recording path carried with row contributions and diagnostics.
+    traces*: int64 ## Distinct eligible physical trace keys: the job's share of the measured.
     sources*: HeldRows[int64]                      ## Shot time, UTC microseconds since 1970.
     receivers*: HeldRows[StationKey]               ## Rounded line and point, index zero.
     ownedReceivers*: HashSet[StationKey]           ## Matched sliced receiver gathers.
@@ -704,6 +705,7 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
         receiverKinds[component].incl m.kind
         b.receiverSeen.noteSeen(pair.receiver, component)
       inc duplicates, observations.columnInt(13)
+      inc result.traces
     # A source's plan is its station's: reshoots at one point pool their components.
     let sourcePlan = componentPlan(b.workspace.prepare(
       "SELECT line, point, component FROM source_seen ORDER BY line, point"))

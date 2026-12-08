@@ -1886,6 +1886,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
       ui.core.apply move c
     if quality.exportAsked: ui.ask(dkExportQuality, quality.exportPath)
     if quality.askFolder: ui.ask(dkQualityFolder, quality.askAt, explicit = true)
+  else:
+    ui.quality.closed(ui.core)
   if ui.windows.shows(awVibFolder):
     ui.windows.beforeDrawing(awVibFolder)
     var folderQc = ui.vibfolder.drawVibFolder(vibfolderTitle, ui.core, ui.marks)

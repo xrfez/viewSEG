@@ -212,6 +212,7 @@ proc main*() =
       let shot = counted.jobCounts.sources[time]
       doAssert shot.expected == 8 and shot.loaded == 8, $shot
       doAssert shot.all.traces == 8 and shot.all.unusable == 1, $shot.all
+      doAssert counted.jobCounts.traces == 8, "the job subtotal: " & $counted.jobCounts.traces
       doAssert shot.all.rmsCount == 7, "the dead trace gives no RMS: " & $shot.all.rmsCount
       doAssert counted.jobCounts.receivers.len == 8
       doAssert counted.jobCounts.receivers[stationKey(10, 5, 0)].loaded == 1

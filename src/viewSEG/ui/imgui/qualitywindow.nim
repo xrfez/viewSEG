@@ -1,40 +1,40 @@
 ## The Trace quality window: the traces of the stations measured, as a table of one
 ## row per station (line and point) with a count for each problem, under the figures
-## that sum it up. Two tabs: File, the file shown (computed when the window is drawn), and
+## that sum it up. Three tabs: File, the file shown (computed when the window is drawn),
 ## Folder, the files of a folder the user chooses, computed only when Run is pressed (its
-## subfolders only when the box says so). The window closes with its button.
+## subfolders only when the box says so), and Database, the whole job from the stored
+## counts (`jobcountpages`). The window closes with its button.
 ##
-## Both are background jobs (`fileScan`, `folderScan`). The window reads a sink only after
-## its job is no longer running, and drops an answer that is no longer the one asked for
-## (another file shown or edited, another folder or the subfolders tick changed, another
-## noise setting, relation file or survey on the map, `qualityInputsKey`): the job is
-## cancelled and its result never read. Edits are copied on the UI thread (`editsSnapshot`)
-## before a job is submitted: the worker must not read `AppState`. The relation records a job
-## reads are given to it by address, never as a `ref`, and the state keeps them until the job's
-## work is back (`holdGeometry`); so are the sink it fills, the note it sets and the survey
-## it joins (`holdRef`). Nothing here is looked up by a record number.
+## File and Folder read the job counts' shared preview (`requestJobCountPreview`): one scan
+## for a selection Missing traces also looks at. The window reads a sink only after its job
+## is no longer running, and drops an answer that is no longer the one asked for (another
+## file shown or edited, another folder or the subfolders tick changed, another noise
+## setting, relation file or survey on the map, `qualityInputsKey`): it stops reading the
+## preview (`closeJobCounts`), which cancels a scan nobody else reads. Nothing here is looked
+## up by a record number.
 
-import std/[algorithm, os, strutils, tables]
-from parseSEG import SurveyGeometry
+import std/[algorithm, options, os, strutils, tables]
 import imguin/cimgui
 import ../../core/[edits, filesystem, jobs, qualityjobs, qualityreport, settings, state]
+import ../../core/app/jobcountexport
 import ../../core/records as filerecs
-import ../../view/qualitywords
-import focus, icons, marks, overflow, windows
+import ../../view/[jobcountwords, qualitywords]
+import focus, icons, jobcountpages, marks, overflow, windows
 
 type
   ExportAsk* = object
     rows*: seq[StationRow]
     totals*: Totals
     side*: StationSide
-    taken*: seq[string] ## files the CSV must not replace
+    taken*: seq[string]               ## files the CSV must not replace
     withStats*, live*: bool
+    database*: Option[DatabaseExport] ## the Database tab's rows instead of `rows`
 
   Scan = object
     ## One tab's job and what it answered.
     job: JobId = NoJob
     sink: QualitySink
-    note: QualityNote
+    logs: int         ## the shot logs' revision the job subtotal was counted against
     key: string       ## what the job (or the answer) is for; "" for nothing asked
     running, have, capped: bool
     side: StationSide ## the stations this tab shows when its result holds both sides
@@ -57,6 +57,7 @@ type
     filter: array[2, array[128, char]] ## the box of each tab
     shown: array[2, seq[int]]
     shownKey: array[2, string]
+    database: DatabaseTab
 
   QualityOutput* = object
     commands*: seq[Command]
@@ -228,8 +229,8 @@ proc drawPopup(id, empty, markPrefix: string; lines: openArray[string]; marks: v
     igEndChild()
   igEndPopup()
 
-proc cancel(s: var Scan; st: AppState) =
-  if s.job != NoJob: discard st.jobs.cancel(s.job)
+proc cancel(s: var Scan; st: var AppState; consumer: JobCountConsumer) =
+  st.closeJobCounts(consumer)
   s = Scan()
 
 func reportOf(r: QualityJobResult; side: StationSide): QualityReport =
@@ -237,7 +238,7 @@ func reportOf(r: QualityJobResult; side: StationSide): QualityReport =
 
 proc finish(ui: var QualityUi; s: var Scan; state: JobState; error: string) =
   s.running = false
-  if s.note != nil: s.capped = s.note.capped
+  if s.sink != nil and s.sink.note != nil: s.capped = s.sink.note.capped
   if state == jsCancelled:
     s.status = Stopped
     return
@@ -281,45 +282,31 @@ proc forcedKey(st: AppState; only = ""): string =
   forced.sort()
   forced.join(";")
 
-func addrOf(g: ref SurveyGeometry): ptr SurveyGeometry =
-  if g.isNil: nil else: addr g[]
+proc submit(ui: var QualityUi; s: var Scan; st: var AppState; consumer: JobCountConsumer;
+    key: string; paths: seq[string]; folder, title: string; subfolders: bool;
+    untold: UntoldKind) =
+  ## Reads the preview of the file `paths` or of `folder`: the scan already made or running
+  ## for Missing traces of the same selection, else a new one. A folder is run afresh.
+  let (inputs, inputsKey) = st.appJobCountInputs
+  s = Scan(key: key, running: true, status: Scanning, logs: st.shotLogsRevision)
+  s.sink = st.requestJobCountPreview(consumer, inputs, inputsKey, paths, folder, subfolders,
+    some(untold), title, auto = folder.len == 0, # started by the program: no end announced
+    fresh = folder.len > 0)
+  s.job = st.jobCounts.previewJob(consumer)
+  if s.job == NoJob: ui.finish(s, jsDone, "")
 
-proc submitFile(ui: var QualityUi; st: AppState; key, path: string) =
-  ui.file = Scan(key: key, running: true, status: Scanning, sink: QualitySink())
-  var spec = qualitySpec(@[path])
-  spec.title = "Trace quality in " & path.extractFilename
-  spec.auto = true # started by the program as the file shown changes: its end is not announced
-  let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-  let joined = st.qualityJoin # (the one made before, while the survey and its join are the same)
-  ui.file.job = st.jobs.submit(spec,
-    fileScan(path, st.indexCache, st.editsSnapshot, ui.file.sink, st.noiseInEffect,
-      st.forcedKinds, relations = x.addrOf, receivers = o.addrOf,
-      traceMatch = st.settings.join.traceMatch, join = QualityJoin(survey: addr joined[],
-        rules: st.traceRules), amplitude = st.amplitudeInEffect))
-  # the job reads them, and fills the sink, in place: the state keeps them until its work is
-  # back
-  for g in [x, o]: st.holdGeometry(ui.file.job, g)
-  for pin in [RootRef(ui.file.sink), joined]: st.holdRef(ui.file.job, pin)
+proc submitFile(ui: var QualityUi; st: var AppState; key, path: string) =
+  ui.submit(ui.file, st, jcQuality, key, @[path], "",
+    "Trace quality in " & path.extractFilename, false, ukNotChecked)
 
-proc submitFolder(ui: var QualityUi; st: AppState; key: string) =
+proc submitFolder(ui: var QualityUi; st: var AppState; key: string) =
   let folder = st.settings.quality.folder
   let name = folder.extractFilename
-  ui.folder = Scan(key: key, running: true, status: Scanning, sink: QualitySink(),
-    note: QualityNote())
-  var spec = qualitySpec(@[folder])
-  spec.title = if name.len == 0: "Trace quality" else: "Trace quality in " & name
-  let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
-  let joined = st.qualityJoin
-  ui.folder.job = st.jobs.submit(spec,
-    folderScan(folder, st.settings.quality.subfolders, st.indexCache, st.editsSnapshot,
-      ui.folder.sink, ui.folder.note, st.noiseInEffect, st.forcedKinds,
-      st.settings.quality.untold, relations = x.addrOf, receivers = o.addrOf,
-      traceMatch = st.settings.join.traceMatch, join = QualityJoin(survey: addr joined[],
-        rules: st.traceRules), amplitude = st.amplitudeInEffect))
-  for g in [x, o]: st.holdGeometry(ui.folder.job, g)
-  for pin in [RootRef(ui.folder.sink), ui.folder.note, joined]: st.holdRef(ui.folder.job, pin)
+  ui.submit(ui.folder, st, jcQualityFolder, key, @[], folder,
+    (if name.len == 0: "Trace quality" else: "Trace quality in " & name),
+    st.settings.quality.subfolders, st.settings.quality.untold)
 
-proc consider(ui: var QualityUi; st: AppState) =
+proc consider(ui: var QualityUi; st: var AppState) =
   ## Polls the jobs, drops an answer that is stale, and starts the File computation for
   ## the file shown. Nothing here lists or reads a folder unless Run was pressed.
   if not ui.sortsReady:
@@ -329,10 +316,11 @@ proc consider(ui: var QualityUi; st: AppState) =
   ui.poll(ui.folder, st)
   let path = st.shownPath
   let fileKey = if path.len > 0 and not st.shownIsSignature:
-      path & "|" & $st.shownRevision & "|" & st.forcedKey(path) & "|" & st.qualityInputsKey
+      path & "|" & $st.shownRevision & "|" & st.forcedKey(path) & "|" & st.qualityInputsKey &
+        "|" & $st.shotLogsRevision
     else: ""
   if fileKey != ui.file.key:
-    ui.file.cancel(st)
+    ui.file.cancel(st, jcQuality)
     ui.shownKey = ["", ""]
     if fileKey.len > 0: ui.submitFile(st, fileKey, path)
   let folder = st.settings.quality.folder
@@ -341,13 +329,11 @@ proc consider(ui: var QualityUi; st: AppState) =
         st.forcedKey & "|" & st.qualityInputsKey
     else: ""
   if ui.folder.key.len > 0 and ui.folder.key != folderKey:
-    ui.folder.cancel(st)
+    ui.folder.cancel(st, jcQualityFolder)
     ui.shownKey = ["", ""]
   if ui.runAsked:
     ui.runAsked = false
-    if folderKey.len > 0:
-      ui.folder.cancel(st)
-      ui.submitFolder(st, folderKey)
+    if folderKey.len > 0: ui.submitFolder(st, folderKey)
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown then, and
@@ -361,8 +347,15 @@ proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   if ui.exportJob != NoJob:
     discard st.jobs.cancel(ui.exportJob)
     ui.exportJob = NoJob
-  ui.exportJob = st.jobs.submit(JobSpec(title: "Export trace quality",
-    lane: jlBackground, reads: @[]), proc (ctx: JobContext) {.gcsafe.} =
+  let spec = JobSpec(title: "Export trace quality", lane: jlBackground, reads: @[])
+  if ask.database.isSome:
+    let d = ask.database.get
+    if normalizedPath(dest) in ask.taken:
+      ui.status = ExportIsData
+    else:
+      ui.exportJob = st.jobs.submit(spec, jobCountsCsv(d.dbPath, dest, d.head, d.ask))
+    return
+  ui.exportJob = st.jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     if normalizedPath(dest) in ask.taken or normalizedPath(beside) in ask.taken:
       raise newException(IOError, ExportIsData)
@@ -543,6 +536,13 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
   let counts = countsLine(report.totals, folderTab)
   igTextUnformatted(counts.cstring, nil)
   marks.mark("quality.counts " & counts)
+  if st.shotLogCount > 0 and s.logs == st.shotLogsRevision and r.jobCounted:
+    let subtotal = jobSubtotalLine(r.jobCounts.traces,
+      r.receivers.totals.traces + r.sources.totals.traces, r.jobCountsWhy)
+    igPushTextWrapPos(0)
+    igTextUnformatted(subtotal.cstring, nil)
+    igPopTextWrapPos()
+    marks.mark("quality.subtotal " & subtotal)
   for line in statisticLines(report.totals, side, folderTab):
     igTextUnformatted(line.cstring, nil)
     marks.mark("quality.stat " & line)
@@ -623,9 +623,16 @@ proc drawFolderControls(ui: var QualityUi; st: AppState; marks: var Marks;
     marks.mark("quality.untold " & UntoldNames[choice])
   tip(UntoldTip)
 
-proc drawQuality*(ui: var QualityUi; title: string; st: AppState; marks: var Marks): QualityOutput =
-  ## The window titled `title`. Closing it (`stop`, called by the caller while it is
-  ## hidden) cancels what runs.
+proc closed*(ui: var QualityUi; st: var AppState) =
+  ## The window is not open: it lets go of the previews whose scan is over (what it shows
+  ## when it returns is its own copy); a scan still running goes on, as the window's.
+  for consumer in [jcQuality, jcQualityFolder]:
+    if st.jobCounts.previewStatus(consumer) in {psReady, psFailed}:
+      st.closeJobCounts(consumer)
+
+proc drawQuality*(ui: var QualityUi; title: string; st: var AppState;
+    marks: var Marks): QualityOutput =
+  ## The window titled `title`. While it is not open the caller calls `closed`.
   if ui.chosen.len > 0:
     var s = st.settings
     s.quality.folder = ui.chosen
@@ -654,6 +661,18 @@ proc drawQuality*(ui: var QualityUi; title: string; st: AppState; marks: var Mar
       if folderOn:
         ui.drawFolderControls(st, marks, result)
         ui.drawScan(st, true, marks, result)
+        igEndTabItem()
+      let databaseOn = igBeginTabItem(DatabaseTabName.cstring, nil, 0)
+      tip(DatabaseTabTip)
+      marks.mark("quality.tab Database")
+      if databaseOn:
+        let asked = ui.database.drawDatabase(st, ctQuality, marks, "quality.db", ExportButton)
+        if asked.isSome:
+          var taken: seq[string] = @[]
+          for session in st.sessions: taken.add normalizedPath($session.diskPath)
+          ui.ask = ExportAsk(database: asked, taken: taken, live: true)
+          result.exportAsked = true
+          result.exportPath = st.projectDir / SuggestedName
         igEndTabItem()
       igEndTabBar()
     marks.markOverflow("quality")

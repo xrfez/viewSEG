@@ -19,14 +19,22 @@
 ## Omitting the noise inputs from the Folder key left "Folder still shows the old noise report".
 ## Omitting them from the File key left "File still shows the old noisy-trace count".
 ##
+## Missing traces reads the same preview of the file shown (one scan), a shot log brings the
+## job subtotal line, and the Database tab shows stored counts by component, with the mean RMS
+## and its error, pages them, starts again at the first page on a new revision and exports
+## the component shown. Seen to fail: with a stale page not restarted (`jobcounttabs.take`),
+## "a new revision starts again from the first page" did not happen.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, jobs, noisearea, settings, state]
+import viewSEG/core/records/schema
+import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
 import viewSEG/view/[qualitywords, theme]
-import utils/[fixtures, noisefiles, waiting]
+import utils/[fixtures, noisefiles, waiting, jobseed]
 
 type
   Step = object
@@ -41,6 +49,11 @@ proc click(f: FrameInfo; at: Vec2) =
   f.moveMouse(at)
   f.pressMouse(at, true)
   f.pressMouse(at, false)
+
+proc clearShots(path: string) =
+  var d = db.open(path, RecordsAppId, Migrations)
+  d.exec "DELETE FROM job_source"
+  d.close()
 
 proc writeTraceAt(w: var SeismicWriter; record, channel: int; line, point: float64;
     component: uint8; status: TraceStatus; samples: openArray[float32]; srcPoint = 1.0) =
@@ -390,6 +403,10 @@ proc main*() =
         f.click(f.markOf("quality.tab Folder").centre)
       result = f.has("quality.counts 2 files, 10 traces")
     step("hiding kept the Folder answer", backToFolder, folderKept)
+    step("hidden and back: the finished Folder preview was let go",
+      proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      f.core.jobCounts.previewStatus(jcQualityFolder) == psNone)
 
     proc mixedTab(f: FrameInfo) = f.click(f.markOf("quality.tab Folder").centre)
     proc mixedIdle(f: FrameInfo): bool =
@@ -513,6 +530,130 @@ proc main*() =
       if result:
         doAssert f.markNames("quality.stat Noisy: ").len == 0,
           "File still shows the old noisy-trace count")
+
+    # Missing traces and Trace quality share one preview of the file shown
+    let planX = fx.dir / "plan.x"
+    var record = ' '.repeat(80)
+    proc put(at: int; text: string) = record[at - 1 ..< at - 1 + text.len] = text
+    for (column, text) in [(1, "X"), (8, "1".align(8)), (18, "1.00".align(10)),
+        (28, "1.00".align(10)), (38, "1"), (39, "1".align(5)), (44, "4".align(5)),
+        (49, "1"), (50, "1.00".align(10)), (60, "1".align(10)), (70, "4".align(10)),
+        (80, "1")]:
+      put(column, text)
+    writeFile(planX, "H00 SPS format version number   SPS 2.1;\n" & record & "\n")
+    proc previewJobs(f: FrameInfo): int =
+      for j in f.core.jobs.list():
+        if j.spec.title.startsWith("Trace quality in ") or
+            j.spec.title.startsWith("Missing traces in "): inc result
+    var scans = 0
+    var asked2 = false
+    step("a relation file, for both reports to have a File answer",
+      proc (f: FrameInfo) = f.apply(Command(kind: ckLoadSurvey, paths: @[planX])),
+      proc (f: FrameInfo): bool =
+      result = f.core.survey.layers.len > 0 and f.core.jobs.active.len == 0 and
+        f.has("quality.ready") and f.core.jobCounts.previewStatus(jcQuality) == psReady
+      if result:
+        scans = f.previewJobs
+        doAssert f.markNames("quality.subtotal").len == 0, "a job subtotal with no shot log")
+    step("Missing traces reads the scan Trace quality made, and starts none",
+      proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      if f.has("menu.Missing traces..."):
+        if not asked2:
+          asked2 = true
+          f.click(f.markOf("menu.Missing traces...").centre)
+      elif not f.has("missing.tab File") and wait mod 8 == 4:
+        asked2 = false
+        f.click(f.markOf("menu.Reports").centre)
+      result = f.has("missing.ready")
+      if result:
+        doAssert f.core.jobCounts.previewConsumers(jcQuality) == {jcMissing, jcQuality},
+          $f.core.jobCounts.previewConsumers(jcQuality)
+        doAssert f.previewJobs == scans, "a second scan of the same file")
+    var closedMissing = false
+    step("closing Missing traces leaves Trace quality its preview",
+      proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      if not closedMissing and wait >= 3:
+        let at = f.tabCloseAt("missing")
+        if at.x > 0:
+          f.click(at)
+          closedMissing = true
+      result = closedMissing and awMissing in f.hiddenWindows and wait > 12
+      if result:
+        doAssert f.core.jobCounts.previewStatus(jcQuality) == psReady and
+          f.core.jobCounts.previewConsumers(jcQuality) == {jcQuality},
+          $f.core.jobCounts.previewConsumers(jcQuality))
+
+    # the job's share of what was measured, once there is a shot log to match
+    let shotCsv = fx.dir / "shotlog.csv"
+    writeFile(shotCsv, "Time,Line,Point\n2024-03-01 00:00:00,9,9\n")
+    step("a shot log: the File tab says how much of the measured the job would count",
+      proc (f: FrameInfo) = f.apply(Command(kind: ckImportShotLog, logPath: shotCsv)),
+      proc (f: FrameInfo): bool =
+      result = f.markNames("quality.subtotal Job subtotal: 0 of the 4 traces").len == 1
+      if result: doAssert f.has("quality.counts 4 traces"))
+
+    # The Database tab
+    let dbCsv = fx.dir / "database.csv"
+    proc dbHas(f: FrameInfo; text: string): bool = f.has("quality.db." & text)
+    proc dbRows(f: FrameInfo): seq[string] = f.markNames("quality.db.row|")
+    proc press(name: string): proc (f: FrameInfo) =
+      result = proc (f: FrameInfo) = f.click(f.markOf(name).centre)
+    step("the Database tab with nothing stored says so", press("quality.tab Database"),
+      proc (f: FrameInfo): bool =
+      if not f.dbHas("receivers") and wait mod 8 == 4:
+        f.click(f.markOf("quality.tab Database").centre)
+      f.dbHas("message No job counts yet."))
+    step("stored counts appear",
+      proc (f: FrameInfo) =
+      clearShots(f.core.recordsFile)
+      seedJobCounts(f.core.recordsFile),
+      proc (f: FrameInfo): bool = f.dbRows.len == 4)
+    for (name, count) in [("Hydrophone", "|-|-"), ("Inline", "|-|-"), ("Crossline", "|-|-")]:
+      step("the " & name & " figures are its own", press("quality.db.component " & name),
+        proc (f: FrameInfo): bool =
+        f.dbRows.len == 4 and f.dbRows[0].startsWith("quality.db.row|10|1|-|-|"))
+    step("the vertical figures, with the mean RMS and its error",
+      press("quality.db.component Vertical"), proc (f: FrameInfo): bool =
+      result = f.dbRows.len == 4 and f.dbRows[0].startsWith("quality.db.row|10|1|4|0|")
+      if result:
+        doAssert f.dbRows[0].endsWith("|8.0|4|2.0000|0.250"), f.dbRows[0]
+        doAssert f.savePng(shots / "quality-database.png"))
+    step("Export CSV... writes the Database tab's component",
+      proc (f: FrameInfo) =
+      answer = @[dbCsv]
+      f.click(f.markOf("quality.db.export").centre),
+      proc (f: FrameInfo): bool =
+      result = fileExists(dbCsv)
+      if result:
+        let lines = readFile(dbCsv).strip.splitLines
+        doAssert lines.len == 7, $lines
+        doAssert lines[1] == "# component: Vertical", lines[1]
+        doAssert ",8.0,4,2.0," in lines[3], lines[3])
+    var shownBytes = ""
+    var shownFile = ""
+    step("the CSV is not written over an open data file",
+      proc (f: FrameInfo) =
+      shownFile = f.core.sessions[0].diskPath
+      shownBytes = readFile(shownFile)
+      answer = @[shownFile]
+      f.click(f.markOf("quality.db.export").centre),
+      proc (f: FrameInfo): bool =
+      result = f.has("quality.exported " & ExportIsData) or readFile(shownFile) != shownBytes
+      if result: doAssert readFile(shownFile) == shownBytes, "the data file was replaced")
+    step("more than a page of receivers: the first page",
+      proc (f: FrameInfo) = seedManyReceivers(f.core.recordsFile, 250),
+      proc (f: FrameInfo): bool = f.dbHas("page Rows 1-200"))
+    step("Next gives the rest", press("quality.db.next"),
+      proc (f: FrameInfo): bool = f.dbHas("page Rows 201-254"))
+    step("Previous goes back", press("quality.db.previous"),
+      proc (f: FrameInfo): bool = f.dbHas("page Rows 1-200"))
+    step("on the second page again", press("quality.db.next"),
+      proc (f: FrameInfo): bool = f.dbHas("page Rows 201-254"))
+    step("a new revision starts again from the first page",
+      proc (f: FrameInfo) = reviseJobCounts(f.core.recordsFile),
+      proc (f: FrameInfo): bool = f.dbHas("page Rows 1-200"))
 
     var at = 0
     var started = false
