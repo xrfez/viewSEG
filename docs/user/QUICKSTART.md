@@ -2813,13 +2813,12 @@ answering`. Both items are dimmed with a reason while a backup or
 import is running, or no project is open. Import is also dimmed when there is no copy, while
 the copy is still being checked, and while the folder does not answer. Details: [Projects](../project.md).
 
-The same database holds the project's job counts. A commit of a File or Folder selection writes
-those counts in, one file at a time, on a background job: a file that could not be read is
-reported and the others are still written, and cancelling before a file is sent writes nothing
-for it. While that job writes, closing the project asks first, and importing the database,
-importing a shot log, updating the survey or joining geometry waits until it ends. Clearing the
-job counts zeros every stored count, error, link and fold in one step. Survey stations, the shot
-log and the preplots stay, and a count read before the clear is not written back.
+The same database holds the project's job counts. While job counts are being written,
+closing the project asks first, and importing the database, importing a shot log, updating the
+survey or joining geometry is refused until the writing ends ("Ignored ...: job counts are
+being committed"). Clearing the job counts zeros every stored count, error, link and fold in
+one step. Survey stations, the shot log and the preplots stay, and a count read before the
+clear is not written back.
 
 ## Agent control
 
