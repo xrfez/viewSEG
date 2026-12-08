@@ -465,6 +465,28 @@ proc main*() =
       doAssert d.partAt(1, 1, "fault_clipped") == 5 and
         d.partAt(1, 1, "error_clipped") == 5,
         "a two-call fault was moved instead of charged"
+      # A receiver row the add never credited (NULL, as the survey fill leaves it) has
+      # nothing of a shot to give back: the void takes none, the restore gives none.
+      # Seen to fail: with `moveParts` no longer skipping such a row on a restore, "a
+      # restore gave a receiver never counted a part"; with `moveReceiver` crediting it,
+      # "a restore credited a receiver never counted".
+      doAssert d.num("SELECT count(*) FROM job_receiver WHERE point = 2") == 1
+      d.exec "UPDATE job_receiver SET expected_sources = NULL, loaded_sources = NULL " &
+        "WHERE point = 2"
+      d.exec "INSERT INTO job_source(time_utc_us, source_line, shot_point, valid, " &
+        "status_text, status_known, source_type, source_id, expected_receivers) " &
+        "VALUES(6000, 10, 9, 1, '1', 1, '', '', 1)"
+      let nid = d.lastInsertRowId
+      d.exec "INSERT INTO job_source_part(source_id, component, fault_clipped) VALUES(" &
+        $nid & ", 1, 5)"
+      let null = ShotCallSet(grid: g, shots: @[
+        ShotCalls(time: 6000, line: 10, point: 9, viaX: @[call(2, 0)])])
+      doAssert d.setStatus(6000, "0", null).done
+      doAssert d.setStatus(6000, "1", null).done
+      doAssert d.num("SELECT count(*) FROM job_receiver WHERE point = 2 AND " &
+        "expected_sources IS NULL") == 1, "a restore credited a receiver never counted"
+      doAssert d.partAt(2, 1, "fault_clipped").isNaN,
+        "a restore gave a receiver never counted a part"
       d.close()
 
     block firstLines:

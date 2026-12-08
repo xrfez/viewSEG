@@ -163,8 +163,9 @@ shot present at all of its calls, or at none, moves exactly; so does the fold of
 supplied its whole template, and a killed shot moves no fold. Otherwise the counts stay and
 the part that cannot be told goes to the errors beside them (D323), so a void and then a
 restore give the same counts. The shot's own row keeps its figures; Missing and Quality count
-valid shots when they are read. A shot never counted moves nothing, and a new shot at a
-removed shot's time starts with no counts. Clear shot log takes every shot's share off: the
+valid shots when they are read. A shot never counted moves nothing, and a receiver never
+counted (its count empty after a survey fill) takes nothing of a void or a restore. A new
+shot at a removed shot's time starts with no counts. Clear shot log takes every shot's share off: the
 receivers' counts and the fold are emptied, and the files a row lists go with them, so the
 same file added again counts; their plans stay.
 Project > Import shot log stages the file and shows its column map before any plan or write

@@ -1253,7 +1253,9 @@ proc voidBeforeFill() =
   ## stored from the shot's row, and the undo puts that fold back. The receiver counts
   ## have no row to move.
   ## Seen to fail: with the fold moved only for a call a receiver row holds, "a void
-  ## before a receiver row did not take the fold off".
+  ## before a receiver row did not take the fold off". With the restore crediting the
+  ## receiver rows the survey fill left NULL (`jobcountstatus.moveReceiver`), "the undo
+  ## credited receiver rows the void never took".
   let opened = projectWith("nofill")
   var st = opened.st
   try:
@@ -1294,10 +1296,17 @@ proc voidBeforeFill() =
     doAssert storedSums(path).bins == 0,
       "a void before a receiver row did not take the fold off: " & $storedSums(path).bins &
       " fold"
+    block fillAfterVoid:
+      # the survey fill inserts receiver rows with NULL counts; the void took nothing from
+      # them, so the undo gives them nothing back
+      let db = open(path, RecordsAppId, Migrations)
+      for p in 1 .. 4: db.exec "INSERT INTO job_receiver(line, point) VALUES(10, " & $p & ")"
     doAssert st.undoShotTableEdit() == ""
     doAssert st.settled(quiet and number("SELECT valid FROM job_source") == 1),
       "the undo was not written"
     doAssert storedBins(path) == counted, "the undo did not put the fold back"
+    doAssert number("SELECT COALESCE(SUM(expected_sources), 0) FROM job_receiver") == 0,
+      "the undo credited receiver rows the void never took"
   finally:
     discard st.shutdown()
     removeDir(opened.dir)

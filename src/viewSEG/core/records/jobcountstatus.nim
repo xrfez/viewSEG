@@ -45,7 +45,9 @@
 ##
 ## A count that would go below zero stays at zero and the deficit goes to its error
 ## (a fold bin's to its balance). A figure no move changes is not written, so an
-## unmeasured one stays NULL.
+## unmeasured one stays NULL. A receiver row never credited (its expected count NULL,
+## as a survey fill leaves it) takes nothing of a void and gives nothing of a restore:
+## the next count fills it.
 
 import std/[math, sets, tables]
 import parseSEG
@@ -284,8 +286,9 @@ proc moveReceiver(db: Database; id: int64; shot: ShotFigures; sign: float64;
   let st = db.prepare(sql & " FROM job_receiver WHERE id = ?1")
   st.bindInt(1, id)
   doAssert st.step()
-  # a receiver never credited has nothing of this shot to give back
-  if sign < 0 and st.columnIsNull(0): return
+  # a receiver never credited (NULL) has nothing of this shot to give back, and the void
+  # took none; the restore leaves it NULL for the next count to fill
+  if st.columnIsNull(0): return
   var puts: seq[Put] = @[]
   let expected = st.optFloat(0)
   let counted = if sign < 0: expected else: expected + 1       # the shot counted in
@@ -539,7 +542,7 @@ proc moveParts(db: Database; time: int64; ids: openArray[int64]; sign: float64;
                   elif sign < 0: credit.columnFloat(0)
                   else: credit.columnFloat(0) + 1
     credit.reset()
-    if sign < 0 and not known: discard
+    if not known: discard # never credited: the void took nothing, the restore gives nothing
     else:
       var have = initTable[int, PartRow]()
       for p in db.readParts("job_receiver_part", "receiver_id", id):
