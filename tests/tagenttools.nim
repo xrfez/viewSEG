@@ -68,7 +68,8 @@
 ## "accepted {\"rows\":5}"; counting the parts of a call that names none, the same; without the
 ## refusal of an offset over two tables, "accepted" that call. With the shortcuts list left in
 ## every reply, "the overview lists the shortcuts". With the flagged stations given a page in the
-## overview, or the picks and geometry, the overview passes its byte bound. With the two list parts not table parts, "refused" a
+## overview, or the picks and geometry, the overview passes its byte bound; so with the rules
+## listed in the `project` part again. With the two list parts not table parts, "refused" a
 ## call that pages one. With a list part left out of the descriptions of `rows` and `offset`,
 ## "State does not say that ..."; out of the tool's description, "State does not describe".
 ## Without the remove-job annotation, cancel job advertised and decoded queuedOnly.
@@ -175,6 +176,7 @@ import viewSEG/core/[agentask, agentlevel, components, coords, crsdef, explain, 
 from viewSEG/core/shotlog import ShotView
 import viewSEG/core/app/[jobcountcommit, jobcountpoll]
 import viewSEG/core/units
+import viewSEG/core/[stationindex, stationmoves, tracerules]
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 import viewSEG/remote/[prompts, protocol, schema, tools]
@@ -1509,7 +1511,8 @@ proc main*() =
     st.shutdown()
 
   block overviewStaysSmall:
-    # a record of 10,000 traces with its first breaks made, and 2,500 flagged survey stations
+    # a record of 10,000 traces with its first breaks made, 2,500 flagged survey stations, and a
+    # project with as many trace rules and station moves as it keeps
     privateAccess(AppState)
     withFixtures fx:
       var st = initAppState()
@@ -1531,11 +1534,23 @@ proc main*() =
       report.flaggedStationRanges.add FlaggedStationRange(path: fx.dir / "many.s",
         rows: 0 ..< 2500)
       st.joinReports.publish(report, replacesImport = true)
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
+      for i in 0 ..< MaxStationMoves:
+        st.project.doc.stationMoves.add StationMove(
+          station: StationKey(line: 1, point: float64(i)), x: 1, y: 2)
+      for i in 0 ..< MaxTraceRules:
+        discard st.project.doc.traceRules.put TraceRule(station: StationKey(line: 1, point: float64(
+            i)),
+          component: 2, kind: rkKilled, on: true, always: true)
       let answer = st.stateReport(fe, "{}")
       let all = answer.body
       doAssert all["flaggedStations"]["total"] == %2500 and all["picks"]["total"] == %10_000 and
         all["geometry"]["total"] == %10_000, "the overview is not of the large data"
+      doAssert all["project"]["open"].getBool
       doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
+      doAssert all["traceRules"]["total"] == %MaxTraceRules and
+        all["stationMoves"]["total"] == %MaxStationMoves, "the overview lacks the lists"
       st.shutdown()
 
   block seismicExplain:
