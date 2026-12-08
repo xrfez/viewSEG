@@ -691,8 +691,6 @@ proc main*() =
   block waitingWritesCannotBeRemoved:
     withFixtures fx:
       let project = fx.dir / "Job"
-      let csv = fx.dir / "shots.csv"
-      writeFile(csv, "file number,shot point,gpstb\n1,100,1300000001000000\n")
       let sample = fx.surveySegy()
       let input = fx.dir / "input"
       let dest = fx.dir / "output"
@@ -705,16 +703,9 @@ proc main*() =
       st.rememberFilesIn(fx.dir / "config")
       st.apply Command(kind: ckNewProject, projectPath: project)
       doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project did not open"
-      st.apply Command(kind: ckImportShotLog, logPath: csv)
-      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0), "log did not import"
-      doAssert st.shotCell(0, 0, 0) == "1" and st.shotLogStored(0).len > 0
       writeGate.close()
       defer: writeGate.open()
       discard st.jobs.submit(JobSpec(title: "Hold writes", lane: jlBackground), holdWrites)
-      st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0, logCell: "777")
-      let save = st.jobs.active[^1]
-      doAssert save.state == jsQueued and save.spec.title.startsWith("Save ") and
-        st.shotCell(0, 0, 0) == "777", "shot-log save was not waiting"
       let ask = BatchAsk(root: input, destRoot: dest,
         items: @[BatchItem(source: source, relative: source.extractFilename)],
         options: OutputOptions(format: ofSegy))
@@ -725,7 +716,7 @@ proc main*() =
       st.useLiveAgentLevel(alChange)
       let fe = Frontend()
       var failures: seq[string] = @[]
-      for (id, name) in [(save.id, "shot-log save"), (output, "output write")]:
+      for (id, name) in [(output, "output write")]:
         for queuedOnly in [false, true]:
           var applied = false
           let command = %*{"kind": "remove job", "job": int(id), "queuedOnly": queuedOnly}
@@ -738,8 +729,6 @@ proc main*() =
       doAssert failures.len == 0, "waiting writes were not preserved: " & failures.join(", ")
       writeGate.open()
       doAssert st.settle(st.jobs.active.len == 0), "the queued writes did not finish"
-      doAssert st.jobs.info(save.id).get.state == jsDone and
-        "777" in readFile(project / "shotlogs" / st.shotLogStored(0)), "shot-log edit was lost"
       let written = st.jobs.info(output).get
       doAssert written.state == jsDone and sink.result.written == 1 and
         fileExists(dest / source.extractFilename),

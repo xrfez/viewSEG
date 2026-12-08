@@ -1263,7 +1263,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   (`core/app/jobcountexport`). No tab of either report writes its CSV over a data file its
   scan read, a file open in viewSEG, or one of the project's own files (`core/exporttaken`:
   the records database, and `core/project`'s `ownFiles`: its copy in the project folder,
-  the project document, the shot-log and survey files the project holds and those they
+  the project document and the survey files the project holds and those they
   were read from, at their path in the project and where they were found, not a same-named
   file only beside the project folder); the list is taken when Export CSV... is clicked and the
   destination is compared with it. Where the store open is the user's own, the tab shows why

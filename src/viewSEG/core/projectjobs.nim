@@ -633,7 +633,6 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           since: getTime())))
       except CatchableError:
         discard # a note only
-      sweepShotLogTemps(dir, result.doc.shotLogs)
       var inputs: seq[string] = @[]
       for f in result.doc.importing: inputs.add f.original.candidates(dir)
       sweepTemporaries(dir, result.doc.survey, result.problems, inputs)

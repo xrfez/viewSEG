@@ -145,7 +145,9 @@ proc main*() =
       doAssert got.id == "" and problems.len == 1, odd & ": " & $problems
 
   block shotLogs:
-    # A log's map is kept with the project; the text itself is not in the document.
+    # The column map used last is kept with the project; no shot log is: an earlier
+    # version's (shotLogs) is not read, and is written back as a field this one does not
+    # know.
     var d = ProjectDoc(name: "Land 2026")
     var m = initShotLogMap()
     m.delimiter = dlSemicolon
@@ -157,67 +159,35 @@ proc main*() =
     m.sentinels = @["-999.25"]
     m.lengthUnit = luFeet
     m.decimalComma = true
-    d.shotLogs = @[StoredShotLog(name: "morning", file: "morning.csv", map: m)]
+    d.lastShotMap = some(LastShotMap(map: m))
     let text = projectDocument(d)
     doAssert "(decimalComma true)" in text, "decimalComma was not written: " & text
-    doAssert "(shotLogs" in text and "(file \"morning.csv\")" in text, text
-    doAssert "shotlogs/" notin text, "the copy's folder is not written into the document: " & text
+    doAssert "(shotLogs" notin text and "shotlogs/" notin text, text
     var problems: seq[string]
     let back = readProject(text, "project.nif", problems)
     doAssert problems.len == 0, $problems
-    doAssert back.shotLogs.len == 1, $back.shotLogs.len
-    doAssert back.shotLogs[0].name == "morning" and back.shotLogs[0].file == "morning.csv"
-    doAssert back.shotLogs[0].map == m, "the map did not come back"
-    doAssert back.shotLogs[0].map.decimalComma, "decimalComma did not come back"
+    doAssert back.lastShotMap.get.map == m, "the map did not come back"
+    doAssert back.lastShotMap.get.map.decimalComma, "decimalComma did not come back"
     # a log whose time is spread over several columns says so after a reload
     var spread = m
     spread.timeSplit = tsFound
-    d.shotLogs = @[StoredShotLog(name: "morning", file: "morning.csv", map: spread)]
+    d.lastShotMap = some(LastShotMap(map: spread))
     let spreadText = projectDocument(d)
     doAssert "(timeSplit found)" in spreadText, spreadText
     problems.setLen 0
-    doAssert readProject(spreadText, "project.nif", problems).shotLogs[0].map == spread
+    doAssert readProject(spreadText, "project.nif", problems).lastShotMap.get.map == spread
     doAssert problems.len == 0, $problems
     doAssert "timeSplit" notin text, "a map with no spread time writes no timeSplit"
-    d.shotLogs = @[StoredShotLog(name: "morning", file: "morning.csv", map: m)]
-    # An older document has no node: none, and writing it does not add one.
-    let old = projectDocument(ProjectDoc(name: "old"))
-    doAssert "(shotLogs" notin old, old
-    problems.setLen 0
-    doAssert readProject(old, "project.nif", problems).shotLogs.len == 0 and problems.len == 0
-    # A field this version does not know is kept and written back.
-    let extra = text.replace("(file \"morning.csv\")",
-      "(file \"morning.csv\") (kept (n 1))")
-    let kept = readProject(extra, "project.nif", problems)
-    doAssert kept.shotLogs.len == 1 and kept.shotLogs[0].later.len == 1
-    doAssert "(kept" in projectDocument(kept), "a later version's part of a shot log is kept"
-    # Hostile: wrong arity, an unknown role, and a huge column count are said
-    # and left out. The rest of the document still reads.
-    proc hostile(body, words: string) =
+    # An earlier version's logs, even ones it would refuse, are not read and say nothing;
+    # the node is written back as it was.
+    for body in ["(log (name \"morning\") (file \"morning.csv\") (map (role \"FFID\")))",
+        "(log)", "(log (name \"a\") (file \"shotlogs/../a.csv\"))"]:
       problems.setLen 0
       let doc = "(project (version 1) (name \"h\") (shotLogs " & body & "))"
       let got = readProject(doc, "project.nif", problems)
-      doAssert got.shotLogs.len == 0, "a hostile shot log was stored: " & body
-      doAssert got.name == "h"
-      var said = false
-      for p in problems:
-        if words in p: said = true
-      doAssert said, "not said (" & words & "): " & $problems
-    hostile("(log)", "left out")
-    hostile("(log (name \"a\" \"b\") (file \"a.csv\"))", "string")
-    hostile("(log (name \"a\") (file \"a.csv\") (map (role \"not a role\")))", "not a column role")
-    var roles = ""
-    for i in 1 .. 10_000: roles.add " (role \"text\")"
-    hostile("(log (name \"a\") (file \"a.csv\") (map" & roles & "))", "left out")
-    # A copy that is not a plain file name is left out.
-    hostile("(log (name \"a\") (file \"shotlogs/../a.csv\"))", "left out")
-    # A Windows device name, or a trailing dot or space, is not a file name.
-    hostile("(log (name \"a\") (file \"CON\"))", "left out")
-    hostile("(log (name \"a\") (file \"nul.txt\"))", "left out")
-    hostile("(log (name \"a\") (file \"COM1.csv\"))", "left out")
-    hostile("(log (name \"a\") (file \"lpt9\"))", "left out")
-    hostile("(log (name \"a\") (file \"end.\"))", "left out")
-    hostile("(log (name \"a\") (file \"end \"))", "left out")
+      doAssert got.name == "h" and problems.len == 0, body & ": " & $problems
+      doAssert got.lastShotMap.isNone, body
+      doAssert "(shotLogs" in projectDocument(got), body
 
   block oldShotLogRoles:
     # A project saved before the system columns were named holds the older
@@ -226,7 +196,7 @@ proc main*() =
     m.hasHeader = false
     m.roles = @[crFileNumber, crSequence, crStatus, crX, crY, crZ, crSourceDepth, crIgnored]
     var d = ProjectDoc(name: "Land 2026")
-    d.shotLogs = @[StoredShotLog(name: "morning", file: "morning.csv", map: m)]
+    d.lastShotMap = some(LastShotMap(map: m))
     d.lastShotMap = some(LastShotMap(map: m, headers: @["a", "b", "c", "d", "e", "f", "g",
       "h"]))
     let current = projectDocument(d)
@@ -240,7 +210,7 @@ proc main*() =
     var problems: seq[string]
     let back = readProject(old, "project.nif", problems)
     doAssert problems.len == 0, $problems
-    let got = back.shotLogs[0].map
+    let got = back.lastShotMap.get.map
     # the split time columns are user defined, named by their old word, and not read
     doAssert got.roles == @[crFileNumber, crText, crText, crText, crText, crText, crText,
       crIgnored], $got.roles
@@ -257,20 +227,20 @@ proc main*() =
     doAssert view.rows[0].texts == @["2024", "61", "0", "0", "59.5", "12.5"]
     # the same map saved again keeps the problem
     problems.setLen 0
-    doAssert readProject(projectDocument(back), "project.nif", problems).shotLogs[
-        0].map.timeSplit ==
+    doAssert readProject(projectDocument(back), "project.nif",
+        problems).lastShotMap.get.map.timeSplit ==
       tsOld
     # an old map with GPS microseconds beside split fields reads its instants from GPSTB
     var withGps = m
     withGps.roles = @[crFileNumber, crSequence, crStatus, crX, crY, crZ, crSourceDepth, crIgnored]
-    d.shotLogs = @[StoredShotLog(name: "morning", file: "morning.csv", map: withGps)]
+    d.lastShotMap = some(LastShotMap(map: withGps))
     var gpsOld = projectDocument(d)
     for (now, was) in [("FFID", "file number"), ("SEQ", "year"), ("Status", "day of year"),
         ("X", "hour"), ("Y", "minute"), ("Z", "second"), ("Depth", "GPS microseconds"),
         ("Ignore", "ignored")]:
       gpsOld = gpsOld.replace("(role \"" & now & "\")", "(role \"" & was & "\")")
     problems.setLen 0
-    let gpsMap = readProject(gpsOld, "project.nif", problems).shotLogs[0].map
+    let gpsMap = readProject(gpsOld, "project.nif", problems).lastShotMap.get.map
     doAssert gpsMap.roles[6] == crGpsMicros and gpsMap.roles[1] == crText
     let gpsView = shots(parseShotLog("7,2024,61,0,0,59.5,1393286418000000,x\n", gpsMap), gpsMap)
     doAssert gpsView.rows[0].timeUtcUs == some(1_709_251_200_000_000'i64)
@@ -282,7 +252,7 @@ proc main*() =
         ("Ignore", "ignored")]:
       utcOld = utcOld.replace("(role \"" & now & "\")", "(role \"" & was & "\")")
     problems.setLen 0
-    let utcMap = readProject(utcOld, "project.nif", problems).shotLogs[0].map
+    let utcMap = readProject(utcOld, "project.nif", problems).lastShotMap.get.map
     doAssert utcMap.roles[0] == crTime and utcMap.dateTimePattern == EpochMicros
     doAssert utcMap.roles[1] == crText and utcMap.names[1] == "year" and
       utcMap.timeSplit == tsNone
@@ -294,18 +264,18 @@ proc main*() =
     named.roles = @[crText, crTime, crText]
     named.names = @["Note", "", ""]
     named.dateTimePattern = "yyyy-mo-dd hh:mi:ss"
-    d.shotLogs = @[StoredShotLog(name: "morning", file: "morning.csv", map: named)]
+    d.lastShotMap = some(LastShotMap(map: named))
     problems.setLen 0
-    doAssert readProject(projectDocument(d), "project.nif", problems).shotLogs[0].map == named
+    doAssert readProject(projectDocument(d), "project.nif", problems).lastShotMap.get.map == named
     doAssert problems.len == 0
     let bad = current.replace("(role \"FFID\")", "(role \"no such role\")")
     problems.setLen 0
-    doAssert readProject(bad, "project.nif", problems).shotLogs.len == 0
+    doAssert readProject(bad, "project.nif", problems).lastShotMap.isNone
     doAssert problems.len > 0 and "no such role" in problems[0]
 
   block lastShotMap:
-    # The column map used last is kept beside a stored log, and comes back
-    # with its header names. The text of the log is still not a node.
+    # The column map used last is kept, and comes back with its header names. The
+    # text of a log is not a node.
     var d = ProjectDoc(name: "Land 2026")
     var m = initShotLogMap()
     m.delimiter = dlSemicolon
@@ -317,25 +287,20 @@ proc main*() =
     m.sentinels = @["-999.25"]
     m.lengthUnit = luFeet
     m.decimalComma = true
-    d.shotLogs = @[StoredShotLog(name: "morning", file: "morning.csv", map: m)]
     d.lastShotMap = some(LastShotMap(map: m, headers: @["File", "Shot", "Note"]))
     let text = projectDocument(d)
     doAssert "(decimalComma true)" in text, "decimalComma was not written: " & text
     doAssert "(lastShotMap" in text and "(headerName \"File\")" in text, text
-    doAssert "(shotLogs" in text, "a stored log was dropped beside the remembered map"
     var problems: seq[string]
     let back = readProject(text, "project.nif", problems)
     doAssert problems.len == 0, $problems
-    doAssert back.shotLogs.len == 1 and back.shotLogs[0].map == m
     doAssert back.lastShotMap.isSome, "the remembered map did not come back"
     doAssert back.lastShotMap.get.map == m, "the remembered map did not come back"
     doAssert back.lastShotMap.get.map.decimalComma, "decimalComma did not come back"
-    doAssert back.shotLogs[0].map.decimalComma, "a stored log lost decimalComma"
     doAssert back.lastShotMap.get.headers == @["File", "Shot", "Note"]
     var plain = m
     plain.decimalComma = false
     let quiet = projectDocument(ProjectDoc(name: "plain",
-      shotLogs: @[StoredShotLog(name: "morning", file: "morning.csv", map: plain)],
       lastShotMap: some(LastShotMap(map: plain, headers: @["File"]))))
     doAssert "decimalComma" notin quiet, "a false decimalComma was written: " & quiet
     let old = projectDocument(ProjectDoc(name: "old"))
@@ -396,10 +361,6 @@ proc main*() =
     doAssert projectNameProblem("").len > 0 and projectNameProblem("a/b").len > 0 and
         projectNameProblem("Job 1") == ""
     doAssert copyName("a.sps", ["a.sps", "a-2.sps"]) == "a-3.sps"
-    doAssert not "CON".isShotLogFile and not "nul.txt".isShotLogFile
-    doAssert not "COM1.csv".isShotLogFile and not "lpt9".isShotLogFile
-    doAssert not "end.".isShotLogFile and not "end ".isShotLogFile
-    doAssert "shotlog.csv".isShotLogFile
     doAssert copyName("CON", []) == "CON-2"
     doAssert copyName("nul.txt", []) == "nul-2.txt"
     doAssert copyName("COM1.csv", []) == "COM1-2.csv"
@@ -421,7 +382,6 @@ proc main*() =
     d.importing.add ImportFile(original: placeOf(dir, h"/media/usb/shots.csv"))
     d.importing.add ImportFile(original: ProjectPath(path: "../field/old.x",
       absolute: h"/old/drive/old.x"))
-    d.shotLogs.add StoredShotLog(name: "day 1", file: "day1.csv")
     let own = ownFiles(dir, d)
     for (what, path) in {"the project document": "/jobs/Land 2026/project.nif",
         "the windows' arrangement": "/jobs/Land 2026/layout.nif",
@@ -435,8 +395,7 @@ proc main*() =
         "the original of an import being copied": "/jobs/field/plan.x",
         "an import original resolved in the project": "/jobs/field/old.x",
         "an import original where it was found": "/old/drive/old.x",
-        "an import original": "/media/usb/shots.csv",
-        "a stored shot log": "/jobs/Land 2026/shotlogs/day1.csv"}:
+        "an import original": "/media/usb/shots.csv"}:
       doAssert h(path) in own, what & " is not among the project's files: " & $own
     doAssert h"/jobs/plan.csv" notin own, "/jobs/plan.csv is among the project's files"
     doAssert h"/jobs/shots.csv" notin own, "/jobs/shots.csv is among the project's files"

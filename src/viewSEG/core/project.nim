@@ -16,7 +16,7 @@
 ##   survey/survey.bin    the survey as imported (`core/surveystore`)
 ##   cache/               what can be made again
 ##   vendormaps/          the project's vendor header maps (`core/vendormaps`)
-##   shotlogs/            copies of shot logs imported (`core/shotlog`)
+##   shotlogs/            shot-log copies an earlier version kept; neither read nor written
 ##   owner.nif, .lock     who has the project open, and the lock between programs
 ## ```
 
@@ -35,14 +35,12 @@ const
   ProjectLayoutName* = "layout.nif"      ## the windows' arrangement in the project
   SurveyFolder* = "survey"
   SurveyCopies* = "survey/files"         ## the survey files copied into the project
-  ShotLogsFolder* = "shotlogs"           ## copies of shot logs imported into the project
   GridsFolder* = "grids"                 ## coordinate transformation grid files of the project
   SurveyStoreName* = "survey/survey.bin" ## the survey as imported
   CacheFolder* = "cache"
   LockName* = ".lock"                    ## the lock between programs
   OwnerName* = "owner.nif"               ## who holds the lock
   MaxProjectData* = 64                   ## data folders a project keeps, at most
-  MaxShotLogs* = 64                      ## shot logs a project keeps, at most
   MaxShotLogColumns* = 256               ## columns a stored map keeps, at most
   MaxShotLogSentinels* = 64              ## sentinels a stored map keeps, at most
   MaxShotLogName* = 120                  ## a shot log's name, at most, in characters
@@ -102,25 +100,11 @@ type
     later*: seq[NifNode]
       ## fields of the weights tree this version does not know, written back
 
-  StoredShotLog* = object
-    ## A shot log kept with the project: a short name, the copy's file name
-    ## under `shotlogs/`, and how to read it. The text is the copy, not a
-    ## node of the document.
-    name*: string
-    file*: string ## a plain file name; the copy is `shotlogs/` & file
-    map*: ShotLogMap
-    layout*: ShotLayout
-      ## how the grid shows it: columns, widths, order and sort, by column name
-    later*: seq[NifNode]
-      ## fields of the log this version does not know, written back
-    mapLater*: seq[NifNode]
-      ## fields of the map this version does not know, written back inside it
-
   LastShotMap* = object
     ## The column map used last for a shot log in this project, and the header
     ## names it was read with. Removing a log does not clear it. Absent
     ## (`none`) means nothing is remembered. The names are not fields of
-    ## `ShotLogMap`: a stored log's map does not keep them.
+    ## `ShotLogMap`.
     map*: ShotLogMap
     headers*: seq[string]
     mapLater*: seq[NifNode]
@@ -240,10 +224,6 @@ type
     vendorChoice*: VendorChoice
       ## the vendor map rule of the project's files (`core/vendormaps`); automatic when
       ## the document says nothing
-    shotLogs*: seq[StoredShotLog]
-      ## shot logs imported into the project; absent in an older document is none
-    shotLogsLater*: seq[NifNode]
-      ## children of `(shotLogs)` this version does not know, written back
     lastShotMap*: Option[LastShotMap]
       ## the column map used last; absent in an older document is none
     later*: seq[NifNode]
@@ -469,30 +449,13 @@ func windowsDeviceName(name: string): bool =
   stem in ["CON", "PRN", "AUX", "NUL"] or
     (stem.len == 4 and stem[0 .. 2] in ["COM", "LPT"] and stem[3] in {'1' .. '9'})
 
-func isShotLogFile*(name: string): bool =
-  ## Whether `name` can be a shot log's copy: a plain file name, not empty,
-  ## not `.` or `..`, without a separator or a drive colon, and not a name
-  ## Windows keeps for a device or one that ends in a dot or a space.
-  name.len > 0 and name.len <= MaxShotLogName and name notin [".", ".."] and
-    name.find({'/', '\\', ':'}) < 0 and name[^1] notin {'.', ' '} and
-    not name.windowsDeviceName
-
-func shotLogCopy*(name: string): string {.inline.} =
-  ## The copy of a shot log named `name`, relative to the project folder.
-  ShotLogsFolder & "/" & name
-
-func isShotLogCopy*(copy: string): bool =
-  ## `copy` is `shotlogs/<name>` with `<name>` a plain file name.
-  const Prefix = ShotLogsFolder & "/"
-  copy.startsWith(Prefix) and copy[Prefix.len .. ^1].isShotLogFile
-
 func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
   ## The files the project in `dir` holds and those its survey came from, each normalised:
   ## the project document and the windows' arrangement, the folder's copy of the records
   ## database, `survey.bin`, each survey file's copy and its original (the path relative
-  ## to the project, resolved there, and where it was last found), the originals of an
-  ## import still being copied in the same way, and each stored shot log's copy. A file
-  ## of the same name beside the project is not one of them. None for no project
+  ## to the project, resolved there, and where it was last found), and the originals of an
+  ## import still being copied in the same way. A shot log is not copied into the project.
+  ## A file of the same name beside the project is not one of them. None for no project
   ## (`dir` ""). An export the user names a file for never writes over one of them.
   ## Touches no disk.
   result = @[]
@@ -503,8 +466,6 @@ func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
       if s.copy.len > 0: result.add partOf(dir, s.copy)
       result.add s.original.ownPlaces(dir)
     for f in doc.importing: result.add f.original.ownPlaces(dir)
-    for log in doc.shotLogs:
-      if log.file.len > 0: result.add partOf(dir, shotLogCopy(log.file))
     for path in result.mitems: path = normalizedPath(path)
 
 func copyName*(name: string; taken: openArray[string]): string =
@@ -513,7 +474,7 @@ func copyName*(name: string; taken: openArray[string]): string =
   ## have on every system (`\ / : * ? " < > |`, controls) are `_`. A trailing
   ## dot or space is dropped (Windows drops them). A name Windows keeps for
   ## a device gets a suffix, as a taken name does. The copy's place is a
-  ## file name in `survey/files` or `shotlogs/`.
+  ## file name in `survey/files`.
   var clean = name
   for c in mitems(clean):
     if c in {'\\', '/', ':', '*', '?', '"', '<', '>', '|'} or c < ' ': c = '_'

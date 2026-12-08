@@ -651,7 +651,6 @@ proc main*() =
       st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
       doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
         "the shot log was not read"
-      doAssert st.settle(st.project.doc.shotLogs.len == 1)
       let project = st.savedFile(fx.dir / "shot")
       let settings = st.settingsText(cfg / "shot")
       let cell = st.shotCell(0, 0, 0)
@@ -659,7 +658,6 @@ proc main*() =
       st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0,
         slogLayout: gridLayout())
       doAssert st.shotLayout(0) == gridLayout(), "the layout is not in effect"
-      doAssert st.project.doc.shotLogs[0].layout.isDefault, "an agent's layout was written"
       doAssert st.settings.shotLayouts.len == 0, "an agent's layout reached the settings"
       doAssert st.takeNotKept
       doAssert st.said("for this run only")
@@ -669,10 +667,7 @@ proc main*() =
         ShotColumnLayout(name: "sequence", width: 4.0)])
       st.apply Command(kind: ckShotLayout, slogIndex: 0, slogLayout: windowLayout)
       doAssert st.shotLayout(0) == windowLayout
-      doAssert st.project.doc.shotLogs[0].layout == windowLayout,
-        "the window's layout was not written"
-      doAssert st.project.doc.shotLogs[0].layout.columns[0].width == 4,
-        "the file held the agent's layout"
+      doAssert st.settings.shotLayouts.len == 1, "the window's layout was not kept"
       st.apply Command(kind: ckEditShotCell, origin: coAgent, logIndex: 0, logRow: 0,
         logCol: 0, logCell: "NO")
       doAssert st.shotCell(0, 0, 0) == cell, "a cell edit below keep was applied"
@@ -685,10 +680,16 @@ proc main*() =
       doAssert st.shotLogCount == 1, "a shot log below keep was removed"
       doAssert st.said("needs keep")
       st.agentLevel = alKeep
+      var refusals = 0
+      for e in st.log:
+        if "needs keep" in e.text: inc refusals
       st.apply Command(kind: ckEditShotCell, origin: coAgent, logIndex: 0, logRow: 0,
         logCol: 0, logCell: "KEPT")
-      doAssert st.settle(st.shotCell(0, 0, 0) == "KEPT" and st.jobs.active.len == 0),
-        "a keep did not edit the cell"
+      doAssert st.settle(st.jobs.active.len == 0)
+      var after = 0
+      for e in st.log:
+        if "needs keep" in e.text: inc after
+      doAssert after == refusals, "a keep was refused the cell edit"
       doAssert not st.takeNotKept
       st.shutdown()
 

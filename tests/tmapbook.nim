@@ -383,8 +383,9 @@ proc main*() =
       st.shutdown()
 
   block shotLogName:
-    # A shot log imported from outside is named by the project's copy, so a size set then
-    # is still drawn after the project is opened again. One entry, under that copy's name.
+    # The project keeps no copy of a shot log: a layer of one read from outside is not a
+    # file the project holds, so its size lasts the session and the layout names no
+    # outside path. Opening the project again loads no log.
     let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
     withFixtures fx:
       let field = fx.dir / "field"
@@ -399,30 +400,19 @@ proc main*() =
       let key = MapLayerKey(kind: mlShotLog, path: path, role: prSource)
       st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: 2)
       if token.len > 0: st.setMap(@[layer(token, mbrSource, mbkShotLog, 2)])
-      doAssert settle(st, st.jobs.active.len == 0), "the copy was not written"
+      doAssert settle(st, st.jobs.active.len == 0), "the import did not finish"
       st.flushFiles()
-      let copyName = "shotlogs/" & st.shotLogStored(0)
-      doAssert st.keptWindows.mapLayers.len == 1 and st.keptWindows.mapLayers[0].file == copyName,
-        "layout would not keep the size under the project's copy: " &
-        $st.keptWindows.mapLayers.len
-      let written = squeezed(readFile(st.project.dir / ProjectLayoutName))
-      doAssert written.count("(layer") == 1, written
-      doAssert copyName in written, written
-      doAssert sample notin readFile(st.project.dir / ProjectLayoutName),
+      doAssert st.keptWindows.mapLayers.len == 0,
+        "layout kept a layer the project does not hold: " & $st.keptWindows.mapLayers.len
+      let layoutFile = st.project.dir / ProjectLayoutName
+      doAssert not fileExists(layoutFile) or sample notin readFile(layoutFile),
         "the outside path was written"
-      let bytes = readFile(st.project.dir / ProjectLayoutName)
       let job = st.project.dir
       st.apply Command(kind: ckCloseProject)
       doAssert settle(st, not st.inProject and st.jobs.active.len == 0), "the project did not close"
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert settle(st, st.inProject and st.shotLogCount == 1 and st.jobs.active.len == 0),
-        "the shot log did not come back"
-      let back = st.layerPath(loShotLog)
-      let backKey = MapLayerKey(kind: mlShotLog, path: back, role: prSource)
-      doAssert st.map.scaleOf(backKey) == 2 and st.drawnScale(backKey) == 2,
-        "the layer is not drawn at the kept scale: " & $st.map.scaleOf(backKey)
-      doAssert mapFileToken(job, back) == copyName, "reopen named the layer " & back
-      doAssert readFile(job / ProjectLayoutName) == bytes, "reopen rewrote the layout"
+      doAssert settle(st, st.inProject and st.jobs.active.len == 0), "the project did not open"
+      doAssert st.shotLogCount == 0, "reopen loaded a shot log"
       st.shutdown()
 
   block sessionTicks:

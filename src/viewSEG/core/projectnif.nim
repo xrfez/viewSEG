@@ -66,28 +66,21 @@
 ## was. A document of a later version than `ProjectVersion` reads as far as
 ## it can; the program then opens the project read-only.
 ##
-## A shot log imported into the project is
-## `(shotLogs (log (name ...) (file ...) (map (delimiter comma) (header true)
-## (clock UTC) (unit metres) (role "FFID") ... (colname "") ...) (layout (sort "Y" desc)
-## (col "Y" 9.5 hidden) ...)))`. `file` is a plain
-## file name; the text is the copy under `shotlogs/`, not a node here. Absent
-## means none. `(decimalComma true)` is written when a comma is the decimal
-## point; absent reads as false. `layout` is how the grid shows the log: its sort, and
-## its columns by name in the order shown, with their widths and whether hidden (absent:
-## file order). A `colname` per column (written when a user
-## defined column has a name) is that name, in column order. A project saved
-## with the earlier role words (for example "UTC seconds" or "gun array") is
-## read as the same columns under the present ones. A field this version does
-## not know is kept and written back.
-## A role that is not one, a map with more than `MaxShotLogColumns` columns,
-## or a file that is not a plain name is said and left out.
+## The project keeps no shot log: its shot table is in the project's database. The
+## `(shotLogs ...)` an earlier version wrote (its logs and their copies under
+## `shotlogs/`) is not read; it is kept and written back as a field this version does
+## not know.
 ##
-## The column map used last is `(lastShotMap (map ...) (headerName "...") ...)`.
-## `map` is written and read as a stored log's map. One `headerName` sits beside
-## it per column. Absent means none. A field this version does not know is kept
-## and written back. A role that is not one, more columns or header names than
-## a stored map keeps, or a header name that cannot be used is said and the
-## node is left out.
+## The column map used last is `(lastShotMap (map (delimiter comma) (header true)
+## (clock UTC) (unit metres) (role "FFID") ... (colname "") ...) (headerName "...") ...)`.
+## `(decimalComma true)` is written when a comma is the decimal point; absent reads as
+## false. A `colname` per column (written when a user defined column has a name) is that
+## name, in column order. A map saved with the earlier role words (for example "UTC
+## seconds" or "gun array") is read as the same columns under the present ones. One
+## `headerName` sits beside the map per column. Absent means none. A field this version
+## does not know is kept and written back. A role that is not one, more than
+## `MaxShotLogColumns` columns or header names, or a header name that cannot be used is
+## said and the node is left out.
 ##
 ## An output file's name is `(outputPatterns (pattern "Line" (separator "_")
 ## (part "srcLine" (pad 5)) (part "text" (text "abc"))))` and
@@ -457,7 +450,7 @@ proc writeVibProfile(w: var NifWriter; p: VibQcProfile) =
   for n in p.later: w.add n
   w.close
 
-proc writeShotMap(w: var NifWriter; s: StoredShotLog) =
+proc writeShotMap(w: var NifWriter; s: LastShotMap) =
   ## How to read the log. `decimalComma` is written only when true; absent
   ## reads as false. A field this version does not know is written back.
   w.open "map"
@@ -485,20 +478,9 @@ proc writeLastShotMap(w: var NifWriter; remembered: LastShotMap) =
   ## name beside it per column. A field this version does not know is written
   ## back.
   w.open "lastShotMap"
-  var stored = StoredShotLog(map: remembered.map, mapLater: remembered.mapLater)
-  w.writeShotMap stored
+  w.writeShotMap remembered
   for name in remembered.headers: w.value("headerName", name)
   for n in remembered.later: w.add n
-  w.close
-
-proc writeShotLog(w: var NifWriter; s: StoredShotLog) =
-  ## One stored shot log: its name, the copy's file name, and its map.
-  w.open "log"
-  w.value("name", s.name)
-  w.value("file", s.file)
-  w.writeShotMap s
-  w.writeLayout s.layout
-  for n in s.later: w.add n
   w.close
 
 proc writeVibWeights(w: var NifWriter; m: VibJobWeights) =
@@ -728,11 +710,6 @@ proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWri
   if d.outputBinary.len > 0: w.value("outputBinary", d.outputBinary)
   if d.auxMarks.len > 0 or d.auxMarksLater.len > 0: w.writeAuxMarks(d)
   if d.hasBreakModel: w.writeBreakModel(d.breakModel)
-  if d.shotLogs.len > 0 or d.shotLogsLater.len > 0:
-    w.open "shotLogs"
-    for s in d.shotLogs: w.writeShotLog s
-    for n in d.shotLogsLater: w.add n
-    w.close
   if d.lastShotMap.isSome: w.writeLastShotMap(d.lastShotMap.get)
   for n in d.later: w.add n
   w.close
@@ -1488,10 +1465,9 @@ proc vibProfile(r: var Reading; n: NifNode; d: var ProjectDoc) =
     d.vibProfile.olderHundreds.add e
   d.vibProfile.takeOlder
 
-proc readShotMap(r: var Reading; n: NifNode; s: var StoredShotLog; bad, tooMany: var bool;
+proc readShotMap(r: var Reading; n: NifNode; s: var LastShotMap; bad, tooMany: var bool;
     leftOut: string) =
-  ## `leftOut` is the clause after a bad role: a stored log is left out, or
-  ## the remembered column map is.
+  ## `leftOut` is the clause after a bad role: the remembered column map is left out.
   var roles = 0
   var roleWords: seq[string] = @[]
   var roleNodes: seq[NifNode] = @[]
@@ -1549,42 +1525,10 @@ proc readShotMap(r: var Reading; n: NifNode; s: var StoredShotLog; bad, tooMany:
       r.problem(at, "\"" & unknown & "\" is not a column role; " & leftOut)
       bad = true
 
-proc shotLog(r: var Reading; n: NifNode; d: var ProjectDoc) =
-  ## One log. A role that is not one, too many columns, or a file that is
-  ## not a plain name: said, and the log is left out.
-  if d.shotLogs.len >= MaxShotLogs:
-    r.problem(n, "a project keeps at most " & $MaxShotLogs & " shot logs; this one is left out")
-    return
-  var s = StoredShotLog()
-  var bad = false
-  var tooMany = false
-  for k in n.kids:
-    if k.kind != nkTree:
-      r.problem(k, "(log) holds trees")
-      continue
-    case k.tag
-    of "name": r.text(k, s.name)
-    of "file": r.text(k, s.file)
-    of "map": r.readShotMap(k, s, bad, tooMany, "the log is left out")
-    of "layout": s.layout = readLayout(k)
-    else: s.later.add k
-  if tooMany:
-    r.problem(n, "a shot log keeps at most " & $MaxShotLogColumns &
-      " columns; this one is left out")
-    return
-  if bad: return
-  if s.name.len == 0 or s.name.len > MaxShotLogName:
-    r.problem(n, "a shot log's name cannot be used; it is left out")
-    return
-  if not s.file.isShotLogFile:
-    r.problem(n, "a shot log's file is not a file in shotlogs; it is left out")
-    return
-  d.shotLogs.add s
-
 proc lastShotMap(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## The column map used last. A role that is not one, too many columns, or a
   ## header name that cannot be used: said, and the node is left out.
-  var s = StoredShotLog()
+  var s = LastShotMap()
   var bad, tooMany, headerBad, sawMap = false
   var headers: seq[string] = @[]
   var later: seq[NifNode] = @[]
@@ -1622,12 +1566,6 @@ proc lastShotMap(r: var Reading; n: NifNode; d: var ProjectDoc) =
   if bad or headerBad: return
   d.lastShotMap = some(LastShotMap(map: s.map, headers: headers,
     mapLater: s.mapLater, later: later))
-
-proc shotLogs(r: var Reading; n: NifNode; d: var ProjectDoc) =
-  for c in n.kids:
-    if c.isTree("log"): r.shotLog(c, d)
-    elif c.kind == nkTree: d.shotLogsLater.add c
-    else: r.problem(c, "(shotLogs) holds logs")
 
 proc vibWeights(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## The job's weights. A field this version does not know is kept and written back.
@@ -2276,7 +2214,6 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         r.text(c, name)
         result.vendorChoice = if name.len == 0: VendorChoice(mode: vmNone)
                               else: VendorChoice(mode: vmNamed, name: name)
-      of "shotLogs": r.shotLogs(c, result)
       of "lastShotMap": r.lastShotMap(c, result)
       else: result.later.add c
   for c in r.crsNodes: r.surveyCrs(c, result)

@@ -209,7 +209,6 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: csv)
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
       "the log was not stored"
-    doAssert st.shotLogStored(0).len > 0
     doAssert jobCount(db) == 3, "a saved log did not store three rows"
     doAssert not st.said("is in the file more than once"), "a clean save reported a repeat"
     doAssert not st.said("could not be read"), "a clean save reported a time"
@@ -358,7 +357,6 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: csv)
     doAssert st.settle(st.shotLogCount == 1 and st.recordsReady and st.jobs.active.len == 0)
     doAssert st.said(ShotLogNotStored)
-    doAssert st.shotLogStored(0).len == 0
     doAssert jobCount(recordsFileIn(root / "config-none")) == 0
     doAssert not st.said("does not hold job rows")
     discard st.shutdown()
@@ -385,7 +383,6 @@ proc main*() =
     doAssert again.recordsFile == recordsFileIn(config), again.recordsFile
     again.apply Command(kind: ckImportShotLog, logPath: csv)
     doAssert again.settle(again.shotLogCount == 1 and again.jobs.active.len == 0)
-    doAssert again.shotLogStored(0).len > 0, "a project with no id did not save the log"
     doAssert jobCount(again.recordsFile) == 0, "a project with no id wrote the user database"
     doAssert jobCount(projectDb) == 0, "a project with no id wrote the project database"
     doAssert not again.said("does not hold job rows")

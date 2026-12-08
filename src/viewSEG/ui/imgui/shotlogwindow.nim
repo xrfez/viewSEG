@@ -643,11 +643,12 @@ proc gridDiffers(st: AppState; i, row, col: int): bool =
   if fr < 0: return false
   st.gridCell(i, row, col) != st.shotFileCell(i, fr, col)
 
-proc gridUndo(st: AppState; i: int): int =
-  if tableView(st) != nil: st.shotTableState.undoCount else: st.shotUndoCount(i)
+proc gridUndo(st: AppState): int =
+  ## Cell edits of the shot table that can be undone; a loaded log has none.
+  if tableView(st) != nil: st.shotTableState.undoCount else: 0
 
-proc gridRedo(st: AppState; i: int): int =
-  if tableView(st) != nil: st.shotTableState.redoCount else: st.shotRedoCount(i)
+proc gridRedo(st: AppState): int =
+  if tableView(st) != nil: st.shotTableState.redoCount else: 0
 
 func choiceId(st: AppState; fallback: int): int =
   if tableView(st) != nil: ShotTableLogId else: fallback
@@ -1404,7 +1405,7 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         line.add ReadOnlyShotLog
       igAlignTextToFramePadding()
       if ui.allowEditing:
-        igBeginDisabled(gridUndo(st, i) == 0)
+        igBeginDisabled(gridUndo(st) == 0)
         if igButton((IconUndo & "##undoshot").cstring, ImVec2_c(x: 0, y: 0)) and
             ui.focus.acts:
           result.add Command(kind: ckUndoShotEdit, logIndex: i)
@@ -1412,7 +1413,7 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         marks.mark("shotlog.undo")
         tip(UndoCellTip)
         igSameLine(0, -1)
-        igBeginDisabled(gridRedo(st, i) == 0)
+        igBeginDisabled(gridRedo(st) == 0)
         if igButton((IconRedo & "##redoshot").cstring, ImVec2_c(x: 0, y: 0)) and
             ui.focus.acts:
           result.add Command(kind: ckRedoShotEdit, logIndex: i)

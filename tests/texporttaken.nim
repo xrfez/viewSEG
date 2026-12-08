@@ -3,7 +3,7 @@
 ## - the files given as read by a scan, and the records database;
 ## - outside a project: the file a loaded shot log was read from, and a loaded survey file;
 ## - in a project: the folder's copy of the records database, the project document and the
-##   copy of a shot log under `shotlogs/`, besides the file the log was read from;
+##   file the log was read from; a shot log is not copied under `shotlogs/`;
 ## - a new file in the project folder is not one of them.
 ##
 ## Seen to fail, each line of `exportTaken` left out alone: the records database ("the records
@@ -52,15 +52,13 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
     st.apply Command(kind: ckImportShotLog, logPath: ShotLog)
-    doAssert st.settle(st.shotLogCount == 1 and st.shotLogStored(0).len > 0 and
-      st.jobs.active.len == 0), "the shot log was not stored"
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "the shot log was not loaded"
     let taken = exportTaken(st)
     doAssert normalizedPath(st.recordsFile) in taken, "the records database can be written over"
     doAssert normalizedPath(job / FolderCopyName) in taken,
       "the database's folder copy can be written over"
     doAssert normalizedPath(job.documentOf) in taken, "the project document can be written over"
-    doAssert normalizedPath(job.partOf(st.shotLogStored(0).shotLogCopy)) in taken,
-      "the stored shot log can be written over"
     doAssert normalizedPath(ShotLog) in taken, "the shot-log file can be written over"
     doAssert normalizedPath(job / "missing-traces.csv") notin taken,
       "a new file in the project folder is refused"

@@ -14,7 +14,7 @@
 ## Ignoring whether an eligible job could be cancelled gave a protected open a trash button.
 
 import std/[monotimes, strutils, times]
-import viewSEG/core/[outputbatch, shotlogjobs, state]
+import viewSEG/core/[outputbatch, shotspsjobs, state]
 import viewSEG/view/joblist
 import utils/waiting
 
@@ -79,7 +79,7 @@ proc main*() =
       laneName(jlHashes) == "background" and laneName(jlPeeks) == "foreground"
 
   block waitingRemoval:
-    let list = [JobInfo(id: JobId(1), state: jsQueued, spec: saveSpec("shots.csv")),
+    let list = [JobInfo(id: JobId(1), state: jsQueued, spec: spsExportSpec("shots.sps")),
       JobInfo(id: JobId(2), state: jsQueued, spec: outputBatchSpec(BatchAsk())),
       JobInfo(id: JobId(3), state: jsQueued, spec: JobSpec(title: "Protected project open",
         lane: jlInteractive, cancellable: false, showWaitingRemove: true))]

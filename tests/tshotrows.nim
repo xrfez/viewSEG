@@ -1,19 +1,17 @@
 ## A shot log's rows follow its import and the clear, never an open.
 ##
 ## The import merges the log's rows into the project's shot table by time. Opening
-## the project again leaves them as they are; opening it with its database gone
-## loads the log for the map and leaves the shot table empty (the rows come from an
-## import, not an open). While the project holds more than one shot log, a second log
-## merges in Keep mode beside the first and removing one leaves the table as it is;
-## removing the last log, or Clear shot log, empties the table.
+## the project again loads no log (the project keeps no copy) and leaves the rows as
+## they are; opening it with its database gone leaves the shot table empty (the rows
+## come from an import, not an open). A second log merges in Keep mode beside the
+## first; removing a loaded log, even the last, leaves the table as it is; Clear shot
+## log empties it.
 ##
-## Seen to fail: with `tookShotLoad` storing the loaded log again,
-## `open_never_refills` rejected "an open refilled the log's rows". With the store
-## job's answer Remove instead of Keep, `remove_one` rejected "the second log removed
-## the first one's shots". With the clear left out of `clearShotLogCmd`,
-## `clear_both` rejected "Clear left job rows". With the clear left out of
-## `removeShotLogCmd` (its last-log arm), `remove_only` rejected "removing the only
-## log left its shots in the table".
+## Seen to fail: with the store job's answer Remove instead of Keep, `remove_one`
+## rejected "the second log removed the first one's shots". With the clear left out
+## of `clearShotLogCmd`, `clear_both` rejected "Clear left job rows". With the table
+## cleared when the last log is removed, `remove_only` rejected "removing the only
+## log emptied the shot table".
 
 import std/os
 import viewSEG/core/state
@@ -96,16 +94,17 @@ proc main*() =
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
       "the log was not stored"
     let rows = int64(st.shotView(0).rows.len)
-    let key = st.shotLogStored(0)
-    doAssert rows > 0 and key.len > 0
+    doAssert rows > 0
     doAssert countOf(db, false) == rows, "the save did not store the log"
     doAssert jobCount(db) == rows, "the save stored a different count"
     st.apply Command(kind: ckCloseProject)
     doAssert st.settle(not st.inProject and st.recordsReady and st.jobs.active.len == 0),
       "the project did not close"
     st.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert st.settle(st.inProject and st.shotLogCount == 1 and st.recordsReady and
-      st.jobs.active.len == 0), "the open did not load the log"
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0 and
+      st.shotTableView != nil and st.shotTableView.view.rows.len == rows),
+      "the open did not read the shot table"
+    doAssert st.shotLogCount == 0, "an open loaded a log"
     doAssert countOf(db, false) == rows, "an open doubled or dropped the rows"
     doAssert jobCount(db) == rows, "an open changed the count"
     st.apply Command(kind: ckCloseProject)
@@ -114,10 +113,9 @@ proc main*() =
     forgetDb(db)
     doAssert not fileExists(db), "the database was not dropped"
     st.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert st.settle(st.inProject and st.shotLogCount == 1 and st.recordsReady and
-      st.jobs.active.len == 0), "the log was not loaded"
-    doAssert st.shotLogStored(0) == key
-    doAssert int64(st.shotView(0).rows.len) == rows
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0),
+      "the project did not open"
+    doAssert st.shotLogCount == 0, "an open loaded a log"
     doAssert countOf(db, false) == 0, "an open refilled the log's rows"
     doAssert jobCount(db) == 0, "an open stored job rows"
     discard st.shutdown()
@@ -154,7 +152,7 @@ proc main*() =
     st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0),
       "the log was not removed"
-    doAssert jobCount(db) == 0, "removing the only log left its shots in the table"
+    doAssert jobCount(db) == rows, "removing the only log emptied the shot table"
     discard st.shutdown()
 
   block clear_both:

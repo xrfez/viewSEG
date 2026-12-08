@@ -41,7 +41,7 @@ import viewSEG/core/[displaypresets, edits, geometryqc, jobs, join, nif, outputb
   outputnames, outputtext, panels, processing, project, projectnif, qclimits, qualityjobs,
   noisearea,
   optiondocs,
-  qualityreport, recordingkind, reportside, sensors, shotlog, stationindex,
+  qualityreport, recordingkind, reportside, sensors, stationindex,
   state, stationmoves, surveyunit, tracerules, underlays]
 import utils/[fixtures, waiting]
 
@@ -119,12 +119,6 @@ proc fillRest(d: var ProjectDoc) =
         b.entries.add BinaryEntry(field: info.name, value: "7")
     d.outputBinaries.add b
   d.hasOutputBinaries = true
-  for i in 0 ..< MaxShotLogs:
-    var s = StoredShotLog(name: "log " & $i, file: "log" & $i & ".csv")
-    for k in 0 ..< 32:
-      s.map.roles.add crText
-      s.map.names.add "column " & $k
-    d.shotLogs.add s
 
 proc forced(moves, plain, filters: int): ProjectDoc =
   ## A document with the lists filled past their caps, a move with the longest note.
@@ -153,7 +147,7 @@ proc main*() =
     doAssert back.traceRules.len == d.traceRules.len
     for i in 0 ..< d.traceRules.len: doAssert back.traceRules[i] == d.traceRules[i]
     doAssert back.sensors.len == d.sensors.len and back.vibRoles == d.vibRoles
-    doAssert back.shotLogs.len == d.shotLogs.len and back.underlays.len == d.underlays.len
+    doAssert back.underlays.len == d.underlays.len
     doAssert projectDocument(back) == text, "what reads back writes the same"
     block timing:
       let t0 = getMonoTime()

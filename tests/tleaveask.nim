@@ -16,8 +16,7 @@ proc main*() =
   block ordered_writing_specs:
     for spec in [outputSpec("a.sgy", "b.sgy"), outputBatchSpec(BatchAsk(destRoot: "out")),
         cutGatherSpec("a.sgy", "b.sgy"), cutFolderSpec("data", write = true),
-        spsExportSpec("x.sps"), autoOSpec("line", @[]), saveSpec("log.csv"),
-        surveyClearSpec("records")]:
+        spsExportSpec("x.sps"), autoOSpec("line", @[]), surveyClearSpec("records")]:
       doAssert writingWork([info(spec)]) == @[spec.title], spec.title
 
   block the_programs_own_work:

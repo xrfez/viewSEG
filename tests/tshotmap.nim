@@ -93,9 +93,15 @@ proc main*() =
     var st = initAppState()
     st.apply Command(kind: ckImportShotLog, logPath: path, logMap: map, logMapped: true)
     doAssert st.settle(st.entries.len == 1 and st.jobs.active.len == 0), "no layer"
+    # with no project there is no shot table: the edit is refused and the layer stays
+    let before = st.survey.bounds.maxX
     st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 5, logCol: 2, logCell: "1500")
-    doAssert st.settle(st.jobs.active.len == 0 and st.survey.bounds.maxX == 1500),
-      "the layer was not made again: " & $st.survey.bounds.maxX
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert st.survey.bounds.maxX == before, "a refused edit moved a shot"
+    var said = false
+    for e in st.log:
+      if ShotEditNeedsTable in e.text: said = true
+    doAssert said, "the refusal was not said"
     st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 2, logCol: 2, logCell: "1020")
     doAssert st.settle(st.jobs.active.len == 0 and st.entries[0].points == 5),
       "a shot given a position was not added"
