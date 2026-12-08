@@ -1486,8 +1486,10 @@ its coloured stations, and a survey loaded later is coloured as it comes. The fr
 them does not read the store. Colour by is not kept with the project: after the project is
 opened again, choose it again.
 
-A shot log whose columns include an X and a Y adds **Shot log** to the list: its shots, as
-diamonds, on their own tick (on when the log is loaded). See [Import a shot log](#import-a-shot-log).
+When the project holds a shot table with positions, the map shows that table's shots as one
+layer (on when the table has rows) instead of a layer for each loaded log. Otherwise a shot
+log whose columns include an X and a Y adds **Shot log** to the list: its shots, as diamonds,
+on their own tick (on when the log is loaded). See [Import a shot log](#import-a-shot-log).
 
 Under the Preplot, **Template box** (off until you tick it) draws the box round the spread
 planned for the record on show (dark, with its X record and how many receivers it plans)
@@ -2061,7 +2063,8 @@ row. Hover a shot to see its line, point and the row's identifying columns. Edit
 cell and the shot moves; remove the log and the layer goes. A log without X and Y columns
 has no layer and no entry in the list.
 
-**Choosing shots on the map.** A click on a shot chooses the rows of the log taken there:
+**Choosing shots on the map.** A click on a shot chooses the rows of the shot table (or, when
+it has none, of the log) taken there:
 all of them, because a shot can be taken twice (the shots with the same source line and
 shot point, or, when the log has none, at the same place). The Shot log window marks them,
 and the map draws their points as it draws any selected point. When the file the Seismic
@@ -2088,7 +2091,9 @@ as the Headers window's Trace tab shows what is under the pointer when none is s
 trace under the pointer in the plot is **Follow the plot**'s); with it off the grid never scrolls by itself, and marks
 only the chosen rows.
 
-The grid has one row per shot. The first column is the time in UTC, to the microsecond,
+The grid has one row per shot. When the project holds a shot table, the grid, Follow the plot
+and a click on a row read that table (shots in time order), not each loaded log. The first
+column is the time in UTC, to the microsecond,
 worked out from the time columns. A narrow column marks a row that has a problem; the
 tooltip says what is wrong. The other columns are the table's own, with the header name
 and, under it, what the column means. A click selects a row. Ctrl+C copies the row. A

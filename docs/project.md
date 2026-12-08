@@ -160,11 +160,13 @@ at a time; a later one waits for it. Closing or switching the project, Clear sho
 Database > Import drop an import still waiting. With no writable project with an id the log
 is loaded for the session as before and not refused.
 While a project can still hold several shot logs, the log an import committed is then
-loaded and saved as before; that save, a cell edit, undo, redo and a re-map of a loaded log
-never write the table, so an old log still listed after Remove cannot bring removed shots
+loaded and saved as before; that save and a re-map of a loaded log never write the table, so an old log still listed after Remove cannot bring removed shots
 or its own cells back. Removing one leaves the table as it is, and clearing all shot logs
 empties the table. When a survey is loaded, a committed import sets the template totals
-of the shots again.
+of the shots again. When the table has rows, the Shot log window's grid, Follow the plot and
+the map's shot layer read that one list (one immutable view per revision); a cell edit, undo
+and redo write it through the store, and a shot's time is not edited. The loaded logs remain
+what the column map, the Columns dialog, the problems list, SPS and the summary line describe.
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
 `template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
 NULL when the survey has no X records, 0 when it has X records and the station is

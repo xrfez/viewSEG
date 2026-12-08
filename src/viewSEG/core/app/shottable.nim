@@ -70,6 +70,10 @@ type
 
 const
   ShotEditCap* = 1000 ## steps of the edit history
+  ShotTableLogId* = 1_000_000_003
+    ## The id follow, the map layer and a row choice use for the shot table. It is not a
+    ## loaded log's id (those start at 0). It is not negative: a map click treats a
+    ## negative shot-log id as not a shot.
   TimeNotEditable* = "A shot's time is its key and cannot be edited in the grid: " &
     "correct it in the log file and import the file again."
   EditBusy* = "The last cell edit is still being written."
@@ -108,6 +112,18 @@ func view*(t: ShotTable): ref ShotTableView {.inline.} =
 func revision*(t: ShotTable): int64 {.inline.} =
   ## The revision of the view in force; -1 when there is none.
   if t.current == nil: -1 else: t.current.revision
+
+func pendingUndo*(t: ShotTable): tuple[ok: bool; shot: int64; column: ShotColumn; text: string] =
+  ## The step an undo would write back, or not `ok` when there is none.
+  if t.undo.len == 0: return
+  let s = t.undo[^1]
+  (true, s.shot, s.column, s.before)
+
+func pendingRedo*(t: ShotTable): tuple[ok: bool; shot: int64; column: ShotColumn; text: string] =
+  ## The step a redo would write again, or not `ok` when there is none.
+  if t.redo.len == 0: return
+  let s = t.redo[^1]
+  (true, s.shot, s.column, s.after)
 
 func loading*(t: ShotTable): bool {.inline.} =
   ## Whether a load is queued or running.
@@ -201,11 +217,69 @@ proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsA
     t.again = false
     t.loadShotTable(jobs, access)
 
-func roleOf(column: ShotColumn): ColumnRole =
+func numberText(x: float64): string =
+  if x != x or abs(x) == Inf: return ""
+  if x == trunc(x) and abs(x) <= 9.0e15: return $int64(x)
+  result = formatFloat(x, ffDecimal, 6)
+  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
+  if result.len > 0 and result[^1] == '.': result.setLen(result.len - 1)
+
+func intText(v: Option[int64]): string =
+  if v.isSome: $v.get else: ""
+
+func roleOf*(column: ShotColumn): ColumnRole =
   result = crText
   if column.role.len > 0:
     try: result = parseEnum[ColumnRole](column.role)
     except ValueError: result = crText
+
+func columnFor*(v: ShotTableView; role: ColumnRole; name: string): int =
+  ## The catalogue column `role` names, or, for a user column, the one named `name`.
+  ## -1 when the table has no such column (a system column is catalogued only once a
+  ## cell of it has been edited). An ignored column is never one.
+  result = -1
+  if role == crIgnored: return
+  for i, c in v.columns:
+    let r = roleOf(c)
+    if role != crText and r == role: return i
+    if role == crText and r == crText and c.name == name: return i
+
+func columnOf*(v: ShotTableView; role: ColumnRole; name: string): ShotColumn =
+  ## The column an edit of `role` (or user column `name`) writes. A system column
+  ## not yet catalogued is named by its role, so the store catalogues it.
+  let i = v.columnFor(role, name)
+  if i >= 0: return v.columns[i]
+  if role == crText and name.len > 0: ShotColumn(name: name)
+  elif role notin {crIgnored, crText}: ShotColumn(role: $role)
+  else: ShotColumn()
+
+func shownCell*(v: ShotTableView; row: int; role: ColumnRole; name: string): string =
+  ## The text the grid shows for `role` (or user column `name`) of row `row`: the
+  ## stored cell when this shot has one, otherwise the typed field. Cataloguing a
+  ## column (one shot edited) does not hide the other shots' fields. A missing field
+  ## is "". The time is not a cell here (the grid formats `timeUtcUs` itself).
+  if row < 0 or row >= v.view.rows.len: return ""
+  let shot = v.view.rows[row]
+  let col = v.columnFor(role, name)
+  if col >= 0 and col < shot.texts.len and shot.texts[col].len > 0: return shot.texts[col]
+  if role == crText: return ""
+  case role
+  of crSequence: intText(shot.sequence)
+  of crFileNumber: intText(shot.fileNumber)
+  of crStatus: shot.status
+  of crSailLine: numberText(shot.sailLine)
+  of crSourceLine: numberText(shot.sourceLine)
+  of crShotPoint: numberText(shot.shotPoint)
+  of crPointIndex: intText(shot.pointIndex)
+  of crSourceDepth: numberText(shot.sourceDepth)
+  of crWaterDepth: numberText(shot.waterDepth)
+  of crX: numberText(shot.x)
+  of crY: numberText(shot.y)
+  of crZ: numberText(shot.z)
+  of crSourceType: shot.sourceType
+  of crSourceId: shot.sourceId
+  of crUphole: numberText(shot.uphole)
+  of crText, crIgnored, crTime, crGpsMicros: ""
 
 func keptReal(x: float64): Option[float64] {.inline.} =
   if x == x and abs(x) != Inf: some(x) else: none(float64)

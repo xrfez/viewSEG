@@ -2,7 +2,8 @@
 ## log... reads the sample; the top line, row 0's time, a cell and a role line
 ## match; Allow editing starts off, so a double-click opens no box and Ctrl+Z
 ## does not undo a planted cell edit; ticked, a cell can be edited, escaped, and
-## undone; Columns changes a role and
+## undone and redone; the shot table, once it has rows, is the grid, the follow
+## and the map layer (each run keeps its own project database); Columns changes a role and
 ## flags a duplicated X; a filter and
 ## Problems only narrow the rows; another log clears the tick; removing the log
 ## leaves the window up.
@@ -11,7 +12,8 @@
 ## Follow the plot starts unticked: a hover (the command the plot sends for the
 ## trace under the pointer) does not move the grid. Ticked, the grid scrolls to
 ## the row whose time is that trace's and the status line names it; a hover
-## with no match leaves the scroll and says so; two rows at one time say so.
+## with no match leaves the scroll and says so. A repeated time is one shot
+## (the first row kept), so that hover names that one row.
 ## Allow editing stays off.
 ##
 ## Seen to fail: with the row 0 time left unmarked, "row 0 time was @[]".
@@ -24,7 +26,8 @@
 ## [Trace under the pointer: row 181, by time]". With a miss scrolling to row 0,
 ## "a miss did not leave the grid: edge 30 held 195 line [No row at this time]".
 ## With two rows scrolling to row 0, "two rows did not leave the grid: edge 30
-## held 195 line [2 rows at this time]".
+## held 195 line [2 rows at this time]". With the table required to hold every
+## file row, "the follow log was not shown": a repeated time is one shot.
 ##
 ## On a loaded log, Columns... has the Time pattern helps: choosing Time (UTC) for a column
 ## of Unix microseconds fills in `epoch microseconds`, and an item of the pick-list fills
@@ -168,9 +171,9 @@ proc writeBig(path: string; n: int) =
     f.writeLine($i & "," & $i & ".5," & $(i + 1) & "," & $(1_300_000_001_000_000'i64 + i))
   f.close()
 
-proc runOpts(fx: Fixtures; hook: DialogHook): RunOptions =
+proc runOpts(fx: Fixtures; hook: DialogHook; config = "config"): RunOptions =
   RunOptions(windowSize: (1920, 1080), theme: forceDark, persist: true,
-    configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
+    configDir: some(fx.dir / config), logDir: some(fx.dir / "logs"),
     indexCacheDir: some(fx.dir / "cache"),
     userThemeDir: some(fx.dir / "no-user-themes"),
     assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]),
@@ -179,8 +182,9 @@ proc runOpts(fx: Fixtures; hook: DialogHook): RunOptions =
 proc main*() =
   withFixtures fx:
     createDir(fx.dir / "cache")
-    createDir(fx.dir / "config")
     createDir(fx.dir / "logs")
+    for name in ["config", "config-big", "config-follow"]:
+      createDir(fx.dir / name)
     let root = currentSourcePath().parentDir.parentDir
     let sample = root / "samples" / "land" / "shotlog.csv"
     let bad = fx.dir / "bad-shotlog.csv"
@@ -287,13 +291,24 @@ proc main*() =
             f.markNames("shotlog.allowon").len == 0 and
             f.markOf("shotlog.undo").size.x == 0 and
             ("shotlog.cell 0 " & $pointCol & " 1000") in f.markNames("shotlog.cell 0 "))
+      proc tablePoint(f: FrameInfo; row: int): float64 =
+        let v = f.core.shotTableView
+        if v == nil or row < 0 or row >= v.view.rows.len: NaN else: v.view.rows[row].shotPoint
+      step("the shot table loads", noop, proc (f: FrameInfo): bool =
+        let v = f.core.shotTableView
+        if v == nil or v.view.rows.len != 200 or v.layer == nil: return false
+        let on = f.core.shotTableOnMap
+        result = on.layers == 1 and on.points == v.layer[].points[prSource].len and
+          on.points > 0 and f.core.shotTableFollow
+      , 2000)
       step("plant a cell edit", proc (f: FrameInfo) =
-        planted = f.core.shotView(0).rows[1].shotPoint
+        planted = tablePoint(f, 1)
         let cmd = Command(kind: ckEditShotCell, logIndex: 0, logRow: 1,
           logCol: pointCol, logCell: "7777")
         f.apply(cmd),
         proc (f: FrameInfo): bool =
-          f.core.shotView(0).rows[1].shotPoint == 7777.0)
+          tablePoint(f, 1) == 7777.0
+      , 2000)
       step("Ctrl+Z leaves the edit", proc (f: FrameInfo) =
         f.pressKey(skCtrl, true, {smCtrl})
         f.pressKey(skZ, true, {smCtrl}),
@@ -301,10 +316,10 @@ proc main*() =
           if wait == 4:
             f.pressKey(skZ, false, {smCtrl})
             f.pressKey(skCtrl, false)
-          if f.core.shotView(0).rows[1].shotPoint != 7777.0:
+          if tablePoint(f, 1) != 7777.0:
             doAssert false, "Ctrl+Z undid a shot edit while editing was off"
           if wait < 10: return false
-          result = f.core.shotView(0).rows[1].shotPoint == 7777.0 and planted != 7777.0)
+          result = tablePoint(f, 1) == 7777.0 and planted != 7777.0)
       step("Allow editing", proc (f: FrameInfo) =
         f.click(f.markOf("shotlog.allowbox").centre),
         proc (f: FrameInfo): bool =
@@ -332,7 +347,7 @@ proc main*() =
           if wait < 8: return false
           let cell = "shotlog.cell 0 " & $pointCol & " 4242"
           cell in f.markNames("shotlog.cell 0 ") and
-            f.core.shotView(0).rows[0].shotPoint == 4242.0 and
+            tablePoint(f, 0) == 4242.0 and
             f.markNames("shotlog.edited 0 " & $pointCol).len > 0
       , 2000)
       step("open another cell", proc (f: FrameInfo) =
@@ -372,7 +387,18 @@ proc main*() =
             f.pressKey(skCtrl, false)
           if wait < 6: return false
           ("shotlog.cell 0 " & $pointCol & " 1000") in f.markNames("shotlog.cell 0 ") and
-            f.core.shotView(0).rows[0].shotPoint == 1000.0
+            tablePoint(f, 0) == 1000.0
+      , 2000)
+      step("Ctrl+Y puts the edit back", proc (f: FrameInfo) =
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.pressKey(skY, true, {smCtrl}),
+        proc (f: FrameInfo): bool =
+          if wait == 4:
+            f.pressKey(skY, false, {smCtrl})
+            f.pressKey(skCtrl, false)
+          if wait < 6: return false
+          ("shotlog.cell 0 " & $pointCol & " 4242") in f.markNames("shotlog.cell 0 ") and
+            tablePoint(f, 0) == 4242.0
       , 2000)
       var timeCol = -1
       var timeAt = vec2(0, 0)
@@ -549,9 +575,17 @@ proc main*() =
       step("the filter", proc (f: FrameInfo) =
         filterAt = f.markOf("shotlog.filter").centre
         f.moveMouse(filterAt), proc (f: FrameInfo): bool =
-        if wait == 3: f.pressMouse(filterAt, true)
-        if wait == 5: f.pressMouse(filterAt, false)
-        if wait == 7: f.typeText("5000")
+        let box = f.markOf("shotlog.filter")
+        if box.size.x > 0: filterAt = box.centre
+        let begun = f.markNames("shotlog.filtered ").len > 0 or
+          f.markNames("shotlog.filtering").len > 0
+        if not begun and wait == 8: f.pressMouse(filterAt, true)
+        if not begun and wait == 10: f.pressMouse(filterAt, false)
+        if not begun and wait == 14: f.typeText("5000")
+        if not begun and wait == 40: f.pressMouse(filterAt, true)
+        if not begun and wait == 42: f.pressMouse(filterAt, false)
+        if not begun and wait == 46: f.typeText("5000")
+        why = "filter " & $box.size & " " & $f.markNames("shotlog.filtered ")
         if wait < 20: return false
         "shotlog.filtered 1" in f.markNames("shotlog.filtered ")
       , 2000)
@@ -729,7 +763,7 @@ proc main*() =
             doAssert reached, "the table did not scroll to the last row: edge " & $edgeRow(f)
             f.stop()
         else: discard
-      var opts = runOpts(fx, hook)
+      var opts = runOpts(fx, hook, "config-big")
       opts.onFrame = onFrame
       let code = run(opts)
       doAssert code == 0, "run() exit code " & $code
@@ -742,7 +776,9 @@ proc main*() =
 
     block followPlot:
       let followShot = root / ".scratch" / "shotlog-follow.png"
-      let want = "Trace under the pointer: row " & $(followRow + 1) & ", by time"
+      var matched = -1
+      var twoRow = -1
+      var want = ""
       var stage = 0
       var wait = 0
       var since = getMonoTime()
@@ -788,18 +824,31 @@ proc main*() =
               f.markOf("shotlog.question").size.x > 0:
             f.finishImport(wait)
           let line = f.summaryLine
-          if "follow-shotlog.csv" in line and "220 rows" in line and
+          let v = f.core.shotTableView
+          if v != nil and v.view.rows.len > 0:
+            matched = -1
+            twoRow = -1
+            for i, s in v.view.rows:
+              if s.timeUtcUs.isNone: continue
+              if s.timeUtcUs.get == times[2]: matched = i
+              elif s.timeUtcUs.get == times[1]: twoRow = i
+          if "follow-shotlog.csv" in line and "220 rows" in line and matched >= 0 and
+              twoRow >= 0 and f.core.shotTableFollow and
               f.markOf("shotlog.grid").size.x > 0 and f.markOf("shotlog.followbox").size.x > 0:
+            want = "Trace under the pointer: row " & $(matched + 1) & ", by time"
             f.apply(Command(kind: ckHover, trace: oneId))
             next 5
-          doAssert not overdue(wait, 2000, since), "the follow log was not shown: " & line
+          doAssert not overdue(wait, 2000, since),
+            "the follow log was not shown: " & line & " table " &
+            $(if v == nil: -1 else: v.view.rows.len) & " matched " & $matched &
+            " two " & $twoRow & " follow " & $f.core.shotTableFollow
         of 5:
           let edge = edgeRow(f)
           why = "edge " & $edge & " line " & followLineOf(f) & " on " &
             $f.markNames("shotlog.followon").len
-          if edge >= 0 and edge < followRow and followLineOf(f).len == 0 and
+          if edge >= 0 and edge < matched and followLineOf(f).len == 0 and
               f.markNames("shotlog.followon").len == 0 and
-              f.markNames("shotlog.at " & $followRow).len == 0 and
+              f.markNames("shotlog.at " & $matched).len == 0 and
               f.markNames("shotlog.allowon").len == 0 and wait > 4:
             f.click(f.markOf("shotlog.followbox").centre)
             next 6
@@ -812,14 +861,14 @@ proc main*() =
           if edge == lastEdge: inc same else: same = 0
           lastEdge = edge
           why = "edge " & $edge & " line [" & followLineOf(f) & "]"
-          if edge >= followRow and same >= 3 and followLineOf(f) == want and
-              f.markNames("shotlog.at " & $followRow).len > 0 and
+          if edge >= matched and same >= 3 and followLineOf(f) == want and
+              f.markNames("shotlog.at " & $matched).len > 0 and
               f.markNames("shotlog.allowon").len == 0 and wait > 2:
             matchedEdge = edge
             doAssert f.savePng(followShot), "the follow screenshot was not written"
             f.apply(Command(kind: ckHover, trace: noneId))
             next 7
-          doAssert not overdue(wait, 400, since), "the matched row was not shown: " & why
+          doAssert not overdue(wait, 800, since), "the matched row was not shown: " & why
         of 7:
           let edge = edgeRow(f)
           why = "edge " & $edge & " held " & $matchedEdge & " line [" & followLineOf(f) & "]"
@@ -830,13 +879,17 @@ proc main*() =
           doAssert not overdue(wait, 400, since), "a miss did not leave the grid: " & why
         of 8:
           let edge = edgeRow(f)
-          why = "edge " & $edge & " held " & $matchedEdge & " line [" & followLineOf(f) & "]"
-          if followLineOf(f) == "2 rows at this time" and edge == matchedEdge and
+          let twoWant = "Trace under the pointer: row " & $(twoRow + 1) & ", by time"
+          if edge == lastEdge: inc same else: same = 0
+          lastEdge = edge
+          why = "edge " & $edge & " line [" & followLineOf(f) & "] want [" & twoWant & "]"
+          if followLineOf(f) == twoWant and same >= 3 and
+              f.markNames("shotlog.at " & $twoRow).len > 0 and
               f.markNames("shotlog.allowon").len == 0 and wait > 2:
             f.apply(Command(kind: ckShotLogOptions, origin: coAgent,
               shotLogOptions: ShotLogView(followPlot: false)))
             next 9
-          doAssert not overdue(wait, 400, since), "two rows did not leave the grid: " & why
+          doAssert not overdue(wait, 800, since), "the merged time did not scroll: " & why
         of 9:
           if f.markNames("shotlog.followon").len == 0 and wait > 4:
             doAssert not f.core.settings.shotLog.followPlot
@@ -850,13 +903,13 @@ proc main*() =
             f.stop()
           doAssert not overdue(wait, 400, since), "the window did not show the agent's tick"
         else: discard
-      var opts = runOpts(fx, hook)
+      var opts = runOpts(fx, hook, "config-follow")
       opts.openPaths = @[segd]
       opts.onFrame = onFrame
       let code = run(opts)
       doAssert code == 0, "run() exit code " & $code
       doAssert stage == 10, "stopped at stage " & $stage & " " & why
-      echo "tguishotlog: follow row ", followRow + 1
+      echo "tguishotlog: follow row ", matched + 1
 
     block mapBeforeWrite:
       let missed = fx.dir / "missed-time.csv"

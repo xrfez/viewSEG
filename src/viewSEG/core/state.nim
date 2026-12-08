@@ -3001,18 +3001,37 @@ proc followedTrace(state: var AppState): int =
   state.followTrace = -1
   -1
 
+func shotTableView*(state: AppState): ref ShotTableView {.inline.} =
+  ## The project's shot table as last read (one revision); nil before it is read.
+  state.shotTable.view
+
+func shotTableFollow*(state: AppState): bool {.inline.} =
+  ## Whether follow keeps the shot table's index (the list the plot is matched to).
+  state.follow.indexOf(ShotTableLogId) != nil
+
+func shotTableOnMap*(state: AppState): tuple[layers, points: int] =
+  ## Shot-log layers on the map, and the points of the table's own layer (0 when it
+  ## is not there). One list means `layers` is 1 and `points` is that layer's.
+  for l in state.survey.layers:
+    if l.origin != loShotLog: continue
+    inc result.layers
+    if l.shotLog == ShotTableLogId: result.points = l.points[prSource].len
+
 proc followAnswer*(state: var AppState; logIndex: int): ShotFollowAnswer {.raises: [].} =
-  ## The shot loaded log `logIndex` follows: the trace under the pointer, or
-  ## the last one hovered while this file is still on show, then the selected
-  ## signature, then the selected open file. Leaving the plot does not jump
-  ## until the shown file changes, that file is closed, or another trace is
-  ## hovered. An index that is not a loaded log is none and does not change
-  ## another log's answer. Nothing is moved or scrolled.
-  ## No allocation when the pointer, the chosen file and that log are unchanged.
-  if logIndex < 0 or logIndex >= state.shotLogs.len:
+  ## The shot the plot follows: the project's shot table when it has rows (one list),
+  ## otherwise loaded log `logIndex`. The trace under the pointer, or the last one
+  ## hovered while this file is still on show, then the selected signature, then the
+  ## selected open file. Leaving the plot does not jump until the shown file changes,
+  ## that file is closed, or another trace is hovered. An index that is not a loaded
+  ## log, and no table, is none and does not change another log's answer. Nothing is
+  ## moved or scrolled.
+  ## No allocation when the pointer, the chosen file and that list are unchanged.
+  let table = shotTableView(state)
+  let fromTable = table != nil and table.view.rows.len > 0
+  if not fromTable and (logIndex < 0 or logIndex >= state.shotLogs.len):
     return ShotFollowAnswer(source: sfNone, match: noMatch(), logId: -1)
-  let id = state.shotLogs[logIndex].id
-  let logRev = state.shotLogs[logIndex].revision
+  let id = if fromTable: ShotTableLogId else: state.shotLogs[logIndex].id
+  let logRev = if fromTable: int(table.revision) else: state.shotLogs[logIndex].revision
   let trace = state.followedTrace()
   var stamp = followStamp(state)
   stamp.hover = trace
@@ -6066,7 +6085,13 @@ proc shotTracesFor(state: var AppState; k, log: int; rows: seq[int]; found: var 
   if e >= 0 and state.files.entries[e].recordingOf == some(rkReceiverContinuous):
     return s.name & " is a continuous receiver gather: its traces are not shots; " &
       "slice it by the shot log first."
-  let key = state.shotTraceKey(i, log)
+  let table = shotTableView(state)
+  let fromTable = log < 0 and table != nil and table.view.rows.len > 0
+  if not fromTable and (log < 0 or log >= state.shotLogs.len):
+    return "No shot log is loaded, so no trace was chosen."
+  let key = if fromTable:
+      (int(s.id), s.keysRevision, ShotTableLogId, int(table.revision))
+    else: state.shotTraceKey(i, log)
   if state.stHave and state.stKey == key:
     if state.stMap.unreadable:
       return s.name & " was opened without trace keys, so its traces cannot be told to " &
@@ -6078,12 +6103,13 @@ proc shotTracesFor(state: var AppState; k, log: int; rows: seq[int]; found: var 
   else:
     if state.stHave or (state.stJob != NoJob and state.stKey != key): state.stopShotTraces()
     if state.stJob == NoJob:
-      let index = state.follow.indexOf(state.shotLogs[log].id)
+      let index = state.follow.indexOf(if fromTable: ShotTableLogId else: state.shotLogs[log].id)
       if index == nil: return
+      let nRows = if fromTable: table.view.rows.len else: state.shotLogs[log].view.rows.len
       state.stKey = key
       state.stSink = ShotTraceSink()
       state.stJob = state.jobs.submit(traceMapSpec(s.name, s.diskPath),
-        traceMapWork(s.filePtr, index, state.shotLogs[log].view.rows.len, state.stSink))
+        traceMapWork(s.filePtr, index, nRows, state.stSink))
     state.stWant = state.shotRows.revision
 
 proc applyShotTraces(state: var AppState) =
@@ -6099,8 +6125,14 @@ proc applyShotTraces(state: var AppState) =
   if state.selection.selectedRevision != state.stSelRev: return
   let k = state.findPanel(MainPanel)
   let i = state.shownFile(k)
-  let log = state.findShotLog(state.shotRows.log)
-  if i < 0 or log < 0 or state.shotTraceKey(i, log) != state.stKey: return
+  let tableChoice = state.shotRows.log == ShotTableLogId and shotTableView(state) != nil
+  let log = if tableChoice: -1 else: state.findShotLog(state.shotRows.log)
+  if i < 0 or (not tableChoice and log < 0): return
+  let key = if tableChoice:
+      (int(state.sessions[i].id), state.sessions[i].keysRevision, ShotTableLogId,
+        int(shotTableView(state).revision))
+    else: state.shotTraceKey(i, log)
+  if key != state.stKey: return
   var found: seq[int]
   var why = ""
   if state.stMap.unreadable:
@@ -6131,10 +6163,12 @@ proc selectShotRows(state: var AppState; logId: int; wanted: seq[int]; traces: b
   ## log clears the choice, the points and the traces. `others`: the command selected points of
   ## other layers already, which a replace leaves. A sentence says why, once, when no trace was
   ## chosen.
-  let at = state.findShotLog(logId)
+  let table = shotTableView(state)
+  let fromTable = logId == ShotTableLogId and table != nil and table.view.rows.len > 0
+  let at = if fromTable: -1 else: state.findShotLog(logId)
   var valid: seq[int]
-  if at >= 0:
-    let n = state.shotLogs[at].view.rows.len
+  if fromTable or at >= 0:
+    let n = if fromTable: table.view.rows.len else: state.shotLogs[at].view.rows.len
     for r in wanted.sorted:
       if r in 0 ..< n and (valid.len == 0 or valid[^1] != r): valid.add r
   let was = if state.shotRows.log == logId: state.shotRows.rows else: @[]
@@ -6160,8 +6194,8 @@ proc selectShotRows(state: var AppState; logId: int; wanted: seq[int]; traces: b
   var found: seq[int]
   var why = ""
   if op == smReplace: state.stRemoved.setLen 0
-  if traces and asked.len > 0:
-    why = state.shotTracesFor(k, at, asked, found, op == smRemove)
+  if traces and asked.len > 0 and (fromTable or at >= 0):
+    why = state.shotTracesFor(k, if fromTable: -1 else: at, asked, found, op == smRemove)
     if state.stWant == state.shotRows.revision: # the map is not ready: its answer settles it
       if op == smRemove: state.stRemoved.add valid
       else: state.stRemoved.keepItIf(it notin valid)
@@ -9401,7 +9435,10 @@ proc moveMapChoice(state: var AppState; kind: MapLayerKind; fromPath, toPath: st
 proc setShotLayer(state: var AppState; loaded: LoadedShotLog; layer: ref SurveyLayer) =
   ## Puts the map layer a job made of loaded shot log `loaded` in the survey, in place
   ## of the one before; none (`layer` nil) takes the old one off. Named by the file the
-  ## project holds, from the moment it holds one.
+  ## project holds, from the moment it holds one. While the shot table has rows, that
+  ## table's layer is the one on the map: a log's layer is not put back beside it.
+  let shown = shotTableView(state)
+  if shown != nil and shown.view.rows.len > 0: return
   let at = state.survey.findShotLog(loaded.id)
   if layer == nil:
     if at >= 0: discard state.survey.remove(state.survey.layers[at].id)
@@ -9725,9 +9762,79 @@ proc shotLogReady(state: var AppState; cmd: Command): bool =
     return false
   true
 
+proc tableColumn(state: AppState; logIndex, logCol: int): tuple[role: ColumnRole; name: string] =
+  ## The shot-table column a file column of loaded log `logIndex` is: its role, and
+  ## for a user column the name the grid and the store use.
+  result = (crText, "")
+  if logIndex < 0 or logIndex >= state.shotLogs.len: return
+  let loaded = state.shotLogs[logIndex]
+  if logCol < 0 or loaded.log == nil: return
+  let map = loaded.map
+  result.role = if logCol < map.roles.len: map.roles[logCol] else: crText
+  let names = columnNames(loaded.log, map, loaded.log.width)
+  if logCol < names.len: result.name = names[logCol]
+
+proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
+  before, after: string): string {.discardable.}
+proc undoShotTableEdit*(state: var AppState): string {.discardable.}
+proc redoShotTableEdit*(state: var AppState): string {.discardable.}
+
+proc fileColOf(loaded: LoadedShotLog; column: ShotColumn): int =
+  ## The file column `column` is on `loaded`, or -1.
+  result = -1
+  if loaded == nil or loaded.log == nil: return
+  let role = roleOf(column)
+  let map = loaded.map
+  if role notin {crText, crIgnored}:
+    for c, r in map.roles:
+      if r == role: return c
+    return
+  if role != crText or column.name.len == 0: return
+  let names = columnNames(loaded.log, map, loaded.log.width)
+  for c, n in names:
+    let r = if c < map.roles.len: map.roles[c] else: crText
+    if r == crText and n == column.name: return c
+
+proc mirrorShotText(state: var AppState; logIndex: int; shotId: int64; col: int;
+    text: string) =
+  ## Puts `text` on the loaded log's cell of the shot, so `shotCell` shows it and a
+  ## later re-map merges it. The row is the one with the shot's time, not the table's
+  ## index. No overlay when that log has no such row, or `col` is not one of its columns.
+  if col < 0 or logIndex < 0 or logIndex >= state.shotLogs.len: return
+  let table = state.shotTableView
+  if table == nil: return
+  var us = none(int64)
+  for i, id in table.ids:
+    if id == shotId and i < table.view.rows.len:
+      us = table.view.rows[i].timeUtcUs
+      break
+  if us.isNone: return
+  let loaded = state.shotLogs[logIndex]
+  if loaded.log == nil: return
+  for row, shot in loaded.view.rows:
+    if shot.timeUtcUs.isSome and shot.timeUtcUs.get == us.get:
+      discard loaded.log.setCell(row, col, text)
+      return
+
 proc editShotCellCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
+  let table = shotTableView(state)
+  if table != nil and table.view.rows.len > 0:
+    if cmd.logRow < 0 or cmd.logRow >= table.ids.len:
+      state.ignore(cmd, "no such shot")
+      return
+    let (role, name) = state.tableColumn(cmd.logIndex, cmd.logCol)
+    let column = table[].columnOf(role, name)
+    if column.role.len == 0 and column.name.len == 0:
+      state.log.add(sevWarning, "shot log",
+        "The cell was not changed: that column is not in the shot table.")
+      return
+    let why = editShotTableCell(state, table.ids[cmd.logRow], column,
+      table[].shownCell(cmd.logRow, role, name), cmd.logCell)
+    if why.len == 0:
+      state.mirrorShotText(cmd.logIndex, table.ids[cmd.logRow], cmd.logCol, cmd.logCell)
+    return
   let loaded = state.shotLogs[cmd.logIndex]
   if loaded.map.timeKey(cmd.logCol):
     state.ignore(cmd, ShotTimeIsKey)
@@ -9742,6 +9849,13 @@ proc editShotCellCmd(state: var AppState; cmd: Command) =
 proc undoShotEditCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
+  let table = shotTableView(state)
+  if table != nil and table.view.rows.len > 0:
+    let back = state.shotTable.pendingUndo
+    if undoShotTableEdit(state).len == 0 and back.ok:
+      state.mirrorShotText(cmd.logIndex, back.shot, fileColOf(state.shotLogs[cmd.logIndex],
+        back.column), back.text)
+    return
   let loaded = state.shotLogs[cmd.logIndex]
   if loaded.undo.len == 0: return
   let step = loaded.undo[^1]
@@ -9756,6 +9870,13 @@ proc undoShotEditCmd(state: var AppState; cmd: Command) =
 proc redoShotEditCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
   if state.refuseBelowKeep(cmd): return
+  let table = shotTableView(state)
+  if table != nil and table.view.rows.len > 0:
+    let again = state.shotTable.pendingRedo
+    if redoShotTableEdit(state).len == 0 and again.ok:
+      state.mirrorShotText(cmd.logIndex, again.shot, fileColOf(state.shotLogs[cmd.logIndex],
+        again.column), again.text)
+    return
   let loaded = state.shotLogs[cmd.logIndex]
   if loaded.redo.len == 0: return
   let step = loaded.redo[^1]
@@ -9912,10 +10033,6 @@ proc tableAccess(state: AppState): RecordsAccess =
   if not state.recordsOn or state.recordsStore == NoStore: return
   state.recordsAccess
 
-func shotTableView*(state: AppState): ref ShotTableView {.inline.} =
-  ## The project's shot table as last read (one revision); nil before it is read.
-  state.shotTable.view
-
 func shotTableState*(state: AppState): lent ShotTable {.inline.} =
   ## The shot table's view, load and edit history.
   state.shotTable
@@ -9926,27 +10043,72 @@ proc tableMap(state: AppState): ShotLogMap =
   else: initShotLogMap()
 
 proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
-    before, after: string) =
+    before, after: string): string {.discardable.} =
   ## Writes one cell of the shot table, by the shot's id and the column, through the
-  ## store (`editShotTable`); a refusal is logged.
-  let why = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
+  ## store (`editShotTable`); a refusal is logged. Returns why it was refused, or "".
+  result = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
     before, after, state.tableMap)
-  if why.len > 0: state.log.add(sevWarning, "shot log", why)
+  if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
-proc undoShotTableEdit*(state: var AppState) =
+proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## Takes the last shot table edit back (`undoShotTable`); a refusal is logged.
-  let why = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap)
-  if why.len > 0: state.log.add(sevWarning, "shot log", why)
+  ## Returns why it was refused, or "".
+  result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap)
+  if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
-proc redoShotTableEdit*(state: var AppState) =
-  ## Writes the last undone shot table edit again (`redoShotTable`).
-  let why = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap)
-  if why.len > 0: state.log.add(sevWarning, "shot log", why)
+proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
+  ## Writes the last undone shot table edit again (`redoShotTable`). Returns why it
+  ## was refused, or "".
+  result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap)
+  if result.len > 0: state.log.add(sevWarning, "shot log", result)
+
+proc adoptShotTable(state: var AppState; before: ref ShotTableView) =
+  ## The shot table's view changed. Follow and the map read it; a choice of its rows
+  ## is carried by time onto the new revision. An empty table is not the list: the
+  ## loaded logs keep their layers.
+  let now = state.shotTableView
+  if now == nil or now == before: return
+  if now.view.rows.len == 0:
+    state.follow.drop(ShotTableLogId)
+    let at = state.survey.findShotLog(ShotTableLogId)
+    if at >= 0: discard state.survey.remove(state.survey.layers[at].id)
+    return
+  state.follow.keep(ShotTableLogId, now.index)
+  var gone: seq[SurveyLayerId] = @[]
+  for i in 0 ..< state.survey.layers.len:
+    if state.survey.layers[i].origin == loShotLog and
+        state.survey.layers[i].shotLog != ShotTableLogId:
+      gone.add state.survey.layers[i].id
+  for id in gone: discard state.survey.remove(id)
+  let old = state.survey.findShotLog(ShotTableLogId)
+  if now.layer == nil:
+    if old >= 0: discard state.survey.remove(state.survey.layers[old].id)
+  else:
+    var layer = now.layer[]
+    layer.shotLog = ShotTableLogId
+    layer.path = "shot table"
+    layer.name = "Shot table"
+    discard state.survey.add(layer)
+  if before != nil and state.shotRows.log == ShotTableLogId:
+    let carried = carryRows(state.shotRows, before.view, now.view)
+    state.selectShotRows(ShotTableLogId, carried.rows, false)
+
+proc dropShotTableView(state: var AppState) =
+  ## The project or its database changed: the table's follow slot and map layer go
+  ## with the view.
+  state.follow.drop(ShotTableLogId)
+  let at = state.survey.findShotLog(ShotTableLogId)
+  if at >= 0: discard state.survey.remove(state.survey.layers[at].id)
+  if state.shotRows.log == ShotTableLogId:
+    state.shotRows = ShotRows(revision: state.shotRows.revision + 1)
+  state.shotTable.forgetShotTable(state.jobs)
 
 proc shotTableEnded(state: var AppState; job: JobInfo): bool =
+  let before = state.shotTableView
   let access = state.tableAccess
-  state.shotTable.tookShotTable(job, state.jobs, access, state.log) or
+  result = state.shotTable.tookShotTable(job, state.jobs, access, state.log) or
     state.shotTable.tookShotEdit(job, state.jobs, access, state.log)
+  if result and state.shotTableView != before: state.adoptShotTable(before)
 
 proc submitShotTableClear(state: var AppState) =
   ## One background clear of the project's shot table. Nothing is submitted when
@@ -10176,7 +10338,7 @@ proc adoptRecords(state: var AppState; force = false) =
   if not force:
     state.sayUnwritten(state.handOverRecords(HandOverWait),
       "before the records database changed", stderrToo = false)
-  state.shotTable.forgetShotTable(state.jobs)
+  state.dropShotTableView()
   if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
   state.recordsPath = path
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
@@ -17431,7 +17593,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       if cmd.mapScale != 0: state.map.setScale(cmd.mapLayer, cmd.mapScale)
   of ckSelectPoints: state.applyCmdSelectPoints(cmd)
   of ckSelectShotRows:
-    if state.findShotLog(cmd.shotLogId) < 0:
+    if cmd.shotLogId != ShotTableLogId and state.findShotLog(cmd.shotLogId) < 0:
       state.ignore(cmd, "no shot log has the id " & $cmd.shotLogId)
     else: state.selectShotRows(cmd.shotLogId, cmd.shotRows, cmd.shotTraces)
   of ckHoverPoints: state.applyCmdHoverPoints(cmd)
