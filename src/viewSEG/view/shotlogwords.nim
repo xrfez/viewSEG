@@ -13,6 +13,7 @@ const
   NoShotLogHelp* = "No shot log is loaded or kept"
   SessionOnly* = "session only"
   NoLog* = "No shot log is loaded."
+  ShotTableName* = "Shot table" ## the grid's name for the project's shot table
   Reading* = "Reading..."
   ColumnsButton* = "Columns..."
   ApplyButton* = "Apply"

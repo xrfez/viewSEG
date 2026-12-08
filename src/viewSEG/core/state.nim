@@ -3141,9 +3141,23 @@ proc shotLogKeys*(state: AppState; i: int): seq[string] =
   let log = state.shotLogs[i].log
   for c in 0 ..< log.width: result.add columnKey(log.columnName(c), c)
 
+proc tableMap(state: AppState): ShotLogMap =
+  if state.inProject and state.project.doc.lastShotMap.isSome:
+    state.project.doc.lastShotMap.get.map
+  else: initShotLogMap()
+
+proc shotTableMap*(state: AppState): ShotLogMap =
+  ## How the shot table's grid reads its columns: column `k` is catalogue column `k`
+  ## (`catalogueMap`); an empty map before the table is read.
+  let table = state.shotTable.view
+  if table == nil: initShotLogMap() else: table[].catalogueMap(state.tableMap)
+
 proc shotSortStep*(state: AppState; i: int; sort: SortBuild; batch: int): bool =
   ## Reads `batch` more rows into `sort` (made for loaded shot log `i`); true once it is done.
-  ## When the shot table has rows they are its rows, read in the log's columns.
+  ## When the shot table has rows they are its rows, read in the log's columns. For `i`
+  ## -1 the table's rows by its own columns (`shotTableMap`).
+  if i == -1 and state.shotTable.view != nil:
+    return sort.advanceTableSort(state.shotTable.view, state.shotTableMap, batch)
   if i < 0 or i >= state.shotLogs.len or state.shotLogs[i].log == nil: return true
   let loaded = state.shotLogs[i]
   let table = state.shotTable.view
@@ -9826,11 +9840,6 @@ proc tableAccess(state: AppState): RecordsAccess =
 func shotTableState*(state: AppState): lent ShotTable {.inline.} =
   ## The shot table's view, load and edit history.
   state.shotTable
-
-proc tableMap(state: AppState): ShotLogMap =
-  if state.inProject and state.project.doc.lastShotMap.isSome:
-    state.project.doc.lastShotMap.get.map
-  else: initShotLogMap()
 
 proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
     before, after: string): string {.discardable.} =

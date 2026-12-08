@@ -13,7 +13,7 @@
 ## cannot be edited (`TimeNotEditable`).
 
 import std/[math, options, strutils]
-import ../[inbox, jobrows, jobs, log, shotfollow, shotlog, shotmap, shotsort,
+import ../[inbox, jobrows, jobs, log, shotfollow, shotlayout, shotlog, shotmap, shotsort,
   survey]
 import ../records/[jobqueries, storeprotocol, storethread]
 
@@ -264,6 +264,39 @@ func shownCell*(v: ShotTableView; row: int; role: ColumnRole; name: string): str
   if col >= 0 and col < shot.texts.len and shot.texts[col].len > 0: return shot.texts[col]
   fieldText(shot, role)
 
+func tableKey*(role: ColumnRole; name: string): string =
+  ## The name a grid layout keeps a column of the table under: a system column's role
+  ## (`$role`, "SourcePoint"), a user defined column's own name. A log's column is kept
+  ## under the name of the catalogue column it is imported into, so one layout holds
+  ## for the table and for every log. "" for an ignored column.
+  case role
+  of crIgnored: ""
+  of crText: name
+  else: $role
+
+func catalogueKeys*(v: ShotTableView): seq[string] =
+  ## The names a layout keeps the catalogue's columns under (`tableKey`), in its order.
+  result = newSeq[string](v.columns.len)
+  for i, c in v.columns: result[i] = columnKey(tableKey(roleOf(c), c.name), i)
+
+func logTableKeys*(names: openArray[string]; map: ShotLogMap): seq[string] =
+  ## The names a layout keeps a log's columns under (`tableKey`), given the names the
+  ## log's grid shows (`columnNames`) and its map: "" for an ignored column.
+  result = newSeq[string](names.len)
+  for c, name in names:
+    result[c] = tableKey(if c < map.roles.len: map.roles[c] else: crText, name)
+
+func catalogueMap*(v: ShotTableView; base: ShotLogMap): ShotLogMap =
+  ## `base` (its decimal point and missing-value marks) with the catalogue's columns as
+  ## its columns: how the table's grid reads, sorts and edits them, column `k` being
+  ## catalogue column `k`.
+  result = base
+  result.roles = newSeq[ColumnRole](v.columns.len)
+  result.names = newSeq[string](v.columns.len)
+  for i, c in v.columns:
+    result.roles[i] = roleOf(c)
+    result.names[i] = c.name
+
 type CatalogueEdit* = object
   ## A cell edit with no loaded log, checked against one view (`catalogueEdit`): the
   ## shot, the column and the cell as shown, or why nothing is asked.
@@ -305,12 +338,20 @@ proc sortCell(s: TableRows; row, col: int): string =
 proc sortTime(s: TableRows; row: int): Option[int64] =
   if row < s.table.view.rows.len: s.table.view.rows[row].timeUtcUs else: none(int64)
 
+proc advanceTableSort*(sort: SortBuild; table: ref ShotTableView; map: ShotLogMap;
+    batch: int): bool =
+  ## Reads `batch` more rows of `table` into `sort`, a sort of its rows by catalogue
+  ## columns (a key's column is an index into `columns`), read as `map` says
+  ## (`catalogueMap`); true once the sort is done.
+  var columns = newSeq[tuple[role: ColumnRole; name: string]](table.columns.len)
+  for i, c in table.columns: columns[i] = (roleOf(c), c.name)
+  sort.advanceFrom(TableRows(table: table, columns: columns), map, batch)
+
 proc advanceTableSort*(sort: SortBuild; table: ref ShotTableView;
     columns: seq[tuple[role: ColumnRole; name: string]]; map: ShotLogMap;
     batch: int): bool =
-  ## Reads `batch` more rows of `table` into `sort`, a sort of its rows by the
-  ## grid's columns (`columns`: what each shows, as `shownCell` takes it); true
-  ## once the sort is done.
+  ## As above, by the columns of a loaded log's grid over the table's rows (`columns`:
+  ## what each shows, as `shownCell` takes it, read as the log's `map` says).
   sort.advanceFrom(TableRows(table: table, columns: columns), map, batch)
 
 func keptReal(x: float64): Option[float64] {.inline.} =

@@ -26,6 +26,12 @@
 ## refused: seen to fail as "open it again: 0 <the default project's folder>" with
 ## the open asked in the same frame as the close.
 ##
+## With no log loaded the table's grid is the log grid's: a header click sorts the
+## table's rows; the filter lists the matching shots; a click on a row chooses the
+## table's shot on the map. Seen to fail: with the table's grid drawn without the log
+## grid's header (the earlier table grid), "sort the table by X did not happen"; with the
+## row click not posting the choice, "choose a table row did not happen".
+##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 import std/[math, monotimes, options, os, strutils]
@@ -377,7 +383,23 @@ proc main*() =
       proc (f: FrameInfo): bool =
         why = f.cellOf(f.xCol) & " / " & f.shownX
         f.cellOf(f.xCol) == "29.123456789" and f.shownX == "29.123456789")
-
+    # row 0 has X 29.12..., row 1 has 5: sorted by X, row 1 comes first
+    step("sort the table by X", proc (f: FrameInfo) =
+      f.click(f.markOf("shotlog.header X").centre),
+      proc (f: FrameInfo): bool =
+        why = $f.markNames("shotlog.sort ")
+        f.has("shotlog.sort X") and f.rowY(1) > 0 and f.rowY(1) < f.rowY(0))
+    step("filter the table", proc (f: FrameInfo) = f.click(f.markOf("shotlog.filter").centre),
+      proc (f: FrameInfo): bool =
+      why = $f.markNames("shotlog.filtered ")
+      if wait == 5: f.typeText("29.1")
+      f.has("shotlog.filtered 1") and f.has("shotlog.listed 1"))
+    step("choose a table row", proc (f: FrameInfo) =
+      f.click(f.markOf("shotlog.row 0").centre),
+      proc (f: FrameInfo): bool =
+        why = $f.core.shotRowsChosen.rows & " " & $f.core.shotRowsChosen.log
+        f.core.shotRowsChosen.log == ShotTableLogId and f.core.shotRowsChosen.rows == @[0] and
+          f.markNames("shotlog.chosen ").len > 0)
     (current, wait, started, failed) = (0, 0, false, "")
     opts.configDir = some(fx.dir / "config-reopen")
     let reopened = run(opts)
