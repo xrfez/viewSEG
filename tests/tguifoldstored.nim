@@ -12,11 +12,12 @@
 ## the copy was dropped when the read began, and stage 7 found it gone). A clear of the
 ## shot table through the program's own store thread reads the copy again (broken
 ## once: only another connection's commit was reported, and stage 8 never saw a new
-## generation). Last, Colour by is set to faults, sources, vertical in the Layers list. Then
-## the program is started again on the same settings, with no file listed: Stored fold is
-## still ticked and Colour by as left, and both read the store with nothing clicked (broken
-## once: the settings file's tick was not read back; and once: Colour by's choices were
-## never sent as settings).
+## generation). Clear drops the recorded bins. Last, Colour by is set to faults, sources,
+## vertical in the Layers list. Then the program is started again on the same settings,
+## with no file listed: Stored fold is still ticked and Colour by as left, and both read the
+## store with nothing clicked (broken once: the settings file's tick was not read back; and
+## once: Colour by's choices were never sent as settings). The reopened grid has no bins:
+## Clear dropped them.
 ##
 ## Needs a display.
 
@@ -257,8 +258,8 @@ proc main*() =
       if m.foldStored and f.core.mapFold.finished and f.core.mapFold.hasGrid and
           f.core.mapCounts.readyFor(cbFaults, 1, 1):
         doAssert f.core.mapFold.gridOf.id == grid, "the reopened project read another grid"
-        doAssert f.core.mapFold.tiles[].len == 2, "the reopened project read " &
-          $f.core.mapFold.tiles[].len & " bins"
+        doAssert f.core.mapFold.tiles[].len == 0, "the reopened project read " &
+          $f.core.mapFold.tiles[].len & " bins Clear dropped"
         doAssert f.core.sessions.len == 0, "a seismic file was open"
         stage = 1
         f.stop()

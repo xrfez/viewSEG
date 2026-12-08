@@ -344,7 +344,10 @@ proc main*() =
       d.clearShotTable()
       doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE side = 0") == 0,
         "a cleared shot table left its shots' file links"
-      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE side = 1") == 1
+      doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE side = 1") == 0,
+        "Clear kept a receiver's file link"
+      d.exec "INSERT INTO job_owner_file(side, owner_id, content_id) VALUES(1, " &
+        $station & ", " & $c & ")"
       d.exec "DELETE FROM job_receiver WHERE id = " & $station
       doAssert d.scalar("SELECT count(*) FROM job_owner_file") == 0,
         "a removed receiver left its file links"
