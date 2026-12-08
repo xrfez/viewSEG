@@ -498,7 +498,7 @@ until you press **Run**. A third tab, **Database**, is described below.
 
 The **Trace quality** window stays closed until you ask for it. It opens as a tab beside
 the **Seismic** window, and that tab is the one in front. The close button on its tab (or
-**View**, the window's entry) hides it. A Folder run goes on while it is hidden and its answer is kept; the File tab measures nothing while hidden, and measures the file then shown when the window is back. A vibrator signature file is not measured here; the entry brings it back where
+**View**, the window's entry) hides it. A Folder run goes on while it is hidden and its answer is kept; the File tab lets a running scan continue while hidden, and the same file is not started again when the window is back. A vibrator signature file is not measured here; the entry brings it back where
 you last left it.
 
 **Folder** takes the folder from **Folder...** (remembered, with the **Include
