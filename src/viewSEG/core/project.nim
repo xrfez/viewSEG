@@ -447,6 +447,14 @@ func candidates*(p: ProjectPath; dir: string): seq[string] =
     let beside = normalizedPath(dir.parentDir / name)
     if beside notin result: result.add beside
 
+func ownPlaces(p: ProjectPath; dir: string): seq[string] =
+  ## Where an export must not write over `p`: its path relative to the project
+  ## folder `dir`, resolved there, and where it was last found. Not a file of
+  ## the same name beside the project (`candidates` keeps that guess for opening).
+  result = @[]
+  if p.path.len > 0: result.add normalizedPath(dir / p.path.replace('/', DirSep))
+  if p.absolute.len > 0 and p.absolute notin result: result.add p.absolute
+
 func displayName*(p: ProjectPath): string =
   ## What a folder or file is called: its last part.
   let s = (if p.absolute.len > 0: p.absolute else: p.path).strip(leading = false,
@@ -483,18 +491,20 @@ func isShotLogCopy*(copy: string): bool =
 func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
   ## The files the project in `dir` holds and those its survey came from, each normalised:
   ## the project document and the windows' arrangement, the folder's copy of the records
-  ## database, `survey.bin`, each survey file's copy and its original wherever it is looked
-  ## for (`candidates`), the originals of an import still being copied in, and each stored
-  ## shot log's copy. None for no project (`dir` ""). An export the user names a file for
-  ## never writes over one of them. Touches no disk.
+  ## database, `survey.bin`, each survey file's copy and its original (the path relative
+  ## to the project, resolved there, and where it was last found), the originals of an
+  ## import still being copied in the same way, and each stored shot log's copy. A file
+  ## of the same name beside the project is not one of them. None for no project
+  ## (`dir` ""). An export the user names a file for never writes over one of them.
+  ## Touches no disk.
   result = @[]
   if dir.len > 0:
     result = @[documentOf(dir), dir / ProjectLayoutName, dir / FolderCopyName,
       partOf(dir, SurveyStoreName)]
     for s in doc.survey:
       if s.copy.len > 0: result.add partOf(dir, s.copy)
-      result.add s.original.candidates(dir)
-    for f in doc.importing: result.add f.original.candidates(dir)
+      result.add s.original.ownPlaces(dir)
+    for f in doc.importing: result.add f.original.ownPlaces(dir)
     for log in doc.shotLogs:
       if log.file.len > 0: result.add partOf(dir, shotLogCopy(log.file))
     for path in result.mitems: path = normalizedPath(path)

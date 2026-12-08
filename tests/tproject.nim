@@ -18,6 +18,10 @@
 ##
 ## Seen to fail: with the folder's copy of the database, the survey files' originals or the
 ## shot logs' copies left out of `ownFiles`, that file "is not among the project's files";
+## with `ownFiles` adding `candidates` for a survey original, "/jobs/plan.csv is among
+## the project's files" (the station table was imported from /media/usb/plan.csv, and a
+## same-named file beside the project was taken for it); with `candidates` added for an
+## import original, "/jobs/shots.csv is among the project's files";
 ## with `candidates` looking at the absolute place first, "a
 ## project copied with its data finds its own copy first" (it found the old
 ## folder); with the store's hash left out of `readStore`'s check, "a
@@ -409,7 +413,14 @@ proc main*() =
     var d = ProjectDoc()
     d.survey.add SurveyCopy(copy: "survey/files/plan.s",
       original: placeOf(dir, h"/jobs/field/plan.s"))
+    d.survey.add SurveyCopy(copy: "survey/files/plan.csv",
+      original: placeOf(dir, h"/media/usb/plan.csv"))
+    d.survey.add SurveyCopy(copy: "survey/files/old.s",
+      original: ProjectPath(path: "../field/old.s", absolute: h"/old/drive/old.s"))
     d.importing.add ImportFile(original: ProjectPath(absolute: h"/jobs/field/plan.x"))
+    d.importing.add ImportFile(original: placeOf(dir, h"/media/usb/shots.csv"))
+    d.importing.add ImportFile(original: ProjectPath(path: "../field/old.x",
+      absolute: h"/old/drive/old.x"))
     d.shotLogs.add StoredShotLog(name: "day 1", file: "day1.csv")
     let own = ownFiles(dir, d)
     for (what, path) in {"the project document": "/jobs/Land 2026/project.nif",
@@ -418,9 +429,17 @@ proc main*() =
         "the survey as imported": "/jobs/Land 2026/survey/survey.bin",
         "a survey file's copy": "/jobs/Land 2026/survey/files/plan.s",
         "a survey file's original": "/jobs/field/plan.s",
+        "a survey original resolved in the project": "/jobs/field/old.s",
+        "a survey original where it was found": "/old/drive/old.s",
+        "the imported station table": "/media/usb/plan.csv",
         "the original of an import being copied": "/jobs/field/plan.x",
+        "an import original resolved in the project": "/jobs/field/old.x",
+        "an import original where it was found": "/old/drive/old.x",
+        "an import original": "/media/usb/shots.csv",
         "a stored shot log": "/jobs/Land 2026/shotlogs/day1.csv"}:
       doAssert h(path) in own, what & " is not among the project's files: " & $own
+    doAssert h"/jobs/plan.csv" notin own, "/jobs/plan.csv is among the project's files"
+    doAssert h"/jobs/shots.csv" notin own, "/jobs/shots.csv is among the project's files"
     doAssert h"/jobs/Land 2026/missing-traces.csv" notin own, "a new file in the folder"
     doAssert ownFiles("", d).len == 0, "no project holds no file"
   block store:
