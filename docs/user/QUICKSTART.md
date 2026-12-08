@@ -481,8 +481,10 @@ look at the same file or folder with the same choices, one scan serves both. Tha
 only what the tabs show. **Add job counts**, on those File and Folder tabs, counts the
 selected files as they are when it is pressed, one file at a time, and each file has its
 own result. It asks first, **Add the job counts of this selection?**: **Yes** adds,
-**Cancel** or Escape adds nothing. Switches chosen in the Project window's **Job counts**
-section are named in the question. Each file is read once: every file is counted (its counts wait in the
+**Cancel** or Escape adds nothing. The question names the switch of each side as the add
+will use it: one chosen in the Project window's **Job counts** section by its word, one left
+alone by what the files' gathers give it ("Receivers: append with shot gathers, overwrite
+with receiver gathers."). Each file is read once: every file is counted (its counts wait in the
 project's cache folder) before the first is written, so a selection that mixes shot and
 receiver files writes nothing. The Database tab has no such button.
 
@@ -1423,10 +1425,13 @@ stored, and whether they are of **Shot gathers** or **Receiver gathers** (the fi
 that). Choosing the other kind asks first: mixing the two is not supported, and the change
 clears every job count. **Receivers** and **Sources** are each **append** or **overwrite**
 for the adds to come. Left alone, shot gathers append to receivers and overwrite sources,
-receiver gathers the reverse. Append on the rows the gathers own is for data that does not
-overlap. Overwrite on the other side resets each row the files reach and builds it from that
-add's files only. A choice lasts until the project is left or the kind changes, and the
-add's question names it.
+receiver gathers the reverse. Before the first add, when no kind is set yet, each side also
+offers **by the files** and starts there: that add's files set the kind and, with it, a side
+left by the files, and the section says what each kind of files gives it. Append on the
+rows the gathers own is for data that does not overlap. Overwrite on the other side resets
+each row the files reach and builds it from that add's files only; before the first add
+these two notes name the gathers they would hold for. A choice lasts until the project is
+left or the kind changes, and the add's question names both sides.
 **Clear job counts...**, there, in the Project menu and under the toolbar's project button,
 asks first, naming the project. It zeros every stored count, error and fold; the survey, the
 shot log and the preplots stay. It is dimmed with no project, in a read-only project and

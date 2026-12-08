@@ -8,6 +8,8 @@
 ## - the other gather kind asks, warning of mixing: Cancel keeps the kind and the counts,
 ##   confirming sets it and zeros the counts, and gives the switches back to the default;
 ## - the R and S switches are kept for the adds to come, with their warnings;
+## - before the first add, with no gathers counted yet, a switch not chosen is shown as left
+##   to that add's files, a choice as chosen, and a warning names the gathers it holds for;
 ## - an agent's clear that confirms itself is refused and keeps the counts;
 ## - while counts are being written, no button or item offers a clear or another kind;
 ## - the question closes unanswered when another project is open by then.
@@ -17,6 +19,9 @@
 ## the switches". Without the reset on leaving, "another project kept the switches". With
 ## a button left on while writing, "the question's button is off", "the section's button is
 ## off", "the other kind is off" or "the menu's item is off".
+##
+## With an unset kind drawn as shot gathers, "an unset kind showed the receivers switch of
+## shot gathers".
 ##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
@@ -175,7 +180,34 @@ proc main*() =
       if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
       f.projectWindows.shown and f.shown("project.job"))
     clickUntil("project.job", proc (f: FrameInfo): bool = f.shown("project.job.empty"))
+
+    # before the first add no gathers are counted: a switch not chosen is left to the files
+    step("an unset kind leaves the switches to the files", noop, proc (f: FrameInfo): bool =
+      if not f.reach("project.job.sources.append") or wait < 12: return false
+      doAssert not f.shown("project.job.kind is shot") and
+        not f.shown("project.job.kind is receiver"), "a new project counts gathers already"
+      for side in ["receivers", "sources"]:
+        doAssert f.shown("project.job." & side & " is by the files") and
+          not f.shown("project.job." & side & " is append") and
+          not f.shown("project.job." & side & " is overwrite"),
+          "an unset kind showed the " & side & " switch of shot gathers"
+      for m in f.markNames("project.job.warning"):
+        doAssert false, "an unset kind with nothing chosen warns: " & m
+      true)
+    clickUntil("project.job.receivers.overwrite", proc (f: FrameInfo): bool =
+      f.core.jobCounts.switchChoice.receivers == some(jswOverwrite) and
+        f.shown("project.job.receivers is overwrite") and
+        f.shown("project.job.sources is by the files") and
+        f.shown("project.job.warning.overwrite.shot") and
+        not f.shown("project.job.warning.overwrite.receiver"))
+    clickUntil("project.job.receivers.files", proc (f: FrameInfo): bool =
+      f.core.jobCounts.switchChoice == JobSwitchChoice() and
+        f.shown("project.job.receivers is by the files"))
     settledSeed()
+    see("a set kind shows both switches", proc (f: FrameInfo): bool =
+      f.shown("project.job.receivers is append") and
+        f.shown("project.job.sources is overwrite") and
+        not f.shown("project.job.receivers.files"))
 
     # the section's button
     clickUntil("project.job.clear", dialog)

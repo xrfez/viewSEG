@@ -57,24 +57,31 @@ const
   FileSentPhase* = "a file was sent"         ## the add's phase after each file's ask
   ClearPhase* = "clearing the job counts"    ## the clear's phase before its ask
 
-func switchWords*(choice: JobSwitchChoice): string =
-  ## The sides the user chose, as a sentence; "" when both follow the default.
-  var said: seq[string] = @[]
-  for (side, pick) in [("Receivers", choice.receivers), ("Sources", choice.sources)]:
-    if pick.isSome:
-      said.add side & ": " & (if pick.get == jswAppend: "append" else: "overwrite") & "."
-  said.join(" ")
+func word(switch: JobSwitch): string {.inline.} =
+  if switch == jswAppend: "append" else: "overwrite"
+
+func byFilesWords*(receivers: bool): string =
+  ## What an add gives a side that was not chosen (the receivers, else the sources): the
+  ## default of the gathers its files are, which the add reads from those files.
+  let (shot, sliced) = (defaultSwitches(jgkShot), defaultSwitches(jgkReceiver))
+  word(if receivers: shot.receivers else: shot.sources) & " with shot gathers, " &
+    word(if receivers: sliced.receivers else: sliced.sources) & " with receiver gathers"
+
+func switchWords*(choice: JobSwitchChoice): array[2, string] =
+  ## The switches an add will use, a sentence for the receivers and one for the sources: a
+  ## side the user chose by its word, any other by what the gathers of the add's files
+  ## give it (`byFilesWords`). True whatever gathers the project counts, or none yet.
+  for i, (side, pick) in [("Receivers", choice.receivers), ("Sources", choice.sources)]:
+    result[i] = side & ": " & (if pick.isSome: word(pick.get) else: byFilesWords(i == 0)) & "."
 
 func jobCountQuestion*(clearing: bool; project = ""; kind = "";
     choice = JobSwitchChoice()): string =
   ## What a clear, or an add, asks first. Every add is asked, an append as an overwrite,
-  ## and names the switches chosen. A clear names `project`; with a `kind` ("shot" or
-  ## "receiver") it is that change of the gathers counted.
+  ## and names the switches it will use, chosen or not (`switchWords`). A clear names
+  ## `project`; with a `kind` ("shot" or "receiver") it is that change of the gathers counted.
   if not clearing:
-    result = "Add the job counts over what the project already holds?"
-    let said = switchWords(choice)
-    if said.len > 0: result.add " " & said
-    return
+    return "Add the job counts over what the project already holds? " &
+      switchWords(choice).join(" ")
   let named = if project.len > 0: "project " & project else: "the project"
   result = if kind.len == 0: "Clear the job counts of " & named & "?"
     else: "Set " & named & " to count " & kind & " gathers? Mixing shot and receiver " &

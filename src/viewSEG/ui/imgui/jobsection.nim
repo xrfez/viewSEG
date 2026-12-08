@@ -1,7 +1,10 @@
 ## The Project window's "Job counts" section: whether counts are stored and of which
 ## gathers, a change of that kind, the R and S switches of the adds to come, and Clear job
-## counts. A change of kind and Clear are asked first (`ui/imgui/clearjobcounts`).
+## counts. A change of kind and Clear are asked first (`ui/imgui/clearjobcounts`). Before the
+## first add no gathers are counted: a switch not chosen is shown as left to that add's
+## files, which is what the add does.
 
+import std/options
 import imguin/cimgui
 import ../../core/state
 import ../../view/theme
@@ -37,16 +40,26 @@ proc dim(t: Theme; text: string) =
   igTextWrapped("%s", text.cstring)
   igPopStyleColor(1)
 
-proc drawSide(label, mark: string; now: JobSwitch; marks: var Marks): string =
-  ## One side's two choices. Returns the word of the choice clicked, else "".
+proc drawSide(label, mark: string; now: Option[JobSwitch]; byFiles: bool;
+    marks: var Marks): string =
+  ## One side's choices. `byFiles`: the gathers counted are not set yet, so a first choice
+  ## leaves the side to the files of the first add (`now` none). Returns the word of the
+  ## choice clicked ("default" for that one), else "".
   result = ""
   igTextUnformatted(label.cstring, nil)
+  if byFiles:
+    igSameLine(0, -1)
+    if igRadioButton_Bool(("by the files##" & mark).cstring, now.isNone) and now.isSome:
+      result = "default"
+    marks.mark(mark & ".files")
+    if now.isNone: marks.mark(mark & " is by the files")
   for (choice, word) in [(jswAppend, "append"), (jswOverwrite, "overwrite")]:
     igSameLine(0, -1)
-    if igRadioButton_Bool((word & "##" & mark).cstring, now == choice) and now != choice:
+    let on = now == some(choice)
+    if igRadioButton_Bool((word & "##" & mark).cstring, on) and not on:
       result = word
     marks.mark(mark & "." & word)
-    if now == choice: marks.mark(mark & " is " & word)
+    if on: marks.mark(mark & " is " & word)
 
 proc drawJobSection*(st: AppState; t: Theme; marks: var Marks): JobSectionOutput =
   ## The section, collapsed until opened.
@@ -76,23 +89,35 @@ proc drawJobSection*(st: AppState; t: Theme; marks: var Marks): JobSectionOutput
     marks.mark("project.job.kind." & word)
     if kind == word: marks.mark("project.job.kind is " & word)
   igEndDisabled()
-  if view.have and kind.len == 0:
-    t.dim("Not set yet: the first add sets it.")
-  let counted = if kind == "receiver": jgkReceiver else: jgkShot
-  let now = chosenSwitches(counted, st.jobCounts.switchChoice)
-  let receivers = drawSide("Receivers", "project.job.receivers", now.receivers, marks)
-  let sources = drawSide("Sources", "project.job.sources", now.sources, marks)
+  # Before the first add no gathers are counted: that add's files set them, and with them
+  # each side the user did not choose. Only a choice is shown as one until then.
+  let unset = kind notin ["shot", "receiver"]
+  if view.have and unset:
+    t.dim("Not set yet: the first add's files set it.")
+  let choice = st.jobCounts.switchChoice
+  var shown = choice
+  if not unset:
+    let now = chosenSwitches(if kind == "receiver": jgkReceiver else: jgkShot, choice)
+    shown = JobSwitchChoice(receivers: some(now.receivers), sources: some(now.sources))
+  let receivers = drawSide("Receivers", "project.job.receivers", shown.receivers, unset, marks)
+  if shown.receivers.isNone: t.dim("By the files: " & byFilesWords(true) & ".")
+  let sources = drawSide("Sources", "project.job.sources", shown.sources, unset, marks)
+  if shown.sources.isNone: t.dim("By the files: " & byFilesWords(false) & ".")
   if receivers.len > 0 or sources.len > 0:
     result.commands.add Command(kind: ckJobSwitches, jobReceivers: receivers,
       jobSources: sources)
-  let own = if counted == jgkShot: now.sources else: now.receivers
-  let other = if counted == jgkShot: now.receivers else: now.sources
-  if own == jswAppend:
-    t.dim(OwnAppendWarning)
-    marks.mark("project.job.warning.append")
-  if other == jswOverwrite:
-    t.dim(OtherOverwriteWarning)
-    marks.mark("project.job.warning.overwrite")
+  for (counted, word, whose) in [(jgkShot, "shot", "Shot gathers: "),
+      (jgkReceiver, "receiver", "Receiver gathers: ")]:
+    if unset or kind == word:
+      # (not set yet: what each kind of files would meet, named for its gathers)
+      let now = chosenSwitches(counted, choice)
+      let tag = if unset: "." & word else: ""
+      if ownerSwitch(counted, now) == jswAppend:
+        t.dim((if unset: whose else: "") & OwnAppendWarning)
+        marks.mark("project.job.warning.append" & tag)
+      if destinationSwitch(counted, now) == jswOverwrite:
+        t.dim((if unset: whose else: "") & OtherOverwriteWarning)
+        marks.mark("project.job.warning.overwrite" & tag)
   igBeginDisabled(why.len > 0)
   if igButton((IconTrash & "  " & ClearJobCountsWords & "...").cstring, ImVec2_c(x: 0, y: 0)):
     result.clear = true

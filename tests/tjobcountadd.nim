@@ -48,6 +48,12 @@
 ##
 ## Seen to fail: without the switches handed to the add, "the add did not take the chosen
 ## switches". Without the word check, "an unknown switch word was taken".
+##
+## Before the first add no gathers are counted and the add takes the kind of its files
+## (`unsetKind`): the add's question names for each side what that add then does. Seen to
+## fail: with `switchWords` naming a side not chosen as shot gathers have it (what the
+## Project window showed), "the question said 'Receivers: append.' and a receiver file's add
+## left 1 traces".
 
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG
@@ -361,6 +367,64 @@ proc onceEach() =
   for kind, f in walkDir(dir):
     doAssert "jobadd" notin f, "the parked rows were left behind: " & f
   removeDir(dir)
+
+proc sliced(env: ptr AddEnv; ctx: JobContext; path: string): tuple[rows: JobFileRows;
+    read, told: bool] {.nimcall, gcsafe.} =
+  ## A sliced receiver gather of station (10, 7), one trace.
+  (JobFileRows(owners: @[JobOwner(receiver: stationKey(10, 7, 0), counts: figures(1))]),
+    true, true)
+
+proc unsetKind() =
+  ## Before the first add the project counts no gathers, and the add takes the kind of its
+  ## files. The question (and the Project window, in the same words) says for each side
+  ## what the add will use, chosen or not: a receiver file's add does that to the
+  ## receiver's row, which held 1000 traces of no file.
+  for chosen in [false, true]:
+    let dir = tempFolder("tjobcountadd-unset")
+    let path = dir / "job.vsdb"
+    let file = dir / "recv.sgd"
+    writeFile(file, "")
+    var env = OnceEnv()
+    block seed:
+      let d = open(path, RecordsAppId, Migrations)
+      d.exec "INSERT INTO job_receiver(line, point, traces) VALUES(10, 7, 1000)"
+      env.contents[file] = d.content(7)
+      doAssert d.scalar("SELECT COUNT(*) FROM job_meta WHERE gather_kind IS NOT NULL") == 0,
+        "a new project counts gathers already"
+      discard d
+    var choice = JobSwitchChoice()
+    if chosen: choice.receivers = some(jswAppend)
+    let question = jobCountQuestion(false, choice = choice)
+    let said = switchWords(choice)
+    doAssert said[0] in question and said[1] in question, question
+    let overwrites = said[0] == "Receivers: overwrite." or
+      said[0].endsWith("overwrite with receiver gathers.")
+    var box = initInbox()
+    let th = newStoreThread(box.poster())
+    let store = th.openStore(path, skProject, dmReadWrite)
+    var jobs = initJobs()
+    let sink = CountSink()
+    let id = jobs.submit(JobSpec(title: AddJobCountsTitle, lane: jlBackground, userWrite: true,
+      auto: true), addJob(AddBits(paths: @[file], access: RecordsAccess(link: th.link,
+      store: store), scratchDir: dir, choice: choice), addr env, sliced, contentOf, heldNow,
+      nil, nil, addr sink[]))
+    doAssert waitUntil(jobs.finished(id)), "the add did not come back"
+    discard jobs.stop()
+    discard th.stop()
+    doAssert sink.run.applied, sink.run.why & " " & $sink.run.outcomes
+    block stored:
+      let d = open(path, RecordsAppId, Migrations, dmReadOnly)
+      doAssert d.scalar("SELECT COUNT(*) FROM job_meta WHERE gather_kind = 'receiver'") == 1,
+        "the first add did not set the gathers counted from its files"
+      let traces = d.scalar("SELECT traces FROM job_receiver WHERE line = 10 AND point = 7")
+      doAssert traces == (if overwrites: 1 else: 1001), "the question said '" & said[0] &
+        "' and a receiver file's add left " & $traces & " traces"
+    doAssert said[0] == (if chosen: "Receivers: append."
+      else: "Receivers: append with shot gathers, overwrite with receiver gathers."), said[0]
+    doAssert said[1] == "Sources: overwrite with shot gathers, append with receiver gathers.",
+      said[1]
+    doAssert chosen or byFilesWords(true) in said[0], "the window's words are not the question's"
+    removeDir(dir)
 
 template settled(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
@@ -1014,6 +1078,7 @@ proc main*() =
   storeReplay()
   parkedRows()
   onceEach()
+  unsetKind()
   doors()
   listedAndStatus()
   noLog()

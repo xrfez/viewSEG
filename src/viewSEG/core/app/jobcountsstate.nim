@@ -18,8 +18,9 @@ import ../jobs, jobcounttabs
 import ../records/[jobcountswitches, jobcountwrite, storethread]
 import jobcountcommit
 
-export CountSink, JobCountRun, jobCountQuestion, clearRefusal, switchWords
+export CountSink, JobCountRun, jobCountQuestion, clearRefusal, switchWords, byFilesWords
 export JobSwitch, JobSwitchChoice, JobGatherKind, defaultSwitches, chosenSwitches
+export ownerSwitch, destinationSwitch
 
 type
   JobCountConsumer* = enum

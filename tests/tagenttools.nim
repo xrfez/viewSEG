@@ -421,6 +421,10 @@ proc agentAdd() =
     let asked = first.body
     doAssert not applied and asked{"status"}.getStr == "asked",
       "the agent's add was not asked: " & first
+    doAssert "Receivers: append with shot gathers, overwrite with receiver gathers. Sources: " &
+      "overwrite with shot gathers, append with receiver gathers." in st.openAsks[^1].words,
+      "the agent's add question does not name the switches it will use: " &
+        st.openAsks[^1].words
     doAssert storedSums(st.recordsFile).traces == 0, "an add was written before its ask"
     doAssert st.answer(asked["ask"].getStr, aaOnce) == ""
     st.takeAsks()
@@ -462,7 +466,8 @@ proc agentJobCounts() =
     doAssert not st.run(%*{"kind": "job switches", "jobSources": "append"}).isError
     doAssert st.jobCounts.switchChoice.sources == some(jswAppend)
     doAssert jobCountQuestion(false, choice = st.jobCounts.switchChoice).endsWith(
-      " Sources: append."), "the add's question does not name the switches"
+      "? Receivers: append with shot gathers, overwrite with receiver gathers. Sources: append."),
+      "the add's question does not name the switches it will use"
     privateAccess(AppState)
     st.project.readOnly = true
     st.project.whyReadOnly = "held elsewhere"
