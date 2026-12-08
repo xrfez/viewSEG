@@ -7,12 +7,17 @@
 ## writing, so leaving asks, and an import, a shot log, a survey update and a
 ## join are refused while it runs. A clear that lands drops the staged selection.
 ##
-## The map's copy of the stored fold holds the preview's bins on its pre-plot grid.
+## The map's copy of the stored fold holds the preview's bins on its pre-plot grid. The
+## capture reads the generation and shot revision (a project past 0 takes the add); a clear
+## between the capture and the commit refuses the file; job tables it cannot read stage nothing.
 ##
 ## Seen to fail: with `surveyFoldGrid` returning none, "no survey fold grid". With
 ## `specOf` storing first inline and crossline 0, "stored first inline 0.0, crossline 0.0
 ## is not the survey grid's 1.0, 1.0"; with `putBins` writing the cell index, the fold
-## read's "a stored bin is outside the grid (inline)".
+## read's "a stored bin is outside the grid (inline)". With the capture's generation and
+## shot revision 0, "the window add did not land" ("the shot table changed since the file
+## was read"); without its `held.read` check, "a capture that could not read the job tables
+## was not refused".
 ## Without the agent's add ask, "an agent confirmed the add itself".
 ## Without the agent's clear ask, "an agent confirmed the clear itself".
 ## Without the cancel check before each ask (`runAdd`), "a cancel after the ask
@@ -372,14 +377,21 @@ proc writeSurvey(dir: string): seq[string] =
   doAssert writeSps(x, result[2]).len == 0
 
 proc seedShot(path: string; time: int64) =
-  ## A shot row at revision 0. Importing a log would bump `shot_revision`, which this
-  ## build still reads as 0, and the store only writes traces onto a row that is already there.
+  ## A shot row, written as a shot log import leaves it: the store only writes traces onto
+  ## a row that is already there.
   let db = open(path, RecordsAppId, Migrations)
   let st = db.prepare("INSERT INTO job_source(time_utc_us, source_line, shot_point, " &
     "point_index, valid, status_text, status_known, source_type, source_id) " &
     "VALUES(?1, 1, 99, 1, 1, '', 0, '', '')")
   st.bindInt(1, time)
   doAssert st.step() == false
+
+proc advanceMeta(path: string; generation, shots: int64) =
+  ## Advances the job tables' generation and shot table revision, as another program's
+  ## clear and shot log import would.
+  let db = open(path, RecordsAppId, Migrations)
+  db.exec "UPDATE job_meta SET generation = generation + " & $generation &
+    ", shot_revision = shot_revision + " & $shots & " WHERE id = 1"
 
 proc storedSums(path: string): tuple[traces, bins: int64] =
   let db = open(path, RecordsAppId, Migrations, dmReadOnly)
@@ -472,6 +484,8 @@ proc door(agent: bool) =
     for _, fold in sink.result.jobCounts.fold.bins: wantBins += fold
     doAssert wantTraces > 0, "the preview counted no traces: " & $sink.result.jobCounts.issues
     seedShot(st.recordsFile, logged)
+    # the capture must read these on the worker, or the store refuses the rows
+    advanceMeta(st.recordsFile, generation = 3, shots = 2)
     if agent:
       st.apply Command(kind: ckAddJobCounts, origin: coAgent)
       doAssert st.settled(not st.jobCounts.writing and st.jobCounts.needsConfirm),
@@ -482,7 +496,8 @@ proc door(agent: bool) =
       st.apply Command(kind: ckAddJobCounts, jobConfirmed: true,
         jobConsumer: ord(jcQuality) + 1)
     doAssert st.settled(st.jobCounts.commitRun.applied),
-      "the " & name & " add did not land: " & st.jobCounts.commitRun.why
+      "the " & name & " add did not land: " & st.jobCounts.commitRun.why & " " &
+        $st.jobCounts.commitRun.outcomes
     let got = storedSums(st.recordsFile)
     doAssert got.traces == wantTraces, name & " stored traces " & $got.traces &
       " preview " & $wantTraces
@@ -536,9 +551,44 @@ proc door(agent: bool) =
       doAssert kept.bins > 0, "the later commit wrote no bins"
       doAssert foldFinds(records, kept.id), "the later fold was not found"
       st.apply Command(kind: ckClearJobCounts, jobConfirmed: true)
-      doAssert st.settled(st.jobCounts.commitRun.applied), "the clear did not land"
+      doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0 and
+        st.jobCounts.commitRun.applied and st.jobCounts.commitRun.generation > 0),
+        "the clear did not land"
       let left = storedGrid(records)
       doAssert left.rows == 1 and left.id == gridId, "the clear removed the fold grid"
+      # the clear dropped the staged selection: a new preview's add captures again, and
+      # another program's clear landing between that capture and the commit is refused
+      discard st.requestJobCountPreview(jcQuality, laterInputs, "stale", @[later])
+      doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+        "the preview after the clear did not finish"
+      holdStep(CommitPhase)
+      st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+      doAssert st.settled(inStep(CommitPhase).len == 1), "the stale add was not held"
+      advanceMeta(records, generation = 1, shots = 0)
+      releaseStep(CommitPhase)
+      doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0),
+        "the stale add did not end"
+      let stale = st.jobCounts.commitRun
+      doAssert not stale.applied and stale.outcomes.len == 1 and
+        "cleared since the file was read" in stale.outcomes[0].why,
+        "a stale generation was not refused: " & $stale.outcomes
+      # job tables the capture cannot read (a counted grid with no row): it stages nothing
+      st.apply Command(kind: ckClearJobCounts, jobConfirmed: true)
+      doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0 and
+        st.jobCounts.commitRun.applied), "the second clear did not land"
+      discard st.requestJobCountPreview(jcQuality, laterInputs, "unread", @[later])
+      doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+        "the preview after the second clear did not finish"
+      block:
+        let db = open(records, RecordsAppId, Migrations)
+        db.exec "PRAGMA foreign_keys = OFF"
+        db.exec "UPDATE job_meta SET grid_id = grid_id + 1000 WHERE id = 1"
+      let unread = st.log.nextSerial
+      st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+      doAssert st.settled(not st.jobCounts.writing and st.jobs.active.len == 0),
+        "the unread add did not end"
+      doAssert st.said(unread, "the job tables could not be read"),
+        "a capture that could not read the job tables was not refused"
   finally:
     discard st.shutdown()
     removeDir(dir)

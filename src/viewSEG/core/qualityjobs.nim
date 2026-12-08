@@ -1202,19 +1202,27 @@ proc jobFoldGrid*(st: AppState): Option[Binning] =
   let across = if st.settings.map.foldAcross > 0: st.settings.map.foldAcross else: NaN
   surveyFoldGrid(st.survey, along, across)
 
-proc storedBinning(access: RecordsAccess): Option[Binning] =
-  ## The project's stored fold grid, read on the worker. None when none is stored
-  ## or the store did not answer.
-  if access.isNone: return none(Binning)
+type HeldJob = object
+  ## What a capture reads of the job tables on the worker, in one snapshot.
+  read: bool            ## the store answered
+  grid: Option[Binning] ## the stored fold grid; none before the first commit stores one
+  generation, shotRevision: int64
+
+proc heldJob(access: RecordsAccess): HeldJob =
+  ## The project's stored fold grid, generation and shot table revision, read on the
+  ## worker. `read` is false when the store did not answer.
+  result = HeldJob(grid: none(Binning))
+  if access.isNone: return
   let asked = access.link.ask(foldTileRequest(access.store,
     FoldTileAsk(limit: 1, countedGrid: true)), jobAskMs)
-  if asked.kind != akOk: return none(Binning)
+  if asked.kind != akOk: return
+  result.read = true
+  result.generation = asked.foldPage.generation
+  result.shotRevision = asked.foldPage.revision.shots
   let g = asked.foldPage.grid
-  if g.id <= 0 or g.inlines <= 0 or g.crosslines <= 0 or g.binAlong <= 0 or
-      g.binAcross <= 0:
-    return none(Binning)
-  some(binningOf(g.x0, g.y0, g.azimuthDeg, g.binAlong, g.binAcross, g.firstInline,
-    g.firstCrossline, g.inlines, g.crosslines))
+  if g.id > 0 and g.inlines > 0 and g.crosslines > 0 and g.binAlong > 0 and g.binAcross > 0:
+    result.grid = some(binningOf(g.x0, g.y0, g.azimuthDeg, g.binAlong, g.binAcross,
+      g.firstInline, g.firstCrossline, g.inlines, g.crosslines))
 
 proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: string] =
   ## The job count inputs of what is loaded now, with the name of what they were made from:
@@ -1315,7 +1323,13 @@ proc captureWork(fromFolder: bool; paths: seq[string]; snap: EditsSnapshot; sink
         box.why = "no file is staged"
         return
       let edits = editsFor(listed, snap)
-      let stored = storedBinning(box.access)
+      # the generation and shot revision the rows are read at: a clear or a shot table
+      # change before the commit is refused by the store, as for any writer
+      let held = heldJob(box.access)
+      if not held.read:
+        box.why = "the job tables could not be read"
+        return
+      let stored = held.grid
       if stored.isSome and not inputs.isNil:
         inputs.fold = true
         inputs.grid = stored.get
@@ -1356,8 +1370,8 @@ proc captureWork(fromFolder: bool; paths: seq[string]; snap: EditsSnapshot; sink
         box.why = "the file could not be read"
         return
       let token = max(1'i64, nsOf(getTime()))
-      var counted = CountedSelection(kind: kind, inputs: box.previewKey, generation: 0,
-        shotRevision: 0, files: files)
+      var counted = CountedSelection(kind: kind, inputs: box.previewKey,
+        generation: held.generation, shotRevision: held.shotRevision, files: files)
       if not inputs.isNil and inputs.fold:
         let spec = specOf(inputs.grid)
         box.usedSpec = spec

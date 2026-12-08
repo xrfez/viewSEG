@@ -49,9 +49,11 @@ type
     scale*: int64        ## display count = stored count div `scale`; 1 when every count fits
 
   FoldTilePage* = object
-    ## One page of occupied bins, bound to `revision`.
+    ## One page of occupied bins, bound to `revision`. `generation` is
+    ## `job_meta.generation` (Clear advances it) in the same snapshot.
     state*: CountState
     revision*: CountRevision
+    generation*: int64
     grid*: StoredGrid
     rows*: seq[FoldTile]
     next*: Option[FoldCursor]
@@ -103,9 +105,10 @@ proc readFoldTiles*(db: Database; ask: FoldTileAsk): FoldTilePage =
   db.exec "BEGIN"
   try:
     let meta = db.prepare("SELECT counts_started, count_revision, shot_revision, " &
-      "grid_id, shown_grid_id FROM job_meta WHERE id = 1")
+      "grid_id, shown_grid_id, generation FROM job_meta WHERE id = 1")
     doAssert meta.step(), "job_meta has no row"
     result.revision = CountRevision(counts: meta.columnInt(1), shots: meta.columnInt(2))
+    result.generation = meta.columnInt(5)
     if meta.columnInt(0) == 0:
       result.state = cpEmpty
       if ask.countedGrid and not meta.columnIsNull(3):

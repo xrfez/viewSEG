@@ -2821,7 +2821,9 @@ closing the project asks first, and importing the database, importing a shot log
 survey or joining geometry is refused until the writing ends ("Ignored ...: job counts are
 being committed"). Clearing the job counts zeros every stored count, error, link and fold in
 one step. Survey stations, the shot log and the preplots stay, and a count read before the
-clear is not written back.
+clear is not written back: **Add job counts** notes the counts and the shot log as it reads
+the preview, and a file is refused ("the job counts were cleared since the file was read",
+"the shot table changed since the file was read") when either changed before it is written.
 
 ## Agent control
 
