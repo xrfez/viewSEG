@@ -390,9 +390,9 @@ proc main*() =
       st.shutdown()
 
   block shotLogName:
-    # The project keeps no copy of a shot log: a layer of one read from outside is not a
-    # file the project holds, so its size lasts the session and the layout names no
-    # outside path. Opening the project again loads no log.
+    # The project keeps no copy of a shot log: the layout names no outside path (here the
+    # project has no database, so the log fills a table for this run, named by the table's
+    # stable name). Opening the project again loads no log.
     let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
     withFixtures fx:
       let field = fx.dir / "field"
@@ -401,7 +401,10 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "JobS", dataFolders: @[field])
       doAssert settle(st, st.inProject and st.jobs.active.len == 0), "the project did not open"
       st.apply Command(kind: ckImportShotLog, logPath: sample)
-      doAssert settle(st, st.shotLogCount == 1), "the shot log was not read"
+      # this project has no database open: the log fills a table for this run only
+      doAssert settle(st, st.shotTableView != nil and st.shotTableView.view.rows.len > 0 and
+        st.layerPath(loShotLog).len > 0), "the shot log was not read"
+      doAssert st.shotTableState.session and st.shotLogCount == 0
       let path = st.layerPath(loShotLog)
       let token = mapFileToken(st.project.dir, path)
       let key = MapLayerKey(kind: mlShotLog, path: path, role: prSource)
@@ -409,8 +412,10 @@ proc main*() =
       if token.len > 0: st.setMap(@[layer(token, mbrSource, mbkShotLog, 2)])
       doAssert settle(st, st.jobs.active.len == 0), "the import did not finish"
       st.flushFiles()
-      doAssert st.keptWindows.mapLayers.len == 0,
-        "layout kept a layer the project does not hold: " & $st.keptWindows.mapLayers.len
+      # the table's layer is named by its stable name, never by the file read from outside
+      for l in st.keptWindows.mapLayers:
+        doAssert l.file == ShotTablePath, "layout kept a layer the project does not hold: " &
+          l.file
       let layoutFile = st.project.dir / ProjectLayoutName
       doAssert not fileExists(layoutFile) or sample notin readFile(layoutFile),
         "the outside path was written"

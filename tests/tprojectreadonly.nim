@@ -9,11 +9,22 @@
 ## Seen to fail: with the open still adopted read-only, the held-lock case
 ## left the previous project ("the previous project was left: Held job").
 ##
+## A project that cannot write its database keeps no shot table: an import fills one for
+## this run only (Q157 a). With the project's database not open the import's rows are the table's view (in time order, a repeated time once),
+## Messages says the log is not kept, the database holds no shot, the SPS export writes the
+## table, a cell edit, undo and redo are refused, and closing the project takes the table.
+## (A read-only project takes the same path, but the program does not open one: see above.)
+## Seen to fail: with the import loaded as before instead of held (`holdSessionTable` not
+## called), "the import did not fill the table for this run"; with the session check left
+## out of `editShotTable`, "a cell edit of the session table was not refused"; with the
+## no-time refusal left out of `tookShotImport`, "a log with no time was not refused".
+##
 ## Quick; headless.
 
-import std/[os, strutils, times]
+import std/[options, os, strutils, times]
 import parseSEG
-import viewSEG/core/[filesystem, join, project, state, survey]
+import viewSEG/core/[filesystem, join, project, shotlogsps, state, survey]
+import viewSEG/core/records/jobqueries
 import utils/[faultyfs, fixtures, steps, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -30,6 +41,44 @@ proc refusalOf(st: AppState): string =
 
 proc quiet(st: var AppState) =
   doAssert st.settle(st.jobs.active.len == 0), "a job was still running"
+
+const SessionLog = "source line,shot point,x,y,note,gpstb\n" &
+  "10,1002,500.5,600.5,c,1300000003000000\n10,1000,500.0,600.0,a,1300000001000000\n" &
+  "10,1001,500.2,600.2,b,1300000002000000\n10,1003,501.0,601.0,d,1300000002000000\n"
+  ## four rows, out of time order, the last repeating a time: three shots
+
+proc said(st: AppState; words: string): bool =
+  for e in st.log:
+    if words in e.text: return true
+
+proc sessionRows(st: AppState): seq[string] =
+  ## The table's shot points, in its order, when it is one held for this run.
+  let v = st.shotTableView
+  if v == nil or not st.shotTableState.session: return
+  for row in v.view.rows: result.add $row.shotPoint
+
+proc checkSession(st: var AppState; log, dir: string; words: string) =
+  ## Imports `log` into a project that cannot keep it, and checks the table for this run.
+  st.apply Command(kind: ckImportShotLog, logPath: log)
+  doAssert st.settle(st.jobs.active.len == 0 and st.sessionRows.len == 3),
+    "the import did not fill the table for this run: " & $st.sessionRows
+  doAssert st.sessionRows == @["1000.0", "1001.0", "1002.0"], $st.sessionRows
+  doAssert st.said(words), "the import did not say the log is not kept"
+  doAssert st.shotLogCount == 0, "the import was loaded as a log"
+  doAssert not dirExists(st.projectDir / "shotlogs"), "a copy of the log was written"
+  let v = st.shotTableView
+  let column = ShotColumn(name: "note")
+  for why in [st.editShotTableCell(v.ids[0], column, "a", "x"), st.undoShotTableEdit,
+      st.redoShotTableEdit]:
+    doAssert why == SessionNotEdited, "a cell edit of the session table was not refused: " & why
+  let sps = dir / "session.sps"
+  st.apply Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(), spsDest: sps)
+  doAssert st.settle(st.jobs.active.len == 0 and not st.spsRunning and fileExists(sps)),
+    "the session table was not exported: " & st.spsOutcome
+  var points = 0
+  for line in readFile(sps).splitLines:
+    if line.startsWith("S"): inc points
+  doAssert points == 3, "the export did not hold the three shots: " & readFile(sps) & st.spsOutcome
 
 proc main*() =
   withFixtures fx:
@@ -213,6 +262,30 @@ proc main*() =
       doAssert "Unkept" in said and "cannot be opened" in said, said
       doAssert st.openRefusal == said, st.openRefusal
       fault(job / LockName, fkNone)
+      st.shutdown()
+
+    block sessionTableWhenNotKept:
+      let log = fx.dir / "session-log.csv"
+      writeFile(log, SessionLog)
+      let noTime = fx.dir / "no-time.csv"
+      writeFile(noTime, "shot point,note\n1000,a\n")
+      # the project's database cannot be opened: its folder is a file
+      let held = fx.dir / "config-nodb"
+      createDir(held / "records")
+      writeFile(held / "records" / "projects", "a file where the folder would be")
+      var st = start(held)
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "NoDatabase")
+      doAssert st.settle(st.inProject and st.recordsStatus.state == ssUnavailable and
+        st.jobs.active.len == 0), "the project's database was not unavailable"
+      st.checkSession(log, fx.dir, ShotLogNotKept)
+      st.apply Command(kind: ckImportShotLog, logPath: noTime)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.said("no column is mapped as GPSTB or Time (UTC)"),
+        "a log with no time was not refused"
+      doAssert st.sessionRows.len == 3, "a log with no time changed the table"
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      doAssert st.shotTableView == nil, "the session table outlived the project"
       st.shutdown()
 
   echo "tprojectreadonly: done"

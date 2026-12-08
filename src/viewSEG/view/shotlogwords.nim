@@ -14,6 +14,8 @@ const
   SessionOnly* = "session only"
   NoLog* = "No shot log is loaded."
   ShotTableName* = "Shot table" ## the grid's name for the project's shot table
+  SessionTableNote* = "for this run only, not kept"
+    ## the top line's note on a table an import filled where no database keeps it
   Reading* = "Reading..."
   ColumnsButton* = "Columns..."
   ApplyButton* = "Apply"

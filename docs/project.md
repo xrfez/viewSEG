@@ -159,14 +159,21 @@ Cancel writes nothing. A file that only adds times is merged at once. Messages
 then gives the new, total and removed shots, the rows skipped for an unreadable time, and
 the first time the file holds twice with its kept and left-out rows. One import is in hand
 at a time; a later one waits for it. Closing or switching the project, Clear shot log and
-Database > Import drop an import still waiting. With no writable project with an id the log
-is loaded for the session as before and not refused. An import made while the project's database
-is still opening waits and is written to it once the open finishes; when that open then fails,
-the import is refused with the reason ("shotlog was not imported: open ...") and nothing is
-loaded. The session load with that warning applies when the database is already known not to
-open. In a writable project whose database cannot be opened (it is locked or damaged), the log
-is loaded for the session too, and the log says, as a warning: "The shot log is not kept: the
-project's database is not open."
+Database > Import drop an import still waiting. With no project open the log is loaded for
+the session as before and not refused. Where the project keeps no table (it is read-only, or
+its database cannot be opened: it is locked or damaged) the import is not refused: it fills a shot table for this run only, made in memory
+from the file (its first row of each time, in time order), which the grid, the map and Export
+SPS read as they read the project's; nothing is written, a cell edit, undo and redo are
+refused ("The cell was not changed: this shot table is for this run only (the project cannot
+keep it), and it is not edited."), the next such import replaces it, and it is gone when the
+project closes or another opens. A log whose map has no GPSTB and no Time (UTC) is refused as
+for the merge. Messages says, as a warning, "The project is open read-only: the shot log is
+shown for this run only and not kept." or "The shot log is shown for this run only and not
+kept: the project's database is not open.", and the Shot log window's top line ends "for this run only, not kept".
+An import made while the project's database is still opening waits and is written to it once
+the open finishes; when that open then fails, the import is refused with the reason ("shotlog
+was not imported: open ...") and nothing is loaded. The table for this run applies when the
+database is already known not to open.
 The shot log lives in the project's database only: the shot table. No copy is kept under
 `shotlogs/`, and the document does not name a log. A user can no longer switch or remove
 logs by name, keep the file's original row order, re-map a stored log offline, or restore

@@ -1914,8 +1914,10 @@ South Central, US survey feet, factor 0.3048006096. The file itself is never cha
 semicolons or spaces). The Shot log window opens once a file is chosen, docked as a tab
 beside Jobs and Messages under the plot (drag it elsewhere, or close it with its close
 button; View brings it back). It works with no project open: the window then says the log
-is for this run only. With a project
-open, the window names the project.
+is for this run only. In a read-only project, or one whose database cannot be opened, the log
+fills a shot table for this run only (shown, put on the map and exported as SPS like the
+project's, but not edited, and gone when the project closes), and Messages and the window's
+top line say it is not kept. With a project open, the window names the project.
 
 In a project the log goes into the project's shot table, in the database only, matched by
 each shot's time: a time already there takes the file's values, a new time is added. There

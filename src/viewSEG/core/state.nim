@@ -9383,8 +9383,11 @@ proc forgetFileMemory(state: var AppState) =
 
 const
   ReadOnlyShotLog* = "The project is open read-only: the shot log is not saved."
+  ReadOnlyImport* = "The project is open read-only: the shot log is shown for this run " &
+    "only and not kept."
   ShotLogNotStored* = "The shot log is not stored: no project is open."
-  ShotLogNotKept* = "The shot log is not kept: the project's database is not open."
+  ShotLogNotKept* = "The shot log is shown for this run only and not kept: the project's " &
+    "database is not open."
   ShotEditNeedsTable* = "The cell was not changed: a shot log's cells are edited in the " &
     "project's shot table, which holds no shots now."
     ## a cell edit, undo or redo with no shot table to write: the file is input only
@@ -9496,6 +9499,7 @@ proc importShotLogCmd(state: var AppState; cmd: Command) =
     name: name, source: path, map: cmd.logMap, showMap: cmd.logShowMap, answer: cmd.logAnswer)
 
 proc submitShotTableClear(state: var AppState)
+proc dropShotTableView(state: var AppState)
 
 proc removeShotLogCmd(state: var AppState; cmd: Command) =
   if cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len:
@@ -9526,8 +9530,10 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
     if w.job != NoJob: reading = true
   if state.shotImport.busy: reading = true
   let table = state.shotTable.view
-  let tabled = state.inProject and table != nil and table.view.rows.len > 0
-  if held == 0 and not reading and not tabled:
+  let shown = table != nil and table.view.rows.len > 0
+  let session = state.shotTable.session
+  let tabled = state.inProject and shown and not session
+  if held == 0 and not reading and not shown:
     state.ignore(cmd, "no shot log is loaded")
   elif tabled and state.readOnlyProject:
     state.ignore(cmd, "the project is open read-only (" & state.project.whyReadOnly &
@@ -9535,7 +9541,10 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
   elif state.refuseBelowKeep(cmd): discard
   else:
     state.dropShotLogs()
-    if state.inProject: state.submitShotTableClear()
+    if session:
+      state.dropShotTableView()
+      state.shotTable.loadShotTable(state.jobs, state.tableAccess)
+    elif state.inProject: state.submitShotTableClear()
     state.log.add(sevInfo, "shot log", "The shot log" & (if held == 1: " was" else: "s were") &
       " cleared" & (if held > 1: " (" & $held & " logs)" else: "") &
       (if tabled: "; the project " & state.project.doc.name & " keeps none now" else: "") &
@@ -9743,14 +9752,24 @@ proc keepImported(state: var AppState; name, source: string; r: sink ShotLogJobR
 
 proc tookShotImport(state: var AppState; w: ShotLogWork) =
   ## A read import goes to the shot table's merge and its question when the project's
-  ## table can take it (`core/app/shotimport`); otherwise it is loaded for the session,
-  ## and said why when a project is open but its database is not.
+  ## table can take it (`core/app/shotimport`). In a project that cannot (read-only, or
+  ## its database not open) it fills a table for this run only, said in Messages; a map
+  ## with no time is refused, as for the merge. With no project it is loaded for the
+  ## session.
   let access = state.shotTableAccess
-  if access.isNone or w.sink.result.staged == nil:
-    if not state.inProject: state.log.add(sevInfo, "shot log", ShotLogNotStored)
-    elif state.readOnlyProject: state.log.add(sevWarning, "shot log", ReadOnlyShotLog)
-    elif access.isNone: state.log.add(sevWarning, "shot log", ShotLogNotKept)
+  if not state.inProject:
+    state.log.add(sevInfo, "shot log", ShotLogNotStored)
     state.keepImported(w.name, w.source, w.sink.result)
+  elif access.isNone:
+    let r = w.sink.result
+    if not mappedTime(r.map):
+      state.log.add(sevError, "shot log", noTime(w.name))
+      return
+    if state.readOnlyProject: state.log.add(sevWarning, "shot log", ReadOnlyImport)
+    else: state.log.add(sevWarning, "shot log", ShotLogNotKept)
+    state.shotTable.holdSessionTable(state.jobs, r.staged)
+    state.settleShotMap(r.log, r.map)
+    if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
   else:
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
       state.jobs, state.log, w.showMap, w.answer)

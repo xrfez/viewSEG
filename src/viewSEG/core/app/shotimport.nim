@@ -164,7 +164,7 @@ func noTime*(name: string): string =
   name & " was not imported: no column is mapped as GPSTB or Time (UTC), and the shot " &
     "table needs one of them."
 
-func mappedTime(map: ShotLogMap): bool =
+func mappedTime*(map: ShotLogMap): bool =
   ## A shot's key: GPSTB or Time (UTC).
   crGpsMicros in map.roles or crTime in map.roles
 

@@ -1230,7 +1230,11 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       let file = if i >= 0: st.shotLogSource(i).extractFilename else: ""
       let name = if i < 0: ShotTableName elif file.len > 0: file else: st.shotLogName(i)
       var line = shotLogSummary(name, n, width, problems, where)
-      if st.inProject and st.project.readOnly:
+      if st.shotTableState.session:
+        line.add " · "
+        line.add SessionTableNote
+        marks.mark("shotlog.session")
+      elif st.inProject and st.project.readOnly:
         line.add " · "
         line.add ReadOnlyShotLog
       igAlignTextToFramePadding()

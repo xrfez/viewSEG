@@ -645,8 +645,8 @@ proc main*() =
     discard st.shutdown()
 
   block unavailable_database_says_not_kept:
-    # the project's database cannot be opened (its folder is a file): an import is loaded
-    # for the session, warns that the shot log is not kept, and writes nothing
+    # the project's database cannot be opened (its folder is a file): an import fills a
+    # table for this run only, warns that the shot log is not kept, and writes nothing
     let config = root / "config-unavailable"
     createDir(config / "records")
     writeFile(config / "records" / "projects", "a file where the folder would be")
@@ -658,13 +658,13 @@ proc main*() =
       $st.recordsStatus
     let before = readFile(config / "records" / "projects")
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
-    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
-      "the log was not loaded for the session"
+    doAssert st.settle(st.tableRows > 0 and st.jobs.active.len == 0),
+      "the log did not fill the table for this run"
+    doAssert st.shotLogCount == 0 and st.shotTableState.session, "the log was loaded"
     doAssert st.timesSaid(ShotLogNotKept) == 1, "no warning that the shot log is not kept"
     for e in st.log:
       if ShotLogNotKept in e.text: doAssert e.severity == sevWarning, $e.severity
-    doAssert not st.said(ShotLogNotStored) and not st.said(ReadOnlyShotLog)
-    doAssert st.tableRows == 0, "the shot table was written"
+    doAssert not st.said(ShotLogNotStored) and not st.said(ReadOnlyImport)
     doAssert readFile(config / "records" / "projects") == before
     doAssert not dirExists(job / "shotlogs"), "a copy of the log was written"
     doAssert readFile(Sample) == original

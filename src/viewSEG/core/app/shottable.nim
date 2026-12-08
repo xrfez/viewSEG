@@ -5,6 +5,13 @@
 ## that ends after a newer one has been published is dropped. Session only: the table
 ## itself lives in the database.
 ##
+## A project that cannot write its database (read-only, or the database is not open) keeps
+## no table: an import then fills a table for this run only
+## (`holdSessionTable`), made in memory from the staged file on a worker, the same view
+## the grid, the map and the SPS export read. Nothing is written; a load from a database
+## does not replace it, and it goes with the view when the project or its database
+## changes. It is not edited (`SessionNotEdited`).
+##
 ## A cell edit goes through the store: the cell and the typed field it carries are
 ## written together (`editShotCell`), then the table is read again. Undo and redo
 ## write the same way, and name the cell by the shot's stable id and its column. A
@@ -12,7 +19,7 @@
 ## redo; the history holds the last `ShotEditCap` steps. A shot's time is its key and
 ## cannot be edited (`TimeNotEditable`).
 
-import std/[math, options, strutils]
+import std/[algorithm, math, options, sets, strutils]
 import ../[inbox, jobrows, jobs, log, shotfollow, shotlayout, shotlog, shotmap, shotsort,
   survey]
 import ../records/[jobqueries, storeprotocol, storethread]
@@ -76,6 +83,7 @@ type
     after: seq[JobId] ## merges and clears: when one ends, the table is read again
     runLayout: ShotLayout ## the grid's layout for this run only, while `runOnly`
     runOnly: bool ## an agent below keep laid the grid out: not what the project keeps
+    session: bool ## the view is an import's for this run only: no database holds it
 
 const
   ShotEditCap* = 1000 ## steps of the edit history
@@ -101,6 +109,9 @@ const
     ## why the table's grid layout is not set with no project open
   EmptyShotTable* = "the shot table holds no shots: import a shot log first"
     ## why an SPS export is refused when the table has no shot
+  SessionNotEdited* = "The cell was not changed: this shot table is for this run only " &
+    "(the project cannot keep it), and it is not edited."
+    ## why a cell edit, undo or redo of a table held for this run only is refused
 
 func nanOf(v: Option[float64]): float64 {.inline.} =
   if v.isSome: v.get else: NaN
@@ -127,6 +138,10 @@ proc toShotTableView*(table: sink StoredShotTable): ShotTableView =
   new result.index
   result.index[] = buildShotIndex(result.view)
   result.layer = tableLayer(result.view)
+
+func session*(t: ShotTable): bool {.inline.} =
+  ## Whether the view in force is an import's for this run only, which no database holds.
+  t.session
 
 func view*(t: ShotTable): ref ShotTableView {.inline.} =
   ## The view in force; nil before the first load has ended. Never changed in
@@ -216,13 +231,54 @@ proc loadShotTableWork*(access: RecordsAccess; sink: ShotTableSink): JobWork =
 
 proc loadShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess) =
   ## Reads the committed table again. While a load runs, one more is made after it
-  ## ends, so the last change is always read.
-  if access.isNone: return
+  ## ends, so the last change is always read. A table held for this run only is not
+  ## replaced by a read.
+  if access.isNone or t.session: return
   if t.job != NoJob:
     t.again = true
     return
   t.sink = ShotTableSink()
   t.job = jobs.submit(loadShotTableSpec(), loadShotTableWork(access, t.sink))
+
+proc sessionTable(input: ShotInput; revision: int64): StoredShotTable =
+  ## `input` as a table no database holds: the first row of each readable time (as a
+  ## merge keeps), ascending by time; shots and columns are numbered from 1.
+  result = StoredShotTable(revision: revision, columns: input.columns,
+    columnIds: newSeq[int64](input.columns.len))
+  for k in 0 ..< input.columns.len: result.columnIds[k] = int64(k + 1)
+  var seen = initHashSet[int64]()
+  var kept: seq[int] = @[]
+  for i, row in input.rows:
+    if row.timeUtcUs.isSome and not seen.containsOrIncl(row.timeUtcUs.get): kept.add i
+  kept.sort(proc (a, b: int): int = cmp(input.rows[a].timeUtcUs.get,
+    input.rows[b].timeUtcUs.get))
+  result.rows = newSeqOfCap[ShotRow](kept.len)
+  for i in kept:
+    result.rows.add input.rows[i]
+    result.ids.add int64(result.ids.len + 1)
+
+proc sessionTableWork(input: ref ShotInput; revision: int64; sink: ShotTableSink): JobWork =
+  ## Makes the view of `input` as a table for this run only. Sends nothing when
+  ## cancelled before it starts.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    if ctx.cancelled: return
+    var table: ref ShotTableView
+    new table
+    table[] = toShotTableView(sessionTable(input[], revision))
+    sink.table = table
+
+proc holdSessionTable*(t: var ShotTable; jobs: Jobs; input: ref ShotInput) =
+  ## Fills the table for this run only from an import no database takes (`input`, the
+  ## staged file, not nil): its view replaces the one in force when the job ends, and
+  ## the edit history goes. Nothing is written.
+  if t.job != NoJob: discard jobs.cancel(t.job)
+  t.again = false
+  t.session = true
+  t.clearShotHistory()
+  let revision = (if t.current == nil: 0'i64 else: t.current.revision) + 1
+  t.sink = ShotTableSink()
+  t.job = jobs.submit(JobSpec(title: "Show the shot log for this run", lane: jlBackground,
+    auto: true), sessionTableWork(input, revision, t.sink))
 
 proc reloadAfter*(t: var ShotTable; job: JobId) =
   ## Reads the table again when `job`, a merge or a clear of it, ends; the edit
@@ -504,6 +560,7 @@ proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: i
   ## or no project database. An edit that changes nothing is not written.
   if roleOf(column) in {crTime, crGpsMicros}: return TimeNotEditable
   if '\n' in after or '\r' in after or '\t' in after: return CellBreak
+  if t.session: return SessionNotEdited
   if t.editJob != NoJob: return EditBusy
   if access.isNone: return "The shot table is not open."
   if before == after: return ""
@@ -516,6 +573,7 @@ proc undoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
     map: ShotLogMap): string =
   ## Writes the last step's `before` back. Returns why it was refused, "" when it
   ## was asked or there is nothing to undo.
+  if t.session: return SessionNotEdited
   if t.editJob != NoJob: return EditBusy
   if access.isNone: return "The shot table is not open."
   if t.undo.len == 0: return ""
@@ -525,6 +583,7 @@ proc undoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
 proc redoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
     map: ShotLogMap): string =
   ## Writes the last undone step's `after` again. As `undoShotTable`.
+  if t.session: return SessionNotEdited
   if t.editJob != NoJob: return EditBusy
   if access.isNone: return "The shot table is not open."
   if t.redo.len == 0: return ""

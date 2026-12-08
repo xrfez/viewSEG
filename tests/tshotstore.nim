@@ -387,7 +387,10 @@ proc main*() =
       again.recordsReady), "a project with no id did not open"
     doAssert again.recordsFile == recordsFileIn(config), again.recordsFile
     again.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert again.settle(again.shotLogCount == 1 and again.jobs.active.len == 0)
+    # it keeps no table: the import fills one for this run only
+    doAssert again.settle(again.jobs.active.len == 0 and again.shotTableState.session and
+      again.shotTableView.view.rows.len > 0), "the import did not fill the table for this run"
+    doAssert again.said(ShotLogNotKept) and again.shotLogCount == 0
     doAssert jobCount(again.recordsFile) == 0, "a project with no id wrote the user database"
     doAssert jobCount(projectDb) == 0, "a project with no id wrote the project database"
     doAssert not again.said("does not hold job rows")
