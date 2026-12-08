@@ -481,7 +481,8 @@ look at the same file or folder with the same choices, one scan serves both. Tha
 only what the tabs show. **Add job counts**, on those File and Folder tabs, counts the
 selected files as they are when it is pressed, one file at a time, and each file has its
 own result. It asks first, **Add the job counts of this selection?**: **Yes** adds,
-**Cancel** or Escape adds nothing. Each file is read once: every file is counted (its counts wait in the
+**Cancel** or Escape adds nothing. Switches chosen in the Project window's **Job counts**
+section are named in the question. Each file is read once: every file is counted (its counts wait in the
 project's cache folder) before the first is written, so a selection that mixes shot and
 receiver files writes nothing. The Database tab has no such button.
 
@@ -1414,7 +1415,22 @@ the project overrides. Other noise fields follow the program's settings.
 Type a number and press Enter to keep it in the project.
 When a limit in effect changes while Trace quality is open, the **File** tab rescans the file
 shown and the **Folder** tab clears its result. Press **Run** to scan the folder again.
-Previously exported reports keep their original results.
+Previously exported reports keep their original results. The section says so: "Changing a
+limit leaves stored job counts and earlier reports as they were."
+
+**Job counts.** The same window has a collapsed **Job counts** section: whether counts are
+stored, and whether they are of **Shot gathers** or **Receiver gathers** (the first add sets
+that). Choosing the other kind asks first: mixing the two is not supported, and the change
+clears every job count. **Receivers** and **Sources** are each **append** or **overwrite**
+for the adds to come. Left alone, shot gathers append to receivers and overwrite sources,
+receiver gathers the reverse. Append on the rows the gathers own is for data that does not
+overlap. Overwrite on the other side resets each row the files reach and builds it from that
+add's files only. A choice lasts until the project is left or the kind changes, and the
+add's question names it.
+**Clear job counts...**, there, in the Project menu and under the toolbar's project button,
+asks first, naming the project. It zeros every stored count, error and fold; the survey, the
+shot log and the preplots stay. It is dimmed with no project, in a read-only project and
+while counts are being written, as is the change of kind.
 
 ## The map
 

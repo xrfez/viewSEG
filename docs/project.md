@@ -733,7 +733,16 @@ program's shows no such button.
 
 When a limit in effect changes while Trace quality is open, the File tab rescans the file shown.
 The Folder tab clears its result. Press **Run** to scan the folder again. Previously exported
-reports keep their original results.
+reports keep their original results. The section says "Changing a limit leaves stored job
+counts and earlier reports as they were."
+
+### The project's job counts
+
+The **Project** window's collapsed **Job counts** section (only with a project open) says
+whether counts are stored and of which gathers, and has the receiver and source switches of
+the adds to come (for the session only). A change of the gather kind and **Clear job counts...**
+(also in the Project menu and under the toolbar's project button) are asked first, naming the
+project; each is one transaction (`ckClearJobCounts`).
 
 ## What stays per user
 

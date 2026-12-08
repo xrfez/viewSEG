@@ -526,6 +526,14 @@ so. A state request for all parts gives `total`, `files` and `revision` with no 
 
 ## Stored job counts
 
+`clear job counts` is refused before the user is asked with no project, in a read-only
+project, while counts are being written, or for a `jobKind` that is neither `shot` nor
+`receiver`. Its question names the project and, with `jobSetKind`, the new kind. `job switches`
+chooses append or overwrite for the adds to come, and the question of `add job counts` names
+what was chosen. A `qc limits` that changed the project's own limits (set, or given back)
+replies with `sentence`: "Changing a limit leaves stored job counts and earlier reports as
+they were." A refusal and a command that changed nothing have none.
+
 At **look** level, the `jobCounts` part reads a page of the project's stored job counts from
 its records database: the receiver stations or the shots with the figures the Missing traces
 and Trace quality reports read (planned, expected, loaded and missing; traces, unusable, the
