@@ -1433,6 +1433,8 @@ proc prepare(env: ptr AddEnv; stored: Option[Binning]): tuple[spec: JobGridSpec;
 
 proc startJobCountAdd(st: var AppState; cmd: Command): string =
   ## Builds the add from the selection the ready preview was asked with, and starts it.
+  ## With no ready preview there is nothing to add: no work is built, and the start
+  ## refuses it at once (`NothingSelected`).
   ## An unconfirmed window press starts nothing and is not logged. The job's inputs are
   ## its own: the preview's are not written.
   let fromAgent = cmd.origin == coAgent
@@ -1464,9 +1466,10 @@ proc startJobCountAdd(st: var AppState; cmd: Command): string =
     derived: derived, access: access, survey: survey)
   let sink = CountSink()
   let scratchDir = if mine.scratchDir.len > 0: mine.scratchDir else: cacheDir
-  let work = addJob(AddBits(paths: sel.paths, folder: sel.folder, subfolders: sel.subfolders,
-    access: access, scratchDir: scratchDir), addr scan[], countOne, contentOne, heldOne, arm,
-    prepare, addr sink[])
+  let work = if not sel.found: JobWork(nil)
+    else: addJob(AddBits(paths: sel.paths, folder: sel.folder, subfolders: sel.subfolders,
+      access: access, scratchDir: scratchDir), addr scan[], countOne, contentOne, heldOne, arm,
+      prepare, addr sink[])
   result = st.startAddJobCounts(fromAgent, cmd.jobConfirmed, st.askPass, work, sink)
   if result.len > 0: return
   let id = st.jobCounts.commitJob

@@ -155,7 +155,9 @@
 ## is given, "the job-count read was never answered" (the page once the table was filled).
 ## `add job counts` over the agent door is asked first, and the user's yes commits the
 ## ready preview's file. With the add left out of the kinds the door asks, the first call
-## "was not asked" ("an add is asked first").
+## "was not asked" ("an add is asked first"). With no ready preview the call is refused
+## before it is asked; without that check, "an add with no ready preview was not refused
+## before its ask".
 
 import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
@@ -401,11 +403,14 @@ proc agentAdd() =
     for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
     let inputs = newJobCountInputs(ShotView(), false, roster, x, o, some(grid.get),
       fx.dir / "project")
+    st.agentLevel = alKeep
+    var applied = false
+    let none = st.runCommand(Frontend(), $(%*{"kind": "add job counts"}), applied)
+    doAssert not applied and none.isError and "nothing is selected to add" in none,
+      "an add with no ready preview was not refused before its ask: " & none
     discard st.requestJobCountPreview(jcQuality, inputs, "agent add", @[shot])
     doAssert st.settle(st.jobCounts.previewStatus(jcQuality) == psReady),
       "the preview did not finish"
-    st.agentLevel = alKeep
-    var applied = false
     let first = st.runCommand(Frontend(), $(%*{"kind": "add job counts"}), applied)
     let asked = first.body
     doAssert not applied and asked{"status"}.getStr == "asked",

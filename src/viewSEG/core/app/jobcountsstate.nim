@@ -239,13 +239,14 @@ proc startAdd*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held: s
     work: sink JobWork; sink: CountSink): string =
   ## Starts `work`, the add built at the press, or says why not. An unconfirmed press
   ## from a window returns "" and starts nothing. An agent's confirmation is ignored.
+  ## No `work` (nothing selected) is refused with `NothingSelected`.
   if j.commitOn: return "job counts are being committed"
   if fromAgent and askPass <= 0: return "an add is asked first"
   if not fromAgent and not confirmed: return ""
   if not inProject: return "no project is open"
   if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
   if access.isNone: return "the records database is not open"
-  if work.isNil: return "no file is staged"
+  if work.isNil: return NothingSelected
   j.start(jobs, held, AddJobCountsTitle, work, sink, clearing = false)
 
 proc commitClear*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held: string;

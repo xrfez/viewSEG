@@ -78,6 +78,7 @@ const
   MixedFiles* = "the selection mixes shot and receiver files"
   NeitherKind* = "the project counts neither shot nor receiver files"
   NoFileStaged* = "no file is staged"
+  NothingSelected* = "nothing is selected to add" ## no preview of the press's tab is ready
 
 func refuseAdd*(kind: string; mixed: bool; files: int): string =
   ## Why an add of `files` files of `kind` must not be asked, or "" when it may.

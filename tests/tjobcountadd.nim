@@ -42,7 +42,9 @@
 ## that a row was parked, `parkedRows` "expected raising 'ValueError', instead raised
 ## 'StoreError'". The shot table is moved into the add's inputs, not copied: with `arm`
 ## taking a plain `ShotView`, its `ensureMove` does not build ("cannot move 'shots', which
-## introduces an implicit copy").
+## introduces an implicit copy"). Without the add's check that its tab has a ready preview
+## (`sel.found`), "a press with nothing selected was not refused with its reason"; without
+## `startAdd`'s refusal of no work, `jobs.submit` fails its "work != nil".
 
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG
@@ -800,6 +802,23 @@ proc mixedFolder() =
     discard st.shutdown()
     removeDir(opened.dir)
 
+proc nothingSelected() =
+  ## A press with no ready preview in its tab is refused at once, with the reason, and
+  ## starts no job.
+  let opened = projectWith("nothing")
+  var st = opened.st
+  try:
+    let serial = st.log.nextSerial
+    let jobsBefore = st.jobs.list.len
+    st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+    doAssert st.said(serial, "nothing is selected to add"),
+      "a press with nothing selected was not refused with its reason"
+    doAssert not st.jobCounts.writing and st.jobs.list.len == jobsBefore,
+      "a press with nothing selected started a job"
+  finally:
+    discard st.shutdown()
+    removeDir(opened.dir)
+
 proc unreadableMiddle() =
   ## A file in the middle that cannot be read is skipped; the files after it are asked.
   let opened = projectWith("unread")
@@ -850,6 +869,7 @@ proc main*() =
   noLog()
   voidShot()
   mixedFolder()
+  nothingSelected()
   unreadableMiddle()
   windowed()
   echo "tjobcountadd: ok"

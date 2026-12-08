@@ -34,7 +34,8 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   pickstrip, properties, reportdocs, rulewords, shortcuts, shotlogsps, state, traceorder,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
-from ../core/app/jobcountcommit import jobCountQuestion
+from ../core/app/jobcountcommit import NothingSelected, jobCountQuestion
+from ../core/app/jobcountsstate import readySelection
 from ../core/app/relaunch import startsAgainWords
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
@@ -654,6 +655,9 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
       inc state.askPass
       passed = true
   elif kind in {ckAddJobCounts, ckClearJobCounts} and state.inProject:
+    # an add with no ready preview has nothing to ask about
+    if kind == ckAddJobCounts and not state.jobCounts.readySelection(c.jobConsumer).found:
+      return refused([NothingSelected])
     let door = state.considerAsk(c, jobCountQuestion(kind == ckClearJobCounts))
     case door.door
     of wdRefuse: return refused([door.why])
