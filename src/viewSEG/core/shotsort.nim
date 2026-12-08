@@ -247,24 +247,40 @@ proc readCell(b: SortBuild; i, r: int; text: string; map: ShotLogMap) =
       if b.texts[i].len == 0: b.texts[i] = newSeq[string](b.rows)
       b.texts[i][r] = text
 
-proc advance*(b: SortBuild; log: ShotLog; view: ShotView; map: ShotLogMap; batch: int):
+proc advanceFrom*[S](b: SortBuild; source: S; map: ShotLogMap; batch: int):
     bool {.discardable.} =
-  ## Reads the cells of the next `batch` rows of `log`; true once the sort is done. The
-  ## last batch sorts.
+  ## Reads the cells of the next `batch` rows of `source`, which gives
+  ## `sortCell(source, row, col)` and `sortTime(source, row)`; true once the sort is
+  ## done. The last batch sorts.
+  mixin sortCell, sortTime
   if b.done: return true
   let stop = min(b.rows, b.at + max(1, batch))
   for r in b.at ..< stop:
     for i, key in b.keys:
       case key.kind
-      of rkNumber, rkText: b.readCell(i, r, log.cell(r, key.col), map)
+      of rkNumber, rkText: b.readCell(i, r, source.sortCell(r, key.col), map)
       of rkInstant:
-        let us = if r < view.rows.len: view.rows[r].timeUtcUs else: none(int64)
+        let us = source.sortTime(r)
         if us.isSome:
           b.times[i][r] = us.get
           b.haveTime[i][r] = true
   b.at = stop
   if b.at >= b.rows: b.finish()
   b.done
+
+type LogRows = object
+  log: ShotLog
+  view: ptr ShotView
+
+proc sortCell(s: LogRows; row, col: int): string = s.log.cell(row, col)
+
+proc sortTime(s: LogRows; row: int): Option[int64] =
+  if row < s.view.rows.len: s.view.rows[row].timeUtcUs else: none(int64)
+
+proc advance*(b: SortBuild; log: ShotLog; view: ShotView; map: ShotLogMap; batch: int):
+    bool {.discardable.} =
+  ## `advanceFrom` the rows of a loaded log: `log`'s cells and `view`'s times.
+  b.advanceFrom(LogRows(log: log, view: addr view), map, batch)
 
 func progress*(b: SortBuild): int =
   ## Rows read so far.

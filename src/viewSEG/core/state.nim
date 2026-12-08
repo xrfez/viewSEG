@@ -3155,8 +3155,17 @@ proc shotLogKeys*(state: AppState; i: int): seq[string] =
 
 proc shotSortStep*(state: AppState; i: int; sort: SortBuild; batch: int): bool =
   ## Reads `batch` more rows into `sort` (made for loaded shot log `i`); true once it is done.
+  ## When the shot table has rows they are its rows, read in the log's columns.
   if i < 0 or i >= state.shotLogs.len or state.shotLogs[i].log == nil: return true
   let loaded = state.shotLogs[i]
+  let table = state.shotTable.view
+  if table != nil and table.view.rows.len > 0:
+    let names = columnNames(loaded.log, loaded.map, loaded.log.width)
+    var columns = newSeq[tuple[role: ColumnRole; name: string]](names.len)
+    for c, name in names:
+      let role = if c < loaded.map.roles.len: loaded.map.roles[c] else: crText
+      columns[c] = (role, name)
+    return sort.advanceTableSort(table, columns, loaded.map, batch)
   sort.advance(loaded.log, loaded.view[], loaded.map, batch)
 
 proc shotCell*(state: AppState; i, row, col: int): string =

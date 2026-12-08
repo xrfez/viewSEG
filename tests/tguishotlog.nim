@@ -13,7 +13,9 @@
 ## trace under the pointer) does not move the grid. Ticked, the grid scrolls to
 ## the row whose time is that trace's and the status line names it; a hover
 ## with no match leaves the scroll and says so. A repeated time is one shot
-## (the first row kept), so that hover names that one row.
+## (the first row kept), so that hover names that one row; the top line counts
+## the table's 219 rows of the log's 220, and the row left out among its three
+## problems.
 ## Allow editing stays off.
 ##
 ## Seen to fail: with the row 0 time left unmarked, "row 0 time was @[]".
@@ -189,9 +191,10 @@ proc main*() =
     let sample = root / "samples" / "land" / "shotlog.csv"
     let bad = fx.dir / "bad-shotlog.csv"
     let big = fx.dir / "big-shotlog.csv"
+    # times after the sample's, so the two rows join the table after its 200
     writeFile(bad, "shot point,X,Y,gpstb,stamp\n" &
-      "1,10,20,1300000001000000,1709251200000000\n" &
-      "2,not-a-number,21,1300000002000000,1709251210000000\n")
+      "1,10,20,1393290000000000,1709251200000000\n" &
+      "2,not-a-number,21,1393290001000000,1709251210000000\n")
     writeBig(big, 100_000)
     let segd = fx.dir / "follow.sgd"
     let followLog = fx.dir / "follow-shotlog.csv"
@@ -610,7 +613,7 @@ proc main*() =
             f.finishImport(wait)
             return false
           let line = f.summaryLine
-          "bad-shotlog.csv" in line and "2 rows" in line and not line.endsWith("0 problems") and
+          "bad-shotlog.csv" in line and "202 rows" in line and "1 problems" in line and
             line.endsWith("default") and f.markNames("shotlog.allowon").len == 0 and
             f.markOf("shotlog.allowbox").size.x > 0
         , 2000)
@@ -632,7 +635,8 @@ proc main*() =
       proc clickProblem(f: FrameInfo) =
         let n = f.markNames("shotlog.problem ")
         if n.len == 0: return
-        problemRow = n[0]["shotlog.problem ".len .. ^1]
+        let at = "shotlog.problemat " & n[0]["shotlog.problem ".len .. ^1] & " "
+        for m in f.markNames(at): problemRow = m[at.len .. ^1]
         f.click(f.markOf(n[0]).centre)
       step("a problem shows its row", clickProblem, proc (f: FrameInfo): bool =
         if problemRow.len == 0: return false
@@ -832,8 +836,8 @@ proc main*() =
               if s.timeUtcUs.isNone: continue
               if s.timeUtcUs.get == times[2]: matched = i
               elif s.timeUtcUs.get == times[1]: twoRow = i
-          if "follow-shotlog.csv" in line and "220 rows" in line and matched >= 0 and
-              twoRow >= 0 and f.core.shotTableFollow and
+          if "follow-shotlog.csv" in line and "219 rows" in line and "3 problems" in line and
+              matched >= 0 and twoRow >= 0 and f.core.shotTableFollow and
               f.markOf("shotlog.grid").size.x > 0 and f.markOf("shotlog.followbox").size.x > 0:
             want = "Trace under the pointer: row " & $(matched + 1) & ", by time"
             f.apply(Command(kind: ckHover, trace: oneId))

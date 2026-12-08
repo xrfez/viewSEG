@@ -1,0 +1,162 @@
+## The Shot log window over the shot table when the table's rows are not the log's:
+## a log with a repeated time, so the table has one row fewer. The top line counts
+## the table's rows and one problem more for the row left out. A problem mark,
+## Problems only and a Problems entry's button name the shot with that problem, not
+## the row of the same number; the row left out is listed and its button shows
+## nothing. A column sort orders the table's rows by their own cells.
+##
+## Seen to fail: with `gridRowOf` giving the log's own row number, "the problem
+## mark is not on the shot with the bad X"; with the sort reading the log's cells,
+## "the sort did not follow the table's cells"; with the dropped rows left out of
+## the summary and the list, "the top line did not count the table".
+##
+## Needs a display: run under
+## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
+import std/[math, monotimes, options, os, strutils]
+import viewSEG/core/[geometry, shotlog, state]
+import viewSEG/ui/imgui/app
+import utils/[fixtures, waiting]
+
+type
+  Step = object
+    name: string
+    act: proc (f: FrameInfo)
+    done: proc (f: FrameInfo): bool
+
+const Base = 1_709_251_200_000_000'i64 ## 2024-03-01 00:00:00 UTC
+
+func centre(r: Rect): Vec2 =
+  vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc click(f: FrameInfo; at: Vec2) =
+  f.moveMouse(at)
+  f.pressMouse(at, true)
+  f.pressMouse(at, false)
+
+func at(seconds: int): int64 = Base + int64(seconds) * 1_000_000
+
+proc has(f: FrameInfo; mark: string): bool =
+  ## Whether the frame has exactly the mark `mark`.
+  mark in f.markNames(mark)
+
+proc main*() =
+  withFixtures fx:
+    for name in ["cache", "logs", "config"]: createDir(fx.dir / name)
+    let path = fx.dir / "table-shotlog.csv"
+    # row 1 repeats row 0's time, so row 2 (a bad X) is the table's row 1
+    writeFile(path, "shot point,X,Y,UTC microseconds\n" &
+      "1000.0,29.123456789,1," & $at(10) & "\n" &
+      "1001,5,1," & $at(10) & "\n" &
+      "1002,abc,1," & $at(30) & "\n" &
+      "1003,7,1," & $at(40) & "\n" &
+      "999,8,1," & $at(50) & "\n")
+
+    var steps: seq[Step]
+    var why = ""
+    var tries = 0
+    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
+      steps.add Step(name: name, act: act, done: done)
+    proc noop(f: FrameInfo) = discard
+    proc summary(f: FrameInfo): string =
+      for n in f.markNames("shotlog.summary "): return n
+    proc rowY(f: FrameInfo; row: int): float32 = f.markOf("shotlog.row " & $row).pos.y
+    proc cellOf(f: FrameInfo; col: int): string =
+      let prefix = "shotlog.cell 0 " & $col & " "
+      for n in f.markNames(prefix): return n[prefix.len .. ^1]
+
+    step("the bar", proc (f: FrameInfo) =
+      f.resizeWindow(1920, 1080)
+      f.keepInMainWindow(),
+      proc (f: FrameInfo): bool = f.markOf("menu.Project").size.x > 0)
+    step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
+      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+    step("import", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Import shot log...").centre),
+      proc (f: FrameInfo): bool =
+        let v = f.core.shotTableView
+        v != nil and v.view.rows.len == 4 and f.markOf("shotlog.grid").size.x > 0)
+    step("room", proc (f: FrameInfo) =
+      f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
+        "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),
+      proc (f: FrameInfo): bool =
+        f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
+          f.markOf("shotlog.columns").size.x > 0)
+    step("the top line did not count the table", noop, proc (f: FrameInfo): bool =
+      why = f.summary
+      "4 rows" in why and "2 problems" in why)
+    step("the problem mark is not on the shot with the bad X", noop,
+      proc (f: FrameInfo): bool =
+      why = $f.markNames("shotlog.fault ")
+      f.markNames("shotlog.fault ") == @["shotlog.fault 1"])
+    step("Problems only", proc (f: FrameInfo) =
+      f.click(f.markOf("shotlog.problemsbox").centre),
+      proc (f: FrameInfo): bool =
+        why = $f.markNames("shotlog.row ") & $f.markNames("shotlog.listed ")
+        f.has("shotlog.listed 1") and f.markNames("shotlog.row ") == @["shotlog.row 1"])
+    step("every row again", proc (f: FrameInfo) =
+      f.click(f.markOf("shotlog.problemsbox").centre),
+      proc (f: FrameInfo): bool = f.has("shotlog.listed 4"))
+    step("the Problems tab", proc (f: FrameInfo) =
+      f.click(f.markOf("shotlog.tab Problems").centre),
+      proc (f: FrameInfo): bool =
+        if f.markNames("shotlog.problem ").len == 0:
+          f.click(f.markOf("shotlog.tab Problems").centre)
+        why = $f.markNames("shotlog.problemat ")
+        f.has("shotlog.problemat 2 1") and f.has("shotlog.problemat 1 -1"))
+    step("the row left out shows nothing", proc (f: FrameInfo) =
+      f.click(f.markOf("shotlog.problem 1").centre),
+      proc (f: FrameInfo): bool = f.markOf("shotlog.problem 1").size.x > 0 and
+        f.markOf("shotlog.grid").size.x == 0)
+    step("Show this row", proc (f: FrameInfo) =
+      f.click(f.markOf("shotlog.problem 2").centre),
+      proc (f: FrameInfo): bool =
+        why = $f.markNames("shotlog.at ")
+        f.markNames("shotlog.at ") == @["shotlog.at 1"])
+    step("the sort did not follow the table's cells", proc (f: FrameInfo) =
+      f.click(f.markOf("shotlog.header SourcePoint").centre),
+      proc (f: FrameInfo): bool =
+        if f.has("shotlog.sort ") and f.markNames("shotlog.built ").len > 0:
+          inc tries
+          if tries mod 12 == 0: f.click(f.markOf("shotlog.header SourcePoint").centre)
+        why = $f.markNames("shotlog.sort ") & " " & $[f.rowY(0), f.rowY(1), f.rowY(2),
+          f.rowY(3)]
+        f.has("shotlog.sort shot point") and f.markNames("shotlog.sorting").len == 0 and
+          f.rowY(3) < f.rowY(0) and f.rowY(0) < f.rowY(1) and f.rowY(1) < f.rowY(2))
+
+    let hook = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkShotLog: @[path] else: @[]
+    var current = 0
+    var wait = 0
+    var since = getMonoTime()
+    var started = false
+    var failed = ""
+    proc onFrame(f: FrameInfo) =
+      if current >= steps.len:
+        f.stop()
+      elif not started:
+        steps[current].act(f)
+        started = true
+        (wait, since) = (0, getMonoTime())
+      else:
+        inc wait
+        if wait >= 3 and steps[current].done(f):
+          inc current
+          started = false
+        elif overdue(wait, 1000, since):
+          failed = steps[current].name & ": " & why
+          f.stop()
+    var opts = RunOptions(windowSize: (1920, 1080), theme: forceDark, persist: true,
+      configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
+      indexCacheDir: some(fx.dir / "cache"),
+      userThemeDir: some(fx.dir / "no-user-themes"),
+      assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]),
+      dialogs: hook)
+    opts.onFrame = onFrame
+    let code = run(opts)
+    doAssert code == 0, "run() exit code " & $code
+    doAssert failed.len == 0, failed
+    doAssert current == steps.len, "stopped at " & steps[min(current, steps.high)].name
+    echo "tguishottable: ", steps.len, " steps"
+
+when isMainModule:
+  main()

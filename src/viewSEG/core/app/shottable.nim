@@ -13,7 +13,8 @@
 ## cannot be edited (`TimeNotEditable`).
 
 import std/[math, options, strutils]
-import ../[inbox, jobrows, jobs, log, shotfollow, shotlog, shotmap, survey]
+import ../[inbox, jobrows, jobs, log, shotfollow, shotlog, shotmap, shotsort,
+  survey]
 import ../records/[jobqueries, storeprotocol, storethread]
 
 type
@@ -280,6 +281,29 @@ func shownCell*(v: ShotTableView; row: int; role: ColumnRole; name: string): str
   of crSourceId: shot.sourceId
   of crUphole: numberText(shot.uphole)
   of crText, crIgnored, crTime, crGpsMicros: ""
+
+type TableRows = object
+  table: ref ShotTableView
+  columns: seq[tuple[role: ColumnRole; name: string]] ## per column of the grid
+
+proc sortCell(s: TableRows; row, col: int): string =
+  if col notin 0 ..< s.columns.len or row >= s.table.view.rows.len: return ""
+  let (role, name) = s.columns[col]
+  if role == crTime: # a whole number sorts exactly: the time's own order
+    let us = s.table.view.rows[row].timeUtcUs
+    return if us.isSome: $us.get else: ""
+  s.table[].shownCell(row, role, name)
+
+proc sortTime(s: TableRows; row: int): Option[int64] =
+  if row < s.table.view.rows.len: s.table.view.rows[row].timeUtcUs else: none(int64)
+
+proc advanceTableSort*(sort: SortBuild; table: ref ShotTableView;
+    columns: seq[tuple[role: ColumnRole; name: string]]; map: ShotLogMap;
+    batch: int): bool =
+  ## Reads `batch` more rows of `table` into `sort`, a sort of its rows by the
+  ## grid's columns (`columns`: what each shows, as `shownCell` takes it); true
+  ## once the sort is done.
+  sort.advanceFrom(TableRows(table: table, columns: columns), map, batch)
 
 func keptReal(x: float64): Option[float64] {.inline.} =
   if x == x and abs(x) != Inf: some(x) else: none(float64)

@@ -18,7 +18,7 @@
 ## writes the log back with the same delimiter and the same header; an
 ## unedited log is the text that was parsed, byte for byte.
 
-import std/[hashes, math, options, strutils, tables]
+import std/[algorithm, hashes, math, options, strutils, tables]
 from numbertext import parseFloatGuarded
 import parseSEG
 
@@ -158,11 +158,21 @@ type
     uphole*: float64 ## the uphole time in ms; NaN when absent
     texts*: seq[string] ## user defined columns, in column order
 
+  DroppedRow* = object
+    ## A data row the shot table does not take: it has no time, or an earlier
+    ## row has the same time.
+    row*: int32 ## the data row, 0-based
+    first*: int32 ## the earlier row with its time; -1 when it has none
+
   ShotView* = object
     ## `shots`: one entry per data row, and every fault of the log and of
     ## the typed reading.
     rows*: seq[Shot]
     problems*: ProblemList
+    byTime*: seq[int32]
+      ## the rows the shot table takes (the first row of each time), ascending
+      ## by time
+    dropped*: seq[DroppedRow] ## every other row, ascending by row
 
   ShotLog* = ref object
     ## The text and an index of field bounds. Edits live in `edits` and do
@@ -2235,6 +2245,9 @@ proc shots*(log: ShotLog; map: ShotLogMap): ShotView {.raises: [].} =
   var seenShot = initTable[(int64, int64, int64), int]()
   var lastTime: Option[int64] = none(int64)
   var lastTimeRow = -1
+  var firstAt = initTable[int64, int32]() ## the first row of each time
+  var ascending = true
+  var latest = low(int64)
   for row in 0 ..< log.len:
     var shot = blankShot()
     var gps: Option[int64] = none(int64)
@@ -2335,4 +2348,45 @@ proc shots*(log: ShotLog; map: ShotLogMap): ShotView {.raises: [].} =
           " also on row " & $seenShot.getOrDefault(key))
       else:
         seenShot[key] = row
+    if shot.timeUtcUs.isNone:
+      result.dropped.add DroppedRow(row: int32(row), first: -1)
+    else:
+      let us = shot.timeUtcUs.get
+      let first = firstAt.mgetOrPut(us, int32(row))
+      if first != int32(row):
+        result.dropped.add DroppedRow(row: int32(row), first: first)
+      else:
+        result.byTime.add int32(row)
+        if us < latest: ascending = false
+        else: latest = us
     result.rows[row] = shot
+  if not ascending:
+    let rows = addr result.rows
+    result.byTime.sort(proc (a, b: int32): int =
+      cmp(rows[][a].timeUtcUs.get, rows[][b].timeUtcUs.get))
+
+func rowOfTime*(table: ShotView; us: int64): int =
+  ## The row of `table`, rows ascending by time and each with one (a view of the
+  ## shot table), whose time is `us`; -1 when none is.
+  result = binarySearch(table.rows, us,
+    proc (shot: Shot; us: int64): int = cmp(shot.timeUtcUs.get(low(int64)), us))
+
+func logRowOfTime*(log: ShotView; us: int64): int =
+  ## The first row of a shot log's view whose time is `us`; -1 when none is.
+  var (a, b) = (0, log.byTime.len)
+  while a < b:
+    let m = (a + b) shr 1
+    if log.rows[log.byTime[m]].timeUtcUs.get < us: a = m + 1
+    else: b = m
+  result = -1
+  if a < log.byTime.len and log.rows[log.byTime[a]].timeUtcUs.get == us:
+    result = int(log.byTime[a])
+
+func tableRowOf*(table, log: ShotView; logRow: int): int =
+  ## The row of shot table view `table` that row `logRow` of log view `log` is: the
+  ## one with its time. -1 for a row the table does not take (`ShotView.dropped`),
+  ## or whose time the table no longer holds.
+  result = -1
+  if logRow notin 0 ..< log.rows.len or log.rows[logRow].timeUtcUs.isNone: return
+  let us = log.rows[logRow].timeUtcUs.get
+  if log.logRowOfTime(us) == logRow: result = table.rowOfTime(us)

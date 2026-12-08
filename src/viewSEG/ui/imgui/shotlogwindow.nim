@@ -79,8 +79,9 @@ type
     followSeen: bool                  ## an answer has been applied for the log on show
     followRev: int
     followId: int
-    faultRows: seq[int]
+    faultRows: seq[int]               ## grid rows with a problem
     faultText: Table[int, string]
+    boundTable: int64                 ## the shot table's revision bound; -1 for none
     spsOpen: bool                     ## the Export SPS panel is showing
     spsReady: bool                    ## the panel's options have their first values
     spsRevision: SpsRevision
@@ -370,23 +371,40 @@ proc selectEditedCell(data: ptr ImGuiInputTextCallbackData): cint {.cdecl, raise
 proc hasBreak(s: string): bool =
   '\n' in s or '\r' in s
 
+func tableView(st: AppState): ref ShotTableView =
+  ## The shot table when it is the list the grid shows; nil otherwise.
+  let v = st.shotTableView
+  if v != nil and v.view.rows.len > 0: v else: nil
+
+proc gridRowOf(st: AppState; i, logRow: int): int =
+  ## The grid row that is row `logRow` of loaded log `i`: the log's own row, or the
+  ## shot table's when that is the list; -1 when the table does not take the row.
+  let v = tableView(st)
+  if v == nil: logRow else: tableRowOf(v.view, st.shotView(i), logRow)
+
 proc cacheFaults(ui: var ShotLogUi; st: AppState; i: int) =
   ui.faultRows.setLen 0
   ui.faultText.clear()
   if i < 0: return
   for p in st.shotView(i).problems.items:
     if p.row < 0: continue
-    if ui.faultText.hasKey(p.row):
-      ui.faultText[p.row].add "; "
-      ui.faultText[p.row].add p.text
+    let row = st.gridRowOf(i, p.row)
+    if row < 0: continue
+    if ui.faultText.hasKey(row):
+      ui.faultText[row].add "; "
+      ui.faultText[row].add p.text
     else:
-      ui.faultText[p.row] = p.text
-      ui.faultRows.add p.row
+      ui.faultText[row] = p.text
+      ui.faultRows.add row
   ui.faultRows.sort()
 
 proc bindLog(ui: var ShotLogUi; st: AppState; i, rev: int) =
   ## Drops a draft and a filter when the log on show changes, and rebuilds
-  ## the problem rows when the view does.
+  ## the problem rows when the view does, or the shot table.
+  let table = tableView(st)
+  let tableRev = if table != nil: table.revision else: -1'i64
+  let newTable = tableRev != ui.boundTable
+  ui.boundTable = tableRev
   if not ui.bound or ui.boundId != ui.currentId:
     ui.bound = true
     ui.boundId = ui.currentId
@@ -410,6 +428,9 @@ proc bindLog(ui: var ShotLogUi; st: AppState; i, rev: int) =
     ui.resetScan()
     ui.cacheFaults(st, i)
     ui.stopEdit()
+  elif newTable:
+    ui.resetScan()
+    ui.cacheFaults(st, i)
 
 proc sortText(ui: ShotLogUi): string =
   ## The sort as the header marks say it: the columns' names in order, a minus after a
@@ -475,7 +496,7 @@ proc ensureOrder(ui: var ShotLogUi; st: AppState; i, n, rev: int) =
       ui.rank.setLen 0
       inc ui.orderStamp
     return
-  let key = $ui.currentId & "|" & $rev & "|" & ui.sortText
+  let key = $ui.currentId & "|" & $rev & "|" & $ui.boundTable & "|" & $n & "|" & ui.sortText
   if key != ui.sortKey:
     ui.sortKey = key
     let map = st.shotLogMap(i)
@@ -526,11 +547,6 @@ proc refreshDraft(ui: var ShotLogUi; st: AppState; i: int) =
   ui.draftNote = st.shotLogTimeNote(i, ui.draft)
   ui.draftDirty = false
 
-func tableView(st: AppState): ref ShotTableView =
-  ## The shot table when it is the list the grid shows; nil otherwise.
-  let v = st.shotTableView
-  if v != nil and v.view.rows.len > 0: v else: nil
-
 proc gridRows(st: AppState; i: int): int =
   let v = tableView(st)
   if v != nil: v.view.rows.len
@@ -572,18 +588,13 @@ proc gridTime(st: AppState; i, row: int): Option[int64] =
   else: none(int64)
 
 proc fileRowAt(st: AppState; i, row: int): int =
-  ## The loaded log's row with the same time as grid row `row`, or `row` when the two
-  ## lists line up. -1 when that shot is not in this log. A long log is not scanned.
-  if tableView(st) == nil: return row
-  let v = st.shotTableView
-  if v == nil or row < 0 or row >= v.view.rows.len or i < 0: return -1
-  let log = st.shotView(i)
-  if row < log.rows.len and v.view.rows[row].timeUtcUs == log.rows[row].timeUtcUs: return row
-  if v.view.rows[row].timeUtcUs.isNone or log.rows.len > 8192: return -1
-  let us = v.view.rows[row].timeUtcUs.get
-  for j, s in log.rows:
-    if s.timeUtcUs.isSome and s.timeUtcUs.get == us: return j
-  -1
+  ## The loaded log's row that is grid row `row`: the same row, or the first with
+  ## the time of the table's shot. -1 when that shot is not in this log.
+  let v = tableView(st)
+  if v == nil: return row
+  if row notin 0 ..< v.view.rows.len or i < 0 or v.view.rows[row].timeUtcUs.isNone:
+    return -1
+  st.shotView(i).logRowOfTime(v.view.rows[row].timeUtcUs.get)
 
 proc gridFileCell(st: AppState; i, row, col: int): string =
   let fr = fileRowAt(st, i, row)
@@ -1215,7 +1226,9 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
         ui.selected = row
         ui.selectedCol = -1
         result.add ui.chooseRow(st, row)
-      if fault.len > 0: tip(fault)
+      if fault.len > 0:
+        marks.mark("shotlog.fault " & $row)
+        tip(fault)
       for slot, c in shown:
         if igTableSetColumnIndex(cint(2 + slot)):
           igPushID_Int(cint(c))
@@ -1275,26 +1288,44 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; i, width, n: int; t: Theme;
     ui.editOrRefuse(st, i, ui.selected, ui.selectedCol, result)
   igEndChild()
 
+proc problemRow(ui: var ShotLogUi; st: AppState; logRow: int; text: string;
+    marks: var Marks) =
+  ## One line of the Problems tab. Its button shows the grid row that is `logRow` of
+  ## the file; it is off for a row the shot table does not take.
+  let row = if logRow >= 0: st.gridRowOf(st.findShotLog(ui.currentId), logRow) else: -1
+  let line = if logRow >= 0: "row " & $(logRow + 1) else: "log"
+  igBeginDisabled(logRow >= 0 and row < 0)
+  if igButton(line.cstring, ImVec2_c(x: 0, y: 0)) and row >= 0:
+    ui.selected = row
+    ui.scrollTo = row
+    ui.tab = 0
+    ui.forceGrid = true
+  igEndDisabled()
+  if logRow >= 0:
+    marks.mark("shotlog.problem " & $logRow)
+    marks.mark("shotlog.problemat " & $logRow & " " & $row)
+  tip(if logRow >= 0 and row < 0: NotInTableTip else: "Show this row in the grid")
+  igSameLine(0, -1)
+  igTextUnformatted(text.cstring, nil)
+
 proc drawProblems(ui: var ShotLogUi; st: AppState; i: int; t: Theme; marks: var Marks) =
   let list = st.shotView(i).problems
-  if list.items.len == 0:
+  let dropped = if tableView(st) != nil: st.shotView(i).dropped.len else: 0
+  if list.items.len == 0 and dropped == 0:
     dim(EmptyProblems, t)
     marks.mark("shotlog.noproblems")
     return
   if list.count > list.items.len: dim(CappedNote, t)
-  for p in list.items:
-    let line = if p.row >= 0: "row " & $(p.row + 1) else: "log"
-    igPushID_Int(cint(p.row))
-    if igButton(line.cstring, ImVec2_c(x: 0, y: 0)) and p.row >= 0:
-      ui.selected = p.row
-      ui.scrollTo = p.row
-      ui.tab = 0
-      ui.forceGrid = true
+  for k, p in list.items:
+    igPushID_Int(cint(k))
+    ui.problemRow(st, p.row, p.text, marks)
     igPopID()
-    if p.row >= 0: marks.mark("shotlog.problem " & $p.row)
-    tip("Show this row in the grid")
-    igSameLine(0, -1)
-    igTextUnformatted(p.text.cstring, nil)
+  if dropped > ProblemCap: dim(CappedNote, t)
+  for k in 0 ..< min(dropped, ProblemCap):
+    let d = st.shotView(i).dropped[k]
+    igPushID_Int(cint(list.items.len + k))
+    ui.problemRow(st, int(d.row), droppedText(int(d.first)), marks)
+    igPopID()
 
 proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
     marks: var Marks): seq[Command] =
@@ -1315,16 +1346,16 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       if reading: marks.mark("shotlog.reading")
     else:
       let width = st.shotLogWidth(i)
-      let logged = st.shotView(i).rows.len
       let n = gridRows(st, i)
       ui.syncLayout(st, i, width, rev)
       ui.ensureOrder(st, i, n, rev)
       let followLine = ui.noteFollow(st, i, width, n)
       ui.markChosen(st, i, width, n)
-      let problems = st.shotView(i).problems.count
+      var problems = st.shotView(i).problems.count
+      if tableView(st) != nil: problems += st.shotView(i).dropped.len
       let file = st.shotLogSource(i).extractFilename
       let name = if file.len > 0: file else: st.shotLogName(i)
-      var line = shotLogSummary(name, logged, width, problems, where)
+      var line = shotLogSummary(name, n, width, problems, where)
       if st.inProject and st.project.readOnly:
         line.add " · "
         line.add ReadOnlyShotLog
