@@ -1,7 +1,10 @@
 ## The map's Colour by, on a small spread (`mapSps`) whose project store holds station
 ## figures: faults colour the receivers, a component changes which station is highest,
 ## a source station's mean RMS is the summed RMS over the summed count, and another
-## connection's commit recolours the tooltip.
+## connection's commit recolours the tooltip. Hiding the Preplot leaves no disc, and the
+## same sources loaded again at other places after the copy are drawn there, coloured
+## (broken once: the discs were made again only when the copy's generation moved, so
+## stage 20 still found the hidden source's disc).
 ##
 ## Needs a display.
 
@@ -70,6 +73,9 @@ proc main*() =
     let (x102, y102) = mapRcv(0, 1)
     let (x103, y103) = mapRcv(0, 2)
     let (sx, sy) = mapSrc(0, 0)
+    const North = 30.0
+    let moved = fx.mapSpsNorth(North)
+    var surveyAt = 0
     proc zoom(f: FrameInfo; x, y: float64) =
       var v = f.mapWindow.mapShown
       v.centre = mapPoint(x, y)
@@ -184,6 +190,32 @@ proc main*() =
       of 19:
         f.moveMouse(f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(sx, sy)))
         if f.says("mean RMS 4.4 (5 samples)"):
+          var s = f.core.settings
+          s.map.hiddenGroups.incl mgPreplot
+          f.apply Command(kind: ckSettings, settings: s)
+          f.moveMouse(vec2(5, 5)) # (the hover's ring would cover the disc)
+          next()
+      of 20:
+        # the Preplot hidden: no disc stays where the source was
+        if wait > 6 and mgPreplot in f.core.settings.map.hiddenGroups and
+            not f.nearColour(sx, sy, ColourHigh):
+          var s = f.core.settings
+          s.map.hiddenGroups.excl mgPreplot
+          f.apply Command(kind: ckSettings, settings: s)
+          next()
+      of 21:
+        if wait > 4 and f.nearColour(sx, sy, ColourHigh):
+          surveyAt = f.core.survey.revision
+          f.apply Command(kind: ckLoadSurvey, paths: @[moved])
+          next()
+      of 22:
+        # the same stations loaded at other places after the copy: drawn there, coloured
+        if f.core.survey.revision != surveyAt and wait > 4:
+          f.zoom(sx, sy + North)
+          next()
+      of 23:
+        if wait > 4 and f.nearColour(sx, sy + North, ColourHigh) and
+            not f.nearColour(sx, sy, ColourHigh):
           next()
           f.stop()
       else:
@@ -193,7 +225,7 @@ proc main*() =
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
       onFrame: onFrame))
     doAssert code == 0 and failed.len == 0, failed & " (exit " & $code & ", stage " & $stage & ")"
-    doAssert stage == 20, "stopped at stage " & $stage
+    doAssert stage == 24, "stopped at stage " & $stage
     echo "tguijobcountmap: ok"
 
 when isMainModule:

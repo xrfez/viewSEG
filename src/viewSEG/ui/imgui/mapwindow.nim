@@ -117,6 +117,13 @@ type
   MapAskKind = enum
     maNone, maFit, maZoomIn, maZoomOut
 
+  ColourKey = object
+    ## What the Colour by discs were made from (`colourKey`).
+    gen, survey: int
+    by: ColourBy
+    side, component: int
+    layers: seq[int] ## the survey layers of the coloured side drawn
+
   MapUi* = object
     ## The map window's own state between frames.
     renderer: MapRenderer
@@ -239,7 +246,7 @@ type
     colourBy: ColourBy ## Colour by, for this window only (not a saved setting)
     colourSide: int ## 0 receivers, 1 sources
     colourComponent: int = -1 ## -1 all traces, else 0..3
-    colourBuilt: int ## the `MapCounts` generation last uploaded
+    colourBuilt: ColourKey ## what the discs last uploaded were made from
     colourPts: seq[MapPoint]
     colourInk: seq[Rgba]
     toleranceBuf: array[24, char] ## the position filter's tolerance as typed
@@ -2068,11 +2075,21 @@ proc drawFoldLegend(mu: var MapUi; st: AppState; pos, size: ImVec2_c;
     high.cstring, nil)
   marks.markRect("map.fold legend", lo, hi)
 
+proc colourKey(mu: MapUi; st: AppState; layers: openArray[MapLayerView]): ColourKey =
+  ## What the Colour by discs are made from: the copy, the survey, the question and the
+  ## survey layers of the coloured side drawn now (a layer or its group hidden drops it).
+  let role = colourRole(mu.colourSide)
+  result = ColourKey(gen: st.mapCounts.generation, survey: st.survey.revision,
+    by: mu.colourBy, side: mu.colourSide, component: mu.colourComponent)
+  for l in layers:
+    if l.shown and l.key.kind == mlSurveyFile and l.role == role: result.layers.add int(l.layer)
+
 proc uploadColour(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]) =
-  ## Uploads the station-colour discs when the copy changed. No-data where unmeasured.
-  let gen = st.mapCounts.generation
-  if gen == mu.colourBuilt: return
-  mu.colourBuilt = gen
+  ## Uploads the station-colour discs when anything they are made from changed
+  ## (`colourKey`). No-data where unmeasured.
+  let key = mu.colourKey(st, layers)
+  if mu.colourBuilt == key: return
+  mu.colourBuilt = key
   mu.colourPts.setLen 0
   mu.colourInk.setLen 0
   let role = colourRole(mu.colourSide)

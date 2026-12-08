@@ -791,6 +791,20 @@ proc mapSpsFar*(fx: Fixtures; east = 60_000.0): tuple[s, r: string] =
     let log = writeSps(f, path)
     doAssert log.len == 0, $log
 
+proc mapSpsNorth*(fx: Fixtures; north: float64): string =
+  ## `mapSps`'s S file with every source `north` metres further north: the same
+  ## stations at other places, for a survey loaded again.
+  result = fx.dir / ("mapnorth" & $int(north) & ".s")
+  if fileExists(result): return
+  var s = SpsFile(headers: @[SpsHeader(code: "00", description: "SPS format version num.",
+    data: "SPS 2.1;")])
+  for i, line in MapSrcLines:
+    for k in 0 ..< MapSrcPoints:
+      let (x, y) = mapSrc(i, k)
+      s.points.add spsPoint(pkSource, line, 1001 + float64(k), x, y + north)
+  let log = writeSps(s, result)
+  doAssert log.len == 0, $log
+
 proc mapSps*(fx: Fixtures): tuple[s, r: string] =
   ## An S and an R file (SPS 2.1, grid units metres) of a small 3D land
   ## spread: receiver lines running east, source lines running north across
