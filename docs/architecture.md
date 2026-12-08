@@ -1186,7 +1186,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   in an earlier version are in the program's own database and are not shown in the project;
   they are shown with no project open. Edits made with no project are not brought into a new
   project. A records database written by an older version, the user's or a project's, is
-  renamed aside beside itself and a new empty one starts; it is not converted in place. A project that cannot be written is refused before it opens.
+  renamed aside beside itself and a new empty one starts; it is not converted in place. So
+  is one whose version is current but that lacks a table, column, index or trigger of it
+  (`schemaGaps`, judged after the open). A project that cannot be written is refused before it opens.
   A file this process already holds is not judged again. A header that cannot be read is
   not called older.
   A content is a row (`content`: its size, the XXH64

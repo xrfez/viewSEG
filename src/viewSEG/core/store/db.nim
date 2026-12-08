@@ -975,6 +975,44 @@ proc integrityCheck*(db: Database; limit = 100): seq[string] =
     if line != "ok":
       result.add line
 
+proc schemaGaps*(db: Database; migrations: openArray[string]): seq[string] =
+  ## What `migrations` define that `db` lacks: a table, index, trigger or view by its
+  ## name, a column as `table.column`, in the order the steps make them. Empty when
+  ## `db` holds all of it (it may hold more). The steps run on a private in-memory
+  ## database, never on `db` and never on a file. A database whose version says
+  ## current but that an earlier build of the same step made shows here.
+  var h: Sqlite3 = nil
+  let rc = sqlite3_open_v2(":memory:", addr h, SQLITE_OPEN_READWRITE or
+    SQLITE_OPEN_CREATE or SQLITE_OPEN_FULLMUTEX, nil)
+  var made = Database(h: h)
+  if rc != SQLITE_OK:
+    fail(h, rc, "open the reference schema")
+  for step in migrations:
+    made.exec step
+  let names = made.prepare("SELECT type, name FROM sqlite_schema WHERE type IN " &
+    "('table', 'index', 'trigger', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY rowid")
+  let columns = made.prepare("SELECT name FROM pragma_table_info(?1)")
+  let has = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = ?1 AND name = ?2")
+  let hasColumn = db.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")
+  while names.step():
+    let kind = names.columnText(0)
+    let name = names.columnText(1)
+    has.reset()
+    has.bindText(1, kind)
+    has.bindText(2, name)
+    if not has.step():
+      result.add name
+    elif kind == "table":
+      columns.reset()
+      columns.bindText(1, name)
+      while columns.step():
+        let column = columns.columnText(0)
+        hasColumn.reset()
+        hasColumn.bindText(1, name)
+        hasColumn.bindText(2, column)
+        if not hasColumn.step():
+          result.add name & "." & column
+
 when defined(windows):
   from std/winlean import nil
 else:

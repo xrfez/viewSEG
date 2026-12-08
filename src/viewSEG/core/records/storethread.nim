@@ -53,8 +53,10 @@
 ## for it is answered `akUnavailable` at once, never queued behind it. Open runs on
 ## this thread (it may wait up to 30 s on a busy file). A writable database from
 ## an older schema, the user's or a project's, is renamed aside before that open,
-## and a new empty one starts; a newer one is left for `db.open` to refuse. A
-## read-only open is not renamed. A `StoreBusy` while
+## and a new empty one starts; a newer one is left for `db.open` to refuse. One of
+## the current version that lacks a table, column, index or trigger of it (an
+## earlier build of the same step made it) is closed and renamed aside the same way
+## after the open. A read-only open is not renamed. A `StoreBusy` while
 ## creating a new file (two programs making it at once) is tried again a few times.
 ##
 ## **Links.** A `StoreLink` (`link`) is a copyable handle a job's closure carries to
@@ -350,6 +352,29 @@ proc freeOldName(dir: string; version: int): string =
           break
     if not taken: return path
 
+proc putAside(w: var Worker; s: var Slot; version: int; lacking: string): bool =
+  ## Renames the closed database of `s`, written at schema `version`, aside and
+  ## says so; true when it was. `lacking` names what of that schema it lacks ("" for
+  ## an older version). A failure leaves the file and marks the slot unavailable.
+  let what = "schema " & $version & (if lacking.len > 0: ", without " & lacking else: "")
+  let aside = freeOldName(s.path.parentDir, version)
+  if aside.len == 0:
+    s.state = ssUnavailable
+    s.why = "the records database was made by an older version (" & what &
+      ") and could not be set aside (no free name), so it is not used"
+    return false
+  try:
+    discard fs.setAsideClosedDb(s.path, aside, moveSides = true)
+  except CatchableError as e:
+    s.state = ssUnavailable
+    s.why = "the records database was made by an older version (" & what &
+      ") and could not be set aside (" & e.msg & "), so it is not used"
+    return false
+  w.say("The records database was made by an older version (" & what &
+    "). The old file is now at " & aside &
+    ". Records are read again as files are opened.")
+  true
+
 proc retireOlder(w: var Worker; s: var Slot; mode: DatabaseMode): bool =
   ## True when the open should go on. A writable database from an older schema,
   ## the user's or a project's, is renamed aside first (a new empty one then
@@ -364,23 +389,7 @@ proc retireOlder(w: var Worker; s: var Slot; mode: DatabaseMode): bool =
     s.why = "the records database may be from an older version and could not be " &
       "read, so it is not used"
     return false
-  let version = looked.version
-  let aside = freeOldName(s.path.parentDir, version)
-  if aside.len == 0:
-    s.state = ssUnavailable
-    s.why = "the records database was made by an older version (schema " & $version &
-      ") and could not be set aside (no free name), so it is not used"
-    return false
-  try:
-    discard fs.setAsideClosedDb(s.path, aside, moveSides = true)
-  except CatchableError as e:
-    s.state = ssUnavailable
-    s.why = "the records database was made by an older version (schema " & $version &
-      ") and could not be set aside (" & e.msg & "), so it is not used"
-    return false
-  w.say("The records database was made by an older version (schema " & $version &
-    "). The old file is now at " & aside &
-    ". Records are read again as files are opened.")
+  result = w.putAside(s, looked.version, "")
 
 proc openOnce(s: var Slot; mode: DatabaseMode; code: var int): bool =
   try:
@@ -392,6 +401,32 @@ proc openOnce(s: var Slot; mode: DatabaseMode; code: var int): bool =
   except CatchableError as e:
     code = 0
     s.why = e.msg
+
+proc lacking(s: var Slot): string =
+  ## The first table, column, index or trigger of the current schema the opened
+  ## database lacks, "" when it holds them all. A database an earlier build of
+  ## the same step made has the current version and not all of it.
+  try:
+    let gaps = s.db.schemaGaps(Migrations)
+    if gaps.len > 0: gaps[0] else: ""
+  except StoreError as e:
+    "its schema (" & e.msg & ")"
+
+proc retireIncomplete(w: var Worker; s: var Slot; mode: DatabaseMode; code: var int): bool =
+  ## True when the opened database of `s` holds the whole current schema, or when
+  ## it did not and was set aside (as an older one is, D305) and a new one opened
+  ## in its place. A read-only one is not renamed: it is closed and not used.
+  let gap = s.lacking
+  if gap.len == 0:
+    return true
+  s.db.close()
+  if mode != dmReadWrite:
+    s.why = "the records database was made by an older version (schema " &
+      $Migrations.len & ", without " & gap & ") and is open read-only, so it is not used"
+    return false
+  if not w.putAside(s, Migrations.len, gap):
+    return false
+  openOnce(s, mode, code)
 
 proc quitting(w: Worker): bool =
   withLock w.d.lock:
@@ -425,6 +460,8 @@ proc openStore(w: var Worker; q: Queued) =
         sleep OpenRetryMs
       else:
         break
+  if opened:
+    opened = w.retireIncomplete(s, q.req.mode, code)
   if opened:
     s.state = if q.req.mode == dmReadOnly: ssReadOnly else: ssReady
     s.why = ""

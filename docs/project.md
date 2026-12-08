@@ -186,6 +186,9 @@ is written there. One written by an older version of the program is renamed besi
 `records-old-schema-<version>-2.vsdb` when that exists; its `-wal`, `-shm` and `-journal`
 go with it) and a new empty database starts. The log says once that it was an older
 version, where the old file is, and that records are read again as files are opened. A
+database whose version number is current but that lacks a table, column, index or trigger
+of that version (an earlier build of the same version made it) counts as older: it is renamed
+the same way, the log naming what it lacks, and a folder copy of one is not imported. A
 database from a newer version is not renamed and not opened. A file this process already
 holds is not judged again. A header that cannot be read is not called older; the
 open says why the file could not be used. A rename that cannot be made leaves the old file

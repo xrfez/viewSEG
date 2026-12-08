@@ -207,6 +207,10 @@ proc inspectCopy*(path: string; projectId = ""): CopyReading =
     try:
       if not c.quickCheck:
         return reading(cpDamaged, "the database fails its check")
+      let gaps = c.schemaGaps(Migrations)
+      if gaps.len > 0:
+        return reading(cpOlder, "written by an older version of the program (schema " &
+          $version & ", without " & gaps[0] & "); it is left as it is")
       let m = c.readTravelMeta
       if m.unreadable != {}:
         return reading(cpDamaged, "rows of the meta cannot be read")

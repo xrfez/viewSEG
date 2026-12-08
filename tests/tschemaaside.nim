@@ -3,7 +3,8 @@
 ## starts. The log says so once. A newer database is not renamed.
 ## The user's own database is set aside the same way when no project is open. A failed
 ## rename leaves the old file. A real database of the step before the shot table was
-## keyed by time is set aside once over two opens, and the new one starts empty.
+## keyed by time is set aside once over two opens, and the new one starts empty. So is
+## one of the current version that lacks a table of it.
 ##
 ## Seen to fail: with the open still migrating an older file in place, the reopen said
 ## "table meta already exists" and did not set the file aside. With `retireOlder`
@@ -11,7 +12,9 @@
 ## not set it aside. With a header that could not be read taken as an older database,
 ## a second read-write open of a file this process already holds was refused
 ## ("may be from an older version") and nothing was read back. Without schema step 4 the
-## step-3 file was opened as current ("The old file is now at" said 0 times).
+## step-3 file was opened as current ("The old file is now at" said 0 times). Without
+## the check of the opened schema, "a step-4 database without job_owner_file was opened
+## as current".
 
 import std/[algorithm, os, sequtils, strutils]
 import viewSEG/core/inbox
@@ -412,6 +415,31 @@ proc main*() =
         doAssert st.step()
         doAssert st.columnInt(0) == 0, "the old shot rows came across"
         doAssert st.columnInt(1) == 1, "the new database has no time key"
+      finally:
+        fresh.close()
+
+    block stepFourIncomplete:
+      # the current version, made by an earlier build of step 4 (no `job_owner_file`)
+      let dir = fx.dir / "stepfour"
+      createDir(dir)
+      let db = dir / RecordsFile
+      block:
+        var old = open(db, RecordsAppId, Migrations)
+        old.exec "DROP TABLE job_owner_file"
+        old.close()
+      doAssert userVersion(db) == Migrations.len
+      let first = secondOpen(db)
+      doAssert first.state == ssReady, first.why
+      doAssert first.said.count("The old file is now at") == 1,
+        "a step-4 database without job_owner_file was opened as current: " & first.said
+      doAssert "without job_owner_file" in first.said, first.said
+      doAssert asideNames(dir) == @[oldSchemaName(Migrations.len, 1)], $asideNames(dir)
+      let second = secondOpen(db)
+      doAssert second.state == ssReady, second.why
+      doAssert "older" notin second.said, second.said
+      var fresh = open(db, RecordsAppId, Migrations)
+      try:
+        doAssert fresh.schemaGaps(Migrations).len == 0, $fresh.schemaGaps(Migrations)
       finally:
         fresh.close()
 

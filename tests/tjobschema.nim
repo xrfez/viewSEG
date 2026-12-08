@@ -6,7 +6,8 @@
 ## refuse a duplicate time, role, name or station. Deleting a shot removes its
 ## cells and parts; deleting a catalogued column removes its cells; deleting a grid
 ## removes its bins. Four components, fractional errors, a count above 32 bits, a
-## negative time and NULL against zero read back as written.
+## negative time and NULL against zero read back as written. `schemaGaps` names a
+## table and a column of the current steps a database lacks.
 ##
 ## Seen to fail: with no second migration step, a new database has no
 ## `job_source` (`SELECT count(*) FROM sqlite_schema WHERE name = 'job_source'`
@@ -17,7 +18,8 @@
 ## was accepted". Without the two selection columns `job_meta` lacks them. With the
 ## 0/1 check on `selection_complete` removed a flag of 2 committed; without `NOT NULL`
 ## on `selection_files` or on `selection_complete` a NULL committed. Without
-## `job_owner_file` "job_owner_file is absent or not strict".
+## `job_owner_file` "job_owner_file is absent or not strict". Without the column
+## check of `schemaGaps`, "a missing column was not named".
 
 import std/[options, os, strutils]
 import viewSEG/core/store/db
@@ -333,6 +335,19 @@ proc main*() =
         "a removed content left its owner link"
       doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE content_id = " & $a) == 1,
         "removing one content dropped another owner's file"
+
+    block lacking:
+      # what the current steps define and a database lacks, by name
+      let path = dir / "gaps.vsdb"
+      var g = open(path, RecordsAppId, Migrations)
+      doAssert g.schemaGaps(Migrations).len == 0, $g.schemaGaps(Migrations)
+      g.exec "ALTER TABLE job_receiver DROP COLUMN reset_rev"
+      g.exec "DROP TABLE job_reached"
+      let gaps = g.schemaGaps(Migrations)
+      doAssert "job_reached" in gaps, "a missing table was not named: " & $gaps
+      doAssert "job_receiver.reset_rev" in gaps, "a missing column was not named: " & $gaps
+      doAssert gaps.len == 2, $gaps
+      g.close()
   finally:
     removeDir(dir)
   echo "tjobschema: ok"

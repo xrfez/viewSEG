@@ -255,6 +255,18 @@ proc main*() =
       doAssert names(fetched) == listing and readFile(path) == bytes
       removeFile(path)
 
+    block incomplete_copy_is_held:
+      # the current version, made by an earlier build of the step: a table is missing
+      let path = fetched / "incomplete.vsdb"
+      copyFile(fetched / "incoming-1.vsdb", path)
+      tweak(path, "DROP TABLE job_owner_file")
+      let bytes = readFile(path)
+      let r = inspectCopy(path)
+      doAssert r.problem == cpOlder, "a copy without job_owner_file: " & $r.problem
+      doAssert "without job_owner_file" in r.words, r.words
+      doAssert readFile(path) == bytes
+      removeFile(path)
+
     block real_wal_beside_a_copy:
       # a write-ahead database with a change not yet checkpointed: its -wal is real
       let live = tempFolder("live")
