@@ -4,9 +4,9 @@
 ## A shot gather owns its shot's source row, a sliced receiver gather its
 ## receiver row. The rows on the other side that the file reaches are its
 ## destinations. A file is recognised by its confirmed content id, never by its
-## path or its counts.
+## path or its counts, and an owner row by the set of files it was counted from.
 
-import std/[options, tables]
+import std/tables
 import jobcounterrors, jobcountrows, queries
 import ../components
 
@@ -28,8 +28,8 @@ type
   JobFileClass* = enum ## A file against the owner row it names.
     jfcNew,            ## the row holds no file of its own
     jfcDuplicate,      ## these bytes are already in
-    jfcReplace,        ## other bytes, overwriting
-    jfcAppend          ## other bytes, appended: the row now mixes files
+    jfcReplace,        ## the first file of an add that lacks a file the row holds
+    jfcAppend          ## other bytes, added to the files the row holds
 
   JobFoldAction* = enum
     jfaSkip,   ## the bins stay
@@ -69,32 +69,50 @@ func destinationSwitch*(kind: JobGatherKind; switches: JobSwitches): JobSwitch =
   ## The switch of the other side.
   if kind == jgkShot: switches.receivers else: switches.sources
 
-func decide*(kind: JobGatherKind; switches: JobSwitches; stored: Option[ContentId];
-    file: ContentId; taken = false; freshFold = false; reached = false): JobDecision =
-  ## `stored` is the content the owner row was last counted from, none for a row
-  ## that holds no file of its own (even if the other side filled it). `file` is
-  ## the confirmed id of the file being added. `taken`: this selection has
-  ## already counted these bytes for this owner. `reached`: an earlier file of
-  ## this selection already counted other bytes for this owner, so this file adds
-  ## and a gather split over files counts every part. `freshFold`: the selection
-  ## is rebuilding the fold from empty, so each file's bins go in once, known or not.
-  if taken:
+func within(ids, others: openArray[ContentId]; file: ContentId): bool =
+  ## Every one of `ids` is `file` or one of `others`.
+  for id in ids:
+    if id != file and id notin others:
+      return false
+  true
+
+func decide*(kind: JobGatherKind; switches: JobSwitches; stored, adding: openArray[ContentId];
+    file: ContentId; earlier: openArray[ContentId] = []; freshFold = false): JobDecision =
+  ## What `file` does for one owner row, from the whole set of the add. `stored`
+  ## is every file the row's counts came from, empty for a row that holds no
+  ## file of its own (even if the other side filled it). It may be read before
+  ## the add or between two of its files: both give the same decisions. `adding`
+  ## is every file this add holds for the owner and `earlier` those of them
+  ## already decided, counted or skipped. All are confirmed content ids, in any
+  ## order. `freshFold`: the selection is rebuilding the fold from empty, so each
+  ## file's bins go in once, known or not.
+  ##
+  ## Bytes decided earlier in the add are skipped whole. Under append a stored
+  ## file is skipped and any other is added to the row. Under overwrite the
+  ## files of the add sum up and that sum is what the row ends as (D472, D475).
+  ## When the add holds every stored file, those are skipped and only the new
+  ## ones are added, without a debit. When it lacks one, the first file decided
+  ## replaces the row, the old share comes off once, and the rest are added,
+  ## stored bytes among them.
+  if file in earlier:
     return JobDecision(class: jfcDuplicate)
   let owned = ownerSwitch(kind, switches)
   let other = destinationSwitch(kind, switches)
-  let later = reached and owned == jswOverwrite
-  let write = if owned == jswOverwrite and not later: jraSet else: jraAdd
-  if stored.isNone and not later:
-    result = JobDecision(class: jfcNew, owner: write, destinations: true, fold: jfaAdd)
-  elif stored.isSome and stored.get == file:
+  let opened = earlier.len > 0
+  # The row's own files stay in it: nothing replaces them.
+  let kept = owned == jswAppend or stored.within(adding, file)
+  if kept and file in stored:
     # Only an overwrite of the other side reads known bytes again, to repair it.
     result = JobDecision(class: jfcDuplicate, destinations: other == jswOverwrite)
-  elif owned == jswOverwrite and not later:
+  elif stored.len == 0 and not opened:
+    result = JobDecision(class: jfcNew, owner: (if owned == jswOverwrite: jraSet else: jraAdd),
+      destinations: true, fold: jfaAdd)
+  elif kept or opened:
+    result = JobDecision(class: jfcAppend, owner: jraAdd, destinations: true, fold: jfaAdd)
+  else:
     # Destinations that are overwritten lose the old share with their reset.
     result = JobDecision(class: jfcReplace, owner: jraSet, destinations: true,
       debit: other == jswAppend, fold: jfaReplace)
-  else:
-    result = JobDecision(class: jfcAppend, owner: jraAdd, destinations: true, fold: jfaAdd)
   if freshFold:
     result.fold = jfaAdd
 

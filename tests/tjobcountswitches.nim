@@ -5,19 +5,37 @@
 ## accepted; a share was told exact with other calls, with an error or from a
 ## total that is not one per call; a share was split over the expected slots
 ## instead of the calls; a second different file of an overwrite selection
-## replaced the owner; a call with no bin was dropped from the fold;
+## replaced the owner; a stored file was skipped although the add lacked
+## another file of its row; a new file replaced a row whose files the add all
+## holds; the second file of a new or replacing add set the row again; a file
+## left out of the list of its add made a replacement; a call with no bin was
+## dropped from the fold;
 ## a fold change was not netted or listed nothing; a sum
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
 
-import std/[assertions, options, tables]
+import std/[algorithm, assertions, tables]
 import viewSEG/core/components
 import viewSEG/core/qualityreport
 import viewSEG/core/records/[jobcounterrors, jobcountrows, jobcountswitches]
-from viewSEG/core/records/queries import ContentId
+from viewSEG/core/records/queries import ContentId, `==`, `$`
 
 const
   Old = ContentId(7)
   New = ContentId(8)
+  X = ContentId(1) ## day 1 of a receiver
+  B = ContentId(2) ## day 2
+  C = ContentId(3)
+  Y = ContentId(4)
+  Ids = [X, B, C, Y]
+
+type
+  Files = array[4, int] ## How many times each of `Ids` is counted in.
+
+  Model = object         ## One owner row and the rows of the other side it calls.
+    row, others: Files
+    held: seq[ContentId] ## the files the store holds for the owner
+    reached: bool        ## an earlier file of the add reached the other side
+    debits: int
 
 func row(expected, loaded: int64; rms = 0.0): JobCountRow =
   ## A one-component row: each loaded station gave one live trace.
@@ -30,6 +48,32 @@ func row(expected, loaded: int64; rms = 0.0): JobCountRow =
 func after(stored: JobStoredRow; action: JobRowAction; incoming: JobCountRow;
     share = JobShare()): JobStoredRow =
   stored.applied(rowChange(stored, action, incoming, share))
+
+func only(i: int): Files =
+  result[i] = 1
+
+proc take(m: var Model; other: JobSwitch; i: int; d: JobDecision) =
+  ## Commit file `i` of `Ids` the way its decision says.
+  let before = m.row
+  case d.owner
+  of jraKeep:
+    discard
+  of jraSet:
+    m.row = only(i)
+    m.held = @[Ids[i]]
+  of jraAdd:
+    inc m.row[i]
+    m.held.add Ids[i]
+  if d.debit:
+    inc m.debits
+    for j, n in before:
+      m.others[j] -= n
+  if d.destinations:
+    case destinationAction(other, inFile = true, m.reached)
+    of jraKeep: discard
+    of jraSet: m.others = only(i)
+    of jraAdd: inc m.others[i]
+    m.reached = true
 
 proc main*() =
   block everyFieldHasAnError:
@@ -55,38 +99,110 @@ proc main*() =
           let write = if owned == jswOverwrite: jraSet else: jraAdd
           doAssert ownerSwitch(kind, switches) == owned
           doAssert destinationSwitch(kind, switches) == other
-          doAssert decide(kind, switches, none(ContentId), New) ==
+          doAssert decide(kind, switches, [], [New], New) ==
             JobDecision(class: jfcNew, owner: write, destinations: true, fold: jfaAdd)
           # The same bytes: only an overwrite of the other side repairs from them.
-          doAssert decide(kind, switches, some(Old), Old) ==
+          doAssert decide(kind, switches, [Old], [Old], Old) ==
             JobDecision(class: jfcDuplicate, destinations: other == jswOverwrite)
           # Other bytes, whatever their counts.
-          let changed = decide(kind, switches, some(Old), New)
+          let changed = decide(kind, switches, [Old], [New], New)
           if owned == jswOverwrite:
             doAssert changed == JobDecision(class: jfcReplace, owner: jraSet,
               destinations: true, debit: other == jswAppend, fold: jfaReplace)
           else:
             doAssert changed == JobDecision(class: jfcAppend, owner: jraAdd,
               destinations: true, fold: jfaAdd)
-          doAssert decide(kind, switches, some(Old), Old, taken = true) ==
+          doAssert decide(kind, switches, [Old], [Old], Old, earlier = [Old]) ==
             JobDecision(class: jfcDuplicate), "consumed once in a selection"
-          doAssert decide(kind, switches, some(Old), Old, freshFold = true).fold == jfaAdd
-          doAssert decide(kind, switches, some(Old), New, freshFold = true).fold == jfaAdd
+          doAssert decide(kind, switches, [Old], [Old], Old, freshFold = true).fold == jfaAdd
+          doAssert decide(kind, switches, [Old], [New], New, freshFold = true).fold == jfaAdd
 
-  block laterFileAdds:
-    # A gather split over two files, one overwrite selection: the second adds.
+  block fileSets:
+    # One receiver over several files, the default switches (R overwrite, S append).
+    let switches = defaultSwitches(jgkReceiver)
+    let skip = JobDecision(class: jfcDuplicate)
+    let add = JobDecision(class: jfcAppend, owner: jraAdd, destinations: true, fold: jfaAdd)
+    let replace = JobDecision(class: jfcReplace, owner: jraSet, destinations: true, debit: true,
+      fold: jfaReplace)
+    # Day 1 is loaded and the folder of both days is added, in either order.
+    doAssert decide(jgkReceiver, switches, [X], [X, B], X) == skip, "day 1 is read again"
+    doAssert decide(jgkReceiver, switches, [X], [X, B], B, earlier = [X]) == add,
+      "day 2 replaces day 1"
+    doAssert decide(jgkReceiver, switches, [X], [X, B], B) == add, "day 2 first replaces day 1"
+    doAssert decide(jgkReceiver, switches, [X], [X, B], X, earlier = [B]) == skip,
+      "day 1 is added twice"
+    for file in [X, B]:
+      doAssert decide(jgkReceiver, switches, [X, B], [B, X], file) == skip,
+        "the same set is counted again"
+    for file in [X, B]:
+      doAssert decide(jgkReceiver, switches, [X, B], [X, B, C], file) == skip
+    doAssert decide(jgkReceiver, switches, [X, B], [X, B, C], C) == add, "a grown set is not added to"
+    doAssert decide(jgkReceiver, switches, [X, B], [B], B) == replace,
+      "a part of the stored set alone is skipped as known"
+    # The add lacks a stored file: the first decided replaces, whichever it is.
+    for (first, second) in [(X, B), (B, X)]:
+      doAssert decide(jgkReceiver, switches, [X, Y], [X, B], first) == replace
+      for stored in [@[X, Y], @[first]]:
+        doAssert decide(jgkReceiver, switches, stored, [X, B], second, earlier = [first]) == add,
+          "the second file of a replacing add replaces again or is skipped"
+    doAssert decide(jgkReceiver, switches, [], [X, B], B, earlier = [X]) == add,
+      "the second file of a new owner sets it again"
+    doAssert decide(jgkReceiver, switches, [X, B], [X], B) == skip,
+      "the file does not count as one of its add"
+
+  block everyOrder:
+    # Every stored set against every add, in every order, with the stored set
+    # read once before the add or again before each file.
     for kind in JobGatherKind:
-      let switches = defaultSwitches(kind)
-      let second = decide(kind, switches, some(Old), New, reached = true)
-      doAssert second == JobDecision(class: jfcAppend, owner: jraAdd,
-        destinations: true, fold: jfaAdd),
-        "a later file of an overwrite selection replaces the owner"
-      doAssert decide(kind, switches, some(Old), Old, reached = true).class == jfcDuplicate,
-        "known bytes are counted again"
-      doAssert decide(kind, switches, none(ContentId), New, reached = true).owner == jraAdd,
-        "a later file sets an owner the selection already opened"
-      let first = decide(kind, switches, some(Old), New)
-      doAssert first.class == jfcReplace and first.owner == jraSet
+      for receivers in JobSwitch:
+        for sources in JobSwitch:
+          let switches = JobSwitches(receivers: receivers, sources: sources)
+          let owned = ownerSwitch(kind, switches)
+          let other = destinationSwitch(kind, switches)
+          for storedMask in 0 ..< 8:
+            for addMask in 1 ..< 16:
+              var stored, adding: seq[ContentId]
+              var order: seq[int]
+              var start, added: Files
+              var lacks = false
+              for i in 0 ..< 4:
+                let inAdd = (addMask shr i and 1) == 1
+                if inAdd:
+                  adding.add Ids[i]
+                  order.add i
+                  added[i] = 1
+                if (storedMask shr i and 1) == 1:
+                  stored.add Ids[i]
+                  start[i] = 1
+                  if not inAdd: lacks = true
+              var both = added
+              for i, n in start:
+                both[i] = max(both[i], n)
+              while true:
+                let where = $kind & " " & $switches & " stored " & $stored & " order " & $order
+                var decisions: array[bool, seq[JobDecision]]
+                for live in [false, true]:
+                  var m = Model(row: start, others: start, held: stored)
+                  var earlier: seq[ContentId]
+                  for i in order:
+                    let d = decide(kind, switches, (if live: m.held else: stored), adding, Ids[i],
+                      earlier)
+                    decisions[live].add d
+                    m.take(other, i, d)
+                    earlier.add Ids[i]
+                  if owned == jswOverwrite:
+                    doAssert m.row == added, "the row is not the sum of the add: " & where
+                  else:
+                    doAssert m.row == both, "an appended row lost or repeated a file: " & where
+                  if other == jswOverwrite:
+                    doAssert m.others == added, "the reset side is not the add: " & where
+                  else:
+                    doAssert m.others == m.row, "the other side differs from the row: " & where
+                  doAssert m.debits == ord(owned == jswOverwrite and other == jswAppend and lacks),
+                    "the old share does not come off once: " & where
+                doAssert decisions[false] == decisions[true],
+                  "the stored set read before the add decides otherwise: " & where
+                if not order.nextPermutation: break
 
   block reach:
     doAssert destinationAction(jswOverwrite, inFile = false, reached = false) == jraKeep

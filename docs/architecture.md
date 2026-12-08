@@ -120,12 +120,14 @@ Nothing calls it yet.
 ## Job count switches
 
 `core/records/jobcountswitches` says what one file does to the stored rows, from the two
-append or overwrite switches and the confirmed content id, and gives the changes as signed
-values. A shot gather owns its source row, a sliced receiver gather its receiver row. Bytes
-already counted are skipped, except that an overwrite of the other side reads them again to
-repair it. Such an overwrite resets a row at its first reach in a selection and leaves rows
-it never reaches. A second different file for the same owner in that selection adds to the
-first, so a gather split over files counts every part. When other bytes replace an owner, the
+append or overwrite switches, the files the owner row was counted from and the files the add
+holds for that owner (confirmed content ids), and gives the changes as signed values. A shot
+gather owns its source row, a sliced receiver gather its receiver row. Bytes already counted
+are skipped, except that an overwrite of the other side reads them again to repair it. Such
+an overwrite resets a row at its first reach in a selection and leaves rows it never reaches.
+The files one add holds for an owner sum up, in any order: when the add holds every file the
+row was counted from, only the new ones are added, and when it lacks one, the first file
+replaces the row and the rest are added. When other bytes replace an owner, the
 old file's share comes off the appended rows and fold bins in full, not clamped to what a row
 holds: exactly where the totals determine it, otherwise as whole units spread over the calls
 it is given, so those calls add back to the owner, with the rate added to the errors.
