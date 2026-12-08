@@ -165,7 +165,8 @@ the part that cannot be told goes to the errors beside them (D323), so a void an
 restore give the same counts. The shot's own row keeps its figures; Missing and Quality count
 valid shots when they are read. A shot never counted moves nothing, and a new shot at a
 removed shot's time starts with no counts. Clear shot log takes every shot's share off: the
-receivers' counts and the fold are emptied; their plans stay.
+receivers' counts and the fold are emptied, and the files a row lists go with them, so the
+same file added again counts; their plans stay.
 Project > Import shot log stages the file and shows its column map before any plan or write
 (`core/app/shotimport.nim`). Apply accepts the map and the plan is asked; Cancel discards
 the staged file and writes nothing. A remembered map that matches the file and already has
@@ -588,8 +589,9 @@ published survey as it stands. Failed removals are reported in Messages and work
 Updating X drops its previous generated O and the counts from that O. New counts arrive after
 the replacement O is accepted.
 Replacing the X or O records re-judges nothing already counted (D438): the stored counts,
-expectations, RMS and fold keep their values, and only the errors beside them grow, by what
-the old calls the new records no longer make (calls A,B replaced by B,C lose one call). Only
+expectations, RMS and fold keep their values, and only the errors beside them grow, by a
+call lost and by a call gained (calls A,B replaced by B,C lose one and gain one, and each
+charges the fold's error). Only
 the side the project counts by is charged (X for shot gathers, O for receiver gathers), once
 per set of records: the same records restored, or older ones arriving again, charge nothing,
 and the first records of a side are taken as they are. When the old records are not in

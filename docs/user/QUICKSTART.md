@@ -540,9 +540,11 @@ shot is valid again;
 what cannot be told exactly (a shot seen at only some of its receivers) stays in the counts
 and shows in the ± error instead, so voiding a shot and restoring it gives the same counts.
 The shot's own row keeps its figures; the summaries count valid shots only. Clear shot log
-empties the receivers' counts and the fold. Replacing the X or O records changes no count:
-only the errors grow, by the calls the old records made that the new ones do not, once per
-set of records (the same records again, or older ones, add nothing). See
+empties the receivers' counts and the fold, and drops the files a row lists, so the same
+file added again counts. Replacing the X or O records changes no count: the errors grow
+by a call the old records no longer make and by a call the new ones gained, each charging
+the fold's error, once per set of records (the same records again, or older ones, add
+nothing). See
 [Projects](../project.md) for the rules.
 
 Under the tab's own controls come the figures, one per line: the stations measured, the
