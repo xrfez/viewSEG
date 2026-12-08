@@ -13,11 +13,12 @@
 ## Each piece records where it drew its named parts in `Marks`, so tests can
 ## look at the right pixels.
 
-import std/[math, os, strutils, unicode]
+import std/[algorithm, math, os, strutils, unicode]
 import imguin/cimgui
 import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors]
 import ../../view/[agentwords, jobstatus, theme]
 import fonts, icons, marks, menus, plotviews, style, symbols
+from fittext import shortenEnd, textWidth
 
 export marks
 
@@ -677,6 +678,45 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput)
     igEndTooltip()
   igSameLine(0, 16)
 
+type StatusNote = object
+  name, text: string ## the mark's name, the whole sentence
+  colour: Rgba
+
+func shares(wants: openArray[float32]; room: float32): seq[float32] =
+  ## The widths of notes that want `wants` in `room`: a short one keeps its
+  ## width, the long ones split what it leaves evenly.
+  var order: seq[(float32, int)] = @[]
+  for i, want in wants: order.add (want, i)
+  order.sort()
+  result = newSeq[float32](wants.len)
+  var left = max(0'f32, room)
+  for n, (want, i) in order:
+    result[i] = min(want, left / float32(wants.len - n))
+    left -= result[i]
+
+proc noteFields(notes: openArray[StatusNote]; edge: float32; marks: var Marks) =
+  ## The bar's sentences, side by side up to `edge`: one that does not fit its
+  ## share of the room ends in an ellipsis and shows whole on hover.
+  const Gap = 16'f32
+  var wants: seq[float32] = @[]
+  for note in notes: wants.add textWidth(note.text)
+  let widths = shares(wants, edge - igGetCursorPosX() - Gap * float32(max(0, notes.len - 1)))
+  for i, note in notes:
+    let shown = shortenEnd(note.text, widths[i])
+    igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(note.colour))
+    igTextUnformatted(shown.cstring, nil)
+    igPopStyleColor(1)
+    marks.mark(note.name)
+    marks.mark(note.name & ".label:" & shown)
+    if shown != note.text and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and
+        igBeginItemTooltip():
+      igPushTextWrapPos(igGetFontSize() * 40)
+      igTextUnformatted(note.text.cstring, nil)
+      marks.mark(note.name & ".tip:" & note.text)
+      igPopTextWrapPos()
+      igEndTooltip()
+    igSameLine(0, Gap)
+
 proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     fields: openArray[ReadoutField]; at: Pick; marks: var Marks;
     mapCursor = ""; linkNote = ""; profileNote = ""; amplitude = aiCounts;
@@ -688,8 +728,10 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
   ## the hover lights nothing up in the other view (`linkNote`); a sentence
   ## when the vibrator QC profile was stored (`profileNote`); why a project
   ## was not opened (`refusal`), ending with a button that asks to close
-  ## that line; the theme and the scale on the right. A right click on it
-  ## opens the menu that chooses the fields.
+  ## that line; the theme and the scale on the right, always in view: the
+  ## sentences before them are cut with an ellipsis to the room left (the
+  ## whole one on hover), and what else is too long is clipped there. A right
+  ## click on it opens the menu that chooses the fields.
   result = StatusOutput(cancel: NoJob)
   let style = igGetStyle()
   let height = round(igGetFontSize() + 2 * style.FramePadding.y + 2)
@@ -728,7 +770,13 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
         igTextUnformatted("Close this line (Messages keeps the sentence)", nil)
         igEndTooltip()
     igSetCursorPosY(top + warningHeight)
+    let right = info.themeName & "   " & $int(round(info.scale * 100)) & " %"
+    let rightX = igGetCursorPosX() + igGetContentRegionAvail().x - textWidth(right)
+    let edge = rightX - 16 # where everything left of the theme ends
+    let (barPos, barSize) = (igGetWindowPos(), igGetWindowSize())
+    igPushClipRect(barPos, ImVec2_c(x: barPos.x + edge, y: barPos.y + barSize.y), true)
     igDummy(ImVec2_c(x: 0, y: 0))
+    igSameLine(0, 0) # a note stays on this line with nothing before it
     # First: whatever else the bar holds (a job, the readout, a long note),
     # the sign that agents may act is in view.
     # The job field comes before the sign, whose words change width.
@@ -743,38 +791,23 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     else:
       for f in fields:
         readoutField(fonts, f, at.text(f), t, marks, at.joined(f), at.rawTip)
-    let note = if mapCursor.len > 0: "" else: at.editNote # whatever the fields: the trace's edits
-    if note.len > 0:
-      igSameLine(0, -1)
-      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
-      igTextUnformatted(note.cstring, nil)
-      igPopStyleColor(1)
-      marks.mark("status.edits")
-      igSameLine(0, 16)
-    if mapCursor.len == 0 and at.breaks.len > 0:
-      igTextUnformatted(at.breaks.cstring, nil)
-      marks.mark("status.firstbreak")
-      igSameLine(0, 16)
-    if linkNote.len > 0:
-      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-      igTextUnformatted(linkNote.cstring, nil)
-      igPopStyleColor(1)
-      marks.mark("status.link")
-      igSameLine(0, 16)
-    if profileNote.len > 0:
-      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-      igTextUnformatted(profileNote.cstring, nil)
-      igPopStyleColor(1)
-      marks.mark("status.profile")
-      igSameLine(0, 16)
-    let right = info.themeName & "   " & $int(round(info.scale * 100)) & " %"
-    let w = igCalcTextSize(right.cstring, nil, false, -1).x
-    let avail = igGetContentRegionAvail().x
-    if avail > w:
-      igSetCursorPosX(igGetCursorPosX() + avail - w)
-      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-      igTextUnformatted(right.cstring, nil)
-      igPopStyleColor(1)
+    var notes: seq[StatusNote] = @[]
+    template add(markName, sentence: string; role: untyped) =
+      if sentence.len > 0:
+        notes.add StatusNote(name: markName, text: sentence, colour: t.roles[role])
+    if mapCursor.len == 0:
+      if at.editNote.len > 0: igSameLine(0, -1)
+      add("status.edits", at.editNote, rlWarning) # whatever the fields: the trace's edits
+      add("status.firstbreak", at.breaks, rlText)
+    add("status.link", linkNote, rlTextDim)
+    add("status.profile", profileNote, rlTextDim)
+    noteFields(notes, edge, marks)
+    igPopClipRect()
+    igSetCursorPosX(rightX)
+    igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+    igTextUnformatted(right.cstring, nil)
+    igPopStyleColor(1)
+    marks.mark("status.theme")
     if igIsWindowHovered(0) and igIsMouseReleased_Nil(ImGui_MouseButton_Right.cint):
       igOpenPopup_Str(readoutMenu, 0)
     # Above the bar, inside the window: placed against the monitor, a menu
