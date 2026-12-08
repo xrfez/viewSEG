@@ -440,7 +440,7 @@ record.
 
 The **Missing traces** window stays closed until you ask for it. It opens as a tab beside
 the **Seismic** window; its close button (or the View menu) hides it, and opening it again
-keeps the place you last gave it. It has two tabs.
+keeps the place you last gave it. It has three tabs.
 
 - **File** checks the file shown in the Seismic window, as soon as the window is drawn,
   and again when another file is shown. Above the table are the figures, one to a line:
@@ -463,6 +463,20 @@ keeps the place you last gave it. It has two tabs.
   tick drops the answer on screen. The figures are the same, added over the files, and
   **Missing** goes up by one for every shot record (for receivers, every receiver) that
   lacks the station.
+- **Database** shows the whole job, from the counts stored in the project's database,
+  whatever file is shown. No command of the program adds to those counts yet, so it says
+  **No job counts yet.**, as it does after they are cleared. With counts stored, choose
+  **Receivers** or **Shots**; the rows listed are those with something missing, or every
+  row with **All rows**. The line above the table is always of all rows: expected, loaded,
+  missing and the percent missing, for shots over the valid shots only. A dash is a figure
+  not measured, and a figure after ± is its stored error. 200 rows show at a time
+  (**Previous**, **Next**); counts that change take the list back to its first page.
+  **Export CSV...** on this tab writes every row of the list as chosen, not only the page
+  shown. If the counts change while it writes, nothing is written and it says to export
+  again.
+
+The File and Folder tabs and Trace quality's measure a selection once: when both windows
+look at the same file or folder with the same choices, one scan serves both.
 
 While a check runs, a progress bar and **Stop** show; the Jobs window lists it too.
 **Skipped** lists files that were not seismic or could not be read, **Unmatched**
@@ -480,7 +494,7 @@ extension and the filter text in its last column.
 folder you choose. The item is always active, and opening the window computes nothing on
 a folder: the **File** tab measures the file shown in the main window (it follows the
 file, and measures it again after a kill or an undo), and the **Folder** tab does nothing
-until you press **Run**.
+until you press **Run**. A third tab, **Database**, is described below.
 
 The **Trace quality** window stays closed until you ask for it. It opens as a tab beside
 the **Seismic** window, and that tab is the one in front. The close button on its tab (or
@@ -491,6 +505,20 @@ you last left it.
 subfolders** box, which is off until you tick it). Only the files of the folder itself are
 measured unless the box is ticked; changing the folder or the box drops the answer, and
 **Run** measures again. A run is a background job with its progress bar and **Stop**.
+When Missing traces is running the same scan, **Stop** ends it for both.
+
+With a shot log loaded, the File and Folder tabs also say how many of the traces measured
+match the shot log and the survey (the **job subtotal**); the figures and the table are of
+every trace measured.
+
+**Database** shows the whole job from the counts stored in the project's database (no
+command of the program adds to them yet: the tab then says **No job counts yet.**). Choose
+**Receivers** or **Shots**, and **All** traces or one component (**Hydrophone**,
+**Vertical**, **Inline**, **Crossline**). The columns are the traces, the unusable ones,
+each fault, the RMS sum and count, the mean RMS (blank when nothing was counted) and its
+error; a dash is not measured and a figure after ± is its stored error. The rows are in
+station order, or with the most faults or the most unusable first, 200 to a page.
+**Export CSV...** on this tab writes every row of the list for the component chosen.
 
 Under the tab's own controls come the figures, one per line: the stations measured, the
 traces (read, killed, measured), the bad traces and the stations with one, each finding

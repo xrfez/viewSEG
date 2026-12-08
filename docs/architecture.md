@@ -1257,7 +1257,11 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   receiver or shot rows, filtered, sorted (ties by row id) and summed in one read snapshot,
   bound to the tables' revision (`job_meta.count_revision`, `shot_revision`). The next page
   follows a cursor; a cursor of an older revision reads nothing and says stale. Refused for
-  the user's own database. **At open** (`identify`) the file's stamp
+  the user's own database. The reports' Database tabs ask this way too
+  (`core/app/jobcounttabs`: the page on screen and the unfiltered totals, again every few
+  seconds while shown); their CSV is read on a worker through its own read-only connection
+  (`core/app/jobcountexport`). Where the store open is the user's own, the tab shows why
+  the read is refused. **At open** (`identify`) the file's stamp
   (size, quick hash, modification time) is read by a job on the interactive lane and looked
   up (`identifyWork`: never on the UI thread; a drive
   that does not answer holds the job, the plot opens as always). Where the file stands is
@@ -1858,10 +1862,11 @@ type
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
                              # how B is aligned, the picture of both
-    jobCounts: JobCountsState # core/app/jobcountsstate: the job counts' shared preview,
-                             # one scan Missing and Quality both read; retired when
-                             # replaced, cancelled, closed by its last reader or the
-                             # project is left
+    jobCounts: JobCountsState # core/app/jobcountsstate: the job counts' previews, one
+                             # scan for a selection that Missing and Quality both read,
+                             # retired when its last reader leaves, it is cancelled or
+                             # the project is left; and the Database tabs' pages
+                             # (core/app/jobcounttabs)
     surveyCount: SurveyCount # core/app/surveycount: which made O file a receiver
                              # count may come from
     crs: CrsState            # core/app/crsstate: survey header units, the library's
