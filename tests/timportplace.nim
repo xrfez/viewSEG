@@ -734,8 +734,6 @@ proc main*() =
         st.shutdown()
 
         proc placed(st: AppState; how: string) =
-          doAssert not st.said("choose the file's coordinate system"), how & " was refused: " &
-            st.story
           doAssert not st.said("headers name no datum"), how & " was refused: " & st.story
           let i = st.layerNamed(name)
           doAssert i >= 0, how & " left no layer: " & st.story

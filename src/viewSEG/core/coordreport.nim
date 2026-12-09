@@ -307,8 +307,7 @@ func coordWords*(report: CoordReport; fileName: string;
       else:
         result.add (sevWarning, fileName & "'s headers name " & report.headerDatum &
           "; the project is in " & labelText(report.target, fileName) & ". The coordinates " &
-          "are drawn as they are, not converted: choose the file's coordinate system to " &
-          "convert them.")
+          "are drawn as they are, not converted.")
     elif report.assumed:
       result.add (sevInfo, fileName & "'s headers name no coordinate system: taken to " &
         "be in " & labelText(report.target, fileName) & ".")

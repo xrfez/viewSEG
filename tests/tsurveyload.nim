@@ -403,7 +403,7 @@ when HaveCoords:
       for e in st.log:
         if e.severity == sevWarning and "nad27.r's headers name NAD27" in e.text and
             "WGS 84 / UTM zone 14N" in e.text and "not converted" in e.text and
-            "choose the file's coordinate system" in e.text: warned = true
+            "choose" notin e.text: warned = true
       doAssert warned, st.log.lastLines
       doAssert not st.log.said("name no coordinate system"), st.log.lastLines
       st.shutdown()
