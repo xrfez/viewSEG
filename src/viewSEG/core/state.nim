@@ -9566,6 +9566,20 @@ proc lastFolderStart(p: ProjectState; first: string): string =
     except ValueError:
       discard
 
+proc lastFolderAfterRemove(text: string; at: int): string =
+  ## `text` ("N|rest") once data folder `at` is off the list: "" when it pointed into that
+  ## folder (forgotten, so the next open lists the first data folder), the index one lower
+  ## when it pointed past that folder, else `text`.
+  result = text
+  let bar = text.find('|')
+  if bar > 0:
+    try:
+      let i = parseInt(text[0 ..< bar])
+      if i == at: result = ""
+      elif i > at: result = $(i - 1) & text[bar .. ^1]
+    except ValueError:
+      discard
+
 proc forgetFileMemory(state: var AppState) =
   ## What is remembered about the files opened this run, handed to the store thread and
   ## waited for (`handOverRecords`, at most `HandOverWait`; what is not confirmed written is
@@ -11493,15 +11507,16 @@ proc projectFolder(state: var AppState; cmd: Command) =
     state.log.add(sevInfo, "project", path & " is a data folder of the project " & p.doc.name &
       " now.")
   of faRemove:
-    var at = -1
-    for i, d in p.doc.data:
-      if d.absolute == path or (i < p.folders.len and p.folders[i].path == path): at = i
+    let at = p.doc.findDataFolder(p.folders, cmd.folderPath, path)
     if at < 0:
-      state.ignore(cmd, path & " is not a data folder of the project")
+      state.ignore(cmd, (if path.len == 0: "no folder was named" else:
+        path & " is not a data folder of the project"))
       return
+    let was = p.doc.dataFolderPlace(p.folders, at)
     p.doc.data.delete(at)
     if at < p.folders.len: p.folders.delete(at)
-    state.log.add(sevInfo, "project", path & " is no longer a data folder of the project " &
+    p.doc.lastFolder = lastFolderAfterRemove(p.doc.lastFolder, at)
+    state.log.add(sevInfo, "project", was & " is no longer a data folder of the project " &
       p.doc.name & " (nothing in it was changed).")
   of faLocate:
     var at = -1

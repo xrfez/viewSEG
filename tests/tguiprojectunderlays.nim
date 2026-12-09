@@ -4,6 +4,9 @@
 ## - a writable project: after two adds the window lists both.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+##
+## Seen to fail: with the Underlays section drawn without its collapsing header, "the Underlays rows
+## are drawn before the header is opened" failed.
 
 import std/[math, monotimes, options, os]
 import viewSEG/core/[geometry, state]
@@ -105,8 +108,17 @@ proc main*() =
     proc addTwo(f: FrameInfo) =
       add(more)(f)
       add(other)(f)
+    var looks = 0
     step("two underlays are added", addTwo, proc (f: FrameInfo): bool =
-      f.core.underlays.len == 2 and f.shown(0) and f.shown(1))
+      f.core.underlays.len == 2 and f.markOf("project.underlays.header").size.x > 0)
+    step("the Underlays header is opened", noop, proc (f: FrameInfo): bool =
+      # the section folds like QC limits: its rows are not drawn until the header is opened
+      inc looks
+      if looks == 1:
+        doAssert not f.shown(0), "the Underlays rows are drawn before the header is opened"
+      if not f.shown(0) and looks mod 6 == 1:
+        f.click(f.markOf("project.underlays.header").centre)
+      f.shown(0) and f.shown(1))
 
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
       configDir: some(config), logDir: some(fx.dir / "logs"),

@@ -725,8 +725,10 @@ the first of the next.
 ### The project's coordinate system
 
 The **Project** window has a **Coordinate system** section (it is also there with no project
-open, for the run only). Choosing the system, what is transformed into it and what is not:
-[Coordinate systems](user/coordinates.md). The grid folders in detail:
+open, for the run only). It opens and closes like **Sensors**, **Survey**, **Underlays**, **QC limits**
+and **Job counts**, and is closed until its header is clicked. Choosing the system, what is
+transformed into it and what is not: [Coordinate systems](user/coordinates.md). The grid folders
+in detail:
 
 Startup lists the settings grid path first among the program-wide paths, followed by
 `grids` beside the executable and one directory above it. The open project's `grids`
@@ -923,9 +925,16 @@ of the toolbar (the project's icon and its name, or "No project"; a long name is
 in the middle; a click opens the Project menu's items; the tooltip is the folder and, in one
 line, how many survey files and data folders the project holds) and the **Project window**
 (Project > Project...): its name and
-place, its data folders (found, missing with Locate..., each with
-List), Add a data folder... (the star in the Files window adds the folder listed the same way;
-`AppState.addFolderRefusal` says why it would be refused), the survey (its counts; on the map, loading, being copied;
+place, its data folders (a row each: its buttons first, Remove, then List for a folder found
+or Locate... for a missing one, then its path and whether it was found, so that a long path
+runs on to the right and never pushes a button out of the window; Remove takes the folder
+off the project's list at once, nothing on disk is
+touched, and Add a data folder... or the star puts it back; the folder is found by where it
+is, or by the path the project stores for it exactly as written, so a folder named by another
+system or by hand can be removed as well), Add a data folder... (the star in the Files window adds the folder listed the same way, and
+a click on the filled star removes it; either removal forgets the folder listed last when it
+was under the one removed, and keeps it under a later data folder; `AppState.addFolderRefusal` says why an add would be
+refused), the survey (its counts; on the map, loading, being copied;
 each file as copied in, changed, or its original not found; how long it took to make from
 the project), Update from the original when an original changed, and Close project.
 

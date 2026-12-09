@@ -23,7 +23,7 @@ proc main*() =
     elif hasLine >= 0 and elseLine < 0 and s == "else:":
       elseLine = i
     if "\"project.survey.clear\"" in line: buttonLine = i
-    if s.startsWith("igSeparatorText(\"Underlays\")"): underLine = i
+    if s.startsWith("let underlaysOpen = igCollapsingHeader_TreeNodeFlags(\"Underlays"): underLine = i
   doAssert hasLine >= 0 and elseLine > hasLine and buttonLine > elseLine and
     underLine > buttonLine,
     "Clear survey (project.survey.clear) is not in the survey block, above Underlays"

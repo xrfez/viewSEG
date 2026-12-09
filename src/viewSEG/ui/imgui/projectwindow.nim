@@ -1,7 +1,8 @@
 ## The project's windows (docs/project.md): "New project" (Project > New
 ## project...: a name, a place, the data folders, and what the session takes
 ## along) and "Project" (Project > Project...: the project open, its data
-## folders found or missing with Locate..., its survey and whether each file
+## folders, each with Remove, then List when found or Locate... when missing,
+## before its path, its survey and whether each file
 ## is as it was copied in, with Update from the original when one changed,
 ## the underlays it keeps, its QC limits, its job counts, and Close project).
 ## Both float, as "File memory" does; the Project window comes forward by itself
@@ -311,8 +312,9 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   ## The sensors: one row per component present in the open files or already typed, its
   ## sensitivity as wired and its unit, and what is converted.
-  igSeparatorText("Sensors")
+  let open = igCollapsingHeader_TreeNodeFlags("Sensors##sensors", 0)
   marks.mark("project.sensors")
+  if not open: return
   let imperial = st.settings.units == usImperial
   t.dim((if st.inProject: "Sensors are kept in the project" else:
     "No project is open: these sensors hold for this run only") & ". They turn the status " &
@@ -384,8 +386,9 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   ## The coordinate system: the project's (the run's with no project open), with Change and
   ## Clear. Every change is a command; a read-only project, or one with a survey, shows it dimmed and says why.
-  igSeparatorText("Coordinate system")
+  let open = igCollapsingHeader_TreeNodeFlags("Coordinate system##crs", 0)
   marks.mark("project.crs")
+  if not open: return
   let readOnly = st.inProject and st.project.readOnly
   let locked = st.inProject and st.project.doc.hasSurvey
   let frozen = readOnly or locked
@@ -605,6 +608,15 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igTextColored(vec4(t.roles[rlWarning]), "%s", ("Not kept: " & ui.qcRefusal & ".").cstring)
     marks.mark("project.qc.refused")
 
+proc removeFolderButton(ui: ProjectUi; i: int; path: string; marks: var Marks;
+    res: var ProjectOutput) =
+  ## The Remove button of data folder row `i`, the first thing in the row: takes the folder
+  ## off the project's list, with no confirmation (adding it again is one click) and nothing
+  ## on disk touched. A read-only project refuses the command, and the log says why.
+  if button("Remove", "project.folder.remove." & $i, "Remove this folder from the project's " &
+      "data folders. Nothing on disk is touched.", true, marks) and ui.focusProject.acts:
+    res.commands.add Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: path)
+
 proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   let p = st.project
@@ -646,68 +658,75 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       for i, d in p.doc.data:
         igPushID_Int(cint(i))
         let look = if i < p.folders.len: p.folders[i] else: PlaceLook()
-        let where = if look.path.len > 0: look.path elif d.absolute.len > 0: d.absolute
-                    else: d.path
+        let where = p.doc.dataFolderPlace(p.folders, i)
+        # the buttons come before the path: a long one runs on to the right, where the
+        # window cuts it, and cannot push them out of it
+        ui.removeFolderButton(i, where, marks, res)
+        igSameLine(0, -1)
         if look.state == psMissing:
-          igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  " & d.displayName &
-            ": missing (last at " & where & ")").cstring)
-          igSameLine(0, -1)
           if button("Locate...", "project.locate." & $i, "Say where this folder is now; the " &
               "folders that were beside it are looked for beside it there", not p.readOnly,
               marks):
             ui.locating = if d.absolute.len > 0: d.absolute else: d.path
             res.ask = paLocate
             res.askAt = p.dir.parentDir
+          igSameLine(0, -1)
+          igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  " & d.displayName &
+            ": missing (last at " & where & ")").cstring)
         else:
+          if button("List", "project.folder.list." & $i, "List this folder in Files and show " &
+              "its first seismic file", true, marks):
+            res.commands.add Command(kind: ckBrowse, paths: @[look.path], showFirst: true)
+          igSameLine(0, -1)
           igTextUnformatted((IconFolder & "  " & where & "  (" & stateWords(look.state) &
             ")").cstring, nil)
           marks.mark("project.folder." & $i)
-          igSameLine(0, -1)
-          if igSmallButton("List"):
-            res.commands.add Command(kind: ckBrowse, paths: @[look.path], showFirst: true)
-          tip("List this folder in Files and show its first seismic file")
         igPopID()
       if button(IconOpenFolder & "  Add a data folder...", "project.adddata",
           "Another folder of the job's seismic files", not p.readOnly, marks):
         res.ask = paData
         res.askAt = p.dir.parentDir
-      igSeparatorText("Survey")
-      if not p.doc.hasSurvey:
-        igTextDisabled("None imported: Project > Import survey imports it into the " &
-          "project, once.")
-      else:
-        let state = case p.survey
-          of srNone: "not loaded"
-          of srLoading: "loading from the project..."
-          of srLoaded: "on the map; every file opened is matched to it"
-          of srKeeping: "being copied into the project..."
-          of srFailed: "could not be made: " & p.surveyNote
-        igTextUnformatted(($p.doc.store.sources & " sources, " & $p.doc.store.receivers &
-          " receivers, " & (if p.doc.store.splitKnown: $p.doc.store.relations &
-            " X records, " & $p.doc.store.receiverRelations & " O records: "
-          else: $p.doc.store.relations & " relation records: ") & state).cstring, nil)
-        marks.mark("project.survey")
-        if p.restoreMs > 0:
-          t.dim("Made from the project's copy in " & formatFloat(p.restoreMs, ffDecimal, 0) &
-            " ms, without reading a survey file.")
-        for i, c in p.doc.survey:
-          let o = if i < p.originals.len: p.originals[i] else: OriginalLook()
-          let line = c.copy.extractFilename & ": " & originalWords(o.state)
-          if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
-          else: igTextUnformatted(line.cstring, nil)
-          tip("Copied from " & c.original.absolute)
-        if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
-            (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
-            else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
-          res.clearSurvey = true
-      igSeparatorText("Underlays")
-      let kept = keptLines(st.project.doc.underlays)
-      for i, line in kept:
-        igTextUnformatted(line.cstring, nil)
-        marks.mark("project.underlay." & $i)
-      if kept.len == 0:
-        igTextDisabled("None")
-        marks.mark("project.underlays none")
+      let surveyOpen = igCollapsingHeader_TreeNodeFlags("Survey##survey", 0)
+      marks.mark("project.survey.header")
+      if surveyOpen:
+        if not p.doc.hasSurvey:
+          igTextDisabled("None imported: Project > Import survey imports it into the " &
+            "project, once.")
+        else:
+          let state = case p.survey
+            of srNone: "not loaded"
+            of srLoading: "loading from the project..."
+            of srLoaded: "on the map; every file opened is matched to it"
+            of srKeeping: "being copied into the project..."
+            of srFailed: "could not be made: " & p.surveyNote
+          igTextUnformatted(($p.doc.store.sources & " sources, " & $p.doc.store.receivers &
+            " receivers, " & (if p.doc.store.splitKnown: $p.doc.store.relations &
+              " X records, " & $p.doc.store.receiverRelations & " O records: "
+            else: $p.doc.store.relations & " relation records: ") & state).cstring, nil)
+          marks.mark("project.survey")
+          if p.restoreMs > 0:
+            t.dim("Made from the project's copy in " & formatFloat(p.restoreMs, ffDecimal, 0) &
+              " ms, without reading a survey file.")
+          for i, c in p.doc.survey:
+            let o = if i < p.originals.len: p.originals[i] else: OriginalLook()
+            let line = c.copy.extractFilename & ": " & originalWords(o.state)
+            if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
+            else: igTextUnformatted(line.cstring, nil)
+            tip("Copied from " & c.original.absolute)
+          if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
+              (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
+              else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
+            res.clearSurvey = true
+      let underlaysOpen = igCollapsingHeader_TreeNodeFlags("Underlays##underlays", 0)
+      marks.mark("project.underlays.header")
+      if underlaysOpen:
+        let kept = keptLines(st.project.doc.underlays)
+        for i, line in kept:
+          igTextUnformatted(line.cstring, nil)
+          marks.mark("project.underlay." & $i)
+        if kept.len == 0:
+          igTextDisabled("None")
+          marks.mark("project.underlays none")
       ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)

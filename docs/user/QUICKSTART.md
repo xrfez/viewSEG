@@ -136,7 +136,9 @@ opens at the system default.
 The folder listed last is remembered: in the project when one is open (it is listed again
 when the project opens, in place of its data folder, if it is still there), else in your
 settings (listed again when viewSEG starts), and File > Open file, Open files and Open
-folder start in it.
+folder start in it. Removing a data folder forgets that memory when the folder listed last
+was under it, so the next open lists the project's first data folder; when it was under a
+later data folder, that folder is still listed.
 
 The folders inside the folder listed are rows of the list too, above the files, with a folder
 icon, in the order of their names (hidden ones, whose names start with a dot, are left out).
@@ -146,7 +148,11 @@ folder reports take the files only. A list of files chosen one by one has no fol
 
 The **star** left of the Open folder button makes the folder listed a data folder of the
 project (as **Add a data folder...** in the Project window does). It is filled when the folder already
-is one (the Project window removes it), and grey, with the reason in its tip, when the folder
+is one: a click on the filled star removes it from the project's data folders again (nothing
+on disk is touched). In the **Data folders** part of the Project window each folder's row, a
+missing folder's too, starts with its buttons: **Remove**, then **List** (or **Locate...**
+when the folder is missing), then the folder's path, which may run past the window's edge.
+Remove asks nothing, as adding the folder again is one click. The star is grey, with the reason in its tip, when the folder
 cannot be added: the project's folder, or one inside or holding it, or a list of chosen files.
 
 A folder with no seismic files but with subfolders (a data folder with one folder a day, say)
@@ -239,7 +245,8 @@ vendor header maps change, since a start time may come from a vendor block.
   skip ten, **Home / End** go to the first and last. They do so wherever the focus is in
   the window, but in the filter box, which keeps its keys.
 - **Tab / Shift+Tab** move between the window's controls, as in any window: the folder's
-  drop-down, the star (**Make this folder a data folder of the project**), **Open folder...**,
+  drop-down, the star, which makes the folder a data folder of the project or takes it out,
+  **Open folder...**,
   **List the folder again**, **List the folder above this one**, the filter, **Follow the latest
   file**, **Include subfolders**, then **Signature files** and the Controller and Vibrator
   drop-downs when they are there, the list (one stop, at the file shown, or at the first folder
@@ -1406,7 +1413,7 @@ Many recorders write counts, not ground motion. With a **sensor table** the stat
 raw amplitude (the sample as the file has it) can be read in volts, or in the unit of the
 sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
 
-- **Type the sensors.** **Project > Project...**, under **Sensors**: one row for each
+- **Type the sensors.** **Project > Project...**, under **Sensors** (a section that opens and closes; click its header): one row for each
   component in the open files (H, Z, X, Y, or the component's number). Type the sensitivity
   from the data sheet and choose its unit: V/(m/s) or V/(in/s) for a geophone, V/(m/s²) or V/g
   for an accelerometer, V/bar, V/Pa or µV/Pa for a hydrophone. The figure is kept exactly as
@@ -1778,7 +1785,7 @@ with them: [the map](../plot-window.md#underlays).
 
 ### The project's coordinate system
 
-The **Project** window has a **Coordinate system** section. **Choose...** (**Change...** once
+The **Project** window has a **Coordinate system** section: a header that opens and closes, as **Sensors**, **Survey**, **Underlays**, **QC limits** and **Job counts** do (closed until you click it). **Choose...** (**Change...** once
 one is set) opens a list of coordinate systems you can search by name or code; pick one and
 press OK. **Clear** takes it away. Survey files and underlays given in another system are
 transformed into it, and with none set their coordinates are drawn as the files give them.

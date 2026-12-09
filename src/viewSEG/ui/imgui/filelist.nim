@@ -191,7 +191,8 @@ func folderLabel(f: FileList): string =
 proc drawStar(f: FileList; st: AppState; t: Theme; side: float32; marks: var Marks;
     res: var FileListOutput) =
   ## The star: adds the folder listed to the project's data folders; filled when it is one
-  ## already, dimmed with why when the add would be refused.
+  ## already, and then a click removes it again (nothing on disk is touched); dimmed with
+  ## why when the add would be refused. A read-only project refuses the removal in core.
   let isData = f.folder.len > 0 and st.project.doc.isDataFolder(st.project.folders, f.folder)
   let why =
     if f.folder.len == 0:
@@ -201,16 +202,17 @@ proc drawStar(f: FileList; st: AppState; t: Theme; side: float32; marks: var Mar
   igBeginDisabled(why.len > 0)
   if isData: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
   let icon = if isData: IconStarFull else: IconStar
-  if igButton((icon & "##datafolder").cstring, ImVec2_c(x: side, y: side)) and not isData:
-    res.commands.add Command(kind: ckProjectFolder, folderAction: faAdd, folderPath: f.folder)
+  if igButton((icon & "##datafolder").cstring, ImVec2_c(x: side, y: side)):
+    res.commands.add Command(kind: ckProjectFolder,
+      folderAction: if isData: faRemove else: faAdd, folderPath: f.folder)
   if isData: igPopStyleColor(1)
   igEndDisabled()
   marks.mark("files.star")
   if isData: marks.mark("files.star filled")
   if why.len > 0: marks.mark("files.star off " & why)
   focused(marks)
-  tip(if isData: "A data folder of the project. The Project window removes it."
-      elif why.len > 0: why
+  tip(if why.len > 0: why
+      elif isData: "Remove this folder from the project's data folders"
       else: "Make this folder a data folder of the project")
 
 proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: var Marks;

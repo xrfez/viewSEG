@@ -218,7 +218,11 @@ when HaveCoords:
       step("Project > Project...", menuOpen, proc (f: FrameInfo): bool =
         let it = f.markOf("menu.Project...")
         if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
-        f.projectWindows.shown and f.markOf("project.crs.change").size.x > 0)
+        f.projectWindows.shown and f.markOf("project.crs").size.x > 0)
+      step("the Coordinate system header is opened", noop, proc (f: FrameInfo): bool =
+        if f.markOf("project.crs.change").size.x == 0 and wait mod 6 == 3:
+          f.click(f.markOf("project.crs").centre)
+        f.markOf("project.crs.change").size.x > 0)
       var refused = 0
       proc loadC(f: FrameInfo) =
         refused = f.core.said("Cannot load")
