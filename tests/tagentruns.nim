@@ -12,14 +12,17 @@
 ## mixed `noRows` (`qualityRun`), "key not found: note"; `taken`, "key not found: taken";
 ## `notChecked`, "key not found: notChecked"; `unread`, "key not found: unread";
 ## `stopAnswered`'s `run.stage = rsCancelled`, state stayed "done"; the held skip of
-## "has finished" (`ckCancelJob`), `not early.isError`.
+## "has finished" (`ckCancelJob`), `not early.isError`; listing adopt (`adopt`'s `rsListing`),
+## status "Judging the signature files."; the failed-listing adopt, haveList stayed true;
+## judging follow (`consider`), status "Ready."; the ended-listing adopt, status "Ready.".
 
 import std/[json, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, jobs, qualityjobs, qualityreport, reportdocs, reportrun, settings,
   state, vibfolderconf, vibfolderjobs]
 import viewSEG/remote/tools
-import viewSEG/view/qualitywords
+import viewSEG/ui/imgui/vibfolderwindow
+import viewSEG/view/[qualitywords, vibfolderwords]
 import utils/[fixtures, sigfiles, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -307,6 +310,80 @@ proc main*() =
       doAssert st.settle(st.ended("vibratorQc") and st.jobs.info(holder).get.state == jsDone)
       doAssert st.runOf("vibratorQc")["state"].getStr == "cancelled", $st.runOf("vibratorQc")
       doAssert not st.qcTitled(queuedId), "judging was queued after listing was cancelled"
+
+      # the open window adopts a run on a new serial: while it lists, once it judges, and
+      # when listing fails, the previous table does not stay
+      var ui: VibFolderUi
+      let planted = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not planted.isError, planted
+      doAssert st.settle(st.ended("vibratorQc")), "the planted run did not end"
+      ui.showAgentRun(st)
+      doAssert ui.agentShown.have and ui.agentShown.folder == sigs, $ui.agentShown
+      gate.close()
+      let blockList = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+      let showing = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not showing.isError, showing
+      let showingId = showing.body["job"].getInt
+      ui.showAgentRun(st)
+      let during = ui.agentShown
+      doAssert during.listing and during.folder == sigs and not during.have and
+        during.status == vibfolderwords.Listing, $during
+      gate.open()
+      doAssert waitUntil(st.jobs.info(blockList).get.state == jsDone and
+        st.jobs.info(JobId(showingId)).get.state in {jsRunning, jsDone}),
+        "the listing did not start"
+      gate.close()
+      let behind = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+      doAssert waitUntil(st.jobs.info(JobId(showingId)).get.state == jsDone and
+        st.jobs.info(behind).get.state == jsRunning), "judging was not held"
+      discard st.drainInbox()
+      doAssert st.folderRun(frVibrator).stage == rsRunning, $st.folderRun(frVibrator).stage
+      ui.showAgentRun(st)
+      let judgingShown = ui.agentShown
+      doAssert judgingShown.running and not judgingShown.listing and
+        judgingShown.status == vibfolderwords.Judging, $judgingShown
+      let stopJudging = st.command(%*{"kind": "cancel job", "job": showingId})
+      doAssert not stopJudging.isError, stopJudging
+      gate.open()
+      doAssert st.settle(st.ended("vibratorQc") and st.jobs.info(behind).get.state == jsDone)
+      doAssert st.runOf("vibratorQc")["state"].getStr == "cancelled", $st.runOf("vibratorQc")
+      let qc = st.folderRun(frVibrator).job
+      doAssert qc != NoJob and st.jobs.info(qc).get.state == jsCancelled, $st.jobs.info(qc)
+      ui.showAgentRun(st)
+      doAssert ui.agentShown.status == vibfolderwords.Stopped, $ui.agentShown
+      let gone = fx.dir / "no-such-vib-folder"
+      let failed = st.command(%*{"kind": "run vibrator qc", "vibFolder": gone})
+      doAssert not failed.isError, failed
+      doAssert st.settle(st.ended("vibratorQc")), "the failed listing did not end"
+      ui.showAgentRun(st)
+      let failedShown = ui.agentShown
+      doAssert failedShown.folder == gone and not failedShown.have and
+        not failedShown.haveList and failedShown.status == st.folderRun(frVibrator).why and
+        st.folderRun(frVibrator).stage == rsFailed, $failedShown
+      # listing already finished, then the answered id is cancelled before judging is queued:
+      # the open window shows stopped, not a finished list and not the previous table
+      let againPlanted = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not againPlanted.isError, againPlanted
+      doAssert st.settle(st.ended("vibratorQc")), "the table to replace did not end"
+      ui.showAgentRun(st)
+      doAssert ui.agentShown.have, $ui.agentShown
+      gate.close()
+      let holdLate = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+      let late = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not late.isError, late
+      let lateId = late.body["job"].getInt
+      ui.showAgentRun(st)
+      doAssert ui.agentShown.listing and not ui.agentShown.have, $ui.agentShown
+      gate.open()
+      doAssert waitUntil(st.jobs.info(holdLate).get.state == jsDone and
+        st.jobs.info(JobId(lateId)).get.state == jsDone), "the late listing did not finish"
+      let stopLate = st.command(%*{"kind": "cancel job", "job": lateId})
+      doAssert not stopLate.isError, stopLate
+      ui.showAgentRun(st)
+      let lateShown = ui.agentShown
+      doAssert lateShown.status == vibfolderwords.Stopped and not lateShown.have and
+        not lateShown.haveList and lateShown.folder == sigs, $lateShown
+      doAssert st.settle(st.ended("vibratorQc"))
 
 when isMainModule:
   main()

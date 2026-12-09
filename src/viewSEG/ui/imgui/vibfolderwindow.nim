@@ -59,6 +59,12 @@ type
     viewWidths: seq[float32]
     viewBuilds: int
 
+  VibRunShown* = object
+    ## What the Vibrator QC window is showing of a run, without drawing.
+    folder*: string
+    status*: string
+    listing*, running*, have*, haveList*: bool
+
   VibFolderOutput* = object
     commands*: seq[Command]
     exportAsked*: bool
@@ -224,12 +230,23 @@ proc stopJobs(ui: var VibFolderUi; st: AppState) =
     ui.running = false
 
 proc adopt(ui: var VibFolderUi; st: AppState; run: FolderRun) =
-  ## Shows a run an agent started (`core/reportrun`) once it judges: its folder, the files it
-  ## listed and its result, as if they were chosen and run here.
+  ## Shows a run an agent started (`core/reportrun`): its folder, and listing, judging or
+  ## the end, as if they were chosen and run here. A listing that failed or was cancelled
+  ## clears whatever table was showing.
   ui.stopJobs(st)
   ui.choice = FolderChoice(folder: run.folder, subfolders: run.subfolders)
   ui.clearRun()
   ui.wantList = false
+  if run.stage == rsListing:
+    ui.listSink = FolderListSink(run.listSink)
+    ui.listJob = run.listJob
+    ui.listing = true
+    ui.status = Listing
+    return
+  if run.job == NoJob and run.stage in {rsCancelled, rsFailed}:
+    ui.listSink = FolderListSink(run.listSink)
+    ui.finishList((if run.stage == rsCancelled: jsCancelled else: jsFailed), run.why)
+    return
   let listed = FolderListSink(run.listSink)
   if listed != nil:
     ui.listed = listed.files
@@ -255,13 +272,26 @@ proc consider(ui: var VibFolderUi; st: AppState) =
     ui.stopJobs(st)
     ui.dropJobs = false
   let run = st.folderRun(frVibrator)
-  if run.serial != ui.seenRun and run.job != NoJob:
+  let judging = run.stage == rsRunning and run.job != NoJob and run.job != ui.qcJob
+  let endedListing = run.serial == ui.seenRun and run.serial != 0 and
+    run.stage in {rsCancelled, rsFailed} and run.job == NoJob and ui.listing
+  if run.serial != 0 and (run.serial != ui.seenRun or judging or endedListing):
     ui.seenRun = run.serial
     ui.adopt(st, run)
   ui.poll(st)
   if ui.wantList and ui.choice.hasChoice:
     ui.wantList = false
     ui.submitList(st)
+
+proc agentShown*(ui: VibFolderUi): VibRunShown =
+  ## The run the window is showing: its folder, status line, and whether it is listing,
+  ## judging, or holding a result table.
+  VibRunShown(folder: ui.choice.folder, status: ui.status, listing: ui.listing,
+    running: ui.running, have: ui.have, haveList: ui.haveList)
+
+proc showAgentRun*(ui: var VibFolderUi; st: AppState) =
+  ## Adopts an agent's run and polls its jobs, as a frame does before it draws.
+  ui.consider(st)
 
 proc ticked(ui: VibFolderUi): seq[FolderListed] =
   result = @[]
