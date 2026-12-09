@@ -1224,8 +1224,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   first is written). A release that is not portable may carry site defaults in its
   `config/settings.nif`. The exports (`ckExportSettings`, `ckExportLayout`, `ckExportLog`)
   never write over a seismic file the program has open, is opening or closing, or lists.
-  In the menus every import and export sits with what it is about: Project (the survey),
-  Tools (the settings, the messages' export) and Window (the
+  In the menus every import and export sits with what it is about: Project (the survey and
+  the settings), Tools (the messages' export) and Window (the
   layout), each there only (the Messages window's own Export messages... button aside).
 - **Who changed it: what is saved.** Every `Command` carries where it came from
   (`origin`: `coWindow`, the default, or `coAgent`, which only agent control's `command`

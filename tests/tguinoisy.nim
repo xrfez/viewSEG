@@ -7,7 +7,7 @@
 ## - the Seismic window marks the traces inside the area with a quiet band
 ##   behind them ("plot.noise area 1"), from the plot's left edge across the
 ##   traces not judged, and nothing while no noise filter is on;
-## - Tools > Settings holds the choice: a radius typed into its box acts as it
+## - Project > Settings holds the choice: a radius typed into its box acts as it
 ##   is typed (the setting, and the band, follow before Enter), "every line" is
 ##   a tick, and there is no control for the components of unrotated nodes.
 ##
@@ -204,7 +204,7 @@ proc main*() =
       f.apply(Command(kind: ckSort, panel: MainPanel, order: @[])), proc (f: FrameInfo): bool =
       f.panel.shown.len == NoisyTraces and f.panel.shown[0] == 0 and
         not f.core.sorting(f.core.findPanel(MainPanel)))
-    clickMark("menu.Tools")
+    clickMark("menu.Project")
     clickMark("menu.Settings...")
     step("the Settings window holds the choice", noop, proc (f: FrameInfo): bool =
       result = f.markOf("settings.noise choice radius").size.x > 0

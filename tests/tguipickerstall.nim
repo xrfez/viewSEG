@@ -44,7 +44,7 @@ proc main*() =
 
     let kinds = [dkOpenProject, dkExportSettings, dkExportSettings, dkExportLayout,
       dkExportSettings]
-    let menus = ["Project", "Tools", "Tools", "Window", "Tools"]
+    let menus = ["Project", "Project", "Project", "Window", "Project"]
     let items = ["Open project...", "Export settings...", "Export settings...",
       "Export layout...", "Export settings..."]
     var asked = 0

@@ -592,7 +592,7 @@ components that file has at other stations and it has none of. The first column 
 components lacked in any file, the second counts the files in which the station lacked one
 (it adds up across the files of a folder). A file of one component flags nobody. A component counts for a file only when at least two of its stations, and at least half of them, have it: one hydrophone on one node does not make every other station lack it. The last counts, **Noisy** and
 **Weak**, are the traces the map's noisy and weak filters show for each field record,
-found the same way (the exclusion area you chose in Tools > Settings applies, and a
+found the same way (the exclusion area you chose in Project > Settings applies, and a
 record's first breaks are found for it, so a scan takes longer). They are not counted as
 bad. Each comes after the traces tested for it, **Tested (noisy)** and **Tested (weak)**: a
 trace inside the exclusion area is tested for weak but not for noisy, as on the map.
@@ -600,7 +600,7 @@ Killed, dead and auxiliary traces, a record that could not be read and one the t
 judge are tested for neither. A Noisy or Weak cell is empty where no trace was tested for
 it. The scan judges the samples as recorded, with your kills and noise settings, but
 without the per-trace filters, reversals or shifts the map applies to the record shown.
-With a relation file loaded and **Only inside the template** ticked in Tools > Settings
+With a relation file loaded and **Only inside the template** ticked in Project > Settings
 (the default), a record is measured only at the stations its template lists (a shot's X
 record, a receiver gather's O records, found by the station, as the map's template check
 finds them). For a shot with several candidate X records, the check chooses the template with
@@ -1725,7 +1725,7 @@ plot; point at a ringed receiver and its description says which filters mark it.
 judged only inside the record's template, the stations the relation records plan for it:
 the traces outside it are counted as "N outside the template" among those not judged, are
 never flagged, and do not count in what the others are judged against. Without a relation
-file for the record every trace is judged. A tick in Tools > Settings, "Only inside the
+file for the record every trace is judged. A tick in Project > Settings, "Only inside the
 template, when a relation file gives one" (on by default), turns this off. The traces
 nearest the source are loud, and are not
 noisy, so the test leaves an **exclusion area** out of its judgement and judges the rest.
@@ -1739,7 +1739,7 @@ component missing. **Louder than its neighbours** is its own finding, a station 
 those either side of it on its line; **noisy** and **weak** are judged against the traces
 outside the area. In a **receiver gather** the area holds the shots too close to the
 receiver. The Seismic window draws a quiet grey band behind the traces not judged while
-one of these filters is ticked. **Tools > Settings...** chooses how the area is set:
+one of these filters is ticked. **Project > Settings...** chooses how the area is set:
 **Automatic** (the first-break model, else a radius from the offsets or the headers'
 coordinates, else a number of stations, else every trace judged), **A fixed time** (on the
 first-break model: the window says when the record has none), **A radius** (in the
@@ -2849,12 +2849,12 @@ and your own sort keys, the Messages window's toggles, and the Headers window's 
 toggles and columns, and the options of each kind of graph window (above). It is saved a
 second after a change and when you quit.
 
-**Tools > Settings...** also sets **Threads for folder reports**: how many files Missing
+**Project > Settings...** also sets **Threads for folder reports**: how many files Missing
 traces, Trace quality and the Vibrator QC of a folder read at once ("Automatic" follows the
 cores; 1 reads one file at a time). More is faster and uses more memory; the result is the
 same whatever the number, and a report already running keeps the number it started with.
 
-**Tools > Settings...** chooses **Units**: **Metric** (the default: kilograms, newtons) or
+**Project > Settings...** chooses **Units**: **Metric** (the default: kilograms, newtons) or
 **Imperial** (pounds, pounds-force). It changes masses and forces in the Vibrator window and
 nothing about distances, offsets or velocities, which always follow the file's or the
 survey's own units (so it does not change the first-break overlay's velocity). A plot's mass
@@ -2925,16 +2925,19 @@ days to begin with; 0 for none) is set at the window's foot: when the database o
 files older than it are found, File memory opens on the plan, and nothing goes until you
 confirm.
 
-**Tools > Export settings...** writes them to a file of your choice (to keep, or to take
-to another computer), **Tools > Import settings...** takes such a file in (what it does
-not hold stays as it is), and **Tools > Reset the settings** puts them back to the defaults
-(the recent files and the window's place stay; the settings before are kept in a copy).
+**Project > Settings...**, **Import settings...**, **Export settings...** and **Reset the
+settings** (a group of their own at the foot of the Project menu) work on the program's
+settings, the ones in `settings.nif`, not on the project: the project's QC limits and the
+other choices it keeps stay with the project. Export writes the program's settings to a file
+of your choice (to keep, or to take to another computer), Import takes such a file in (what
+it does not hold stays as it is), and Reset puts them back to the defaults (the recent files
+and the window's place stay; the settings before are kept in a copy).
 **Tools > Leap seconds...** shows the GPS minus UTC table the open files' times are read
 with, and adds a leap second (the first of a month, after the last entry). The table is
 kept in `leapseconds.nif` beside the settings (see [Leap seconds](leap-seconds.md)).
 
-Every import and export is in the menu of what it is about: **Project** (the survey),
-**Tools** (the settings, the messages) and **Window** (the
+Every import and export is in the menu of what it is about: **Project** (the survey, the settings),
+**Tools** (the messages) and **Window** (the
 layout), each in that one place.
 
 `settings.nif` is a text file (NIF) you can read and edit while viewSEG is closed. If it
@@ -2979,7 +2982,7 @@ is refused ("the job counts were cleared since the file was read",
 ## Agent control
 
 An AI assistant can operate the running program while you watch: **Tools > Agent control**
-turns it on (it is off at a start unless you start with `--mcp`). **Tools > Settings...** has an **Agent** section where
+turns it on (it is off at a start unless you start with `--mcp`). **Project > Settings...** has an **Agent** section where
 you set how far it may go: **Look** (read only), **Change** (change what is shown, for the
 session), **Keep** (the default: also change what the project and the settings keep, and
 keep trace edits and Treat as with the file) or **Write** (also request supported file writes outside the project). Approve these writes in

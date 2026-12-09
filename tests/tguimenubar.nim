@@ -7,7 +7,8 @@
 ## item's tooltip and every doc names its place, so a move is a change to
 ## make on purpose.
 ##
-## Seen to fail: with "Reload vendor maps" drawn in File too, "File shows
+## Seen to fail: with Settings... and its three kin back in Tools (not in Project), "Project shows
+## @[..., "Close project"]" and "Tools shows @["Settings...", ...]"; with "Reload vendor maps" drawn in File too, "File shows
 ## @[..., "Prepare the next file", "Reload vendor maps", "Quit"]"; with Reports
 ## left out of the bar's names, "File shows @[..., "Quit", "Reports"]"; with the
 ## Missing traces window left out of View, "View shows @[..., "window.aux",
@@ -46,7 +47,8 @@ const
       "Trace rules...", "Database", "Import survey...", "Import shot log...",
       "Slice by shot log...",
       "Clear shot log...",
-      "Clear survey", "Clear job counts...", "Close project"]),
+      "Clear survey", "Clear job counts...", "Close project", "Settings...",
+      "Import settings...", "Export settings...", "Reset the settings"]),
     ("Edit", @["Undo", "Redo", "Select all traces",
       "Clear all edits for this file", "File memory..."]),
     ("View", @["window.plot", "window.files", "window.records", "window.map", "window.headers",
@@ -59,8 +61,7 @@ const
       "Generate a reference...",
       "Reference archive..."]),
     ("Reports", @["Missing traces...", "Trace quality", "Vibrator QC of a folder"]),
-    ("Tools", @["Settings...", "Import settings...", "Export settings...",
-      "Reset the settings", "Reload vendor maps", "Leap seconds...", "Export messages...",
+    ("Tools", @["Reload vendor maps", "Leap seconds...", "Export messages...",
       "Agent control"]),
     ("Window", @["Reset the windows", "Bring all windows onto this screen", "Load",
       "Save layout as...", "Import layout...", "Export layout...", "tray.icon",
