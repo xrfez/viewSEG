@@ -238,8 +238,10 @@ vendor header maps change, since a start time may come from a vendor block.
   skip ten, **Home / End** go to the first and last. They do so wherever the focus is in
   the window, but in the filter box, which keeps its keys.
 - **Tab / Shift+Tab** move between the window's controls, as in any window: the folder's
-  drop-down, its two buttons, the filter, **Follow the latest file** and the list (one stop, at the file
-  shown); **Space** or **Enter** acts on the control reached.
+  drop-down, the buttons beside it, the filter, **Follow the latest file**, **Include subfolders**,
+  then **Signature files** and the Controller and Vibrator drop-downs when they are there, the list
+  (one stop, at the file shown) and any **Cancel** or **Retry** button under it; **Space** or
+  **Enter** acts on the control reached.
 - **Filter by name:** type in the box over the table; only the files whose names hold
   every word typed are shown.
 - **Sort** by any column: click its header (click again to reverse).

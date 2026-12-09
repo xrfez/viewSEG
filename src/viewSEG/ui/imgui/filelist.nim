@@ -290,6 +290,7 @@ proc drawSweepFilters(ui: var FileListUi; st: AppState; t: Theme; marks: var Mar
         marks.mark("files.controller " & $c)
       igEndCombo()
     marks.mark("files.controller")
+    focused(marks)
     tip("Show only this controller's sweeps. A .vib takes its controller from the .dat of its " &
       "sweep, never from the folder it is in. A .vib with no .dat has no controller.")
   if showVib:
@@ -306,6 +307,7 @@ proc drawSweepFilters(ui: var FileListUi; st: AppState; t: Theme; marks: var Mar
         marks.mark("files.vibrator " & $v)
       igEndCombo()
     marks.mark("files.vibrator")
+    focused(marks)
     tip("Show only this vibrator's sweeps (the vibrator ID in the .dat's QC record; a .vib " &
       "takes it from the .dat of its sweep)")
 
@@ -760,7 +762,8 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   marks.mark("files.table")
 
 proc footer(f: FileList; shown, signatures: int; listed: bool; nameFilter: string;
-    sweep: SweepFilter; t: Theme; marks: var Marks; res: var FileListOutput) =
+    sweep: SweepFilter; t: Theme; marks: var Marks; keys: var ListFocus;
+    res: var FileListOutput) =
   ## The sentence of `footerText` under the table, with Cancel while the folder is listed.
   var colour = t.roles[rlTextDim]
   let text = footerText(f, shown, signatures, listed, nameFilter, sweep, t, colour)
@@ -771,7 +774,9 @@ proc footer(f: FileList; shown, signatures: int; listed: bool; nameFilter: strin
   if f.scanning and f.job != NoJob:
     if igSmallButton("Cancel##filescan"):
       res.commands.add Command(kind: ckCancelJob, job: f.job)
+    keys.underList()
     marks.mark("files.cancel")
+    focused(marks)
     tip("Stop listing the folder: what was found stays listed")
 
 proc handleKeys(ui: var FileListUi; f: FileList; res: var FileListOutput) =
@@ -830,9 +835,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     if following: # drawn selected, as the plot's toggles are
       igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(t.roles[rlSelection]))
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
-    ui.keys.beforeLast()
     if igButton(label.cstring, ImVec2_c(x: 0, y: 0)): result.toggleFollow = true
-    ui.keys.afterLast()
     if following: igPopStyleColor(2)
     marks.mark("files.follow")
     focused(marks)
@@ -841,6 +844,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     if igCheckbox("Include subfolders##filesubs", addr subs):
       result.commands.add Command(kind: ckSubfolders, subfolders: subs)
     marks.mark("files.subfolders")
+    focused(marks)
     tip("List the seismic files of every folder below this one too, with the folder " &
       "each is in shown in the Folder column. Kept with the project when one is open, " &
       "else in the settings.")
@@ -850,13 +854,15 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
       var listed = st.settings.files.listSignatureFiles
       if igCheckbox("Signature files##filesigs", addr listed): result.toggleSignatures = true
       marks.mark("files.signatures")
+      focused(marks)
       tip("List a vibrator controller's .dat and .vib signature files, step through them and " &
         "follow them like seismic files. Off: they stay in the scan, counted, and are left out " &
         "of the table, the arrow keys and Follow the latest; an explicit open always works.")
     ui.drawSweepFilters(st, t, marks, result.commands)
+    ui.keys.afterLast()
     ui.drawRows(st, f, t, marks, result)
     footer(f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles,
-      ui.filterText, ui.sweepFilter(st), t, marks, result)
+      ui.filterText, ui.sweepFilter(st), t, marks, ui.keys, result)
     marks.mark("files.footer")
     let wait = st.listingWait()
     if wait.kind != wkNone:
@@ -868,13 +874,18 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
       if wait.job != NoJob:
         if igSmallButton("Cancel##filewait"):
           result.commands.add Command(kind: ckCancelJob, job: wait.job)
+        ui.keys.underList()
         marks.mark("files.wait.cancel")
+        focused(marks)
         tip("Stop listing the folder")
         igSameLine(0, -1)
       if igSmallButton((IconRefresh & " Retry##filewait").cstring):
         result.commands.add Command(kind: ckRetry, panel: NoPanel)
+      ui.keys.underList()
       marks.mark("files.wait.retry")
+      focused(marks)
       tip("List the folder again")
+    ui.keys.afterControls()
     ui.handleKeys(f, result)
     # The file a step down would show, prepared in the background (core
     # decides whether, by the setting); found again when the choice changes,
