@@ -3,15 +3,15 @@
 ## one, a single click does not, Enter on the row does; Tab reaches the first folder when no
 ## file of the list is shown; Home stays among the files; the up button goes back. The star
 ## adds the folder listed to the project (filled then, kept in project.nif, listed in the
-## Project window); it is off, with the reason, for the project's own folder and for chosen
+## Project window), a click on the filled star removes it again; it is off, with the reason, for the project's own folder and for chosen
 ## files, and a click there adds nothing.
 ##
 ## Seen to fail: with the folder rows not drawn, "files.subfolder day2 is not shown"; with a
 ## single click listing the folder, "a double-click lists the folder did not happen"; with
 ## no Tab stop on the first folder, "Tab, then Enter, lists the folder did not happen"; with
 ## Enter ignored, "Enter lists the folder did not happen"; with the star's button not
-## disabled, "a refused star sent the add"; with a filled star sending it, "a filled star
-## sent the add"; with a filled star dimmed, "a filled star is grey"; with no reason for
+## disabled, "a refused star sent the add"; with a filled star sending the add instead of the removal, "a filled star
+## removes it did not happen"; with a filled star dimmed, "the star is grey"; with no reason for
 ## chosen files, "chosen files did not happen"; with rows for two folders listed at once,
 ## "folder rows of two folders".
 ##
@@ -131,19 +131,22 @@ proc main*() =
         @[fx.dir / "field", top])
     step("project.nif keeps it", noop, proc (f: FrameInfo): bool =
       "survey day" in readFile(job / "project.nif"))
-    step("a filled star", proc (f: FrameInfo) = f.click(f.at("files.star")),
+    step("a filled star removes it", proc (f: FrameInfo) = f.click(f.at("files.star")),
       proc (f: FrameInfo): bool =
-      result = wait >= 8
+      result = not f.has("files.star filled")
       if result:
-        doAssert not f.has("files.star off " & top & AlreadyWords), "a filled star is grey"
-        doAssert not f.core.log.anyIt(AlreadyWords in it.text), "a filled star sent the add")
+        doAssert f.core.project.doc.data.mapIt(it.absolute) == @[fx.dir / "field"],
+          "a filled star left the folder in the project"
+        doAssert not f.has("files.star off " & top & AlreadyWords), "the star is grey")
+    step("project.nif no longer keeps it", noop, proc (f: FrameInfo): bool =
+      "survey day" notin readFile(job / "project.nif"))
     step("the project's folder", browse(@[job]), proc (f: FrameInfo): bool =
       f.listed(job) and f.has("files.star off " & holds))
     step("a refused star adds nothing", proc (f: FrameInfo) = f.click(f.at("files.star")),
       proc (f: FrameInfo): bool =
       result = wait >= 8
       if result:
-        doAssert f.core.project.doc.data.len == 2, "a refused star added a folder"
+        doAssert f.core.project.doc.data.len == 1, "a refused star added a folder"
         doAssert not f.core.log.anyIt(holds in it.text), "a refused star sent the add")
     step("chosen files", browse(@[top / "a.sgy", day2 / "b.sgy"]), proc (f: FrameInfo): bool =
       f.core.fileList.entries.len == 2 and f.has("files.star off " & chosenFiles))
@@ -153,8 +156,10 @@ proc main*() =
       if result:
         doAssert f.core.fileList.subfolders.len > 0
         doAssert not f.has("files.subfolder day2"), "folder rows of two folders")
-    step("the Project window lists it", noop, proc (f: FrameInfo): bool =
-      if f.projectWindows.shown and f.has("project.folder.1"): return true
+    step("the Project window lists the one left", noop, proc (f: FrameInfo): bool =
+      if f.projectWindows.shown and f.has("project.folder.0"):
+        doAssert not f.has("project.folder.1"), "the removed folder is still listed"
+        return true
       if f.has("menu.Project..."):
         if wait mod 8 == 3: f.click(f.at("menu.Project..."))
       elif wait mod 8 == 3: f.click(f.at("menu.Project"))

@@ -916,8 +916,9 @@ in the middle; a click opens the Project menu's items; the tooltip is the folder
 line, how many survey files and data folders the project holds) and the **Project window**
 (Project > Project...): its name and
 place, its data folders (found, missing with Locate..., each with
-List), Add a data folder... (the star in the Files window adds the folder listed the same way;
-`AppState.addFolderRefusal` says why it would be refused), the survey (its counts; on the map, loading, being copied;
+List), Add a data folder... (the star in the Files window adds the folder listed the same way, and
+a click on the filled star removes it; `AppState.addFolderRefusal` says why an add would be
+refused), the survey (its counts; on the map, loading, being copied;
 each file as copied in, changed, or its original not found; how long it took to make from
 the project), Update from the original when an original changed, and Close project.
 

@@ -146,7 +146,8 @@ folder reports take the files only. A list of files chosen one by one has no fol
 
 The **star** left of the Open folder button makes the folder listed a data folder of the
 project (as **Add a data folder...** in the Project window does). It is filled when the folder already
-is one (the Project window removes it), and grey, with the reason in its tip, when the folder
+is one: a click on the filled star removes it from the project's data folders again (nothing
+on disk is touched; the tip says so), and grey, with the reason in its tip, when the folder
 cannot be added: the project's folder, or one inside or holding it, or a list of chosen files.
 
 A folder with no seismic files but with subfolders (a data folder with one folder a day, say)
