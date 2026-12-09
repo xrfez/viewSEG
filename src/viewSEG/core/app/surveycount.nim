@@ -8,7 +8,8 @@ type SurveyCount* = object
   geometry: ref SurveyGeometry
 
 proc forget*(c: var SurveyCount) =
-  ## The survey has been cleared or its project has been left.
+  ## The survey has been cleared, its project has been left, or the records database
+  ## was replaced by an Import.
   reset(c)
 
 proc noteWritten*(c: var SurveyCount; identity: string; geometry: ref SurveyGeometry) =

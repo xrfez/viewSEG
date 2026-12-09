@@ -16496,14 +16496,14 @@ proc dropOldRecords(state: var AppState) =
   for r in state.memoryList.records: state.memoryRetired.incl r.doc
   for list in state.earlier.values:
     for x in list: state.memoryRetired.incl x.doc
-  for job in state.memoryLooks:
-    discard state.jobs.cancel(job)
+  for job in state.memoryLooks: discard state.jobs.cancel(job)
   state.memoryLooks.setLen 0
   state.lookGiven.setLen 0
   state.memoryList = MemoryList(revision: state.memoryList.revision + 1)
   state.earlier.clear()
   state.earlierSaid.clear()
   state.recRequests.clear()
+  state.surveyCount.forget() # the next fill compares with nothing the new database holds
 
 proc dropImportedEdits(state: var AppState) =
   ## The replaced database's edits, kills, marks and undo are gone. Open files show the copy.

@@ -17,6 +17,8 @@
 ## way: "the preplots is not named".
 ## Without the survey-work refusal first in Import, an Import while the survey's fill
 ## waited on the store was not refused with "Survey work is running" (surveyWorkRefuses).
+## Without forgetting the survey count on a swap, the survey noted for the replaced
+## database was still noted after the import ("the replaced database's survey is still noted").
 
 ## Returning after a copy error or stop leaves the import job marked done.
 import std/[atomics, importutils, json, options, os, sequtils, strutils, times]
@@ -24,6 +26,7 @@ import viewSEG/core/state {.all.}
 import viewSEG/core/[agentask, agentlevel, inbox, jobs]
 import viewSEG/core/records/[schema, storeprotocol, travelnames]
 from viewSEG/core/projectjobs import importCloseAskMs
+from viewSEG/core/app/surveycount import writtenGeometry
 from viewSEG/core/records/storethread import ask, isNone, pauseGate, pauseHits, pauseRelease,
   send, walTruncates
 import viewSEG/remote/tools
@@ -137,6 +140,11 @@ proc fillRunning(st: AppState): bool =
   ## Only the survey's fill is left: its import has ended.
   privateAccess(AppState)
   st.surveyDbJobs.len > 0 and not st.importing
+
+proc countsNoted(st: AppState): bool =
+  ## Whether a fill's survey is kept as the one the records database was last given.
+  privateAccess(AppState)
+  not st.surveyCount.writtenGeometry.isNil
 
 proc sps(paths: varargs[string]): seq[JoinFile] =
   for p in paths: result.add JoinFile(path: p, kind: jkSps)
@@ -587,10 +595,13 @@ proc main*() =
         pauseRelease.store(1_000_000)
         pauseGate = false
       doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0), st.saidText()
+      doAssert st.countsNoted, "the fill did not note its survey"
       let serial = st.log.nextSerial
       st.doImport()
       doAssert st.settle(st.said("Imported the records database", serial) and
         not st.importRunning and st.recordsReady), st.saidText(serial)
+      # the copy was backed up before the survey: the next Update must not compare with it
+      doAssert not st.countsNoted, "the replaced database's survey is still noted"
       st.shutdown()
 
   echo "tdbimport: done"
