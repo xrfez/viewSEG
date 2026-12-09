@@ -1536,13 +1536,16 @@ proc missingGridsJson(state: AppState): JsonNode =
 proc projectSettingsJson(state: AppState): JsonNode =
   ## The project's own settings an agent can set, under the names the commands' fields have:
   ## `crsCode` (`project crs`), `qcLimits` (`qc limits`: each part as in effect, and whether
-  ## the project stores it), `vibProfile`, `vibWeights`, `sensors` (a `sensor` row each) and
+  ## the project stores it), `vibProfile`, `vibWeights`, `sensors` (a `sensor` row each:
+  ## `sensorComponent`, `sensorValue`, `sensorUnit`, the fields that command reads) and
   ## the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output
   ## text`, `output binary`: the items, the one chosen, and whether the project stores them).
   let d = state.project.doc
   let crs = state.mapCrs
   var sensors = newJArray()
-  for row in d.sensors: sensors.add toJson(row)
+  for row in d.sensors:
+    sensors.add %*{"sensorComponent": int(row.component), "sensorValue": row.value,
+      "sensorUnit": $row.unit}
   result = %*{"crsCode": (if crs.isSome: crs.get.code else: ""),
     "crsName": (if crs.isSome: crs.get.name else: ""),
     "qcLimits": {"amplitudeStored": d.qcLimits.hasAmplitude,

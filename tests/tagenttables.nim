@@ -24,7 +24,8 @@
 ## Seen to fail: with the `shotLog` part not adding its `table` (the line in `stateReport`
 ## that calls `shotTablePart` switched off), "key not found: table" in `shotLogTable`;
 ## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
-## in `projectSettings`;
+## in `projectSettings`; with a sensor row still named `component`, `value` and `unit`,
+## "sensors still use the old names" in `projectSettings`;
 ## with a missing number written as 0.0, "a missing pick was 0.0"; with the
 ## off-model rows leaving out the far-off traces, "the off-model filter missed the far-off
 ## trace"; with a page one row too long, "two[\"returned\"].getInt == 2" failed; with the edit
@@ -396,9 +397,20 @@ proc projectSettings() =
     st.apply Command(kind: ckOutputText, textAction: otaChoose,
       textTemplate: OutputText(name: "field"))
     let p = project()
-    doAssert p["sensors"].len == 1 and p["sensors"][0]["component"] == %2 and
-      p["sensors"][0]["value"].getFloat == 2.032 and p["sensors"][0]["unit"] == %"V/(m/s)",
-      "sensors: " & $p["sensors"]
+    let row = p["sensors"][0]
+    doAssert p["sensors"].len == 1 and row.hasKey("sensorComponent") and
+      row.hasKey("sensorValue") and row.hasKey("sensorUnit") and not row.hasKey("component"),
+      "sensors still use the old names: " & $row
+    doAssert row["sensorComponent"] == %2 and row["sensorValue"].getFloat == 2.032 and
+      row["sensorUnit"] == %"V/(m/s)", "sensors: " & $row
+    # a row copied into a `sensor` command is read whole
+    var again = row.copy
+    again["kind"] = %"sensor"
+    again["sensorValue"] = %4.5
+    var applied = false
+    let answer = st.runCommand(Frontend(), $again, applied)
+    doAssert applied and not answer.isError, "a copied sensor row: " & answer
+    doAssert project()["sensors"][0]["sensorValue"].getFloat == 4.5, $project()["sensors"]
     doAssert p["vibWeights"]["holdDownKg"].getFloat == 1000.0 and
       p["vibWeights"]["baseplateMassKg"].kind == JNull, $p["vibWeights"]
     doAssert p["qcLimits"]["toleranceStored"] == %true and
