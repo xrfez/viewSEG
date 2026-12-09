@@ -547,7 +547,8 @@ Run is not offered then. Running writes no file: a CSV stays the user's Export.
 it. When it is done, they give the table the window shows, a row per station (Missing traces
 and Trace quality: the side the window shows, `side`) or per file (Vibrator QC), with a
 `summary` and the `columns` as keys, paged as the other tables are (`rows`, `offset`; `total`,
-`next`); the rows are given only when the part is named.
+`next`); the rows are given only when the part is named. When the folder mixes shot and
+receiver gathers, `quality.run` gives the window's note (`note`) and no rows.
 
 ```json
 {"kind": "report options", "reportWindow": "missing", "reportOptions": {"folder": "/data/day3"}}

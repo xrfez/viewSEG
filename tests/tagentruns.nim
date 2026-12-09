@@ -8,7 +8,8 @@
 ## Seen to fail, each guard removed alone: the refusal while a run goes (`reportdocs.whyNot`'s
 ## `RunGoingWhy`), "a run while one is going"; the unconfigured refusal (`vibratorRunWhy`),
 ## "NotConfigured"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing `vibFolder`
-## refusal, "NeedVibFolderWhy"; the empty listing's refusal (`judgeListed`), "NoSignatureFiles".
+## refusal, "NeedVibFolderWhy"; the empty listing's refusal (`judgeListed`), "NoSignatureFiles";
+## mixed `noRows` (`qualityRun`), "key not found: note".
 
 import std/[json, options, os, sequtils, strutils]
 import parseSEG
@@ -58,6 +59,42 @@ proc ended(st: var AppState; name: string): bool =
 
 proc tree(dir: string): seq[string] =
   for f in walkDirRec(dir): result.add f.relativePath(dir)
+
+proc writeTraceAt(w: var SeismicWriter; record, channel: int; line, point: float64;
+    samples: openArray[float32]; srcPoint = 1.0) =
+  var k = initTraceKeys()
+  k.record = float64(record)
+  k.channel = float64(channel)
+  k.srcLine = 1
+  k.srcPoint = srcPoint
+  k.srcIndex = 1
+  k.rcvLine = line
+  k.rcvPoint = point
+  k.rcvIndex = 1
+  k.intervalUs = 2000
+  k.component = 1
+  k.sensorType = 1
+  k.status = tsLive
+  w.writeTrace(k, samples)
+
+proc zeros(n: int): seq[float32] = newSeq[float32](n)
+
+proc receiverGather(path: string) =
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+    numSamples: 8, time: 1_700_000_000.0, receiverGather: true))
+  let z = zeros(8)
+  for shot in 1 .. 3:
+    w.writeTraceAt(2, shot, 10, 7, z, srcPoint = float64(shot))
+  doAssert w.close().len == 0, path
+
+proc runQuality(st: var AppState; folder: string): JsonNode =
+  let set = st.command(%*{"kind": "report options", "reportWindow": "quality",
+    "reportOptions": {"folder": folder}})
+  doAssert not set.isError, set
+  let ran = st.command(%*{"kind": "run trace quality"})
+  doAssert not ran.isError, ran
+  doAssert st.settle(st.ended("quality")), "the trace quality run did not end: " & folder
+  st.runOf("quality", %*{"rows": 50})
 
 proc main*() =
   block missingAndQuality:
@@ -132,6 +169,17 @@ proc main*() =
       gate.open()
       doAssert st.settle(st.ended("missing") and st.jobs.info(blocker).get.state == jsDone)
       doAssert st.runOf("missing")["state"].getStr == "cancelled", $st.runOf("missing")
+
+      # a mix of shot and receiver gathers: the window's note, and no table
+      let mixed = fx.dir / "mixed"
+      createDir(mixed)
+      discard fx.mapShotSegd(0, 0, {}, name = "mixed/shot.sgd")
+      receiverGather(mixed / "receiver.sgd")
+      let mix = st.runQuality(mixed)
+      let mixSink = QualitySink(st.folderRun(frQuality).sink).result
+      doAssert mixSink.mixed.len > 0, "the mixed folder was measured"
+      doAssert mix["state"].getStr == "done" and mix["note"].getStr == mixSink.mixed, $mix
+      doAssert mix["rows"].len == 0 and "side" notin mix and "summary" notin mix, $mix
 
       # below change: refused, and nothing runs
       let serial = st.folderRun(frQuality).serial

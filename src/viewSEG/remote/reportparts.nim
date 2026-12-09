@@ -76,8 +76,9 @@ proc missingRun*(run: FolderRun; page: Page): JsonNode =
     for k, v in paging(side.rows.len, page, rows.len): result[k] = v
 
 proc qualityRun*(run: FolderRun; page: Page): JsonNode =
-  ## The Trace quality folder run: its state and, when done, the stations of the side the
-  ## window shows first (the one with more traces).
+  ## The Trace quality folder run: its state and, when done, the stations of the side with
+  ## more traces (named by `side`). A mix of shot and receiver gathers is the window's note
+  ## and no rows.
   result = runJson(run)
   if run.stage != rsDone: return
   let sink = QualitySink(run.sink)
@@ -85,6 +86,9 @@ proc qualityRun*(run: FolderRun; page: Page): JsonNode =
     result.failed(if sink == nil: "the scan gave no result" else: sink.result.reason)
     return
   let answered = addr sink.result
+  if answered.mixed.len > 0:
+    result.noRows(answered.mixed)
+    return
   let receivers = answered.receivers.totals.traces >= answered.sources.totals.traces
   let report = if receivers: addr answered.receivers else: addr answered.sources
   let t = report.totals
