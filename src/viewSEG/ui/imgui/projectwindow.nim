@@ -609,10 +609,9 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
 
 proc removeFolderButton(ui: ProjectUi; i: int; path: string; marks: var Marks;
     res: var ProjectOutput) =
-  ## The Remove button of data folder row `i`: takes the folder off the project's list, with
-  ## no confirmation (adding it again is one click) and nothing on disk touched. A read-only
-  ## project refuses the command, and the log says why.
-  igSameLine(0, -1)
+  ## The Remove button of data folder row `i`, the first thing in the row: takes the folder
+  ## off the project's list, with no confirmation (adding it again is one click) and nothing
+  ## on disk touched. A read-only project refuses the command, and the log says why.
   if button("Remove", "project.folder.remove." & $i, "Remove this folder from the project's " &
       "data folders. Nothing on disk is touched.", true, marks) and ui.focusProject.acts:
     res.commands.add Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: path)
@@ -659,26 +658,28 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
         igPushID_Int(cint(i))
         let look = if i < p.folders.len: p.folders[i] else: PlaceLook()
         let where = p.doc.dataFolderPlace(p.folders, i)
+        # the buttons come before the path: a long one runs on to the right, where the
+        # window cuts it, and cannot push them out of it
+        ui.removeFolderButton(i, where, marks, res)
+        igSameLine(0, -1)
         if look.state == psMissing:
-          igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  " & d.displayName &
-            ": missing (last at " & where & ")").cstring)
-          igSameLine(0, -1)
           if button("Locate...", "project.locate." & $i, "Say where this folder is now; the " &
               "folders that were beside it are looked for beside it there", not p.readOnly,
               marks):
             ui.locating = if d.absolute.len > 0: d.absolute else: d.path
             res.ask = paLocate
             res.askAt = p.dir.parentDir
-          ui.removeFolderButton(i, where, marks, res)
+          igSameLine(0, -1)
+          igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  " & d.displayName &
+            ": missing (last at " & where & ")").cstring)
         else:
+          if button("List", "project.folder.list." & $i, "List this folder in Files and show " &
+              "its first seismic file", true, marks):
+            res.commands.add Command(kind: ckBrowse, paths: @[look.path], showFirst: true)
+          igSameLine(0, -1)
           igTextUnformatted((IconFolder & "  " & where & "  (" & stateWords(look.state) &
             ")").cstring, nil)
           marks.mark("project.folder." & $i)
-          igSameLine(0, -1)
-          if igSmallButton("List"):
-            res.commands.add Command(kind: ckBrowse, paths: @[look.path], showFirst: true)
-          tip("List this folder in Files and show its first seismic file")
-          ui.removeFolderButton(i, where, marks, res)
         igPopID()
       if button(IconOpenFolder & "  Add a data folder...", "project.adddata",
           "Another folder of the job's seismic files", not p.readOnly, marks):
