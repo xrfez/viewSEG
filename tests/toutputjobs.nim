@@ -24,8 +24,11 @@
 import std/[math, os, sequtils, strutils, tables]
 when defined(windows):
   from std/winlean import nil
+else:
+  from std/posix import Stat, stat, fstat, dup2, O_WRONLY
 import parseSEG
 import parseSEG/model/traceindex
+from parseSEG/private/readcache import dropUnpinned
 import processSEG/pipeline
 import processSEG/core/[basic, rows, types, workspace]
 import viewSEG/core/[cutfile, edits, filekinds, filesystem, jobs, outputjobs, panels, processing,
@@ -69,6 +72,24 @@ proc runJob(file: var SeismicFile; source, dest: string; opts: OutputOptions;
     "the write did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
   (info.state, sink.result, info.error)
+
+when not defined(windows):
+  proc blindReadsOf(path, scratch: string): int =
+    ## Swaps every descriptor this process holds on `path` for a write-only
+    ## one of `scratch`, a copy made here, so the next read through it fails
+    ## as a drive's would while the size asked of it is unchanged; the count
+    ## swapped. `path` itself is not touched.
+    var want, st: Stat
+    doAssert stat(path.cstring, want) == 0, "no " & path
+    copyFile(path, scratch)
+    let blind = posix.open(scratch.cstring, O_WRONLY)
+    doAssert blind >= 0, "no " & scratch
+    for fd in 0.cint ..< 1024.cint:
+      if fd != blind and fstat(fd, st) == 0 and st.st_ino == want.st_ino and
+          st.st_dev == want.st_dev:
+        doAssert dup2(blind, fd) == fd
+        inc result
+    discard posix.close(blind)
 
 proc samplesOf(f: SeismicFile; trace: int): seq[float32] =
   let x = f.readTraces(trace .. trace)
@@ -961,11 +982,13 @@ proc main*() =
 
   block cutShortAtTheHeaderOrEmpty:
     ## A file truncated to its 3600 header bytes, or to nothing, after it was
-    ## opened: the first trace lies wholly past the cut, so its read raises
-    ## before `cutShort` is asked. The job still names the shared words, with
-    ## a full stop, and removes the part file.
-    ## Seen to fail: with the handler in readSamples taken out, the reason was
-    ## parseSEG's words ("trace samples lie past its new end") with no full stop.
+    ## opened: the first trace lies wholly past the cut, so its read fails the
+    ## row. The job still names the shared words, with a full stop, and
+    ## removes the part file.
+    ## Seen to fail: with the samples read keeping no log, that read raised and
+    ## the reason was parseSEG's words ("trace samples lie past its new end")
+    ## with no full stop; the read keeps a log now, so the trace is a failed
+    ## row and the ask after the read (`cutWhy`) finds the cut.
     ## Windows will not shrink a mapped file.
     when not defined(windows):
       let outDir = getTempDir() / ("viewseg-cutempty-" & $getCurrentProcessId())
@@ -985,6 +1008,32 @@ proc main*() =
         src.close()
       try: removeDir(outDir)
       except OSError: discard
+
+  block driveFailsAnUnmappedRead:
+    ## A file read unmapped (as one on a network share is) whose drive fails
+    ## during the write: its cache is emptied and its descriptor swapped for a
+    ## write-only one, so the read of the first trace's samples really fails.
+    ## The job says the shared drive words and removes the part file.
+    ## Seen to fail: with the samples read keeping no log, the reason was the
+    ## library's "1 trace(s) could not be decoded; trace 0: the trace's
+    ## samples could not be read (an I/O error: a network share or disk that
+    ## failed); read them again (pass a log to read past them)". With the
+    ## `dcIo` arm taken out of readSamples, it was the row's own words: "trace
+    ## 0 could not be decoded: the trace's samples could not be read (an I/O
+    ## error: a network share or disk that failed); read them again."
+    ## The descriptor is found with `fstat` and swapped with `dup2`: POSIX only.
+    when not defined(windows):
+      var src = openSeismic(segy, keys = true, opts = OpenOptions(access: faUnmapped))
+      doAssert src.access == faUnmapped
+      src.unsafeCache.dropUnpinned()
+      doAssert blindReadsOf(segy, dir / "blind") > 0, "no descriptor of the file was found"
+      let dest = dir / "drive-failed.sgy"
+      let got = runJob(src, segy, dest, OutputOptions(format: ofSegy), FileEdits(), @[segy])
+      doAssert got.st == jsFailed, "a file whose drive failed was written"
+      doAssert got.wrote.reason.startsWith(driveWords("") & "."), got.wrote.reason
+      doAssert got.wrote.removed, got.wrote.reason
+      doAssert not fileExists(dest), "the finished name was left"
+      src.close()
 
   doAssert readFile(segy) == srcBytes and readFile(segd) == sgdBytes
   dropDirLink(dir / "linked-folder")

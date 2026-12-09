@@ -660,7 +660,10 @@ for, let the user go on, and quit.
   Retry, which opens a mapped file again (`UnreadCause` tells a drive from a cut). The
   other readers (the Headers window, FFT and analysis, compare and reference jobs,
   Output, a receiver gather and first breaks) ask `cutShort` and say it in a sentence
-  (`core/cutfile`). Output removes the part file it had written. A receiver gather and
+  (`core/cutfile`). Output reads its samples with a log of its own: after that ask, a
+  row a drive failed on a file read unmapped (`dcIo`) stops the write in the drive words
+  (`driveWords`), and a row that failed for another reason stops it with that reason.
+  Output removes the part file it had written. A receiver gather and
   first breaks name the file and show or pick nothing from the zero tail.
 - **Slow drives.** Each tile says how long its reader waited for the samples
   (`Tile.readTime`, on `fs.now`); a panel whose reads wait 30 ms or more for 64 traces

@@ -19,8 +19,15 @@
 ## destination, and fails without touching it when that name exists by then.
 ## A cancel or a failure drops the writer and removes only the part file
 ## (and the writer's own temporary file); the destination name is not touched.
-## A file cut short while it is open, or whose read fails, stops the write
-## in the shared words (`cutWhy`) and that part file is removed.
+## The samples are read with a log of their own, so a trace that cannot be
+## read is a failed row, never the library's exception. A file cut short
+## while it is open, or a mapped file whose read fails, stops the write in
+## the shared cut words (`cutWhy`); a read the drive fails on a file read
+## unmapped (one on a network share) stops it in the shared drive words
+## (`driveWords`); a trace that fails for another reason stops it with that
+## reason. The part file is removed in each case. Every other failure (a
+## destination that is refused, a write or a move that fails) keeps its own
+## words, with the system's reason.
 ##
 ## With no option on, samples are the source's decoded samples and headers
 ## are the writer's template (`like:`). When a survey join or a station move
@@ -1191,25 +1198,24 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         var readLog: DiagLog
         template readSamples(t: int) =
           readLog = DiagLog()
-          # The first read past a cut returns a zero tail and no error.
-          # `cutWhy` asks `cutShort` (one fstat) and those samples are not written.
-          # A trace that lies wholly past the cut raises instead, before `cutWhy` is asked.
-          let x =
-            try:
-              if correlating: file[].readTraces(t .. t, readLog)
-              else: file[].readTraces(t .. t)
-            except SegTruncatedError as e:
-              let why = cutWhy(file[])
-              abort(sink, dest, part, claimed, (if why.len > 0: why else: readProblem(e)) & ".",
-                false)
-              raise e # `abort` raises; this line is not reached
+          # A trace that cannot be read is a zero row and a row of `readLog`,
+          # never an exception. The first read past a cut returns a zero tail
+          # and no row: `cutWhy` asks `cutShort` (one fstat) and those samples
+          # are not written.
+          let x = file[].readTraces(t .. t, readLog)
           let cut = cutWhy(file[])
           if cut.len > 0:
             abort(sink, dest, part, claimed, cut & ".", false)
-          if correlating and readLog.len > 0:
-            # The correlation job refuses the whole file, in these words.
-            let why = unreadWhy(file[])
-            raise newException(ValueError, if why.endsWith('.'): why else: why & ".")
+          if readLog.len > 0:
+            if correlating:
+              # The correlation job refuses the whole file, in these words.
+              let why = unreadWhy(file[])
+              raise newException(ValueError, if why.endsWith('.'): why else: why & ".")
+            let row = readLog[0]
+            if row.code == dcIo: # unmapped: the drive failed this read; the file is not cut
+              abort(sink, dest, part, claimed, driveWords("") & ".", false)
+            raise newException(ValueError, "trace " & $row.loc.trace &
+              " could not be decoded: " & row.msg & ".")
           let cols = x.shape[1]
           samples.setLen cols
           for j in 0 ..< cols: samples[j] = x[0, j]

@@ -314,7 +314,8 @@ in the background, so the window stays responsive however slow the drive is.
   unread until it is). A file on a network share is read unmapped, so its failed reads
   are simply read again. The Headers window says so for a trace or a record it could not
   read; a file whose own headers could not be read as it was opened is open without
-  them, and its Summary says why.
+  them, and its Summary says why. Output of that file stops, says that it cannot be read
+  now because its drive went away or fails, and removes the part it had written.
 - **A file cut short while it is open** (another program truncates it, or writes it
   again): viewSEG goes on. The traces before the cut are drawn as they were; those past
   it are drawn blank, and Messages says once, in words, that the file was cut short and
