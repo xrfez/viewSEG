@@ -126,7 +126,7 @@ proc main*() =
       var moves = StationMoves()
       moves.add moveAt(RcvLine, FirstRcvPoint, 0, none(float64), 7000, OriginY)
       st.setStationMoves(moves, coWindow)
-      doAssert st.settle(near(st.keysOf(1).rcvX, 7000) and
+      doAssert st.settle(st.jobs.active.len == 0 and near(st.keysOf(1).rcvX, 7000) and
         st.sessions[0].keysRevision == rev + 1), "a move wins over the survey"
       doAssert near(st.keysOf(2).rcvX, rcvX(2)), "another station keeps the survey"
       st.join(sps(survey.s, survey.r, survey.x))
@@ -137,7 +137,7 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions[0].keysRevision == moved),
         "the same list does not bump the revision"
       st.setStationMoves(StationMoves(), coWindow)
-      doAssert st.settle(near(st.keysOf(1).rcvX, surveyX) and
+      doAssert st.settle(st.jobs.active.len == 0 and near(st.keysOf(1).rcvX, surveyX) and
         st.sessions[0].keysRevision == moved + 1), "removing the move restores the survey"
 
   block headerRestored:
@@ -149,12 +149,13 @@ proc main*() =
       var moves = StationMoves()
       moves.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7000, OriginY)
       st.setStationMoves(moves, coWindow)
-      doAssert st.settle(near(st.keysOf(13).rcvX, 7000) and
+      doAssert st.settle(st.jobs.active.len == 0 and near(st.keysOf(13).rcvX, 7000) and
         st.sessions[0].keysRevision == rev + 1), "a file with no survey takes the move"
       var absent = StationMoves()
       absent.add moveAt(9, 9, 0, none(float64), 1, 1)
       st.setStationMoves(absent, coWindow)
-      doAssert st.settle(near(st.keysOf(13).rcvX, 0) and st.sessions[0].keysRevision == rev + 2),
+      doAssert st.settle(st.jobs.active.len == 0 and near(st.keysOf(13).rcvX, 0) and
+        st.sessions[0].keysRevision == rev + 2),
         "taking the move out restores the header"
       # The line above expects a restore (the previous move is gone) and a bump.
       # A second apply of a station the file does not have, with no bases left, does not bump.
