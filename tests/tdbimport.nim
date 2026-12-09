@@ -15,9 +15,11 @@
 ## names failed, in the window's question and in the one an agent's import parks.
 ## With "the preplots" left out of ImportReplaces, namesReplaced failed the same
 ## way: "the preplots is not named".
+## Without the survey-work refusal first in Import, an Import while the survey's fill
+## waited on the store was not refused with "Survey work is running" (surveyWorkRefuses).
 
 ## Returning after a copy error or stop leaves the import job marked done.
-import std/[atomics, json, options, os, sequtils, strutils, times]
+import std/[atomics, importutils, json, options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentask, agentlevel, inbox, jobs]
 import viewSEG/core/records/[schema, storeprotocol, travelnames]
@@ -126,7 +128,18 @@ proc pokeVersion(path: string; version: int32) =
 proc textOf(raw: string): string =
   parseJson(raw)["content"][0]["text"].getStr
 
-const Traces = 200
+const
+  Traces = 200
+  Land = "samples/land/land"
+  SurveyBusy = "Survey work is running: try again when it ends"
+
+proc fillRunning(st: AppState): bool =
+  ## Only the survey's fill is left: its import has ended.
+  privateAccess(AppState)
+  st.surveyDbJobs.len > 0 and not st.importing
+
+proc sps(paths: varargs[string]): seq[JoinFile] =
+  for p in paths: result.add JoinFile(path: p, kind: jkSps)
 
 proc namesReplaced(question: string) =
   for held in ["edits, kills and marks", "Treat as choices", "shot table", "job counts",
@@ -536,6 +549,48 @@ proc main*() =
         doAssert st.folderCopyWhy == "checking", st.folderCopyWhy
       finally:
         releaseAll()
+      st.shutdown()
+
+    block surveyWorkRefuses:
+      # The survey's fill waits on a paused store: Import from the window and from an
+      # agent is refused with D410's words and nothing is imported; once it ends, Import runs.
+      let surveyJob = fx.dir / "JobSurvey"
+      var st = start(config)
+      st.newProject(surveyJob, field)
+      st.backup()
+      pauseHits.store(0)
+      pauseRelease.store(0)
+      pauseGate = true
+      try:
+        let access = st.recordsAccess
+        doAssert access.link.send(bulkWriteRequest(access.store, @[@[pauseOp(1)]])) !=
+          NoRequest, "the pause was not queued"
+        doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the pause"
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r",
+          Land & ".s", Land & ".x"))
+        doAssert st.settle(st.fillRunning),
+          "the survey's fill did not start: " & st.saidText()
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.said(SurveyBusy, serial), st.saidText(serial)
+        doAssert not st.importRunning, "the import started while the fill ran"
+        st.agentLevel = alKeep
+        var applied = false
+        let asked = parseJson(textOf(st.runCommand(Frontend(),
+          $(%*{"kind": "import database", "confirmed": true}), applied)))
+        doAssert st.answer(asked["ask"].getStr, aaOnce) == "", $asked
+        let agentSerial = st.log.nextSerial
+        st.takeAsks()
+        doAssert st.said(SurveyBusy, agentSerial), st.saidText(agentSerial)
+        doAssert not st.importRunning, "the agent's import started while the fill ran"
+      finally:
+        pauseRelease.store(1_000_000)
+        pauseGate = false
+      doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0), st.saidText()
+      let serial = st.log.nextSerial
+      st.doImport()
+      doAssert st.settle(st.said("Imported the records database", serial) and
+        not st.importRunning and st.recordsReady), st.saidText(serial)
       st.shutdown()
 
   echo "tdbimport: done"

@@ -2920,8 +2920,9 @@ stations, the preplots, station moves and trace rules. To carry them with a proj
 project and choose **Project > Database > Backup**: a copy is written into the project folder
 as `records.vsdb`. On another computer, **Project > Database > Import**, after you confirm,
 replaces all of these on that computer with the copy's, including writes still queued and the
-undo history; the project folder is not changed. Nothing is imported on its own. The Project
-window shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
+undo history; the project folder is not changed. Nothing is imported on its own. While
+survey work runs, Import is refused with "Survey work is running: try again when it ends".
+The Project window shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
 answering`. Both items are dimmed with a reason while a backup or
 import is running, or no project is open. Import is also dimmed when there is no copy, while
 the copy is still being checked, and while the folder does not answer.

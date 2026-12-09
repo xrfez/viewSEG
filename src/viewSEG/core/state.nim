@@ -16570,9 +16570,9 @@ proc setJobSwitches(state: var AppState; cmd: Command) =
   if why.len > 0: state.ignore(cmd, why)
 
 proc importDatabase(state: var AppState; cmd: Command) =
-  ## `ckImportDatabase`: replace the local records database with the folder's copy.
-  ## Unconfirmed does nothing and is not logged. An agent is asked first (`askPass`).
-  if state.busyJobCounts(cmd): return
+  ## `ckImportDatabase`: replace the local records database with the folder's copy. Refused
+  ## while survey work runs; else unconfirmed does nothing, unlogged, and an agent's is asked.
+  if state.refuseSurveyWork() or state.busyJobCounts(cmd): return
   if cmd.origin != coAgent and not cmd.confirmed: return
   if cmd.origin == coAgent and state.askPass <= 0:
     state.ignore(cmd, "an import is asked first")

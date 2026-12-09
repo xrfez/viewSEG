@@ -46,7 +46,10 @@ restart. Nothing is imported
 on open, close, quit or a timer. Import is off while that copy is still being checked, or
 while the folder does not answer; the check is not on the window's thread. A close that
 does not answer is given up, so the database stays open (or is opened again if the close
-finishes later). Import never writes the project folder.
+finishes later). Import never writes the project folder. While survey work runs (an import,
+Update or Clear survey, a survey file opening, or the survey's database writes), Import is
+refused with “Survey work is running: try again when it ends”, so it never replaces the
+database under that work.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 Project > Database > Project databases... lists every project database on this computer,
