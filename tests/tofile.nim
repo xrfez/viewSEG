@@ -433,13 +433,14 @@ proc main*() =
       "two files give other O records than one: " & $two.file.relations.len & " against " &
       $one.file.relations.len
     doAssert two.summary == one.summary, $two.summary & " / " & $one.summary
-    # A file in which two X records of one field record give the same channel: the first
-    # one's station is written, and the other is counted.
+    # One source listed twice under one field record, on channels 1-3 and 3-5 (parseSEG
+    # D57): both spreads are kept, so all 12 pairs are written, none is left out, and
+    # `overlapped` (another source's earlier run only) stays 0 with no sentence about it.
     let overlap = geometryOf(@[relation(1, 1, 1, 3, 10, 1, 3), relation(1, 1, 3, 5, 10, 3, 5)],
       false)
     let o = deriveOFile([overlap, overlap], SpsFile())
-    doAssert o.summary.overlapped == 2 and o.summary.pairs == 10, $o.summary
-    doAssert "left out" in oFileSentences(o.summary, "o.ops", ["a.x", "b.x"])
+    doAssert o.summary.overlapped == 0 and o.summary.pairs == 12, $o.summary
+    doAssert "left out" notin oFileSentences(o.summary, "o.ops", ["a.x", "b.x"])
 
   block shared_channels_of_two_files:
     # Record 7 lists source 11 channels 1-2 receivers 101-102 and source 22
