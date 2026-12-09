@@ -48,7 +48,9 @@ project and used to colour the stations on the map.
 
 **Vibrator QC.** Phase, force, frequency and distortion of each sweep, judged against the
 sweep the project planned and not only against the reference the vibrator recorded. A wrong
-band, an early stop, a late start or reversed polarity fails, and the verdict says which.
+band, a late start or reversed polarity fails, and the verdict says which. A signal that
+stops while the sweep still runs is a warning: the file passes on the part recorded, or is
+not judged when under half.
 See [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder).
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
@@ -101,7 +103,7 @@ Write. See [agent control](docs/agent-control.md).
 ## Get it
 
 Download the archive for Linux or Windows from the
-[releases page](https://github.com/xrfez/viewSEG/releases), unzip it and run `viewSEG`.
+[releases page](https://github.com/xrfez/viewSEG/releases), unpack it and run `viewSEG`.
 It needs a 64-bit PC with AVX2 and OpenGL 3.3. Synthetic sample surveys are in [samples/](samples/), and the
 [quick start](docs/user/QUICKSTART.md) walks through them.
 
