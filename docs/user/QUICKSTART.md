@@ -2905,17 +2905,19 @@ defaults: settings a user has not set come from it.
 
 ## Database backup and import
 
-What viewSEG remembers about each file (its kills and reversals) is kept in a database file
-on your computer, not in the project folder. To carry it with a project, open the project and
-choose **Project > Database > Backup**: a copy is written into the project folder as
-`records.vsdb`. On another computer, **Project > Database > Import** replaces that computer's
-records with the copy, after you confirm; nothing is imported on its own. The Project window
-shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
+viewSEG keeps a project's records in a database file on your computer, not in the project
+folder: edits, kills and marks, Treat as choices, the shot table, job counts, survey
+stations, the preplots, station moves and trace rules. To carry them with a project, open the
+project and choose **Project > Database > Backup**: a copy is written into the project folder
+as `records.vsdb`. On another computer, **Project > Database > Import**, after you confirm,
+replaces all of these on that computer with the copy's, including writes still queued and the
+undo history; the project folder is not changed. Nothing is imported on its own. The Project
+window shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
 answering`. Both items are dimmed with a reason while a backup or
 import is running, or no project is open. Import is also dimmed when there is no copy, while
 the copy is still being checked, and while the folder does not answer. Details: [Projects](../project.md).
 
-The same database holds the project's job counts. While job counts are being written,
+While job counts are being written to the database,
 closing the project asks first, and importing the database, importing a shot log, updating the
 survey or joining geometry is refused until the writing ends ("Ignored ...: job counts are
 being committed"). Clearing the job counts zeros every stored count, error, link and fold in
