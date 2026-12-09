@@ -14,74 +14,79 @@ it where the survey says it is, and did the vibrator do what it should have done
 - **It is built for the field, not the processing centre.** One small program, no
   licence server, no database server, no installer. Unzip it on a laptop and open a file.
 - **It is fast.** Records open as you step through them, including from a folder that is
-  still being written or a slow network drive. Large files are read in the background and
-  the window never waits for them. Each file or folder picker gets its own check of the
-  starting folder and waits up to one second.
-- **It checks, and says why.** Every verdict comes with its reason in plain words and the
-  limits it was judged against. Nothing is corrected silently: a reversed polarity or a
+  still being written or a slow network drive. Long work runs in the background, listed in
+  the [Jobs window](docs/user/QUICKSTART.md#jobs), while you carry on.
+- **It checks, and says why.** Verdicts come with their reason in plain words and the
+  limits they were judged against. Nothing is corrected silently: a reversed polarity or a
   moved station is reported as a finding, never hidden.
-- **Your data stays yours.** Source files are opened read-only and are never changed.
-  Nothing leaves your computer.
+- **Your data stays yours.** Source files are never changed, and viewSEG does not reach
+  the network.
 - **Free and open.** MIT licence, Linux and Windows.
 
 ## What it does
 
 **Look at records.** Wiggle and density plots, gain, band-pass and notch filters,
 sorting on any header, auxiliary traces in their own window, trace and binary headers
-decoded with the vendor's own field names, and two traces compared sample by sample.
-The Seismic plot labels auxiliary traces marked for correlation in the file or project.
-The labels follow the raw record's auxiliary positions in the correlated view and
-show where each mark was set on hover.
+decoded with the vendor's own field names, and
+[two traces compared](docs/user/QUICKSTART.md#compare-two-traces). See
+[looking at a record](docs/user/QUICKSTART.md#look-at-a-record).
 
-**Put them on the map.** Load the survey (SPS or SEG P1) and the plot and the map are
-linked: click a trace to see its station, click a station to see its traces. The map
-shows planned and recorded fold, missing shots and receivers, stations that have moved, and
-first breaks that disagree with their neighbours. Aerial pictures and scanned maps (GeoTIFF
-files) can go under the survey as underlays, up to eight, and the map places surveys and
-underlays in the coordinate system you choose. See
-[Import a survey](docs/user/QUICKSTART.md#import-a-survey) and
-[the map](docs/plot-window.md#underlays).
+**Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
+SEG P1) and the plot and [the map](docs/user/QUICKSTART.md#the-map) are linked: click a trace
+to see its station, click a station to see its traces. The map shows planned and recorded fold, missing shots and
+receivers, and stations that are not where the survey says. Choose the project's
+[coordinate system](docs/user/QUICKSTART.md#the-projects-coordinate-system) to transform survey
+files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
+[underlays](docs/plot-window.md#underlays).
 
 ![The Trace quality report beside the map, with the recorded fold](docs/images/mapqc.png)
 
-**Judge a whole folder.** Missing traces, trace quality (dead, clipped, spiky, noisy, weak)
-and vibrator performance are measured over every file in a folder, with a table you can
-sort, a summary you can read at a glance, and a CSV for the daily report.
-The Project window keeps individual noisy-trace area overrides. Unedited fields follow
-the program's settings.
+**Judge a whole folder.** Reports list [missing traces](docs/user/QUICKSTART.md#missing-traces)
+and [trace quality](docs/user/QUICKSTART.md#trace-quality) (dead, clipped, spiky, noisy, weak),
+with tables you can sort and CSV files for the daily report. Their counts can be stored in the
+project and used to colour the stations on the map.
 
-Background work appears in the Jobs window. The Waiting bin cancels a queued project open or
-grid count and takes it off the list. **Clear the list** removes finished entries.
-In agent control, `remove job` follows the same limit for queued work. Use `queuedOnly` to keep
-the row if the job has already finished.
-
-**Vibrator QC.** Phase, force, frequency and distortion for every sweep, judged against
-the sweep the project planned and not only against the reference the vibrator recorded. A
-vibrator that sweeps the wrong band, stops early or runs with reversed polarity fails, and
-the verdict says which. A measured delay is said only between the same sweep. A start
-later or earlier than Delay ≤ (default 0, which accepts none) fails, and the verdict
-leads with it. Each plot has a clickable legend in one row across the top. The
-fitted axes leave room above the curves and use the remaining height to draw them.
-The plots share a sweep-time axis and fit beneath the limits table at the default
-window size. A pending profile-change message belongs to the project where the
-edits were made and is dropped when that project is closed or another is opened.
+**Vibrator QC.** Phase, force, frequency and distortion of each sweep, judged against the
+sweep the project planned and not only against the reference the vibrator recorded. A wrong
+band, an early stop, a late start or reversed polarity fails, and the verdict says which.
+See [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder).
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
 
-**Keep a job in a project.** A project is one folder that holds the survey, imported once,
-and the job's settings, so the whole job can be copied or handed over; making one of your own
-is optional. See [projects](docs/project.md).
+**Slice continuous recordings.** The project keeps one
+[shot table](docs/user/QUICKSTART.md#import-a-shot-log), filled from your shot logs, and
+[slices a node recording by it](docs/user/slice-by-shot-log.md) into one record per shot,
+as SEG-D or SEG-Y, correlated with the sweep if you wish.
 
-**Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
-plus correlation of uncorrelated vibroseis records, slicing of continuous recordings by
-shot log, and a receiver gathered across every file in a folder, with first breaks picked on
-it. A continuous recording is one whose receiver does not change from trace to trace,
-whose traces start a whole number of steps apart, and of which at least one trace starts one
-step after the one before it, wherever in the file that trace sits; traces may overlap at the
-ends. A file whose every gap is two or more trace lengths is a time-sliced receiver gather,
-and the slice refuses it. The same receiver is its line and station.
+**Receiver gathers and trace edits.** Gather
+[one receiver across the listed files](docs/user/QUICKSTART.md#receiver-gather-across-files);
+kill, reverse, filter or shift traces there and the edit goes to the file each came from.
+Project trace rules apply a kill, reversal, filter or exclusion to a receiver's component
+from a record on, or in all records.
+
+**First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws
+each picked break against a refraction model and flags the traces that are off it or off
+their neighbours, on shot records and receiver gathers.
+
+**Write it out.** [Output](docs/user/QUICKSTART.md#output) writes a folder's files as SEG-Y
+or SEG-D with your edits and trace rules applied, and
+[correlates vibroseis records](docs/user/correlate.md) when asked.
+
+**Spectra and analysis.** [Amplitude spectra](docs/user/QUICKSTART.md#spectra) of any window
+of traces, live as you move, and [more plots](docs/user/plots.md): spectrogram, f-k,
+envelope and others.
 
 ![Spectrum and spectrogram of a trace carrying 60 Hz noise](docs/images/spectrum.png)
+
+**Keep a job in a project.** A project is always open, and holds the survey and the job's
+settings in one folder. Edits, the shot table and job counts are in a database on your
+computer: [Backup](docs/user/QUICKSTART.md#database-backup-and-import) copies it into the
+project folder, so it can travel with the job, and Import loads it on another computer. See
+[projects](docs/project.md).
+
+**Agent control.** An AI assistant can operate the program while you watch. It is off by
+default, uses a local connection, and you set how far it may go: Look, Change, Keep or
+Write. See [agent control](docs/agent-control.md).
 
 ## Where it is strong
 
@@ -89,7 +94,7 @@ and the slice refuses it. The same receiver is its line and station.
 - **Land and node surveys with a relation file.** Templates are respected everywhere, so
   a report counts the traces the survey asked for and names the ones it left out.
 - **Mixed and awkward files.** Header maps for several recording systems ship with it,
-  and you can add your own without rebuilding.
+  and you can [add your own](docs/user/vendor-maps.md) without rebuilding.
 - **Honest numbers.** Raw amplitudes read in counts, volts or physical units from your
   sensor's data sheet, and a value viewSEG cannot stand behind is marked as unknown.
 
@@ -97,32 +102,27 @@ and the slice refuses it. The same receiver is its line and station.
 
 Download the archive for Linux or Windows from the
 [releases page](https://github.com/xrfez/viewSEG/releases), unzip it and run `viewSEG`.
-A second start that uses the same data folder says that viewSEG is already running, and
-ends; a copy with another data folder still starts.
-Synthetic sample surveys are in [samples/](samples/), and the
+It needs a 64-bit PC with AVX2 and OpenGL 3.3. Synthetic sample surveys are in [samples/](samples/), and the
 [quick start](docs/user/QUICKSTART.md) walks through them.
-Import survey fills the project's preplot tables. Update survey refreshes tables for changed files. Shot-log imports fill
-the shot table. Opening a project preserves the rows already saved in its database.
 
 To build it yourself, see [docs/building.md](docs/building.md).
 
 ## What is coming
 
-viewSEG is released often. Next in line:
+viewSEG is released often. Later:
 
-- Trace attributes on the map, with histograms.
-- Signal-to-noise measurement.
-- Rotation of node components.
-- Printable QC reports.
+- Brute stack, CMP gathers and binning.
+- A velocity model window.
+- Signal-to-noise measurement and rotation of node components.
+- Printable PDF reports.
+- Reading and writing tape.
 
 ## More
 
 - [Quick start and user guide](docs/user/QUICKSTART.md)
-- [MCP prompts](docs/agent-control.md#shipped-prompts) offer guides to first-break QC,
-  receiver-position QC and map filters that clients can read through the bridge on Linux and
-  macOS before the desktop program starts.
-- [Agent control](docs/agent-control.md): let an AI assistant operate the running program
-  while you watch. Off by default and local only.
+- [Agent control](docs/agent-control.md), with
+  [ready-made prompts](docs/agent-control.md#shipped-prompts) for first-break QC,
+  receiver-position QC and map filters
 - [Architecture](docs/architecture.md), including [job row reduction](docs/architecture.md#job-row-reduction),
   and [building](docs/building.md)
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
