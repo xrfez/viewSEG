@@ -747,8 +747,17 @@ proc openScratch*(dir: string; stem: string): Database =
     if h == nil: discard fs.tryRemoveFile(path)
     fail(h, rc, "open the scratch database " & path)
 
+proc fileUri(path: string): string =
+  ## `path` as an SQLite file URI (its `%`, `?` and `#` escaped), for the immutable mode.
+  result = "file:"
+  let p = when defined(windows): "/" & path.replace('\\', '/') else: path
+  for c in p:
+    if c in {'%', '?', '#'} or c < ' ': result.add '%' & toHex(ord(c), 2)
+    else: result.add c
+  result.add "?immutable=1"
+
 proc open*(path: string; appId: int32; migrations: openArray[string];
-    mode = dmReadWrite; busyMs = 30_000): Database =
+    mode = dmReadWrite; busyMs = 30_000; immutable = false): Database =
   ## Opens (read-write: creates) the database file `path`.
   ## `appId` (not 0) names the program's files: a SQLite file with another id or a
   ## file that is not SQLite is refused. `migrations` are SQL scripts in order:
@@ -783,7 +792,11 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## Read-only never changes the main file, so a file that needs a newer schema is
   ## refused. It may still create `-wal` and `-shm` side files beside a WAL
   ## database, so the folder must allow that (else `StoreError`, code `StoreCantOpen`
-  ## or `StoreReadonly`, says so): SQLite's immutable mode is not used.
+  ## or `StoreReadonly`, says so). `immutable` (read-only only) uses SQLite's immutable
+  ## mode instead: no lock is taken, no side file is made or read, so a write-ahead log
+  ## beside the file is not seen. Use it only for a file nothing writes, with no `-wal`
+  ## beside it, to read it leaving nothing behind.
+  doAssert not immutable or mode == dmReadOnly, "an immutable open is read-only"
   doAssert appId != 0, "an application id of 0 names no program"
   if path.len == 0:
     raise storeError(0, "open: no file name")
@@ -798,9 +811,11 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     raise storeError(e.code, "open " & path & ": " & e.msg)
   result = Database()
   let flags = (if mode == dmReadOnly: SQLITE_OPEN_READONLY
-    else: SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE) or SQLITE_OPEN_FULLMUTEX
+    else: SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE) or SQLITE_OPEN_FULLMUTEX or
+    (if immutable: SQLITE_OPEN_URI else: 0)
   var h: Sqlite3 = nil
-  let rc = sqlite3_open_v2(path.cstring, addr h, flags, nil)
+  let name = if immutable: fileUri(path) else: path
+  let rc = sqlite3_open_v2(name.cstring, addr h, flags, nil)
   result.h = h # closed by the destructor if anything below raises
   if rc != SQLITE_OK:
     fail(h, rc, "open " & path)

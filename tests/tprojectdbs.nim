@@ -9,12 +9,14 @@
 ## "no name recorded" for the new project; with the length check left out of `stampOpened`, the
 ## long name was written ("expected raising 'StoreError'"), and the same with the negative time's.
 
-import std/[os, strutils, times]
+import std/[algorithm, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentlevel, project, projectnif]
 import viewSEG/core/app/defaultproject
-import viewSEG/core/store/db
-import viewSEG/core/records/[queries, schema, travelnames]
+import viewSEG/core/filesystem
+import viewSEG/core/app/projectdbs
+import viewSEG/core/store/[db, sqlite]
+import viewSEG/core/records/[projectdbfiles, queries, schema, travelnames]
 import utils/[defaultproj, fixtures, records, waiting]
 
 import std/importutils
@@ -55,6 +57,41 @@ proc stamped(path, folder, name: string; after: int64) =
   doAssert m.lastOpenedAt >= after, $m.lastOpenedAt & " is before " & $after
   doAssert m.unreadable == {}, $m.unreadable
 
+proc made(config, id, folder: string; stamp = OpenStamp()): string =
+  ## A project database for the project `id` in `folder` under `config`, closed, its meta
+  ## stamped with `stamp` (none when `stamp.folder` is ""). Gives its key.
+  result = projectKey(id, canonicalFolder(folder))
+  let path = localDir(config, result) / WorkingName
+  createDir(path.parentDir)
+  var c = open(path, RecordsAppId, Migrations, dmReadWrite)
+  try:
+    if stamp.folder.len > 0: c.stampOpened(stamp)
+  finally:
+    c.close()
+
+proc lowerSchema(path: string) =
+  ## Makes the database at `path` one of the schema before this one.
+  var h: Sqlite3 = nil
+  doAssert sqlite3_open_v2(path.cstring, addr h,
+    SQLITE_OPEN_READWRITE or SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, $sqlite3_errmsg(h)
+  defer: discard sqlite3_close_v2(h)
+  var err: cstring = nil
+  let sql = "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA user_version = " & $(Migrations.len - 1)
+  doAssert sqlite3_exec(h, sql.cstring, nil, nil, addr err) == SQLITE_OK, $err
+
+proc filesUnder(dir: string): seq[string] =
+  for path in walkDirRec(dir):
+    result.add path.relativePath(dir) & " " & $getFileSize(path)
+  result.sort()
+
+func byKey(list: ProjectDbList; key: string): ProjectDb =
+  for d in list.dbs:
+    if d.key == key: return d
+  doAssert false, key & " is not listed"
+
+proc slowShare(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if path.endsWith("Slow"): sleep 1500
+
 proc main*() =
   withFixtures fx:
     let field = fx.dir / "field"
@@ -82,6 +119,75 @@ proc main*() =
       stamped(projectDb(config, other), other, "Other", first + 1)
       let defaultDir = makeDefaultProject(config / "own")
       stamped(defaultRecordsIn(config / "own"), defaultDir, DefaultProjectName, t0)
+
+    block listing:
+      let cfg = fx.dir / "listed"
+      let here = fx.dir / "Alpha"
+      let recentOne = fx.dir / "Recent one"
+      createDir(here)
+      createDir(recentOne)
+      let t1 = 1_700_000_000_000_000_000'i64
+      let named = made(cfg, '1'.repeat(32), here, OpenStamp(folder: here, name: "Alpha", at: t1))
+      let gone = made(cfg, '2'.repeat(32), fx.dir / "Gone",
+        OpenStamp(folder: fx.dir / "Gone", name: "Gone", at: t1))
+      let slow = made(cfg, '3'.repeat(32), fx.dir / "Slow",
+        OpenStamp(folder: fx.dir / "Slow", name: "Slow", at: t1))
+      let matched = made(cfg, '4'.repeat(32), recentOne)
+      let unmatched = made(cfg, '5'.repeat(32), fx.dir / "Nowhere")
+      let older = made(cfg, '6'.repeat(32), here, OpenStamp(folder: here, name: "Old", at: t1))
+      lowerSchema(localDir(cfg, older) / WorkingName)
+      let mine = made(cfg, '7'.repeat(32), fx.dir / "Mine")
+      writeFile(localDir(cfg, named) / outgoingName(1, 1), "x".repeat(100))
+      createDir(cfg / RecordsFolder / ProjectsFolder / "not-a-key")
+      writeFile(cfg / RecordsFolder / RecordsFile, "")
+      let logged = made(cfg, '8'.repeat(32), here)
+      var holder = open(localDir(cfg, logged) / WorkingName, RecordsAppId, Migrations)
+      holder.stampOpened(OpenStamp(folder: here, name: "Logged", at: t1)) # in its -wal only
+      let before = filesUnder(cfg)
+      setFsHook(slowShare)
+      let t0 = getMonoTime()
+      let list = listProjectDbs(cfg, OpenProject(key: mine, name: "Mine", folder: fx.dir / "Mine"),
+        @[fx.dir / "Other", recentOne], limit = initDuration(milliseconds = 300))
+      let took = getMonoTime() - t0
+      setFsHook(nil)
+      let after = filesUnder(cfg)
+      holder.close()
+      doAssert list.why == "", list.why
+      doAssert list.dbs.len == 8, $list.dbs.mapIt(it.key)
+      doAssert list.byKey(logged).name == "Logged", $list.byKey(logged)
+      doAssert took < initDuration(milliseconds = 1200), "the slow share was waited for: " & $took
+      doAssert after == before, "the listing changed files: " & $after
+      let a = list.byKey(named)
+      doAssert a.name == "Alpha" and a.folder == here and a.place == dpPresent and
+        a.lastOpened == t1 and not a.fromRecent and a.why == "", $a
+      doAssert a.files == 2 and a.size == getFileSize(localDir(cfg, named) / WorkingName) + 100, $a
+      doAssert list.byKey(gone).place == dpGone, $list.byKey(gone)
+      doAssert list.byKey(slow).place == dpUnreachable, $list.byKey(slow)
+      let m = list.byKey(matched)
+      doAssert m.name == "Recent one" and m.folder == recentOne and m.fromRecent and
+        m.place == dpPresent and m.lastOpened > 0, $m
+      let u = list.byKey(unmatched)
+      doAssert u.name == "" and u.folder == "" and u.place == dpUnnamed and u.size > 0 and
+        u.lastOpened > 0, $u
+      let o = list.byKey(older)
+      doAssert o.name == "" and o.place == dpUnnamed and o.why.len > 0, $o
+      let me = list.byKey(mine)
+      doAssert me.place == dpThis and me.name == "Mine" and me.why == "", $me
+      doAssert listProjectDbs(fx.dir / "none", OpenProject(), @[]).dbs.len == 0
+
+    block listedByTheWindow:
+      var st = start(config)
+      st.openProject(job)
+      st.listProjectDbs()
+      doAssert st.settle(st.projectDbs.listed and not st.projectDbs.listing), "no list came"
+      let key = projectDb(config, job).parentDir.lastPathPart
+      var places: seq[(string, DbPlace)] = @[]
+      for d in st.projectDbs.dbs: places.add (d.name, d.place)
+      doAssert places.len == 2 and ("Job", dpThis) in places and ("Other", dpPresent) in places,
+        $places
+      doAssert st.projectDbs.whyNotRemove(key) == "it is the open project's database",
+        st.projectDbs.whyNotRemove(key)
+      st.shutdown()
 
     block stampLimits:
       let path = fx.dir / "limits.vsdb"

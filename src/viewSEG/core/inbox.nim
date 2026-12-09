@@ -17,7 +17,7 @@ import analysis, compare, crsdef, crsrows, edits, filelist, filememory, firstbre
       underlayplace,
   vendorfieldlist, vendormaps
 import app/gathersources
-import records/[queries, storeprotocol]
+import records/[projectdbfiles, queries, storeprotocol]
 
 type
   MsgKind* = enum
@@ -81,6 +81,9 @@ type
     mkRecordsInfo
       ## what the records database holds, its compaction plan or a compaction's outcome,
       ## from a job of the File memory window (`core/app/recordspage`)
+    mkProjectDbs
+      ## this computer's project databases, or what a deletion of one did, from a job of the
+      ## Project databases window (`core/app/projectdbs`)
     mkEditsList ## a file's list of edits, as the text of the file it is exported to
     mkEditsRead ## a file's list of edits the user imports, read
     mkSpectrum ## a spectrum window's spectrum, from the spectrum reader
@@ -359,6 +362,8 @@ type
       recStatus*: StoreStatus
     of mkRecordsInfo:
       recordsLook*: RecordsLook
+    of mkProjectDbs:
+      projectDbs*: ProjectDbsMail
     of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone:
       recAnswer*: Answer
         ## carries its store and its request's id: a receiver drops one it no longer waits for

@@ -112,6 +112,34 @@ func projectKey*(id, canonical: string): string =
   let who = if isProjectId(id): id else: "x" & hex16(fnv1a64(id))
   result = who & "-" & hex16(fnv1a64(canonical))
 
+func isProjectKey*(s: string): bool =
+  ## Whether `s` has the form of a key `projectKey` makes: a project id (or `x` and 16 hex
+  ## characters), `-`, and 16 hex characters. A folder of another name under `ProjectsFolder`
+  ## is not a project's.
+  let dash = s.find('-')
+  if dash < 0 or s.len - dash - 1 != 16:
+    return false
+  for c in s.toOpenArray(dash + 1, s.high):
+    if c notin HexDigits:
+      return false
+  let who = s[0 ..< dash]
+  if isProjectId(who):
+    return true
+  if who.len != 17 or who[0] != 'x':
+    return false
+  for c in who.toOpenArray(1, who.high):
+    if c notin HexDigits:
+      return false
+  result = true
+
+func folderHashOf*(key: string): string =
+  ## The folder hash a key ends with: what `projectKey` made of the canonical folder.
+  key[^16 .. ^1]
+
+func folderHash*(canonical: string): string =
+  ## The hash of `canonical` (from `canonicalFolder`) a key ends with.
+  hex16(fnv1a64(canonical))
+
 func localDir*(configDir, key: string): string =
   ## The folder of a project's working copies, in the configuration folder.
   configDir / RecordsFolder / ProjectsFolder / key

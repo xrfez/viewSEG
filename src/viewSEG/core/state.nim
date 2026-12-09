@@ -155,7 +155,8 @@ import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
 import app/[gathersources, gatheredits]
-import app/[joinreports, listsync, recordspage, surveycount, surveygrids, surveywork]
+import app/[joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
+  surveywork]
 import app/refindexask
 import app/relaunch
 import app/shotimport
@@ -1077,6 +1078,7 @@ type
       ## a window's stores and generates in flight, and the last refused for its index
     compare: CompareState
     recordsPage: RecordsPage # core/app/recordspage: File memory's look at the database itself
+    projectDbs: ProjectDbs # core/app/projectdbs: this computer's project databases, for their window
     jobCounts: JobCountsState ## the job counts' shared preview (D326)
     shotTable: ShotTable # core/app/shottable: the shot table's view, its load and edit history
     projectGap: ProjectGap ## the default project, and what waits while no project is open
@@ -7034,6 +7036,20 @@ func memoryList*(state: AppState): lent MemoryList {.inline.} =
 func recordsPage*(state: AppState): lent RecordsPage {.inline.} =
   ## What the File memory window shows of the records database itself (`ckLookDatabase`).
   state.recordsPage
+
+func projectDbs*(state: AppState): lent ProjectDbs {.inline.} =
+  ## What the Project databases window lists (`listProjectDbs` reads it again).
+  state.projectDbs
+
+proc listProjectDbs*(state: var AppState) =
+  ## Reads this computer's project databases again, on a job (`core/app/projectdbs`).
+  state.projectDbs.list(state.jobs, state.inbox.poster, state.recordsHome, state.recordsPath,
+    state.project.doc.name, state.project.dir, state.settings.recentProjects)
+
+proc deleteProjectDb*(state: var AppState; key: string) =
+  ## Deletes the listed project database `key`, which the user confirmed, on a job.
+  state.projectDbs.remove(state.jobs, state.inbox.poster, state.log, state.recordsHome, key,
+    state.recordsPath, state.project.job != NoJob)
 
 func spared(state: AppState): seq[ContentId] =
   ## What a compaction spares now (`spareIds`): what files are bound to and park, and what
@@ -17658,6 +17674,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkMemoryList: state.takeMemoryList(move m)
     of mkMemoryLooked: state.takeLooked(move m)
     of mkRecordsInfo: state.recordsPage.take(state.log, move m)
+    of mkProjectDbs: state.projectDbs.take(state.log, move m)
     of mkSaved: state.takeSaved(m)
     of mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged, mkRecordsPage,
         mkRecordsPlan, mkRecordsDone:
