@@ -7,14 +7,13 @@
 ## files, and a click there adds nothing.
 ##
 ## Seen to fail: with the folder rows not drawn, "files.subfolder day2 is not shown"; with a
-## single click listing the folder, "a single click lists no folder"; with no Tab stop on the
-## first folder, "Tab, then Enter, lists the folder did not happen"; with the star's button
-## not disabled, "a refused star sent the add"; with a filled star sending it, "a filled
-## star sent the add"; with a filled star dimmed, "a filled star is grey"; with no reason
-## for chosen files, "chosen files did not happen"; with rows for two folders listed at
-## once, "folder rows of two folders"; with Enter ignored, "Enter lists the folder did not
-## happen"; with the double-click not looked for, "a double-click lists the folder did not
-## happen".
+## single click listing the folder, "a double-click lists the folder did not happen"; with
+## no Tab stop on the first folder, "Tab, then Enter, lists the folder did not happen"; with
+## Enter ignored, "Enter lists the folder did not happen"; with the star's button not
+## disabled, "a refused star sent the add"; with a filled star sending it, "a filled star
+## sent the add"; with a filled star dimmed, "a filled star is grey"; with no reason for
+## chosen files, "chosen files did not happen"; with rows for two folders listed at once,
+## "folder rows of two folders".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves filesfolders.png there.
