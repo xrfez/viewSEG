@@ -15,11 +15,15 @@ program you run, on your own computer, that connects to a socket file.
   listens on the socket you name instead of the default one.
 - Or, in a running program: **Tools > Agent control**. Click it again to turn it off.
 
-It stays on for that run only; the next start has it off again. A project change (Project >
-Open, New, Close, by you or by an agent) quits the program and starts it again in the
+It stays on for that run only; the next start has it off again. Opening or making another
+project, or leaving one that is not the default, quits the program and starts it again in the
 project chosen (docs/project.md): when agent control is on then, the new start has it on, at
-the same socket and the same level. An Open or Close that changes projects answers with
-`restarting` before the socket connection ends. It names the project the new copy will open.
+the same socket and the same level. Reopening the project already open, Close of the open
+default, an open already running, an open below keep, and a change refused while writing
+work do not start again. A change that does answers with `restarting` before the socket
+connection ends, or Messages say "viewSEG starts again". It names the project the new copy
+will open. Reconnect and read `state` again only then: do not wait for a disconnect that
+does not come.
 At keep or write, Open replies after viewSEG checks the project folder on a background job.
 Direct socket clients reconnect on the same socket before calling `wait`. The stdio bridge
 reconnects on the next tool call once viewSEG is listening again.
@@ -133,8 +137,11 @@ The server's instructions, sent with the handshake, hold a short how-to-work tex
   including those before it; the level this run is at is `state.agent`;
 - the order of work: open or make a project, load the survey, open a file, `wait`, then QC;
 - the five shipped guides by name ([Shipped prompts](#shipped-prompts));
-- that opening, making or leaving a project starts a new instance of the program: the
-  connection ends, so reconnect and read `state` again before going on.
+- that opening or making another project, or leaving one not the default, starts a new
+  instance when the reply has `restarting` or Messages say "viewSEG starts again":
+  reconnect and read `state` again, and only then. Reopening the project already open,
+  Close of the open default, an open already running, an open below keep, and a change
+  refused while writing work do not: do not wait for a disconnect that does not come.
 
 The `command` tool's description names the write-class kinds it leaves out of its schema
 (`export settings`, `export layout`, `export messages`, `new project`, `slice by shot log`

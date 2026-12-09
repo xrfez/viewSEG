@@ -41,8 +41,11 @@ const
     "Work in order: open or make a project, load the survey, open a file, `wait`, then QC. " &
     "Guides: check-first-breaks, check-receiver-positions, explain-map-filter, " &
     "import-shot-log, choose-coordinate-systems. " &
-    "Opening, making or leaving a project starts a NEW instance of the program: the " &
-    "connection ends, so reconnect and read `state` again before going on. " &
+    "Opening or making another project, or leaving one not the default, starts a NEW " &
+    "instance of the program when the reply has `restarting` or Messages say \"viewSEG " &
+    "starts again\": reconnect and read `state` again, and only then. The project already " &
+    "open, Close of the open default, an open already running or below keep, and a change " &
+    "refused while writing work do not: do not wait for a disconnect that does not come. " &
     "See the Agent control guide (docs/agent-control.md)."
     ## Guidance on state, the four levels, the order of work, the guides, reconnection and
     ## write approval for MCP clients.

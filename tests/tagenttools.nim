@@ -88,6 +88,8 @@
 ## With a shipped guide's name left out of the instructions, "the instructions lack the guide".
 ## With the how-to-work text taken out of `Instructions`, the handshake lacks the level, the
 ## order of work, the guides' names or the new-instance sentence.
+## With every open, make or leave still said to start a new instance, "do not wait for a
+## disconnect" is missing from the handshake.
 ## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
 ## With the logging claim restored, the handshake wording check failed.
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
@@ -521,7 +523,33 @@ proc agentLimits() =
     let again = st.run(%*{"kind": "qc limits", "qcClearTolerance": true})
     doAssert not again.isError and Note notin again, "already given back: " & again
 
+proc alreadyOpenDoesNotRestart() =
+  ## With relaunch on, opening the project already open does not start a new instance:
+  ## the reply has no `restarting`, and Messages say it is open already. The instructions
+  ## name that case and say not to wait for a disconnect that does not come.
+  doAssert "already open" in Instructions and "do not wait for a disconnect" in Instructions and
+    "Close of the open default" in Instructions, "the instructions still say every leave restarts"
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
+    st.relaunchOnProjectChange(true)
+    var applied = false
+    let answer = st.runCommand(Frontend(),
+      $(%*{"kind": "open project", "projectPath": st.project.dir}), applied)
+    doAssert applied and not answer.isError, answer
+    doAssert not answer.body.hasKey("restarting"),
+      "reopening the open project restarted: " & answer
+    doAssert not st.relaunchWanted, "reopening the open project asked for a new start"
+    var said = false
+    for m in answer.body["messages"].elems:
+      if "is open already" in m["text"].getStr: said = true
+    doAssert said, "Messages did not say the project is open already: " & $answer.body["messages"]
+
 proc main*() =
+  alreadyOpenDoesNotRestart()
 
   block lines:
     var b = initLineBuffer(10)
@@ -622,7 +650,8 @@ proc main*() =
         doAssert "`state.agent`" in instructions and (word & " ") in instructions,
           revision & ": the level " & word & " is not named"
       for phrase in ["open or make a project, load the survey, open a file, `wait`, then QC",
-          "starts a NEW instance of the program", "reconnect and read `state` again"]:
+          "starts a NEW instance of the program", "reconnect and read `state` again",
+          "do not wait for a disconnect", "Close of the open default", "already open"]:
         doAssert phrase in instructions, revision & ": missing \"" & phrase & "\""
       for guide in promptItems():
         doAssert guide.name in instructions, revision & ": the guide " & guide.name &
