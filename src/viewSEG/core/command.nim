@@ -639,7 +639,9 @@ type
         ## ckNewProject: the display presets are copied into it
     of ckProjectFolder:
       folderAction*: FolderAction ## add, remove, or locate (found at `folderPath`)
-      folderPath*: string ## the folder added or removed, or where a missing one is now
+      folderPath*: string
+        ## the folder added or removed (a removal takes the path the project stores for
+        ## it too, as it stands), or where a missing one is now
       folderWas*: string ## locate: the missing folder, as the project names it
     of ckProjectCrs:
       crsCode*: string

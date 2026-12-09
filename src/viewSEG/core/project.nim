@@ -422,6 +422,27 @@ func isDataFolder*(doc: ProjectDoc; found: openArray[PlaceLook]; path: string): 
     if d.absolute == path: return true
   false
 
+func dataFolderPlace*(doc: ProjectDoc; found: openArray[PlaceLook]; i: int): string =
+  ## Where data folder `i` of `doc` is said to be: where it was `found`, else the absolute
+  ## path the document stores, else its relative one, each as it stands. The Project window's
+  ## row shows this string, and its Remove sends it.
+  if i < found.len and found[i].path.len > 0: found[i].path
+  elif doc.data[i].absolute.len > 0: doc.data[i].absolute
+  else: doc.data[i].path
+
+func findDataFolder*(doc: ProjectDoc; found: openArray[PlaceLook];
+    asSent, canonical: string): int =
+  ## The first data folder of `doc` that a path names, given `asSent` and made `canonical`:
+  ## the one whose stored absolute path, stored relative path or `found` place equals either
+  ## string. The stored strings are compared as they stand: a document written on another
+  ## system, or by hand, holds paths that making them canonical here would change. -1 when
+  ## none does; an empty string names no folder.
+  for i, d in doc.data:
+    let at = if i < found.len: found[i].path else: ""
+    for key in [asSent, canonical]:
+      if key.len > 0 and key in [d.absolute, d.path, at]: return i
+  -1
+
 func dataRefusal*(doc: ProjectDoc; dir: string; found: openArray[PlaceLook];
     path: string): string =
   ## Why `path` (canonical) cannot be added to the data folders of the project in `dir`;

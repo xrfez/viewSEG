@@ -658,8 +658,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       for i, d in p.doc.data:
         igPushID_Int(cint(i))
         let look = if i < p.folders.len: p.folders[i] else: PlaceLook()
-        let where = if look.path.len > 0: look.path elif d.absolute.len > 0: d.absolute
-                    else: d.path
+        let where = p.doc.dataFolderPlace(p.folders, i)
         if look.state == psMissing:
           igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  " & d.displayName &
             ": missing (last at " & where & ")").cstring)

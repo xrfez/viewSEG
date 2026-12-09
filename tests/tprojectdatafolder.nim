@@ -9,13 +9,25 @@
 ## - a data folder located at a place inside the project is refused as a
 ##   data folder is added at one (the same check).
 ##
+## And removing a data folder finds its row by the path the project stores, as it stands: a
+## row written on another system (`D:\survey\day1` read here) or by hand (a relative path
+## only) goes with the string its Remove button sends, the first row that matches when two
+## do; a path that only names the folder once made canonical finds it too; a command
+## without a path removes nothing.
+##
 ## Seen to fail: with `isEmptyFolder` not checked, "a folder holding a file
 ## is refused" (a project was made there); with `realPath` left out of the
 ## job's check, "a link to the project is refused" (the project was made
 ## inside its own data folder); with the check left out of `faLocate`, "a
 ## data folder located inside the project is refused" (the folder moved in).
+## With `findDataFolder` comparing only the canonical path, "Remove did not find the row
+## D:\survey\day1"; with the stored relative path left out of its keys, "Remove did not
+## find the row ../../gone/day1"; with its empty-path check taken out, "a command without
+## a path removed a data folder"; with the last match kept, "the later row went, not the
+## first"; with the canonical path left out, "the folder named by a path not canonical
+## stayed".
 import std/[os, strutils]
-import viewSEG/core/[project, state]
+import viewSEG/core/[project, projectnif, state]
 import utils/[faultyfs, fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -68,6 +80,53 @@ proc main*() =
         folderPath: job / "moved")
       doAssert st.settle(st.said("cannot hold")), "the refusal is not said"
       doAssert st.project.doc.data[0].absolute == was, "the data folder was moved inside"
+      st.shutdown()
+    block removeByStoredPath:
+      const (foreign, relative) = ("D:\\survey\\day1", "../../gone/day1")
+      let job = fx.dir / "Handed"
+      let kept = fx.dir / "kept"
+      createDir kept
+      writeFile(kept / "keep.txt", "not touched")
+      var st = start(config)
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[kept])
+      doAssert st.settle(st.inProject)
+      st.shutdown()
+      # the rows as another system and a hand left them, and one more that the first's
+      # string names too
+      var problems: seq[string] = @[]
+      var doc = readProject(readFile(documentOf(job)), "Handed", problems)
+      doAssert problems.len == 0, $problems
+      doc.data = @[ProjectPath(absolute: foreign), ProjectPath(path: relative),
+        ProjectPath(path: foreign)] & doc.data
+      writeFile(documentOf(job), projectDocument(doc))
+      st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      template p: untyped = st.project
+      doAssert st.settle(st.inProject and p.folders.len == 4 and
+        p.folders[0].state == psMissing and p.folders[3].state == psFound),
+        "the handed project's folders were not looked at"
+      doAssert p.doc.data[0].absolute == foreign and p.doc.data[1].path == relative,
+        "the stored paths were not read as they stand"
+      st.apply Command(kind: ckProjectFolder, folderAction: faRemove)
+      doAssert p.doc.data.len == 4, "a command without a path removed a data folder"
+      doAssert st.said("no folder was named"), "the refusal of an empty path is not said"
+      # what the row's Remove button sends
+      doAssert p.doc.dataFolderPlace(p.folders, 0) == foreign
+      st.apply Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: foreign)
+      doAssert p.doc.data.len == 3, "Remove did not find the row " & foreign
+      doAssert p.doc.data[0].path == relative and p.doc.data[1].path == foreign,
+        "the later row went, not the first"
+      doAssert p.doc.dataFolderPlace(p.folders, 0) == relative
+      st.apply Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: relative)
+      doAssert p.doc.data.len == 2 and p.doc.data[0].path == foreign,
+        "Remove did not find the row " & relative
+      st.apply Command(kind: ckProjectFolder, folderAction: faRemove,
+        folderPath: kept & DirSep & "sub" & DirSep & "..")
+      doAssert p.doc.data.len == 1 and p.doc.data[0].path == foreign,
+        "the folder named by a path not canonical stayed"
+      doAssert st.settle(p.folders.len == 1 and "kept" notin readFile(documentOf(job))),
+        "the removals were not written to the project"
+      doAssert readFile(kept / "keep.txt") == "not touched", "the folder's file changed"
       st.shutdown()
     block fileManagerFiles:
       # a folder holding only what a file manager leaves (.DS_Store, desktop.ini,

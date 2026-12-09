@@ -11490,16 +11490,16 @@ proc projectFolder(state: var AppState; cmd: Command) =
     state.log.add(sevInfo, "project", path & " is a data folder of the project " & p.doc.name &
       " now.")
   of faRemove:
-    var at = -1
-    for i, d in p.doc.data:
-      if d.absolute == path or (i < p.folders.len and p.folders[i].path == path): at = i
+    let at = p.doc.findDataFolder(p.folders, cmd.folderPath, path)
     if at < 0:
-      state.ignore(cmd, path & " is not a data folder of the project")
+      state.ignore(cmd, (if path.len == 0: "no folder was named" else:
+        path & " is not a data folder of the project"))
       return
+    let was = p.doc.dataFolderPlace(p.folders, at)
     p.doc.data.delete(at)
     if at < p.folders.len: p.folders.delete(at)
     p.doc.lastFolder = lastFolderAfterRemove(p.doc.lastFolder, at)
-    state.log.add(sevInfo, "project", path & " is no longer a data folder of the project " &
+    state.log.add(sevInfo, "project", was & " is no longer a data folder of the project " &
       p.doc.name & " (nothing in it was changed).")
   of faLocate:
     var at = -1
