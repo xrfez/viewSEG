@@ -4,7 +4,9 @@
 ## agent reads what the user started. A record holds the run's job, what it fills (`sink`, read
 ## by whoever knows its type) and how it ended: its stage stays after the job leaves the Jobs
 ## window's history. A Vibrator QC run that an agent starts lists its folder first (`listJob`)
-## and judges what was listed when the listing ends (`ended`). Session only, not saved.
+## and judges what was listed when the listing ends (`ended`). Cancelling the listing's id, the
+## one `run vibrator qc` answers, stops that run: judging does not start, and a judging job
+## already stored is cancelled with it (`stopAnswered`). Session only, not saved.
 
 import ../jobs
 
@@ -40,6 +42,11 @@ type
     ## The latest run of each folder report.
     runs: array[FolderReport, FolderRun]
 
+  AnsweredStop* = object
+    ## What cancelling the id `run vibrator qc` answered does to that run.
+    held*: bool          ## that id was its listing, and the run was going: it is stopped
+    also*: JobId = NoJob ## the judging job to cancel too, when it is another id
+
 func run*(r: ReportRuns; report: FolderReport): lent FolderRun {.inline.} =
   ## The latest run of `report`.
   r.runs[report]
@@ -61,6 +68,21 @@ proc listing*(r: var ReportRuns; report: FolderReport; listJob: JobId; folder: s
   let serial = r.runs[report].serial + 1
   r.runs[report] = FolderRun(serial: serial, listJob: listJob, folder: folder,
     subfolders: subfolders, listSink: listSink, stage: rsListing)
+
+proc stopAnswered*(r: var ReportRuns; jobs: Jobs; id: JobId): AnsweredStop =
+  ## `id` is the job `run vibrator qc` answered (its listing). Stops that run, so a listing
+  ## that has already ended does not go on to judge. `also` is the judging job when it is a
+  ## different id and has not finished; a judging job that has already finished is left for
+  ## `ended` to record.
+  template run: untyped = r.runs[frVibrator]
+  if run.listJob == NoJob or id != run.listJob: return
+  if run.stage notin {rsListing, rsRunning}: return
+  if run.job != NoJob and run.job != id:
+    let info = jobs.info(run.job)
+    if info.isSome and info.get.state in {jsDone, jsFailed, jsCancelled}: return
+    result.also = run.job
+  result.held = true
+  run.stage = rsCancelled
 
 proc judging*(r: var ReportRuns; report: FolderReport; job: JobId; sink: RootRef) =
   ## The listed run of `report` judges on `job` now; the same run, so its serial stays.

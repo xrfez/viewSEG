@@ -10,7 +10,9 @@
 ## "NotConfigured"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing `vibFolder`
 ## refusal, "NeedVibFolderWhy"; the empty listing's refusal (`judgeListed`), "NoSignatureFiles";
 ## mixed `noRows` (`qualityRun`), "key not found: note"; `taken`, "key not found: taken";
-## `notChecked`, "key not found: notChecked"; `unread`, "key not found: unread".
+## `notChecked`, "key not found: notChecked"; `unread`, "key not found: unread";
+## `stopAnswered`'s `run.stage = rsCancelled`, state stayed "done"; the held skip of
+## "has finished" (`ckCancelJob`), `not early.isError`.
 
 import std/[json, options, os, sequtils, strutils]
 import parseSEG
@@ -94,6 +96,11 @@ proc receiverGather(path: string) =
   for shot in 1 .. 3:
     w.writeTraceAt(2, shot, 10, 7, z, srcPoint = float64(shot))
   doAssert w.close().len == 0, path
+
+proc qcTitled(st: AppState; after: int): bool =
+  for j in st.jobs.list:
+    if int(j.id) > after and j.spec.title == "Vibrator QC": return true
+  false
 
 proc runQuality(st: var AppState; folder: string): JsonNode =
   let set = st.command(%*{"kind": "report options", "reportWindow": "quality",
@@ -275,6 +282,31 @@ proc main*() =
       let nothing = st.runOf("vibratorQc")
       doAssert nothing["state"].getStr == "failed" and nothing["why"].getStr == NoSignatureFiles,
         $nothing
+
+      # cancelling the answered id after listing has ended does not leave judging queued
+      let again = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not again.isError, again
+      let listedId = again.body["job"].getInt
+      doAssert waitUntil(st.jobs.info(JobId(listedId)).get.state == jsDone),
+        "the listing did not finish"
+      let early = st.command(%*{"kind": "cancel job", "job": listedId})
+      doAssert not early.isError, early
+      doAssert st.settle(st.ended("vibratorQc")), "the cancelled run did not end"
+      doAssert st.runOf("vibratorQc")["state"].getStr == "cancelled", $st.runOf("vibratorQc")
+      doAssert not st.qcTitled(listedId), "judging was queued after the answered id was cancelled"
+
+      # cancelling it while listing is queued leaves no judging job
+      gate.close()
+      let holder = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+      let queued = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not queued.isError, queued
+      let queuedId = queued.body["job"].getInt
+      let queuedCancel = st.command(%*{"kind": "cancel job", "job": queuedId})
+      doAssert not queuedCancel.isError, queuedCancel
+      gate.open()
+      doAssert st.settle(st.ended("vibratorQc") and st.jobs.info(holder).get.state == jsDone)
+      doAssert st.runOf("vibratorQc")["state"].getStr == "cancelled", $st.runOf("vibratorQc")
+      doAssert not st.qcTitled(queuedId), "judging was queued after listing was cancelled"
 
 when isMainModule:
   main()

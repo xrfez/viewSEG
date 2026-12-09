@@ -543,8 +543,10 @@ Run is not offered then. Running writes no file: a CSV stays the user's Export.
 
 `state`'s `missing.run`, `quality.run` and `vibratorQc` say where the latest run is: `state`
 (`none`, `listing` (Vibrator QC), `running`, `done`, `cancelled`, `failed` with `why`), `job`
-(and `listJob` for Vibrator QC), `folder` and `subfolders`. `cancel job` with that job stops
-it. When it is done, they give the table the window shows, a row per station (Missing traces
+(and `listJob` for Vibrator QC), `folder` and `subfolders`. The id `run vibrator qc` answers
+is that listing. `cancel job` with it stops the whole run: the listing, and the judging that
+follows (none is left queued). When it is done, they give the table the window shows, a row
+per station (Missing traces
 and Trace quality: the side the window shows, `side`) or per file (Vibrator QC), with a
 `summary` and the `columns` as keys, paged as the other tables are (`rows`, `offset`; `total`,
 `next`); the rows are given only when the part is named. When the folder mixes shot and

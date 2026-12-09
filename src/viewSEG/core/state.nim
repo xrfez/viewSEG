@@ -17249,11 +17249,16 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if i < 0: state.ignore(cmd, $cmd.file & " is not open")
     else: state.closeSession(i)
   of ckCancelJob:
+    # `run vibrator qc` answers the listing id: cancelling it stops judging too
+    let stopped = state.reportRuns.stopAnswered(state.jobs, cmd.job)
+    if stopped.also != NoJob: discard state.jobs.cancel(stopped.also)
     let job = state.jobs.info(cmd.job)
-    if job.isNone: state.ignore(cmd, $cmd.job & " is not listed")
+    if job.isNone:
+      if not stopped.held: state.ignore(cmd, $cmd.job & " is not listed")
     elif job.get.spec.ordered or not job.get.spec.cancellable:
       state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be cancelled")
-    elif not state.jobs.cancel(cmd.job): state.ignore(cmd, $cmd.job & " has finished")
+    elif not state.jobs.cancel(cmd.job) and not stopped.held:
+      state.ignore(cmd, $cmd.job & " has finished")
   of ckReorderJob:
     if not state.jobs.reorder(cmd.reordered, cmd.position):
       state.ignore(cmd, $cmd.reordered & " is not queued")
