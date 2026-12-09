@@ -24,9 +24,9 @@
 ##
 ## `applyFileMoves` puts the list onto an open file's keys, after the header
 ## or survey position already there, and recomputes offset and midpoint
-## (`deriveGeometry`). It remembers the receiver fields it replaced, so a
-## later call with those and an empty list puts them back. It never writes
-## the file.
+## (`deriveGeometry`) when both ends are placed. It remembers the receiver
+## fields it replaced, so a later call with those and an empty list puts them
+## back. It never writes the file.
 
 import std/[algorithm, math, options]
 import parseSEG
@@ -296,9 +296,11 @@ proc applyFileMoves*(file: var SeismicFile; moves: StationMoves; bases: var seq[
   ## cache is not written as the file's own. Never writes the file. Returns
   ## how many traces changed. A file without keys is left alone, `bases` included.
   ##
-  ## `offsetScale`, when given, is per trace what an offset worked out here from
-  ## the trace's coordinates is multiplied by (a receiver gather's offsets are in
-  ## one unit); the distance between two survey positions is left as it is.
+  ## `offsetScale`, when given, is per trace what an offset `deriveGeometry` has
+  ## just written from the trace's coordinates is multiplied by (a receiver
+  ## gather's offsets are in one unit). An offset left as the gather converted
+  ## it, a source or receiver not placed, is not scaled again. The distance
+  ## between two survey positions is left as it is.
   if not file.hasKeys: return 0
   var entry: seq[ReceiverBase] = @[]
   for b in bases:
@@ -311,9 +313,11 @@ proc applyFileMoves*(file: var SeismicFile; moves: StationMoves; bases: var seq[
     let pre = snap(file, t)
     let before = file.traceKeys(t)
     if applyMoves(moves, file.mindex.keys[t]):
+      let wroteOffset = file.mindex.keys[t].hasSourceXY and file.mindex.keys[t].hasReceiverXY
       file.mindex.keys[t].deriveGeometry(overwrite = true)
       file.mindex.markJoined(t, changedGroups(before, file.traceKeys(t)))
-      if t < offsetScale.len and not ({jgSourceXy, jgReceiverXy} <= file.index.joinedGroups(t)):
+      if t < offsetScale.len and wroteOffset and
+          not ({jgSourceXy, jgReceiverXy} <= file.index.joinedGroups(t)):
         file.mindex.keys[t].offset *= offsetScale[t]
       next.add pre
       touched.add t

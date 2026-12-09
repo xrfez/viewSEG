@@ -31,7 +31,8 @@
 ## - A station move (every trace, or from a time on) shows in the open gather at once, with no
 ##   gather job, and in a file open beside it; taking it away gives the positions and offsets
 ##   back, also for a gather made with the move in effect; a move made while a gather is read
-##   reaches it; an offset worked out anew stays in the gather's unit.
+##   reaches it; an offset worked out anew stays in the gather's unit. A header offset the
+##   gather already converted, with no source coordinates, is not scaled again.
 ##
 ## - SEG-Y and SEG-D files of the vibroseis sample listed together give the traces of both
 ##   formats at a station, asked from a trace of either (the SEG-Y code 12 and the SEG-D
@@ -77,7 +78,8 @@
 ## "the move was not taken back"; with no moves queued for an arriving gather, "the move made
 ## during the gather is missing"; with no offset scale, or a survey distance scaled too, "the
 ## moved offset is in the wrong unit"; with the replaced offset not converted, or a survey
-## distance converted, "the offset taken back is in the wrong unit";
+## distance converted, "the offset taken back is in the wrong unit"; with a kept offset scaled
+## on a gather move (source coordinates missing), "a kept offset was scaled";
 ## with every interval accepted, the first file's interval set the gather's and the run
 ## overflowed; with the stop flag not set, 150 files were touched; with the single-trace check
 ## taken out, no file said "over the memory limit"; with
@@ -136,7 +138,8 @@ proc countOpens(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
         touched.incl path
 
 proc shotFile(path: string; record: int64; time: float64; intervalUs = 2000.0;
-    samples = Samples; t0Ms = 0.0; rev1 = false; code = 0; system = 1'i16; source = false) =
+    samples = Samples; t0Ms = 0.0; rev1 = false; code = 0; system = 1'i16; source = false;
+    offset = NaN) =
   ## A record of 30 channels; the sample `i` of channel `ch` is its own number.
   var opts = SegyOutputOptions(traceSorting: 1, measurementSystem: system)
   if rev1: opts.revision = SegyRevision(major: 1, minor: 0)
@@ -148,6 +151,7 @@ proc shotFile(path: string; record: int64; time: float64; intervalUs = 2000.0;
     k.srcPoint = 1000.0 + float64(record) # the X record's source
     k.time = time
     if source: (k.srcX, k.srcY) = (1000.0, 2000.0)
+    if not offset.isNaN: k.offset = offset
     k.t0Ms = t0Ms
     k.traceCode = int16(code)
     (k.intervalUs, k.status) = (intervalUs, tsLive)
@@ -1075,6 +1079,41 @@ proc main*() =
           doAssert abs(s.receivers[i][2] - was[i][2]) < 1e-6,
             "the offset taken back is in the wrong unit: " & $s.receivers & " was " & $was
         lone.shutdown()
+
+    block keptOffset:
+      # Metres gather, feet file, source X/Y missing: the header offset is already in metres.
+      # A move must leave it. Seen to fail first with the scale applied to an offset
+      # deriveGeometry did not write: "a kept offset was scaled".
+      let mixed = fx.dir / "kept-offset"
+      createDir(mixed)
+      let path = mixed / "feet.sgy"
+      shotFile(path, 1, Time0, system = 2'i16, offset = 100.0)
+      var lone = initAppState()
+      lone.rememberFilesIn(fx.dir / "config-kept-offset")
+      lone.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert lone.settle(lone.sessions.len == 1 and lone.panel(MainPanel).laidOut)
+      lone.apply Command(kind: ckJoin, joinFile: lone.sessions[0].id, joinFiles: @[
+        JoinFile(path: sps.r, kind: jkSps), JoinFile(path: xps, kind: jkSps)],
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert lone.settle(not lone.importing and lone.jobs.active.len == 0)
+      lone.apply Command(kind: ckBrowse, paths: @[mixed])
+      doAssert lone.settle(not lone.fileList.scanning and lone.fileList.folder == mixed)
+      lone.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert lone.settle(lone.jobs.active.len == 0 and lone.gatherAt < 0)
+      lone.ask()
+      doAssert lone.settle(lone.jobs.active.len == 0 and lone.gatherAt >= 0), lone.lastSaid
+      let s = lone.sessions[lone.gatherAt]
+      doAssert s.len == 1, "gathered " & $s.len & ": " & lone.lastSaid
+      let k0 = s.file.index.keys[0]
+      doAssert k0.srcX.isNaN and k0.srcY.isNaN, "the source was placed: " & $k0.srcX
+      doAssert abs(s.gatherOffsetScale[0] - 0.3048) < 1e-6, "scale " & $s.gatherOffsetScale[0]
+      doAssert abs(k0.offset - 30.48) < 1e-3, "before the move: " & $k0.offset
+      lone.moveStation(3000.0, 4000.0)
+      doAssert lone.settle(lone.jobs.active.len == 0 and s.file.index.keys[0].rcvX == 3000.0),
+        "the position did not move: " & $s.file.index.keys[0].rcvX
+      doAssert abs(s.file.index.keys[0].offset - 30.48) < 1e-3,
+        "a kept offset was scaled: " & $s.file.index.keys[0].offset
+      lone.shutdown()
 
     block cutShortWhileRead:
       ## The gather's source is truncated after it is opened. The first sample

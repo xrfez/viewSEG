@@ -70,7 +70,8 @@
 ## an open file's (`stationmoves.applyFileMoves`); no file is read. The session keeps what that
 ## needs: the receiver fields the moves had replaced when it was made (`gatherMoved`) and, per
 ## trace, the factor that brings an offset worked out anew into the gather's unit
-## (`gatherOffsetScale`). The gather's unit and the traces left out for theirs stay as made.
+## (`gatherOffsetScale`). An offset the move does not work out again stays as the
+## gather converted it. The gather's unit and the traces left out for theirs stay as made.
 ##
 ## Each file that gave traces has its quick identity and modification time read once its traces
 ## are (`quickIdentity`; one that changed while it was read is said to have), with its trace
