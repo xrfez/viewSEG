@@ -1863,7 +1863,7 @@ changed**. The **Import survey** window goes in the order of the work:
   stays as imported, with its X records only. Messages names the X file and says how many O
   records, receivers and source points were made and what O records cannot hold (a station's
   channels beyond its first component; stations of an X record whose channels an earlier X
-  record of the same shot gives; none is left out unsaid). If making the O file fails, the
+  record of another source in the same shot gives; none is left out unsaid). If making the O file fails, the
   project keeps its X records. Messages reports the failure once, and the program tries again
   when the X file changes or you import it again.
 - **Seismic file**: the file whose traces the survey is matched to, the one the plot

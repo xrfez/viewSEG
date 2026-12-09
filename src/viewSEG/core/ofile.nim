@@ -50,8 +50,9 @@ type
       ## channels of a station beyond its first, in X records that cover several per
       ## station (summed over the X files): O records have no place for them
     overlapped*: int
-      ## stations of X records left out because another X record of the same field
-      ## record, before them, gives their channels
+      ## stations of X records left out because another source's X record of the same field
+      ## record, before them, gives their channels (a source listed twice under one record
+      ## keeps both of its runs, parseSEG D57)
     widened*: bool ## written as SPS 2.1: the numbers did not fit the X file's SPS 1.0
     error*: string ## why nothing was written; "" when the file was
 
@@ -128,8 +129,9 @@ proc mergedX[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T]): Surv
   ## before (two files' records do not meet), each X record's runs copied as its
   ## geometry holds them. A shared channel stays in every run, so a later source
   ## of a shared number is not dropped before the records are split by source
-  ## (a channel one source lists twice is still the earlier run's when the O
-  ## records are made). Only a station's first component is kept (O records have
+  ## (a channel another source lists is still the earlier run's when the O records are
+  ## made; a source listed twice under one record keeps both of its runs, parseSEG D57).
+  ## Only a station's first component is kept (O records have
   ## no other), so geometries with and without several components per station
   ## merge alike. Added a few records at a time: nothing but the merged geometry
   ## grows with the survey.
