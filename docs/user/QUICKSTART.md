@@ -238,8 +238,10 @@ vendor header maps change, since a start time may come from a vendor block.
   skip ten, **Home / End** go to the first and last. They do so wherever the focus is in
   the window, but in the filter box, which keeps its keys.
 - **Tab / Shift+Tab** move between the window's controls, as in any window: the folder's
-  drop-down, its two buttons, the filter, **Follow the latest file** and the list (one stop, at the file
-  shown); **Space** or **Enter** acts on the control reached.
+  drop-down, the star (**Make this folder a data folder of the project**), **Open folder...**,
+  **List the folder again**, **List the folder above this one**, the filter, **Follow the latest
+  file** and the list (one stop, at the file shown, or at the first folder when no file is shown).
+  A dimmed button is passed by. **Space** or **Enter** acts on the control reached.
 - **Filter by name:** type in the box over the table; only the files whose names hold
   every word typed are shown.
 - **Sort** by any column: click its header (click again to reverse).
@@ -2284,7 +2286,8 @@ recording's components, written to a new file. The item is dim, with a tooltip s
 missing, until the shot table has shots; no file need be shown, since the window has a **Choose file...**
 button for the recording to slice, and says so until one is shown.
 
-The window asks for the shot log (the one the Shot log window shows to begin with), the record
+The window takes its shots from the project's shot table (its **Shot log:** line reads "Shot
+table", or "none" while the table has no shots). It asks for the record
 length in milliseconds (a record begins at the shot's time; the length must be a whole
 number of samples, and the window says when it is not), how a start between two samples is dealt
 with (**Nearest sample**, **Linear**, **Cubic**, **Sinc**: Sinc is the most exact and the
