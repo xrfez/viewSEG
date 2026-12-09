@@ -59,8 +59,8 @@ system is used for all of them, and they load onto the map. **OK** does not run
 **Cancel** closes the chooser and the files stay waiting on the Files window line. Nothing
 is written to **Messages**.
 
-To undo a wrong choice: **Project > Clear survey**, then load the survey files again; the
-chooser asks again. Clear survey removes the whole imported survey and every file's chosen
+To undo a wrong choice: **Project > Clear survey**, then load the survey files again: they are
+refused again, and the Files window's line with **Choose system...** appears again. Clear survey removes the whole imported survey and every file's chosen
 system. It has no undo, and the files on disk are not touched.
 
 ## Seismic files and underlays in another system

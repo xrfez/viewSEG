@@ -1956,7 +1956,7 @@ options).
 **Survey files that give latitude and longitude and name no datum** are not placed into the
 project's coordinate system on a guess. The load is refused ("... its headers name no datum:
 use Choose system... in the Files window."). Nothing opens by itself. The Files window shows
-one line naming every such file of that load, with **Choose system...**. Press it, pick the
+one line naming the waiting files of that load (at most 3, then a count), with **Choose system...**. Press it, pick the
 geographic system they are in and press **OK**: that one system is used for each of them, and
 they load. viewSEG does not check that the files are in it. **Cancel** changes nothing: they
 stay refused and the line stays. Files whose headers name their system load as before. A wrong
