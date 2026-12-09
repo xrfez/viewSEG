@@ -204,12 +204,19 @@ proc dropNotGeographic*(crs: var CrsState; error: string; paths: openArray[strin
       crs.crsChoiceStores.del(path)
       result.add path
 
-proc loadEnded*(crs: var CrsState; path, error: string): seq[string] =
-  ## A map load of survey file `path` ended without a layer, `error` saying why ("" when
-  ## cancelled). Refused for want of a system, it waits for one; else it waits no more.
-  ## A refused projected choice is forgotten (`dropNotGeographic`): the result is the
-  ## paths forgotten.
-  if refusedForCrs(error, path.extractFilename): crs.wantCrs([path])
+proc loadEnded*(crs: var CrsState; path, error: string; onMap: bool;
+    log: var MessageLog): seq[string] =
+  ## A load of survey file `path` made no layer, `error` saying why ("" when cancelled);
+  ## the failure is logged. Refused for want of a system, it waits for one, unless it is
+  ## `onMap` already: then it is refused in `onMapDatumWords`, as an import refuses it. Else
+  ## it waits no more. A refused projected choice is forgotten (`dropNotGeographic`): the
+  ## result is the paths forgotten.
+  let name = path.extractFilename
+  let wants = refusedForCrs(error, name)
+  if error.len > 0:
+    log.add(sevError, name, cannotLoadWords(path,
+      if wants and onMap: onMapDatumWords(name) else: error))
+  if wants and not onMap: crs.wantCrs([path])
   else: crs.unwait(path)
   crs.dropNotGeographic(error, [path])
 

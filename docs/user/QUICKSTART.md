@@ -1964,8 +1964,9 @@ whose headers state a projected system, and whose coordinates are latitude and l
 refused, and that refusal does not offer a choice. With a seismic file open, Import survey
 refuses every such file in one sentence and names them on the line. **OK** loads them on the
 map only. The refusal and the button's tooltip say to import the survey again to match them to
-the open file's traces. A file already on the map is refused as before and is not named on the
-line.
+the open file's traces. A file already on the map (loaded while the project had no system) is
+refused until the survey is cleared (**Project > Clear survey**), by a load as by Import
+survey, and is not named on the line.
 
 **Clear survey** takes the imported survey away again, when you want none (**Project >
 Clear survey**, the **Clear survey** button of the Import survey window, and in the Project

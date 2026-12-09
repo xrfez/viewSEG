@@ -5,7 +5,11 @@
 ##
 ## - a file already on the map with no system (loaded while the project had none) is
 ##   refused by Import survey with a seismic file open, as before, in words of its own, and
-##   does not wait: no system can be chosen for a loaded file;
+##   does not wait: no system can be chosen for a loaded file; a load from the file list,
+##   File > Open and a map-only import refuse it the same way;
+## - a projected code given to Choose system...'s OK is not stored, and the files keep
+##   waiting;
+## - no "Cannot load" sentence ends with two periods;
 ## - in a project with a system (EPSG:32040), a load from the file list of both files and of
 ##   one that names its datum: that one loads; the two are refused and wait, in the order
 ##   refused, each once however often it was refused;
@@ -20,9 +24,6 @@
 ## - a projected system chosen for such a file (EPSG:32040) is refused and forgotten, on a
 ##   load and on an import with a seismic file open; the file does not wait for it (that
 ##   refusal is not the want of a system), and loaded again it waits.
-## - a projected code given to Choose system...'s OK is not stored, and the files keep
-##   waiting;
-## - no "Cannot load" sentence ends with two periods.
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
@@ -31,9 +32,9 @@
 ## projected-header refusal still ending "choose its datum", that sentence offered a
 ## choice. With the import refusal omitting "Import the survey again", the open-file
 ## import did not say to import again. With an on-map file using the button sentence,
-## that refusal named Choose system.... With a period added to a refusal that has its
-## own, the log line ended with two. Before the lookup asked for a geographic system,
-## EPSG:32040 was stored and both files left the list.
+## that refusal named Choose system.... Before a load looked at the map, an on-map file
+## waited. Before the lookup asked for a geographic system, EPSG:32040 was stored and both
+## files left the list. With a period added to the refusal, the log line ended with two.
 
 import std/[algorithm, importutils, os, strutils]
 from std/sequtils import keepItIf
@@ -150,6 +151,23 @@ when HaveCoords:
         doAssert st.layerOf(a) < 0, st.story
         st.apply Command(kind: ckClose, file: st.shots)
         doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0), st.story
+        st.clear(named) # again from the map with no system: a load of it is refused too
+        st.apply Command(kind: ckProjectCrs, crsCode: "")
+        doAssert st.settle(st.mapCrs.isNone), st.story
+        st.apply Command(kind: ckLoadSurvey, paths: @[a])
+        doAssert st.settle(st.layerOf(a) >= 0 and st.jobs.active.len == 0), st.story
+        st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:32040")
+        doAssert st.settle(st.mapCrs.isSome), st.story
+        for cmd in [Command(kind: ckLoadSurvey, paths: @[a]), Command(kind: ckOpen, paths: @[a]),
+            Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[JoinFile(path: a,
+            kind: jkP1)])]:
+          let before = st.said("until the survey is cleared")
+          st.apply cmd
+          doAssert st.idle(), st.story
+          doAssert st.waitingForCrs.len == 0, $cmd.kind & ": an on-map file waits" & st.story
+          doAssert st.said("until the survey is cleared") == before + 1,
+            $cmd.kind & " does not refuse it as the import does: " & st.story
+        st.clear(named)
 
       block mapLoadWaits:
         st.apply Command(kind: ckLoadSurvey, paths: @[b, a, named])

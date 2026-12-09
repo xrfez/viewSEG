@@ -13479,12 +13479,11 @@ proc onFinished(state: var AppState; job: JobInfo) =
       let name = x.path.extractFilename
       if x.session == NoSession:
         case job.state
-        of jsFailed:
-          state.log.add(sevError, name, cannotLoadWords(x.path, job.error))
-          state.failed(x.path)
+        of jsFailed: state.failed(x.path)
         of jsCancelled: state.log.add(sevInfo, name, "Loading " & name & " was cancelled.")
         else: discard
-        for path in state.crs.loadEnded(x.path, job.error): state.dropChosenOnCopy(path)
+        for path in state.crs.loadEnded(x.path, job.error, state.survey.findFile(x.path) >= 0,
+            state.log): state.dropChosenOnCopy(path)
         if x.path == state.autoAwaits: # the made O file has no layer: nothing waits for it
           state.autoAwaits = ""
           state.autoFor.setLen 0
