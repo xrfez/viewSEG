@@ -2388,10 +2388,9 @@ agent level keep or write; at change it is for this session only. Auxiliary mark
 
 **Move this station** works on a gather as on a file ([Station moves](#station-moves)), and the
 open gather shows the move at once: its traces' receiver positions change without
-gathering again, and an offset worked out from the coordinates is brought into the gather's
-unit. One already converted, with no source placed, stays. So does a move made on a file
-while the gather is open. A move has no undo:
-remove it, or move the station again. *To the position in this trace's headers* is dim on a
+gathering again, and so does a move made on a file while the gather is open. An offset worked
+out from the coordinates is brought into the gather's unit; one already converted, with no
+source placed, stays as it is. A move has no undo: remove it, or move the station again. *To the position in this trace's headers* is dim on a
 gather and says it is not offered there (show the file itself for it), and the fields of the
 traces' headers in the Headers window stay as they were written when the gather was made.
 
