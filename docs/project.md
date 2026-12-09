@@ -779,6 +779,10 @@ project; each is one transaction (`ckClearJobCounts`).
 
 ## What stays per user
 
+A main window that is fullscreen at Project > Open, New or Close opens fullscreen again on
+the same screen (the primary screen when that one is gone). Fullscreen is not saved: after a
+quit, the program starts as an ordinary window at the saved size and place.
+
 The settings stay the user's, whichever project is open: the theme, the main window's
 place, the plot's defaults (but the filters, which are the project's while it is open),
 scales and calibrations, the status bar, the sort presets, the Headers and spectrum

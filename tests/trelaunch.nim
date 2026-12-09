@@ -29,9 +29,12 @@
 ## Restoring the old Close text in the menu and Project window fails both tooltip checks.
 ## Looking for LF alone left CR in a Windows system error's first line.
 ## Needs a display for the two Close tooltips.
+## With `relaunchArgs` leaving out fullscreen, "fullscreen was not passed on"; with
+## `screenCornered` ignoring the corner, "not the screen it was on"; with it giving screen 0
+## for a gone one, "a gone screen: not the primary".
 
 import std/[monotimes, options, os, sequtils, strutils, times]
-import viewSEG/core/[agentlevels, filesystem, geometry, jobs, project, projectjobs, state]
+import viewSEG/core/[agentlevels, filesystem, geometry, jobs, project, projectjobs, screens, state]
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/ui/imgui/app
 import utils/[faultyfs, fixtures, waiting]
@@ -259,6 +262,13 @@ proc main*() =
       coAgent) == @["--mcp=" & sock, "--mcp-level=keep", "--project=/p/Job",
       "--project-by-agent"], "an agent's project was not passed on as the agent's"
     doAssert relaunchArgs(CarriedOn(), "/p/Job", coWindow) == @["--project=/p/Job"]
+    doAssert relaunchArgs(CarriedOn(fullscreen: some((-1920, 0))), "/p/Job") ==
+      @["--project=/p/Job", "--fullscreen=-1920,0"], "fullscreen was not passed on"
+
+  block screenOfTheNewStart:
+    let screens = [rect(0, 0, 1920, 1080), rect(1920, 0, 2560, 1440)]
+    doAssert screenCornered(vec2(1920, 0), screens, 0) == 1, "not the screen it was on"
+    doAssert screenCornered(vec2(-1920, 0), screens, 1) == 1, "a gone screen: not the primary"
   echo "trelaunch: ok"
 
 when isMainModule:

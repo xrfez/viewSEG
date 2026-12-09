@@ -1454,7 +1454,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   checks the destination first and a New job makes it first. The frontend quits as for Quit and
   starts the program again with `--project=<folder>` and, when agent control is on, its
   socket and level, and `--project-by-agent` when an agent asked (the new start opens the
-  project as the agent's: for the session only). A quit asked by the frame that records the
+  project as the agent's: for the session only), and `--fullscreen=<x>,<y>` when the main
+  window is fullscreen (the screen's top-left corner). A quit asked by the frame that records the
   new start wins: the program ends. A state without the frontend (the core's tests) changes the project in
   place. The document is written by the disk thread
   as the settings are; `survey.bin` by its job, renamed only when whole. One program at a

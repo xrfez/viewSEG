@@ -95,6 +95,12 @@ func homeScreen*(r: Rect; screens: openArray[Rect]; primary: int): int =
   if result < 0 and screens.len > 0:
     result = if primary in 0 ..< screens.len: primary else: 0
 
+func screenCornered*(corner: Vec2; screens: openArray[Rect]; primary: int): int =
+  ## The screen with its top-left corner at `corner`, else `primary`.
+  result = primary
+  for i, s in screens:
+    if s.pos == corner: return i
+
 func mainWindowAtStart*(saved: Rect; screens: openArray[Rect]): (Rect, StartPlace) =
   ## Where the main window opens when it was last at `saved`: there, when a
   ## screen holds its top edge and some screen is as large as it

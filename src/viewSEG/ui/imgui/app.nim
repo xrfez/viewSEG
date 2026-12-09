@@ -331,6 +331,9 @@ type
     projectBy*: CommandOrigin
       ## who asked for `project`: an agent's (`--project-by-agent`, when the program starts
       ## again in a project an agent asked for) is opened for the session only
+    fullscreen*: Option[(int, int)]
+      ## the main window opens fullscreen on the screen with this top-left corner, or on
+      ## the primary screen when none is there (`--fullscreen`); none for an ordinary start
     relaunch*: bool
       ## Project > Open, New and Close, with a project open, quit and start the program
       ## again in the chosen project (`core/app/relaunch`); the program sets it, tests
@@ -2369,6 +2372,35 @@ type
     note: string ## what was corrected, for the log; "" for nothing
     severity: Severity
 
+proc screenCorner(window: ptr SDL_Window): (int, int) =
+  ## The top-left corner of the screen `window` is on.
+  var b: SDL_Rect
+  discard SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window), addr b)
+  (b.x.int, b.y.int)
+
+proc fillScreen(window: ptr SDL_Window; corner: (int, int)) =
+  ## Makes `window` fullscreen on the screen with its top-left corner at `corner`, or on
+  ## the primary screen when none is there. A window on another screen is moved first.
+  var count: cint
+  let displays = SDL_GetDisplays(addr count)
+  if displays != nil:
+    let ids = cast[ptr UncheckedArray[SDL_DisplayID]](displays)
+    var screens: seq[Rect] = @[]
+    var primary = 0
+    for i in 0 ..< count.int:
+      var b: SDL_Rect
+      discard SDL_GetDisplayBounds(ids[i], addr b)
+      if ids[i] == SDL_GetPrimaryDisplay(): primary = i
+      screens.add rect(b.x.int, b.y.int, b.w.int, b.h.int)
+    let i = screenCornered(vec2(float32(corner[0]), float32(corner[1])), screens, primary)
+    var w, h: cint
+    if i < screens.len and ids[i] != SDL_GetDisplayForWindow(window) and
+        SDL_GetWindowSize(window, addr w, addr h):
+      let at = vec2(float32(w), float32(h)).centredOn(screens[i])
+      discard SDL_SetWindowPosition(window, cint(at.pos.x), cint(at.pos.y))
+    SDL_free(displays)
+  discard SDL_SetWindowFullscreen(window, true)
+
 proc createMainWindow(size: (int, int); placed: WindowPlacement; reset, hidden: bool): MainPlace =
   ## The main window: `size` (pixels at 100 %) when given; else where and as
   ## large as it was (`placed`) when a screen still holds its top edge (made
@@ -2657,6 +2689,7 @@ proc run*(opts = RunOptions()): int =
   if window.isNil:
     return opts.fail(ssWindow, sdlError())
   defer: SDL_DestroyWindow(window)
+  if opts.fullscreen.isSome: window.fillScreen(opts.fullscreen.get)
   when not defined(windows) and not defined(macosx):
     if not setWindowIcon(SDL_GetWindowID(window)):
       toStderr "no window icon: " & $SDL_GetError()
@@ -2908,9 +2941,11 @@ proc run*(opts = RunOptions()): int =
       ui.running = false
   stopGeneratePreview()
   hideTray() # the icon goes first: the rest of the quit can take a moment
-  # What the new copy of a project change is given: agent control as it is now.
+  # What the new copy of a project change is given: agent control and fullscreen as now.
   let carried = CarriedOn(agent: ui.agent.running, socket: ui.agent.path,
-    level: ui.core.agentLevel, levelGiven: opts.agentLevel.isSome)
+    level: ui.core.agentLevel, levelGiven: opts.agentLevel.isSome,
+    fullscreen: if (SDL_GetWindowFlags(window) and SDL_WINDOW_FULLSCREEN) != 0:
+      some(window.screenCorner) else: none((int, int)))
   # The quit waits a fifth of a second for the agents' socket to go (its
   # folder may not answer), then the core's threads (`shutdown`).
   ui.agent.stop(ui.core, getMonoTime() + initDuration(milliseconds = 200))

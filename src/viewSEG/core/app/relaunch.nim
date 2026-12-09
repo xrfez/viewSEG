@@ -9,7 +9,8 @@
 ## unless it turns this on. This module keeps the request, the make job it
 ## waits for, and the command line the new copy is given. A project an agent asked for is
 ## opened by the new copy as the agent's (`ProjectByAgentOption`): for the session only,
-## as an agent's open is, so the saved settings do not change.
+## as an agent's open is, so the saved settings do not change. A main window that was
+## fullscreen opens fullscreen again in the new copy (`FullscreenOption`).
 
 import std/[options, strutils]
 import ../agentlevels, ../command, ../jobs, ../log
@@ -23,6 +24,9 @@ const
   ProjectByAgentOption* = "--project-by-agent"
     ## with `ProjectOption`, the program's own: an agent asked for the project, which the
     ## start opens as the agent's (the saved settings do not change)
+  FullscreenOption* = "--fullscreen"
+    ## the program's own, `--fullscreen=<x>,<y>`: the main window was fullscreen on the
+    ## screen with its top-left corner there, and the new start opens it so
   RelaunchSource = "project" ## the log's source for what is said here
 
 type
@@ -59,11 +63,13 @@ type
     checkedDir: string
 
   CarriedOn* = object
-    ## What a run was given for itself that its new copy is given too.
+    ## What a run was given for itself, and how its main window is, for its new copy.
     agent*: bool       ## agent control is on at the change
     socket*: string    ## where agent control listens (an absolute path)
     level*: AgentLevel ## the level agent control runs at now
     levelGiven*: bool  ## the run was started with a level of its own (`--mcp-level`)
+    fullscreen*: Option[(int, int)]
+      ## the main window is fullscreen, on the screen with this top-left corner
 
 func chooseStartProject*(request: StartRequest; paths: openArray[StartPath]): StartChoice =
   ## Selects an explicit project, the first project among the supplied paths, the last
@@ -189,10 +195,13 @@ func relaunchArgs*(c: CarriedOn; dir: string; by = coWindow): seq[string] =
   ## The command line of the new copy that opens the project folder `dir`
   ## ("" for the default project) for `by`: agent control on at the same socket and
   ## level when it is on now; the level alone when the run was started with
-  ## one and agent control is off now; `ProjectByAgentOption` when an agent asked.
-  ## No file to open, no other option.
+  ## one and agent control is off now; `ProjectByAgentOption` when an agent asked;
+  ## `FullscreenOption` when the main window is fullscreen. No file to open, no other option.
   result = @[]
   if c.agent: result.add "--mcp=" & c.socket
   if c.agent or c.levelGiven: result.add "--mcp-level=" & agentLevelWord(c.level)
   result.add ProjectOption & "=" & dir
   if by == coAgent: result.add ProjectByAgentOption
+  if c.fullscreen.isSome:
+    let (x, y) = c.fullscreen.get
+    result.add FullscreenOption & "=" & $x & "," & $y

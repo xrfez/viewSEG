@@ -16,6 +16,18 @@
 ## log shows that it was asked for; without a quit the same change does start again. A new
 ## start here only ends with a code of its own, and the test waits for its children.
 ##
+## A fullscreen main window: Project > New asked with the window fullscreen and with it not,
+## and the command line the new start is given read as the program reads it. Then starts as
+## that new start: fullscreen on the screen named, or on the primary one when no screen has
+## that corner, with the saved size and place left as they were; and a plain start is not
+## fullscreen. Fullscreen is granted by a window manager, and Xvfb has none: openbox is
+## started on the test's display, and this part is skipped when it is not installed. There is
+## one screen: the choice between screens is tested on made-up ones in `trelaunch`.
+## With the new start given no fullscreen, "a fullscreen window was not passed on"; with it
+## given fullscreen always, "an ordinary window was passed on as fullscreen"; with the start
+## not asking SDL for fullscreen, "the start is not fullscreen"; with the program not passing
+## `--fullscreen` on to the window, "--fullscreen did not fill the screen".
+##
 ## Each change is timed, from the call to the new copy's first answer, and printed.
 ## `VIEWSEG_RELAUNCH_RUNS=<n>` makes n rounds of open and close (one by default).
 ##
@@ -35,13 +47,13 @@
 ## New finished started the program again".
 ## Replying before the folder inspection says "The project open was stopped" for a missing folder.
 
-import std/[json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
+import std/[base64, json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
 import viewSEG
-import viewSEG/core/[agentlevels, persist, settingsnif, state]
+import viewSEG/core/[agentlevels, geometry, persist, screens, settings, settingsnif, state]
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/ui/imgui/app
 import sdl3_nim
-import utils/[agentclient, waiting]
+import utils/[agentclient, defaultproj, waiting]
 
 const
   AsProgram = "VIEWSEG_TEST_AS_PROGRAM"  ## set: this binary is the program
@@ -172,8 +184,139 @@ proc quitAsReady(dir, home, target: string; kind: CommandKind; quit: Quit): int 
   doAssert startsAgainWords(target) in log,
     $kind & " with " & $quit & ": the new start was never asked for:\n" & log
 
+proc mainWindow(): ptr SDL_Window =
+  var count: cint = 0
+  let windows = SDL_GetWindows(addr count)
+  doAssert count >= 1, "no window"
+  result = cast[ptr UncheckedArray[ptr SDL_Window]](windows)[0]
+  SDL_free(windows)
+
+proc isFullscreen(): bool =
+  (SDL_GetWindowFlags(mainWindow()) and SDL_WINDOW_FULLSCREEN) != 0
+
+proc shotSize(socket: string): (int, int) =
+  ## The size of the main window's picture from the program on `socket`; (0, 0) before it
+  ## answers with a project open.
+  result = (0, 0)
+  if projectOf(socket) == nil: return
+  var c = connectAgent(socket)
+  if c.fd < 0: return
+  defer: c.close()
+  if c.initialize() == nil: return
+  let r = c.call("screenshot", %*{"window": "window", "maxSize": 4096})
+  if r.failed: return
+  let png = decode(r["content"][0]["data"].getStr)
+  proc number(at: int): int =
+    for i in at ..< at + 4: result = result * 256 + png[i].ord
+  result = (number(16), number(20)) # the PNG header's width and height
+
+proc fullscreenProgram(root: string) =
+  ## The whole program, started as the new copy of a fullscreen window, fills the screen.
+  let socket = root / "run" / "b.sock"
+  let program = startProcess(getAppFilename(), args = ["--mcp=" & socket,
+    "--mcp-level=look", "--fullscreen=0,0"], env = programEnv(root), options = {poParentStreams})
+  defer:
+    discard posix.kill(Pid(program.processID), SIGINT)
+    discard program.waitForExit(20_000)
+    program.close()
+  var size = (0, 0)
+  doAssert waitUntil((size = shotSize(socket); size == (1920, 1080)),
+    initDuration(seconds = AnswerWithin)), "--fullscreen did not fill the screen: " & $size
+
+proc fullscreenAcross(root, dir: string) =
+  ## A fullscreen main window across a project change, and the new start's own window.
+  let openbox = findExe("openbox")
+  if openbox.len == 0:
+    echo "trelaunchrun: fullscreen skipped, no openbox to grant it"
+    return
+  createDir(dir)
+  let ready = dir / "wm-ready"
+  var env = newStringTable()
+  for k, v in envPairs(): env[k] = v
+  env["XDG_CACHE_HOME"] = dir / "wm-cache" # openbox writes its log there
+  let wm = startProcess(openbox, args = ["--sm-disable", "--startup",
+    "touch " & quoteShell(ready)], env = env, options = {poParentStreams})
+  defer:
+    wm.terminate()
+    discard wm.waitForExit()
+    wm.close()
+  doAssert waitUntil(fileExists(ready)), "openbox did not start"
+
+  let config = dir / "config"
+  discard makeDefaultProject(config)
+  let saved = WindowPlacement(x: 100, y: 50, width: 1200, height: 800)
+  proc writeSettings() =
+    writeFile(config / SettingsFileName, settingsDocument(Settings(window: saved)))
+  proc options(hook: FrameHook; fullscreen = none((int, int))): RunOptions =
+    RunOptions(persist: true, relaunch: true, configDir: some(config),
+      logDir: some(dir / "logs"), indexCacheDir: some(dir / "cache"),
+      userThemeDir: some(dir / "themes"), fullscreen: fullscreen, onFrame: hook,
+      assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
+
+  proc argsAfterNew(full: bool): CommandLine =
+    ## What a new start is given after Project > New.
+    writeSettings()
+    let target = dir / ("Other" & $full)
+    var step = 0
+    var since: MonoTime
+    proc hook(f: FrameInfo) =
+      if f.index == 0: since = getMonoTime()
+      if step == 0 and f.core.project.dir.len > 0 and f.core.jobs.active.len == 0:
+        if full: doAssert SDL_SetWindowFullscreen(mainWindow(), true)
+        step = 1
+      elif step == 1 and isFullscreen() == full:
+        f.apply Command(kind: ckNewProject, projectPath: target)
+        step = 2
+      doAssert not overdue(f.index, 3000, since), "no new start was asked for"
+    let file = dir / ("args" & $full)
+    putEnv(AsNewCopy, file)
+    doAssert run(options(hook)) == 0
+    delEnv(AsNewCopy)
+    doAssert waitUntil(fileExists(file)), "no new start"
+    parseCommandLine(readFile(file).splitLines)
+
+  proc start(fullscreen: Option[(int, int)]) =
+    ## A start as the new start of a project change (some) or a plain one (none).
+    writeSettings()
+    var since: MonoTime
+    var checked = false
+    proc hook(f: FrameInfo) =
+      if f.index == 0: since = getMonoTime()
+      if f.index >= 30 and f.core.project.dir.len > 0:
+        let m = f.mainWindowRect
+        if fullscreen.isSome:
+          doAssert isFullscreen() and m.size == f.screens[0].size,
+            "the start is not fullscreen: " & $m
+        else:
+          doAssert not isFullscreen() and m.size == vec2(1200, 800),
+            "a plain start is not at the saved size: " & $m
+        checked = true
+        f.stop()
+      doAssert not overdue(f.index, 3000, since), "the project did not open"
+    doAssert run(options(hook, fullscreen)) == 0
+    doAssert checked, "the run ended before the window was checked"
+    let kept = loadSettings(config / SettingsFileName).settings.window
+    doAssert kept == saved, "the saved size and place changed: " & $kept
+
+  let was = argsAfterNew(full = true)
+  doAssert was.action == caRun and was.fullscreen == some((0, 0)),
+    "a fullscreen window was not passed on: " & $was
+  let ordinary = argsAfterNew(full = false)
+  doAssert ordinary.action == caRun and ordinary.fullscreen.isNone,
+    "an ordinary window was passed on as fullscreen: " & $ordinary
+
+  start(was.fullscreen)
+  start(some((-5000, 0))) # a screen that is gone
+  start(none((int, int)))
+  fullscreenProgram(root)
+
 proc main*() =
-  if getEnv(AsNewCopy) == "1": quit NewCopyCode
+  let asNewCopy = getEnv(AsNewCopy)
+  if asNewCopy == "1": quit NewCopyCode
+  if asNewCopy.len > 0: # a path: the arguments given are written there
+    writeFile(asNewCopy & ".part", commandLineParams().join("\n"))
+    moveFile(asNewCopy & ".part", asNewCopy)
+    quit 0
   if getEnv(AsProgram) == "1":
     runProgram(commandLineParams())
   block commandLine:
@@ -276,6 +419,7 @@ proc main*() =
     let text = readFile(output)
     doAssert "already running" notin text, text
     checkSaved()
+    fullscreenAcross(root, canonical(root) / "full")
   finally:
     for pid in pidsOf(root): discard posix.kill(Pid(pid), SIGKILL)
     removeDir(root)

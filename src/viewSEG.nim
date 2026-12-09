@@ -45,7 +45,7 @@
 
 import std/[options, os, strutils]
 import viewSEG/core/[agentlevels, coords, vendormaps, versions]
-from viewSEG/core/app/relaunch import ProjectByAgentOption, ProjectOption
+from viewSEG/core/app/relaunch import FullscreenOption, ProjectByAgentOption, ProjectOption
 from viewSEG/core/command import CommandOrigin, coAgent, coWindow
 import viewSEG/platform/[paths, winres] # winres: Windows manifest, icon, version, subsystem
 import viewSEG/remote/client
@@ -124,6 +124,9 @@ type
     projectByAgent*: bool
       ## caRun: an agent asked for `project` (`--project-by-agent`, the program's own
       ## when it starts again in a project): opened for the session only
+    fullscreen*: Option[(int, int)]
+      ## caRun: the main window opens fullscreen on the screen with this top-left corner
+      ## (`--fullscreen=<x>,<y>`, the program's own when it starts again)
     socket*: string ## agent control's socket, as given; "" for the default
     tool*, arguments*: string ## caMcpCall: the tool and its arguments (JSON text)
     png*: string ## caMcpCall: where an image the answer holds goes; "" for nowhere
@@ -152,6 +155,14 @@ func levelFlagError(word: string): string =
   result = "--mcp-level needs one of " & AgentLevelWords
   if word.len > 0: result.add ", not " & word
 
+func parseCorner(text: string): Option[(int, int)] =
+  ## `<x>,<y>` as two whole numbers; none for anything else.
+  result = none((int, int))
+  let parts = text.split(',')
+  if parts.len == 2:
+    try: result = some((parseInt(parts[0]), parseInt(parts[1])))
+    except ValueError: discard
+
 func parseCommandLine*(args: openArray[string]): CommandLine =
   ## Reads the program's arguments: options first wins (`--version`,
   ## `--paths`, `--coords-check`, `--help`, `--mcp-stdio`, `--mcp-call` and what follows
@@ -159,7 +170,8 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
   ## `--mcp` turns agent control on, `--mcp-level` sets the level for this
   ## run, `--reset-windows` starts with the windows as at a first start and
   ## `--project[=<folder>]` names the project to open (alone, the default), as an
-  ## agent's with the program's own `--project-by-agent`;
+  ## agent's with the program's own `--project-by-agent`; the program's own
+  ## `--fullscreen=<x>,<y>` opens the main window fullscreen;
   ## anything else not starting with `-` names a path. After `--` every argument
   ## names a path. Startup checks those paths for a project folder or document.
   result = CommandLine(action: caRun)
@@ -191,6 +203,10 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
           let level = parseAgentLevel(word)
           if level.isNone: return CommandLine(action: caError, error: levelFlagError(word))
           result.agentLevel = level
+        elif arg.startsWith(FullscreenOption & "="):
+          result.fullscreen = parseCorner(arg.substr(FullscreenOption.len + 1))
+          if result.fullscreen.isNone: return CommandLine(action: caError,
+            error: FullscreenOption & " needs <x>,<y>")
         elif arg == "--mcp-level":
           return CommandLine(action: caError, error: levelFlagError(""))
         else: return CommandLine(action: caError, error: "unknown argument " & arg)
@@ -300,7 +316,8 @@ proc runProgram*(params: seq[string]) =
       agent: cmd.agent, agentSocket: if cmd.socket.len > 0: absolutePath(cmd.socket) else: "",
       agentLevel: cmd.agentLevel, resetWindows: cmd.resetWindows, tray: true,
       project: cmd.project,
-      projectBy: if cmd.projectByAgent: coAgent else: coWindow, relaunch: true))
+      projectBy: if cmd.projectByAgent: coAgent else: coWindow, relaunch: true,
+      fullscreen: cmd.fullscreen))
 
 when isMainModule:
   runProgram(commandLineParams())

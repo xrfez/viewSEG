@@ -15,6 +15,7 @@
 ## Passing absent grid directories to the coordinate check made `coordsCheck` fail.
 ## Treating /opt as its own parent hid /grids from the coordinate check.
 ## With the old bridge help, the offline prompt help check fails.
+## With a bad `--fullscreen` value ignored, the first bad one fails the `fullscreen` block.
 
 import std/[options, os, strutils, tempfiles]
 import viewSEG
@@ -109,6 +110,12 @@ proc main*() =
     let after = parseCommandLine(["--", "--mcp-level=look"])
     doAssert after.agentLevel.isNone and after.files == @["--mcp-level=look"], $after
     doAssert "--mcp-level" in Help and "does not change the settings" in Help, Help
+
+  block fullscreen:
+    doAssert parseCommandLine(["--fullscreen=-1920,0"]).fullscreen == some((-1920, 0))
+    for bad in ["--fullscreen=", "--fullscreen=1", "--fullscreen=a,0", "--fullscreen=1,2,3",
+        "--fullscreen=99999999999999999999,0"]:
+      doAssert parseCommandLine([bad]).action == caError, bad
 
   block project:
     let c = parseCommandLine(["--project=/p/Job", "--project-by-agent"])
