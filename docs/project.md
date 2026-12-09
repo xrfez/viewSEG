@@ -918,7 +918,8 @@ line, how many survey files and data folders the project holds) and the **Projec
 place, its data folders (found, missing with Locate..., each with
 List and Remove: Remove takes the folder off the project's list at once, nothing on disk is
 touched, and Add a data folder... or the star puts it back), Add a data folder... (the star in the Files window adds the folder listed the same way, and
-a click on the filled star removes it; `AppState.addFolderRefusal` says why an add would be
+a click on the filled star removes it; either removal forgets the folder listed last when it
+was under the one removed, and keeps it under a later data folder; `AppState.addFolderRefusal` says why an add would be
 refused), the survey (its counts; on the map, loading, being copied;
 each file as copied in, changed, or its original not found; how long it took to make from
 the project), Update from the original when an original changed, and Close project.

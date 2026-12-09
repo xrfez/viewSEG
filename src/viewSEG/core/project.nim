@@ -195,7 +195,8 @@ type
       ## the folder the Files panel listed last in this project, as "N|rest": data folder
       ## N (from 0, as listed in `data`) and the path below it ("" for the folder itself),
       ## so it is found again wherever the data folder is; listed again when the project
-      ## opens
+      ## opens. Removing a data folder forgets it when N was that folder, and drops N by
+      ## one when N pointed past it
     includeSubfolders*: bool
       ## the Files panel lists the subfolders' files too
     vibRoles*: seq[string]

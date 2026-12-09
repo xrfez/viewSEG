@@ -9546,6 +9546,20 @@ proc lastFolderStart(p: ProjectState; first: string): string =
     except ValueError:
       discard
 
+proc lastFolderAfterRemove(text: string; at: int): string =
+  ## `text` ("N|rest") once data folder `at` is off the list: "" when it pointed into that
+  ## folder (forgotten, so the next open lists the first data folder), the index one lower
+  ## when it pointed past that folder, else `text`.
+  result = text
+  let bar = text.find('|')
+  if bar > 0:
+    try:
+      let i = parseInt(text[0 ..< bar])
+      if i == at: result = ""
+      elif i > at: result = $(i - 1) & text[bar .. ^1]
+    except ValueError:
+      discard
+
 proc forgetFileMemory(state: var AppState) =
   ## What is remembered about the files opened this run, handed to the store thread and
   ## waited for (`handOverRecords`, at most `HandOverWait`; what is not confirmed written is
@@ -11484,6 +11498,7 @@ proc projectFolder(state: var AppState; cmd: Command) =
       return
     p.doc.data.delete(at)
     if at < p.folders.len: p.folders.delete(at)
+    p.doc.lastFolder = lastFolderAfterRemove(p.doc.lastFolder, at)
     state.log.add(sevInfo, "project", path & " is no longer a data folder of the project " &
       p.doc.name & " (nothing in it was changed).")
   of faLocate:

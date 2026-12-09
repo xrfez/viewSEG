@@ -136,7 +136,9 @@ opens at the system default.
 The folder listed last is remembered: in the project when one is open (it is listed again
 when the project opens, in place of its data folder, if it is still there), else in your
 settings (listed again when viewSEG starts), and File > Open file, Open files and Open
-folder start in it.
+folder start in it. Removing a data folder forgets that memory when the folder listed last
+was under it, so the next open lists the project's first data folder; when it was under a
+later data folder, that folder is still listed.
 
 The folders inside the folder listed are rows of the list too, above the files, with a folder
 icon, in the order of their names (hidden ones, whose names start with a dot, are left out).

@@ -2,14 +2,22 @@
 ## Remove button that takes it off the project's list (no confirmation, nothing on disk
 ## touched), in the running frontend, headless, with real clicks.
 ##
+## Removing a data folder keeps the remembered last folder with its folder. The project keeps
+## that folder as "N|rest". When it pointed into the removed folder it is forgotten, so the
+## next open lists the first data folder, as when none is remembered. When it pointed past
+## the removed folder its index drops by one. Nothing on disk is touched. The star and Remove
+## both send `ckProjectFolder` `faRemove`; this sends that command, quits and reopens.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
 ## Seen to fail: with the Remove button sending nothing, "Remove on the listed folder did not
 ## happen"; with it sending the add instead of the removal, the same; with the missing
-## folder's row drawn without the button, "the missing folder's Remove is not shown" failed.
+## folder's row drawn without the button, "the missing folder's Remove is not shown" failed;
+## with the index left as it was, listing A/day, removing A, quitting and reopening listed
+## B/day.
 
 import std/[math, monotimes, options, os]
-import viewSEG/core/[command, geometry, project, state]
+import viewSEG/core/[command, geometry, project, settings, state]
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
 import utils/[fixtures, tiffwrite, waiting]
@@ -59,8 +67,52 @@ proc runSteps(steps: seq[Step]; opts: RunOptions) =
   doAssert failed.len == 0, failed
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 
+proc lastFolderFollows(root: string; names: seq[string]; listAt, removeAt, expectAt: int;
+    expectDay: bool) =
+  ## Data folders `names`, each holding day/. Lists `names[listAt]/day`, removes
+  ## `names[removeAt]`, quits and reopens: Files lists `names[expectAt]`, or its day/.
+  let config = root / "cfg-" & $listAt & "-" & $removeAt
+  createDir(config)
+  var folders: seq[string] = @[]
+  for n in names:
+    createDir(root / n / "day")
+    folders.add canonical(root / n)
+  let proj = root / "job-" & $listAt & "-" & $removeAt
+  let listed = folders[listAt] / "day"
+  let expect = if expectDay: folders[expectAt] / "day" else: folders[expectAt]
+  block listedIt:
+    var st = initAppState()
+    st.keepSettingsIn(config, loadSettings(config / "settings.nif"))
+    st.apply Command(kind: ckNewProject, projectPath: proj, projectName: "Job",
+      dataFolders: folders)
+    doAssert st.settle(st.inProject and st.project.folders.len == names.len and
+      st.project.folders[0].state == psFound), "the data folders were not found"
+    st.apply Command(kind: ckBrowse, paths: @[listed])
+    doAssert st.settle(st.fileList.folder == listed and not st.fileList.scanning and
+      st.project.doc.lastFolder == $listAt & "|day"),
+      "remembered " & st.project.doc.lastFolder & " listed " & st.fileList.folder
+    st.apply Command(kind: ckProjectFolder, folderAction: faRemove,
+      folderPath: folders[removeAt])
+    doAssert st.settle(st.project.doc.data.len == names.len - 1)
+    doAssert dirExists(folders[removeAt] / "day"), "the folder's files were touched"
+    discard st.shutdown()
+  block reopened:
+    var st = initAppState()
+    st.keepSettingsIn(config, loadSettings(config / "settings.nif"))
+    st.apply Command(kind: ckOpenProject, projectPath: proj)
+    doAssert st.settle(st.inProject and not st.fileList.scanning), "the project did not reopen"
+    doAssert st.fileList.folder == expect,
+      "the reopen lists " & st.fileList.folder & ", not " & expect
+    discard st.shutdown()
+
 proc main*() =
   withFixtures fx:
+    # pointed into the removed folder: forgotten, so the first data folder, not its day/
+    lastFolderFollows(fx.dir, @["alpha", "beta"], 0, 0, 1, false)
+    # pointed past the removed folder: the index follows, so the same day/ is listed
+    lastFolderFollows(fx.dir, @["alpha", "beta", "gamma"], 1, 0, 1, true)
+    # pointed before the removed folder: the index stays
+    lastFolderFollows(fx.dir, @["alpha", "beta"], 0, 1, 0, true)
     let config = fx.dir / "config"
     createDir(config)
     let job = fx.dir / "jobs" / "job"
