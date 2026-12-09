@@ -887,6 +887,14 @@ components sort as numbers). **Remove** on a row takes that rule away, as **Remo
 rule** in the menu does; there is no undo for a rule, put it back from the menu. The list
 follows every change of the rules, made from the menu, an agent or a project opened.
 
+Under the rules, a second table, **Station moves**, lists the project's station moves: the
+receiver station, from when ("All records" or "From" a UTC time "on"), the position (X, Y,
+the survey's unit and the elevation when one was given) and the note, in the order they are
+kept. A line above it counts them; with none the window says "No receiver station is moved."
+**Remove** on a row takes that move away, as **Remove the move of this station** in the
+plot's menu does; there is no undo for a move. The Project window lists no moves. When a write
+of the moves to the project failed, or the project has no id, a line above the table says so.
+
 ## Filters
 
 The **Filters** button in the strip (a funnel icon, lit while filters are applied), after

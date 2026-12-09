@@ -9,7 +9,12 @@
 ## connection holds the records database's write lock, and not a failed write of the
 ## station moves alone; a project whose file has no id is marked as keeping its rules for
 ## this session only, empty or not. Uses `samples/land/shots.sgy`.
-## `VIEWSEG_SCREENSHOTS=<dir>` saves rules-1.png (two rules) and rules-2.png (none).
+## `VIEWSEG_SCREENSHOTS=<dir>` saves rules-1.png (two rules), rules-2.png (none) and
+## rules-moves.png (one station move).
+##
+## The window lists the project's station moves under the rules, with a Remove per row that
+## takes the move away; it says none when there is none, marks a failed write of the moves
+## (not of the rules) and, for a project with no id, that they hold for this session only.
 ##
 ## Seen to fail: with Remove sending nothing, "Remove did not take the rule away"; with the
 ## window keyed on the rule count alone, "the list did not follow a rule made elsewhere"; with
@@ -19,12 +24,17 @@
 ## marks the failed write" did not happen; with the notice always "", "the empty list of an
 ## id-less project says session only" did not happen.
 ##
+## The moves: with the moves table's Remove sending nothing, "Remove takes the move away did
+## not happen"; with the moves' not-kept mark left out, "the failed moves write is not said";
+## with their session-only mark left out, "the moves of an id-less project say session only
+## did not happen".
+##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[math, monotimes, options, os]
 import parseSEG
-import viewSEG/core/[geometry, state, tracerules]
+import viewSEG/core/[geometry, state, stationmoves, tracerules]
 import viewSEG/core/app/listsync
 import viewSEG/core/records/storethread
 import viewSEG/core/store/db
@@ -130,6 +140,23 @@ proc main*() =
       doAssert not f.hasMark("rules.unkept") and not f.hasMark("rules.session")
       true)
 
+    step("no move is said under the rules", noop, proc (f: FrameInfo): bool =
+      f.hasMark("rules.moves") and f.hasMark("rules.moves.empty") and
+        not f.hasMark("rules.moves.remove 0"))
+    proc makeMove(f: FrameInfo) =
+      f.apply Command(kind: ckStationMove, moveLine: 5, movePoint: 1, moveX: 50, moveY: 2,
+        moveNote: "a note")
+    step("a move is made and listed under the rules", makeMove, proc (f: FrameInfo): bool =
+      if not f.hasMark("rules.moves.count 1") or wait < 8: return false
+      doAssert f.hasMark("rules.move 0 5/1") and f.hasMark("rules.moves.remove 0")
+      doAssert not f.hasMark("rules.moves.empty")
+      f.shot "rules-moves.png"
+      true)
+    step("Remove takes the move away", noop, proc (f: FrameInfo): bool =
+      if f.core.project.doc.stationMoves.len == 0: return f.hasMark("rules.moves.empty")
+      if wait mod 6 == 3: f.click(f.markOf("rules.moves.remove 0").centre)
+      false)
+
     proc failMove(f: FrameInfo) =
       other = lockWrites(f.core.recordsFile)
       f.apply Command(kind: ckStationMove, moveLine: 5, movePoint: 1, moveX: 50, moveY: 2)
@@ -137,6 +164,7 @@ proc main*() =
       if f.core.listSync.unkept(lpMoves).len == 0 or wait < 8: return false
       doAssert f.hasMark("rules.empty")
       doAssert not f.hasMark("rules.unkept"), "a failed moves write marked the rules"
+      doAssert f.hasMark("rules.moves.unkept"), "the failed moves write is not said"
       true)
     step("the filled list marks the failed write", makeOne, proc (f: FrameInfo): bool =
       f.hasMark("rules.count 1") and f.hasMark("rules.unkept"))
@@ -154,6 +182,8 @@ proc main*() =
     openWindow()
     step("the empty list of an id-less project says session only", noop,
       proc (f: FrameInfo): bool = f.hasMark("rules.empty") and f.hasMark("rules.session"))
+    step("the moves of an id-less project say session only", noop,
+      proc (f: FrameInfo): bool = f.hasMark("rules.moves.session"))
     proc makeFixed(f: FrameInfo) =
       f.apply Command(kind: ckTraceRule, ruleLine: 5, rulePoint: 1, ruleComponent: 2,
         ruleKind: rkKilled, ruleOn: true, ruleAlways: true)

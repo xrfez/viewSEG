@@ -5,12 +5,17 @@
 ## Remove
 ## sends the command the trace menu's "Remove this rule" sends. The rows are read again when
 ## the project's rules change (`rulesRevision`), wherever the change came from.
+##
+## Below the rules, a second table lists the project's station moves (receiver, from when,
+## position, note), each with a Remove that sends the command the plot's "Remove the move of
+## this station" sends. Its rows follow the stored order and are not sorted.
 
 import imguin/cimgui
 import std/options
-import ../../core/[state, tracerules, windowbook]
+import ../../core/[state, stationmoves, tracerules, windowbook]
+import ../../core/app/listsync
 import ../../view/ruleslist
-import chrome, focus, marks, overflow, tablesort
+import chrome, focus, marks, overflow, stationmovemenu, tablesort
 from windows import awRules, beginClosable
 
 type
@@ -68,6 +73,51 @@ proc syncSort(ui: var RulesUi; st: AppState; specs: ptr ImGuiTableSortSpecs;
       rulesOrder: some(RulesOrder(column: rulesColumn(ui.sortBy),
         descending: ui.descending))))
 
+proc drawMoves(st: AppState; marks: var Marks; commands: var seq[Command]; focus: FocusClicks) =
+  ## The station moves: a count, the failed-write or session-only line, and one row each.
+  igSeparatorText("Station moves")
+  marks.mark("rules.moves")
+  let moves = st.stationMoves
+  let unkept = st.listSync.unkept(lpMoves)
+  let notice = noIdNotice(st.project.doc.id, st.inProject and not st.project.readOnly)
+  if unkept.len > 0:
+    igTextUnformatted(cstring("These moves were not kept in the project (" & unkept &
+      "): they hold for this run, and the next change tries again."), nil)
+    marks.mark("rules.moves.unkept")
+  elif notice.len > 0:
+    igTextUnformatted(notice.cstring, nil)
+    marks.mark("rules.moves.session")
+  if moves.len == 0:
+    igTextUnformatted(MovesEmptyWords.cstring, nil)
+    marks.mark("rules.moves.empty")
+  else:
+    igTextUnformatted(moveCountWords(moves.len).cstring, nil)
+    marks.mark("rules.moves.count " & $moves.len)
+    const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_ScrollY.cint or
+      ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint or
+      ImGui_TableFlags_SizingStretchProp.cint
+    if igBeginTable("##moves", cint(MoveColumns.len) + 1, flags, ImVec2_c(x: 0, y: 0), 0):
+      igTableSetupScrollFreeze(0, 1)
+      for c in MoveColumns: igTableSetupColumn(c.cstring, 0, 0, 0)
+      igTableSetupColumn("##remove", ImGui_TableColumnFlags_NoSort.cint or
+        ImGui_TableColumnFlags_WidthFixed.cint, 0, ImGuiID(99))
+      igTableHeadersRow()
+      let unit = st.stationMoveUnit.abbreviation
+      for i, m in moves:
+        igTableNextRow(0, 0)
+        igPushID_Int(cint(i))
+        for k, cell in moveCells(m, unit):
+          if igTableSetColumnIndex(cint(k)):
+            igTextUnformatted(cell.cstring, nil)
+            if k == 0: marks.mark("rules.move " & $i & " " & cell)
+        if igTableSetColumnIndex(cint(MoveColumns.len)):
+          if igSmallButton(RemoveLabel.cstring) and focus.acts:
+            commands.add stationmovemenu.forgetCommand(m)
+          marks.mark("rules.moves.remove " & $i)
+          tip(MoveRemoveTip)
+        igPopID()
+      igEndTable()
+
 proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     marks: var Marks): seq[Command] =
   ## The window titled `title`. A Remove is a command.
@@ -102,7 +152,7 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint or
         ImGui_TableFlags_SizingStretchProp.cint or ImGui_TableFlags_Sortable.cint
       if igBeginTable("##rules", cint(RuleColumn.high) + 2, flags,
-          ImVec2_c(x: 0, y: 0), 0):
+          ImVec2_c(x: 0, y: igGetContentRegionAvail().y * 0.5), 0):
         igTableSetupScrollFreeze(0, 1)
         for c in RuleColumn:
           let first = if c == rcStation: ImGui_TableColumnFlags_DefaultSort.cint else: 0.cint
@@ -135,6 +185,7 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
             tip(RemoveTip)
           igPopID()
         igEndTable()
+    drawMoves(st, marks, result, ui.focus)
     marks.markOverflow("rules")
   ui.focus.settle()
   igEnd()
