@@ -125,6 +125,22 @@ bin/viewSEG --mcp-call screenshot '{"window": "plot"}' --png=plot.png
 0 when the call succeeded, 1 when it was refused or failed (arguments that are not a JSON
 object are refused at once), 2 when no viewSEG of yours listens.
 
+### What the server tells a client when it connects
+
+The server's instructions, sent with the handshake, hold a short how-to-work text:
+
+- the four levels by name (`look`, `change`, `keep`, `write`) and what each allows, each
+  including those before it; the level this run is at is `state.agent`;
+- the order of work: open or make a project, load the survey, open a file, `wait`, then QC;
+- the three shipped guides by name ([Shipped prompts](#shipped-prompts));
+- that opening, making or leaving a project starts a new instance of the program: the
+  connection ends, so reconnect and read `state` again before going on.
+
+The `command` tool's description names the write-class kinds it leaves out of its schema
+(`export settings`, `export layout`, `export messages`, `new project`, `slice by shot log`
+and `export SPS`), which an agent at `write` asks for with the user's approval in Messages,
+and the kinds refused at every level.
+
 ## Shipped prompts
 
 MCP clients can offer these guides. The client fetches a guide as text for you to
