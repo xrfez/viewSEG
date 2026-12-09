@@ -39,7 +39,8 @@ const
     "Levels (this run's is `state.agent`): look reads; change also changes what is shown; " &
     "keep also saves project data and settings; write also asks for file writes. " &
     "Work in order: open or make a project, load the survey, open a file, `wait`, then QC. " &
-    "Guides: check-first-breaks, check-receiver-positions, explain-map-filter. " &
+    "Guides: check-first-breaks, check-receiver-positions, explain-map-filter, " &
+    "import-shot-log, choose-coordinate-systems. " &
     "Opening, making or leaving a project starts a NEW instance of the program: the " &
     "connection ends, so reconnect and read `state` again before going on. " &
     "See the Agent control guide (docs/agent-control.md)."

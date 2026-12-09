@@ -132,7 +132,7 @@ The server's instructions, sent with the handshake, hold a short how-to-work tex
 - the four levels by name (`look`, `change`, `keep`, `write`) and what each allows, each
   including those before it; the level this run is at is `state.agent`;
 - the order of work: open or make a project, load the survey, open a file, `wait`, then QC;
-- the three shipped guides by name ([Shipped prompts](#shipped-prompts));
+- the five shipped guides by name ([Shipped prompts](#shipped-prompts));
 - that opening, making or leaving a project starts a new instance of the program: the
   connection ends, so reconnect and read `state` again before going on.
 

@@ -85,6 +85,7 @@
 ## Reading the noise payload for a report command fails because that field is inaccessible.
 ## Without the noise options in the state report, "map state did not show the global noise options".
 ## With the old initialize instructions, the handshake lacks the write approval sentence.
+## With a shipped guide's name left out of the instructions, "the instructions lack the guide".
 ## With the how-to-work text taken out of `Instructions`, the handshake lacks the level, the
 ## order of work, the guides' names or the new-instance sentence.
 ## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
@@ -613,6 +614,9 @@ proc main*() =
       doAssert "See the Agent control guide (docs/agent-control.md)." in instructions,
         revision & ": missing Agent control guide"
       doAssert "return at once" notin instructions, revision & ": obsolete immediate-reply claim"
+      for guide in promptItems():
+        doAssert guide.name in instructions, revision & ": the instructions lack the guide " &
+          guide.name
       doAssert instructions.len < 1500, revision & ": the instructions are " & $instructions.len
       for word in AgentLevelNames:
         doAssert "`state.agent`" in instructions and (word & " ") in instructions,
