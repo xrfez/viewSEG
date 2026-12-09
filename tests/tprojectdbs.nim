@@ -5,9 +5,19 @@
 ##   default project, and the same project opened again (a later time); a name over 65536
 ##   bytes or a negative time is refused and writes nothing;
 ##
+## - a deletion is refused for the open project's database, while the list is being read,
+##   and while the store holds the file; a side file that cannot be removed is named and
+##   the folder stays; a deletion that succeeds removes the database and its side files,
+##   leaves a file that is not one, and does not touch the records database used with no
+##   project.
+##
 ## Seen to fail: with the stamp left out of the store thread's open (`stampOpened` not called),
 ## "no name recorded" for the new project; with the length check left out of `stampOpened`, the
 ## long name was written ("expected raising 'StoreError'"), and the same with the negative time's.
+## With the open-project refusal left out of `remove` and `whyNotRemove`, the log said the file
+## "is open" instead of "open project's database". With the listing refusal left out, the log
+## did not say "the list is being read". With a held side file removed anyway, "side file held"
+## was not in what was left.
 
 import std/[algorithm, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
@@ -17,7 +27,7 @@ import viewSEG/core/filesystem
 import viewSEG/core/app/projectdbs
 import viewSEG/core/store/[db, sqlite]
 import viewSEG/core/records/[projectdbfiles, queries, schema, travelnames]
-import utils/[defaultproj, fixtures, records, waiting]
+import utils/[defaultproj, fixtures, records, steps, waiting]
 
 import std/importutils
 privateAccess(AppState)
@@ -91,6 +101,16 @@ func byKey(list: ProjectDbList; key: string): ProjectDb =
 
 proc slowShare(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if path.endsWith("Slow"): sleep 1500
+
+var holdSides = false ## `failHeldSide` refuses a `-wal` removal while this is set
+
+proc failHeldSide(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if holdSides and op == foWrite and path.endsWith("records.vsdb-wal"):
+    raise newException(OSError, "the side file is held")
+
+proc said(st: AppState; words: string): string =
+  for e in st.log:
+    if words in e.text: return e.text
 
 proc main*() =
   withFixtures fx:
@@ -187,6 +207,110 @@ proc main*() =
         $places
       doAssert st.projectDbs.whyNotRemove(key) == "it is the open project's database",
         st.projectDbs.whyNotRemove(key)
+      st.shutdown()
+
+    block refusedOpen:
+      let cfg = fx.dir / "del-open"
+      var st = start(cfg)
+      let job = fx.dir / "Del open"
+      st.newProject(job, field)
+      let key = projectDb(cfg, job).parentDir.lastPathPart
+      st.listProjectDbs()
+      doAssert st.settle(st.projectDbs.listed and not st.projectDbs.listing), "no list came"
+      let before = filesUnder(cfg)
+      st.deleteProjectDb(key)
+      let text = st.said("open project's database")
+      doAssert text.len > 0, "the open project was not refused"
+      doAssert filesUnder(cfg) == before, "a refused deletion changed files"
+      st.shutdown()
+
+    block storeHolds:
+      let cfg = fx.dir / "del-store"
+      var st = start(cfg)
+      let job = fx.dir / "Del store"
+      st.newProject(job, field)
+      let key = projectDb(cfg, job).parentDir.lastPathPart
+      let path = projectDb(cfg, job)
+      let r = removeProjectDb(cfg, key)
+      doAssert "is open" in r.why, r.why
+      doAssert r.removed.len == 0, $r.removed
+      doAssert fileExists(path), "the open database was removed"
+      st.shutdown()
+
+    block sideLeft:
+      let cfg = fx.dir / "del-side"
+      let key = made(cfg, 'a'.repeat(32), fx.dir / "Side",
+        OpenStamp(folder: fx.dir / "Side", name: "Side", at: 1))
+      let dir = localDir(cfg, key)
+      let wal = dir / (WorkingName & "-wal")
+      writeFile(wal, "wal")
+      writeFile(dir / "keep.txt", "keep")
+      holdSides = true
+      setFsHook(failHeldSide)
+      let r = removeProjectDb(cfg, key)
+      setFsHook(nil)
+      holdSides = false
+      doAssert r.why == "", r.why
+      doAssert WorkingName in r.removed, $r.removed
+      doAssert not fileExists(dir / WorkingName), "the database was left"
+      var named = false
+      for left in r.left:
+        if "records.vsdb-wal" in left and "side file is held" in left: named = true
+      doAssert named, "the held side file was not named: " & $r.left
+      doAssert fileExists(wal), "the held side file was removed"
+      doAssert fileExists(dir / "keep.txt"), "a file that is not a database file was removed"
+      doAssert dirExists(dir), "the folder went while a file was left"
+      doAssert not r.folderGone, "the folder was said to have gone"
+
+    block removed:
+      let cfg = fx.dir / "del-ok"
+      let key = made(cfg, 'b'.repeat(32), fx.dir / "Gone db",
+        OpenStamp(folder: fx.dir / "Gone db", name: "Gone db", at: 1))
+      let dir = localDir(cfg, key)
+      let sides = [WorkingName & "-wal", WorkingName & "-shm", WorkingName & "-journal",
+        outgoingName(3, 1), oldSchemaName(2, 1)]
+      for name in sides: writeFile(dir / name, "s")
+      writeFile(dir / "notes.txt", "leave")
+      let user = cfg / RecordsFolder / RecordsFile
+      createDir(user.parentDir)
+      writeFile(user, "user")
+      let bad = removeProjectDb(cfg, "not-a-key")
+      doAssert bad.why.len > 0 and bad.removed.len == 0, $bad
+      doAssert readFile(user) == "user", "the database used with no project was touched"
+      let r = removeProjectDb(cfg, key)
+      doAssert r.why == "", r.why
+      doAssert WorkingName in r.removed, $r.removed
+      for name in sides:
+        doAssert name in r.removed, name & " was not removed: " & $r.removed
+        doAssert not fileExists(dir / name), name & " is still there"
+      doAssert not fileExists(dir / WorkingName)
+      var leftNote = false
+      for left in r.left:
+        if left.startsWith("notes.txt"): leftNote = true
+      doAssert leftNote, $r.left
+      doAssert fileExists(dir / "notes.txt")
+      doAssert dirExists(dir) and not r.folderGone
+      doAssert readFile(user) == "user"
+
+    block listingRefuses:
+      let cfg = fx.dir / "del-list"
+      var st = start(cfg)
+      let job = fx.dir / "Del list"
+      st.newProject(job, field)
+      let key = projectDb(cfg, job).parentDir.lastPathPart
+      installSteps()
+      holdStep("reading the project databases")
+      try:
+        st.listProjectDbs()
+        doAssert st.settle(inStep("reading the project databases").len == 1),
+          "the list was not held"
+        st.deleteProjectDb(key)
+        let text = st.said("the list is being read")
+        doAssert text.len > 0, "a deletion during a listing was not refused"
+        doAssert fileExists(projectDb(cfg, job))
+      finally:
+        releaseStep("reading the project databases")
+      doAssert st.settle(st.projectDbs.listed and not st.projectDbs.listing), "the list did not end"
       st.shutdown()
 
     block stampLimits:

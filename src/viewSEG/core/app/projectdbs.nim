@@ -19,11 +19,11 @@ type
   ProjectDbs* = object
     ## What the window shows and the jobs that read or delete.
     list: ProjectDbList ## the last listing's answer
-    listed: bool ## a listing has come
+    listed: bool        ## a listing has come
     listing: JobId = NoJob
     removing: JobId = NoJob
     removingKey: string ## the database the deletion under way removes
-    removals: int ## the deletions ended
+    removals: int       ## the deletions ended
     revision: int
 
 const LogSource = "project databases"

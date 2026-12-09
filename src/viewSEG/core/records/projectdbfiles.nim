@@ -39,7 +39,7 @@ type
 
   ProjectDb* = object
     ## One project database on this computer.
-    key*: string ## its folder's name: `<project id>-<folder hash>`
+    key*: string      ## its folder's name: `<project id>-<folder hash>`
     name*: string
       ## the project's name, from its meta, else the last part of the recent project's folder
       ## that matched; "" for none
@@ -55,15 +55,15 @@ type
   ProjectDbList* = object
     ## What a listing found.
     dbs*: seq[ProjectDb] ## by key
-    why*: string ## why the folder could not be listed; "" when it could
+    why*: string         ## why the folder could not be listed; "" when it could
 
   DbRemoval* = object
     ## What a removal did.
     key*: string
     removed*: seq[string] ## the names of the files removed
-    left*: seq[string] ## the files left, each with why
-    why*: string ## why the database was not removed, and so nothing was; "" when it was
-    folderGone*: bool ## the folder went too
+    left*: seq[string]    ## the files left, each with why
+    why*: string          ## why the database was not removed, and so nothing was; "" when it was
+    folderGone*: bool     ## the folder went too
 
   OpenProject* = object
     ## What the listing is told of the project open now: its database is not read.
@@ -163,7 +163,7 @@ proc readMeta(d: var ProjectDb; path: string) =
   ## and keeps none.
   try:
     let logged = fs.fileExists(path & "-wal")
-    var c = open(path, RecordsAppId, Migrations, dmReadOnly, busyMs = MetaBusyMs,
+    var c = db.open(path, RecordsAppId, Migrations, dmReadOnly, busyMs = MetaBusyMs,
       immutable = not logged)
     try:
       let m = c.readTravelMeta # (a row that cannot be read reads as none)
