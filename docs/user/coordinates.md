@@ -48,15 +48,16 @@ file's system only in the case below; for any other file an agent can choose one
 
 When the project has a system, a file of latitude and longitude whose headers give no datum
 viewSEG recognises is not placed on a guess. It is refused: "... gives latitude and longitude,
-and its headers name no datum: choose the file's coordinate system before loading it."
+and its headers name no datum: use Choose system... in the Files window."
 
-Once the files of that load or import have been read, the chooser opens **once**, naming every
-file that needs a system, with **Geographic** systems listed. Pick the system they are in and
-press **OK**. That one system is used for all of them, and they load. With a seismic file open,
-**Import survey** then runs again. viewSEG does not check that the files really are in it. It
-must be a latitude and longitude system: any other is refused.
+The chooser does not open by itself. The Files window shows a line naming the waiting
+files (at most 3, then a count), and its **Choose system...** button opens the chooser
+on the geographic systems. Pick the system they are in and press **OK**. That one
+system is used for all of them, and they load onto the map. **OK** does not run
+**Import survey** again: the user starts **Import survey** again to match traces.
 
-**Cancel** loads or imports none of the files it names, and **Messages** says so.
+**Cancel** closes the chooser and the files stay waiting on the Files window line. Nothing
+is written to **Messages**.
 
 To undo a wrong choice: **Project > Clear survey**, then load the survey files again; the
 chooser asks again. Clear survey removes the whole imported survey and every file's chosen
