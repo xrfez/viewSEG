@@ -1,4 +1,4 @@
-## Tools > Settings, the Agent section, in the running frontend: four radios
+## Project > Settings, the Agent section, in the running frontend: four radios
 ## with the saved level selected, a click on "Change" sets the live level and
 ## the kept one, and the status line's chip follows (it shows only while agent
 ## control is on). A click on the chip scrolls Settings to the section. With

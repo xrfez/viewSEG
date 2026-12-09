@@ -1,5 +1,5 @@
 ## The settings as a NIF document (`core/nif`), as `settings.nif` holds
-## them and Tools > Export settings writes them:
+## them and Project > Export settings writes them:
 ##
 ## ```
 ## (.nif27)

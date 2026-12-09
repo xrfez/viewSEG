@@ -1,7 +1,7 @@
 ## The vibrator signature's mass fields on samples/vib, in the running
 ## frontend: the kg / lb switch converts the number in place (the stored
 ## kilograms do not change), a value typed in pounds is stored in kilograms,
-## and Tools > Settings sets the same Units. The 100 % force box names the
+## and Project > Settings sets the same Units. The 100 % force box names the
 ## unit the force axis shows. Its Threads for folder reports choice sets how many files the
 ## folder reports read at once.
 ##

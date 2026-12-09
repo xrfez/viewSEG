@@ -444,6 +444,21 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   item(maCloseProject, res)
   igEndDisabled()
   tip(CloseProjectHelp, "menu." & $maCloseProject)
+  igSeparator()
+  item(maSettings, res)
+  tip("The program's settings: Units (metric or imperial, for a plot's masses, forces and " &
+    "velocities) and the rest. A project keeps its own choices, such as its QC limits")
+  item(maImportSettings, res)
+  tip("Take in the program's settings from a file exported before (here or on another " &
+    "computer); those it does not hold stay as they are. The project's own choices are " &
+    "not in it")
+  item(maExportSettings, res)
+  tip("Write the program's settings to a file of your choice, to keep or to take to " &
+    "another computer. The project's own choices, such as its QC limits, stay with the " &
+    "project and are not written")
+  item(maResetSettings, res)
+  tip("The program's settings back to their defaults (the recent files and the window's " &
+    "place stay); the settings before are kept in a copy. The project is not changed")
 
 proc drawProjectItems*(input: MenuInput; marks: var Marks): MenuResult =
   ## The Project menu's items, for that menu and for the toolbar's project
@@ -602,18 +617,7 @@ proc drawWindowMenu(input: MenuInput; res: var MenuResult) =
       else: "Needs the icon in the tray")
 
 proc drawToolsMenu(input: MenuInput; res: var MenuResult) =
-  ## Tools: the settings, the vendor maps, the messages, the agent.
-  item(maSettings, res)
-  tip("Units: metric or imperial, for a plot's masses, forces and velocities")
-  item(maImportSettings, res)
-  tip("Take in the settings of a file exported before (here or on another computer); " &
-    "those it does not hold stay as they are")
-  item(maExportSettings, res)
-  tip("Write every setting to a file of your choice, to keep or to take to another computer")
-  item(maResetSettings, res)
-  tip("Every setting back to its default (the recent files and the window's place " &
-    "stay); the settings before are kept in a copy")
-  igSeparator()
+  ## Tools: the vendor maps, the leap seconds, the messages, the agent.
   item(maReloadVendors, res)
   tip("Read the vendor header maps (*.nif) again from their folders: the project's, your " &
     "settings folder, beside the program: a map dropped in while viewSEG runs is used " &

@@ -2,7 +2,7 @@
 ## frontend, headless, driven by real clicks on the menu bar with the system's file
 ## dialogs answered by the test (`RunOptions.dialogs`, which also sees where each
 ## dialog was asked to start). A first run answers three pickers from three
-## different folders (File > Open folder, Tools > Import settings, Window > Import
+## different folders (File > Open folder, Project > Import settings, Window > Import
 ## layout); a second run, started from the settings the first one saved, asks the
 ## same three and cancels them: each starts in its own folder, none in another's. A
 ## cancelled dialog remembers nothing (a third run finds the pickers where they were).

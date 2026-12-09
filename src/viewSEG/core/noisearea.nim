@@ -30,7 +30,7 @@ type
     ncSteps = "A number of stations"
 
   NoiseSettings* = object
-    ## The user's choice (Tools > Settings); automatic by default.
+    ## The user's choice (Project > Settings); automatic by default.
     choice*: NoiseChoice
     edgeMs*: float64 = 100.0 ## `ncTime`: the edge, on the first-break model's arrival
     radius*: float64 = 500.0 ## `ncRadius`: in the length unit of the offsets

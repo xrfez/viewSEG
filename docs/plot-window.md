@@ -1128,7 +1128,7 @@ right of that line's first row. A change works it out again.
   is in cycles/km and the apparent velocity in m/s. **In feet** (international or US survey:
   the foot of the file itself) the axis is in cycles/kft (per 1000 ft) and the velocity in
   ft/s, as a US crew reads them; the note under the title names the unit. The velocity
-  follows the file's units when they are known, not Tools > Settings > Units; the readout's
+  follows the file's units when they are known, not Project > Settings > Units; the readout's
   tooltip says which. When the file names no length the velocity is in traces/s, and the
   tooltip says the Units setting does not apply: there is no length to convert. When the spacing is
   not regular, or the unit is an angle (arc seconds, degrees) or not given, the wavenumber is
@@ -1202,7 +1202,7 @@ right of that line's first row. A change works it out again.
     travels with it. Point limits stored by an older version (`limitsOn`, `limits`) are read
     and ignored.
   - **GF from M and B.** With the reaction mass and the baseplate's mass entered (kg, or
-    lb when Tools > Settings > Units is Imperial; **kg | lb** after the two boxes is that
+    lb when Project > Settings > Units is Imperial; **kg | lb** after the two boxes is that
     setting, the selected one drawn lit, and the numbers convert in place, pounds to a
     tenth: 3600 kg reads 7936.6 lb, and what is stored stays in kilograms; empty at first, as no default fits
     every vibrator), `GF (M, B) = Mr·M + Mb·B` is a second ground force, and the **Ground
@@ -1626,7 +1626,7 @@ under the pointer then, as desktop programs do.
   off the UI thread). The area is the library's automatic chain (the refraction model,
   else a radius from the offsets, the survey's or the headers', else a number of
   stations, default 8, else none), or the user's fixed time, radius or station count
-  (Tools > Settings, saved in the settings file as `(noise ...)`; the experimental
+  (Project > Settings, saved in the settings file as `(noise ...)`; the experimental
   first-break trend is not offered), counted on every line or only the lines the shot
   reaches. Weak is judged everywhere against the traces outside the area; noisy only
   outside it; **louder than its neighbours** is its own filter (a station against the

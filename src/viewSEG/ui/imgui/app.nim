@@ -153,7 +153,7 @@ type
     reopen: ReopenUi                           ## the "Reopen with options" dialog
     about: AboutUi                             ## Help > About viewSEG
     shortcuts: ShortcutsUi                     ## Help > Keyboard shortcuts
-    settingsWin: SettingsUi                    ## Tools > Settings
+    settingsWin: SettingsUi                    ## Project > Settings
     leap: LeapUi                               ## Tools > Leap seconds
     cut: CutUi                                 ## Project > Slice by shot log
     spectra: SpectraUi                         ## the spectrum windows: the live panel, the FFT windows

@@ -1,23 +1,23 @@
-## The imports and exports in their menus (Tools, Window, Project) in the
+## The imports and exports in their menus (Project, Window, Tools) in the
 ## running frontend, headless, driven by real clicks on the menu bar, with the
 ## settings in a folder of the test's own and the system's file dialogs
 ## answered by the test (`RunOptions.dialogs`): each entry asks for the dialog
 ## the old entry asked for and does what it did.
 ##
-## - Tools > Import settings...: the settings of a file are taken in (the
+## - Project > Import settings...: the settings of a file are taken in (the
 ##   cursor line on);
-## - Tools > Export settings...: the settings are written to the file chosen;
+## - Project > Export settings...: the settings are written to the file chosen;
 ## - Window > Export layout...: the arrangement is written to the file chosen;
 ## - Window > Import layout...: a layout file arranges the windows and is kept
 ##   among the user's layouts (Window > Load);
 ## - Tools > Export messages...: the messages are written to the file chosen;
 ## - Project > Import survey...: the survey's window opens;
-## - Tools > Reset the settings: back to the defaults (the cursor line off);
+## - Project > Reset the settings: back to the defaults (the cursor line off);
 ## - the old places are gone: File has no Import or Export submenu and none of
 ##   their items.
 ##
 ## Seen to fail: with Import settings... asking for the layout's dialog,
-## "Tools > Import settings... asked for @[Import layout]"; with Export
+## "Project > Import settings... asked for @[Import layout]"; with Export
 ## messages... left out of Tools, "Tools > Export messages... did not happen".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
@@ -83,9 +83,9 @@ proc main*() =
     var theirs = Settings()
     theirs.cursorLine = true
     writeFile(outDir / "theirs.nif", settingsDocument(theirs))
-    fileMenu("Tools", "Import settings...", @[outDir / "theirs.nif"], dkImportSettings,
+    fileMenu("Project", "Import settings...", @[outDir / "theirs.nif"], dkImportSettings,
       proc (f: FrameInfo): bool = f.core.settings.cursorLine)
-    fileMenu("Tools", "Export settings...", @[outDir / "mine.nif"], dkExportSettings,
+    fileMenu("Project", "Export settings...", @[outDir / "mine.nif"], dkExportSettings,
       proc (f: FrameInfo): bool =
       fileExists(outDir / "mine.nif") and "(cursorLine true)" in readFile(outDir / "mine.nif"))
     # --------------------------------------------------------- layouts --
@@ -121,8 +121,8 @@ proc main*() =
       if it.size.x > 0 and wait mod 5 == 0: f.click(it.centre)
       f.joinWindow.shown)
     # ------------------------------------------------- reset, old places --
-    step("Tools > Reset the settings", proc (f: FrameInfo) =
-      f.click(f.markOf("menu.Tools").centre), proc (f: FrameInfo): bool =
+    step("Project > Reset the settings", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
       let it = f.markOf("menu.Reset the settings")
       if it.size.x > 0 and wait mod 5 == 0: f.click(it.centre)
       not f.core.settings.cursorLine)

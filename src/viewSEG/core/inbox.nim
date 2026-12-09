@@ -128,7 +128,7 @@ type
 
   ReadPurpose* = enum
     ## What a document is read for.
-    rpImportSettings ## settings to take in (Tools > Import settings)
+    rpImportSettings ## settings to take in (Project > Import settings)
     rpLoadLayout     ## a layout to show (Window: a preset, Load)
     rpImportLayout   ## a layout to show and keep among the user's (Window > Import layout)
     rpLayouts        ## the layouts there are: the user's and the presets, listed (`layouts`)
