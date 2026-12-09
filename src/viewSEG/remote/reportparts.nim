@@ -11,6 +11,7 @@ import std/[json, math, os]
 import ../core/[jobs, missingjobs, qualityjobs, qualityreport, state, vibfolderconf,
   vibfolderjobs, vibfolderqc]
 from ../core/missingreport import ssReceivers
+from ../core/reportside import notCheckedNote, unreadNote
 from ../core/sigtypes import timeText
 from ../core/vibjudge import nil
 import agenttables
@@ -77,8 +78,8 @@ proc missingRun*(run: FolderRun; page: Page): JsonNode =
 
 proc qualityRun*(run: FolderRun; page: Page): JsonNode =
   ## The Trace quality folder run: its state and, when done, the stations of the side with
-  ## more traces (named by `side`). A mix of shot and receiver gathers is the window's note
-  ## and no rows.
+  ## more traces (named by `side`), plus the notes the window shows for a mix, for files
+  ## taken or left out, and for files that could not be read.
   result = runJson(run)
   if run.stage != rsDone: return
   let sink = QualitySink(run.sink)
@@ -89,6 +90,16 @@ proc qualityRun*(run: FolderRun; page: Page): JsonNode =
   if answered.mixed.len > 0:
     result.noRows(answered.mixed)
     return
+  if answered.taken.len > 0: result["taken"] = %answered.taken
+  let leftOut = notCheckedNote(answered.notChecked)
+  if leftOut.len > 0: result["notChecked"] = %leftOut
+  let unread = unreadNote(answered.unread)
+  if unread.len > 0:
+    result["unread"] = %unread
+    var files = newJArray()
+    for row in answered.unread:
+      files.add %*{"path": row.path, "why": row.why}
+    result["unreadFiles"] = files
   let receivers = answered.receivers.totals.traces >= answered.sources.totals.traces
   let report = if receivers: addr answered.receivers else: addr answered.sources
   let t = report.totals

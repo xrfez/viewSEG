@@ -3,9 +3,10 @@
 
 import std/strutils
 import ../core/[missingreport, qualityreport, reportdocs]
+from ../core/reportside import unreadNote, notCheckedNote
 from missingwords import stationNoun
 export reportdocs.ReceiversOption, reportdocs.SourcesOption, reportdocs.UntoldLabel,
-  reportdocs.UntoldTip, reportdocs.UntoldNames, stationNoun
+  reportdocs.UntoldTip, reportdocs.UntoldNames, stationNoun, unreadNote, notCheckedNote
 
 const
   QualityTip* = "Traces that are dead, all zero, constant, clipped, spiky, offset or not " &
@@ -204,27 +205,6 @@ func headerTip*(name: string): string =
   of ColWeakTested: WeakTestedTip
   of ColWeak: WeakTip
   else: ""
-
-func unreadNote*(rows: openArray[tuple[path, why: string]]): string =
-  ## One line when a file or a trace could not be read, or "" when none could not.
-  ## A reason that starts with "trace " is one trace; any other reason is one file.
-  if rows.len == 0: return ""
-  var files, traces = 0
-  for row in rows:
-    if row.why.startsWith("trace "): inc traces
-    else: inc files
-  let filePart = if files > 0: plural(files, "file", "files") else: ""
-  let tracePart = if traces > 0: plural(traces, "trace", "traces") else: ""
-  if files > 0 and traces > 0: filePart & " and " & tracePart & " could not be read."
-  elif files > 0: filePart & " could not be read."
-  else: tracePart & " could not be read."
-
-func notCheckedNote*(rows: openArray[tuple[path, why: string]]): string =
-  ## One line for the files left out because they are not gathers of one side (a continuous
-  ## receiver recording) or their kind is not told; "" for none.
-  if rows.len == 0: return ""
-  if rows.len == 1: return "1 file was not measured: " & rows[0].why & "."
-  $rows.len & " files were not measured: " & rows[0].why & " (the first of them)."
 
 func countLabel*(what: string; n: int): string =
   ## A button label with its count.

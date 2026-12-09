@@ -9,13 +9,15 @@
 ## `RunGoingWhy`), "a run while one is going"; the unconfigured refusal (`vibratorRunWhy`),
 ## "NotConfigured"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing `vibFolder`
 ## refusal, "NeedVibFolderWhy"; the empty listing's refusal (`judgeListed`), "NoSignatureFiles";
-## mixed `noRows` (`qualityRun`), "key not found: note".
+## mixed `noRows` (`qualityRun`), "key not found: note"; `taken`, "key not found: taken";
+## `notChecked`, "key not found: notChecked"; `unread`, "key not found: unread".
 
 import std/[json, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, jobs, qualityjobs, qualityreport, reportdocs, reportrun, settings,
   state, vibfolderconf, vibfolderjobs]
 import viewSEG/remote/tools
+import viewSEG/view/qualitywords
 import utils/[fixtures, sigfiles, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -78,6 +80,12 @@ proc writeTraceAt(w: var SeismicWriter; record, channel: int; line, point: float
   w.writeTrace(k, samples)
 
 proc zeros(n: int): seq[float32] = newSeq[float32](n)
+
+proc oneTrace(path: string; record: int) =
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+    numSamples: 8, time: 1_700_000_000.0))
+  w.writeTraceAt(record, 1, 5, 1, zeros(8))
+  doAssert w.close().len == 0, path
 
 proc receiverGather(path: string) =
   var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
@@ -180,6 +188,33 @@ proc main*() =
       doAssert mixSink.mixed.len > 0, "the mixed folder was measured"
       doAssert mix["state"].getStr == "done" and mix["note"].getStr == mixSink.mixed, $mix
       doAssert mix["rows"].len == 0 and "side" notin mix and "summary" notin mix, $mix
+
+      # files that failed to open, were left out, or were taken: the window's sentences
+      let takenDir = fx.dir / "taken"
+      createDir(takenDir)
+      discard fx.mapShotSegd(0, 1, {}, name = "taken/shot.sgd")
+      oneTrace(takenDir / "untold.sgd", 3)
+      writeFile(takenDir / "notes.txt", "not seismic\n")
+      let took = st.runQuality(takenDir)
+      let tookSink = QualitySink(st.folderRun(frQuality).sink).result
+      doAssert tookSink.taken.len > 0 and tookSink.unread.len > 0, $tookSink.unread
+      doAssert took["taken"].getStr == tookSink.taken, $took
+      doAssert took["unread"].getStr == unreadNote(tookSink.unread), $took
+      var sawNotes = false
+      for f in took["unreadFiles"]:
+        if f["path"].getStr.endsWith("notes.txt"):
+          doAssert f["why"].getStr == "not a SEG-Y, SEG-D or SEG-2 file", $f
+          sawNotes = true
+      doAssert sawNotes, $took["unreadFiles"]
+
+      let leftDir = fx.dir / "left"
+      createDir(leftDir)
+      oneTrace(leftDir / "only.sgd", 4)
+      let left = st.runQuality(leftDir)
+      let leftSink = QualitySink(st.folderRun(frQuality).sink).result
+      doAssert leftSink.notChecked.len > 0, $leftSink.notChecked
+      doAssert left["notChecked"].getStr == notCheckedNote(leftSink.notChecked), $left
+      doAssert "taken" notin left, $left
 
       # below change: refused, and nothing runs
       let serial = st.folderRun(frQuality).serial

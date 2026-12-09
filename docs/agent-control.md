@@ -548,7 +548,9 @@ it. When it is done, they give the table the window shows, a row per station (Mi
 and Trace quality: the side the window shows, `side`) or per file (Vibrator QC), with a
 `summary` and the `columns` as keys, paged as the other tables are (`rows`, `offset`; `total`,
 `next`); the rows are given only when the part is named. When the folder mixes shot and
-receiver gathers, `quality.run` gives the window's note (`note`) and no rows.
+receiver gathers, `quality.run` gives the window's note (`note`) and no rows. It also gives
+`taken`, `notChecked` and `unread` as the window's sentences, and `unreadFiles` (`path` and
+`why`) for each file or trace the window's Unread list names.
 
 ```json
 {"kind": "report options", "reportWindow": "missing", "reportOptions": {"folder": "/data/day3"}}
