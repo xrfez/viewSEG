@@ -1123,6 +1123,28 @@ proc writeTravelMeta*(db: Database; m: TravelMeta) =
     db.transaction:
       db.all
 
+type OpenStamp* = object
+  ## What a project's working database records of the project each time it is opened: the
+  ## rows `projectFolder`, `projectName` and `lastOpenedAt` of `TravelMeta`, which the list
+  ## of this computer's project databases reads. An empty `folder` stamps nothing.
+  folder*: string ## the project folder, as it was opened
+  name*: string ## the project's name
+  at*: int64 ## Unix nanoseconds
+
+proc stampOpened*(db: Database; stamp: OpenStamp) =
+  ## Writes `stamp` into the three rows it holds, in one transaction that bumps no
+  ## `changeSeq` (a meta write is not an edit), leaving every other row as it is. Raises
+  ## `StoreError`, writing nothing, for a folder or name over 65536 bytes or a negative time.
+  for (name, w) in {"projectFolder": stamp.folder, "projectName": stamp.name}:
+    if not w.okLabel:
+      raise newException(StoreError, name & " is over " & $MetaLabelMax & " bytes")
+  if stamp.at < 0:
+    raise newException(StoreError, "lastOpenedAt is negative")
+  db.transaction:
+    db.setMeta("projectFolder", 0, stamp.folder, false)
+    db.setMeta("projectName", 0, stamp.name, false)
+    db.setMeta("lastOpenedAt", stamp.at, "", true)
+
 proc aheadOf*(db: Database): bool =
   ## Whether edits were written since the last copy was recorded: `changeSeq`
   ## is above `writtenSeq` (0 when never recorded), or the `writtenSeq` row is unreadable.

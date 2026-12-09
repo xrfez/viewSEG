@@ -475,6 +475,13 @@ proc openStore(w: var Worker; q: Queued) =
   if opened:
     s.state = if q.req.mode == dmReadOnly: ssReadOnly else: ssReady
     s.why = ""
+    if s.state == ssReady and s.kind == skProject and q.req.stamp.folder.len > 0:
+      try:
+        s.db.stampOpened(q.req.stamp)
+      except CatchableError as e:
+        w.say("The project's name and folder could not be recorded in its records " &
+          "database (" & e.msg & "): Project > Database > Project databases... lists it " &
+          "unnamed.")
     try:
       s.lastVersion = s.db.dataVersion
       s.lastSeq = s.db.currentSeq
@@ -1201,9 +1208,11 @@ func isNone*(x: StoreLink): bool {.inline.} =
   ## Whether the link is to no thread.
   x.p == nil
 
-proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrite): StoreId =
+proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrite;
+    stamp = OpenStamp()): StoreId =
   ## Starts opening the database at `path` (made when it is not there, read-write; the
-  ## user's own and a project's, with their folder),
+  ## user's own and a project's, with their folder; a project's, opened for writing, records
+  ## `stamp`: `stampOpened`),
   ## and names it at once: requests for it may follow, and are served after the open.
   ## The state comes through the inbox (`mkRecordsState`). `NoStore` once stopped.
   if x.p == nil:
@@ -1211,7 +1220,7 @@ proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrit
   withLock x.p.lock:
     inc x.p.nextStore
     result = StoreId(x.p.nextStore)
-    if push(x.p, openRequest(result, path, kind, mode), nil) == NoRequest:
+    if push(x.p, openRequest(result, path, kind, mode, stamp), nil) == NoRequest:
       result = NoStore
 
 proc closeStore*(x: StoreThread; store: StoreId): RequestId =

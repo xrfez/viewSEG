@@ -10082,7 +10082,9 @@ proc adoptRecords(state: var AppState; force = false) =
   if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
   state.recordsPath = path
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
-  state.recordsStore = state.records.openStore(path, kind)
+  state.recordsStore = state.records.openStore(path, kind, stamp = if kind == skUser:
+    OpenStamp() else: OpenStamp(folder: state.project.dir, name: state.project.doc.name,
+    at: nsOf(getTime())))
   state.lists.restart(state.recordsStore, kind == skProject)
   if state.recordsStore == NoStore:
     (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")

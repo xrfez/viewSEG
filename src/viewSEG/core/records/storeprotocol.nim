@@ -200,6 +200,7 @@ type
     path*: string               ## `rqOpen`; `rqListsRead`: a file to read, else the open store
     storeKind*: StoreKind       ## `rqOpen`
     mode*: DatabaseMode         ## `rqOpen`
+    stamp*: OpenStamp           ## `rqOpen` of a project's database: what is recorded of the project
     items*: seq[LookupItem]     ## `rqLookup`
     ids*: seq[ContentId]
       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare; `rqCompact`: the plan
@@ -361,8 +362,9 @@ func removeApartOp*(apart: int64): WriteOp =
 # ------------------------------------------------------------- requests ---
 
 func openRequest*(store: StoreId; path: string; kind: StoreKind;
-    mode = dmReadWrite): Request =
-  Request(store: store, kind: rqOpen, path: path, storeKind: kind, mode: mode)
+    mode = dmReadWrite; stamp = OpenStamp()): Request =
+  ## `stamp` is written into a project's database once it is open for writing.
+  Request(store: store, kind: rqOpen, path: path, storeKind: kind, mode: mode, stamp: stamp)
 
 func closeRequest*(store: StoreId; truncate = false): Request =
   ## Closes the database once the writes handed in before it are done; the answer comes

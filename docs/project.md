@@ -14,7 +14,9 @@ remembered about each file (its kills, reversals and the like, keyed by the file
 lives in a records database under the configuration folder, never in the project folder.
 With no project, that is `<config>/records/records.vsdb`. A writable project with an id
 uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`: the project's
-working database, on this computer. Edit > File memory... names it and its path, lists the
+working database, on this computer. Every open of the project (from the window, by an agent,
+at a start, the default project) records in it the project's name, its folder and the time
+of the open. Edit > File memory... names it and its path, lists the
 files it remembers, says what it holds (its files, edits, job rows, size on disk and the
 free part later writes reuse) and what removing old records would take (the files not seen
 for the age limit, a setting of 365 days to begin with, and those that keep nothing).
