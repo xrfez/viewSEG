@@ -748,6 +748,10 @@ proc main*() =
         st.settings.missing.untold == ukReceiver
       doAssert st.settings.quality.folder == dir / "quality reports" and
         st.settings.quality.subfolders and st.settings.quality.untold == ukShot
+      # the three runs over a folder: each is a job the helper waits for, and writes no setting
+      st.agent(%*{"kind": "run missing traces"})
+      st.agent(%*{"kind": "run trace quality"})
+      st.agent(%*{"kind": "run vibrator qc", "vibFolder": agentDir})
       doAssert given == Offered, "not given: " & $(Offered - given)
       let session = flat(st.settings)
       let kept = flat(st.keptSettings)
