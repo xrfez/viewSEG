@@ -115,6 +115,14 @@ proc main*() =
       f.listed(only) and f.has("files.subfolder line1"))
     step("focus the control before the list", proc (f: FrameInfo) =
       f.click(f.at("files.follow")), proc (f: FrameInfo): bool = wait >= 8)
+    step("Tab shows the focus on it", proc (f: FrameInfo) = f.press(skTab),
+      proc (f: FrameInfo): bool = wait >= 8)
+    step("Tab to Include subfolders", proc (f: FrameInfo) = f.press(skTab),
+      proc (f: FrameInfo): bool =
+      result = wait >= 8
+      if result:
+        doAssert f.markOf("files.focused") == f.markOf("files.subfolders"),
+          "Tab from Follow the latest file did not reach Include subfolders")
     step("Tab into the list", proc (f: FrameInfo) = f.press(skTab),
       proc (f: FrameInfo): bool = wait >= 8)
     step("Tab, then Enter, lists the folder", proc (f: FrameInfo) = f.press(skEnter),

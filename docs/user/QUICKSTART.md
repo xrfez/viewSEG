@@ -241,8 +241,10 @@ vendor header maps change, since a start time may come from a vendor block.
 - **Tab / Shift+Tab** move between the window's controls, as in any window: the folder's
   drop-down, the star (**Make this folder a data folder of the project**), **Open folder...**,
   **List the folder again**, **List the folder above this one**, the filter, **Follow the latest
-  file** and the list (one stop, at the file shown, or at the first folder when no file is shown).
-  A dimmed button is passed by. **Space** or **Enter** acts on the control reached.
+  file**, **Include subfolders**, then **Signature files** and the Controller and Vibrator
+  drop-downs when they are there, the list (one stop, at the file shown, or at the first folder
+  when no file is shown) and any **Cancel** or **Retry** button under it. A dimmed button is
+  passed by. **Space** or **Enter** acts on the control reached.
 - **Filter by name:** type in the box over the table; only the files whose names hold
   every word typed are shown.
 - **Sort** by any column: click its header (click again to reverse).

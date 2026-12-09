@@ -14,11 +14,14 @@
 ## A list that scrolls is a child window of its own, and Dear ImGui's Tab
 ## moves only within one window (a child "flattened" into its parent is
 ## the exception, but a table's child cannot be asked to be one), so
-## `ListFocus` carries Tab across the list's edges: Tab on the control
-## before the list (`afterLast`) or Shift + Tab on the window's first
-## control (`afterFirst`) goes to the row shown; Tab or Shift + Tab on that
-## row goes to the first control or the one before the list
-## (`beforeFirst`, `beforeLast`, a frame later).
+## `ListFocus` carries Tab across the list's edges. Tab on the control
+## before the list (`afterLast`, whichever control is drawn last above it)
+## goes to the row shown, and Shift + Tab on that row goes back to it. Tab
+## on the row goes to the first control under the list (`underList`), or,
+## with none there, to the window's first control (`beforeFirst`), both a
+## frame later (`afterControls`). Shift + Tab on the first control under the list goes to the row;
+## on the window's first control (`afterFirst`) too, unless controls are
+## under the list: Dear ImGui then wraps to the last of them.
 
 import imguin/cimgui
 
@@ -36,6 +39,10 @@ type
     refocus: bool ## take it to the row shown when that is drawn
     toFirst: bool ## take it to the window's first control, next frame
     toLast: bool ## take it to the control before the list, next frame
+    leaving: bool ## Tab left the list's row forwards, this frame
+    toUnder: bool ## take it to the first control under the list, next frame
+    under: bool ## a control under the list was drawn, this frame
+    wasUnder: bool ## one was, last frame
 
 const StepKeys = [ImGui_Key_DownArrow, ImGui_Key_UpArrow, ImGui_Key_PageDown,
   ImGui_Key_PageUp, ImGui_Key_Home, ImGui_Key_End]
@@ -78,19 +85,17 @@ proc beforeFirst*(lf: var ListFocus) =
     lf.toFirst = false
 
 proc afterFirst*(lf: var ListFocus) =
-  ## After the window's first control: Shift + Tab on it goes to the list.
+  ## After the window's first control: Shift + Tab on it goes to the list,
+  ## when no control is under the list.
   let (tab, shift) = tabPressed()
-  if tab and shift and igIsItemFocused(): lf.refocus = true
-
-proc beforeLast*(lf: var ListFocus) =
-  ## Before the control just before the list: Shift + Tab on the list's
-  ## row comes here.
-  if lf.toLast:
-    igSetKeyboardFocusHere(0)
-    lf.toLast = false
+  if tab and shift and not lf.wasUnder and igIsItemFocused(): lf.refocus = true
 
 proc afterLast*(lf: var ListFocus) =
-  ## After the control just before the list: Tab on it goes to the list.
+  ## After the last control drawn above the list: Tab on it goes to the
+  ## list, and Shift + Tab on the list's row comes here.
+  if lf.toLast:
+    igSetKeyboardFocusHere(-1) # the item just drawn
+    lf.toLast = false
   let (tab, shift) = tabPressed()
   if tab and not shift and igIsItemFocused(): lf.refocus = true
 
@@ -108,7 +113,7 @@ proc beforeRows*(lf: var ListFocus; bridged = true) =
   lf.onRow = false
   let (tab, shift) = tabPressed()
   if bridged and tab and lf.wasOnRow:
-    if shift: lf.toLast = true else: lf.toFirst = true
+    if shift: lf.toLast = true else: lf.leaving = true
 
 proc beforeShownRow*(lf: var ListFocus) =
   ## Before the item of the row shown: brings the navigation's cursor to it
@@ -120,6 +125,23 @@ proc beforeShownRow*(lf: var ListFocus) =
 proc afterRow*(lf: var ListFocus) =
   ## After a row's item: notes whether the navigation's cursor is on it.
   if igIsItemFocused(): lf.onRow = true
+
+proc underList*(lf: var ListFocus) =
+  ## After each control drawn under the list: Tab on the list's row comes
+  ## to the first of them, and Shift + Tab on that one goes back to the row.
+  if lf.under: return
+  lf.under = true
+  if lf.toUnder: igSetKeyboardFocusHere(-1)
+  let (tab, shift) = tabPressed()
+  if tab and shift and igIsItemFocused(): lf.refocus = true
+
+proc afterControls*(lf: var ListFocus) =
+  ## After the window's last control, in a window whose list is `bridged`.
+  lf.toUnder = lf.leaving and lf.under
+  if lf.leaving and not lf.under: lf.toFirst = true
+  lf.leaving = false
+  lf.wasUnder = lf.under
+  lf.under = false
 
 proc stepped*(lf: var ListFocus; step: ListStep) =
   ## After the rows, with the key `stepOf` gave: a step taken from a row
