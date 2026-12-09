@@ -15,7 +15,9 @@
 ## "has finished" (`ckCancelJob`), `not early.isError`; listing adopt (`adopt`'s `rsListing`),
 ## status "Judging the signature files."; the failed-listing adopt, haveList stayed true;
 ## judging follow (`consider`), status "Ready."; the ended-listing adopt, status "Ready.";
-## the side sentence, `"Trace quality: the side with" in doc`.
+## the side sentence, `"Trace quality: the side with" in doc`; the window's state declared
+## without its field defaults (`var ui: VibFolderUi`: job ids 0, so job 0 was polled), status
+## "The CSV was written.".
 
 import std/[json, options, os, sequtils, strutils]
 import parseSEG
@@ -314,12 +316,13 @@ proc main*() =
 
       # the open window adopts a run on a new serial: while it lists, once it judges, and
       # when listing fails, the previous table does not stay
-      var ui: VibFolderUi
+      var ui = VibFolderUi()
       let planted = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
       doAssert not planted.isError, planted
       doAssert st.settle(st.ended("vibratorQc")), "the planted run did not end"
       ui.showAgentRun(st)
-      doAssert ui.agentShown.have and ui.agentShown.folder == sigs, $ui.agentShown
+      doAssert ui.agentShown.have and ui.agentShown.folder == sigs and
+        ui.agentShown.status == vibfolderwords.Ready, $ui.agentShown
       gate.close()
       let blockList = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
       let showing = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
