@@ -505,7 +505,8 @@ proc main*() =
     st.apply Command(kind: ckFileAuxMark, auxFile: src, auxPosition: 1, auxMarked: amMarked,
       auxShiftMs: 500.0)
     doAssert st.log.len > 0 and st.derivedTrace(3) == marked
-    # an agent's mark is for the session: shown, not kept
+    # an agent's mark at change is for the session: shown, not kept
+    st.agentLevel = alChange
     st.apply Command(kind: ckFileAuxMark, origin: coAgent, auxFile: src, auxPosition: 2,
       auxMarked: amMarked, auxShiftMs: 10.0)
     doAssert st.editsAt(src).auxMarks.len == 2 and st.editsAt(src).keptAuxMarks.len == 1
@@ -515,6 +516,15 @@ proc main*() =
     doAssert st.editsAt(src).auxMarks.len == 2, "a refused mark changed the file"
     st.apply Command(kind: ckUndoEdit, panel: MainPanel)
     doAssert st.editsAt(src).auxMarks.len == 1, "undo did not take the agent's mark back"
+    # at keep and write it is kept as the window's is, and the window's Undo takes it back
+    for level in [alKeep, alWrite]:
+      st.agentLevel = level
+      st.apply Command(kind: ckFileAuxMark, origin: coAgent, auxFile: src, auxPosition: 2,
+        auxMarked: amMarked, auxShiftMs: 10.0)
+      doAssert st.editsAt(src).keptAuxMarks == st.editsAt(src).auxMarks and
+        st.editsAt(src).keptAuxMarks.len == 2, "the agent's mark was not kept at " & $level
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      doAssert st.editsAt(src).keptAuxMarks.len == 1 and st.editsAt(src).auxMarks.len == 1
     st.apply Command(kind: ckFileAuxMark, auxFile: src, auxPosition: 1, auxMarked: amForget)
     doAssert st.settle(not st.correlating and st.derivedTrace(3) == unmarked),
       "forgetting the mark did not give the raw trace back"

@@ -582,7 +582,8 @@ proc main*() =
       st.agent(%*{"kind": "reopen", "reopenPath": third, "openChoice": {"verifyAll": true}})
       doAssert st.settle(st.sessions.anyIt(it.path == third and
         it.facts.opened.choice.verifyAll)), "not reopened"
-      # an auxiliary position marked for correlation: shown for the session, not kept
+      # an auxiliary position marked for correlation at change: shown for the session, not kept
+      st.agentLevel = alChange
       st.agent(%*{"kind": "file aux mark", "auxFile": third, "auxPosition": 1,
         "auxMarked": "yes", "auxShiftMs": 500.0})
       doAssert st.editsAt(third).auxMarks == @[AuxMarkEntry(position: 1, marked: true,
@@ -590,6 +591,7 @@ proc main*() =
       st.agent(%*{"kind": "file aux mark", "auxFile": third, "auxPosition": 1,
         "auxMarked": "forget"})
       doAssert st.editsAt(third).auxMarks.len == 0
+      st.agentLevel = alKeep
       # seismic stays on above (the spectrum is of a trace shown); off here,
       # while a file is shown, so the choice is seen to change and not be saved
       st.agent(%*{"kind": "trace filter", "filter": {"seismic": false, "auxiliary": true,

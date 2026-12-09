@@ -479,8 +479,8 @@ proc lastText(st: AppState): string = st.log[st.log.len - 1].text
 proc agentLevels(fx: Fixtures) =
   ## Each trace edit on one file and on a receiver gather, by the window and by an agent at
   ## change, keep and write: kept with the files from keep up (and a later run shows it), for
-  ## this session only at change. Seen to fail with each of the gates of `state.editTraces`
-  ## and `state.editGather` set back to `keeps(cmd.origin)`.
+  ## this session only at change. Seen to fail with each of the gates of `state.editTraces`,
+  ## `state.editGather` and `state.fileAuxMark` set back to `keeps(cmd.origin)`.
   let dir = fx.dir / "level-shots"
   createDir(dir)
   let (a, b, d) = (dir / "a-shot1.sgy", dir / "b-shot2.sgy", dir / "d-shot5.sgy")
@@ -508,7 +508,7 @@ proc agentLevels(fx: Fixtures) =
         st.openFile(a)
         base = st.sessions[^1].base
         edited = @[base + AtStation]
-      let steps = @[
+      var steps = @[
         Command(kind: ckEdit, edit: teKilled, edited: edited, on: true),
         Command(kind: ckEdit, edit: teReversed, edited: edited, on: true),
         Command(kind: ckEdit, edit: teExcluded, edited: edited, on: true),
@@ -518,11 +518,15 @@ proc agentLevels(fx: Fixtures) =
         Command(kind: ckReverseAll, reverse: true),
         Command(kind: ckUndoEdit), Command(kind: ckRedoEdit),
         Command(kind: ckClearEdits), Command(kind: ckUndoEdit)]
+      if not onTheGather: # (a gather has no auxiliary traces)
+        steps.add Command(kind: ckFileAuxMark, auxFile: a, auxPosition: 1, auxMarked: amMarked,
+          auxShiftMs: 10.0)
       let files = if onTheGather: @[a, b] else: @[a]
       var shown: seq[EditLists] = @[]
       for i, step in steps:
         var cmd = step
-        (cmd.panel, cmd.origin) = (MainPanel, origin)
+        cmd.origin = origin
+        if cmd.kind != ckFileAuxMark: cmd.panel = MainPanel
         let logged = st.log.len
         st.apply cmd
         doAssert st.settle((not onTheGather or st.gatherEditsWait(g.path).len == 0) and

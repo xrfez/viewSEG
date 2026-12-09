@@ -4134,7 +4134,7 @@ func keeps*(origin: CommandOrigin): bool {.inline.} =
   ## next run (settings, recent files and folders, window arrangement): a
   ## window's changes do; an agent's are for the session. Keep-level map
   ## filters, report and noise options are applied as window changes and are saved.
-  ## Trace edits go by the agent's level (`stores`).
+  ## Trace edits and file auxiliary marks go by the agent's level (`stores`).
   origin == coWindow
 
 proc takeSettings(state: var AppState; s: sink Settings) =
@@ -14852,7 +14852,7 @@ func auxMarkWords(position: int; state: AuxMarkState; ms: float64): string =
 
 proc fileAuxMark(state: var AppState; cmd: Command) =
   ## `ckFileAuxMark`: the mark of an auxiliary position of an open file, a step of the file's
-  ## edits (undo takes it back), kept with them when `keeps(cmd.origin)`.
+  ## edits (undo takes it back), kept with them when `stores` (an agent's from level keep up).
   let path = canonical(cmd.auxFile)
   let oi = state.originIndex(path)
   if oi < 0:
@@ -14866,13 +14866,13 @@ proc fileAuxMark(state: var AppState; cmd: Command) =
     return
   let s = state.sessions[oi]
   if state.refusesEdits(cmd, s.diskPath): return
-  let keep = keeps(cmd.origin)
+  let keep = stores(cmd.origin, knKeep, state.agentLevel)
   template e: untyped = state.edits.mgetOrPut(state.keyOf(s.path), FileEdits())
   if e.setAuxMark(cmd.auxPosition, cmd.auxMarked, cmd.auxShiftMs, keep) > 0:
     let changed = e.nextUndo
     state.log.add(sevInfo, s.name, auxMarkWords(cmd.auxPosition, cmd.auxMarked,
       cmd.auxShiftMs) & (if keep: "." else:
-      " (For this session only: an agent's change is not remembered with the file.)"))
+      " (For this session only: " & AgentSessionEdit & " with the file.)"))
     state.editsChanged(s.diskPath, changed)
 
 proc projectAuxMark(state: var AppState; cmd: Command) =
