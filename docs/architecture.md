@@ -2249,8 +2249,8 @@ over a **Unix-domain socket**.
    backup), exporting or importing edits and forgetting files (`ckExportEdits`, `ckImportEdits`, `ckForgetFiles`: the
    store is the user's), and the user's preferences and window arrangement
    (`ckSettings`, `ckImportSettings`, `ckLayout`, `ckLoadLayout`). Trace edits are the lists beside the file
-  (`core/edits`): a loaded file is never changed, and an agent's are shown, never kept
-  with the file (`FileEdits.kept`).
+  (`core/edits`): a loaded file is never changed, and an agent's are kept with the file
+  at keep and write, for the session only at change (`FileEdits.kept`).
   The `command` tool marks each command it gives as an agent's (`origin: coAgent`).
   Panel display, display header and sort become the defaults for new plots in this
   session. Opening a file updates the session's recent files. The `map filters` command

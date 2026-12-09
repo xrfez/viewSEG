@@ -112,6 +112,7 @@ proc main*() =
         st.edit(teKilled, 3)
         st.edit(teReversed, 5)
         st.apply Command(kind: ckReverseAll, panel: MainPanel, reverse: true)
+        st.agentLevel = alChange # (from keep up an agent's edit is remembered)
         st.edit(teKilled, 7, by = coAgent)
         doAssert st.written
         doAssert st.recordState(a) == rsConfirmed

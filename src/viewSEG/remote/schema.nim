@@ -51,8 +51,8 @@ const
     ## a unit chosen for the import (`ckChooseUnit`) is a label for the
     ## session, as the window's choice is; so is a survey file's coordinate system
     ## (`ckChooseCrs`).
-    ## An agent's edits (kill, reverse, undo, redo, clear) are shown for the
-    ## session only, never remembered with the file; listing what is
+    ## An agent's edits (kill, reverse, undo, redo, clear) are remembered with
+    ## the file at keep and write, for the session only at change; listing what is
     ## remembered (`ckFileMemory`) only reads. The spectrum windows (an FFT window opened, shown
     ## otherwise, closed; the live panel on screen; a cursor held) read off the UI thread
     ## and write nothing; how an agent shows them is for the session only. So
