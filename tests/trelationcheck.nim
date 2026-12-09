@@ -12,10 +12,13 @@
 ## (`receiverRelations`, not one record for each source), "a shared X7" without source
 ## 22's 111 and 112. With the later source's runs of channels 1-3 left out of
 ## sourceGeometry, "two sources on channels 1-3: @[(1.0, 11.0), (2.0, 11.0), (3.0, 11.0)]".
+## With templateStations keeping only the first receiver of a repeated channel,
+## "channel 3 lost receiver 30".
 
 import std/algorithm
 import parseSEG
 import processSEG/qc/record
+import processSEG/survey/relwalk
 import viewSEG/core/[jobs, jobsurvey, relationcheck]
 import utils/waiting
 
@@ -107,6 +110,27 @@ proc main*() =
       not own.receivers.lists(10, 4), "source 11 took another source's receiver"
     doAssert other.receivers.lists(10, 4) and other.receivers.lists(10, 6) and
       not other.receivers.lists(10, 1), "source 22 took another source's receiver"
+
+  block overlapping_runs_keep_each_receiver:
+    # One source, record 7: channels 1-5 call receivers 1-5, and channels 3-5 call
+    # receivers 30-32. channelRelations gives channel 3 to both receivers, and
+    # templateStations walks that.
+    # Seen to fail: with templateStations keeping only the first receiver of a
+    # repeated channel, "channel 3 lost receiver 30".
+    proc span(rec: int; src, first, last: float64; fromCh, toCh: int): SpsRelation =
+      SpsRelation(recordType: 'X', fieldRecord: rec, recordIncrement: 1, srcLine: 1,
+        srcPoint: src, srcIndex: 1, fromChannel: fromCh, toChannel: toCh,
+        channelIncrement: 1, rcvLine: 10, fromReceiver: first, toReceiver: last,
+        rcvIndex: 1)
+    var g = SurveyGeometry()
+    g.addSps(SpsFile(relations: @[span(7, 11, 1, 5, 1, 5), span(7, 11, 30, 32, 3, 5)]))
+    var got: seq[(int64, float64)] = @[]
+    for (ch, rel) in g.channelRelations(7):
+      if ch == 3: got.add (ch, rel.receiver.point)
+    doAssert got == @[(3'i64, 3.0), (3'i64, 30.0)], "channel 3: " & $got
+    var stations: seq[float64] = @[]
+    for st in g.templateStations(7): stations.add st.point
+    doAssert 3.0 in stations and 30.0 in stations, "channel 3 lost receiver 30: " & $stations
 
   block storedTemplateKeepsEverySpread:
     # Source 11 is listed twice (records 7 and 8: receivers 101-102, then 201-202) and

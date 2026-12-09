@@ -588,8 +588,9 @@ With a relation file loaded and **Only inside the template** ticked in Tools > S
 record, a receiver gather's O records, found by the station, as the map's template check
 finds them). For a shot with several candidate X records, the check chooses the template with
 the most recorded stations, then the fewest missing stations. Equally good different templates
-leave the shot unmatched. When X runs at that source overlap, each channel belongs
-to the earlier run. Trace Quality and the record's noise check use those same calls.
+leave the shot unmatched. When X runs at that source overlap, each run keeps its
+receivers (a channel both runs list is each run's). Trace Quality and the record's
+noise check use those same calls.
 With no O file loaded, the O records are derived from the X file, as the map
 derives them. A trace at a station the template does not list is not measured, is in no
 row and in no figure, and is counted apart on a line **Left out as outside the template**
