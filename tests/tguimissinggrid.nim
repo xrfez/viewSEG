@@ -47,6 +47,20 @@ proc click(f: FrameInfo; mark: string) =
       f.pressMouse(at, false)
     else: discard
 
+proc clickProject(f: FrameInfo; mark: string)
+
+proc clickCrs(f: FrameInfo; mark: string) =
+  ## Clicks `mark` in the Coordinate system section; the section is opened first (it is
+  ## closed until its header is clicked, so the header is clicked in one 6-frame round of 36).
+  if f.markOf(mark).size.x > 0: f.clickProject(mark)
+  else:
+    let window = f.markOf("project")
+    let item = f.markOf("project.crs")
+    let y = item.pos.y + item.size.y / 2
+    if y >= window.pos.y + 25 and y < window.pos.y + window.size.y - 8:
+      if f.index mod 36 < 6: f.click("project.crs")
+    else: f.clickProject("project.crs")
+
 proc clickProject(f: FrameInfo; mark: string) =
   let window = f.markOf("project")
   let item = f.markOf(mark)
@@ -125,7 +139,7 @@ proc checkImport(withSeismic: bool) =
           let session = if withSeismic: f.core.sessions[0].id else: NoSession
           f.apply Command(kind: ckJoin, joinFile: session, joinFiles: files)
           inc step
-        else: f.clickProject("project.crs.change")
+        else: f.clickCrs("project.crs.change")
       of 5:
         let outcomes = if withSeismic: {joJoined, joNothing} else: {joMapOnly}
         if f.core.joinReport.outcome in outcomes and f.core.project.survey == srLoaded:
@@ -255,7 +269,7 @@ proc checkImport(withSeismic: bool) =
             "opening Change after Close should show the CRS editor"
           step = 20
           f.stop()
-        else: f.clickProject("project.crs.change")
+        else: f.clickCrs("project.crs.change")
       of 19:
         if f.core.project.survey == srLoaded and f.core.surveyIdle:
           doAssert f.core.surveyMissingGrids.len == 0 and

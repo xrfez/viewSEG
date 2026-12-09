@@ -607,6 +607,16 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igTextColored(vec4(t.roles[rlWarning]), "%s", ("Not kept: " & ui.qcRefusal & ".").cstring)
     marks.mark("project.qc.refused")
 
+proc removeFolderButton(ui: ProjectUi; i: int; path: string; marks: var Marks;
+    res: var ProjectOutput) =
+  ## The Remove button of data folder row `i`: takes the folder off the project's list, with
+  ## no confirmation (adding it again is one click) and nothing on disk touched. A read-only
+  ## project refuses the command, and the log says why.
+  igSameLine(0, -1)
+  if button("Remove", "project.folder.remove." & $i, "Remove this folder from the project's " &
+      "data folders. Nothing on disk is touched.", true, marks) and ui.focusProject.acts:
+    res.commands.add Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: path)
+
 proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   let p = st.project
@@ -660,6 +670,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
             ui.locating = if d.absolute.len > 0: d.absolute else: d.path
             res.ask = paLocate
             res.askAt = p.dir.parentDir
+          ui.removeFolderButton(i, where, marks, res)
         else:
           igTextUnformatted((IconFolder & "  " & where & "  (" & stateWords(look.state) &
             ")").cstring, nil)
@@ -668,6 +679,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
           if igSmallButton("List"):
             res.commands.add Command(kind: ckBrowse, paths: @[look.path], showFirst: true)
           tip("List this folder in Files and show its first seismic file")
+          ui.removeFolderButton(i, where, marks, res)
         igPopID()
       if button(IconOpenFolder & "  Add a data folder...", "project.adddata",
           "Another folder of the job's seismic files", not p.readOnly, marks):

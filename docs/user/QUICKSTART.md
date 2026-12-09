@@ -147,7 +147,9 @@ folder reports take the files only. A list of files chosen one by one has no fol
 The **star** left of the Open folder button makes the folder listed a data folder of the
 project (as **Add a data folder...** in the Project window does). It is filled when the folder already
 is one: a click on the filled star removes it from the project's data folders again (nothing
-on disk is touched; the tip says so), and grey, with the reason in its tip, when the folder
+on disk is touched; the tip says so). The **Data folders** part of the Project window has a
+**Remove** button on each folder's row, a missing folder's too; it asks nothing, as adding
+the folder again is one click. The star is grey, with the reason in its tip, when the folder
 cannot be added: the project's folder, or one inside or holding it, or a list of chosen files.
 
 A folder with no seismic files but with subfolders (a data folder with one folder a day, say)
@@ -989,7 +991,7 @@ the Seismic window shows, as wiggles
 with a gain of their own, and follows it: the next record, another file, "Follow the latest
 file" and a reload. A record with no auxiliary trace says so in one line ("This record has
 no auxiliary traces."). When every auxiliary trace is killed and killed traces are hidden,
-it says "Every auxiliary trace of this record is killed and hidden." Its strip has the
+it says "Every auxiliary trace of this record is killed and hidden." Its strip has a
 zoom and fit buttons (the view is its own: the time range is not tied to the Seismic
 window's), the **positive** and **negative fill** buttons, and the gain: **None**, **Fixed**
 or **Normalized** (Normalized for each trace at first: an aux reference and a monitor channel can
@@ -2886,7 +2888,7 @@ primary screen) or larger than any screen (it is made to fit the screen it was o
 start viewSEG with `--reset-windows`: the windows are as at a first start (every window
 shown and docked) and the main window opens in the middle of the primary screen at its
 default size. Every other setting stays as it is, and the arrangement is saved as usual
-from then on. Ctrl+Shift+R does the same in a running viewSEG, if the main window has the
+from then on. Ctrl+Shift+R does the same in a running viewSEG, if the main window has a
 keyboard. Deleting `layout.nif` in the folder of the project viewSEG opens at the start (the
 default project's is `default/layout.nif` in the settings folder) also works, with viewSEG
 closed.
