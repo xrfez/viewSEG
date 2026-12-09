@@ -116,7 +116,9 @@ const
     StatePart(name: "references",
       about: "The open reference windows and the Explain texts of their plots."),
     StatePart(name: "shotLog",
-      about: "The Shot log window's saved option."),
+      about: "The Shot log window's saved option, and its shot table: the columns and a " &
+        "page of rows, each with the row number `select shot log rows` takes.",
+      table: true),
     StatePart(name: "componentColours",
       about: "The component colours."),
     StatePart(name: "jobCounts",
@@ -323,8 +325,11 @@ proc toolList*(): string =
         "line as `words`, and `files` each file's number of rows. `traceRules` and " &
         "`stationMoves` are tables of the project's trace rules and station moves in effect, " &
         "paged the same way, each with `kept` (\"kept\", \"not kept\" or \"session only\") " &
-        "and `notes` saying why. All parts unless some are named. `picks`, `geometry`, " &
-        "`flaggedStations`, `traceRules` and `stationMoves` give their rows only when named; " &
+        "and `notes` saying why. `shotLog` has the shot table under `table`: its `columns` and " &
+        "a page of `rows`, each with the `row` number `select shot log rows` and `edit shot " &
+        "log cell` take, paged the same way. All parts unless some are named. `picks`, " &
+        "`geometry`, `flaggedStations`, `traceRules`, `stationMoves` and `shotLog` give " &
+        "their rows only when named; " &
         "`rows` and `offset` are refused when none of them is named, and a non-zero `offset` " &
         "when more than one is. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
@@ -351,11 +356,11 @@ proc toolList*(): string =
          "description": "for `picks` and `geometry`: the panel whose record they are of " &
            "(default 1)"},
        "offset": {"type": "integer", "minimum": 0,
-         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules` and " &
-           "`stationMoves`: the first row of the page (default 0)"},
+         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules`, " &
+           "`stationMoves` and `shotLog`: the first row of the page (default 0)"},
        "rows": {"type": "integer", "minimum": 1, "maximum": MaxRows,
-         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules` and " &
-           "`stationMoves`: the rows in a page (default " &
+         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules`, " &
+           "`stationMoves` and `shotLog`: the rows in a page (default " &
            $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
        "only": {"type": "string", "enum": allFilters,
          "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
@@ -1864,6 +1869,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["flaggedStations"] = flaggedStationsPart(state.surveyImportReport, table.page)
   if "traceRules" in wanted: r["traceRules"] = state.traceRulesPart(table.page)
   if "stationMoves" in wanted: r["stationMoves"] = state.stationMovesPart(table.page)
+  if "shotLog" in wanted: r["shotLog"]["table"] = state.shotTablePart(table.page)
   if "jobCounts" in wanted:
     r["jobCounts"] =
       if counts != nil: counts
