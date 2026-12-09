@@ -154,6 +154,7 @@ guide use your current control level.
 | [`check-first-breaks`](user/prompts/check-first-breaks.md) | Check first-break picks against the model on the displayed record. |
 | [`check-receiver-positions`](user/prompts/check-receiver-positions.md) | Find receivers whose header position disagrees with the survey. |
 | [`explain-map-filter`](user/prompts/explain-map-filter.md) | Explain a map filter and apply a requested change. |
+| [`import-shot-log`](user/prompts/import-shot-log.md) | Import a shot log into the project and read the shot table. |
 
 <!-- guide-index:end -->
 
