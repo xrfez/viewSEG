@@ -1214,7 +1214,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `config/settings.nif`. The exports (`ckExportSettings`, `ckExportLayout`, `ckExportLog`)
   never write over a seismic file the program has open, is opening or closing, or lists.
   In the menus every import and export sits with what it is about: Project (the survey),
-  Edit (the trace edits), Tools (the settings, the messages' export) and Window (the
+  Tools (the settings, the messages' export) and Window (the
   layout), each there only (the Messages window's own Export messages... button aside).
 - **Who changed it: what is saved.** Every `Command` carries where it came from
   (`origin`: `coWindow`, the default, or `coAgent`, which only agent control's `command`
@@ -1422,10 +1422,11 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `Settings.recordsAgeDays` (D150); when the store answers that the database is ready,
   `autoLook` reads the plan for it (none at 0) on the background lane, so a file opened
   while the store is busy never waits behind it, and one holding an older file is said in
-  the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** for processing (`ckExportEdits`, sent by no menu and refused to an agent:
+  the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** (`ckExportEdits`:
   CSV with each trace's record and channel from its keys, read on a job; or a NIF document,
-  `memoryDocument`) and back (`ckImportEdits`, sent by the Project window's Apply them to this file; read and taken apart on a job,
-  `importEditsWork`, one step).
+  `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
+  `importEditsWork`, one step). No menu sends either and both are refused to an agent; the
+  Project window's Apply them to this file sends `ckImportEdits` with an offer's key.
 - **The project** (`project.md`; `core/project`, `core/projectnif`, `core/surveystore`,
   `core/projectjobs`, `ui/imgui/projectwindow`). A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
@@ -2229,10 +2230,10 @@ over a **Unix-domain socket**.
   elsewhere (a container) can name, unlike the program's absolute paths.
    The door admits by the live level. What the project stores (the survey, the shot-log
    copy, and removing or clearing either) is a keep. A write of a file outside the project
-   (the exports, a new project, a reference stored or removed, exporting a file's edits)
+   (the exports, a new project, a reference stored or removed)
    is asked at write and not done until allowed; below write the level sentence refuses it. Still
    refused at every level: saving or importing a layout, a settings reset (which keeps a
-   backup), importing edits and forgetting files (`ckImportEdits`, `ckForgetFiles`: the
+   backup), exporting or importing edits and forgetting files (`ckExportEdits`, `ckImportEdits`, `ckForgetFiles`: the
    store is the user's), and the user's preferences and window arrangement
    (`ckSettings`, `ckImportSettings`, `ckLayout`, `ckLoadLayout`). Trace edits are the lists beside the file
   (`core/edits`): a loaded file is never changed, and an agent's are shown, never kept
