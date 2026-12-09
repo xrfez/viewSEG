@@ -2334,8 +2334,11 @@ on a gather is being written. An edit is refused too, naming the file, for a fil
 are being written, for a file whose remembered edits are not shown because it is not yet known
 to be the same content (open it to have it checked: the check of every byte starts when you
 open it, never for each file of a gather) or because it changed on disk since its edits were
-kept. What every file keeps is written to
-the records database in one go, all or nothing (a file with nothing remembered yet is added in
+kept. When a file not open was rewritten and read again by a newer gather, or opened, while an
+older gather is still open on another panel, an edit on the older gather that touches that file
+is refused, naming it: "*file* has changed on disk since this gather read it: gather again";
+nothing is changed in any file, and the newer gather edits it as usual. What every file keeps
+is written to the records database in one go, all or nothing (a file with nothing remembered yet is added in
 the same write): when another viewSEG changed one of the files' edits first, nothing is
 written, the edit is taken back in every file, and Messages names that file; the gather then
 shows that file's edits as they are kept now. A file whose edits are for this session only

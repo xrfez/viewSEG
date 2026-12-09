@@ -31,7 +31,10 @@
 ##   remembered get a content each in the one request; with the records database unavailable,
 ##   the edit is kept for the session. A source whose gather write is still in flight, then seen
 ##   holding other content (opened, or gathered again): the write does not bind the path, and a
-##   refusal is taken back in the parked edits.
+##   refusal is taken back in the parked edits. An older gather still open on another panel
+##   after a source not open was rewritten and gathered again: its edit touching that source
+##   is refused, naming it, nothing changed or taken back (kept or for the session, window and
+##   agent); one not touching it is made, and the newer gather edits it.
 ##
 ## Seen to fail: with an agent's gather edit written (the send not skipped when `keeps` is
 ## false), "an agent's gather edit sent a write"; with a file left out of `taken`, "the
@@ -55,7 +58,10 @@
 ## write in flight binding the path after the file left, "bound the path that left"; with that
 ## refusal not taken back in the parked edits, "the refused edit stayed parked"; with the path
 ## still departed after the write comes back, "a later write was not bound"; with Undo's step a
-## seq tested per source, "examined".
+## seq tested per source, "examined"; with the refusal by `current` taken out of `ask`, "the
+## older gather's edit of f1 was not refused" and "gather 1's edit of b was not refused"; with
+## `seen` not noting the content a gather or an open read, "the older gather's edit of f1 was not
+## refused" and "the open's newer content".
 
 import std/[atomics, monotimes, options, os, sequtils, strutils, tables, times]
 import std/importutils
@@ -91,13 +97,13 @@ proc looksOf(paths: openArray[string]; standing = ssNothing): seq[SourceLook] =
 
 proc run(ge: var GatherEdits; cmd: Command; s: Session; looks: seq[SourceLook];
     edits: var Table[string, FileEdits]; facts: seq[SourceFacts] = @[];
-    paths: var seq[string]): string =
+    paths: var seq[string]; keep = true): string =
   ## Asks `cmd` on gather `s`: what it said. The edit is made in this call, or refused.
   let facts = if facts.len > 0: facts else: newSeq[SourceFacts](looks.len)
   var keys: seq[string]
   for look in looks: keys.add look.path
   var refused: bool
-  let said = ge.ask(cmd, s, looks, facts, 2.0, true, keys, edits, paths, refused)
+  let said = ge.ask(cmd, s, looks, facts, 2.0, keep, keys, edits, paths, refused)
   if refused: return "refused: " & said
   said
 
@@ -151,7 +157,8 @@ proc module(dir: string) =
     looks = looksOf(paths)
     let said = ge.run(Command(kind: ckEdit, edit: teExcluded, on: true, edited: @[s.base + 2]),
       s, looks, edits, paths = changed)
-    doAssert said.startsWith("refused: f2.sgy has changed on disk since the gather read it"),
+    doAssert said.startsWith("refused: f2.sgy has changed on disk since this gather read it: " &
+      "gather again"),
       "an edit on other content than the held edits' was not refused: " & said
     var parked = initTable[int64, FileEdits]()
     ge.seen(looks, edits, parked)
@@ -178,7 +185,7 @@ proc module(dir: string) =
     facts[0] = SourceFacts(opened: true, same: false)
     said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[s.base + 0]),
       s, looks, edits, facts, changed)
-    doAssert "f0.sgy has changed on disk since the gather read it" in said, said
+    doAssert "f0.sgy has changed on disk since this gather read it: gather again" in said, said
     doAssert ge.busy.len == 0, "a refused edit left a write under way"
   block reverseAll:
     discard edits[paths[0]].setAllReversed(true) # (f0 reversed as a whole already)
@@ -458,11 +465,11 @@ proc indexOf(g: Session; name: string): int =
     if g.gatherSource(t).extractFilename == name: return t
 
 proc onGather(st: var AppState; g: Session; edit: TraceEdit; on: bool; names: openArray[string];
-    origin = coWindow) =
+    origin = coWindow; panel = MainPanel) =
   ## An edit of the gather's traces from files `names`, as one selection, and its write.
   var ids: seq[int]
   for n in names: ids.add g.base + g.indexOf(n)
-  st.apply Command(kind: ckEdit, panel: MainPanel, edit: edit, edited: ids, on: on,
+  st.apply Command(kind: ckEdit, panel: panel, edit: edit, edited: ids, on: on,
     origin: origin)
   doAssert st.settle(st.gatherEditsWait(g.path).len == 0 and st.allWritten and
     st.jobs.active.len == 0), "the gather's edit did not end: " & st.gatherEditsWait(g.path)
@@ -593,23 +600,81 @@ proc program(fx: Fixtures) =
       "the regather shows b's edits held for its earlier content"
     doAssert st.keyOf(b) notin st.edits and int64(bLook.content) in st.parked,
       "b's edits for its earlier content were not parked for it"
-    # A gather still open on b's earlier content edits it again (as `ask` from it would): the
-    # new gather does not show that edit. Seen to fail with `holds` taken out of `showsOpen`
-    # ("shows edits held for b's earlier content").
-    var looks = st.gatherSourcesOf(g2)
-    var facts = newSeq[SourceFacts](looks.len)
-    var keys, paths: seq[string]
-    for f in 0 ..< looks.len:
-      keys.add st.keyOf(looks[f].path)
-      if looks[f].path == b: looks[f] = bLook
-    var refused: bool
-    let said = st.gatherEdits.ask(Command(kind: ckEdit, edit: teExcluded, on: true,
-      edited: @[g2.base + bNow]), g2, looks, facts, 2.0, false, keys, st.edits, paths, refused)
-    doAssert not refused and st.keyOf(b) in st.edits, said
-    for look in st.gatherSourcesOf(g2):
-      if look.path == b:
-        doAssert not st.showsOpen(look), "the gather shows edits held for b's earlier content"
     st.shutdown()
+  block olderGather:
+    # Gather 1 kept on a second panel, a and b edited on it (kept and written, or the agent's:
+    # for the session), b rewritten and gathered again: an edit on gather 1 touching b is
+    # refused, naming b, nothing changed or taken back anywhere (a untouched, nothing written);
+    # one not touching b is made; gather 2 edits b (when b's earlier edits were written, gather
+    # 2 does not show them: it is refused as for any file changed since its edits were kept).
+    # From the window (kept) and from the agent (for the session). Seen to fail with the
+    # refusal by `current` taken out of `ask`: "gather 1's edit of b was not refused" (it was
+    # taken back in a with "another viewSEG changed the edits of b-shot2.sgy").
+    for firstBy in [coWindow, coAgent]:
+      let cfg = fx.dir / ("config-older-" & $firstBy)
+      shotFile(b, 2, Time0 + 200)
+      var st = start(cfg)
+      st.openFile(d)
+      st.joinSurvey(fx)
+      let g1 = st.gather(dir)
+      let side = st.addPanel()
+      st.showReplacing(st.findPanel(side), g1.id, 0)
+      st.onGather(g1, teReversed, true, ["a-shot1.sgy", "b-shot2.sgy"], firstBy, side)
+      doAssert st.editsAt(a).has(teReversed, AtStation) and st.editsAt(b).has(teReversed,
+        AtStation), st.lastText
+      shotFile(b, 2, Time0 + 200, extra = 0.25)
+      discard st.gather(dir)
+      var g2: Session = nil
+      for x in st.sessions:
+        if x.gathered and x.id != g1.id: g2 = x
+      doAssert g2 != nil and st.sessions.anyIt(it.id == g1.id), "gather 1 left or no gather 2"
+      for origin in [coWindow, coAgent]:
+        let (sent, logged, steps) = (st.gatherWrites, st.log.len, st.gatherSteps(g1.path).undo)
+        st.onGather(g1, teExcluded, true, ["a-shot1.sgy", "b-shot2.sgy"], origin, side)
+        doAssert "b-shot2.sgy has changed on disk since this gather read it: gather again" in
+          st.lastText, "gather 1's edit of b was not refused (" & $firstBy & ", " & $origin &
+          "): " & st.lastText
+        doAssert not st.editsAt(a).has(teExcluded, AtStation) and
+          st.editsAt(a).has(teReversed, AtStation), "a was changed or taken back"
+        doAssert st.gatherWrites == sent and st.gatherSteps(g1.path).undo == steps
+        for n in logged ..< st.log.len:
+          doAssert "another viewSEG" notin st.log[n].text, "taken back: " & st.log[n].text
+        let e = if origin == coWindow: teKilled else: teExcluded
+        st.onGather(g2, e, true, ["b-shot2.sgy"], origin)
+        if firstBy == coWindow:
+          doAssert "since its edits were kept" in st.lastText and not st.editsAt(b).has(e,
+            AtStation), "gather 2's edit of b: " & st.lastText
+        else:
+          doAssert st.editsAt(b).has(e, AtStation), "gather 2's edit of b (" & $origin &
+            "): " & st.lastText
+          # gather 1 does not show it. Seen to fail with `holds` taken out of `showsOpen`
+          for look in st.gatherSourcesOf(g1):
+            if look.path == b:
+              doAssert not st.showsOpen(look), "gather 1 shows edits held for b's current content"
+        st.onGather(g1, e, true, ["a-shot1.sgy"], origin, side)
+        doAssert st.editsAt(a).has(e, AtStation), "gather 1's edit not touching b (" &
+          $origin & "): " & st.lastText
+        if origin == coAgent and firstBy == coAgent: # (Undo touches b: refused too)
+          st.apply Command(kind: ckUndoEdit, panel: side, origin: origin)
+          doAssert st.settle(st.gatherEditsWait(g1.path).len == 0 and st.allWritten)
+          doAssert not st.editsAt(a).has(e, AtStation), "undo not touching b: " & st.lastText
+          st.apply Command(kind: ckUndoEdit, panel: side, origin: origin) # (the window's kill)
+          doAssert st.settle(st.gatherEditsWait(g1.path).len == 0 and st.allWritten)
+          doAssert not st.editsAt(a).has(teKilled, AtStation), st.lastText
+          st.apply Command(kind: ckUndoEdit, panel: side, origin: origin)
+          doAssert "b-shot2.sgy has changed on disk since this gather read it" in st.lastText,
+            "undo on gather 1 touching b: " & st.lastText
+      st.shutdown()
+      var o = start(cfg)
+      o.openFile(b)
+      doAssert o.editsAt(b).has(teKilled, AtStation) == (firstBy == coAgent) and
+        not o.editsAt(b).has(teReversed, AtStation) and not o.editsAt(b).has(teExcluded,
+        AtStation), "b does not show gather 2's kept edit alone (" & $firstBy & ")"
+      o.openFile(a)
+      doAssert o.editsAt(a).has(teReversed, AtStation) == (firstBy == coWindow) and
+        o.editsAt(a).has(teKilled, AtStation) and not o.editsAt(a).has(teExcluded, AtStation),
+        "a's kept edits (" & $firstBy & "; the agent's undo is not kept)"
+      o.shutdown()
   block newFiles:
     # two files opened in this run with nothing remembered: each gets its own content, made
     # in the gather's one request
@@ -875,6 +940,89 @@ proc program(fx: Fixtures) =
       afterHold.open()
       st.shutdown()
 
+proc olderGather(dir: string) =
+  ## Two gathers read two contents of a file not open (f1 rewritten between them): an edit on the
+  ## older one touching f1 is refused, the whole edit, naming f1, before anything changes, and
+  ## never holds f1 for its older content; one not touching f1 is made; the newer gather edits f1.
+  ## Kept (written) and for this session only. Seen to fail with the refusal by `current` taken
+  ## out of `ask` (`holds` alone, as before): "the older gather's edit of f1 was not refused".
+  createDir(dir)
+  let paths = @[dir / "f0.sgy", dir / "f1.sgy"]
+  for i, p in paths: smallFile(p, char(ord('a') + i))
+  let (t0, t1) = (shotTrace(0), shotTrace(1))
+  for keep in [true, false]:
+    smallFile(paths[1], 'b')
+    var ge = GatherEdits()
+    var edits = initTable[string, FileEdits]()
+    var parked = initTable[int64, FileEdits]()
+    let (older, newer) = (gatherSession([0, 1]), gatherSession([0, 1]))
+    var first = looksOf(paths, ssRemembered)
+    for f in 0 .. 1: (first[f].content, first[f].revision) = (ContentId(40 + f), 1'i64)
+    ge.seen(first, edits, parked)
+    var changed: seq[string]
+    var said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true,
+      edited: @[older.base, older.base + 1]), older, first, edits, paths = changed, keep = keep)
+    doAssert said.startsWith("Edited"), said
+    if keep:
+      var entries: seq[WriteEntry]
+      doAssert ge.writeOps(changed, first, paths, newSeq[OpenedWrite](2), edits,
+        entries).len == 2
+      ge.noteSent(RequestId(70), entries)
+      var w = ""
+      discard ge.taken(Answer(request: RequestId(70), kind: akOk, results: @[
+        WriteResult(edits: EditsWrite(outcome: ewWritten, revision: 2)),
+        WriteResult(edits: EditsWrite(outcome: ewWritten, revision: 2))]), edits, parked, w)
+    smallFile(paths[1], 'y')
+    let second = looksOf(paths)
+    ge.seen(second, edits, parked)
+    doAssert paths[1] notin edits and 41'i64 in parked, "f1's edits did not leave"
+    let steps = edits[paths[0]].steps.undos
+    said = ge.run(Command(kind: ckEdit, edit: teExcluded, on: true,
+      edited: @[older.base, older.base + 1]), older, first, edits, paths = changed, keep = keep)
+    doAssert said == "refused: f1.sgy has changed on disk since this gather read it: gather " &
+      "again", "the older gather's edit of f1 was not refused (keep " & $keep & "): " & said
+    doAssert not edits[paths[0]].has(teExcluded, t0) and edits[paths[0]].steps.undos == steps,
+      "the refused edit changed f0"
+    doAssert paths[1] notin edits and paths[1] notin ge.held, "f1 held for its older content"
+    doAssert parked[41'i64].has(teKilled, t1) and not parked[41'i64].has(teExcluded, t1),
+      "the refused edit reached f1's parked edits"
+    said = ge.run(Command(kind: ckUndoEdit), older, first, edits, paths = changed, keep = keep)
+    doAssert "f1.sgy has changed on disk since this gather read it" in said,
+      "undo on the older gather touching f1: " & said
+    said = ge.run(Command(kind: ckEdit, edit: teExcluded, on: true, edited: @[older.base]),
+      older, first, edits, paths = changed, keep = keep)
+    doAssert said.startsWith("Edited") and edits[paths[0]].has(teExcluded, t0),
+      "an edit on the older gather not touching f1: " & said
+    said = ge.run(Command(kind: ckEdit, edit: teReversed, on: true, edited: @[newer.base + 1]),
+      newer, second, edits, paths = changed, keep = keep)
+    doAssert said.startsWith("Edited") and edits[paths[1]].has(teReversed, t1),
+      "the newer gather's edit of f1: " & said
+    doAssert paths[1] in ge.held and ge.holds(second[1]) and not ge.holds(first[1]),
+      "f1 not held for its newer content"
+    said = ge.run(Command(kind: ckEdit, edit: teExcluded, on: true, edited: @[older.base + 1]),
+      older, first, edits, paths = changed, keep = keep)
+    doAssert said.startsWith("refused: f1.sgy has changed on disk since this gather read it"),
+      "the older gather's edit of f1 after the newer one's: " & said
+    doAssert not edits[paths[1]].has(teExcluded, t1)
+  block opened:
+    # f0 opened holding other content than a gather read, with no edits of it held: an edit on
+    # that gather touching f0 is refused as well. Seen to fail with `seen` on opening not
+    # noting the content ("the open's newer content").
+    var ge = GatherEdits()
+    var edits = initTable[string, FileEdits]()
+    var parked = initTable[int64, FileEdits]()
+    let older = gatherSession([0, 1])
+    let first = looksOf(paths)
+    ge.seen(first, edits, parked)
+    smallFile(paths[0], 'o')
+    ge.seen(paths[0], looksOf(@[paths[0]])[0].identity, edits, parked)
+    var changed: seq[string]
+    let said = ge.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[older.base]),
+      older, first, edits, paths = changed)
+    doAssert said.startsWith("refused: f0.sgy has changed on disk since this gather read it"),
+      "the open's newer content: " & said
+    doAssert paths[0] notin edits and paths[0] notin ge.held
+
 proc leftWhileWritten(dir: string) =
   ## A not-open source's gather edit is being written when the file is seen holding other
   ## content: opened, and gathered again. The write must not bind the path (a later edit of the
@@ -1007,6 +1155,7 @@ proc main*() =
   createDir(dir)
   try:
     leftWhileWritten(dir / "left")
+    olderGather(dir / "older")
     module(dir)
     manySources(dir / "many")
   finally:

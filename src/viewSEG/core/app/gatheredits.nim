@@ -10,11 +10,14 @@
 ## until then, the edits leave the file when it is seen holding other content (`seen`: opened in
 ## this run, or gathered again), parked for the content they were made for: it opens, and a
 ## gather shows it, clean, as at the next start. A write of them still in flight does not bind
-## the path when it comes back, and a refusal is taken back in the parked edits. A file open in
-## a panel takes the edit in memory too, so its own later writes carry it. The edit is one step
-## marked with the gather step's tag (`noteStep`): Undo and Redo on the gather take it back and
-## make it again in every file, refused, naming the file, when a file has a newer step
-## (`newestUndoIs`, `newestRedoIs`). The step's kept edits go to the store in ONE request
+## the path when it comes back, and a refusal is taken back in the parked edits. One content of
+## a file not open is held at a time, the one it was read holding last (by a gather, or its
+## open): an edit on an older gather still open that read other content of it is refused, the
+## whole edit, naming the file, before anything changes. A file open in a panel takes the edit
+## in memory too, so its own later writes carry it. The edit is one step marked with the gather
+## step's tag (`noteStep`): Undo and Redo on the gather take it back and make it again in every
+## file, refused, naming the file, when a file has a newer step (`newestUndoIs`,
+## `newestRedoIs`). The step's kept edits go to the store in ONE request
 ## (`writeOps`, `Request.whole`): another program's write to any of the files first refuses the
 ## whole edit, nothing written, and the step is taken back in every file (`taken`), a file
 ## whose edits are for this session only included. A file that has no content in the records
@@ -117,6 +120,9 @@ type
       ## A path whose edits left while a write of them was in flight: the content they were
       ## parked under (0: dropped). `taken` does not bind the path, and a refusal is taken back
       ## in those parked edits.
+    looked: Table[string, FileIdentity]
+      ## By path: the content each source file was last read holding (a gather's look, or its
+      ## open). An edit on a gather that read other content of a file not open is refused.
     exams: int ## path probes of the last undo or redo (one per source; a seq would scan)
     writes: Table[uint64, GatherWrite] ## by request id
     nextTag: int
@@ -149,6 +155,12 @@ func holds*(ge: GatherEdits; look: SourceLook): bool =
   ## content `look` read (or it has none held).
   look.path notin ge.held or ge.held[look.path].reads(look.identity)
 
+func current(ge: GatherEdits; look: SourceLook): bool =
+  ## Whether `look` read the content `look`'s file was last read holding, and the edits held
+  ## for it, not open, are for that content: an older gather's look of a rewritten file is not.
+  let id = ge.looked.getOrDefault(look.path, look.identity)
+  id.size == look.identity.size and id.quick == look.identity.quick and ge.holds(look)
+
 proc flight(ge: GatherEdits): HashSet[string] =
   ## Paths of gather writes still in flight. One set, so a regather does not scan the step per
   ## source.
@@ -172,7 +184,9 @@ proc seen*(ge: var GatherEdits; path: string; holding: FileIdentity;
     edits: var Table[string, FileEdits]; parked: var Table[int64, FileEdits]) =
   ## The file at `path`, not open when a gather edited it, is opened in this run holding
   ## `holding`: the gather's edits are its own from now on when it is the content the gather
-  ## read, else they leave it (`leave`), so it opens clean, as at the next start.
+  ## read, else they leave it (`leave`), so it opens clean, as at the next start. An edit on an
+  ## older gather that read other content of it is refused from now on.
+  ge.looked[path] = holding
   if path in ge.held:
     if ge.held[path].reads(holding): ge.held.del path
     else: ge.leave(path, edits, parked, ge.flight)
@@ -181,9 +195,11 @@ proc seen*(ge: var GatherEdits; looks: openArray[SourceLook];
     edits: var Table[string, FileEdits]; parked: var Table[int64, FileEdits]) =
   ## A gather read its source files as `looks`: the edits an earlier gather made on a file not
   ## open leave it (`leave`) when it reads other content now, so the gather shows it, and
-  ## writes its edits, for the content it reads.
+  ## writes its edits, for the content it reads. An edit on an older gather that read other
+  ## content of a file is refused from now on.
   let flying = ge.flight
   for look in looks:
+    ge.looked[look.path] = look.identity
     if not ge.holds(look): ge.leave(look.path, edits, parked, flying)
 
 proc drop*(ge: var GatherEdits; gather: string) =
@@ -191,13 +207,14 @@ proc drop*(ge: var GatherEdits; gather: string) =
   ## file's own history; a write under way is still taken.
   ge.history.del gather
 
-func refusal(look: SourceLook; f: SourceFacts; held: bool): string =
-  ## Why an edit of a trace of `look`'s file is refused; "" when it is not. `held`: the edits
-  ## held for the file, not open, are for the content the gather read.
+func refusal(look: SourceLook; f: SourceFacts; current: bool): string =
+  ## Why an edit of a trace of `look`'s file is refused; "" when it is not. `current`: the file,
+  ## not open, was last read holding what the gather read, and the edits held for it are for
+  ## that content (`GatherEdits.current`).
   let name = look.path.extractFilename
   if f.opened and f.wait.len > 0: "its edits wait: " & f.wait
-  elif f.opened and not f.same or not (f.opened or held): name & " has changed on disk " &
-    "since the gather read it (gather again)"
+  elif f.opened and not f.same or not (f.opened or current): name & " has changed on disk " &
+    "since this gather read it: gather again"
   else:
     case look.standing
     of ssUnread: "what is remembered of " & name & " is not known (" & look.why & ")"
@@ -283,7 +300,8 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
   ## files changed (none: nothing changed, or a newer step: the words say so and nothing was
   ## changed). `keys` are the files' keys in `edits`, in the order of `looks`. `dt` is the
   ## sample interval of a time shift (ms); with `keep` the edit is kept with the files, else
-  ## it is for this session only. A file not open is stored for the content the gather read.
+  ## it is for this session only. A file not open is stored for the content the gather read;
+  ## the edit is refused when that file was read holding other content since (`seen`).
   refused = true
   paths.setLen 0
   if ge.busy.len > 0: return ge.busy
@@ -315,7 +333,7 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
   for f in 0 ..< min(traces.len, looks.len):
     if traces[f].len > 0:
       let why = refusal(looks[f], if f < facts.len: facts[f] else: SourceFacts(),
-        ge.holds(looks[f]))
+        ge.current(looks[f]))
       if why.len > 0: return why
   var touched = 0
   for list in traces:
