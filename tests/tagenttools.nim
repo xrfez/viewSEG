@@ -85,6 +85,8 @@
 ## Reading the noise payload for a report command fails because that field is inaccessible.
 ## Without the noise options in the state report, "map state did not show the global noise options".
 ## With the old initialize instructions, the handshake lacks the write approval sentence.
+## With the how-to-work text taken out of `Instructions`, the handshake lacks the level, the
+## order of work, the guides' names or the new-instance sentence.
 ## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
 ## With the logging claim restored, the handshake wording check failed.
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
@@ -611,6 +613,16 @@ proc main*() =
       doAssert "See the Agent control guide (docs/agent-control.md)." in instructions,
         revision & ": missing Agent control guide"
       doAssert "return at once" notin instructions, revision & ": obsolete immediate-reply claim"
+      doAssert instructions.len < 1500, revision & ": the instructions are " & $instructions.len
+      for word in AgentLevelNames:
+        doAssert "`state.agent`" in instructions and (word & " ") in instructions,
+          revision & ": the level " & word & " is not named"
+      for phrase in ["open or make a project, load the survey, open a file, `wait`, then QC",
+          "starts a NEW instance of the program", "reconnect and read `state` again"]:
+        doAssert phrase in instructions, revision & ": missing \"" & phrase & "\""
+      for guide in promptItems():
+        doAssert guide.name in instructions, revision & ": the guide " & guide.name &
+          " is not named"
       doAssert "No export or other new file is offered" notin instructions,
         revision & ": obsolete file write clause"
     doAssert ask("""{"jsonrpc":"2.0","id":"p","method":"ping"}""") == maAnswered and

@@ -212,10 +212,12 @@ func refusalSentence*(): string =
   ## Describes write-class kinds omitted from the command schema and names
   ## the kinds refused at every level, as classified by `NeedOf`.
   var alwaysRefused: seq[string] = @[]
+  var writes: seq[string] = @[]
   for kind in CommandKind:
     if NeedOf[kind] == nNever: alwaysRefused.add $kind
-  "The " & $classCount(nWrite) & " write-class kinds omitted from this schema " &
-    WriteApproval & " What the project stores (the survey, the shot-log copy, the references) " &
+    elif NeedOf[kind] == nWrite: writes.add $kind
+  "The " & $classCount(nWrite) & " write-class kinds omitted from this schema (" &
+    writes.join(", ") & ") " & WriteApproval & " What the project stores (the survey, the shot-log copy, the references) " &
     "follows the level. The kinds refused at every level are " & alwaysRefused.join(", ") & "."
 
 func classSentence(level: AgentLevel; need: Need): string =
