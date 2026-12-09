@@ -155,6 +155,7 @@ guide use your current control level.
 | [`check-receiver-positions`](user/prompts/check-receiver-positions.md) | Find receivers whose header position disagrees with the survey. |
 | [`explain-map-filter`](user/prompts/explain-map-filter.md) | Explain a map filter and apply a requested change. |
 | [`import-shot-log`](user/prompts/import-shot-log.md) | Import a shot log into the project and read the shot table. |
+| [`choose-coordinate-systems`](user/prompts/choose-coordinate-systems.md) | Set the project's coordinate system and choose one for a survey file. |
 
 <!-- guide-index:end -->
 

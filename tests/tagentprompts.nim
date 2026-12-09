@@ -3,7 +3,8 @@
 ## With the shot-log guide's `edit shot log cell` spelt `edit shot log cells`, "names a command
 ## the program lacks"; with `parts` "shotLog" spelt "shotlog" in its example, "names a state part
 ## the program lacks"; with its clear-only-when-asked sentence changed, "clears only when the
-## user asks".
+## user asks"; with the coordinate guide's "Do not clear the survey on your own" removed, "does not
+## clear the survey on its own".
 ## With the receiver guide stopping when the filter is on while the check is computing,
 ## "the guide stops while the check is computing".
 
@@ -23,7 +24,7 @@ proc main*() =
     doAssert found.isSome, "listed prompt is missing: " & entry.name
     doAssert found.get == entry
   doAssert names == ["check-first-breaks", "check-receiver-positions",
-    "explain-map-filter", "import-shot-log"].toHashSet
+    "explain-map-filter", "import-shot-log", "choose-coordinate-systems"].toHashSet
   let firstBreaks = findPrompt("check-first-breaks").get
   doAssert firstBreaks.description ==
     "Check first-break picks against the model on the displayed record."
@@ -81,6 +82,9 @@ proc main*() =
     "the shot-log guide gives the import's answer and the cell edit"
   doAssert "Never run `clear shot log` unless the user asks" in shot.body,
     "the shot-log guide clears only when the user asks"
+  let coords = findPrompt("choose-coordinate-systems").get
+  doAssert "Do not clear the survey on\n   your own" in coords.body,
+    "the coordinate guide does not clear the survey on its own"
 
 when isMainModule:
   main()

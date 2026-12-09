@@ -20,7 +20,10 @@ const Catalogue = [
     body: staticRead("../../../docs/user/prompts/explain-map-filter.md")),
   Prompt(name: "import-shot-log",
     description: "Import a shot log into the project and read the shot table.",
-    body: staticRead("../../../docs/user/prompts/import-shot-log.md"))]
+    body: staticRead("../../../docs/user/prompts/import-shot-log.md")),
+  Prompt(name: "choose-coordinate-systems",
+    description: "Set the project's coordinate system and choose one for a survey file.",
+    body: staticRead("../../../docs/user/prompts/choose-coordinate-systems.md"))]
 
 iterator promptItems*(): Prompt =
   ## Yields the shipped guides in discovery order.
