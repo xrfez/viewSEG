@@ -17,7 +17,7 @@ import std/[algorithm, options, os, strutils, tables]
 import parseSEG
 import imguin/cimgui
 import ../../core/[edits, exporttaken, filelist, filesystem, jobs, missingjobs, missingreport,
-  qualityjobs, reportdocs, state]
+  qualityjobs, reportdocs, reportrun, state]
 import ../../core/app/jobcountexport
 import ../../core/records as filerecs
 import ../../view/[jobcountwords, missingwords]
@@ -49,6 +49,7 @@ type
     file, folder: Scan
     tab: MissingTab
     runAsked: bool
+    seenRun: int     ## the folder run shown: its `folderRun` serial
     wantFile: string ## the File tab's key for the file shown now; "" for none
     chosen: string
     exportJob: JobId = NoJob
@@ -319,27 +320,32 @@ proc poll(ui: var MissingUi; s: var Scan; st: AppState) =
     s.job = NoJob
 
 proc submit(ui: var MissingUi; s: var Scan; st: var AppState; consumer: JobCountConsumer;
-    key: string; paths: seq[string]; folder, title: string; subfolders: bool;
-    untold: UntoldKind) =
-  ## Reads the preview of the file `paths` or of `folder`: the scan already made or running
-  ## for Trace quality of the same selection, else a new one. A folder is run afresh.
+    key: string; paths: seq[string]; title: string; untold: UntoldKind) =
+  ## Reads the preview of the file `paths`: the scan already made or running for Trace
+  ## quality of the same file, else a new one. A folder is run by `runMissing`.
   let (inputs, inputsKey) = st.appJobCountInputs
   s = Scan(key: key, running: true, status: Scanning)
-  s.sink = st.requestJobCountPreview(consumer, inputs, inputsKey, paths, folder, subfolders,
-    some(untold), title, auto = folder.len == 0, # a file's end is not announced
-    fresh = folder.len > 0)
+  s.sink = st.requestJobCountPreview(consumer, inputs, inputsKey, paths, "", false,
+    some(untold), title, auto = true) # a file's end is not announced
   s.job = st.jobCounts.previewJob(consumer)
   if s.job == NoJob: ui.finish(s, jsDone, "")
 
 proc submitFile(ui: var MissingUi; st: var AppState; key, path: string) =
-  ui.submit(ui.file, st, jcMissing, key, @[path], "",
-    "Missing traces in " & path.extractFilename, false, ukNotChecked)
+  ui.submit(ui.file, st, jcMissing, key, @[path], "Missing traces in " & path.extractFilename,
+    ukNotChecked)
 
-proc submitFolder(ui: var MissingUi; st: var AppState; key: string) =
-  let folder = st.settings.missing.folder
-  ui.submit(ui.folder, st, jcMissingFolder, key, @[], folder,
-    missingSpec(folder, @[folder]).title, st.settings.missing.subfolders,
-    st.settings.missing.untold)
+proc adopt(ui: var MissingUi; s: var Scan; run: FolderRun; key: string) =
+  ## Shows the folder run started last, by the Run button or by an agent (`core/reportrun`):
+  ## polled while it runs, read at once when it has ended.
+  s = Scan(key: key, job: run.job, sink: QualitySink(run.sink), running: true,
+    status: Scanning)
+  ui.shownKey = ""
+  if run.stage notin {rsListing, rsRunning} or s.job == NoJob:
+    s.job = NoJob
+    ui.finish(s, (case run.stage
+      of rsCancelled: jsCancelled
+      of rsFailed: jsFailed
+      else: jsDone), run.why)
 
 proc startFile(ui: var MissingUi; st: var AppState) =
   ## Called while the File tab is on screen: starts the computation for the file shown, after
@@ -375,7 +381,11 @@ proc consider(ui: var MissingUi; st: var AppState) =
     ui.shownKey = ""
   if ui.runAsked:
     ui.runAsked = false
-    if folderKey.len > 0: ui.submitFolder(st, folderKey)
+    if folderKey.len > 0: discard st.runMissing
+  let run = st.folderRun(frMissing)
+  if run.serial != ui.seenRun:
+    ui.seenRun = run.serial
+    ui.adopt(ui.folder, run, folderKey)
 
 proc startExport*(ui: var MissingUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown

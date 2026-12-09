@@ -13,7 +13,7 @@
 ## the user to set. A folder (or list) holding both shot and receiver gathers is not
 ## calculated (`SideCounts`).
 
-import std/[math, options, os]
+import std/[math, options, os, strutils]
 import parseSEG
 import correlatejobs, jobs, recordingkind, relationside, session, settings, vendormaps
 
@@ -86,6 +86,31 @@ func unanimousSide*(c: SideCounts): ReportSide =
   if c.shots > 0 and c.receivers == 0: rsShot
   elif c.receivers > 0 and c.shots == 0: rsReceiver
   else: rsCannotTell
+
+func unreadNote*(rows: openArray[tuple[path, why: string]]): string =
+  ## One line when a file or a trace could not be read, or "" when none could not.
+  ## A reason that starts with "trace " is one trace; any other reason is one file.
+  ## The Trace quality window shows this.
+  if rows.len == 0: return ""
+  var files, traces = 0
+  for row in rows:
+    if row.why.startsWith("trace "): inc traces
+    else: inc files
+  func counted(n: int; one, many: string): string =
+    $n & " " & (if n == 1: one else: many)
+  let filePart = if files > 0: counted(files, "file", "files") else: ""
+  let tracePart = if traces > 0: counted(traces, "trace", "traces") else: ""
+  if files > 0 and traces > 0: filePart & " and " & tracePart & " could not be read."
+  elif files > 0: filePart & " could not be read."
+  else: tracePart & " could not be read."
+
+func notCheckedNote*(rows: openArray[tuple[path, why: string]]): string =
+  ## One line for the files left out because they are not gathers of one side (a continuous
+  ## receiver recording) or their kind is not told; "" for none. The Trace quality window
+  ## shows this.
+  if rows.len == 0: return ""
+  if rows.len == 1: return "1 file was not measured: " & rows[0].why & "."
+  $rows.len & " files were not measured: " & rows[0].why & " (the first of them)."
 
 func takenNote*(n: int; side: ReportSide; chosen: bool): string =
   ## What the report says of `n` files that cannot be told and were taken for `side`: as the

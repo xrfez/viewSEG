@@ -8,7 +8,9 @@
 ## run; the Results columns are File, Electronics number, Vibrator number, Time,
 ## FFID, Source line, Source point and then the verdict; a loaded shot log fills
 ## FFID and the source point of the sweeps it has, and the others stay empty;
-## a sort, a filter, an untick and a CSV export are what the window shows. The
+## a sort, a filter, an untick and a CSV export are what the window shows. A run
+## started by a command is followed in the open window: a file unticked while it
+## judges stays unticked at its end, and the user's Run after it keeps the list. The
 ## window closes from the Window menu and comes back from it.
 ##
 ## Seen to fail: with the Window menu's close left out of the app (the close
@@ -20,7 +22,10 @@
 ## the File column sized to the header, `the rows match an independent run` does
 ## not find a File column wide enough for `reversed.dat`. With the shot match left
 ## out (`tvibfolderjobs` and `tvibfolderqc` break it too), "the shot log fills FFID
-## and source point did not happen".
+## and source point did not happen". With the window's own look at a judging job it follows
+## not noted (`poll`), or made after the look at the run's record (`consider`), "the run's
+## end ticked the file again: 3 of 3". With Run not ending the following (`submitQc`), "Run
+## after a command's run keeps the list and its ticks did not happen".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -40,6 +45,12 @@ type
     name: string
     act: proc (f: FrameInfo)
     done: proc (f: FrameInfo): bool
+
+var firstGate, secondGate: Gate
+
+proc heldFirst(ctx: JobContext) {.gcsafe.} = firstGate.waitAt(ctx)
+
+proc heldSecond(ctx: JobContext) {.gcsafe.} = secondGate.waitAt(ctx)
 
 proc frameTooks(text: string): seq[tuple[n, ms: int]] =
   ## Each "Frame N took M ms" in `text`. "< 1 ms" is left out.
@@ -651,6 +662,70 @@ proc main*() =
           f.markOf("vibfolder.run").size.x > 0 and
           f.markOf("vibfolder.run.disabled").size.x == 0
     step("unticking one file leaves Run enabled", untick, unticked)
+
+    # A run started by a command, in the open window: its judging waits behind a job of
+    # this test, so a file is unticked while the window follows the run.
+    var followPhase = 0
+    proc commandRuns(f: FrameInfo) =
+      followPhase = 0
+      firstGate.close()
+      secondGate.close()
+      discard f.core.jobs.submit(JobSpec(title: "hold", lane: jlBackground), heldFirst)
+      f.apply Command(kind: ckRunVibratorQc, vibFolder: folder)
+    proc untickKept(f: FrameInfo): bool =
+      let stage = f.core.folderRun(frVibrator).stage
+      case followPhase
+      of 0:
+        if stage == rsListing:
+          discard f.core.jobs.submit(JobSpec(title: "hold", lane: jlBackground), heldSecond)
+          firstGate.open()
+          inc followPhase
+      of 1:
+        if stage == rsRunning and f.markOf("vibfolder.cancel").size.x > 0 and
+            f.markOf("vibfolder.tick good.dat").size.x > 0:
+          f.clickBox("vibfolder.file good.dat")
+          inc followPhase
+      of 2:
+        if f.markOf("vibfolder.untick good.dat").size.x > 0:
+          secondGate.open()
+          inc followPhase
+      of 3:
+        if stage == rsDone and f.markOf("vibfolder.row good.dat pass").size.x > 0:
+          f.click(f.markOf("vibfolder.tab Files").centre)
+          inc followPhase
+      elif f.markOf("vibfolder.folder").size.x == 0:
+        if wait mod 8 == 0: f.click(f.markOf("vibfolder.tab Files").centre)
+      else:
+        doAssert f.markOf("vibfolder.untick good.dat").size.x > 0 and
+          f.markOf("vibfolder.ticked 2 of 3").size.x > 0,
+          "the run's end ticked the file again: " & $f.markNames("vibfolder.ticked ")
+        result = true
+    step("a file unticked while a command's run judges stays unticked at its end",
+      commandRuns, untickKept)
+
+    var ownPhase = 0
+    var ownSerial = 0
+    proc runOwn(f: FrameInfo) =
+      ownPhase = 0
+      ownSerial = f.core.folderRun(frVibrator).serial
+      f.click(f.markOf("vibfolder.run").centre)
+    proc listKept(f: FrameInfo): bool =
+      let run = f.core.folderRun(frVibrator)
+      if ownPhase == 0:
+        if run.serial == ownSerial + 1 and run.stage == rsDone and
+            f.markOf("vibfolder.row reversed.dat fail").size.x > 0:
+          doAssert f.markNames("vibfolder.row good.dat").len == 0,
+            "the unticked file was judged: " & $f.markNames("vibfolder.row ")
+          f.click(f.markOf("vibfolder.tab Files").centre)
+          inc ownPhase
+      elif f.markOf("vibfolder.folder").size.x == 0:
+        if wait mod 8 == 0: f.click(f.markOf("vibfolder.tab Files").centre)
+      else:
+        doAssert f.markOf("vibfolder.untick good.dat").size.x > 0 and
+          f.markOf("vibfolder.ticked 2 of 3").size.x > 0,
+          "Run after a command's run lost the list: " & $f.markNames("vibfolder.ticked ")
+        result = true
+    step("Run after a command's run keeps the list and its ticks", runOwn, listKept)
 
     var budgetAt = -1
     var builtAt = 0

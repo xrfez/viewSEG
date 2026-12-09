@@ -12,7 +12,7 @@
 ## Seen to fail: with `valueOf` returning "" for the folder, "the folder follows the
 ## settings" failed; with `whyNot` ignoring `relationsLayer` for the Missing traces window,
 ## "without relation records" failed; with the layer id made from the name alone, "two
-## files of one name" failed.
+## files of one name" failed; with Run's `change` left empty, "run names its command" failed.
 
 import std/[os, sets, strutils]
 import viewSEG/core/[optiondocs, reportdocs, state]
@@ -42,6 +42,10 @@ proc main*() =
           doAssert d.label == w.optionLabel(o) and d.explain == w.optionTip(o), $d
           if o in SettingBacked:
             doAssert "report options" in d.change and d.refused.len == 0, $d
+          elif o == roRun:
+            # the run is a command of its own: named, not refused
+            let named = if w == rwQuality: "run trace quality" else: "run missing traces"
+            doAssert named in d.change and d.refused.len == 0, "run names its command: " & $d
           else:
             doAssert d.change.len == 0 and d.refused.len > 0, $d
 

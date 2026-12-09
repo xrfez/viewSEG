@@ -58,7 +58,7 @@ const
     ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey, ckImportShotLog,
     ckReportOptions, ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
     ckRenameReference, ckCopyReference, ckAddJobCounts, ckClearJobCounts,
-    ckJobSwitches}
+    ckJobSwitches, ckRunMissing, ckRunQuality, ckRunVibratorQc}
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
     ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckCompactDatabase,
     ckNewProject,
@@ -155,7 +155,7 @@ proc main*() =
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
     doAssert counts[nLook] == 10 and counts[nKeep] == 39 and counts[nWrite] == 6 and
-      counts[nNever] == 18 and counts[nChange] == 71, $counts
+      counts[nNever] == 18 and counts[nChange] == 74, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:
