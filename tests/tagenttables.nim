@@ -26,6 +26,7 @@
 ## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
 ## in `projectSettings`; with a sensor row still named `component`, `value` and `unit`,
 ## "sensors still use the old names" in `projectSettings`;
+## with a shot row not carrying `problems`, "key not found: problems" in `flaggedShotRow`;
 ## with a missing number written as 0.0, "a missing pick was 0.0"; with the
 ## off-model rows leaving out the far-off traces, "the off-model filter missed the far-off
 ## trace"; with a page one row too long, "two[\"returned\"].getInt == 2" failed; with the edit
@@ -471,6 +472,33 @@ proc shotLogTable() =
     let back = ask("""{"parts":["shotLog"],"offset":1,"rows":1}""")["shotLog"]["table"]
     doAssert back["rows"][0]["cells"][at].getStr in ["2999", "2999.0"],
       "the edited cell reads back as " & $back["rows"][0]["cells"][at]
+
+proc flaggedShotRow() =
+  ## A row the Shot log window flags carries that status text; a clean row is empty.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
+    let flagged = fx.dir / "flagged.csv"
+    writeFile(flagged, "shot point,X,UTC microseconds\n1,abc,1300000030000000\n" &
+      "2,5,1300000010000000\n")
+    st.apply Command(kind: ckImportShotLog, logPath: flagged)
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
+      st.shotTableState.problems.items.len > 0),
+      "the flagged log left no problem: " & $st.shotTableState.problems.items
+    let shown = st.stateReport(Frontend(), """{"parts":["shotLog"]}""").body["shotLog"]["table"]
+    var expected = newSeq[string](shown["rows"].len)
+    for p in st.shotTableState.problems.items:
+      if p.row in 0 ..< expected.len:
+        if expected[p.row].len > 0: expected[p.row].add "; "
+        expected[p.row].add p.text
+    var saw = false
+    for i, r in shown["rows"].elems:
+      doAssert r["problems"].getStr == expected[i], "row " & $i & " problems: " & $r
+      if expected[i].len > 0: saw = true
+    doAssert saw, "no flagged row: " & $st.shotTableState.problems.items
 
 proc main*() =
   let page = Page(offset: 0, limit: 100)
@@ -1250,6 +1278,7 @@ proc main*() =
 
   listParts()
   shotLogTable()
+  flaggedShotRow()
   projectSettings()
   jobCountTables()
   echo "tagenttables: ok"

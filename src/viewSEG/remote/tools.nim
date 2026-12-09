@@ -117,7 +117,8 @@ const
       about: "The open reference windows and the Explain texts of their plots."),
     StatePart(name: "shotLog",
       about: "The Shot log window's saved option, and its shot table: the columns and a " &
-        "page of rows, each with the row number `select shot log rows` takes.",
+        "page of rows, each with the row number `select shot log rows` takes and the " &
+        "problems the window flags.",
       table: true),
     StatePart(name: "componentColours",
       about: "The component colours."),

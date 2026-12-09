@@ -36,8 +36,9 @@ import never changes the user's log file. Clear the table only when the user ask
    ```
 
 4. Read the result in the shot table. `table.total` is the shots now held, `table.columns`
-   gives each column's `col` and `name`, and each row has its `row` number, `time` and `cells`
-   in the order of `columns`. Follow `next` as the next `offset` only as far as needed, and
+   gives each column's `col` and `name`, and each row has its `row` number, `time`, `cells`
+   in the order of `columns`, and `problems` (the window's status text for that shot, empty
+   when it flags none). Follow `next` as the next `offset` only as far as needed, and
    restart at offset 0 if `table.revision` changes between pages. An empty table has a
    `notes` that says so.
 

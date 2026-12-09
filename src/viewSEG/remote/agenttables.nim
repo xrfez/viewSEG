@@ -235,12 +235,21 @@ proc shotTimeText(us: int64): string =
   fromUnix(secs).utc.format("yyyy-MM-dd HH:mm:ss") & "." &
     align($(us - secs * 1_000_000), 6, '0')
 
+func shotProblemText(problems: ProblemList; row: int): string =
+  ## The Shot log window's status tooltip for `row`: its problem texts, joined as that
+  ## window joins them, or "" when the row has no warning.
+  for p in problems.items:
+    if p.row == row:
+      if result.len > 0: result.add "; "
+      result.add p.text
+
 proc shotTablePart*(state: AppState; page: Page): JsonNode =
   ## The shot table the Shot log window lists, as that window holds it (nothing is read
   ## from disk): `columns`, a `col` (the number `edit shot log cell` takes) and a `name`
   ## each, in the window's order, an ignored column left out; `rows`, `page` of them, each
   ## with its `row` (the number `select shot log rows` and `edit shot log cell` take), its
-  ## `time` as the window shows it, `timeUs` and a `cells` text per column. Then the paging
+  ## `time` as the window shows it, `timeUs`, a `cells` text per column and `problems`
+  ## (the window's status tooltip for that row, empty when it flags none). Then the paging
   ## fields and the table's `revision`. `rows` is empty when the table is not read yet or
   ## `page.limit` is 0; `notes` says why.
   let v = state.shotTableView
@@ -268,7 +277,8 @@ proc shotTablePart*(state: AppState; page: Page): JsonNode =
         cells.add %(if role == crTime: "" else: v[].shownCell(r, role, v.columns[c].name))
       let us = v.view.rows[r].timeUtcUs
       rows.add %*{"row": r, "time": (if us.isSome: shotTimeText(us.get) else: ""),
-        "timeUs": (if us.isSome: %us.get else: newJNull()), "cells": cells}
+        "timeUs": (if us.isSome: %us.get else: newJNull()), "cells": cells,
+        "problems": state.shotTableState.problems.shotProblemText(r)}
     if page.limit == 0: notes.add "no rows are given unless the part is named in `parts`"
     elif rows.len == 0: notes.add "offset " & $page.offset & " is past the last row (" &
       $total & " rows)"
