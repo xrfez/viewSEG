@@ -524,10 +524,10 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
     ImGui_TableFlags_Sortable.cint or ImGui_TableFlags_Resizable.cint or
     ImGui_TableFlags_Hideable.cint or ImGui_TableFlags_BordersInnerV.cint or
     ImGui_TableFlags_SizingFixedFit.cint
-  # one line under the table, two while it has a button (Cancel, "Include subfolders") or
+  # one line under the table, two while it has a button (Cancel) or
   # signature files; while a filter hides rows the lines its wrapped sentence takes (and the
   # button's), at most FooterFilterLines
-  let button = (f.scanning and f.job != NoJob) or f.subfoldersNote.len > 0
+  let button = f.scanning and f.job != NoJob
   let hiding = filtersHiding(f, ui.filterText, ui.sweepFilter(st))
   let hides = hiding.name or hiding.controller or hiding.vibrator
   var lines = if button or ui.signatures > 0: 2 else: 1
@@ -761,8 +761,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
 
 proc footer(f: FileList; shown, signatures: int; listed: bool; nameFilter: string;
     sweep: SweepFilter; t: Theme; marks: var Marks; res: var FileListOutput) =
-  ## The sentence of `footerText` under the table, with Cancel or "Include subfolders" when
-  ## the listing has one.
+  ## The sentence of `footerText` under the table, with Cancel while the folder is listed.
   var colour = t.roles[rlTextDim]
   let text = footerText(f, shown, signatures, listed, nameFilter, sweep, t, colour)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(colour))
@@ -774,11 +773,6 @@ proc footer(f: FileList; shown, signatures: int; listed: bool; nameFilter: strin
       res.commands.add Command(kind: ckCancelJob, job: f.job)
     marks.mark("files.cancel")
     tip("Stop listing the folder: what was found stays listed")
-  elif f.subfoldersNote.len > 0:
-    if igSmallButton("Include subfolders##filenote"):
-      res.commands.add Command(kind: ckSubfolders, subfolders: true)
-    marks.mark("files.subfolders.note")
-    tip("List the seismic files of the subfolders too")
 
 proc handleKeys(ui: var FileListUi; f: FileList; res: var FileListOutput) =
   ## Up / Down, Page Up / Down, Home / End while the window has the focus

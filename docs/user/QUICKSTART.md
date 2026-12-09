@@ -151,8 +151,8 @@ cannot be added: the project's folder, or one inside or holding it, or a list of
 
 A folder with no seismic files but with subfolders (a data folder with one folder a day, say)
 lists the folders only, and the Files panel says so under the list: "No seismic files here; 2
-subfolders", with an **Include subfolders** button: click it, or tick **Include
-subfolders** under the filter, to list the seismic files of every folder below the one chosen
+subfolders". Tick **Include
+subfolders** under the filter to list the seismic files of every folder below the one chosen
 too (not hidden folders; a folder that is a link is not entered, so a loop of links ends).
 A Folder column then shows the path below the chosen folder (click its header to sort by it;
 the filter matches it as it matches the name), and the listing runs in the background with the

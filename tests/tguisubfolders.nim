@@ -1,11 +1,11 @@
 ## The Files window's "Include subfolders", headless, with real clicks: a folder that
-## holds only subfolders lists nothing and says "No seismic files here; 1 subfolder"
-## beside a one-click "Include subfolders"; the click lists the seismic files of the
-## tree, with a Folder column (and the filter matching what it shows); the checkbox
-## beside the filter turns it off again.
+## holds only subfolders lists no file and says "No seismic files here; 2 subfolders",
+## with the checkbox beside the filter the one "Include subfolders" control (no button
+## under the table); a click on it lists the seismic files of the tree, and another turns
+## it off again.
 ##
-## Seen to fail: with the note's button not adding the command, "the note's button did
-## not list the tree".
+## Seen to fail: with a second control under the table, "a second control under the
+## table".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves subfolders.png there.
@@ -56,17 +56,17 @@ proc main*() =
     step("list the folder", browse,
       proc (f: FrameInfo): bool =
       result = f.core.fileList.title == top and not f.core.fileList.scanning and
-        f.markOf("files.subfolders.note").size.x > 0
+        f.markOf("files.subfolder line1").size.x > 0
       if result:
         doAssert f.core.fileList.entries.len == 0 and not f.core.includesSubfolders
-        doAssert f.markOf("files.subfolders").size.x > 0, "no switch beside the filter")
-    click("files.subfolders.note")
+        doAssert f.markOf("files.subfolders").size.x > 0, "no switch beside the filter"
+        doAssert f.markOf("files.subfolders.note").size.x == 0, "a second control under the table")
+    click("files.subfolders")
     step("the tree", noop, proc (f: FrameInfo): bool =
       result = f.core.fileList.recursive and not f.core.fileList.scanning and
         f.core.fileList.entries.len == 3 and f.markOf("files.row b.sgy").size.x > 0
       if result:
         doAssert f.core.includesSubfolders
-        doAssert f.markOf("files.subfolders.note").size.x == 0, "the note stayed"
         if shots.len > 0: doAssert f.savePng(shots / "subfolders.png"))
     click("files.subfolders")
     step("off again", noop, proc (f: FrameInfo): bool =
