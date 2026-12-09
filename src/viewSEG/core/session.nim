@@ -31,7 +31,7 @@
 
 import std/[atomics, math, os, strutils, times]
 import parseSEG
-import correlateview, filesystem, headers, records, sigtypes
+import correlateview, filesystem, headers, records, sigtypes, stationmoves
 
 export headers, records, sigtypes
 
@@ -124,6 +124,8 @@ type
       ## a receiver gather: per trace, its trace number in that file
     gatherLeft: seq[int]
       ## a receiver gather: its traces that get no pick for their offset's unit
+    gatherBases: seq[ReceiverBase] ## a receiver gather: `gatherMoved`
+    gatherScale: seq[float64] ## a receiver gather: `gatherOffsetScale`
 
 proc `=destroy`(h: ViewHold)
 proc `=wasMoved`(h: var ViewHold)
@@ -333,11 +335,14 @@ proc freshGatherKey*(title: string): string =
   title & "\0gathered" & $(derivedKeys.fetchAdd(1, moRelaxed) + 1)
 
 proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[int32];
-    traceOf: seq[int32] = @[]; unitOff: seq[int] = @[]) =
+    traceOf: seq[int32] = @[]; unitOff: seq[int] = @[]; moved: seq[ReceiverBase] = @[];
+    offsetScale: seq[float64] = @[]) =
   ## Marks `s`, made by `newSession` under the path `freshGatherKey(title)`, as a receiver
   ## gather: titled `title`, with no file on disk behind it (its `origin` is its own
   ## key). `sources` are the files its traces were read from and `fileOf` holds, per trace, the
   ## index in `sources` of its file, and `traceOf` (when given) its trace number there.
+  ## `moved` are the receiver fields station moves had replaced when it was made
+  ## (`gatherMoved`), `offsetScale` what `applyFileMoves` takes (`gatherOffsetScale`).
   assert fileOf.len == s.file.len, "a source file is named for each trace"
   assert traceOf.len == 0 or traceOf.len == fileOf.len, "a source trace for each trace"
   s.origin = s.path
@@ -346,6 +351,8 @@ proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[in
   s.gatherFile = fileOf
   s.gatherTrace = traceOf
   s.gatherLeft = unitOff
+  s.gatherBases = moved
+  s.gatherScale = offsetScale
 
 proc markStoredHeaders(facts: var FileFacts) =
   ## Binary and general-header rows are the raw file's. `facts.rows` groups
@@ -480,6 +487,12 @@ func gatherSourceTrace*(s: Session; trace: int): int =
 func gatherUnitOff*(s: Session): lent seq[int] {.inline.} = s.gatherLeft
   ## The traces of a receiver gather that get no pick: their offset is in no unit that can be
   ## told to be the gather's, or a distance of angles (`core/receivergather`).
+func gatherMoved*(s: Session): lent seq[ReceiverBase] {.inline.} = s.gatherBases
+  ## The receiver fields station moves had replaced in a receiver gather's traces when it was
+  ## made, as they were before the moves.
+func gatherOffsetScale*(s: Session): lent seq[float64] {.inline.} = s.gatherScale
+  ## Per trace of a receiver gather, what an offset worked out from its coordinates is
+  ## multiplied by to be in the gather's unit; empty for another session.
 func findsFirstBreaks*(s: Session): bool {.inline.} = not s.derived or s.gathered
   ## Whether the first-break overlay finds the first breaks in this session: a file on disk,
   ## or a receiver gather (its own traces, each from another shot). Not a correlated view.

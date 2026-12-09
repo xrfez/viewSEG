@@ -26,8 +26,13 @@
 ##   gather, and closing the gather forgets its source files and edits; "any component" takes
 ##   every component.
 ## - A full gather opens no later file; a single trace over the byte limit is refused.
-## - The gather's key reaches no file system call, a reopen is refused, a station move leaves
-##   its keys alone, and replacing it says it was closed.
+## - The gather's key reaches no file system call, a reopen is refused, and replacing it says
+##   it was closed.
+## - A station move (every trace, or from a time on) shows in the open gather at once, with no
+##   gather job, and in a file open beside it; taking it away gives the positions and offsets
+##   back, also for a gather made with the move in effect; a move made while a gather is read
+##   reaches it; an offset worked out anew stays in the gather's unit. A header offset the
+##   gather already converted, with no source coordinates, is not scaled again.
 ##
 ## - SEG-Y and SEG-D files of the vibroseis sample listed together give the traces of both
 ##   formats at a station, asked from a trace of either (the SEG-Y code 12 and the SEG-D
@@ -67,7 +72,14 @@
 ## back in the job's reads, "stepAway" ended with a cancelled gather; with the shift taken out, "a
 ## later start was not shifted"; with no survey given, no trace was found; with the look for files
 ## listed twice taken out, 3 traces came, not 2; with the reopen refusal taken out, "a reopen was
-## not refused"; with the join queues' skip of a gather taken out, "a move changed the gather";
+## not refused"; with the gather skipped again where
+## open files take moves (either of the two places), or matched to the survey like a file (either
+## place), "the gather did not take the move"; with a gather's earlier positions not remembered,
+## "the move was not taken back"; with no moves queued for an arriving gather, "the move made
+## during the gather is missing"; with no offset scale, or a survey distance scaled too, "the
+## moved offset is in the wrong unit"; with the replaced offset not converted, or a survey
+## distance converted, "the offset taken back is in the wrong unit"; with a kept offset scaled
+## on a gather move (source coordinates missing), "a kept offset was scaled";
 ## with every interval accepted, the first file's interval set the gather's and the run
 ## overflowed; with the stop flag not set, 150 files were touched; with the single-trace check
 ## taken out, no file said "over the memory limit"; with
@@ -78,7 +90,7 @@
 ## reach the gather; with the gather's bindings not dropped at its close, 2 gathers were bound,
 ## not 1; with no refusal of an import on a gather, "an edit is refused: import edits".
 
-import std/[atomics, locks, os, sequtils, sets, strutils]
+import std/[atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
 import viewSEG/core/[components, cutfile, edits, filesystem, jobs, receivergather, session, state,
   stationmoves, tracerules]
@@ -126,9 +138,10 @@ proc countOpens(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
         touched.incl path
 
 proc shotFile(path: string; record: int64; time: float64; intervalUs = 2000.0;
-    samples = Samples; t0Ms = 0.0; rev1 = false; code = 0) =
+    samples = Samples; t0Ms = 0.0; rev1 = false; code = 0; system = 1'i16; source = false;
+    offset = NaN) =
   ## A record of 30 channels; the sample `i` of channel `ch` is its own number.
-  var opts = SegyOutputOptions(traceSorting: 1, measurementSystem: 1)
+  var opts = SegyOutputOptions(traceSorting: 1, measurementSystem: system)
   if rev1: opts.revision = SegyRevision(major: 1, minor: 0)
   var w = openSeismicWriter(path, opts)
   for ch in 1 .. 30:
@@ -137,6 +150,8 @@ proc shotFile(path: string; record: int64; time: float64; intervalUs = 2000.0;
     k.channel = float64(ch)
     k.srcPoint = 1000.0 + float64(record) # the X record's source
     k.time = time
+    if source: (k.srcX, k.srcY) = (1000.0, 2000.0)
+    if not offset.isNaN: k.offset = offset
     k.t0Ms = t0Ms
     k.traceCode = int16(code)
     (k.intervalUs, k.status) = (intervalUs, tsLive)
@@ -299,6 +314,23 @@ proc sensorRules() =
         doAssert b.kind == ckOther and b.component == 0 and b.family == a.family,
           "a trace that states nothing matched " & pair
     doAssert sensorsMatch(a, a) == (a.kind != ckOther or a.family != sfNotGiven), $a
+
+proc gatherAt(st: AppState): int =
+  for i, s in st.sessions:
+    if s.gathered: return i
+  -1
+
+proc receivers(s: Session): seq[(float64, float64, float64)] =
+  ## Per trace: receiver x, y and the offset.
+  for k in s.file.index.keys: result.add (k.rcvX, k.rcvY, k.offset)
+
+proc moveStation(st: var AppState; x, y: float64; fromTime = NaN; forget = false;
+    origin = coWindow) =
+  ## What the plot's menu (or an agent) sends for the gather's station.
+  st.apply Command(kind: ckStationMove, origin: origin, moveLine: Station.line,
+    movePoint: Station.point,
+    moveX: x, moveY: y, moveHasFrom: not fromTime.isNaN,
+    moveFrom: (if fromTime.isNaN: 0.0 else: fromTime), moveForget: forget)
 
 proc main*() =
   sensorRules()
@@ -464,19 +496,8 @@ proc main*() =
       doAssert st.sayings("no options to reopen") == said + 1, "a reopen was not refused"
       doAssert st.sessions.len == 1 and st.sessions[0].gathered and not keyTouched.load,
         "the gather's key reached the file system"
-      # a station move and a survey update leave the gather's keys as they were
-      var moves = StationMoves()
-      moves.add StationMove(station: stationKey(100, 105, 1), x: 1.0, y: 2.0)
-      st.setStationMoves(moves, coWindow)
-      for _ in 1 .. 3:
-        doAssert st.settle(st.jobs.active.len == 0)
-        sleep 100
-      doAssert st.sessions[0].file.index.keys.mapIt($it) == keys, "a move changed the gather"
-      doAssert not keyTouched.load, "the gather's key reached the file system"
       doAssert st.sayings("Matched Receiver gather") == 0
       setFsHook(nil)
-      st.setStationMoves(StationMoves(), coWindow)
-      doAssert st.settle(st.jobs.active.len == 0)
 
     block replacedSaid:
       let said = st.sayings("The receiver gather 100/105 was closed.")
@@ -890,6 +911,208 @@ proc main*() =
       doAssert lone.settle(lone.jobs.active.len == 0 and lone.sessions.len == 1 and
         lone.sessions[0].gathered), lone.lastSaid
       doAssert lone.sessions[0].len == 5, $lone.sessions[0].len & ": " & lone.lastSaid
+      lone.shutdown()
+
+    block gatherFollows:
+      var mv = initAppState()
+      mv.rememberFilesIn(fx.dir / "config-moves")
+      mv.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
+      doAssert mv.settle(mv.sessions.len == 1 and mv.panel(MainPanel).laidOut)
+      mv.apply Command(kind: ckNewProject, projectPath: fx.dir / "Job moves", dataFolders: @[dir])
+      doAssert mv.settle(mv.inProject and mv.projectOpening.len == 0)
+      let joins = mv.joinReport.serial
+      mv.apply Command(kind: ckJoin, joinFile: mv.sessions[0].id, joinFiles: @[
+        JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+        JoinFile(path: xps, kind: jkSps)])
+      doAssert mv.settle(mv.joinReport.serial > joins and not mv.importing)
+      doAssert mv.settle(mv.project.survey == srLoaded and mv.project.doc.hasStore and
+        mv.project.doc.survey.len == 4 and not mv.oFileRunning and mv.jobs.active.len == 0)
+      mv.apply Command(kind: ckBrowse, paths: @[dir])
+      doAssert mv.settle(not mv.fileList.scanning and mv.fileList.folder == dir)
+      mv.ask()
+      doAssert mv.settle(mv.jobs.active.len == 0 and mv.sessions.len == 1 and
+        mv.sessions[0].gathered), mv.lastSaid
+      let s = mv.sessions[0]
+      let was = s.receivers
+      let times = s.file.index.keys.mapIt(it.time)
+      proc at(x, y: float64): seq[(float64, float64, float64)] =
+        for i, k in s.file.index.keys: result.add (x, y, hypot(x - k.srcX, y - k.srcY))
+      keyTouched.store(false)
+      setFsHook(watchKeys)
+      let gathers = mv.sayings("Gathered ")
+      mv.moveStation(1.0, 2.0)
+      doAssert mv.settle(mv.jobs.active.len == 0 and s.receivers == at(1.0, 2.0)),
+        "the gather did not take the move: " & $s.receivers
+      doAssert mv.sessions[0] == s and mv.sayings("Gathered ") == gathers, "it was gathered again"
+      mv.moveStation(1.0, 2.0, forget = true)
+      doAssert mv.settle(mv.jobs.active.len == 0 and s.receivers == was),
+        "the move was not taken back: " & $s.receivers
+      # from a record on: the traces from that time take it, the earlier ones keep theirs
+      let moved = at(3.0, 4.0)
+      var want = was
+      for i, t in times:
+        if t >= times[2]: want[i] = moved[i]
+      doAssert want != was and want != moved
+      mv.moveStation(3.0, 4.0, fromTime = times[2])
+      doAssert mv.settle(mv.jobs.active.len == 0 and s.receivers == want),
+        "the gather did not take the dated move: " & $s.receivers
+      doAssert not keyTouched.load, "the gather's key reached the file system"
+      doAssert mv.sayings("Matched Receiver gather") == 0
+      setFsHook(nil)
+
+      block agentMove:
+        # (the dated move still holds from its time on)
+        mv.useLiveAgentLevel(alKeep)
+        var both = want
+        let undated = at(9.0, 10.0)
+        for i, t in times:
+          if t < times[2]: both[i] = undated[i]
+        doAssert both != want
+        mv.moveStation(9.0, 10.0, origin = coAgent)
+        doAssert mv.settle(mv.jobs.active.len == 0 and s.receivers == both),
+          "the gather did not take an agent's move: " & $s.receivers
+        mv.moveStation(9.0, 10.0, forget = true, origin = coAgent)
+        doAssert mv.settle(mv.jobs.active.len == 0 and s.receivers == want), $s.receivers
+
+      block gatheredWithTheMove:
+        # a gather made with the move in effect gives the survey's positions back without it
+        mv.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
+        doAssert mv.settle(mv.sessions.len == 1 and not mv.sessions[0].gathered and
+          mv.jobs.active.len == 0)
+        mv.ask()
+        doAssert mv.settle(mv.jobs.active.len == 0 and mv.sessions.len == 1 and
+          mv.sessions[0].gathered), mv.lastSaid
+        doAssert mv.sessions[0].receivers == want, $mv.sessions[0].receivers
+        mv.moveStation(3.0, 4.0, fromTime = times[2], forget = true)
+        doAssert mv.settle(mv.jobs.active.len == 0 and mv.sessions[0].receivers == was),
+          "the move was not taken back: " & $mv.sessions[0].receivers
+
+      block fileBeside:
+        # a file open beside the gather, and the gather, follow one move
+        let side = mv.addPanel()
+        mv.apply Command(kind: ckShowFile, panel: side, path: paths[1])
+        doAssert mv.settle(mv.sessions.len == 2 and mv.jobs.active.len == 0), mv.lastSaid
+        let g = mv.gatherAt
+        let f = mv.sessions[1 - g]
+        mv.moveStation(5.0, 6.0)
+        doAssert mv.settle(mv.jobs.active.len == 0 and f.file.index.keys[4].rcvX == 5.0 and
+          mv.sessions[g].file.index.keys.allIt(it.rcvX == 5.0 and it.rcvY == 6.0)),
+          "the gather did not take the move: " & $mv.sessions[g].receivers
+        mv.moveStation(5.0, 6.0, forget = true)
+        doAssert mv.settle(mv.jobs.active.len == 0 and mv.sessions[g].receivers == was and
+          f.file.index.keys[4].rcvX != 5.0), "the move was not taken back"
+
+      block movedWhileGathering:
+        mv.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
+        doAssert mv.settle(mv.jobs.active.len == 0 and mv.gatherAt < 0), mv.lastSaid
+        gate.close()
+        reached.store(false)
+        setFsHook(holdOpen)
+        # (paths[1] is open beside: the gather opens it again)
+        mv.ask()
+        doAssert waitUntil(reached.load), "the job did not reach its file"
+        mv.moveStation(7.0, 8.0)
+        gate.open
+        doAssert mv.settle(mv.jobs.active.len == 0 and mv.gatherAt >= 0 and
+          mv.sessions[mv.gatherAt].file.index.keys.allIt(it.rcvX == 7.0)),
+          "the move made during the gather is missing"
+        setFsHook(nil)
+        mv.moveStation(7.0, 8.0, forget = true)
+        doAssert mv.settle(mv.jobs.active.len == 0 and
+          mv.sessions[mv.gatherAt].receivers == was), "the move was not taken back"
+      mv.shutdown()
+
+    block movedOffsetUnit:
+      # one file of three in feet. Sources from the headers: an offset worked out anew is
+      # converted to the gather's metres, as is the one taken back. Sources from the survey (a
+      # fourth file keeps its own, so the gather is in metres): the distance between the
+      # survey's positions is not converted
+      for fromHeaders in [true, false]:
+        let headerSources = fromHeaders # (a copy the procs below can capture)
+        let mixed = fx.dir / ("unit-shots-" & $headerSources)
+        createDir(mixed)
+        let files = [mixed / "a.sgy", mixed / "b.sgy", mixed / "c.sgy"]
+        for i, p in files:
+          shotFile(p, i + 1, Time0 + float64(i), system = (if i == 2: 2'i16 else: 1'i16),
+            source = headerSources)
+        if not headerSources:
+          shotFile(mixed / "d.sgy", 4, Time0 + 3.0, source = true)
+        let count = if headerSources: 3 else: 4
+        var lone = initAppState()
+        lone.rememberFilesIn(fx.dir / ("config-units-" & $headerSources))
+        lone.apply Command(kind: ckShowFile, panel: MainPanel, path: files[0])
+        doAssert lone.settle(lone.sessions.len == 1 and lone.panel(MainPanel).laidOut)
+        lone.apply Command(kind: ckJoin, joinFile: lone.sessions[0].id, joinFiles: @[
+          JoinFile(path: sps.r, kind: jkSps), JoinFile(path: xps, kind: jkSps)] &
+          (if headerSources: @[] else: @[JoinFile(path: sps.s, kind: jkSps)]))
+        doAssert lone.settle(not lone.importing and lone.jobs.active.len == 0)
+        lone.apply Command(kind: ckBrowse, paths: @[mixed])
+        doAssert lone.settle(not lone.fileList.scanning and lone.fileList.folder == mixed)
+        proc gatherNow() =
+          lone.apply Command(kind: ckShowFile, panel: MainPanel, path: files[0])
+          doAssert lone.settle(lone.jobs.active.len == 0 and lone.gatherAt < 0)
+          lone.ask()
+          doAssert lone.settle(lone.jobs.active.len == 0 and lone.gatherAt >= 0), lone.lastSaid
+        gatherNow()
+        var s = lone.sessions[lone.gatherAt]
+        let was = s.receivers
+        var metres: array[4, float64]
+        proc expect() =
+          for i, k in s.file.index.keys:
+            metres[i] = hypot(3000.0 - k.srcX, 4000.0 - k.srcY)
+          if headerSources: metres[2] *= 0.3048 # (c.sgy's, from its own coordinates in feet)
+        proc offsets(s: Session): bool =
+          for i in 0 ..< s.len:
+            if abs(s.file.index.keys[i].offset - metres[i]) > 1e-6: return false
+          s.len == count
+        lone.moveStation(3000.0, 4000.0)
+        doAssert lone.settle(lone.jobs.active.len == 0 and s.file.index.keys[2].rcvX == 3000.0),
+          lone.lastSaid
+        expect()
+        doAssert s.offsets, "the moved offset is in the wrong unit: " & $s.receivers
+        gatherNow() # (gathered with the move in effect)
+        s = lone.sessions[lone.gatherAt]
+        doAssert s.offsets, $s.receivers
+        lone.moveStation(3000.0, 4000.0, forget = true)
+        doAssert lone.settle(lone.jobs.active.len == 0 and s.file.index.keys[2].rcvX != 3000.0)
+        for i in 0 ..< count:
+          doAssert abs(s.receivers[i][2] - was[i][2]) < 1e-6,
+            "the offset taken back is in the wrong unit: " & $s.receivers & " was " & $was
+        lone.shutdown()
+
+    block keptOffset:
+      # Metres gather, feet file, source X/Y missing: the header offset is already in metres.
+      # A move must leave it. Seen to fail first with the scale applied to an offset
+      # deriveGeometry did not write: "a kept offset was scaled".
+      let mixed = fx.dir / "kept-offset"
+      createDir(mixed)
+      let path = mixed / "feet.sgy"
+      shotFile(path, 1, Time0, system = 2'i16, offset = 100.0)
+      var lone = initAppState()
+      lone.rememberFilesIn(fx.dir / "config-kept-offset")
+      lone.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert lone.settle(lone.sessions.len == 1 and lone.panel(MainPanel).laidOut)
+      lone.apply Command(kind: ckJoin, joinFile: lone.sessions[0].id, joinFiles: @[
+        JoinFile(path: sps.r, kind: jkSps), JoinFile(path: xps, kind: jkSps)],
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert lone.settle(not lone.importing and lone.jobs.active.len == 0)
+      lone.apply Command(kind: ckBrowse, paths: @[mixed])
+      doAssert lone.settle(not lone.fileList.scanning and lone.fileList.folder == mixed)
+      lone.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert lone.settle(lone.jobs.active.len == 0 and lone.gatherAt < 0)
+      lone.ask()
+      doAssert lone.settle(lone.jobs.active.len == 0 and lone.gatherAt >= 0), lone.lastSaid
+      let s = lone.sessions[lone.gatherAt]
+      doAssert s.len == 1, "gathered " & $s.len & ": " & lone.lastSaid
+      let k0 = s.file.index.keys[0]
+      doAssert k0.srcX.isNaN and k0.srcY.isNaN, "the source was placed: " & $k0.srcX
+      doAssert abs(s.gatherOffsetScale[0] - 0.3048) < 1e-6, "scale " & $s.gatherOffsetScale[0]
+      doAssert abs(k0.offset - 30.48) < 1e-3, "before the move: " & $k0.offset
+      lone.moveStation(3000.0, 4000.0)
+      doAssert lone.settle(lone.jobs.active.len == 0 and s.file.index.keys[0].rcvX == 3000.0),
+        "the position did not move: " & $s.file.index.keys[0].rcvX
+      doAssert abs(s.file.index.keys[0].offset - 30.48) < 1e-3,
+        "a kept offset was scaled: " & $s.file.index.keys[0].offset
       lone.shutdown()
 
     block cutShortWhileRead:

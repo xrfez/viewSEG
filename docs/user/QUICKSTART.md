@@ -2383,8 +2383,16 @@ shows that file's edits as they are kept now. A file whose edits are for this se
 keeps its part of that step; if the write is refused, that file's step is taken back too.
 When the records database cannot be opened, the edit is kept for this session only, as an edit
 made in a file. An agent's edit on a gather, as on a file, is written to the records database at
-agent level keep or write; at change it is for this session only. Station moves, auxiliary
-marks and **Treat as** are not made on a gather: show the file itself for those.
+agent level keep or write; at change it is for this session only. Auxiliary marks and
+**Treat as** are not made on a gather: show the file itself for those.
+
+**Move this station** works on a gather as on a file ([Station moves](#station-moves)), and the
+open gather shows the move at once: its traces' receiver positions change without
+gathering again, and so does a move made on a file while the gather is open. An offset worked
+out from the coordinates is brought into the gather's unit; one already converted, with no
+source placed, stays as it is. A move has no undo: remove it, or move the station again. *To the position in this trace's headers* is dim on a
+gather and says it is not offered there (show the file itself for it), and the fields of the
+traces' headers in the Headers window stay as they were written when the gather was made.
 
 **First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces
 are picked and judged as one record, as a shot record's are, because by reciprocity the first

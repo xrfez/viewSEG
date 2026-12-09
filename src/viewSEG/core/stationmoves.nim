@@ -24,9 +24,9 @@
 ##
 ## `applyFileMoves` puts the list onto an open file's keys, after the header
 ## or survey position already there, and recomputes offset and midpoint
-## (`deriveGeometry`). It remembers the receiver fields it replaced, so a
-## later call with those and an empty list puts them back. It never writes
-## the file.
+## (`deriveGeometry`) when both ends are placed. It remembers the receiver
+## fields it replaced, so a later call with those and an empty list puts them
+## back. It never writes the file.
 
 import std/[algorithm, math, options]
 import parseSEG
@@ -57,9 +57,11 @@ type OwnPositionKind* = enum
   opNotRead ## the header was not read: `why` says
   opGiven   ## the header gives a position
 
-func ownPositionTip*(kind: OwnPositionKind; why, station: string): string =
+func ownPositionTip*(kind: OwnPositionKind; why, station: string; onGather = false): string =
   ## What the "header position" choice says when it offers no position, of `station` (words
-  ## naming it): the header gives none, is not read yet, or was not read for `why`.
+  ## naming it): the header gives none, is not read yet, or was not read for `why`. On a
+  ## receiver gather (`onGather`) the choice is not offered.
+  if onGather: return "Not offered on a receiver gather: show the file itself."
   case kind
   of opNotRead: "This trace's header was not read: " & why & ". The position can be typed " &
     "with \"Move this station\"."
@@ -287,7 +289,7 @@ func marksRemain(file: SeismicFile): bool =
     if groups.card > 0: return true
 
 proc applyFileMoves*(file: var SeismicFile; moves: StationMoves; bases: var seq[
-    ReceiverBase]): int =
+    ReceiverBase]; offsetScale: openArray[float64] = []): int =
   ## Puts `bases` back into `file`'s keys, then applies `moves` over the
   ## receiver positions now there. A trace a move touches is left in `bases`
   ## as it was before that move, so a later call with those bases and an
@@ -295,6 +297,12 @@ proc applyFileMoves*(file: var SeismicFile; moves: StationMoves; bases: var seq[
   ## changes, and marks the file joined when a move changed keys, so the
   ## cache is not written as the file's own. Never writes the file. Returns
   ## how many traces changed. A file without keys is left alone, `bases` included.
+  ##
+  ## `offsetScale`, when given, is per trace what an offset `deriveGeometry` has
+  ## just written from the trace's coordinates is multiplied by (a receiver
+  ## gather's offsets are in one unit). An offset left as the gather converted
+  ## it, a source or receiver not placed, is not scaled again. The distance
+  ## between two survey positions is left as it is.
   if not file.hasKeys: return 0
   var entry: seq[ReceiverBase] = @[]
   for b in bases:
@@ -307,8 +315,12 @@ proc applyFileMoves*(file: var SeismicFile; moves: StationMoves; bases: var seq[
     let pre = snap(file, t)
     let before = file.traceKeys(t)
     if applyMoves(moves, file.mindex.keys[t]):
+      let wroteOffset = file.mindex.keys[t].hasSourceXY and file.mindex.keys[t].hasReceiverXY
       file.mindex.keys[t].deriveGeometry(overwrite = true)
       file.mindex.markJoined(t, changedGroups(before, file.traceKeys(t)))
+      if t < offsetScale.len and wroteOffset and
+          not ({jgSourceXy, jgReceiverXy} <= file.index.joinedGroups(t)):
+        file.mindex.keys[t].offset *= offsetScale[t]
       next.add pre
       touched.add t
   var changed = 0

@@ -2,8 +2,9 @@
 ## the trace's own headers give (offered when that differs from the position in
 ## force), put it at a position typed in a small dialog (from this trace's time on, or for
 ## every trace), and take its moves away. A click sends `ckStationMove`; the header position
-## is read off the UI thread by `ckOwnPosition`, sent when the menu opens. A move is kept in
-## the project and never written into a survey or seismic file.
+## is read off the UI thread by `ckOwnPosition`, sent when the menu opens. On a receiver gather
+## that choice stays dim and says it is not offered. A move is kept in the project and never
+## written into a survey or seismic file.
 
 import std/[math, options, sequtils, strutils]
 from ../../core/numbertext import parseFloatGuarded
@@ -31,12 +32,15 @@ type
     x, y, elev: array[32, char]
     note: array[128, char]
 
-proc tip(text: string) =
+proc tip(text: string; marks: ptr Marks = nil; markName = "") =
+  ## The last item's tooltip, wrapped. Shown on a disabled item too. `markName`, when given,
+  ## is marked while the tooltip is open, with the tip's text after ":".
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetFontSize() * 30)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
+    if not marks.isNil and markName.len > 0: marks[].mark(markName & ":" & text)
     igEndTooltip()
 
 proc fill[N: static int](buf: var array[N, char]; text: string) =
@@ -84,6 +88,8 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
   let inForce = (x: keys.rcvX, y: keys.rcvY)
   let own = st.ownPositionOf(under)
   let ownState = st.ownPositionState(under)
+  let traced = st.findTrace(under)
+  let onGather = traced >= 0 and st.sessions[traced].gathered
   let d = if own.isSome: hypot(own.get.x - inForce.x, own.get.y - inForce.y) else: NaN
   let units = st.headerUnitsProblem(under)
   let far = own.isSome and st.headerMoveOffered(d)
@@ -125,9 +131,9 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
           "survey's elevation stays." & (if dated: " A move of this station from a time " &
           "on is kept: the traces from that time on keep that position." else: "")
         elif units.len > 0: "Not offered: " & units & "."
-        elif own.isNone: ownPositionTip(ownState.kind, ownState.why, word)
+        elif own.isNone: ownPositionTip(ownState.kind, ownState.why, word, onGather)
         else: "This trace's header agrees with the position in force for " & word &
-          " (the same position).")
+          " (the same position).", addr marks, "plot.menu.stamove.header.tip")
     if igMenuItem_Bool(TypedItem, nil, byTyped, true): askDialog()
     marks.mark("plot.menu.stamove.dialog")
     tip("Say where " & word & " sits: every trace of it, or from this trace's time on")

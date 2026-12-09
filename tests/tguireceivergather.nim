@@ -11,7 +11,9 @@
 ## Source file column left out, "the Source file column is not drawn"; with the refusal of
 ## `editTraces` put back (every gather edit refused), "the gather's edit was not made in its
 ## file"; with the killed
-## trace left out of the gather (as before it was kept), "the gather has 2 traces, not 3".
+## trace left out of the gather (as before it was kept), "the gather has 2 traces, not 3". With
+## the header-position choice on a gather still saying the header is being read, "the header tip
+## still says it is being read".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves rcvgather-menu.png and rcvgather-shown.png there.
@@ -169,7 +171,40 @@ proc main*() =
           for e in f.core.log:
             if "Edited on the receiver gather" in e.text: said = true
           if not said: problem = "the gather's edit was not made in its file"
-          f.stop()
+          else:
+            f.moveMouse(vec2(4, 4))
+            next 20
+      of 20:
+        # the menu closed on the click: the pointer is in the corner, so put it back on the
+        # trace and open the menu again
+        if wait == 1: f.moveMouse(at)
+        f.rightClick(at)
+        if wait > 8 and f.markOf("plot.menu.kill").size.x > 0:
+          if f.markOf("plot.menu.stamove").size.x == 0:
+            problem = "the station move row is not in the gather's trace menu"
+          else: next 21
+      of 21:
+        let row = f.markOf("plot.menu.stamove")
+        if row.size.x == 0: next 20
+        elif f.markOf("plot.menu.stamove.header").size.x == 0:
+          if wait == 1 or wait mod 12 == 1: f.moveMouse(row.centre)
+        else: next 22
+      of 22:
+        let item = f.markOf("plot.menu.stamove.header")
+        if item.size.x == 0: next 21
+        else:
+          if wait == 1: f.moveMouse(item.centre)
+          var tip = ""
+          for n in f.markNames("plot.menu.stamove.header.tip:"): tip = n
+          if tip.len > 0:
+            if "not offered on a receiver gather" notin tip.toLowerAscii:
+              problem = "the header tip says " & tip
+            elif "still being read" in tip:
+              problem = "the header tip still says it is being read"
+            else:
+              f.moveMouse(vec2(4, 4))
+              next 23
+      of 23: f.stop()
       else: f.stop()
       if overdue(wait, 600, since) and problem.len == 0:
         problem = "stopped at stage " & $stage
@@ -180,7 +215,7 @@ proc main*() =
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert problem.len == 0, problem
-    doAssert stage == 8, "stopped at stage " & $stage
+    doAssert stage == 23, "stopped at stage " & $stage
     echo "tguireceivergather: done"
 
 when isMainModule:
