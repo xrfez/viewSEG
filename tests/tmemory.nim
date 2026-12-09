@@ -146,6 +146,7 @@ proc main*() =
         processing: Processing(band: pbLowCut, f1: 8, f2: 16), filterPlace: fpAfter)
       st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[st.base + 16], on: true,
         ms: 4.0)
+      st.agentLevel = alChange # (from keep up an agent's edit is remembered)
       st.edit(teKilled, 7, by = coAgent)
       doAssert st.panel(MainPanel).layers[0].reversed and st.editsOf(0).has(teKilled, 7)
       doAssert st.written
@@ -336,6 +337,7 @@ proc main*() =
       var st = start(config)
       st.openFile(b)
       doAssert st.editsOf(0).has(teKilled, 3)
+      st.agentLevel = alChange
       st.edit(teKilled, 6, by = coAgent)
       let csv = fx.dir / "agent.csv"
       st.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: csv)

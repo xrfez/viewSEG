@@ -21,9 +21,9 @@
 ## (`writeOps`, `Request.whole`): another program's write to any of the files first refuses the
 ## whole edit, nothing written, and the step is taken back in every file (`taken`), a file
 ## whose edits are for this session only included. A file that has no content in the records
-## database yet gets one in the same request. An agent's edit is not written, as an agent's edit
-## of one file is not (`keeps` is the window only). With the records database unavailable, the
-## edits are kept for this session only, as for a file edited alone.
+## database yet gets one in the same request. An agent's edit is written from level keep up and not
+## at change, as an agent's edit of one file is (`state.stores`). With the records database
+## unavailable, the edits are kept for this session only, as for a file edited alone.
 ##
 ## Reverse polarity of all traces on a gather reverses every gathered trace in its own file
 ## (a trace's own reversal, so that it shows reversed whatever its file's reverse-all); Clear all
@@ -33,6 +33,9 @@ import std/[options, os, sets, tables, times]
 import ../[command, edits, identity, processing, session]
 import ../records/[queries, storeprotocol]
 import ./gathersources
+
+const AgentSessionEdit* = "below agent level keep an agent's change is not remembered"
+  ## why a trace edit just made is for this session only, as a message of it says
 
 type
   SourceFacts* = object
@@ -99,7 +102,7 @@ type
     gather: string
     tag: int
     act: Act
-    keep: bool             ## kept with the files; an agent's step is not written
+    keep: bool             ## kept with the files; a step not kept is not written
     files: seq[WriteEntry] ## every file of the step, written or not
     entries: seq[WriteEntry]
 
@@ -395,7 +398,7 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
   ge.history[key] = h
   result = "Edited on the receiver gather: " & step.said & " (Edit > Undo on the gather takes " &
     "it back in every file)."
-  if not keep: result.add " For this session only: an agent's change is not remembered."
+  if not keep: result.add " For this session only: " & AgentSessionEdit & "."
 
 proc writeOps*(ge: GatherEdits; paths: seq[string]; looks: openArray[SourceLook];
     keys: openArray[string]; opened: openArray[OpenedWrite]; edits: Table[string, FileEdits];
@@ -406,7 +409,7 @@ proc writeOps*(ge: GatherEdits; paths: seq[string]; looks: openArray[SourceLook]
   ## it is open in this run (`okSession` for one that is not open). A file whose edits are for
   ## this session only gets no write; one with no content gets it made with its edits. A file
   ## whose kept edits are unchanged since they were last written is left out, so a write does
-  ## not bump the revision another viewSEG read. The caller sends nothing for an agent's step.
+  ## not bump the revision another viewSEG read. The caller sends nothing for a step not kept.
   let now = nsOf(getTime())
   var want = initHashSet[string]()
   for p in paths: want.incl p
@@ -460,8 +463,8 @@ func writing*(ge: GatherEdits; id: RequestId): bool {.inline.} =
   uint64(id) in ge.writes
 
 func writesKept*(ge: GatherEdits): bool {.inline.} =
-  ## Whether the step `ask` made last is kept with the files. An agent's is not, and is not
-  ## written, as an agent's edit of one file is not (`keeps` is the window only).
+  ## Whether the step `ask` made last is kept with the files (its `keep`): one that is not
+  ## (an agent's below level keep) is not written.
   ge.made.keep
 
 func writesSent*(ge: GatherEdits): int {.inline.} =

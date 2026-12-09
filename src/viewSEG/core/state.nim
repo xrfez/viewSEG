@@ -4134,7 +4134,7 @@ func keeps*(origin: CommandOrigin): bool {.inline.} =
   ## next run (settings, recent files and folders, window arrangement): a
   ## window's changes do; an agent's are for the session. Keep-level map
   ## filters, report and noise options are applied as window changes and are saved.
-  ## The one place that decides.
+  ## Trace edits go by the agent's level (`stores`).
   origin == coWindow
 
 proc takeSettings(state: var AppState; s: sink Settings) =
@@ -6797,7 +6797,7 @@ proc endMemoryWork(state: var AppState; job: JobInfo): bool =
 
 proc exportEdits(state: var AppState; cmd: Command) =
   ## `ckExportEdits`: the edits kept of the file `cmd.panel` shows (what
-  ## its memory holds: an agent's edits, for the session only, are left
+  ## its memory holds: edits shown for the session only are left
   ## out, and said), written to `cmd.listPath` (CSV when it ends in
   ## `.csv`, else NIF) by a job that adds each trace's record and channel
   ## from the keys, then the disk thread.
@@ -8655,8 +8655,8 @@ proc editGather(state: var AppState; cmd: Command; i, k: int) =
   ## An edit asked on receiver gather `sessions[i]` (shown in `panels[k]`): made now in its
   ## source files (`gatheredits.ask`), or refused with words. A kept edit goes to the records
   ## database in ONE request, each file open in this run bound as for its own write.
-  ## An agent's edit is not written (`keeps` is the window only). A file whose kept edits are
-  ## unchanged since they were last written is left out of the request.
+  ## An agent's edit is kept from level keep up (`stores`), at change not written. A file whose
+  ## kept edits are unchanged since they were last written is left out of the request.
   let looks = state.gatherSources.sourcesOf(state.sessions[i].path)
   var facts: seq[SourceFacts]
   var keys, paths: seq[string]
@@ -8668,8 +8668,8 @@ proc editGather(state: var AppState; cmd: Command; i, k: int) =
   let dt = if state.panels[k].laidOut and not state.panels[k].layout.noInterval:
     state.panels[k].layout.dtMs else: 0.0
   var refused: bool
-  var said = state.gatherEdits.ask(cmd, state.sessions[i], looks, facts, dt, keeps(cmd.origin),
-    keys, state.edits, paths, refused)
+  var said = state.gatherEdits.ask(cmd, state.sessions[i], looks, facts, dt,
+    stores(cmd.origin, knKeep, state.agentLevel), keys, state.edits, paths, refused)
   if refused:
     if said.len > 0: state.ignore(cmd, said)
     return
@@ -14191,9 +14191,9 @@ proc goToGather(state: var AppState; cmd: Command) =
 proc editTraces(state: var AppState; cmd: Command) =
   ## `ckEdit`, `ckReverseAll`, `ckUndoEdit`, `ckRedoEdit`, `ckClearEdits`
   ## on the file `cmd.panel` shows: a step of its history, kept with the
-  ## file when `keeps(cmd.origin)` (an agent's is shown for the session
-  ## only); the panels that show a gather the step touches make their
-  ## view's tiles again.
+  ## file when `stores` (an agent's from level keep up; at change it is for
+  ## the session only); the panels that show a gather the step touches make
+  ## their view's tiles again.
   let k = state.findPanel(cmd.panel)
   let i = if k >= 0: state.shownFile(k) else: -1
   if k < 0:
@@ -14208,7 +14208,7 @@ proc editTraces(state: var AppState; cmd: Command) =
     state.editGather(cmd, i, k)
     return
   if state.refusesEdits(cmd, s.diskPath): return
-  let keep = keeps(cmd.origin)
+  let keep = stores(cmd.origin, knKeep, state.agentLevel)
   var changed = EditStep()
   var said = ""
   template e: untyped = state.edits.mgetOrPut(state.keyOf(s.path), FileEdits())
@@ -14299,7 +14299,7 @@ proc editTraces(state: var AppState; cmd: Command) =
   else: discard
   if said.len > 0:
     state.log.add(sevInfo, s.name, said & (if keep or changed.kind == skNone: ""
-      else: " (For this session only: an agent's change is not remembered with the file.)"))
+      else: " (For this session only: " & AgentSessionEdit & " with the file.)"))
   if changed.kind != skNone:
     state.editsChanged(s.diskPath, changed)
 

@@ -459,6 +459,8 @@ proc main*() =
     # (for the session only) has a "*", and the user's kill an agent undid
     # (remembered, back at the next run) is in brackets
     proc agentKill(f: FrameInfo) =
+      # at change an agent's edit is for the session; from keep up it is remembered
+      f.apply Command(kind: ckAgentLevel, agentLevel: alChange)
       f.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[f.traceOf(5)],
         on: true, origin: coAgent)
     step("an agent's kill", agentKill, proc (f: FrameInfo): bool = true)

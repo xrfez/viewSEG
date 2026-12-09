@@ -987,7 +987,8 @@ each opened file queued to be matched (`followProject`).
   they are, not transformed.
 - **What an agent's commands keep:** as for everything else, an agent's changes are for
   the session unless the level admits a keep. It may open and close
-  projects. Its trace edits, presets, filters and survey imports are not written
+  projects. At keep and write its trace edits are remembered with the file, as the user's are;
+  at change they are not. Its presets, filters and survey imports are not written
   into a project. `project folder` and `project crs` are offered at keep and change only
   the project document, and its shot table may be cleared, imported into
   or edited at keep. `update survey`, which writes the survey the project keeps, stays

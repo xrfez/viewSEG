@@ -924,7 +924,8 @@ type
     ## Where a command came from: what normally decides whether its changes
     ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckReportOptions`,
     ## `ckNoiseOptions`, `ckHeadersOptions`, `ckShotLogOptions` and
-    ## `ckComponentColours` are saved like window changes.
+    ## `ckComponentColours` are saved like window changes, and an agent's trace edits
+    ## are kept from level keep up.
     coWindow = "a window"
       ## the user, in a window: saved as before
     coAgent = "agent control"

@@ -2380,8 +2380,8 @@ written, the edit is taken back in every file, and Messages names that file; the
 shows that file's edits as they are kept now. A file whose edits are for this session only
 keeps its part of that step; if the write is refused, that file's step is taken back too.
 When the records database cannot be opened, the edit is kept for this session only, as an edit
-made in a file. An agent's edit on a gather, as on a file, is for this session only and is not
-written to the records database, at every agent level. Station moves, auxiliary
+made in a file. An agent's edit on a gather, as on a file, is written to the records database at
+agent level keep or write; at change it is for this session only. Station moves, auxiliary
 marks and **Treat as** are not made on a gather: show the file itself for those.
 
 **First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces
@@ -2895,7 +2895,8 @@ and its edits are back, as Messages says. A copy with one byte changed is anothe
 and gets none. They are kept in `files/` in the settings folder, one small file per data
 file; the data file itself is never changed. What you undo and redo is for this run
 only: the next run starts with the edits as you left them, and nothing to undo. Edits an
-AI agent makes through agent control are not remembered.
+AI agent makes through agent control are remembered like yours at agent level keep or write
+(Edit > Undo takes them back); at change they are for this session only.
 
 **Edit > File memory...** lists what is remembered: each file's name when you last saw
 it, when you last opened it, what is kept, its size, the entry's size, and whether the

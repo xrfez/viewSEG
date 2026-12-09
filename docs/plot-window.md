@@ -112,7 +112,7 @@
   on a correlation-only CF/CP badge opens the header menu. A right-click
   elsewhere on the header is still the header's menu.
   What the row shows but viewSEG does not remember, an edit made through agent control
-  for the session only, has a **\*** after it (**K\***; its bar an outline); an edit
+  at level change (for the session only), has a **\*** after it (**K\***; its bar an outline); an edit
   remembered but hidden for the session (an agent undid your kill: it comes back at the
   next run) is in brackets, in the dim text colour: **(K)**.
   A right click on the header (its rows of values, or their names left of the plot)
@@ -2060,8 +2060,9 @@ paths in a run (a copy, a hard or a symbolic link) has one set of edits, those m
 each path kept: at once when the two are one content remembered, or their size, ends and
 modification time agree, otherwise once both are hashed whole; Messages says so. When the
 records database cannot be opened, Messages says so once and edits are kept for the session
-only. Edits an agent makes through agent control are shown for the session only
-(docs/agent-control.md), marked so in the row of edits.
+only. Trace edits an agent makes through agent control are remembered like yours at level keep
+or write; at change they are shown for the session only (docs/agent-control.md), marked so in the
+row of edits.
 
 **Edit > File memory...** says where what is remembered is kept (the open project's working
 database and its file on this computer, never in the project folder, which holds only the

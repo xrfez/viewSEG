@@ -1245,8 +1245,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   file's open to its reopen after another program changed it, an import's to the
   settings read. A Fixed gain's amplitude taken from the data is kept only when the kept
   settings wait for one too. The arrangement an agent reports (`ckLayout`) is not saved.
-  An agent's trace edits are shown and never remembered with the file: `FileEdits` keeps
-  the lists as shown and as kept, and a step reaches what is kept when `keeps` says so.
+  An agent's trace edits are remembered with the file from level keep up and only shown at
+  change: `FileEdits` keeps the lists as shown and as kept, and a step reaches what is kept
+  when `stores` says so.
   `tagentsession` lists every setting the settings file holds and the agent command that
   reaches each for the session, if any: a new setting fails it until it is decided on.
 - **What is remembered about a file** (`core/identity`, `core/records`, `core/memoryjobs`,
@@ -2106,7 +2107,7 @@ the polarity of all traces before and after); `ckUndoEdit` takes the newest back
 keeps it for `ckRedoEdit`; a new change drops the steps undone; `ckClearEdits` and an
 import are steps too; at most `MaxSteps` (1000) a file. The history is the session's: it
 is not saved. The lists come twice, as shown and as kept: a step reaches what is kept
-only when its command `keeps` (a window's: an agent's edits are shown, not remembered),
+only when `stores` says so (a window's, or an agent's from level keep up; at change shown only),
 and an undo or a redo by the user applies the step's additions and removals to what is
 kept as well. Header edits are a patch, undone by removing an entry; views have "back".
 

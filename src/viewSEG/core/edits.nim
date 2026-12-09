@@ -36,7 +36,7 @@
 ## **Shown and kept.** The lists come twice: those shown (what the plot
 ## draws) and those kept, what the user made by hand and the file's memory
 ## holds. Each change says whether it is kept (`keep`: a change an agent
-## makes is shown for the session only); a step given or taken back by a
+## below level keep makes is shown for the session only); a step given or taken back by a
 ## kept command reaches both, so an agent's change undone or made again by
 ## the user is then kept as shown. Where an agent's change has made the two
 ## differ, a step says what it does to each (a user's kill of a selection

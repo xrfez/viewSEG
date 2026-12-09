@@ -292,7 +292,7 @@ proc module(dir: string) =
     let w = ge2.taken(ans, edits2, parked, said2)
     doAssert w.refused and "f0.sgy" in said2, said2
     doAssert not edits2[paths[1]].has(teExcluded, t1), "the session-only file is taken back too"
-  block agentNotKept:
+  block sessionStepNotKept:
     var ge2 = GatherEdits()
     var edits2 = initTable[string, FileEdits]()
     changed.setLen 0
@@ -476,6 +476,82 @@ proc onGather(st: var AppState; g: Session; edit: TraceEdit; on: bool; names: op
 
 proc lastText(st: AppState): string = st.log[st.log.len - 1].text
 
+proc agentLevels(fx: Fixtures) =
+  ## Each trace edit on one file and on a receiver gather, by the window and by an agent at
+  ## change, keep and write: kept with the files from keep up (and a later run shows it), for
+  ## this session only at change. Seen to fail with each of the gates of `state.editTraces`
+  ## and `state.editGather` set back to `keeps(cmd.origin)`.
+  let dir = fx.dir / "level-shots"
+  createDir(dir)
+  let (a, b, d) = (dir / "a-shot1.sgy", dir / "b-shot2.sgy", dir / "d-shot5.sgy")
+  shotFile(a, 1, Time0 + 300)
+  shotFile(b, 2, Time0 + 200)
+  shotFile(d, 5, Time0 + 400)
+  for (origin, level) in [(coWindow, alChange), (coAgent, alChange), (coAgent, alKeep),
+      (coAgent, alWrite)]:
+    let kept = origin == coWindow or level >= alKeep
+    for onTheGather in [false, true]:
+      let who = $origin & " at " & $level & (if onTheGather: " on a gather" else: " on a file")
+      let cfg = fx.dir / ("config-level-" & $origin & $level & $onTheGather)
+      var st = start(cfg)
+      st.useLiveAgentLevel(level)
+      var base = 0
+      var edited: seq[int] = @[]
+      var g: Session = nil
+      if onTheGather:
+        st.openFile(d)
+        st.joinSurvey(fx)
+        g = st.gather(dir)
+        doAssert st.settle(st.panel(MainPanel).laidOut), who & ": the gather is not laid out"
+        edited = @[g.base + g.indexOf("a-shot1.sgy"), g.base + g.indexOf("b-shot2.sgy")]
+      else:
+        st.openFile(a)
+        base = st.sessions[^1].base
+        edited = @[base + AtStation]
+      let steps = @[
+        Command(kind: ckEdit, edit: teKilled, edited: edited, on: true),
+        Command(kind: ckEdit, edit: teReversed, edited: edited, on: true),
+        Command(kind: ckEdit, edit: teExcluded, edited: edited, on: true),
+        Command(kind: ckOwnFilter, edited: edited, on: true,
+          processing: Processing(band: pbLowCut, f1: 8, f2: 16), filterPlace: fpAfter),
+        Command(kind: ckTimeShift, edited: edited, on: true, ms: 4.0),
+        Command(kind: ckReverseAll, reverse: true),
+        Command(kind: ckUndoEdit), Command(kind: ckRedoEdit),
+        Command(kind: ckClearEdits), Command(kind: ckUndoEdit)]
+      let files = if onTheGather: @[a, b] else: @[a]
+      var shown: seq[EditLists] = @[]
+      for i, step in steps:
+        var cmd = step
+        (cmd.panel, cmd.origin) = (MainPanel, origin)
+        let logged = st.log.len
+        st.apply cmd
+        doAssert st.settle((not onTheGather or st.gatherEditsWait(g.path).len == 0) and
+          st.allWritten and st.jobs.active.len == 0), who & ": step " & $i & " did not end"
+        for f in files:
+          let e = st.editsAt(f)
+          if kept:
+            doAssert e.kept == e.shown, who & ": step " & $i & " " & $cmd.kind & " is not kept"
+          else:
+            doAssert e.kept.isEmpty, who & ": step " & $i & " " & $cmd.kind & " is kept"
+        var session = false
+        for n in logged ..< st.log.len:
+          if "For this session only" in st.log[n].text: session = true
+        if not (onTheGather and cmd.kind in {ckUndoEdit, ckRedoEdit}): # (those say what they did)
+          doAssert session == not kept, who & ": step " & $i & " " & $cmd.kind & " said " &
+            st.lastText
+      for f in files:
+        doAssert not st.editsAt(f).shown.isEmpty, who & ": nothing shown of " & f
+        shown.add st.editsAt(f).shown
+      st.shutdown()
+      var o = start(cfg)
+      for i, f in files:
+        o.openFile(f)
+        if kept:
+          doAssert o.editsAt(f).shown == shown[i], who & ": a later run does not show " & f
+        else:
+          doAssert o.editsAt(f).shown.isEmpty, who & ": a later run shows " & f
+      o.shutdown()
+
 proc program(fx: Fixtures) =
   let dir = fx.dir / "shots"
   createDir(dir)
@@ -515,7 +591,8 @@ proc program(fx: Fixtures) =
     doAssert st.settle(st.editsAt(a).has(teReversed, AtStation) and
       st.editsAt(b).has(teReversed, AtStation) and st.allWritten and
       st.gatherEditsWait(g.path).len == 0), "redo on the gather: " & st.lastText
-    # an agent's edit is for the session: shown, not kept
+    # an agent's edit at change is for the session: shown, not kept
+    st.useLiveAgentLevel(alChange)
     st.onGather(g, teExcluded, true, ["d-shot5.sgy"], coAgent)
     doAssert st.editsAt(d).has(teExcluded, AtStation) and
       not st.editsAt(d).keptOf(AtStation).contains(teExcluded), "the agent's edit was kept"
@@ -602,8 +679,8 @@ proc program(fx: Fixtures) =
       "b's edits for its earlier content were not parked for it"
     st.shutdown()
   block olderGather:
-    # Gather 1 kept on a second panel, a and b edited on it (kept and written, or the agent's:
-    # for the session), b rewritten and gathered again: an edit on gather 1 touching b is
+    # Gather 1 kept on a second panel, a and b edited on it (kept and written, or an agent's at
+    # change: for the session), b rewritten and gathered again: an edit on gather 1 touching b is
     # refused, naming b, nothing changed or taken back anywhere (a untouched, nothing written);
     # one not touching b is made; gather 2 edits b (when b's earlier edits were written, gather
     # 2 does not show them: it is refused as for any file changed since its edits were kept).
@@ -614,6 +691,7 @@ proc program(fx: Fixtures) =
       let cfg = fx.dir / ("config-older-" & $firstBy)
       shotFile(b, 2, Time0 + 200)
       var st = start(cfg)
+      st.useLiveAgentLevel(alChange)
       st.openFile(d)
       st.joinSurvey(fx)
       let g1 = st.gather(dir)
@@ -710,8 +788,8 @@ proc program(fx: Fixtures) =
     doAssert st.editsAt(g.path).shown.lists[teKilled].len >= 1
     st.shutdown()
   block agentNotWritten:
-    # an agent's gather edit, at change and at keep, sends no write: two files never opened,
-    # and one remembered, matching that agent's edit of one file
+    # an agent's gather edit at change sends no write: two files never opened, and one
+    # remembered, matching that agent's edit of one file
     let cfg = fx.dir / "config-agent"
     block remember:
       var st = start(cfg)
@@ -728,17 +806,14 @@ proc program(fx: Fixtures) =
     let (sent, contents, rev) = (st.gatherWrites, countsOf(db).contents,
       rowAtDb(db, a).get.edits.get.revision)
     discard st.edits.mgetOrPut(st.editKeyOf(a), FileEdits()).change(teKilled, [AtStation], true)
-    for level in [alChange, alKeep]:
-      st.useLiveAgentLevel(level)
-      st.onGather(g, teExcluded, level == alChange, ["b-shot2.sgy", "c-shot3.sgy",
-        "a-shot1.sgy"], coAgent)
-      doAssert st.gatherWrites == sent, "an agent's gather edit sent a write"
-      doAssert countsOf(db).contents == contents, "an agent's gather edit made a content"
-      doAssert rowAtDb(db, b).isNone and rowAtDb(db, c).isNone
-      doAssert rowAtDb(db, a).get.edits.get.revision == rev, "a's revision moved"
-    doAssert st.editsAt(b).has(teExcluded, AtStation) == false
+    st.useLiveAgentLevel(alChange)
+    st.onGather(g, teExcluded, true, ["b-shot2.sgy", "c-shot3.sgy", "a-shot1.sgy"], coAgent)
+    doAssert st.gatherWrites == sent, "an agent's gather edit sent a write"
+    doAssert countsOf(db).contents == contents, "an agent's gather edit made a content"
+    doAssert rowAtDb(db, b).isNone and rowAtDb(db, c).isNone
+    doAssert rowAtDb(db, a).get.edits.get.revision == rev, "a's revision moved"
+    doAssert st.editsAt(b).has(teExcluded, AtStation)
     doAssert not st.editsAt(a).keptOf(AtStation).contains(teExcluded)
-    st.useLiveAgentLevel(alKeep)
     let base = st.showShot(a)
     let one = rowAtDb(db, a).get.edits.get.revision
     st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed,
@@ -1162,6 +1237,7 @@ proc main*() =
     removeDir(dir)
   withFixtures fx:
     program(fx)
+    agentLevels(fx)
   echo "tgatheredits: ok"
 
 when isMainModule:

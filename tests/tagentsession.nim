@@ -13,7 +13,7 @@
 ##   saved. The settings file and restart contain those values and keep all
 ##   other agent changes out. Settings listed with none are not changed even
 ##   for the session; the
-##   agent's trace edits (kill, reverse all, undo, redo) leave nothing in
+##   agent's trace edits at change (kill, reverse all, undo, redo) leave nothing in
 ##   what is remembered about files; the log still says what the agent's
 ##   commands did;
 ## - the same changes made through a window are kept, saved and read again
@@ -365,7 +365,9 @@ proc main*() =
       st.agent(%*{"kind": "display header", "header": toJson(Header)})
       st.agent(%*{"kind": "sort", "order": toJson(Keys)})
       st.agent(%*{"kind": "trace filter", "filter": {"seismic": true, "auxiliary": true}})
+      st.agentLevel = alChange # (from keep up an agent's trace edits are remembered)
       st.agent(%*{"kind": "reverse all", "reverse": true})
+      st.agentLevel = alKeep
       st.agent(%*{"kind": "processing", "processing": toJson(Filters)})
       doAssert st.panel(MainPanel).layers[0].processing == Filters, "not what the agent asked"
       let t = st.firstTrace + 3
@@ -467,6 +469,7 @@ proc main*() =
       doAssert st.plots[0].cursor == PlotCursor(held: true, x: 2, y: 3)
       st.agent(%*{"kind": "close plot", "plot": st.plots[0].id})
       doAssert st.plots.len == 0
+      st.agentLevel = alChange
       st.agent(%*{"kind": "edit traces", "edit": "killed"})
       st.agent(%*{"kind": "own filter", "edited": [st.firstTrace], "on": true,
         "filterPlace": "after", "processing": {"band": "band-pass", "f1": 10.0, "f2": 12.0,
@@ -499,6 +502,7 @@ proc main*() =
       st.flushFiles()
       doAssert st.remembered(dir) == 0, "the agent's edits are remembered: " & dumpRows(dir)
       st.agent(%*{"kind": "clear edits"})
+      st.agentLevel = alKeep
       st.agent(%*{"kind": "clear selection"})
       # Before the file is loaded: the choice is kept, and taken back. Seen to fail
       # when this stood after the join, which loads the file and refuses the choice.
