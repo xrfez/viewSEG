@@ -2,8 +2,8 @@
 ## as the trace menu words them, in the order a header asks for, and the command that takes
 ## an entry away. Drawing lives in the frontend; nothing here needs a toolkit.
 
-import std/[algorithm, strutils]
-import ../core/[rulewords, state, tracerules]
+import std/[algorithm, options, strutils]
+import ../core/[rulewords, state, stationmoves, tracerules]
 export rulewords
 
 const
@@ -14,6 +14,13 @@ const
   RuleListTip* = "Every trace rule of the project: a receiver's component reversed, killed, " &
     "left out of the plot's filters or given a filter of its own, in all records or from a " &
     "record's time on. Rules are made in the plot's right-click menu."
+
+  MovesEmptyWords* = "No receiver station is moved. Right-click a trace in the Seismic window " &
+    "and choose a move under Map."
+  MoveRemoveTip* = "Take this move away: the station's position from the survey or the " &
+    "headers holds again"
+  MoveColumns* = ["Receiver", "From", "Position", "Note"]
+    ## The moves table's headers, before its Remove column.
 
 type
   RuleColumn* = enum
@@ -70,3 +77,18 @@ func forgetCommand*(rule: TraceRule): Command =
     ruleIndex: int(rule.station.index), ruleComponent: rule.component, ruleKind: rule.kind,
     ruleAlways: rule.always, ruleFrom: if rule.always: 0.0 else: rule.fromTime,
     ruleForget: true)
+
+proc moveCells*(m: StationMove; unit: string): array[MoveColumns.len, string] =
+  ## The cells of one station move: the receiver (line/point, and its index above 1), the time
+  ## it holds from ("All records" or a UTC time), the position (with the survey's unit and the
+  ## elevation when one was given) and the note.
+  [stationWords(m.station),
+    if m.fromTime.isSome: "From " & utcWords(m.fromTime.get) & " on" else: "All records",
+    "X " & formatFloat(m.x, ffDecimal, 2) & ", Y " & formatFloat(m.y, ffDecimal, 2) &
+      (if unit.len > 0: " " & unit else: "") &
+      (if m.elev.isSome: ", elevation " & formatFloat(m.elev.get, ffDecimal, 2) else: ""),
+    m.note]
+
+func moveCountWords*(n: int): string =
+  ## "1 station move in this project." or "3 station moves in this project."
+  $n & (if n == 1: " station move" else: " station moves") & " in this project."

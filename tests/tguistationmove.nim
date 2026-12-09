@@ -1,15 +1,15 @@
 ## A receiver station that clearly moved, headless, driven by real clicks: the Seismic window's
 ## right-click menu offers "Move this station > To the position in this trace's headers" with
 ## its distance from the survey's position (the file's own header position, read from disk
-## after a survey join replaced the keys); the click keeps the move, the Project window lists
+## after a survey join replaced the keys); the click keeps the move, the Trace rules window lists
 ## it, and its Remove button takes it away, the keys going back to the survey's position.
 ## "Move this station" is one row that is both a button and a submenu: a click on its label
 ## opens the dialog, hovering or clicking its arrow opens the submenu (the header position,
 ## a typed one, Remove), and it is ticked while the station has a move.
-## `VIEWSEG_SCREENSHOTS=<dir>` saves stamove-menu.png and stamove-project.png there, and
+## `VIEWSEG_SCREENSHOTS=<dir>` saves stamove-menu.png and stamove-rules.png there, and
 ## tracemenu-move-open.png (the row with its submenu open) and tracemenu-map-zoom.png.
 ##
-## Seen to fail: with the Project window's Remove button sending nothing, "Remove took the
+## Seen to fail: with the Trace rules window's Remove button sending nothing, "Remove took the
 ## move away" did not happen; with the row's click doing nothing, "a click on the label opens
 ## the dialog" did not happen; with the tick never drawn, "the row is ticked" did not happen; with the command's
 ## zoomMap ignored, "Select its receiver on the map zooms the map to it" did not happen.
@@ -198,31 +198,21 @@ proc main*() =
         return true
       f.pressItem("plot.menu.station")
       false)
-    step("Project > Project...", proc (f: FrameInfo) =
+    step("Project > Trace rules...", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.Project...")
+      let it = f.markOf("menu.Trace rules...")
       if it.size.x > 0 and wait mod 5 == 0: f.click(it.centre)
-      f.projectWindows.shown and f.hasMark("project.move.0"))
-    step("the Project window lists the move", noop, proc (f: FrameInfo): bool =
+      f.hasMark("rules") and f.hasMark("rules.moves.remove 0"))
+    step("the Trace rules window lists the move", noop, proc (f: FrameInfo): bool =
       if wait < 6: return false
-      f.shot "stamove-project.png"
-      f.hasMark("project.moves") and f.hasMark("project.move.remove.0"))
-    proc reach(f: FrameInfo; mark: string): bool =
-      ## Brings `mark` into view in the Project window by the wheel (the project's survey is
-      ## listed above the moves); true when it is.
-      let w = f.markOf("project")
-      let c = f.markOf(mark).centre
-      if c.y > w.pos.y + w.size.y - 8 or c.y < w.pos.y + 40:
-        if wait mod 4 == 1:
-          f.moveMouse(w.centre)
-          f.scrollWheel(w.centre, if c.y > w.pos.y + w.size.y - 8: -3 else: 3)
-        return false
-      true
+      f.shot "stamove-rules.png"
+      f.hasMark("rules.moves") and f.hasMark("rules.moves.count 1") and
+        f.hasMark("rules.moves.remove 0"))
     step("Remove took the move away", noop, proc (f: FrameInfo): bool =
-      if f.core.project.doc.stationMoves.len == 0 and not f.hasMark("project.move.0"):
+      if f.core.project.doc.stationMoves.len == 0 and not f.hasMark("rules.moves.remove 0"):
         return near(f.keysAt(hovered - f.core.sessions[0].base).rcvX, header.x + 50.0)
-      if f.reach("project.move.remove.0") and wait mod 6 == 3:
-        f.click(f.markOf("project.move.remove.0").centre)
+      if wait mod 6 == 3 and f.hasMark("rules.moves.remove 0"):
+        f.click(f.markOf("rules.moves.remove 0").centre)
       false)
 
     var at = 0

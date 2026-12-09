@@ -11,11 +11,10 @@
 
 import std/[algorithm, math, os, options, strutils, times]
 import imguin/cimgui
-import ../../core/[components, crsdef, join, noisearea, qclimits, sensors, state,
-  stationmoves]
+import ../../core/[components, crsdef, join, noisearea, qclimits, sensors, state]
 from ../../core/app/relaunch import CloseProjectHelp
 import ../../view/[theme, underlayrows]
-import chrome, clearsurvey, crschooser, focus, icons, jobsection, stationmovemenu, style
+import chrome, clearsurvey, crschooser, focus, icons, jobsection, style
 
 type
   ProjectAsk* = enum
@@ -247,54 +246,6 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
         ui.focusProject.acts:
       res.commands.add Command(kind: ckForgetFiles, forget: @[c.doc])
     igPopID()
-
-proc drawMoves(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
-    res: var ProjectOutput) =
-  ## The station moves: one row each with Remove, or how to make one.
-  igSeparatorText("Station moves")
-  marks.mark("project.moves")
-  let moves = st.stationMoves
-  if moves.len == 0:
-    let unkept = st.listSync.unkept(lpMoves)
-    let notice = noIdNotice(st.project.doc.id, st.inProject and not st.project.readOnly)
-    if unkept.len > 0:
-      t.dim("These moves were not kept in the project (" & unkept & "): they hold for this " &
-        "run, and the next change tries again.")
-      marks.mark("project.moves.unkept")
-    elif notice.len > 0:
-      t.dim(notice)
-      marks.mark("project.moves.session")
-    t.dim("No receiver station is moved. Right-click a trace in the Seismic window and choose " &
-      "a move under Map.")
-  else:
-    let unkept = st.listSync.unkept(lpMoves)
-    let notice = noIdNotice(st.project.doc.id, st.inProject and not st.project.readOnly)
-    t.dim((if unkept.len > 0: "These moves were not kept in the project (" & unkept & "): " &
-      "they hold for this run, and the next change tries again"
-      elif notice.len > 0: notice
-      elif st.inProject: "Moves are kept in the project" else:
-      "No project is open: these moves hold for this run only") & ". They change a station's " &
-      "position on the map, in the checks and in written output; they never change the survey " &
-      "files or the recordings.")
-    if unkept.len > 0: marks.mark("project.moves.unkept")
-    elif notice.len > 0: marks.mark("project.moves.session")
-    let unit = st.stationMoveUnit.abbreviation
-    for i, m in moves:
-      igPushID_Int(cint(i))
-      let at = if m.fromTime.isSome: "from " & utcWords(m.fromTime.get) else: "every trace"
-      let line = "Receiver " & stationWords(m.station) & ", " & at & ": X " &
-        formatFloat(m.x, ffDecimal, 2) & ", Y " & formatFloat(m.y, ffDecimal, 2) &
-        (if unit.len > 0: " " & unit else: "") &
-        (if m.elev.isSome: ", elevation " & formatFloat(m.elev.get, ffDecimal, 2) else: "") &
-        (if m.note.len > 0: " (" & m.note & ")" else: "")
-      if igSmallButton("Remove"):
-        res.commands.add forgetCommand(m)
-      marks.mark("project.move.remove." & $i)
-      tip("Take this move away: the station's position from the survey or the headers holds again")
-      igSameLine(0, -1)
-      igTextWrapped("%s", line.cstring)
-      marks.mark("project.move." & $i)
-      igPopID()
 
 proc presentComponents(st: AppState): seq[uint8] =
   ## The components of the files shown (the main plot's buttons) and of the sensors typed, in
@@ -621,7 +572,6 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
         "No project is open. Project > New project... makes one; Project > Open project... opens " &
         "one.").cstring)
       ui.drawCrs(st, t, marks, res)
-      ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)
     else:
       igTextUnformatted((IconFolder & "  " & p.doc.name).cstring, nil)
@@ -709,7 +659,6 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
         igTextDisabled("None")
         marks.mark("project.underlays none")
       ui.drawCrs(st, t, marks, res)
-      ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)
       ui.drawQcLimits(st, t, marks, res)
       let job = drawJobSection(st, t, marks)

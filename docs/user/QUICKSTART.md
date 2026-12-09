@@ -1378,14 +1378,15 @@ from a time on.
     elevation (filled in with the position in force, in the survey's units), a tick
     **From this trace's time on** (off: every trace of the station; on: from this trace's
     time, shown in UTC), and a note.
-- **See them.** **Project > Project...** lists every move under **Station moves**: the
-  station, from when, the position and the note.
-- **Remove one.** Press **Remove** beside it in the Project window, or right-click a trace of
+- **See them.** **Project > Trace rules...** lists every move in its own table, **Station
+  moves**, under the trace rules: the receiver station, from when, the position and the
+  note. A line above it counts them; with none it says so.
+- **Remove one.** Press **Remove** beside it in the Trace rules window, or right-click a trace of
   the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.
 
 A move is kept in the project's records database when the project has an id, not in the project file, and so are the
-trace rules. A writable project with no id keeps them for this session only: each open and both windows say "this project has no id: its station moves and trace rules are kept for this session only". An older project file's station moves and trace rules are not carried over:
+trace rules. A writable project with no id keeps them for this session only: each open and the Trace rules window say "this project has no id: its station moves and trace rules are kept for this session only". An older project file's station moves and trace rules are not carried over:
 Messages says how many when the project opens. Changing or removing
 one does not replace the other moves the database keeps. Just after a project opens, until its
 moves and rules are read, a move or a rule is refused: Messages says "the project is still
