@@ -4,7 +4,8 @@
 ## is the job a window's Run button starts: the part's rows are the sink the window reads. A
 ## run waiting behind another job of its lane is stopped by `cancel job` and reads
 ## "cancelled"; a run while one is going is refused as the window refuses it; below change the
-## commands are refused. Running writes no file.
+## commands are refused. Running writes no file. An open Vibrator QC window follows such a run
+## from its listing to its end, until the user picks a folder or files there: the pick is kept.
 ## Seen to fail, each guard removed alone: the refusal while a run goes (`reportdocs.whyNot`'s
 ## `RunGoingWhy`), "a run while one is going"; the unconfigured refusal (`vibratorRunWhy`),
 ## "NotConfigured"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing `vibFolder`
@@ -17,7 +18,15 @@
 ## judging follow (`consider`), status "Ready."; the ended-listing adopt, status "Ready.";
 ## the side sentence, `"Trace quality: the side with" in doc`; the window's state declared
 ## without its field defaults (`var ui: VibFolderUi`: job ids 0, so job 0 was polled), status
-## "The CSV was written.".
+## "The CSV was written.". The Vibrator QC window's rule for following a run, each part removed
+## alone: with the old guess that a listing of the window's is the run's, the user's folder
+## after a failed run went back to the run's ("after a failed run", "after a stopped run");
+## a pick not ending the following (`choose`), or a run shown again while not followed
+## (`consider`), "a pick while a run lists"; no second look when the stage moved, or `adopt`
+## not saying it follows, the judging status stayed "Ready."; `adopt` not noting the stage
+## shown, the late stop stayed "Ready."; the wait for a job still stopping (`settled`),
+## "the end was shown while the job was still stopping". On the window as it was, also
+## "a pick while a run judges" and "a listing refused after it ended" (status "Ready.").
 
 import std/[json, options, os, sequtils, strutils]
 import parseSEG
@@ -50,6 +59,16 @@ proc texts(n: JsonNode): string =
 var gate: Gate
 
 proc held(ctx: JobContext) {.gcsafe.} = gate.waitAt(ctx)
+
+var stubborn: Gate
+
+proc deaf(ctx: JobContext) {.gcsafe.} =
+  ## A job that takes its time to stop: it hears a cancel only once `stubborn` opens (or
+  ## after two minutes, so a failing test ends).
+  for _ in 0 ..< 120_000:
+    if stubborn.isOpen: break
+    sleep 1
+  ctx.checkCancelled()
 
 proc command(st: var AppState; c: JsonNode): string =
   var applied = false
@@ -107,6 +126,29 @@ proc qcTitled(st: AppState; after: int): bool =
   for j in st.jobs.list:
     if int(j.id) > after and j.spec.title == "Vibrator QC": return true
   false
+
+proc frame(ui: var VibFolderUi; st: var AppState) =
+  ## A frame of the program: the inbox is read, then the window looks at the run.
+  discard st.drainInbox()
+  ui.showAgentRun(st)
+
+proc heldJudging(st: var AppState; folder: string): JobId =
+  ## An agent's Vibrator QC run of `folder` whose listing has ended and whose judging waits
+  ## behind the job returned, which waits at `gate`.
+  gate.close()
+  let first = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+  let asked = st.command(%*{"kind": "run vibrator qc", "vibFolder": folder})
+  doAssert not asked.isError, asked
+  let listing = JobId(asked.body["job"].getInt)
+  gate.open()
+  doAssert waitUntil(st.jobs.info(first).get.state == jsDone and
+    st.jobs.info(listing).get.state in {jsRunning, jsDone}), "the listing did not start"
+  gate.close()
+  result = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+  doAssert waitUntil(st.jobs.info(listing).get.state == jsDone and
+    st.jobs.info(result).get.state == jsRunning), "judging was not held"
+  discard st.drainInbox()
+  doAssert st.folderRun(frVibrator).stage == rsRunning, $st.folderRun(frVibrator).stage
 
 proc runQuality(st: var AppState; folder: string): JsonNode =
   let set = st.command(%*{"kind": "report options", "reportWindow": "quality",
@@ -388,6 +430,126 @@ proc main*() =
       doAssert lateShown.status == vibfolderwords.Stopped and not lateShown.have and
         not lateShown.haveList and lateShown.folder == sigs, $lateShown
       doAssert st.settle(st.ended("vibratorQc"))
+
+      # after a run that failed while listing, a folder the user picks is listed and kept
+      var win = VibFolderUi()
+      win.frame(st)
+      doAssert win.agentShown.folder == sigs, $win.agentShown
+      doAssert not st.command(%*{"kind": "run vibrator qc", "vibFolder": gone}).isError
+      doAssert st.settle(st.ended("vibratorQc")), "the failed listing did not end"
+      win.frame(st)
+      doAssert win.agentShown.folder == gone and
+        win.agentShown.status == st.folderRun(frVibrator).why, $win.agentShown
+      win.setFolder(sigs)
+      win.frame(st)
+      win.frame(st)
+      doAssert waitUntil((win.frame(st); not win.agentShown.listing)), "the list was not made"
+      let afterFailed = win.agentShown
+      doAssert afterFailed.folder == sigs and afterFailed.haveList and
+        afterFailed.status == vibfolderwords.Ready, "after a failed run: " & $afterFailed
+      # ... and after a run cancelled while listing, the subfolders tick lists again
+      gate.close()
+      let holdStopped = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+      let stopped = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not stopped.isError, stopped
+      doAssert not st.command(%*{"kind": "cancel job", "job": stopped.body["job"].getInt}).isError
+      gate.open()
+      doAssert st.settle(st.ended("vibratorQc") and st.jobs.info(holdStopped).get.state == jsDone)
+      win.frame(st)
+      doAssert win.agentShown.status == vibfolderwords.Stopped and not win.agentShown.haveList,
+        $win.agentShown
+      win.setSubfolders(true)
+      win.frame(st)
+      win.frame(st)
+      doAssert waitUntil((win.frame(st); not win.agentShown.listing)), "the list was not made"
+      let afterStopped = win.agentShown
+      doAssert afterStopped.folder == sigs and afterStopped.haveList and
+        afterStopped.status == vibfolderwords.Ready, "after a stopped run: " & $afterStopped
+
+      # a folder picked while an agent's run lists is kept, and stops that run
+      let mine = fx.dir / "mine"
+      discard datFile(mine, "mine.dat", SynthDat(samples: 6000, fileNumber: 7003))
+      gate.close()
+      let holdPick = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+      let listed = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not listed.isError, listed
+      win.frame(st)
+      doAssert win.agentShown.listing and win.agentShown.folder == sigs, $win.agentShown
+      win.setFolder(mine)
+      win.frame(st)
+      doAssert waitUntil((win.frame(st); st.folderRun(frVibrator).stage == rsCancelled)),
+        "the pick did not stop the run that was listing: " & $st.folderRun(frVibrator).stage
+      doAssert win.agentShown.folder == mine and win.agentShown.listing,
+        "a pick while a run lists: " & $win.agentShown
+      gate.open()
+      doAssert waitUntil((win.frame(st); not win.agentShown.listing)), "the pick was not listed"
+      doAssert st.settle(st.jobs.info(holdPick).get.state == jsDone)
+      let picked = win.agentShown
+      doAssert picked.folder == mine and picked.haveList and
+        picked.status == vibfolderwords.Ready, "a pick while a run lists: " & $picked
+      doAssert not st.qcTitled(listed.body["job"].getInt), "the stopped run judged"
+
+      # files picked while an agent's run judges are kept, and stop that run
+      let judged = st.heldJudging(sigs)
+      win.frame(st)
+      doAssert win.agentShown.running and win.agentShown.folder == sigs, $win.agentShown
+      win.setFiles(@[sigs / "one.dat"])
+      win.frame(st)
+      doAssert win.agentShown.folder.len == 0 and win.agentShown.listing and
+        not win.agentShown.running, "a pick while a run judges: " & $win.agentShown
+      doAssert waitUntil((win.frame(st); st.folderRun(frVibrator).stage == rsCancelled)),
+        "the pick did not stop the run that was judging: " & $st.folderRun(frVibrator).stage
+      gate.open()
+      doAssert waitUntil((win.frame(st); not win.agentShown.listing)), "the files were not listed"
+      doAssert st.settle(st.jobs.info(judged).get.state == jsDone)
+      win.frame(st)
+      let files = win.agentShown
+      doAssert files.folder.len == 0 and files.haveList and not files.have and
+        files.status == vibfolderwords.Ready, "a pick while a run judges: " & $files
+
+      # a listing that ends after the frame's inbox was read, and is then refused: the
+      # window's own look at the job says "Ready.", the run's reason replaces it
+      gate.close()
+      let holdEmpty = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+      let nothingListed = st.command(%*{"kind": "run vibrator qc", "vibFolder": empty})
+      doAssert not nothingListed.isError, nothingListed
+      win.frame(st)
+      doAssert win.agentShown.listing and win.agentShown.folder == empty, $win.agentShown
+      gate.open()
+      doAssert waitUntil(st.jobs.info(holdEmpty).get.state == jsDone and
+        st.jobs.info(JobId(nothingListed.body["job"].getInt)).get.state == jsDone),
+        "the empty listing did not finish"
+      win.showAgentRun(st)
+      doAssert win.agentShown.status == vibfolderwords.Ready, $win.agentShown
+      win.frame(st)
+      let refusedShown = win.agentShown
+      doAssert st.folderRun(frVibrator).stage == rsFailed and
+        refusedShown.status == NoSignatureFiles and not refusedShown.haveList and
+        refusedShown.folder == empty, "a listing refused after it ended: " & $refusedShown
+
+      # a run stopped through the id its command answered reads cancelled at once, while its
+      # judging job is still stopping: the window shows the end only when that job has ended
+      # (the job fills the table as it ends)
+      let listedFirst = st.jobs.submit(JobSpec(title: "listed", lane: jlBackground),
+        proc (ctx: JobContext) {.gcsafe.} = discard)
+      doAssert st.settle(st.jobs.info(listedFirst).get.state == jsDone)
+      stubborn.close()
+      let slow = st.jobs.submit(JobSpec(title: "judge", lane: jlBackground), deaf)
+      st.reportRunsOf.listing(frVibrator, listedFirst, sigs, false, FolderListSink())
+      st.reportRunsOf.judging(frVibrator, slow, FolderQcSink())
+      doAssert waitUntil(st.jobs.info(slow).get.state == jsRunning), "the slow job did not start"
+      win.frame(st)
+      doAssert win.agentShown.running and win.agentShown.folder == sigs, $win.agentShown
+      let stopSlow = st.command(%*{"kind": "cancel job", "job": int(listedFirst)})
+      doAssert not stopSlow.isError, stopSlow
+      doAssert st.folderRun(frVibrator).stage == rsCancelled and
+        st.jobs.info(slow).get.state == jsRunning, $st.folderRun(frVibrator).stage
+      win.frame(st)
+      doAssert win.agentShown.running and win.agentShown.status != vibfolderwords.Stopped,
+        "the end was shown while the job was still stopping: " & $win.agentShown
+      stubborn.open()
+      doAssert waitUntil((win.frame(st); not win.agentShown.running)), "the slow job did not stop"
+      doAssert win.agentShown.status == vibfolderwords.Stopped, $win.agentShown
 
   block qualitySide:
     let doc = readFile(currentSourcePath().parentDir.parentDir / "docs" / "agent-control.md")

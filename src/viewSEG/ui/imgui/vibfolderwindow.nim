@@ -7,6 +7,11 @@
 ## Listing and judging are background jobs. The window reads a sink only after
 ## that job is no longer running. The worker must not read `AppState`: the
 ## configuration is copied before the job starts.
+##
+## A run an agent starts is shown as if it were chosen and run here: the window
+## follows it (`follows`) from its listing to its end. A folder or files the user
+## picks, or the user's own Run, end that: the window is the user's again, and what
+## the agent's run does afterwards is not shown.
 
 import std/[os, strutils, tables]
 import imguin/cimgui
@@ -54,6 +59,9 @@ type
     ranPaths: seq[string] ## the files they were made of, canonical (`choicesAt`)
     changed: bool         ## the last decided "settings changed since this run"
     seenRun: int          ## the serial of the run shown (`folderRun`)
+    follows: bool         ## the window shows that run as its record tells it (`adopt`),
+                          ## not a choice or a Run of the user's
+    shownStage: RunStage  ## ... and the stage of it shown last
     viewRows: seq[FolderRow]
     viewCells: seq[seq[string]]
     viewWidths: seq[float32]
@@ -96,6 +104,7 @@ proc clearRun(ui: var VibFolderUi) =
 
 proc choose(ui: var VibFolderUi; choice: FolderChoice) =
   ui.choice = choice
+  ui.follows = false
   ui.dropJobs = true
   ui.clearRun()
   ui.wantList = choice.hasChoice
@@ -171,6 +180,13 @@ proc finishQc(ui: var VibFolderUi; state: JobState; error: string) =
     ui.status = if error.len > 0: error else: RunFailed
   else: ui.status = Ready
 
+func endStage(state: JobState): RunStage =
+  ## The stage a run's record takes when its judging job ends in `state`.
+  case state
+  of jsCancelled: rsCancelled
+  of jsFailed: rsFailed
+  else: rsDone
+
 proc poll(ui: var VibFolderUi; st: AppState) =
   if ui.listJob != NoJob:
     let info = st.jobs.info(ui.listJob)
@@ -197,6 +213,7 @@ proc poll(ui: var VibFolderUi; st: AppState) =
       ui.status = if p.phase.len > 0: p.phase else: Judging
     else:
       ui.finishQc(info.get.state, info.get.error)
+      ui.shownStage = endStage(info.get.state) # shown: the record saying so changes nothing
       ui.qcJob = NoJob
   if ui.exportJob != NoJob:
     let info = st.jobs.info(ui.exportJob)
@@ -232,8 +249,11 @@ proc stopJobs(ui: var VibFolderUi; st: AppState) =
 proc adopt(ui: var VibFolderUi; st: AppState; run: FolderRun) =
   ## Shows a run an agent started (`core/reportrun`): its folder, and listing, judging or
   ## the end, as if they were chosen and run here. A listing that failed or was cancelled
-  ## clears whatever table was showing.
+  ## clears whatever table was showing. The window follows the run from here on.
   ui.stopJobs(st)
+  ui.follows = true
+  ui.seenRun = run.serial
+  ui.shownStage = run.stage
   ui.choice = FolderChoice(folder: run.folder, subfolders: run.subfolders)
   ui.clearRun()
   ui.wantList = false
@@ -267,18 +287,27 @@ proc adopt(ui: var VibFolderUi; st: AppState; run: FolderRun) =
       of rsFailed: jsFailed
       else: jsDone), run.why)
 
+proc settled(st: AppState; run: FolderRun): bool =
+  ## Whether `run` can be shown as its record reads. A run stopped through the id its
+  ## command answered reads cancelled at once, while its job may still be stopping, and a
+  ## job fills its sink as it ends: the window waits for that job.
+  result = true
+  if run.stage in {rsDone, rsCancelled, rsFailed}:
+    let info = st.jobs.info(if run.job != NoJob: run.job else: run.listJob)
+    result = info.isNone or info.get.state notin {jsQueued, jsRunning}
+
 proc consider(ui: var VibFolderUi; st: AppState) =
+  ## A frame's look at the jobs and at the run's record. The window's own jobs first, so the
+  ## end of a judging job it follows is shown once (`poll`). Then the record: a new run is
+  ## shown whatever the window holds; the run already shown is shown again only while the
+  ## window follows it and its stage moved (listing to judging, or to its end).
   if ui.dropJobs:
     ui.stopJobs(st)
     ui.dropJobs = false
-  let run = st.folderRun(frVibrator)
-  let judging = run.stage == rsRunning and run.job != NoJob and run.job != ui.qcJob
-  let endedListing = run.serial == ui.seenRun and run.serial != 0 and
-    run.stage in {rsCancelled, rsFailed} and run.job == NoJob and ui.listing
-  if run.serial != 0 and (run.serial != ui.seenRun or judging or endedListing):
-    ui.seenRun = run.serial
-    ui.adopt(st, run)
   ui.poll(st)
+  let run = st.folderRun(frVibrator)
+  let moved = run.serial != ui.seenRun or (ui.follows and run.stage != ui.shownStage)
+  if run.serial != 0 and moved and st.settled(run): ui.adopt(st, run)
   if ui.wantList and ui.choice.hasChoice:
     ui.wantList = false
     ui.submitList(st)
@@ -290,7 +319,7 @@ proc agentShown*(ui: VibFolderUi): VibRunShown =
     running: ui.running, have: ui.have, haveList: ui.haveList)
 
 proc showAgentRun*(ui: var VibFolderUi; st: AppState) =
-  ## Adopts an agent's run and polls its jobs, as a frame does before it draws.
+  ## Polls the window's jobs and adopts an agent's run, as a frame does before it draws.
   ui.consider(st)
 
 proc ticked(ui: VibFolderUi): seq[FolderListed] =
@@ -318,6 +347,7 @@ proc submitQc(ui: var VibFolderUi; st: var AppState) =
   ui.sink = st.judgeFiles(config, files, ui.choice)
   ui.qcJob = st.folderRun(frVibrator).job
   ui.seenRun = st.folderRun(frVibrator).serial
+  ui.follows = false
   ui.running = true
   ui.have = false
   ui.progressDone = 0

@@ -538,8 +538,10 @@ starts: `run missing traces` and `run trace quality` run the folder, subfolders 
 choice the window keeps (set them first with `report options`), and `run vibrator qc` lists
 `vibFolder` (its subfolders with `vibSubfolders`) and judges every signature file in it with
 the project's vibrator QC configuration. The answer names the `job`; the window then shows the
-run as if Run were pressed. A run is refused while the report's run is going, as the window's
-Run is not offered then. Running writes no file: a CSV stays the user's Export.
+run as if Run were pressed. The Vibrator QC window follows its run until the user picks a
+folder or files there: the pick is kept, and it stops a run that is still listing or judging
+(`cancelled`). A run is refused while the report's run is going, as the window's Run is not
+offered then. Running writes no file: a CSV stays the user's Export.
 
 `state`'s `missing.run`, `quality.run` and `vibratorQc` say where the latest run is: `state`
 (`none`, `listing` (Vibrator QC), `running`, `done`, `cancelled`, `failed` with `why`), `job`
