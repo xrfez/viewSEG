@@ -734,8 +734,8 @@ proc main*() =
       joinThread(t)
       doAssert bridgeExit.load == 0 and "jobs" in got, got
       let instructions = parseJson(got.splitLines()[0])["result"]["instructions"].getStr
-      doAssert "Direct socket clients reconnect after a project restart." in instructions,
-        "the stdio handshake should scope reconnection to direct socket clients"
+      doAssert instructions == Instructions and "call again until it answers" in instructions,
+        "the stdio handshake does not carry the restart sentence: " & instructions
       close(output)
       discard posix.close(fromBridge[0])
       discard posix.close(toBridge[0])

@@ -116,7 +116,10 @@ const
     StatePart(name: "references",
       about: "The open reference windows and the Explain texts of their plots."),
     StatePart(name: "shotLog",
-      about: "The Shot log window's saved option."),
+      about: "The Shot log window's saved option, and its shot table: the columns and a " &
+        "page of rows, each with the row number `select shot log rows` takes and the " &
+        "problems the window flags.",
+      table: true),
     StatePart(name: "componentColours",
       about: "The component colours."),
     StatePart(name: "jobCounts",
@@ -210,10 +213,12 @@ func refusalSentence*(): string =
   ## Describes write-class kinds omitted from the command schema and names
   ## the kinds refused at every level, as classified by `NeedOf`.
   var alwaysRefused: seq[string] = @[]
+  var writes: seq[string] = @[]
   for kind in CommandKind:
     if NeedOf[kind] == nNever: alwaysRefused.add $kind
-  "The " & $classCount(nWrite) & " write-class kinds omitted from this schema " &
-    WriteApproval & " What the project stores (the survey, the shot-log copy, the references) " &
+    elif NeedOf[kind] == nWrite: writes.add $kind
+  "The " & $classCount(nWrite) & " write-class kinds omitted from this schema (" &
+    writes.join(", ") & ") " & WriteApproval & " What the project stores (the survey, the shot-log copy, the references) " &
     "follows the level. The kinds refused at every level are " & alwaysRefused.join(", ") & "."
 
 func classSentence(level: AgentLevel; need: Need): string =
@@ -323,8 +328,11 @@ proc toolList*(): string =
         "line as `words`, and `files` each file's number of rows. `traceRules` and " &
         "`stationMoves` are tables of the project's trace rules and station moves in effect, " &
         "paged the same way, each with `kept` (\"kept\", \"not kept\" or \"session only\") " &
-        "and `notes` saying why. All parts unless some are named. `picks`, `geometry`, " &
-        "`flaggedStations`, `traceRules` and `stationMoves` give their rows only when named; " &
+        "and `notes` saying why. `shotLog` has the shot table under `table`: its `columns` and " &
+        "a page of `rows`, each with the `row` number `select shot log rows` and `edit shot " &
+        "log cell` take, paged the same way. All parts unless some are named. `picks`, " &
+        "`geometry`, `flaggedStations`, `traceRules`, `stationMoves` and `shotLog` give " &
+        "their rows only when named; " &
         "`rows` and `offset` are refused when none of them is named, and a non-zero `offset` " &
         "when more than one is. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
@@ -351,11 +359,11 @@ proc toolList*(): string =
          "description": "for `picks` and `geometry`: the panel whose record they are of " &
            "(default 1)"},
        "offset": {"type": "integer", "minimum": 0,
-         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules` and " &
-           "`stationMoves`: the first row of the page (default 0)"},
+         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules`, " &
+           "`stationMoves` and `shotLog`: the first row of the page (default 0)"},
        "rows": {"type": "integer", "minimum": 1, "maximum": MaxRows,
-         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules` and " &
-           "`stationMoves`: the rows in a page (default " &
+         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules`, " &
+           "`stationMoves` and `shotLog`: the rows in a page (default " &
            $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
        "only": {"type": "string", "enum": allFilters,
          "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
@@ -1526,9 +1534,38 @@ proc missingGridsJson(state: AppState): JsonNode =
   for grid in state.surveyMissingGrids:
     result.add %*{"name": grid.name, "url": grid.url}
 
+proc projectSettingsJson(state: AppState): JsonNode =
+  ## The project's own settings an agent can set, under the names the commands' fields have:
+  ## `crsCode` (`project crs`), `qcLimits` (`qc limits`: each part as in effect, and whether
+  ## the project stores it), `vibProfile`, `vibWeights`, `sensors` (a `sensor` row each:
+  ## `sensorComponent`, `sensorValue`, `sensorUnit`, the fields that command reads) and
+  ## the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output
+  ## text`, `output binary`: the items, the one chosen, and whether the project stores them).
+  let d = state.project.doc
+  let crs = state.mapCrs
+  var sensors = newJArray()
+  for row in d.sensors:
+    sensors.add %*{"sensorComponent": int(row.component), "sensorValue": row.value,
+      "sensorUnit": $row.unit}
+  result = %*{"crsCode": (if crs.isSome: crs.get.code else: ""),
+    "crsName": (if crs.isSome: crs.get.name else: ""),
+    "qcLimits": {"amplitudeStored": d.qcLimits.hasAmplitude,
+      "qcAmplitude": toJson(state.amplitudeInEffect),
+      "noiseStored": d.qcLimits.hasNoise, "qcNoise": toJson(state.noiseInEffect),
+      "toleranceStored": d.qcLimits.hasPositionTolerance,
+      "qcPositionTolerance": state.positionToleranceSetting},
+    "vibProfile": (if d.hasVibProfile: toJson(d.vibProfile) else: newJNull()),
+    "vibWeights": toJson(d.vibJobWeights), "sensors": sensors,
+    "namePatterns": {"stored": d.hasOutputPatterns, "chosen": d.outputPattern,
+      "items": toJson(d.outputPatterns)},
+    "textHeaders": {"stored": d.hasOutputTexts, "chosen": d.outputText,
+      "items": toJson(d.outputTexts)},
+    "binaryHeaders": {"stored": d.hasOutputBinaries, "chosen": d.outputBinary,
+      "items": toJson(d.outputBinaries)}}
+
 proc projectJson(state: AppState; limit: int): JsonNode =
   ## The `project` part: the project open (`open` false for none), its data
-  ## folders, its survey and where it stands.
+  ## folders, its survey and where it stands, and its own settings (`projectSettingsJson`).
   let p = state.project
   var earlier = newJArray() # of the file the plot shows: other files once at its path
   let shown = state.shownFile(state.findPanel(MainPanel))
@@ -1537,7 +1574,10 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       earlier.add %*{"key": c.doc, "kept": keptWords(c.edits), "traces": c.traces,
         "opened": $c.opened, "unconfirmed": c.unconfirmed}
   if not state.inProject:
-    return %*{"open": false, "opening": state.projectOpening, "earlierOutputs": earlier}
+    let crs = state.mapCrs
+    return %*{"open": false, "opening": state.projectOpening, "earlierOutputs": earlier,
+      "crsCode": (if crs.isSome: crs.get.code else: ""),
+      "crsName": (if crs.isSome: crs.get.name else: "")}
   var folders = newJArray()
   for i, d in p.doc.data:
     let look = if i < p.folders.len: p.folders[i] else: PlaceLook()
@@ -1560,6 +1600,8 @@ proc projectJson(state: AppState; limit: int): JsonNode =
     "displayPresets": (if p.doc.hasPresets: p.doc.displayPresets.len else: -1),
     "filters": p.doc.hasProcessing, "opening": state.projectOpening,
     "earlierOutputs": earlier, "gridFolders": state.gridFolders}
+  let settings = state.projectSettingsJson
+  for k, v in settings.pairs: result[k] = v
 
 proc vendorMapsJson(state: AppState): JsonNode =
   ## The `vendorMaps` part: the folders maps are loaded from, in order of
@@ -1864,6 +1906,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["flaggedStations"] = flaggedStationsPart(state.surveyImportReport, table.page)
   if "traceRules" in wanted: r["traceRules"] = state.traceRulesPart(table.page)
   if "stationMoves" in wanted: r["stationMoves"] = state.stationMovesPart(table.page)
+  if "shotLog" in wanted: r["shotLog"]["table"] = state.shotTablePart(table.page)
   if "jobCounts" in wanted:
     r["jobCounts"] =
       if counts != nil: counts

@@ -21,7 +21,13 @@
 ## summary names, the offset unit of a join that replaced the offsets, a job that has the
 ## file to itself (a sentence, no keys read), paging's `next`, and `only` without a part.
 ##
-## Seen to fail: with a missing number written as 0.0, "a missing pick was 0.0"; with the
+## Seen to fail: with the `shotLog` part not adding its `table` (the line in `stateReport`
+## that calls `shotTablePart` switched off), "key not found: table" in `shotLogTable`;
+## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
+## in `projectSettings`; with a sensor row still named `component`, `value` and `unit`,
+## "sensors still use the old names" in `projectSettings`;
+## with a shot row not carrying `problems`, "key not found: problems" in `flaggedShotRow`;
+## with a missing number written as 0.0, "a missing pick was 0.0"; with the
 ## off-model rows leaving out the far-off traces, "the off-model filter missed the far-off
 ## trace"; with a page one row too long, "two[\"returned\"].getInt == 2" failed; with the edit
 ## shift left out of the drawn pick, "the drawn pick is not the plot's"; with a killed trace
@@ -81,7 +87,10 @@ from viewSEG/core/coordreport import FlaggedStationRange
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 import viewSEG/core/[agentlevel, tracerules]
-import viewSEG/core/app/listsync
+from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime
+from viewSEG/core/outputtext import OutputText
+from viewSEG/core/project import VibJobWeights
+import viewSEG/core/app/[listsync, shottable]
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
 import utils/[breakfiles, fixtures, listprojects, waiting]
@@ -360,6 +369,136 @@ proc listParts() =
       doAssert StillOpeningWords in p["notes"].elems.mapIt(it.getStr),
         name & " while opening: " & $p
     st.shutdown()
+
+proc projectSettings() =
+  ## The `project` part gives the project's own settings under the commands' field names.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    st.rememberFilesIn(config)
+    proc project(): JsonNode =
+      let answer = st.stateReport(Frontend(), """{"parts":["project"]}""")
+      doAssert not answer.isError, answer
+      answer.body["project"]
+    doAssert project()["crsCode"] == %"", "no system before any is chosen"
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
+    let fresh = project()
+    doAssert fresh["sensors"].len == 0 and fresh["qcLimits"]["toleranceStored"] == %false and
+      fresh["vibProfile"].kind == JNull and fresh["vibWeights"]["holdDownKg"].kind == JNull and
+      fresh["textHeaders"]["stored"] == %false and fresh["namePatterns"]["items"].len == 0,
+      "a new project's settings: " & $fresh
+    st.apply Command(kind: ckSensor, sensorComponent: 2, sensorValue: 2.032,
+      sensorUnit: "V/(m/s)")
+    st.apply Command(kind: ckVibWeights, vibWeights: VibJobWeights(holdDownKg: 1000))
+    st.apply Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: 12.5)
+    st.apply Command(kind: ckOutputText, textAction: otaSave,
+      textTemplate: OutputText(name: "field", encoding: teAscii, lines: @["C01 ONE"]))
+    st.apply Command(kind: ckOutputText, textAction: otaChoose,
+      textTemplate: OutputText(name: "field"))
+    let p = project()
+    let row = p["sensors"][0]
+    doAssert p["sensors"].len == 1 and row.hasKey("sensorComponent") and
+      row.hasKey("sensorValue") and row.hasKey("sensorUnit") and not row.hasKey("component"),
+      "sensors still use the old names: " & $row
+    doAssert row["sensorComponent"] == %2 and row["sensorValue"].getFloat == 2.032 and
+      row["sensorUnit"] == %"V/(m/s)", "sensors: " & $row
+    # a row copied into a `sensor` command is read whole
+    var again = row.copy
+    again["kind"] = %"sensor"
+    again["sensorValue"] = %4.5
+    var applied = false
+    let answer = st.runCommand(Frontend(), $again, applied)
+    doAssert applied and not answer.isError, "a copied sensor row: " & answer
+    doAssert project()["sensors"][0]["sensorValue"].getFloat == 4.5, $project()["sensors"]
+    doAssert p["vibWeights"]["holdDownKg"].getFloat == 1000.0 and
+      p["vibWeights"]["baseplateMassKg"].kind == JNull, $p["vibWeights"]
+    doAssert p["qcLimits"]["toleranceStored"] == %true and
+      p["qcLimits"]["qcPositionTolerance"].getFloat == 12.5, $p["qcLimits"]
+    doAssert p["textHeaders"]["stored"] == %true and p["textHeaders"]["chosen"] == %"field" and
+      p["textHeaders"]["items"][0]["lines"][0] == %"C01 ONE", $p["textHeaders"]
+    doAssert p.hasKey("crsCode") and p.hasKey("binaryHeaders") and p.hasKey("namePatterns"),
+      "the settings' names: " & $p
+
+proc shotLogTable() =
+  ## The `shotLog` part's `table`: the columns and a page of rows the Shot log window holds,
+  ## each row with the number `edit shot log cell` takes.
+  const ShotSample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    st.rememberFilesIn(config)
+    proc ask(arguments: string): JsonNode =
+      let answer = st.stateReport(Frontend(), arguments)
+      doAssert not answer.isError, answer
+      answer.body
+    let none = ask("""{"parts":["shotLog"]}""")["shotLog"]["table"]
+    doAssert none["total"] == %0 and none["rows"].len == 0 and "no shots" in $none["notes"],
+      "the table before any import: " & $none
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject), "the project was not made"
+    st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "the log was not stored"
+    let whole = ask("""{"parts":["shotLog"]}""")["shotLog"]
+    doAssert whole.hasKey("followPlot") and whole.hasKey("options"), "the present fields went"
+    let t = whole["table"]
+    let n = st.shotTableView.view.rows.len
+    doAssert n >= 3 and t["total"].getInt == n and t["rows"].len == n, $t{"total"}
+    let names = t["columns"].mapIt(it["name"].getStr)
+    doAssert names.len > 3 and "SourceLine" in names, "columns: " & $names
+    for i, r in t["rows"].elems:
+      doAssert r["row"].getInt == i and r["cells"].len == names.len, "row " & $i & ": " & $r
+      doAssert r["timeUs"].getBiggestInt == st.shotTableView.view.rows[i].timeUtcUs.get,
+        "time of row " & $i
+    doAssert t["rows"][0]["time"].getStr == "2026-03-01 00:00:00.000000", $t["rows"][0]
+    # paged like the other tables, and only when `shotLog` is named
+    let all = ask("{}")["shotLog"]["table"]
+    doAssert all["rows"].len == 0 and all["total"].getInt == n, "rows without naming the part"
+    let page = ask("""{"parts":["shotLog"],"offset":1,"rows":2}""")["shotLog"]["table"]
+    doAssert page["rows"].len == 2 and page["rows"][0]["row"].getInt == 1 and
+      page["next"].getInt == 3 and page["total"].getInt == n, $page
+    # the row number is the one the edit takes
+    let col = t["columns"].elems.filterIt(it["name"].getStr == "SourceLine")[0]["col"].getInt
+    let at = names.find("SourceLine")
+    st.agentLevel = alKeep
+    var applied = false
+    let r1 = st.runCommand(Frontend(), $(%*{"kind": "edit shot log cell", "logRow": 1,
+      "logCol": col, "logCell": "2999"}), applied)
+    doAssert applied and not r1.startsWith("error"), "the edit: " & r1
+    doAssert st.settle(st.shotTableView[].shownCell(1, crSourceLine, "") == "2999" and
+      not st.shotTableState.editing), "the edit did not end"
+    let back = ask("""{"parts":["shotLog"],"offset":1,"rows":1}""")["shotLog"]["table"]
+    doAssert back["rows"][0]["cells"][at].getStr in ["2999", "2999.0"],
+      "the edited cell reads back as " & $back["rows"][0]["cells"][at]
+
+proc flaggedShotRow() =
+  ## A row the Shot log window flags carries that status text; a clean row is empty.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
+    let flagged = fx.dir / "flagged.csv"
+    writeFile(flagged, "shot point,X,UTC microseconds\n1,abc,1300000030000000\n" &
+      "2,5,1300000010000000\n")
+    st.apply Command(kind: ckImportShotLog, logPath: flagged)
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0 and
+      st.shotTableState.problems.items.len > 0),
+      "the flagged log left no problem: " & $st.shotTableState.problems.items
+    let shown = st.stateReport(Frontend(), """{"parts":["shotLog"]}""").body["shotLog"]["table"]
+    var expected = newSeq[string](shown["rows"].len)
+    for p in st.shotTableState.problems.items:
+      if p.row in 0 ..< expected.len:
+        if expected[p.row].len > 0: expected[p.row].add "; "
+        expected[p.row].add p.text
+    var saw = false
+    for i, r in shown["rows"].elems:
+      doAssert r["problems"].getStr == expected[i], "row " & $i & " problems: " & $r
+      if expected[i].len > 0: saw = true
+    doAssert saw, "no flagged row: " & $st.shotTableState.problems.items
 
 proc main*() =
   let page = Page(offset: 0, limit: 100)
@@ -1138,6 +1277,9 @@ proc main*() =
         "the filter on again: " & $again
 
   listParts()
+  shotLogTable()
+  flaggedShotRow()
+  projectSettings()
   jobCountTables()
   echo "tagenttables: ok"
 

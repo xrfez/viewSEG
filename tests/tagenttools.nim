@@ -85,6 +85,13 @@
 ## Reading the noise payload for a report command fails because that field is inaccessible.
 ## Without the noise options in the state report, "map state did not show the global noise options".
 ## With the old initialize instructions, the handshake lacks the write approval sentence.
+## With export SPS left out of the instructions' list of writes, "the write-class kind
+## export SPS is not named".
+## With a shipped guide's name left out of the instructions, "the instructions lack the guide".
+## With the how-to-work text taken out of `Instructions`, the handshake lacks the level, the
+## order of work, the guides' names or the new-instance sentence.
+## With the restart part as it was (a Messages trigger and a list of exceptions), the
+## handshake lacks the restart sentence.
 ## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
 ## With the logging claim restored, the handshake wording check failed.
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
@@ -518,7 +525,30 @@ proc agentLimits() =
     let again = st.run(%*{"kind": "qc limits", "qcClearTolerance": true})
     doAssert not again.isError and Note notin again, "already given back: " & again
 
+proc alreadyOpenDoesNotRestart() =
+  ## With relaunch on, opening the project already open does not start a new instance:
+  ## the reply has no `restarting`, and Messages say it is open already.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
+    st.relaunchOnProjectChange(true)
+    var applied = false
+    let answer = st.runCommand(Frontend(),
+      $(%*{"kind": "open project", "projectPath": st.project.dir}), applied)
+    doAssert applied and not answer.isError, answer
+    doAssert not answer.body.hasKey("restarting"),
+      "reopening the open project restarted: " & answer
+    doAssert not st.relaunchWanted, "reopening the open project asked for a new start"
+    var said = false
+    for m in answer.body["messages"].elems:
+      if "is open already" in m["text"].getStr: said = true
+    doAssert said, "Messages did not say the project is open already: " & $answer.body["messages"]
+
 proc main*() =
+  alreadyOpenDoesNotRestart()
 
   block lines:
     var b = initLineBuffer(10)
@@ -590,10 +620,13 @@ proc main*() =
     doAssert init["serverInfo"]["name"].getStr == "viewSEG" and
       init["serverInfo"]["version"].getStr == "9.9"
     doAssert init["capabilities"].hasKey("tools") and init["instructions"].getStr.len > 100
-    const writeSentence = "At keep or write you can save project data and supported settings, " &
-      "and at write you can request supported file writes outside the project with the user's " &
-      "approval in Messages."
-    const reconnect = "Direct socket clients reconnect after a project restart."
+    const writeSentence = "At write you can also ask for these writes, each with the user's " &
+      "approval in Messages:"
+    const restart = "A project change (yours or the user's) ends this instance and starts a " &
+      "NEW one. The sure sign is the connection closing, or a call answered that viewSEG is " &
+      "closing or not running; a reply's `restarting` says it is coming. Then call again " &
+      "until it answers and read `state` again: `project` names the one open. Nothing else " &
+      "means a restart."
     for revision in @ProtocolVersions & @["1999-01-01"]:
       let request = %*{"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": revision}}
@@ -603,14 +636,34 @@ proc main*() =
       doAssert reply["protocolVersion"].getStr == expected
       let instructions = reply["instructions"].getStr
       doAssert writeSentence in instructions, revision & ": missing write approval sentence"
-      doAssert reconnect in instructions and "reconnect on the same socket" notin instructions,
-        revision & ": the handshake should scope reconnection to direct socket clients"
+      for kind in CommandKind:
+        if NeedOf[kind] == nWrite:
+          doAssert $kind in instructions.split(writeSentence, 1)[^1],
+            revision & ": the write-class kind " & $kind & " is not named"
+      doAssert restart in instructions, revision & ": missing the restart sentence"
+      for exception in ["viewSEG starts again", "already open", "Close of the open default",
+          "do not wait for a disconnect", "reconnect on the same socket"]:
+        doAssert exception notin instructions,
+          revision & ": the restart part still predicts with \"" & exception & "\""
       doAssert "Commands and failures are logged" notin instructions and
         "Repeated read-only calls" notin instructions,
         revision & ": the handshake still makes a logging claim"
       doAssert "See the Agent control guide (docs/agent-control.md)." in instructions,
         revision & ": missing Agent control guide"
       doAssert "return at once" notin instructions, revision & ": obsolete immediate-reply claim"
+      for guide in promptItems():
+        doAssert guide.name in instructions, revision & ": the instructions lack the guide " &
+          guide.name
+      doAssert instructions.len < 1500, revision & ": the instructions are " & $instructions.len
+      for word in AgentLevelNames:
+        doAssert "`state.agent`" in instructions and (word & " ") in instructions,
+          revision & ": the level " & word & " is not named"
+      for phrase in ["open or make a project, load the survey, open a file, `wait`, then QC",
+          "starts a NEW one", "read `state` again"]:
+        doAssert phrase in instructions, revision & ": missing \"" & phrase & "\""
+      for guide in promptItems():
+        doAssert guide.name in instructions, revision & ": the guide " & guide.name &
+          " is not named"
       doAssert "No export or other new file is offered" notin instructions,
         revision & ": obsolete file write clause"
     doAssert ask("""{"jsonrpc":"2.0","id":"p","method":"ping"}""") == maAnswered and

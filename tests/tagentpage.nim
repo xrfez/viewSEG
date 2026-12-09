@@ -13,7 +13,9 @@
 ## Seen to fail: with the page's `sort` row edited by hand from "change" to "keep",
 ## "is not the class table's"; with "nothing that writes a file is offered" put
 ## back in front of `refusalSentence`'s text, the sentence block failed.
-## With the old combined refusal sentence, the write approval check failed.
+## With the old combined refusal sentence, the write approval check failed. With the write-class
+## kinds left out of `refusalSentence` (its `writes` list not joined in), the same block failed
+## on their names.
 ## Including every class in the always-refused list fails the exact list check.
 ## With a description changed in the page's guide index, "is not the prompt catalogue's";
 ## with "parts" spelt "part" in a guide's example, "no argument \"part\"".
@@ -234,6 +236,7 @@ proc main*() =
   block the_command_description_separates_write_and_never:
     let description = parseJson(toolList())["tools"][0]["description"].getStr
     let writes = "The " & $classCount(nWrite) & " write-class kinds omitted from this schema " &
+      "(export settings, export layout, export messages, new project, slice by shot log, export SPS) " &
       "need write and the user's approval in Messages. A run grant covers the same kind of " &
       "write into the same folder."
     const refused = "The kinds refused at every level are settings, import settings, reset settings, " &
