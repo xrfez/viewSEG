@@ -21,7 +21,9 @@ while the project has a survey: remove the survey files to change it." **Project
 does that.
 
 Choose the system before you load survey files. Changing it does not move survey points already
-on the map: open those files again.
+on the map: open those files again. That does not place a file of latitude and longitude with
+no datum already on the map: the load is refused until the survey is cleared
+([below](#latitude-and-longitude-with-no-datum)).
 
 ## A survey file's own system
 
@@ -47,8 +49,12 @@ file's system only in the case below; for any other file an agent can choose one
 ## Latitude and longitude with no datum
 
 When the project has a system, a file of latitude and longitude whose headers give no datum
-viewSEG recognises is not placed on a guess. It is refused: "... gives latitude and longitude,
-and its headers name no datum: use Choose system... in the Files window."
+viewSEG recognises is not placed on a guess. A file not yet on the map is refused and waits:
+"... gives latitude and longitude, and its headers name no datum: use Choose system... in the
+Files window." A file whose layer is already on the map (loaded before the project system was
+set, then opened or imported again) does not wait: "... gives latitude and longitude, and its
+headers name no datum: it is already on the map, so its system is not chosen until the survey
+is cleared (Project > Clear survey)." Clear the survey and load it again.
 
 The chooser does not open by itself. The Files window shows a line naming the waiting
 files (at most 3, then a count), and its **Choose system...** button opens the chooser
