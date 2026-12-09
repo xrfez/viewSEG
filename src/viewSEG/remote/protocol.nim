@@ -32,8 +32,9 @@ const
     "selection. Change what is shown with `command` (the same commands the windows " &
     "issue). Commands that start background work may reply before the work finishes. " &
     "Call `wait` before `screenshot` or `state` to see the result. " &
-    "At keep or write you can save project data and supported settings, and at write you can " &
-    "request supported file writes outside the project with the user's approval in Messages. " &
+    "At keep or write you can save project data and supported settings. At write you can " &
+    "also ask for these writes, each with the user's approval in Messages: export settings, " &
+    "export layout, export messages, new project, slice by shot log, export SPS. " &
     "Options carry their own explanation under `options` in `state`. " &
     "Levels (this run's is `state.agent`): look reads; change also changes what is shown; " &
     "keep also saves project data and settings; write also asks for file writes. " &

@@ -135,6 +135,9 @@ The server's instructions, sent with the handshake, hold a short how-to-work tex
   including those before it; the level this run is at is `state.agent`;
 - the order of work: open or make a project, load the survey, open a file, `wait`, then QC;
 - the five shipped guides by name ([Shipped prompts](#shipped-prompts));
+- the six write-class kinds by name (`export settings`, `export layout`, `export messages`,
+  `new project`, `slice by shot log` and `export SPS`), which an agent at `write` asks for,
+  each with the user's approval in Messages;
 - that a project change (the agent's or the user's) ends this instance and starts a new
   one: the sure sign is the connection closing, or a call answered that viewSEG is closing
   or not running; a reply's `restarting` says it is coming. Then call again until it

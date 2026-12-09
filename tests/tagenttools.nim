@@ -85,6 +85,8 @@
 ## Reading the noise payload for a report command fails because that field is inaccessible.
 ## Without the noise options in the state report, "map state did not show the global noise options".
 ## With the old initialize instructions, the handshake lacks the write approval sentence.
+## With export SPS left out of the instructions' list of writes, "the write-class kind
+## export SPS is not named".
 ## With a shipped guide's name left out of the instructions, "the instructions lack the guide".
 ## With the how-to-work text taken out of `Instructions`, the handshake lacks the level, the
 ## order of work, the guides' names or the new-instance sentence.
@@ -618,9 +620,8 @@ proc main*() =
     doAssert init["serverInfo"]["name"].getStr == "viewSEG" and
       init["serverInfo"]["version"].getStr == "9.9"
     doAssert init["capabilities"].hasKey("tools") and init["instructions"].getStr.len > 100
-    const writeSentence = "At keep or write you can save project data and supported settings, " &
-      "and at write you can request supported file writes outside the project with the user's " &
-      "approval in Messages."
+    const writeSentence = "At write you can also ask for these writes, each with the user's " &
+      "approval in Messages:"
     const restart = "A project change (yours or the user's) ends this instance and starts a " &
       "NEW one. The sure sign is the connection closing, or a call answered that viewSEG is " &
       "closing or not running; a reply's `restarting` says it is coming. Then call again " &
@@ -635,6 +636,10 @@ proc main*() =
       doAssert reply["protocolVersion"].getStr == expected
       let instructions = reply["instructions"].getStr
       doAssert writeSentence in instructions, revision & ": missing write approval sentence"
+      for kind in CommandKind:
+        if NeedOf[kind] == nWrite:
+          doAssert $kind in instructions.split(writeSentence, 1)[^1],
+            revision & ": the write-class kind " & $kind & " is not named"
       doAssert restart in instructions, revision & ": missing the restart sentence"
       for exception in ["viewSEG starts again", "already open", "Close of the open default",
           "do not wait for a disconnect", "reconnect on the same socket"]:
