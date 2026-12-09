@@ -4134,7 +4134,7 @@ func keeps*(origin: CommandOrigin): bool {.inline.} =
   ## next run (settings, recent files and folders, window arrangement): a
   ## window's changes do; an agent's are for the session. Keep-level map
   ## filters, report and noise options are applied as window changes and are saved.
-  ## Trace edits and file auxiliary marks go by the agent's level (`stores`).
+  ## Trace edits, file auxiliary marks and Treat as go by the agent's level (`stores`).
   origin == coWindow
 
 proc takeSettings(state: var AppState; s: sink Settings) =

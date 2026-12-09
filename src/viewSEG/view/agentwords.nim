@@ -29,7 +29,8 @@ func levelLine*(level: AgentLevel): string =
   case level
   of alLook: "Read what is shown; change nothing."
   of alChange: "Change what is shown, for this session; nothing is kept."
-  of alKeep: "Also change what the project and the settings keep. (the default)"
+  of alKeep: "Also change what the project and the settings keep, and keep trace edits and " &
+    "Treat as with the file. (the default)"
   of alWrite: "Also request supported file writes outside the project."
 
 func startedAtLine*(live, saved: AgentLevel): string =

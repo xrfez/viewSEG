@@ -613,7 +613,7 @@ You set the level in **Settings > Agent**, four choices:
 
 - **Look**: Read what is shown; change nothing.
 - **Change**: Change what is shown, for this session; nothing is kept.
-- **Keep**: Also change what the project and the settings keep. (the default)
+- **Keep**: Also change what the project and the settings keep, and keep trace edits and Treat as with the file. (the default)
 - **Write**: Also request supported file writes outside the project.
 
 The status line shows **Agent: <level>** while agent control is on; click it to open the
