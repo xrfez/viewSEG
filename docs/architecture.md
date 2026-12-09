@@ -500,7 +500,10 @@ they are; stepping through the list passes them by, and a click on one loads it 
 survey (below), as do the survey files among the files named to `ckBrowse` (a drop). What is not a regular file (a named
 pipe, a socket, a device) is counted and never opened: opening a named pipe waits for a
 writer, which would hold the scan, the background lane and the quit. One file named alone stands for its
-folder. `ckShowFile` shows a file in a panel in place of the one it shows: at once when it
+folder. The first batch of files also names the folders inside the folders listed
+(`FileList.subfolders`: hidden ones left out, natural order). They are not entries, so nothing
+that takes the listed files takes them; the Files window draws them as rows above the files,
+and the agent's `fileList` does not name them. `ckShowFile` shows a file in a panel in place of the one it shows: at once when it
 is open, else through an open job made for that panel; when the panel has shown it, the file
 it showed before is closed unless another panel shows it, so stepping through a folder
 keeps one file open, and the index cache makes stepping back quick. A file chosen while

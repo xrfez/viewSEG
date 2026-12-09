@@ -9,9 +9,13 @@
 ## Seen to fail: with the scan not naming the folders, "the folders: @[]"; with hidden ones
 ## named, "the folders: @[\".hidden\", ...]"; with them unsorted, "the folders: ..." in the
 ## disk's order; with `dataRefusal` not looking at the project's folder, the "holds the
-## project" refusal read "".
+## project" refusal read "". With files named among the folders, "the folders: @[\"a.sgy\",
+## ...]"; with the folders' `OSError` not caught, "the files were lost with the folders".
+## With any one refusal of `dataRefusal` or `addFolderRefusal` taken out (no project,
+## read-only, no folder, already one, the limit) or the found places not looked at, the
+## assertion of its words failed.
 
-import std/[options, os, sequtils, strutils]
+import std/[importutils, options, os, sequtils, strutils]
 import viewSEG/core/[filelist, foldactual, project, state]
 import viewSEG/view/filetable
 import utils/[faultyfs, fixtures, vibfiles, waiting]
@@ -70,6 +74,22 @@ proc main*() =
       doAssert st.fileList.subfolders.len == 0 and st.fileList.entries.len == 0
       releaseAll()
 
+    block the_folders_cannot_be_read_after_the_files:
+      # the drive goes away between the listing of the files and that of the folders
+      fault(top, fkPermits, {foList})
+      let gen = st.fileList.gen
+      st.apply Command(kind: ckBrowse, paths: @[top])
+      doAssert st.settle(hung() == 1), "the files were not asked for"
+      fault(top, fkHang, {foList}) # the next call hangs; the one waiting goes on
+      grant(1)
+      doAssert st.settle(permitsLeft() == 0 and hung() == 1), "the folders were not asked for"
+      fault(top, fkFail, {foList})
+      doAssert st.settle(st.fileList.gen > gen and not st.fileList.scanning), "no listing"
+      doAssert st.fileList.entries.mapIt(it.name) == @["a.sgy"] and st.fileList.error == "",
+        "the files were lost with the folders: " & st.fileList.error
+      doAssert st.fileList.subfolders.len == 0
+      releaseAll()
+
     block chosen_files_name_none:
       st.list(top / "a.sgy", top / "day2" / "b.sgy")
       doAssert st.fileList.folder == "" and st.fileList.subfolders.len == 0
@@ -78,6 +98,7 @@ proc main*() =
       let job = fx.dir / "projects" / "Job"
       createDir(fx.dir / "projects")
       st.rememberFilesIn(fx.dir / "config")
+      doAssert st.addFolderRefusal(top) == "no project is open", st.addFolderRefusal(top)
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[top])
       doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       const holds = "a project's data folder cannot hold the project, nor be inside it"
@@ -89,6 +110,20 @@ proc main*() =
       doAssert st.project.doc.isDataFolder(st.project.folders, top)
       let other = fx.dir / "elsewhere"
       doAssert st.addFolderRefusal(other) == ""
+      doAssert st.addFolderRefusal("") == "no folder was named"
+      # a data folder found at another place than the document names
+      doAssert ProjectDoc().isDataFolder([PlaceLook(path: other)], other),
+        "a folder where it was found"
+      var full = ProjectDoc()
+      for i in 1 .. MaxProjectData: full.data.add ProjectPath(absolute: fx.dir / $i)
+      doAssert full.dataRefusal(job, [], other) ==
+        "a project has at most " & $MaxProjectData & " data folders"
+      privateAccess(AppState)
+      st.project.readOnly = true
+      st.project.whyReadOnly = "held elsewhere"
+      doAssert st.addFolderRefusal(other) == "the project is open read-only (held elsewhere)",
+        "read-only: " & st.addFolderRefusal(other)
+      st.project.readOnly = false
       st.agentLevel = alChange
       st.apply Command(kind: ckProjectFolder, folderAction: faAdd, folderPath: other,
         origin: coAgent)

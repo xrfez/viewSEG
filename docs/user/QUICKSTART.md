@@ -138,8 +138,19 @@ when the project opens, in place of its data folder, if it is still there), else
 settings (listed again when viewSEG starts), and File > Open file, Open files and Open
 folder start in it.
 
+The folders inside the folder listed are rows of the list too, above the files, with a folder
+icon, in the order of their names (hidden ones, whose names start with a dot, are left out).
+Double-click one, or press Enter on it, to list it; the up button goes back. They are not
+files: the counts under the list, sorting, filters, stepping file to file, actual fold and the
+folder reports take the files only. A list of files chosen one by one has no folder rows.
+
+The **star** left of the Open folder button makes the folder listed a data folder of the
+project (as **Add a data folder...** in the Project window does). It is filled when the folder already
+is one (the Project window removes it), and grey, with the reason in its tip, when the folder
+cannot be added: the project's folder, or one inside or holding it, or a list of chosen files.
+
 A folder with no seismic files but with subfolders (a data folder with one folder a day, say)
-is listed empty, and the Files panel says so under the list: "No seismic files here; 2
+lists the folders only, and the Files panel says so under the list: "No seismic files here; 2
 subfolders", with an **Include subfolders** button: click it, or tick **Include
 subfolders** under the filter, to list the seismic files of every folder below the one chosen
 too (not hidden folders; a folder that is a link is not entered, so a loop of links ends).
@@ -148,7 +159,7 @@ the filter matches it as it matches the name), and the listing runs in the backg
 count of files looked at so far and a Cancel button. A tree of more than 20 000 files is cut
 there and the list says so. Follow the latest file works across the subfolders, and a
 new file in a subfolder is listed. The switch is off by default and is kept in the project when
-one is open, else in your settings. Or open one of the subfolders.
+one is open, else in your settings. Or open one of the folder rows.
 
 A vibrator controller's `.dat` and `.vib` signature files are listed with the seismic files, with
 columns for the sweep (trigger, controller, vibrator and more), drop-downs for one controller or

@@ -9,7 +9,12 @@
 ## Seen to fail: with the folder rows not drawn, "files.subfolder day2 is not shown"; with a
 ## single click listing the folder, "a single click lists no folder"; with no Tab stop on the
 ## first folder, "Tab, then Enter, lists the folder did not happen"; with the star's button
-## not disabled, "a refused star added a folder".
+## not disabled, "a refused star sent the add"; with a filled star sending it, "a filled
+## star sent the add"; with a filled star dimmed, "a filled star is grey"; with no reason
+## for chosen files, "chosen files did not happen"; with rows for two folders listed at
+## once, "folder rows of two folders"; with Enter ignored, "Enter lists the folder did not
+## happen"; with the double-click not looked for, "a double-click lists the folder did not
+## happen".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves filesfolders.png there.
@@ -59,6 +64,7 @@ proc main*() =
     let job = fx.dir / "Job"
     const holds = "a project's data folder cannot hold the project, nor be inside it"
     const chosenFiles = "The list holds chosen files, not a folder"
+    const AlreadyWords = " is a data folder of the project already"
     var steps: seq[Step]
     var step0 = 0
     var started = false
@@ -126,14 +132,28 @@ proc main*() =
         @[fx.dir / "field", top])
     step("project.nif keeps it", noop, proc (f: FrameInfo): bool =
       "survey day" in readFile(job / "project.nif"))
+    step("a filled star", proc (f: FrameInfo) = f.click(f.at("files.star")),
+      proc (f: FrameInfo): bool =
+      result = wait >= 8
+      if result:
+        doAssert not f.has("files.star off " & top & AlreadyWords), "a filled star is grey"
+        doAssert not f.core.log.anyIt(AlreadyWords in it.text), "a filled star sent the add")
     step("the project's folder", browse(@[job]), proc (f: FrameInfo): bool =
       f.listed(job) and f.has("files.star off " & holds))
     step("a refused star adds nothing", proc (f: FrameInfo) = f.click(f.at("files.star")),
       proc (f: FrameInfo): bool =
       result = wait >= 8
-      if result: doAssert f.core.project.doc.data.len == 2, "a refused star added a folder")
+      if result:
+        doAssert f.core.project.doc.data.len == 2, "a refused star added a folder"
+        doAssert not f.core.log.anyIt(holds in it.text), "a refused star sent the add")
     step("chosen files", browse(@[top / "a.sgy", day2 / "b.sgy"]), proc (f: FrameInfo): bool =
       f.core.fileList.entries.len == 2 and f.has("files.star off " & chosenFiles))
+    step("two folders at once", browse(@[top, only]), proc (f: FrameInfo): bool =
+      result = f.core.fileList.folder == "" and not f.core.fileList.scanning and
+        f.core.fileList.entries.len == 1 and f.has("files.row a.sgy")
+      if result:
+        doAssert f.core.fileList.subfolders.len > 0
+        doAssert not f.has("files.subfolder day2"), "folder rows of two folders")
     step("the Project window lists it", noop, proc (f: FrameInfo): bool =
       if f.projectWindows.shown and f.has("project.folder.1"): return true
       if f.has("menu.Project..."):
