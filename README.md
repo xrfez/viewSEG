@@ -12,7 +12,7 @@ it where the survey says it is, and did the vibrator do what it should have done
 ## Why use it
 
 - **It is built for the field, not the processing centre.** One small program, no
-  licence server, no database server, no installer. Unzip it on a laptop and open a file.
+  licence server, no database server, no installer. Unpack it on a laptop and open a file.
 - **It is fast.** Records open as you step through them, including from a folder that is
   still being written or a slow network drive. Long work runs in the background, listed in
   the [Jobs window](docs/user/QUICKSTART.md#jobs), while you carry on.
