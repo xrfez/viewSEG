@@ -223,18 +223,32 @@ func named(def: CrsDef): string =
   elif def.name.len > 0: def.name
   else: "a custom system"
 
-const NoDatumClause* = " gives latitude and longitude, and its headers name no datum: "
-  ## What the refusal of a file that needs a system of its own says after the file's name.
+const
+  NoDatumClause* = " gives latitude and longitude, and its headers name no datum: "
+    ## What the refusal of a file that needs a system of its own says after the file's name.
+  ChooseButton = "use Choose system... in the Files window."
+    ## The no-datum refusal names this button. A file already on the map does not wait, so
+    ## its refusal does not.
+  ImportAgain = " Import the survey again to match them to the open file's traces."
+    ## Added when the refusal is an import with a seismic file open: the user starts it again.
 
 func noDatumWords*(names: openArray[string]; joined = false): string =
   ## The refusal of the latitude and longitude survey files `names` (one or more) whose
-  ## headers name no datum, all in one sentence; `joined` for an import with a seismic file
-  ## open.
+  ## headers name no datum, all in one sentence. It names the Files window's Choose
+  ## system... button. `joined`: an import with a seismic file open, which the user starts
+  ## again after the files load on the map.
+  let tail = ChooseButton & (if joined: ImportAgain else: "")
   if names.len == 1:
-    names[0] & NoDatumClause & "choose the file's coordinate system before loading it."
+    names[0] & NoDatumClause & tail
   else:
-    names[0..^2].join(", ") & " and " & names[^1] & " give latitude and longitude, and " &
-      "their headers name no datum: choose the files' coordinate system before loading them."
+    names[0..^2].join(", ") & " and " & names[^1] &
+      " give latitude and longitude, and their headers name no datum: " & tail
+
+func onMapDatumWords*(name: string): string =
+  ## The refusal of survey file `name`, already on the map, that gives latitude and
+  ## longitude and names no datum. It does not wait, so this does not name the button.
+  name & NoDatumClause & "it is already on the map, so its system is not chosen until " &
+    "the survey is cleared (Project > Clear survey)."
 
 func refusedForCrs*(error, name: string): bool =
   ## Whether `error`, why a load of survey file `name` failed, is the refusal of a file that
@@ -249,7 +263,9 @@ func refusedNotGeographic*(error: string): bool =
 
 proc refuseAngles(fp: FilePlace; src: Option[SourceCrs]) =
   ## A file that gives latitude and longitude is never placed on a guess: it needs a
-  ## geographic system of its own. Raises `CoordError` with the refusal in words.
+  ## geographic system of its own. Raises `CoordError` with the refusal in words. A system
+  ## the headers state, or one the file is taken to be in, that is not geographic stays
+  ## refused and does not offer a choice. Only a system the user chose says to choose again.
   if src.isNone: raise newException(CoordError, noDatumWords([fp.name]))
   let def = src.get.def
   if not crsFacts(def).geographic:
@@ -257,8 +273,10 @@ proc refuseAngles(fp: FilePlace; src: Option[SourceCrs]) =
       of coHeader: "the system its headers state"
       of coUser: "the system chosen for it"
       of coAssumed: "the system it is taken to be in"
-    raise newException(CoordError, fp.name & " gives latitude and longitude, but " & which &
-      ", " & named(def) & ", is not a geographic one: choose its datum.")
+    var words = fp.name & " gives latitude and longitude, but " & which &
+      ", " & named(def) & ", is not a geographic one"
+    if src.get.origin == coUser: words.add ": choose its datum"
+    raise newException(CoordError, words & ".")
 
 func baseGeographicCode*(wkt: string): int =
   ## The EPSG code of the geographic system a WKT2 text is based on (`BASEGEOGCRS`), or is

@@ -189,7 +189,7 @@ when HaveCoords:
         doAssert st.settle(st.idle()), st.log.lastLines
         doAssert st.survey.findFile(bare) < 0, "a layer was made for a file with no datum"
         doAssert st.log.said("headers name no datum") and
-          st.log.said("choose the file's coordinate system"), st.log.lastLines
+          st.log.said("use Choose system... in the Files window"), st.log.lastLines
         # with no system to place into, the same file loads and is drawn in degrees
         var plain = initAppState()
         plain.load bare
@@ -226,8 +226,8 @@ when HaveCoords:
         st.apply Command(kind: ckOpen, paths: @[bare])
         doAssert st.settle(st.idle()), st.log.lastLines
         doAssert st.survey.findFile(bare) < 0
-        doAssert st.log.said("headers name no datum: choose the file's coordinate system"),
-          st.log.lastLines
+        doAssert st.log.said(
+          "headers name no datum: use Choose system... in the Files window"), st.log.lastLines
         st.shutdown()
 
       block staleChoice:

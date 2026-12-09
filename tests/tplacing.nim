@@ -8,7 +8,11 @@
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
-## Seen to fail: with the count of records without coordinates left out, the P1
+## Seen to fail: with the no-datum refusal still saying "choose the file's coordinate
+## system before loading it", angles found that sentence instead of the Files button.
+## With a header-stated projected system still ending "choose its datum", angles found
+## that offer.
+## With the count of records without coordinates left out, the P1
 ## case failed; with the results not written back into the points, the chunk case
 ## found its failed point not NaN; with the unit comparison turned round, the unit
 ## conflict was not noted. Before the P1 table read the raw angular fields,
@@ -295,7 +299,7 @@ proc angles() =
   let none = refuses(FilePlace(source: none(SourceCrs), target: tgt("EPSG:2278"),
     latLon: true, name: "land.p1"))
   doAssert none == "land.p1 gives latitude and longitude, and its headers name no datum: " &
-    "choose the file's coordinate system before importing it.", none
+    "use Choose system... in the Files window.", none
   let custom = refuses(FilePlace(source: none(SourceCrs),
     target: some(CrsDef(wkt: crsWkt(CrsDef(code: "EPSG:2278")), custom: true)),
     latLon: true, name: "a.sps"))
@@ -303,8 +307,10 @@ proc angles() =
   # a projected source
   let proj = refuses(FilePlace(source: src("EPSG:32040"), target: tgt("EPSG:2278"),
     latLon: true, name: "a.sps"))
-  doAssert proj.startsWith("a.sps gives latitude and longitude, but the system its headers state, ") and
-    "EPSG:32040" in proj and proj.endsWith("is not a geographic one: choose its datum."), proj
+  doAssert proj.startsWith(
+    "a.sps gives latitude and longitude, but the system its headers state, ") and
+    "EPSG:32040" in proj and proj.endsWith("is not a geographic one.") and
+    "choose" notin proj, proj
   # no target: allowed, nothing is written
   var f = p1Of(p1Record("L1", "1", -96.0, 28.5, NaN, NaN))
   var n = newPlacing(FilePlace(source: none(SourceCrs), latLon: true, name: "n.p1"))

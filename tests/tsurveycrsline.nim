@@ -9,6 +9,8 @@
 ## - in a project with a system (EPSG:32040), a load from the file list of both files and of
 ##   one that names its datum: that one loads; the two are refused and wait, in the order
 ##   refused, each once however often it was refused;
+## - a file whose headers state a projected system stays refused, does not wait, and that
+##   refusal does not offer a choice;
 ## - Clear survey forgets them, and every choice;
 ## - File > Open and the Import survey window's map-only import make them wait the same way;
 ## - Import survey with a seismic file open (samples/land/shots.sgy): one refusal names both,
@@ -21,7 +23,12 @@
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
-## Seen to fail: SEEN
+## Seen to fail: with the no-datum refusal still saying "choose the file's coordinate
+## system before loading it", the load did not name Choose system.... With the
+## projected-header refusal still ending "choose its datum", that sentence offered a
+## choice. With the import refusal omitting "Import the survey again", the open-file
+## import did not say to import again. With an on-map file using the button sentence,
+## that refusal named Choose system....
 
 import std/[algorithm, importutils, os, strutils]
 from std/sequtils import keepItIf
@@ -128,6 +135,11 @@ when HaveCoords:
         doAssert st.joinReport.outcome == joFailed, st.story
         doAssert st.said("a.p1 gives latitude and longitude, and its headers name no datum") ==
           1, st.story
+        var onMap = ""
+        for e in st.log:
+          if "a.p1 gives latitude and longitude, and its headers name no datum" in e.text:
+            onMap = e.text
+        doAssert "Choose system" notin onMap and "already on the map" in onMap, onMap
         doAssert st.waitingForCrs.len == 0, "an on-map file waits: " & $st.waitingForCrs
         st.clear(named)
         doAssert st.layerOf(a) < 0, st.story
@@ -143,6 +155,7 @@ when HaveCoords:
         st.apply Command(kind: ckLoadSurvey, paths: @[a])
         doAssert st.idle(), st.story
         doAssert st.waitingForCrs.sorted == @[a, b], "each waits once: " & $st.waitingForCrs
+        doAssert st.said("use Choose system... in the Files window") > 0, st.story
 
       block clearForgets:
         st.clear(named)
@@ -207,6 +220,8 @@ when HaveCoords:
           " times: a file after the refused ones is opened for its kind only, not read"
         doAssert st.said("a.p1 and b.r give latitude and longitude, and their headers " &
           "name no datum") > 0, "one refusal names both: " & st.story
+        doAssert st.said("Import the survey again to match them") > 0,
+          "the refusal does not say to import again: " & st.story
         doAssert st.waitingForCrs == @[a, b], "both wait: " & $st.waitingForCrs & st.story
 
         block projectedJoinIsForgotten:
@@ -267,6 +282,23 @@ when HaveCoords:
           doAssert st.settle(st.joinedOf(st.shots) >= 0 and st.jobs.active.len == 0), st.story
           doAssert st.joinReport.outcome == joJoined, st.story
           doAssert st.placedFrom(a, "EPSG:4267") and st.placedFrom(b, "EPSG:4267"), st.story
+
+      block headerProjectedStaysRefused:
+        let projected = field / "projected.p1"
+        writeAngles(projected, @[
+          "HC,1,0,0,Reference Systems Summary,1,1,4,0",
+          "HC,1,4,0,CRS Number/EPSG Code/Type/Name,1,32040,1,projected," &
+            "NAD27 / Texas South Central"], [(-99.0, 28.0)])
+        st.apply Command(kind: ckLoadSurvey, paths: @[projected])
+        doAssert st.idle(), st.story
+        doAssert st.layerOf(projected) < 0, "a projected-header file loaded: " & st.story
+        doAssert projected notin st.waitingForCrs, "a projected-header file waits"
+        var refused = ""
+        for e in st.log:
+          if "projected.p1" in e.text and "is not a geographic one" in e.text:
+            refused = e.text
+        doAssert refused.len > 0, st.story
+        doAssert "the system its headers state" in refused and "choose" notin refused, refused
       st.shutdown()
       setJobHook(nil)
 else:

@@ -869,7 +869,11 @@ active.
    geometries (`SharedRelations`, one component a station) the relation records are kept
    apart: they are the relation file's new layer's own (or a loaded layer's), passed with
    the plan (`mkJoining.relations`, after that layer), so the map and the join share one
-   copy; two relation files are read once more into one geometry for the join. Then the join is worked out on
+   copy; two relation files are read once more into one geometry for the join. A latitude
+   and longitude file that names no datum is refused; the files after it are only checked
+   for the same, and every refused one is posted (`mkWantsCrs`) before the job fails. They
+   wait in `core/app/crsstate` for one system chosen from the Files window. The import is
+   not run again; the user starts it again. Then the join is worked out on
    copies of the keys (`planJoin`, `traceKeysInto` a chunk at a time, with progress and a
    cancel): per trace, `joinStations` and `applySurvey` on the copy, so the plan is what
    the join will do, trace for trace: how each matched, which stations the survey has,

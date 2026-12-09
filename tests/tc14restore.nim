@@ -270,7 +270,7 @@ proc main*() =
           st = openAgain(config, job)
           doAssert st.project.surveyNote.len == 0, st.story
           doAssert st.said("headers name no datum"), st.story
-          doAssert st.said("before loading it"), st.story
+          doAssert st.said("use Choose system... in the Files window"), st.story
           doAssert st.layerNamed("bare.p1") < 0, "a refused file became a layer"
           if withReceivers:
             doAssert st.layerNamed("land.r") >= 0, "the usable receiver layer was lost"

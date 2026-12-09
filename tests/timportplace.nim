@@ -617,7 +617,9 @@ proc main*() =
         let traces = st.sessions[0].file.index.len
         st.importFor(@[JoinFile(path: bare, kind: jkP1)])
         doAssert st.joinReport.outcome == joFailed, st.story
-        doAssert st.said("headers name no datum") and st.said("before loading it"), st.story
+        doAssert st.said("headers name no datum") and
+          st.said("use Choose system... in the Files window") and
+          st.said("Import the survey again to match them"), st.story
         doAssert st.layerNamed("bare.p1") < 0, "a refused file became a layer"
         doAssert st.project.doc.survey.len == 0, "a refused survey was kept"
         doAssert st.sessions[0].file.index.len == traces, "traces changed"

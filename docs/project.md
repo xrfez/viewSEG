@@ -520,7 +520,9 @@ While a seismic file is open, each survey file is placed into the project's coor
 system as a file loaded on the map is (a file the project keeps, from the choice kept
 on its copy), before its points are matched, so the map, the
 match and a later reopen agree; a latitude and longitude file whose headers name no
-datum is refused in the map load's words unless the user chose its system. Then, on
+datum is refused in the map load's words unless the user chose its system. Every such
+file of the import is named in the Files window, with Choose system...; OK loads them
+on the map, and the user imports the survey again to match them. Then, on
 the background lane, its files are copied into `survey/files/` and read once more into
 `survey.bin` (`core/surveystore`). Every later use reads `survey.bin`, never the
 text. A reopened survey is placed into the project's coordinate system as a file loaded

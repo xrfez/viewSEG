@@ -9041,7 +9041,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
     for f in files:
       if f.kind != jkCsv and state.knownDatumless(f.path):
         let name = f.path.extractFilename
-        let sentence = noDatumWords([name])
+        let sentence = onMapDatumWords(name)
         let s = state.sessions[i]
         state.log.add(sevError, name, "Cannot load " & f.path & ": " & sentence & ".")
         state.joinReports.publish(JoinReport(session: s.id, name: s.name, outcome: joFailed,

@@ -38,7 +38,11 @@ linked: click a trace to see its station, click a station to see its traces. The
 shows planned and recorded fold, missing shots and receivers, stations that have moved, and
 first breaks that disagree with their neighbours. Aerial pictures and scanned maps (GeoTIFF
 files) can go under the survey as underlays, up to eight, and the map places surveys and
-underlays in the coordinate system you choose. See [the map](docs/plot-window.md#underlays).
+underlays in the coordinate system you choose. A survey file that gives latitude and
+longitude and names no datum is not placed on a guess: the Files window names it, and
+Choose system... loads it once you pick a geographic system. See
+[Import a survey](docs/user/QUICKSTART.md#import-a-survey) and
+[the map](docs/plot-window.md#underlays).
 
 ![The Trace quality report beside the map, with the recorded fold](docs/images/mapqc.png)
 

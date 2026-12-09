@@ -1949,6 +1949,23 @@ checks each record against the survey's relation records. A file closed and open
 is read as it is on disk: import the survey again (the window keeps your files and
 options).
 
+**Survey files that give latitude and longitude and name no datum** are not placed into the
+project's coordinate system on a guess. The load is refused ("... its headers name no datum:
+use Choose system... in the Files window."). Nothing opens by itself. The Files window shows
+one line naming every such file of that load, with **Choose system...**. Press it, pick the
+geographic system they are in and press **OK**: that one system is used for each of them, and
+they load. viewSEG does not check that the files are in it. **Cancel** changes nothing: they
+stay refused and the line stays. Files whose headers name their system load as before. A wrong
+choice is undone by **Project > Clear survey**, which also forgets the choice: load the files
+again and the line returns. A projected system chosen for a file that gives latitude and
+longitude is not kept: the load is refused, and loading the file again shows the line. A file
+whose headers state a projected system, and whose coordinates are latitude and longitude, stays
+refused, and that refusal does not offer a choice. With a seismic file open, Import survey
+refuses every such file in one sentence and names them on the line. **OK** loads them on the
+map only. The refusal and the button's tooltip say to import the survey again to match them to
+the open file's traces. A file already on the map is refused as before and is not named on the
+line.
+
 **Clear survey** takes the imported survey away again, when you want none (**Project >
 Clear survey**, the **Clear survey** button of the Import survey window, and in the Project
 window beside the project's survey). The traces show their own file's coordinates again (the
