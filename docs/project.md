@@ -49,6 +49,15 @@ does not answer is given up, so the database stays open (or is opened again if t
 finishes later). Import never writes the project folder.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
+Project > Database > Project databases... lists every project database on this computer,
+one per project and folder: the name, the folder, when it was last opened, the size of
+the database and its side files, and a state (this project, folder present, folder gone,
+not reachable, or unnamed). Refresh reads them again. Delete asks first, naming the
+project and the size, then removes that computer's copy and its side files. The project
+folder is not touched. The open project's database cannot be deleted. A folder that does
+not answer is "not reachable". A database made before names were stored is unnamed, or
+takes the name of a recent project whose folder matches. The records database used with
+no project is not listed and cannot be deleted here.
 
 On first use, the Project window aims to show the section headers through **QC limits**.
 It uses at most 85% of the main window's work area height. Scroll to reach any sections

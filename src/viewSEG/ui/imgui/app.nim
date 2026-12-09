@@ -62,7 +62,7 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
     genpreview,
   headerswindow, icons, settingswindow, shortcutswindow,
   jobswindow, joindialog, leapdialog, leavedialog, cutgatherdialog, mapwindow, mapunderlays,
-      memorywindow,
+      memorywindow, projectdbswindow,
   menus, messages,
   missingwindow,
   outputwindow,
@@ -94,6 +94,7 @@ const
   shotLogTitle = IconTable & "  Shot log###shotlog"
   rulesTitle = IconTable & "  Trace rules###rules"
   memoryTitle = IconMemory & "  File memory###memory"
+  projectDbsTitle = IconRecords & "  Project databases###projectdbs"
   projectTitle = IconProject & "  Project###project"
   newProjectTitle = IconProject & "  New project###newproject"
   noticeSeconds = 5.0                     ## how long a notice stays on screen
@@ -145,6 +146,7 @@ type
     clearShotLog: ClearShotLogUi               ## Clear shot log's confirmation
     importDb: ImportDbUi                       ## Import's confirmation
     memory: MemoryUi                           ## the "File memory" window
+    projectDbs: ProjectDbsUi                   ## the "Project databases" window
     refs: ReferencesUi                         ## the Reference archive window and Generate
     project: ProjectUi                         ## the "Project" and "New project" windows
     titled: string                             ## the main window's title, as set last
@@ -1211,6 +1213,7 @@ proc resetWindows(ui: var Ui) =
   ui.layoutDone = false
   ui.join.placeAgain()
   ui.memory.placeAgain()
+  ui.projectDbs.placeAgain()
   ui.refs.placeAgain()
   discard ui.placeMain(wholly = false)
   ui.say("The windows are back as at a first start.")
@@ -1694,7 +1697,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     projectName: (if ui.core.inProject: ui.core.project.doc.name else: ""),
     vendorMaps: ui.core.vendorLoad.maps.mapIt(it.name),
     vendorChoice: ui.core.vendorChoice.choiceWords,
-    projectShown: ui.project.shown, archiveShown: ui.refs.shown,
+    projectShown: ui.project.shown, projectDbsShown: ui.projectDbs.shown,
+    archiveShown: ui.refs.shown,
     compareShown: ui.core.compareOpen, firstBreaksOn: ui.core.breaksOn(MainPanel),
     templateOnlyOn: ui.core.templateView(ui.core.findPanel(MainPanel)).on,
     templateAvailable: ui.core.templateView(ui.core.findPanel(MainPanel)).available,
@@ -1718,6 +1722,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply Command(kind: ckBackupDatabase)
   if menu.importDatabase:
     ui.importDb.ask(ui.core.importQuestion())
+  if menu.projectDatabases:
+    if ui.projectDbs.shown: ui.projectDbs.shown = false else: ui.projectDbs.open()
   if menu.toggleAgent: ui.toggleAgent()
   if menu.toggleTrayIcon or menu.toggleTrayMinimize:
     var s = ui.core.settings
@@ -1964,6 +1970,9 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   var memory = ui.memory.drawMemory(memoryTitle, ui.core, ui.theme, ui.marks)
   for c in memory.commands.mitems:
     ui.core.apply move c
+  var projectDbs = ui.projectDbs.drawProjectDbs(projectDbsTitle, ui.core, ui.marks)
+  if projectDbs.list: ui.core.listProjectDbs()
+  if projectDbs.deleteKey.len > 0: ui.core.deleteProjectDb(projectDbs.deleteKey)
   let refsTitle = IconReference & "  Reference archive (" & referenceArchiveTitle(ui.core) &
     ")###refs"
   var refs = ui.refs.drawReferences(refsTitle, ui.core, ui.theme, ui.marks)

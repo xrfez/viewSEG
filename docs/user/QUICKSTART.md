@@ -2924,7 +2924,12 @@ undo history; the project folder is not changed. Nothing is imported on its own.
 window shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
 answering`. Both items are dimmed with a reason while a backup or
 import is running, or no project is open. Import is also dimmed when there is no copy, while
-the copy is still being checked, and while the folder does not answer. Details: [Projects](../project.md).
+the copy is still being checked, and while the folder does not answer.
+**Project > Database > Project databases...** lists this computer's project databases
+(not the copy in the project folder). Refresh reads them again. Delete asks first, names
+the project and the size, and removes that copy and its side files. The project folder
+is not touched. The open project's database cannot be deleted. A folder that does not
+answer is shown as not reachable. Details: [Projects](../project.md).
 
 While job counts are being written to the database,
 closing the project asks first, and importing the database, importing a shot log, updating the

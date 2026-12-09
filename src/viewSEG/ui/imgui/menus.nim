@@ -6,7 +6,8 @@
 ## Window, Help (Process, after Reports, is not here yet).
 ## File opens, opens again with other options, follows and closes files;
 ## Project holds the job's folder (New project, Open project, Recent projects,
-## the Project window, the vendor map, Database > Backup, Import survey, Import shot log and Clear survey, Close
+## the Project window, the vendor map, Database > Backup, Import and Project databases,
+## Import survey, Import shot log and Clear survey, Close
 ## project); Edit undoes, redoes and clears the trace edits of the file the
 ## Seismic window shows (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y everywhere but in a
 ## text field, which keeps its own undo, and in the Shot log window, which
@@ -121,6 +122,7 @@ type
     recentProjects*: seq[string] ## Project > Recent projects, newest first
     projectName*: string ## the project open; "" for none
     projectShown*: bool ## the Project window is open
+    projectDbsShown*: bool ## the Project databases window is open
     vendorMaps*: seq[string] ## Project > Vendor map: the maps loaded, by name
     vendorChoice*: string ## the project's rule: "automatic", "none" or a map's name
     archiveShown*: bool ## the Reference archive window is open
@@ -169,6 +171,7 @@ type
     vendorMap*: string        ## Project > Vendor map: the rule chosen ("automatic", "none" or a name); "" for none
     backupDatabase*: bool     ## Project > Database > Backup was clicked
     importDatabase*: bool     ## Project > Database > Import was clicked
+    projectDatabases*: bool   ## Project > Database > Project databases... was clicked
     projectMenu*: bool        ## the Project menu is open this frame
 
 const
@@ -377,16 +380,19 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
         "None" else: "A vendor map is chosen for a project: outside one, every map loaded is " &
         "offered (Automatic)")
   let noProject = input.projectName.len == 0
-  igBeginDisabled(noProject)
-  if igBeginMenu("Database", true):
+  let databases = igBeginMenu("Database", true)
+  if marked != nil: marked[].mark("menu.Database")
+  if databases:
     if marked != nil: marked[].mark("menu.project.database")
-    let backupOff = input.projectReadOnly or input.backupBusy or input.importBusy
+    let backupOff = noProject or input.projectReadOnly or input.backupBusy or
+      input.importBusy
     igBeginDisabled(backupOff)
     if igMenuItem_Bool("Backup", nil, false, true):
       res.backupDatabase = true
     igEndDisabled()
     if marked != nil: marked[].mark("menu.project.database.backup")
-    tip(if input.projectReadOnly: input.whyReadOnly
+    tip(if noProject: "No project is open"
+      elif input.projectReadOnly: input.whyReadOnly
       elif input.backupBusy: "A backup is already running"
       elif input.importBusy: "An import is already running"
       else: "Copy the open project's records database into the project folder as records.vsdb")
@@ -396,15 +402,20 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
       res.importDatabase = true
     igEndDisabled()
     if marked != nil: marked[].mark("menu.project.database.import")
-    tip(if input.projectReadOnly: input.whyReadOnly
+    tip(if noProject: "No project is open"
+      elif input.projectReadOnly: input.whyReadOnly
       elif input.backupBusy: "A backup is already running"
       elif input.importBusy: "An import is already running"
       elif input.folderCopyWhy.len > 0: input.folderCopyWhy
       else: "Replace this computer's records database with the project folder's copy")
+    igSeparator()
+    if igMenuItem_Bool("Project databases...", nil, input.projectDbsShown, true):
+      res.projectDatabases = true
+    if marked != nil: marked[].mark("menu.Project databases...")
+    tip("This computer's project databases: name, folder, when last opened, size and " &
+      "whether the project folder is still there. Deleting one does not touch the folder")
     igEndMenu()
-  igEndDisabled()
-  tip(if noProject: "No project is open"
-    else: "Back up the records database into the project folder, or replace it from the folder's copy")
+  tip("Back up or import the records database, or list this computer's project databases")
   igSeparator()
   item(maImportSurvey, res)
   tip("A survey's files (SPS, SEG P1, a CSV table of stations) matched to an open file's " &
