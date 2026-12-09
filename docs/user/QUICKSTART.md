@@ -2972,8 +2972,8 @@ is refused ("the job counts were cleared since the file was read",
 An AI assistant can operate the running program while you watch: **Tools > Agent control**
 turns it on (it is off at a start unless you start with `--mcp`). **Tools > Settings...** has an **Agent** section where
 you set how far it may go: **Look** (read only), **Change** (change what is shown, for the
-session), **Keep** (the default: also change what the project and the settings keep) or
-**Write** (also request supported file writes outside the project). Approve these writes in
+session), **Keep** (the default: also change what the project and the settings keep, and
+keep trace edits and Treat as with the file) or **Write** (also request supported file writes outside the project). Approve these writes in
 **Messages**. **Allow for this run** covers the same kind of write into the same folder until the
 project changes or the program closes. The status line shows the level while agent control is on. See [Agent control](../agent-control.md).
 
