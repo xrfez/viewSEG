@@ -31,7 +31,7 @@
 import std/[importutils, json, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/state {.all.}
-import viewSEG/core/[edits, filelist, identity, jobs, pathlist, recordingkind, treatas]
+import viewSEG/core/[agentlevel, edits, filelist, identity, jobs, pathlist, recordingkind, treatas]
 import viewSEG/remote/[protocol, tools]
 import viewSEG/view/[filetable, recordingwords]
 import utils/[fixtures, kindfiles, records, steps, waiting]
@@ -206,15 +206,16 @@ proc main*() =
       # command's part stays either way
       var n = 0
       for confirms in [true, false]:
-        for origin in [coWindow, coAgent]:
+        for (origin, level) in [(coWindow, alKeep), (coAgent, alKeep), (coAgent, alChange)]:
           inc n
           let at = fx.dir / ("pending" & $n)
           let cfg = at / "config"
           let f = canonical(writeSpecs(at / "data", "f", [spec(0, 0), spec(0, 1000),
             spec(0, 2000)]))
           seedFor(cfg, f, dkTreat, tmOther, if confirms: hhSame else: hhOther)
-          let name = (if confirms: "confirmed" else: "refuted") & " by " & $origin
+          let name = (if confirms: "confirmed" else: "refuted") & " by " & $origin & " at " & $level
           var st = appIn(cfg)
+          st.agentLevel = level
           st.apply Command(kind: ckBrowse, paths: @[at / "data"])
           doAssert st.settle(st.listed), name & ": not listed"
           doAssert st.treatOf(f).kind == some(rkReceiverContinuous) and
@@ -242,9 +243,10 @@ proc main*() =
             st.fileList.entries[0].treatPending == {} and st.treatPendingOf(f) == {},
             name & ": still pending after the hash"
           st.shutdown()
-          # what the next run finds: the user's grouping is kept, an agent's is not
+          # what the next run finds: the user's grouping and an agent's from keep up are kept,
+          # an agent's at change is not
           let kept = treatAt(cfg, f)
-          doAssert kept.grouping == (if origin == coWindow: some(tgByFlag)
+          doAssert kept.grouping == (if origin == coWindow or level == alKeep: some(tgByFlag)
             else: none(TraceGrouping)), name & ": the grouping kept is " & $kept.grouping
     block userBeforeTheConfirm:
       # a content the stamp does not prove holds a force; the user picks another kind before the
@@ -270,8 +272,8 @@ proc main*() =
       doAssert two.treatOf(f).kind == some rkShotGather, "userBeforeTheConfirm: the next run"
       two.shutdown()
     block agentThenUser:
-      # the file's own content says continuous and flag; an agent sets the kind (shot) before
-      # the hash confirms; then the user sets the sort in a window: the agent's kind goes
+      # the file's own content says continuous and flag; an agent at change sets the kind (shot)
+      # before the hash confirms; then the user sets the sort in a window: the agent's kind goes
       # (the user's choice starts from what is kept) and the content's comes back
       let at = fx.dir / "agentuser"
       let cfg = at / "config"
@@ -283,6 +285,7 @@ proc main*() =
       var st = appIn(cfg)
       st.apply Command(kind: ckBrowse, paths: @[at / "data"])
       doAssert st.settle(st.listed), "agentThenUser: not listed"
+      st.agentLevel = alChange
       st.apply Command(kind: ckTreatAs, treatPath: f, treatKind: "shot", origin: coAgent)
       st.open(f)
       doAssert st.idle, "agentThenUser: not settled"

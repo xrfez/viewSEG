@@ -254,7 +254,8 @@ type
       ## show the correlated record of the file the Seismic window shows, or the raw one
     ckTreatAs = "treat as"
       ## force the kind of recording and the order of the traces a file is treated as, or give
-      ## them back to what is told from the file; remembered for the file
+      ## them back to what is told from the file; remembered for the file (an agent's at change:
+      ## for the session only)
     ckFileAuxMark = "file aux mark"
       ## mark an auxiliary trace position of a file for correlation (with its shift), make it
       ## explicitly not marked, or forget the mark; remembered with the file's edits

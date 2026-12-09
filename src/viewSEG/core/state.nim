@@ -947,8 +947,8 @@ type
     treats: Table[string, TreatAs]
       ## what the user forced for a file (by its path) as the listing and the commands know it
     treatsKept: Table[string, TreatAs]
-      ## the part of `treats` that is the user's own, which the store keeps: an agent's choice is
-      ## for the session only and never reaches a document the edits are written to
+      ## the part of `treats` the store keeps (`stores`: the user's, and an agent's from keep up);
+      ## one made at change is for the session only and never reaches the file's document
     treatsPending: Table[string, TreatAs]
       ## what a listing found for a file in a document the file's hash has not confirmed (it
       ## may be another content's), without the parts a command set: shown beneath what the
@@ -956,7 +956,7 @@ type
     treatsOwn: Table[string, set[TreatPart]]
       ## the parts of a file's choice that a command set this session (`treatsTouched`)
     treatsOwnKept: Table[string, set[TreatPart]]
-      ## those of them that a command of the user's window set (`keeps`): only these override
+      ## those of them that a command whose choice is kept set (`stores`): only these override
       ## what the document says in `treatsKept`
     treatsTouched: HashSet[string]
       ## the paths a command changed this session: a late answer of the kinds job does not
@@ -16246,8 +16246,8 @@ proc rememberTreat(state: var AppState; path: string) =
 
 proc treatAs(state: var AppState; cmd: Command) =
   ## `ckTreatAs`: forces, or gives back to the file, the kind and the order a file is treated as,
-  ## and has the choice remembered for the file (its document in the store, found by its
-  ## identity, made on demand: `treatWork`).
+  ## and, when `stores` (not an agent's at change), has the choice remembered for the file (its
+  ## document in the store, found by its identity, made on demand: `treatWork`).
   let path = canonical(cmd.treatPath)
   let words = state.checkingWords(path)
   if words.len > 0: # (a choice for a file not decided yet: on which content?)
@@ -16260,7 +16260,7 @@ proc treatAs(state: var AppState; cmd: Command) =
       state.sessions.anyIt(it.path == path and not it.derived)):
     state.ignore(cmd, path & " is not a seismic file listed in Files or open")
     return
-  let kept = keeps(cmd.origin)
+  let kept = stores(cmd.origin, knKeep, state.agentLevel)
   var t = (if kept: state.treatsKept else: state.treats).getOrDefault(path)
   let before = t
   var bad = ""
@@ -16285,7 +16285,7 @@ proc treatAs(state: var AppState; cmd: Command) =
   if cmd.treatKind.len == 0 and cmd.treatGrouping.len == 0 and cmd.treatSubSort.len == 0:
     state.ignore(cmd, "nothing was given to treat the file as")
     return
-  # (the user's own choice picked again after an agent's: the agent's goes; and the user's is
+  # (a kept choice picked again after a session-only one: that one goes; and a kept one is
   # written whatever this run knew: another viewSEG may have set the part since)
   if t == before and state.treats.getOrDefault(path) == t and not kept: return
   state.treatsTouched.incl path
@@ -16295,7 +16295,7 @@ proc treatAs(state: var AppState; cmd: Command) =
   if cmd.treatSubSort.len > 0: named.incl tpSubSort
   state.treatsOwn[path] = state.treatsOwn.getOrDefault(path) + named
   if kept: state.treatsOwnKept[path] = state.treatsOwnKept.getOrDefault(path) + named
-  if path in state.treatsPending: # (what this command names is the user's now)
+  if path in state.treatsPending: # (what this command names is set now)
     let rest = state.treatsPending[path].merged(TreatAs(), named)
     if rest.isSet: state.treatsPending[path] = rest else: state.treatsPending.del path
   if t.isSet: state.treats[path] = t else: state.treats.del path

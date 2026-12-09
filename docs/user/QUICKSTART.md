@@ -218,7 +218,8 @@ you set to continuous is sliced taking each receiver's traces to follow one anot
 from the time of its first trace; the slice says so, and a vendor header map that names each
 trace's start time gives the real times. When the first trace has no start time at all, the
 slice is refused and says to load such a map. The order you force is only shown for now. A choice an agent makes through the
-command interface is for the session only. If several remembered documents could be the file's,
+command interface is remembered like yours when agent control is at keep or write, and is for the
+session only at change. If several remembered documents could be the file's,
 the choice is kept for the session and Messages says to open the file once first; until then the
 list shows what the file says on its own, never a choice that may be another file's (the same
 for a file touched or copied since the choice: its choice shows once it is opened). Two viewSEGs

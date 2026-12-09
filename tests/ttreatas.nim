@@ -5,7 +5,8 @@
 ## file is kept by a look-up of its content (made when there is none; the hash of every byte only
 ## when contents of its size and ends are remembered and the stamp proves none); on an open file
 ## bound to a content it is written at once. Each part is its own: a second program's choice of
-## another part stays. The user's choice replaces an agent's, which is for the session only. A
+## another part stays. An agent's choice is kept as the user's at keep and write; at change it is
+## for the session only, and the user's choice replaces it. A
 ## choice found in a content the stamp does not prove is shown as not in use until the file's
 ## hash says whose it is. A look-up left at the quit or stopped is said. A forced kind is what
 ## the slice dialog's refusal and the slice job go by; forced continuous where the start times
@@ -21,12 +22,14 @@
 ## said nowhere. With the records database held between its file and its schema and read as
 ## soon as the file was there, `written` without the wait for it let the read find schema 0; with
 ## the look-up of an opened file made slow and no wait for it, the forced kind was refused and
-## "the refusal did not follow the forced kind".
+## "the refusal did not follow the forced kind". With only the window's choice kept
+## (`keeps(cmd.origin)`), "the agent's choice was not written at keep"; with every choice kept,
+## "an agent's choice is kept" (at change).
 
 import std/[importutils, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/state {.all.}
-import viewSEG/core/[cutgather, edits, filelist, identity, jobs, recordingkind, shotlog,
+import viewSEG/core/[agentlevel, cutgather, edits, filelist, identity, jobs, recordingkind, shotlog,
   traceorder, treatas]
 import viewSEG/core/cutgatherjobs {.all.}
 import viewSEG/view/[filetable, recordingwords]
@@ -211,9 +214,36 @@ proc main*() =
       again.shutdown()
       st.shutdown()
 
-    block anAgentsChoiceIsForTheSessionOnly:
+    block anAgentsChoiceIsKeptFromKeepUp:
+      # a listed file (kept by a look-up) and an open one (written at once)
+      for level in [alKeep, alWrite]:
+        let cfg = fx.dir / ("agent-" & $level)
+        var g = appIn(cfg)
+        g.agentLevel = level
+        g.apply Command(kind: ckBrowse, paths: @[dir])
+        doAssert g.settle(g.listed(2))
+        g.openFile(cont)
+        for p in [shot, cont]:
+          var agent = Command(kind: ckTreatAs, treatPath: p, treatKind: "sliced")
+          agent.origin = coAgent
+          g.apply agent
+        doAssert g.written
+        for p in [shot, cont]:
+          doAssert treatAt(cfg, p).kind == some(rkReceiverSliced),
+            "the agent's choice was not written at " & $level & ": " & p
+        g.shutdown()
+        var next = appIn(cfg)
+        next.apply Command(kind: ckBrowse, paths: @[dir])
+        doAssert next.settle(next.listed(2))
+        for p in [shot, cont]:
+          doAssert next.treatOf(p).kind == some(rkReceiverSliced),
+            "the next run does not know the agent's choice at " & $level & ": " & p
+        next.shutdown()
+
+    block anAgentsChoiceAtChangeIsForTheSessionOnly:
       let cfg = fx.dir / "agent-config"
       var g = appIn(cfg)
+      g.agentLevel = alChange
       g.apply Command(kind: ckBrowse, paths: @[dir])
       doAssert g.settle(g.listed(2))
       g.openFile(cont)
