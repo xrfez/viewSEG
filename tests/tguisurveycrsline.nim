@@ -7,7 +7,8 @@
 ##   names it, with "Choose system...": nothing opens by itself; a second refused file is
 ##   named in the same line;
 ## - the button opens the chooser (its own popup, crs.surveyfiles) on the geographic systems,
-##   saying which files the one system is for; Cancel closes it and changes nothing: the
+##   with no Projected checkbox and no projected header row (the project's chooser keeps
+##   both), saying which files the one system is for; Cancel closes it and changes nothing: the
 ##   line stays, nothing loads;
 ## - opened again, a search for 4267 finds NAD27 without changing the filters; OK places both
 ##   files from that one system, and the line goes;
@@ -18,7 +19,9 @@
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
 ## Seen to fail: with `drawSurveyCrsLine` not called by the Files window, the first click did
-## not bring the line.
+## not bring the line. With the survey files' chooser drawing the Projected checkbox, "it
+## offers projected systems"; with its header rows not filtered, "it offers a header's
+## projected system".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -89,6 +92,20 @@ when HaveCoords:
     let log = writeP1(P1File(files: @[lf]), path)
     doAssert log.len == 0, $log
 
+  proc writeGrid(path: string) =
+    ## A SEG P1 file of grid coordinates whose headers state a projected system.
+    var lf = PLogicalFile(format: pfP1, header: @[
+      "HC,1,0,0,Reference Systems Summary,1,1,4,0",
+      "HC,1,4,0,CRS Number/EPSG Code/Type/Name,1,32040,1,projected," &
+        "NAD27 / Texas South Central"])
+    var r = initP1Record()
+    (r.lineName, r.pointName, r.point) = ("1", "1", 1.0)
+    (r.longitude, r.latitude) = (-99.0, 28.0)
+    (r.easting, r.northing) = (2_000_000.0, 600_000.0)
+    lf.records.add r
+    let log = writeP1(P1File(files: @[lf]), path)
+    doAssert log.len == 0, $log
+
   proc writeDegrees(path: string) =
     ## An SPS R file whose headers give its coordinates in degrees and name no datum.
     var text = "H00 SPS format version num.     SPS 2.1;\n" &
@@ -117,6 +134,8 @@ when HaveCoords:
       writeAngles(a)
       writeDegrees(b)
       writeAngles(c)
+      let grid = field / "grid.p1"
+      writeGrid(grid)
       let job = fx.dir / "jobs" / "job"
 
       var steps: seq[Step]
@@ -142,6 +161,9 @@ when HaveCoords:
         f.apply Command(kind: ckProjectCrs, crsCode: "EPSG:32040")
       step("the project's system is set", setSystem, proc (f: FrameInfo): bool =
         f.core.mapCrs.isSome)
+      proc loadGrid(f: FrameInfo) = f.apply Command(kind: ckLoadSurvey, paths: @[grid])
+      step("a file in a projected system is loaded", loadGrid, proc (f: FrameInfo): bool =
+        f.core.survey.findFile(grid) >= 0)
       proc browse(f: FrameInfo) = f.apply Command(kind: ckBrowse, paths: @[field])
       step("Files lists the folder", browse, proc (f: FrameInfo): bool =
         f.markOf("files.row a.p1").size.x > 0)
@@ -164,6 +186,11 @@ when HaveCoords:
         doAssert f.markOf("crs.chooser").size.x == 0, "the project's chooser opened"
         doAssert f.markOf("crs.heading The one system for a.p1 and b.r: their headers name " &
           "no datum.").size.x > 0, "the chooser does not say what the system is for"
+        doAssert f.markOf("crs.geographic").size.x > 0
+        doAssert f.markOf("crs.projected").size.x == 0, "it offers projected systems"
+        # once the list is read, which gives a header row its button
+        if f.markOf("crs.row.first").size.x == 0 or wait <= 10: return false
+        doAssert f.markOf("crs.head.0").size.x == 0, "it offers a header's projected system"
         true)
       press("crs.cancel", proc (f: FrameInfo): bool = not f.chooserOpen)
       step("Cancel changes nothing", noop, proc (f: FrameInfo): bool =
@@ -210,6 +237,9 @@ when HaveCoords:
       # The project's chooser open while a load is refused: nothing is drawn into it
       let d = field / "d.p1"
       writeAngles(d)
+      # (a.p1 took its place on the map)
+      step("the projected file is loaded again", loadGrid, proc (f: FrameInfo): bool =
+        f.core.survey.findFile(grid) >= 0)
       press("project.crs.change", proc (f: FrameInfo): bool =
         f.chooserOpen and f.markOf("crs.chooser").size.x > 0)
       proc loadD(f: FrameInfo) =
@@ -220,6 +250,8 @@ when HaveCoords:
       step("nothing is drawn into it, nothing opens", noop, proc (f: FrameInfo): bool =
         doAssert f.markOf("crs.surveyfiles").size.x == 0, "a chooser opened by itself"
         doAssert f.markOf("crs.chooser").size.x > 0, "the project's chooser closed"
+        doAssert f.markOf("crs.projected").size.x > 0, "the project's chooser lost Projected"
+        doAssert f.markOf("crs.head.0").size.x > 0, "the project's chooser lost the header row"
         doAssert f.markOf("crs.heading The one system for c.p1 and d.p1: their headers " &
           "name no datum.").size.x == 0, "drawn into the project's chooser"
         doAssert f.core.waitingForCrs == @[c, d], $f.core.waitingForCrs

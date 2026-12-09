@@ -20,6 +20,8 @@
 ## - a projected system chosen for such a file (EPSG:32040) is refused and forgotten, on a
 ##   load and on an import with a seismic file open; the file does not wait for it (that
 ##   refusal is not the want of a system), and loaded again it waits.
+## - a projected code given to Choose system...'s OK is not stored, and the files keep
+##   waiting;
 ## - no "Cannot load" sentence ends with two periods.
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
@@ -30,7 +32,8 @@
 ## choice. With the import refusal omitting "Import the survey again", the open-file
 ## import did not say to import again. With an on-map file using the button sentence,
 ## that refusal named Choose system.... With a period added to a refusal that has its
-## own, the log line ended with two.
+## own, the log line ended with two. Before the lookup asked for a geographic system,
+## EPSG:32040 was stored and both files left the list.
 
 import std/[algorithm, importutils, os, strutils]
 from std/sequtils import keepItIf
@@ -159,6 +162,17 @@ when HaveCoords:
         doAssert st.waitingForCrs.sorted == @[a, b], "each waits once: " & $st.waitingForCrs
         doAssert st.said("use Choose system... in the Files window") > 0, st.story
 
+      block projectedCodeIsNotStored:
+        st.chooseWaitingCrs("EPSG:32040")
+        doAssert st.idle(), st.story
+        var chosen = CrsDef()
+        doAssert not st.crsChoices.chosenFor(a, chosen) and
+          not st.crsChoices.chosenFor(b, chosen), "a projected code is stored"
+        doAssert st.waitingForCrs.sorted == @[a, b], "they keep waiting: " &
+          $st.waitingForCrs & st.story
+        doAssert st.said("\"EPSG:32040\" was not chosen: it is not a geographic one") == 1,
+          st.story
+
       block clearForgets:
         st.clear(named)
         doAssert st.waitingForCrs.len == 0, "Clear survey forgets them: " & $st.waitingForCrs
@@ -191,7 +205,7 @@ when HaveCoords:
         doAssert st.idle(), st.story
         st.apply Command(kind: ckLoadSurvey, paths: @[a])
         doAssert st.idle(), st.story
-        doAssert st.layerOf(a) < 0 and st.said("is not a geographic one") == 1, st.story
+        doAssert st.layerOf(a) < 0 and st.said("is not a geographic one: choose") == 1, st.story
         var chosen = CrsDef()
         doAssert not st.crsChoices.chosenFor(a, chosen), "a refused projected choice is kept"
         doAssert st.waitingForCrs.len == 0, "waits for a refused choice: " & $st.waitingForCrs

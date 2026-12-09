@@ -28,6 +28,7 @@ type
     asked: bool             ## open it next frame
     query: array[QueryBytes, char]
     filters: CrsFilters
+    geographicOnly: bool    ## no projected system is listed or proposed
     picked: string          ## the code of the picked row; "" for none
     matches: seq[int]       ## the rows the search gave, as indices into the list
     seenQuery: string
@@ -54,10 +55,12 @@ func popupWindowMark(id: string): string =
 
 proc open*(c: var CrsChooser; geographic = false) =
   ## Opens the chooser, with an empty search and nothing picked: listing projected systems,
-  ## or with `geographic` latitude and longitude ones.
+  ## or with `geographic` latitude and longitude ones only (no Projected checkbox, and no
+  ## header row of a projected system).
   c.asked = true
   c.query[0] = '\0'
   c.picked = ""
+  c.geographicOnly = geographic
   c.filters = if geographic: CrsFilters(projected: false, geographic: true) else: CrsFilters()
   c.searched = false
   c.gridsRead = false
@@ -114,6 +117,14 @@ proc readProposals(c: var CrsChooser; st: AppState) =
         files.add HeadFile(name: l.path.extractFilename, crs: l.headCrs, unit: l.headUnit,
           latLon: l.headLatLon)
     c.proposals = headRows(files, cat.rows)
+    if c.geographicOnly:
+      var shown: seq[HeadRow] = @[]
+      for p in c.proposals:
+        var projected = false
+        for r in cat.rows:
+          if r.kind == rkProjected and r.code == p.code: projected = true
+        if not projected: shown.add p
+      c.proposals = move shown
     c.seenSurvey = st.survey.revision
     c.seenCatalog = cat.rows.len
 
@@ -234,9 +245,10 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   discard igInputTextWithHint("##crsquery", "a code (2278, EPSG:2278) or words of the name, " &
     "the area or the unit", cast[cstring](addr c.query[0]), csize_t(c.query.len), 0, nil, nil)
   marks.mark("crs.query")
-  discard igCheckbox("Projected", addr c.filters.projected)
-  marks.mark("crs.projected")
-  igSameLine(0, -1)
+  if not c.geographicOnly:
+    discard igCheckbox("Projected", addr c.filters.projected)
+    marks.mark("crs.projected")
+    igSameLine(0, -1)
   discard igCheckbox("Geographic", addr c.filters.geographic)
   marks.mark("crs.geographic")
   igSameLine(0, -1)

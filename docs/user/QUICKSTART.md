@@ -1957,8 +1957,9 @@ geographic system they are in and press **OK**: that one system is used for each
 they load. viewSEG does not check that the files are in it. **Cancel** changes nothing: they
 stay refused and the line stays. Files whose headers name their system load as before. A wrong
 choice is undone by **Project > Clear survey**, which also forgets the choice: load the files
-again and the line returns. A projected system chosen for a file that gives latitude and
-longitude is not kept: the load is refused, and loading the file again shows the line. A file
+again and the line returns. The button's chooser lists geographic systems only. A projected
+system chosen for such a file another way (an agent's `choose crs`) is not kept: the load is
+refused, and loading the file again shows the line. A file
 whose headers state a projected system, and whose coordinates are latitude and longitude, stays
 refused, and that refusal does not offer a choice. With a seismic file open, Import survey
 refuses every such file in one sentence and names them on the line. **OK** loads them on the

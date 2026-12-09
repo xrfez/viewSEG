@@ -132,8 +132,9 @@ proc forgetPastLimit(crs: var CrsState; path: string; log: var MessageLog) =
 proc chooseWaiting*(crs: var CrsState; code: string; files: seq[string]; jobs: var Jobs;
     log: var MessageLog; inbox: var Inbox) =
   ## Choose system...'s OK: `code` is looked up once, on a job; its answer is chosen for
-  ## each of `files` (the waiting ones) that still waits then, and they load together
-  ## (`CrsTail.waited`). A newer choice makes this one stale. A window's choice: kept.
+  ## each of `files` (those waiting at the click), and they load together
+  ## (`CrsTail.waited`). A system that is not geographic is not chosen, and they wait on.
+  ## A newer choice makes this one stale. A window's choice: kept.
   if files.len > 0:
     let why = crsCodeProblem(code)
     if why.len > 0:
@@ -142,7 +143,7 @@ proc chooseWaiting*(crs: var CrsState; code: string; files: seq[string]; jobs: v
     else:
       inc crs.crsSerial
       let job = jobs.submit(JobSpec(title: "Look up " & code.strip, lane: jlInteractive),
-        crsCheckWork(code, cfFile, files[0], crs.crsSerial, inbox.poster))
+        crsCheckWork(code, cfFile, files[0], crs.crsSerial, inbox.poster, geographic = true))
       crs.chosen = (crs.crsSerial, job)
       crs.chosenFor = files
 
