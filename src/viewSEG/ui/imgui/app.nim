@@ -1845,6 +1845,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.windows.beforeDrawing(awFiles)
     files = ui.files.drawFileList(filesTitle, ui.core, ui.theme, ui.marks)
   result.incl files.actions
+  if files.needCatalog: ui.core.needCrsCatalog()
+  if files.crsCode.len > 0: ui.core.chooseWaitingCrs(files.crsCode)
   if menu.togglePrepare:
     var s = ui.core.settings
     s.files.prepareNext = not s.files.prepareNext
@@ -2847,6 +2849,7 @@ proc run*(opts = RunOptions()): int =
     discard ui.core.drainInbox()
     ui.project.pollGridFolders(ui.core)
     ui.map.pollGridFolders(ui.core)
+    ui.files.pollGridFolders(ui.core)
     if openingStart and not awaitingStart and ui.core.projectOpening.len == 0:
       if not ui.core.inProject:
         startupFailure = some(ui.core.openRefusal)

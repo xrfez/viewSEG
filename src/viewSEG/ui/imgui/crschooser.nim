@@ -46,12 +46,19 @@ type
     seenSurvey: int         ## the survey's revision the proposals were made from
     seenCatalog: int        ## the list's length the proposals were made from
 
-proc open*(c: var CrsChooser) =
-  ## Opens the chooser, with an empty search and nothing picked.
+func popupWindowMark(id: string): string =
+  ## The window mark of a chooser popup: the id after `###`, so a caller that passes its
+  ## own popup id is marked apart from this one.
+  let cut = id.find("###")
+  if cut >= 0: id[cut + 3 .. ^1] else: id
+
+proc open*(c: var CrsChooser; geographic = false) =
+  ## Opens the chooser, with an empty search and nothing picked: listing projected systems,
+  ## or with `geographic` latitude and longitude ones.
   c.asked = true
   c.query[0] = '\0'
   c.picked = ""
-  c.filters = CrsFilters()
+  c.filters = if geographic: CrsFilters(projected: false, geographic: true) else: CrsFilters()
   c.searched = false
   c.gridsRead = false
   c.gridsOnly = false
@@ -186,23 +193,28 @@ proc details(r: CrsRow; t: Theme) =
     igTextWrapped("%s", ("Area: " & r.areaName).cstring)
 
 proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
-    marks: var Marks; needCatalog: var bool; gridsOnly = false): string =
+    marks: var Marks; needCatalog: var bool; gridsOnly = false; heading = "";
+    popupId = ""): string =
   ## Draws the chooser while it is open. The result is the code of the system the user
   ## accepted with OK this frame, else "". `needCatalog` is set while the list is wanted
   ## and not yet asked for (the caller asks the state for it).
   ## `gridsOnly` switches to the grid view, which stays open until the user clicks Close.
+  ## `heading`, when given, is said above the search: what the system is chosen for.
+  ## `popupId`, when given, is this chooser's own popup, so that it is never drawn into
+  ## another chooser's; the window mark is the part of that id after `###`.
   result = ""
+  let id = if popupId.len > 0: popupId else: PopupId
   if c.asked:
-    igOpenPopup_Str(PopupId.cstring, 0)
+    igOpenPopup_Str(id.cstring, 0)
     c.asked = false
   let vp = igGetMainViewport()
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x / 2, y: vp.WorkPos.y +
     vp.WorkSize.y / 2), ImGui_Cond_Appearing.cint, ImVec2_c(x: 0.5, y: 0.5))
   igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * 52, vp.WorkSize.x - 40),
     y: min(igGetFontSize() * 36, vp.WorkSize.y - 40)), ImGui_Cond_Appearing.cint)
-  if not igBeginPopupModal(PopupId.cstring, nil, 0): return
+  if not igBeginPopupModal(id.cstring, nil, 0): return
   c.shownFrame = igGetFrameCount()
-  marks.markWindow("crs.chooser")
+  marks.markWindow(id.popupWindowMark)
   c.gridsOnly = c.gridsOnly or gridsOnly
   if c.gridsOnly:
     c.drawGrids(st, t, marks)
@@ -214,6 +226,9 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   let cat = st.crsCatalog
   if cat.status in {catIdle} or (cat.status == catUnavailable and cat.retry):
     needCatalog = true
+  if heading.len > 0:
+    igTextWrapped("%s", heading.cstring)
+    marks.mark("crs.heading " & heading)
   igSetNextItemWidth(-1)
   if igIsWindowAppearing(): igSetKeyboardFocusHere(0)
   discard igInputTextWithHint("##crsquery", "a code (2278, EPSG:2278) or words of the name, " &

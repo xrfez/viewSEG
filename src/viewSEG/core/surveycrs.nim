@@ -223,12 +223,34 @@ func named(def: CrsDef): string =
   elif def.name.len > 0: def.name
   else: "a custom system"
 
+const NoDatumClause* = " gives latitude and longitude, and its headers name no datum: "
+  ## What the refusal of a file that needs a system of its own says after the file's name.
+
+func noDatumWords*(names: openArray[string]; joined = false): string =
+  ## The refusal of the latitude and longitude survey files `names` (one or more) whose
+  ## headers name no datum, all in one sentence; `joined` for an import with a seismic file
+  ## open.
+  if names.len == 1:
+    names[0] & NoDatumClause & "choose the file's coordinate system before loading it."
+  else:
+    names[0..^2].join(", ") & " and " & names[^1] & " give latitude and longitude, and " &
+      "their headers name no datum: choose the files' coordinate system before loading them."
+
+func refusedForCrs*(error, name: string): bool =
+  ## Whether `error`, why a load of survey file `name` failed, is the refusal of a file that
+  ## gives latitude and longitude and names no datum: a system chosen for it lets it load.
+  error.startsWith(name & NoDatumClause)
+
+func refusedNotGeographic*(error: string): bool =
+  ## Whether `error` is the refusal of a latitude/longitude file because the system the user
+  ## chose for it is not a geographic one. A system the headers state is not this: that choice
+  ## is not forgotten.
+  "is not a geographic one" in error and "the system chosen for it" in error
+
 proc refuseAngles(fp: FilePlace; src: Option[SourceCrs]) =
   ## A file that gives latitude and longitude is never placed on a guess: it needs a
   ## geographic system of its own. Raises `CoordError` with the refusal in words.
-  if src.isNone:
-    raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
-      "headers name no datum: choose the file's coordinate system before importing it.")
+  if src.isNone: raise newException(CoordError, noDatumWords([fp.name]))
   let def = src.get.def
   if not crsFacts(def).geographic:
     let which = case src.get.origin

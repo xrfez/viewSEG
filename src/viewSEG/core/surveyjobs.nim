@@ -352,11 +352,6 @@ proc startOfFile*(path: string): tuple[text: string; whole: bool] =
   head.setLen got
   (head, got >= info.size)
 
-func noDatumWords*(name: string): string =
-  ## The map load's refusal of a latitude and longitude file that names no datum.
-  name & " gives latitude and longitude, and its headers name no datum: choose the " &
-    "file's coordinate system before loading it."
-
 func placeAt(places: openArray[FilePlace]; i: int; name: string): FilePlace =
   ## The place for file `i`, named `name`; a missing one draws the file as it is.
   if i < places.len: result = places[i]
@@ -387,7 +382,7 @@ proc applyHead(fp: FilePlace; kind: JoinFileKind; head: string; whole,
     else:
       (result.headDatum, result.headDatumEpsg) = (hc.datum, hc.datumEpsg)
   if result.latLon and result.source.isNone and result.target.isSome:
-    raise newException(CoordError, noDatumWords(fp.name))
+    raise newException(CoordError, noDatumWords([fp.name]))
 
 proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
     anglesInRecords: bool): FilePlace =
@@ -395,6 +390,16 @@ proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
   ## read from the file.
   let (head, whole) = startOfFile(path)
   applyHead(fp, kind, head, whole, anglesInRecords)
+
+proc wantsCrs(path: string; kind: JoinFileKind; fp: FilePlace; anglesInRecords: bool): bool =
+  ## Whether the file at `path`, placed at `fp`, is refused for want of a system of its own
+  ## (`noDatumWords`), from its first bytes. Another refusal raises `CoordError`.
+  try:
+    discard resolvedPlace(path, kind, fp, anglesInRecords)
+    result = false
+  except CoordError as e:
+    if not refusedForCrs(e.msg, fp.name): raise
+    result = true
 
 proc headPlace*(fp: FilePlace; kind: JoinFileKind; head: string; whole,
     anglesInRecords: bool): FilePlace =
@@ -875,8 +880,10 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## Each point file is placed into `places` (one `FilePlace` a file, as a map
   ## load's; a shorter list draws the rest as stored) before its points are added,
   ## through the same seam (`resolvedPlace`, `newPlacing`, `place`, `finish`). A
-  ## latitude and longitude file that names no datum is refused then, in the map
-  ## load's words, before a point is added or a trace matched. A relation file has
+  ## latitude and longitude file that names no datum is refused then, before a trace is
+  ## matched: the files after it are only checked for the same, every refused one is
+  ## posted (`mkWantsCrs`) and one refusal names them all, so that one system is chosen
+  ## for all of them (`noDatumWords`). A relation file has
   ## no points and is not placed. CSV tables are not transformed. A direct import
   ## sets `reportFlags` to format the flagged-station tables before posting the result.
   ## The posted reports keep the short names and any formatted table.
@@ -917,6 +924,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
       g.multiComponent = opts.multiComponent
       for ln in opts.lineNames: g[].mapLine(ln.name, ln.line)
       var taken = 0 # of `g.log`: what parseSEG's join said, file by file
+      var needCrs: seq[string] = @[] # the files refused for want of a system, every one
       template sayJoin(p: var Problems; said: DiagLog; start: int) =
         # parseSEG's join's own words, but for the text line names, said once
         # for all (`whyUnmatched`)
@@ -944,117 +952,134 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           kind = if sniffed == fkP1: jkP1
                  elif sniffed.isSurvey: jkSps
                  else: raise newException(IOError, name & " is not an SPS or SEG P1 file")
-        case kind
-        of jkSps:
-          if share and i < reuse.len and not reuse[i].isNil:
-            # On the map already, as it is now: its relations are used where
-            # they are, its headers read for their unit.
-            readHead(jf.path).noteHeaders(jf.path, jf.role, heads, notes)
-            sources.add (i, reuse[i], nil, -1)
-          else:
-            var fp = placeAt(places, i, name)
-            let relations = sniffed == fkSpsRelation
-            if not relations: fp = resolvedPlace(jf.path, jkSps, fp, false)
-            var placing = if relations: Placing() else: newPlacing(fp)
-            var f: File
-            let info = checkedOpen(jf.path, f)
-            let domain = relationDomainOf(jf.path)
-            var b = builderFor(jf.path, sniffed, info, opts)
-            var own: ref SurveyGeometry = nil # the relations read here, with `share`
-            var first = true
-            try:
-              eachSpsPart(jf.path, f, info.size, ctx, p, proc (part: var SpsFile) =
-                if not relations: placing.place(part)
-                if first:
-                  first = false
-                  part.noteHeaders(jf.path, jf.role, heads, notes)
-                  if part.relations.len * 2 > part.order.len: # an X file: room for its records
-                    let n = relationsIn(info.size)
-                    if wantLayer: b.reserveRelations(n, domain)
-                    if not share: g[].reserveIn(n, domain)
-                    elif not wantLayer:
-                      own = newRelations(opts)
-                      own[].reserveIn(n, domain)
-                lineNamesOf(part, g[], unresolved, unresolvedRecords)
-                if wantLayer:
-                  for q in part.points:
-                    b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
-                      pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
-                if not share:
-                  if wantLayer: b.addRelations(part)
-                  g[].addSps(part, domain)
-                else:
-                  g[].pointsOnly(part)
-                  if part.relations.len > 0:
-                    if wantLayer: b.addRelations(part)
-                    else:
-                      if own.isNil: own = newRelations(opts)
-                      own[].relationsOnly(part, domain))
-            finally:
-              close(f)
-            var report = CoordReport()
-            if not relations:
-              report = placing.finish()
-              reports.add (name, jf.path, report)
-            if wantLayer:
-              p.sayJoin(b.relationsLog, 0)
-              var layer = b.finish()
-              if relations: layer.keepHeadOf(jf.path, jkSps)
+        if needCrs.len > 0:
+          # A file wants a system: the rest are only checked for the same, so that one system
+          # is chosen for all of them; nothing more is read into the join.
+          if kind != jkCsv and sniffed != fkSpsRelation:
+            let angles = kind == jkP1 and
+              parseP1(readWhole(jf.path, ctx, "SEG P1 files")[1], jf.path).anglesOnly
+            if wantsCrs(jf.path, kind, placeAt(places, i, name), angles): needCrs.add jf.path
+        else:
+          try:
+            case kind
+            of jkSps:
+              if share and i < reuse.len and not reuse[i].isNil:
+                # On the map already, as it is now: its relations are used where
+                # they are, its headers read for their unit.
+                readHead(jf.path).noteHeaders(jf.path, jf.role, heads, notes)
+                sources.add (i, reuse[i], nil, -1)
               else:
+                var fp = placeAt(places, i, name)
+                let relations = sniffed == fkSpsRelation
+                if not relations: fp = resolvedPlace(jf.path, jkSps, fp, false)
+                var placing = if relations: Placing() else: newPlacing(fp)
+                var f: File
+                let info = checkedOpen(jf.path, f)
+                let domain = relationDomainOf(jf.path)
+                var b = builderFor(jf.path, sniffed, info, opts)
+                var own: ref SurveyGeometry = nil # the relations read here, with `share`
+                var first = true
+                try:
+                  eachSpsPart(jf.path, f, info.size, ctx, p, proc (part: var SpsFile) =
+                    if not relations: placing.place(part)
+                    if first:
+                      first = false
+                      part.noteHeaders(jf.path, jf.role, heads, notes)
+                      if part.relations.len * 2 > part.order.len: # an X file: room for its records
+                        let n = relationsIn(info.size)
+                        if wantLayer: b.reserveRelations(n, domain)
+                        if not share: g[].reserveIn(n, domain)
+                        elif not wantLayer:
+                          own = newRelations(opts)
+                          own[].reserveIn(n, domain)
+                    lineNamesOf(part, g[], unresolved, unresolvedRecords)
+                    if wantLayer:
+                      for q in part.points:
+                        b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
+                          pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
+                    if not share:
+                      if wantLayer: b.addRelations(part)
+                      g[].addSps(part, domain)
+                    else:
+                      g[].pointsOnly(part)
+                      if part.relations.len > 0:
+                        if wantLayer: b.addRelations(part)
+                        else:
+                          if own.isNil: own = newRelations(opts)
+                          own[].relationsOnly(part, domain))
+                finally:
+                  close(f)
+                var report = CoordReport()
+                if not relations:
+                  report = placing.finish()
+                  reports.add (name, jf.path, report)
+                if wantLayer:
+                  p.sayJoin(b.relationsLog, 0)
+                  var layer = b.finish()
+                  if relations: layer.keepHeadOf(jf.path, jkSps)
+                  else:
+                    layer.placed = report
+                    layer.keepHeadCrs fp
+                  if share and layer.relationRuns > 0:
+                    sources.add (i, nil, layer.relations, kept.len)
+                    kept.add move layer
+                    keptFor.add i
+                  else:
+                    ctx.setPhase "preparing the map: " & name
+                    postLayer(move layer, ctx, to)
+                elif not own.isNil:
+                  p.sayJoin(own[].log, 0)
+                  sources.add (i, nil, own, -1)
+            of jkP1:
+              let (info, text) = readWhole(jf.path, ctx, "SEG P1 files")
+              heads.add SurveyHead(file: JoinFile(path: jf.path, kind: jkP1), done: true,
+                head: headUnitOf(text.headOf, jkP1, whole = text.len <= HeadBytes))
+              var pf = parseP1(text, jf.path)
+              p.take(pf.log, 0)
+              var fp = placeAt(places, i, name)
+              fp = resolvedPlace(jf.path, jkP1, fp, pf.anglesOnly)
+              var placing = newPlacing(fp)
+              placing.place(pf)
+              if fp.latLon and fp.target.isNone: # drawn as the file gives them: degrees
+                for lf in pf.files.mitems:
+                  for r in lf.records.mitems:
+                    r.easting = r.longitude
+                    r.northing = r.latitude
+              for lf in pf.files:
+                for r in lf.records:
+                  let numeric = p1Number(r.lineName)
+                  if r.lineName.strip.len > 0 and numeric.isNaN and
+                      g[].resolveLine(r.lineName, NaN).isNone:
+                    inc unresolvedRecords
+                    if unresolved.len < 5 and r.lineName.strip notin unresolved:
+                      unresolved.add r.lineName.strip
+              g[].addP1(pf)
+              let report = placing.finish()
+              reports.add (name, jf.path, report)
+              if wantLayer:
+                ctx.setPhase "preparing the map: " & name
+                var layer = p1Layer(jf.path, sniffed, info, pf, opts)
                 layer.placed = report
                 layer.keepHeadCrs fp
-              if share and layer.relationRuns > 0:
-                sources.add (i, nil, layer.relations, kept.len)
-                kept.add move layer
-                keptFor.add i
-              else:
-                ctx.setPhase "preparing the map: " & name
                 postLayer(move layer, ctx, to)
-            elif not own.isNil:
-              p.sayJoin(own[].log, 0)
-              sources.add (i, nil, own, -1)
-        of jkP1:
-          let (info, text) = readWhole(jf.path, ctx, "SEG P1 files")
-          heads.add SurveyHead(file: JoinFile(path: jf.path, kind: jkP1), done: true,
-            head: headUnitOf(text.headOf, jkP1, whole = text.len <= HeadBytes))
-          var pf = parseP1(text, jf.path)
-          p.take(pf.log, 0)
-          var fp = placeAt(places, i, name)
-          fp = resolvedPlace(jf.path, jkP1, fp, pf.anglesOnly)
-          var placing = newPlacing(fp)
-          placing.place(pf)
-          if fp.latLon and fp.target.isNone: # drawn as the file gives them: degrees
-            for lf in pf.files.mitems:
-              for r in lf.records.mitems:
-                r.easting = r.longitude
-                r.northing = r.latitude
-          for lf in pf.files:
-            for r in lf.records:
-              let numeric = p1Number(r.lineName)
-              if r.lineName.strip.len > 0 and numeric.isNaN and
-                  g[].resolveLine(r.lineName, NaN).isNone:
-                inc unresolvedRecords
-                if unresolved.len < 5 and r.lineName.strip notin unresolved:
-                  unresolved.add r.lineName.strip
-          g[].addP1(pf)
-          let report = placing.finish()
-          reports.add (name, jf.path, report)
-          if wantLayer:
-            ctx.setPhase "preparing the map: " & name
-            var layer = p1Layer(jf.path, sniffed, info, pf, opts)
-            layer.placed = report
-            layer.keepHeadCrs fp
-            postLayer(move layer, ctx, to)
-        of jkCsv:
-          let (_, text) = readWhole(jf.path, ctx, "CSV tables")
-          heads.add SurveyHead(file: jf, done: true,
-            head: headUnitOf(text.headOf, jkCsv, whole = text.len <= HeadBytes))
-          var problems: seq[string] = @[]
-          rows += g[].addCsv(text, name, jf.role, problems, skipped)
-          for t in problems: p.note(sevWarning, t)
+            of jkCsv:
+              let (_, text) = readWhole(jf.path, ctx, "CSV tables")
+              heads.add SurveyHead(file: jf, done: true,
+                head: headUnitOf(text.headOf, jkCsv, whole = text.len <= HeadBytes))
+              var problems: seq[string] = @[]
+              rows += g[].addCsv(text, name, jf.role, problems, skipped)
+              for t in problems: p.note(sevWarning, t)
+          except CoordError as e:
+            if not refusedForCrs(e.msg, name): raise
+            needCrs.add jf.path
         p.sayJoin(g[].log, taken)
         taken = g[].log.len
         p.finish()
+      if needCrs.len > 0:
+        var names: seq[string] = @[]
+        for path in needCrs: names.add path.extractFilename
+        to.post Msg(job: ctx.id, kind: mkWantsCrs, wantsCrs: needCrs)
+        raise newException(CoordError, noDatumWords(names, joined = true))
       # The stations given with several point codes, said once for the join.
       var codes = Problems(to: to, job: ctx.id, name: "point codes")
       codes.take(g[].pointCodeWarnings)

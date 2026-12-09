@@ -37,6 +37,7 @@ type
     mkChecked        ## an open file's records checked against a relation file
     mkJoining        ## survey files read for a join, and what joining them does
     mkJoined         ## a join done
+    mkWantsCrs       ## a join's survey files that name no datum, every one, before it fails
     mkMoves          ## station moves applied to an open file's keys
     mkLeap           ## an open file's keys read again after the leap-second table changed
     mkUnread         ## a panel's file cannot be read now (its drive went away, or fails), from its reader
@@ -396,6 +397,8 @@ type
       analysis*: AnalysisResult ## moved, never shared
     of mkSurveyHead:
       surveyHead*: SurveyHead
+    of mkWantsCrs:
+      wantsCrs*: seq[string] ## their paths, in the join's order: they wait for one system
     of mkUnderlayOpened:
       underlayId*: int ## the picture's number in the state
       underlayInfo*: UnderlayInfo ## what the file is

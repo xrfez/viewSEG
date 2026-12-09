@@ -43,18 +43,28 @@ type
     crsWarned: HashSet[string]
       ## the files (by path) already warned about for stating another coordinate system than
       ## the project's: one warning per file per run
+    waiting: seq[string]
+      ## the survey files (by path) refused for want of a coordinate system, in the order
+      ## refused: the one list the Files window's line reads (`waitingForCrs`). A file leaves
+      ## it when a load of it ends otherwise, or the survey is cleared.
+    chosen: tuple[ask: int; job: JobId]
+      ## the look-up of the one system chosen for the waiting files (`chooseWaiting`) still
+      ## to be answered; `ask` 0 for none (a newer one, or Clear survey, makes it stale)
+    chosenFor: seq[string] ## the waiting files it is chosen for
 
   CrsTail* = object
     ## What the caller still does after `takeCrs` has written the coordinate-system
-    ## state, in this order: keep a choice on the survey copy, forget a choice past
-    ## the limit, set the project's system, say `say`, and place the underlays again.
+    ## state, in this order: keep a choice on the survey copy, set the project's system,
+    ## say `say`, place the underlays again, and load the files that waited.
     keepPath*: string ## the survey file whose choice is kept on its copy; "" when none
     keepDef*: CrsDef ## the system kept with `keepPath`
-    dropped*: string ## a choice past the limit, forgotten; "" when none was
     setProject*: bool ## the caller writes `m.crsDef` into the open project
     say*: string ## the sentence the caller logs; "" when there is nothing to say
     sev*: Severity ## how `say` is logged
     reopen*: bool ## the caller places the underlays again
+    waited*: seq[string]
+      ## the waiting survey files the one system was just chosen for in a window: the caller
+      ## keeps it on their copies, and loads them together
 
 const CrsLockedWords* = "The project's coordinate system cannot be changed while the " &
   "project has a survey: remove the survey files to change it."
@@ -98,7 +108,60 @@ func unitsWarned*(crs: CrsState): lent string {.inline.} =
   ## The disagreement last said; "" while the loaded files' units agree.
   crs.unitsWarned
 
-func surveyHead(crs: CrsState; path: string): int =
+func waitingForCrs*(crs: CrsState): lent seq[string] {.inline.} =
+  ## The survey files refused for want of a coordinate system, in the order refused.
+  crs.waiting
+
+proc wantCrs*(crs: var CrsState; paths: openArray[string]) =
+  ## Survey files `paths` were refused for want of a system: they wait for one, each once
+  ## however often it was refused.
+  for path in paths:
+    if path notin crs.waiting: crs.waiting.add path
+
+proc unwait*(crs: var CrsState; path: string) =
+  ## Survey file `path` waits no more: it loaded, or its load ended for another reason.
+  let i = crs.waiting.find(path)
+  if i >= 0: crs.waiting.delete(i)
+
+proc forgetPastLimit(crs: var CrsState; path: string; log: var MessageLog) =
+  ## The choice for `path` was dropped past `MaxCrsChoices`: forgotten, and said.
+  crs.crsChoiceStores.del(path)
+  log.add(sevInfo, "project", "The coordinate system chosen for " & path.extractFilename &
+    " is forgotten: at most " & $MaxCrsChoices & " survey files keep one.")
+
+proc chooseWaiting*(crs: var CrsState; code: string; files: seq[string]; jobs: var Jobs;
+    log: var MessageLog; inbox: var Inbox) =
+  ## Choose system...'s OK: `code` is looked up once, on a job; its answer is chosen for
+  ## each of `files` (the waiting ones) that still waits then, and they load together
+  ## (`CrsTail.waited`). A newer choice makes this one stale. A window's choice: kept.
+  if files.len > 0:
+    let why = crsCodeProblem(code)
+    if why.len > 0:
+      log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
+        "\" was not chosen: " & why & ".")
+    else:
+      inc crs.crsSerial
+      let job = jobs.submit(JobSpec(title: "Look up " & code.strip, lane: jlInteractive),
+        crsCheckWork(code, cfFile, files[0], crs.crsSerial, inbox.poster))
+      crs.chosen = (crs.crsSerial, job)
+      crs.chosenFor = files
+
+proc takeChosen(crs: var CrsState; m: Msg; log: var MessageLog): CrsTail =
+  ## The answer of `chooseWaiting`'s look-up: the system chosen for each of its files, to
+  ## load; or why it was not, and they wait on.
+  let files = move crs.chosenFor
+  crs.chosen = (0, NoJob)
+  if m.crsProblem.len > 0:
+    log.add(sevWarning, "project", "The coordinate system \"" & m.crsDef.code.shownCode &
+      "\" was not chosen: " & m.crsProblem & ".")
+  else:
+    for path in files:
+      let dropped = crs.crsChoices.choose(path, m.crsDef)
+      crs.crsChoiceStores[path] = true
+      if dropped.len > 0: crs.forgetPastLimit(dropped, log)
+    result.waited = files
+
+func surveyHead*(crs: CrsState; path: string): int =
   ## The index in `heads` of what survey file `path`'s headers say; -1 when it
   ## was never asked for.
   for i in 0 ..< crs.heads.len:
@@ -110,9 +173,54 @@ func fileAsk*(crs: CrsState; path: string): tuple[ask: int; store: bool; origin:
   let asked = crs.crsFileAsks.getOrDefault(path)
   (asked.ask, asked.store, asked.origin)
 
-proc forgetChoice*(crs: var CrsState; path: string) =
-  ## Drops the remembered keep-flag of the choice for `path`.
-  crs.crsChoiceStores.del(path)
+func sameUserCode(a, b: CrsDef): bool =
+  ## Whether `a` and `b` are the same system the user chose: the same code, or the same
+  ## custom definition.
+  if a.code.len > 0 and b.code.len > 0 and not a.custom and not b.custom:
+    normalCode(a.code) == normalCode(b.code)
+  else:
+    a.custom and b.custom and a.wkt.len > 0 and a.wkt == b.wkt
+
+proc dropNotGeographic*(crs: var CrsState; error: string; paths: openArray[string]): seq[string] =
+  ## Forgets the user choice the refusal names, and the same choice on the other files of
+  ## `paths` (one choice covers an import). The result is every path forgotten, so the caller
+  ## drops it from the survey copies. A refusal that is not this one forgets nothing.
+  if not refusedNotGeographic(error): return
+  var named = ""
+  for path in paths:
+    let name = path.extractFilename
+    if name.len > 0 and error.startsWith(name & " gives latitude"):
+      named = path
+      break
+  if named.len == 0: return
+  var kept = CrsDef()
+  if not crs.crsChoices.chosenFor(named, kept): return
+  for path in paths:
+    var other = CrsDef()
+    if crs.crsChoices.chosenFor(path, other) and sameUserCode(other, kept):
+      crs.crsChoices.forget(path)
+      crs.crsFileAsks.del(path)
+      crs.crsChoiceStores.del(path)
+      result.add path
+
+proc loadEnded*(crs: var CrsState; path, error: string): seq[string] =
+  ## A map load of survey file `path` ended without a layer, `error` saying why ("" when
+  ## cancelled). Refused for want of a system, it waits for one; else it waits no more.
+  ## A refused projected choice is forgotten (`dropNotGeographic`): the result is the
+  ## paths forgotten.
+  if refusedForCrs(error, path.extractFilename): crs.wantCrs([path])
+  else: crs.unwait(path)
+  crs.dropNotGeographic(error, [path])
+
+proc forgetChoices*(crs: var CrsState) =
+  ## The survey is cleared: every survey file's choice, look-up and wait is forgotten, so a
+  ## file loaded again is placed from its headers, or waits again.
+  crs.crsChoices = ImportCrs()
+  crs.crsChoiceStores.clear()
+  crs.crsFileAsks.clear()
+  crs.waiting.setLen 0
+  crs.chosen = (0, NoJob)
+  crs.chosenFor.setLen 0
 
 proc placeOf*(crs: CrsState; path: string; target: Option[CrsDef];
     gridFolders: seq[string] = @[]): FilePlace =
@@ -229,12 +337,14 @@ proc takeCrs*(crs: var CrsState; m: Msg; log: var MessageLog; target: Option[Crs
     locked, inProject, loaded: bool; lockedWords: string): CrsTail =
   ## A system the job looked up: the coordinate-system writes. An answer that is not the
   ## latest ask for its target is dropped. One that arrives after that survey file is
-  ## loaded is refused and stores nothing. The caller keeps a choice on the survey copy,
-  ## writes the project document, says `say`, and places the underlays again.
+  ## loaded is refused and stores nothing. A choice past the limit is forgotten, and said.
+  ## The caller keeps a choice on the survey copy, writes the project document, says `say`,
+  ## places the underlays again, and loads the files that waited (`waited`).
   result.sev = sevInfo
   let words = m.crsDef.name & " (" & m.crsDef.code & ")"
   case m.crsFor
   of cfFile:
+    if crs.chosen.ask != 0 and m.crsAsk == crs.chosen.ask: return crs.takeChosen(m, log)
     let asked = crs.crsFileAsks.getOrDefault(m.crsKey)
     if asked.ask != m.crsAsk: return
     crs.crsFileAsks.del(m.crsKey)
@@ -249,7 +359,7 @@ proc takeCrs*(crs: var CrsState; m: Msg; log: var MessageLog; target: Option[Crs
       if asked.store:
         result.keepPath = m.crsKey
         result.keepDef = m.crsDef
-      if dropped.len > 0: result.dropped = dropped
+      if dropped.len > 0: crs.forgetPastLimit(dropped, log)
   of cfProject:
     if m.crsAsk != crs.crsProjectAsk: return
     if m.crsProblem.len > 0:
@@ -313,24 +423,27 @@ proc applyCmdSurveyUnits*(crs: var CrsState; cmd: Command; jobs: var Jobs;
       else: crs.heads.add SurveyHead(file: f)
       crs.headJobs.add (job, f.path)
 
-proc finishCatalogJob*(crs: var CrsState; job: JobInfo) =
-  ## The catalog job ended without posting a list: drop it, and mark the list
-  ## unavailable so a later ask can try again.
-  crs.catalogJob = NoJob
-  if crs.catalog.status == catLoading:
-    crs.catalog.status = catUnavailable
-    crs.catalog.retry = true
-    crs.catalog.reason = if job.state == jsFailed: "the list failed (" & job.error & ")"
-      else: "the list was not read (the reading was stopped)"
-
-proc markHeadStopped*(crs: var CrsState; i: int; problem: string) =
-  ## The header read for `heads[i]` ended without a head: say `problem` and mark it done.
-  crs.heads[i].done = true
-  crs.heads[i].problem = problem
-
-proc dropHeadJob*(crs: var CrsState; k: int) =
-  ## Drops the header-read job at `k`. It has finished.
-  crs.headJobs.delete(k)
+proc endListJob*(crs: var CrsState; job: JobInfo): bool =
+  ## Whether `job` was the catalog's or a header read's; then it is let go of. One that ended
+  ## without posting (cancelled or failed) leaves the list unavailable, so a later ask tries
+  ## again, or its file's headers done with the reason they were not read.
+  if job.id == crs.catalogJob:
+    crs.catalogJob = NoJob
+    if crs.catalog.status == catLoading:
+      crs.catalog.status = catUnavailable
+      crs.catalog.retry = true
+      crs.catalog.reason = if job.state == jsFailed: "the list failed (" & job.error & ")"
+        else: "the list was not read (the reading was stopped)"
+    return true
+  for k, h in crs.headJobs:
+    if h.job == job.id:
+      let i = crs.surveyHead(h.path)
+      if i >= 0 and not crs.heads[i].done:
+        crs.heads[i].done = true
+        crs.heads[i].problem = if job.state == jsFailed: "its headers cannot be read (" &
+          job.error & ")" else: "its headers were not read (the reading was stopped)"
+      crs.headJobs.delete(k)
+      return true
 
 proc chooseUnit*(crs: var CrsState; c: UnitChoice) =
   ## Records the unit the user chose by hand (`ckChooseUnit`).

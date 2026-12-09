@@ -25,12 +25,15 @@
 ## is whole; off, the plot stays on the file the user chose.
 ## The sort order is the window book's (`ckWindows`), not this window's own.
 ## A column the table does not show sorts that frame by name and leaves the book.
+##
+## Survey files refused because they give latitude and longitude and name no datum are
+## named in a line under the folder, with "Choose system..." (`surveycrsline`).
 
 import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
 import ../../core/[geometry, project, recordingkind, state, traceorder, treatas]
 import ../../view/[editwait, filetable, recordingwords, theme]
-import chrome, focus, icons, listkeys, menus, style, tablesort
+import chrome, focus, icons, listkeys, menus, style, surveycrsline, tablesort
 from windows import awFiles, beginClosable
 
 const NameChars = 16 ## the Name column is never narrower than this many characters
@@ -54,6 +57,7 @@ type
     signatures: int                                     ## signature files in the listing
     seismic: int                                        ## its seismic files that are not signature files
     sameDay: bool
+    crsLine: SurveyCrsLine ## the survey files waiting for a coordinate system, and its chooser
 
   FileListOutput* = object
     ## What the window asks for.
@@ -61,6 +65,10 @@ type
     actions*: set[MenuAction]
     toggleFollow*: bool     ## "Follow the latest" was clicked
     toggleSignatures*: bool ## "Signature files" was clicked
+    crsCode*: string
+      ## the system chosen with Choose system...'s OK this frame for every survey file
+      ## waiting for one (`chooseWaitingCrs`); "" for none
+    needCatalog*: bool ## its chooser wants the list of coordinate systems
 
 proc tip(text: string; dim = Rgba()) =
   ## The last item's tooltip. A line that starts "Shortcut: " is drawn in
@@ -807,6 +815,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
       ui.chosen = f.chosen
       ui.follow = true
     ui.drawFolderRow(st, f, t, marks, result)
+    ui.crsLine.drawSurveyCrsLine(st, t, marks)
     # The filter, then "Follow the latest" at the row's end.
     let following = st.settings.files.followLatest
     let label = IconFollow & " " & FollowWords
@@ -889,3 +898,9 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
         result.commands.add Command(kind: ckPrepare, panel: MainPanel, path: ui.toldNext)
   ui.focus.settle()
   igEnd()
+  # Outside the window, so a collapsed one keeps it drawn.
+  result.crsCode = ui.crsLine.drawSurveyCrsChooser(st, t, marks, result.needCatalog)
+
+proc pollGridFolders*(ui: var FileListUi; st: var AppState) =
+  ## Handles the coordinate-system chooser's grid job results while it is closed.
+  ui.crsLine.pollGridFolders(st)

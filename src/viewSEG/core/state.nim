@@ -3250,12 +3250,10 @@ func breaksIndex*(state: AppState; k: int): int =
   if exact >= 0 and (state.breaks[exact].state == bkDone or other < 0): exact
   else: other
 
-func surveyHead*(state: AppState; path: string): int =
-  ## The index in `heads` of what survey file `path`'s headers say (as
-  ## `ckSurveyUnits` named it); -1 when it was never asked for.
-  for i in 0 ..< state.crs.heads.len:
-    if state.crs.heads[i].file.path == path: return i
-  -1
+func surveyHead*(state: AppState; path: string): int {.inline.} =
+  ## The index in `heads` of what survey file `path`'s headers say (as `ckSurveyUnits` named
+  ## it); -1 when it was never asked for.
+  state.crs.surveyHead(path)
 
 func sigIndex(k: SignatureKind): int {.inline.} = (if k == sgVib: 1 else: 0)
 
@@ -3344,6 +3342,16 @@ func crsChoices*(state: AppState): lent ImportCrs {.inline.} =
   ## The systems the user chose by hand for survey files (`ckChooseCrs`); what the headers
   ## say never replaces them.
   state.crs.crsChoices
+
+func waitingForCrs*(state: AppState): seq[string] =
+  ## The survey files refused for want of a coordinate system, in the order refused, but one
+  ## being loaded: the Files window's line names them.
+  state.crs.waitingForCrs.filterIt(not state.surveyLoading(it))
+
+proc chooseWaitingCrs*(state: var AppState; code: string) =
+  ## Choose system...'s OK in the Files window: `code` is chosen for every file of
+  ## `waitingForCrs`, one system for all (D331); they load together once it is looked up.
+  state.crs.chooseWaiting(code, state.waitingForCrs, state.jobs, state.log, state.inbox)
 
 func mapCrs*(state: AppState): Option[CrsDef] =
   ## The coordinate system the map is in: the project's when a project is open (none when it
@@ -7968,6 +7976,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     if dropped >= 0: # a cancelled import's: the map stays as it was
       state.droppedLoads.delete(dropped)
       return
+    state.crs.unwait(path)
     let failed = state.files.failed.find(path)
     if failed >= 0:
       state.files.failed.delete(failed)
@@ -9032,7 +9041,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
     for f in files:
       if f.kind != jkCsv and state.knownDatumless(f.path):
         let name = f.path.extractFilename
-        let sentence = noDatumWords(name)
+        let sentence = noDatumWords([name])
         let s = state.sessions[i]
         state.log.add(sevError, name, "Cannot load " & f.path & ": " & sentence & ".")
         state.joinReports.publish(JoinReport(session: s.id, name: s.name, outcome: joFailed,
@@ -9271,6 +9280,7 @@ proc endJoin(state: var AppState; outcome: JoinOutcome; error = "") =
     if not j.carried:
       words = @["The survey import was cancelled: " & j.name & " is as it was, and so is the map."]
   of joFailed:
+    for path in state.crs.dropNotGeographic(error, j.files.mapIt(it.path)): state.dropChosenOnCopy(path)
     if j.carried: words = @[error] # the drop line names it; not shown as the words too
     else:
       words = @["The survey import failed: " & error & ". " & j.name & " is as it was, and " &
@@ -11900,16 +11910,14 @@ proc takeCrs(state: var AppState; m: Msg) =
   let tail = state.crs.takeCrs(m, state.log, state.mapCrs, state.crsLocked, state.inProject,
     loaded, lockedWords)
   if tail.keepPath.len > 0: state.keepChosenOnCopy(tail.keepPath, tail.keepDef)
-  if tail.dropped.len > 0:
-    state.crs.forgetChoice(tail.dropped)
-    state.log.add(sevInfo, "project", "The coordinate system chosen for " &
-      tail.dropped.extractFilename & " is forgotten: at most " & $MaxCrsChoices &
-      " survey files keep one.")
   if tail.setProject:
     p.doc.crs = some(m.crsDef)
     state.projectChanged()
   if tail.say.len > 0: state.log.add(tail.sev, "project", tail.say)
   if tail.reopen: state.reopenUnderlays()
+  for path in tail.waited: state.keepChosenOnCopy(path, m.crsDef)
+  if tail.waited.len > 0 and not state.refuseSurveyWork():
+    for path in tail.waited: state.loadSurvey(path)
 
 # ------------------------------------------------------- the map's work --
 # What the map shows besides the survey's layers, each made on a job that
@@ -13430,19 +13438,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.endMapWork(job): return
   if state.endBreaksWork(job): return
   if state.endMemoryWork(job): return
-  if job.id == state.crs.catalogJob:
-    # It posted before it finished, unless it was cancelled or failed.
-    state.crs.finishCatalogJob(job)
-    return
-  for k, h in state.crs.headJobs:
-    if h.job == job.id:
-      # Its head was posted before it finished, unless it was cancelled or failed.
-      let i = state.surveyHead(h.path)
-      if i >= 0 and not state.crs.heads[i].done:
-        state.crs.markHeadStopped(i, if job.state == jsFailed: "its headers cannot be read (" &
-          job.error & ")" else: "its headers were not read (the reading was stopped)")
-      state.crs.dropHeadJob(k)
-      return
+  if state.crs.endListJob(job): return
   # A carried join's end is said by endJoin's drop line alone (not again here).
   let carriedEnd = job.id == state.joining.job and state.joining.carried
   if job.id == state.joining.job:
@@ -13488,6 +13484,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
           state.failed(x.path)
         of jsCancelled: state.log.add(sevInfo, name, "Loading " & name & " was cancelled.")
         else: discard
+        for path in state.crs.loadEnded(x.path, job.error): state.dropChosenOnCopy(path)
         if x.path == state.autoAwaits: # the made O file has no layer: nothing waits for it
           state.autoAwaits = ""
           state.autoFor.setLen 0
@@ -14023,6 +14020,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
   elif why.len > 0: state.ignore(cmd, why)
   else:
     state.dropAutoO()
+    state.crs.forgetChoices() # a file loaded again is placed afresh, or waits again
     # The project's survey.
     if state.inProject:
       if p.originalsJob != NoJob: discard state.jobs.cancel(p.originalsJob)
@@ -17642,6 +17640,7 @@ proc drainInbox*(state: var AppState): bool =
         state.takeSurvey(move m.layer, m.job)
     of mkChecked: state.takeChecked(move m)
     of mkJoining: state.takeJoinPlan(move m)
+    of mkWantsCrs: state.crs.wantCrs(m.wantsCrs)
     of mkJoined: state.takeJoined(m)
     of mkMoves: state.takeMoves(m)
     of mkLeap: state.takeLeap(m)
