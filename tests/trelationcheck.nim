@@ -10,7 +10,8 @@
 ## spread of source 11 is lost: @[(101.0, 11.0), (102.0, 11.0)]" and "source 11.0 stored 2
 ## receivers, not 4". With a shared number read as the library alone reads it
 ## (`receiverRelations`, not one record for each source), "a shared X7" without source
-## 22's 111 and 112.
+## 22's 111 and 112. With the later source's runs of channels 1-3 left out of
+## sourceGeometry, "two sources on channels 1-3: @[(1.0, 11.0), (2.0, 11.0), (3.0, 11.0)]".
 
 import std/algorithm
 import parseSEG
@@ -68,6 +69,44 @@ proc main*() =
     doAssert heard(shared.receiverRelationsBySource()) == @[(101.0, 11.0), (102.0, 11.0),
       (111.0, 22.0), (112.0, 22.0), (201.0, 11.0), (202.0, 11.0)],
       "a shared X7: " & $heard(shared.receiverRelationsBySource())
+
+  block shared_channels_each_source_keeps_its_receivers:
+    # Record 7: source 11 calls receivers 1-3 on channels 1-3, source 22 calls
+    # receivers 4-6 on the same channels. Each source keeps its own receivers
+    # (6 pairs). The relation check of a shot at either source lists only that
+    # source's receivers.
+    # Seen to fail: with the later source's runs left out of sourceGeometry,
+    # "two sources on channels 1-3: @[(1.0, 11.0), (2.0, 11.0), (3.0, 11.0)]".
+    proc span(rec: int; src, first, last: float64; fromCh, toCh: int): SpsRelation =
+      SpsRelation(recordType: 'X', fieldRecord: rec, recordIncrement: 1, srcLine: 1,
+        srcPoint: src, srcIndex: 1, fromChannel: fromCh, toChannel: toCh,
+        channelIncrement: 1, rcvLine: 10, fromReceiver: first, toReceiver: last,
+        rcvIndex: 1)
+    proc heard(rels: seq[SpsRelation]): seq[(float64, float64)] =
+      for r in rels:
+        for p in int(r.fromReceiver) .. int(r.toReceiver):
+          result.add (r.srcPoint, float64(p))
+      result.sort()
+    proc shot(src: float64; rcvs: openArray[float64]): TraceRows =
+      var keys: seq[TraceKeys] = @[]
+      var counts: seq[int] = @[]
+      for i, rcv in rcvs:
+        keys.add TraceKeys(record: 7, channel: float64(i + 1), srcLine: 1, srcPoint: src,
+          srcIndex: 1, rcvLine: 10, rcvPoint: rcv, rcvIndex: 1, status: tsLive)
+        counts.add 0
+      rowsOf(keys, counts)
+    var g = SurveyGeometry()
+    g.addSps(SpsFile(relations: @[span(7, 11, 1, 3, 1, 3), span(7, 22, 4, 6, 1, 3)]))
+    let pairs = heard(g.receiverRelationsBySource())
+    doAssert pairs == @[(1.0, 11.0), (2.0, 11.0), (3.0, 11.0), (4.0, 22.0),
+      (5.0, 22.0), (6.0, 22.0)], "two sources on channels 1-3: " & $pairs
+    let own = g.jobShotCalls(shot(11, [1.0, 2.0, 3.0]), JobContext())
+    let other = g.jobShotCalls(shot(22, [4.0, 5.0, 6.0]), JobContext())
+    doAssert own.why.len == 0 and other.why.len == 0, own.why & " / " & other.why
+    doAssert own.receivers.lists(10, 1) and own.receivers.lists(10, 3) and
+      not own.receivers.lists(10, 4), "source 11 took another source's receiver"
+    doAssert other.receivers.lists(10, 4) and other.receivers.lists(10, 6) and
+      not other.receivers.lists(10, 1), "source 22 took another source's receiver"
 
   block storedTemplateKeepsEverySpread:
     # Source 11 is listed twice (records 7 and 8: receivers 101-102, then 201-202) and

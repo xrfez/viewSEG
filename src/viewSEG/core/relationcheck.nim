@@ -231,8 +231,9 @@ proc sharesXRecord(g: SurveyGeometry; records: openArray[int64]): bool =
 proc sourceGeometry(g: SurveyGeometry; records: openArray[int64]):
     tuple[geometry: SurveyGeometry; originalNumbers: seq[int64]] =
   # Give each source's X record its own number for the existing completeness check.
-  # A shared channel is then owned by the earlier run of another source. A source listed
-  # twice under one record shares its number, and both of its runs are kept (parseSEG D57).
+  # A channel both sources list stays with each source: the other source's run is
+  # another record. A source listed twice under one record shares its number, and
+  # both of its runs are kept (parseSEG D57).
   var numbers: Table[(int64, StationKey), int64]
   var relations: seq[SpsRelation] = @[]
   for record in records:

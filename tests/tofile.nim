@@ -24,7 +24,10 @@
 ## receiver's traces were cut into gathers"; with a set of every pair kept for that, "two
 ## files take 43376 KiB at their peak, one 3016 KiB". With only the spread of a source's
 ## lowest record number written, "deriveOFile lost a listed spread of source 11:
-## @[(101.0, 11.0), (102.0, 11.0)]". With a shared X number's channels collapsed
+## @[(101.0, 11.0), (102.0, 11.0)]". With the later source's runs of a shared channel
+## left out of sourceGeometry, "two sources on channels 1-3 wrote 3 pairs, not 6".
+## With the left-out sentence put back in autoOSentences, the sentences contained
+## "left out". With a shared X number's channels collapsed
 ## before the split by source, "two files drop a source of a shared X number:
 ## @[(101.0, 11.0), (102.0, 11.0), (301.0, 33.0), (302.0, 33.0)] against
 ## @[(101.0, 11.0), (102.0, 11.0), (201.0, 22.0), (202.0, 22.0), (301.0, 33.0),
@@ -245,6 +248,33 @@ proc main*() =
           if l.len > 0 and l[0] != 'H':
             doAssert l[0] == 'O' and l.len == 80, "not an O record of 80 columns: " & l
 
+  block shared_channels_each_source_keeps_its_receivers:
+    # Two different sources share record 7 and channels 1-3. Each keeps its own
+    # receivers: 6 pairs, and the sentences do not say any station was left out.
+    # Seen to fail: with the later source's runs left out of sourceGeometry,
+    # "two sources on channels 1-3 wrote 3 pairs, not 6". With the left-out
+    # sentence put back in autoOSentences, the sentences contained "left out".
+    var g = initSurveyGeometry()
+    g.addSps(parseSps("H00 SPS format version number   SPS 2.1;\n" &
+      xRec(7, 11, 1, 3, 1, 3) & "\n" & xRec(7, 22, 1, 3, 4, 6)))
+    let made = deriveOFile(g, SpsFile())
+    doAssert made.summary.pairs == 6, "two sources on channels 1-3 wrote " &
+      $made.summary.pairs & " pairs, not 6"
+    var heard: seq[(float64, float64)] = @[]
+    for r in made.file.relations:
+      for p in int(r.fromReceiver) .. int(r.toReceiver):
+        heard.add (r.srcPoint, float64(p))
+    doAssert heard.sorted == @[(1.0, 11.0), (2.0, 11.0), (3.0, 11.0),
+      (4.0, 22.0), (5.0, 22.0), (6.0, 22.0)], $heard
+    doAssert "left out" notin oFileSentences(made.summary, "o.ops", ["a.x"])
+    let derived = derivedReceiverRecords(g)
+    for (rcv, src) in [(1.0, 11.0), (3.0, 11.0), (4.0, 22.0), (6.0, 22.0)]:
+      var sources: seq[float64] = @[]
+      for rec in derived.recordsAt(stationKey(10, rcv, 0), rdReceiver):
+        for run in derived.relationRuns(rec, rdReceiver):
+          for i in 0 ..< run.stations: sources.add run.station(i).point
+      doAssert sources == @[src], $rcv & ": " & $sources
+
   block shared_x_number_keeps_every_source:
     # Seen to fail: both O derivations gave X7's channels 1-2 to source 11 alone,
     # so receivers 201-202 (source 22's) had no O record (D446).
@@ -279,7 +309,7 @@ proc main*() =
       for p in int(r.fromReceiver) .. int(r.toReceiver): heard.add (r.srcPoint, float64(p))
     doAssert heard.sorted == @[(101.0, 11.0), (102.0, 11.0), (201.0, 11.0), (202.0, 11.0)],
       "deriveOFile lost a listed spread of source 11: " & $heard
-    doAssert made.summary.pairs == 4 and made.summary.overlapped == 0, $made.summary
+    doAssert made.summary.pairs == 4, $made.summary
     let derived = derivedReceiverRecords(g)
     for rcv in [101.0, 102.0, 201.0, 202.0]:
       var sources: seq[float64] = @[]
@@ -398,7 +428,6 @@ proc main*() =
       union.incl g[].xPairs
     doAssert union.len == 9
     let made = deriveOFile(each, parseSps(readFile(one), one))
-    doAssert made.summary.overlapped == 0, $made.summary
     doAssert made.summary.sources == 3 and made.summary.receivers == 3, $made.summary
     var back = initSurveyGeometry()
     back.addSps(parseSps(spsText(made.file).text, "both.ops"))
@@ -434,12 +463,11 @@ proc main*() =
       $one.file.relations.len
     doAssert two.summary == one.summary, $two.summary & " / " & $one.summary
     # One source listed twice under one field record, on channels 1-3 and 3-5 (parseSEG
-    # D57): both spreads are kept, so all 12 pairs are written, none is left out, and
-    # `overlapped` (another source's earlier run only) stays 0 with no sentence about it.
+    # D57): both spreads are kept, so all 12 pairs are written.
     let overlap = geometryOf(@[relation(1, 1, 1, 3, 10, 1, 3), relation(1, 1, 3, 5, 10, 3, 5)],
       false)
     let o = deriveOFile([overlap, overlap], SpsFile())
-    doAssert o.summary.overlapped == 0 and o.summary.pairs == 12, $o.summary
+    doAssert o.summary.pairs == 12, $o.summary
     doAssert "left out" notin oFileSentences(o.summary, "o.ops", ["a.x", "b.x"])
 
   block shared_channels_of_two_files:
@@ -475,7 +503,6 @@ proc main*() =
     doAssert got == want, "two files drop a source of a shared X number: " & $got &
       " against " & $want
     doAssert two.summary.pairs == 6 and one.summary.pairs == 6, $two.summary
-    doAssert two.summary.overlapped == 0, $two.summary
 
   block components_are_counted_in_every_file:
     # One file of one component, one of three per station: the further components of the

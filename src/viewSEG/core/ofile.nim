@@ -49,10 +49,6 @@ type
     components*: int
       ## channels of a station beyond its first, in X records that cover several per
       ## station (summed over the X files): O records have no place for them
-    overlapped*: int
-      ## stations of X records left out because another source's X record of the same field
-      ## record, before them, gives their channels (a source listed twice under one record
-      ## keeps both of its runs, parseSEG D57)
     widened*: bool ## written as SPS 2.1: the numbers did not fit the X file's SPS 1.0
     error*: string ## why nothing was written; "" when the file was
 
@@ -129,8 +125,8 @@ proc mergedX[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T]): Surv
   ## before (two files' records do not meet), each X record's runs copied as its
   ## geometry holds them. A shared channel stays in every run, so a later source
   ## of a shared number is not dropped before the records are split by source
-  ## (a channel another source lists is still the earlier run's when the O records are
-  ## made; a source listed twice under one record keeps both of its runs, parseSEG D57).
+  ## (each source keeps the receivers it lists; a source listed twice under one
+  ## record keeps both of its runs, parseSEG D57).
   ## Only a station's first component is kept (O records have
   ## no other), so geometries with and without several components per station
   ## merge alike. Added a few records at a time: nothing but the merged geometry
@@ -183,7 +179,6 @@ proc oFileOf(g: SurveyGeometry; head: SpsFile; stations, channels: int):
     s.pairs += int(r.toChannel - r.fromChannel + 1)
   s.receivers = gathers.len
   s.sources = file.relations.countSources
-  s.overlapped = max(stations - s.pairs, 0)
   (file, s)
 
 proc deriveOFile*(g: SurveyGeometry; head: SpsFile):
@@ -386,10 +381,6 @@ func autoOSentences*(sink: AutoOSink; sources: openArray[string]; replaces = "")
     if s.components > 0:
       result.add " O records have no component: " & plural(s.components, "channel", "channels") &
         " beyond each station's first are not in the file."
-    if s.overlapped > 0:
-      result.add " " & plural(s.overlapped, "station", "stations") &
-        " of X records are left out: an X record of the same field record before them gives " &
-        "their channels."
     if s.widened:
       result.add " It is written as SPS 2.1: the numbers do not fit SPS 1.0."
     if replaces.len > 0:
