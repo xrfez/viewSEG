@@ -14,7 +14,9 @@
 ## serial, the Trace tab kept receiver X 0 after the move; with the table's
 ## cached column keyed only by the joins, the sorted trace table did too. With
 ## a failed survey restore leaving the file on the join queue, the opened file's
-## receiver X stayed 0.
+## receiver X stayed 0. With the session revision checked after `settle` on the
+## new receiver position alone, that position was already written while the
+## apply job had not posted, so `keysRevision` was still the previous one.
 
 import std/[math, options, os]
 import parseSEG
@@ -124,9 +126,9 @@ proc main*() =
       var moves = StationMoves()
       moves.add moveAt(RcvLine, FirstRcvPoint, 0, none(float64), 7000, OriginY)
       st.setStationMoves(moves, coWindow)
-      doAssert st.settle(near(st.keysOf(1).rcvX, 7000)), "a move wins over the survey"
+      doAssert st.settle(near(st.keysOf(1).rcvX, 7000) and
+        st.sessions[0].keysRevision == rev + 1), "a move wins over the survey"
       doAssert near(st.keysOf(2).rcvX, rcvX(2)), "another station keeps the survey"
-      doAssert st.sessions[0].keysRevision == rev + 1
       st.join(sps(survey.s, survey.r, survey.x))
       doAssert near(st.keysOf(1).rcvX, 7000), "a later join still leaves the move in place"
       doAssert near(st.keysOf(2).rcvX, rcvX(2))
@@ -135,8 +137,8 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions[0].keysRevision == moved),
         "the same list does not bump the revision"
       st.setStationMoves(StationMoves(), coWindow)
-      doAssert st.settle(near(st.keysOf(1).rcvX, surveyX)), "removing the move restores the survey"
-      doAssert st.sessions[0].keysRevision == moved + 1
+      doAssert st.settle(near(st.keysOf(1).rcvX, surveyX) and
+        st.sessions[0].keysRevision == moved + 1), "removing the move restores the survey"
 
   block headerRestored:
     withFixtures fx:
@@ -147,8 +149,8 @@ proc main*() =
       var moves = StationMoves()
       moves.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7000, OriginY)
       st.setStationMoves(moves, coWindow)
-      doAssert st.settle(near(st.keysOf(13).rcvX, 7000)), "a file with no survey takes the move"
-      doAssert st.sessions[0].keysRevision == rev + 1
+      doAssert st.settle(near(st.keysOf(13).rcvX, 7000) and
+        st.sessions[0].keysRevision == rev + 1), "a file with no survey takes the move"
       var absent = StationMoves()
       absent.add moveAt(9, 9, 0, none(float64), 1, 1)
       st.setStationMoves(absent, coWindow)
