@@ -1,0 +1,197 @@
+## An agent runs Missing traces, Trace quality and Vibrator QC over a folder of synthetic files
+## (`run missing traces`, `run trace quality`, `run vibrator qc`), waits, and reads the rows the
+## window shows from the `missing`, `quality` and `vibratorQc` parts of `state`, paged. The run
+## is the job a window's Run button starts: the part's rows are the sink the window reads. A
+## run waiting behind another job of its lane is stopped by `cancel job` and reads
+## "cancelled"; a run while one is going is refused as the window refuses it; below change the
+## commands are refused. Running writes no file.
+## Seen to fail, each guard removed alone: the refusal while a run goes (`reportdocs.whyNot`'s
+## `RunGoingWhy`), "a run while one is going"; the unconfigured refusal (`vibratorRunWhy`),
+## "NotConfigured"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing `vibFolder`
+## refusal, "NeedVibFolderWhy"; the empty listing's refusal (`judgeListed`), "NoSignatureFiles".
+
+import std/[json, options, os, sequtils, strutils]
+import parseSEG
+import viewSEG/core/[analysis, jobs, qualityjobs, qualityreport, reportdocs, reportrun, settings,
+  state, vibfolderconf, vibfolderjobs]
+import viewSEG/remote/tools
+import utils/[fixtures, sigfiles, waiting]
+
+template settle(st: var AppState; cond: untyped): bool =
+  waitUntil((discard st.drainInbox(); st.persist(); cond) and
+    (discard st.drainInbox(); st.persist(); cond))
+
+proc body(answer: string): JsonNode = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+
+proc isError(answer: string): bool = parseJson(answer)["isError"].getBool
+
+proc texts(n: JsonNode): string =
+  ## Every string `n` holds, a line each.
+  result = ""
+  case n.kind
+  of JString: result = n.getStr & "\n"
+  of JArray:
+    for e in n: result.add texts(e)
+  of JObject:
+    for _, v in n: result.add texts(v)
+  else: discard
+
+var gate: Gate
+
+proc held(ctx: JobContext) {.gcsafe.} = gate.waitAt(ctx)
+
+proc command(st: var AppState; c: JsonNode): string =
+  var applied = false
+  st.runCommand(Frontend(), $c, applied)
+
+proc part(st: var AppState; name: string; ask = newJObject()): JsonNode =
+  ## The part `name` of one `state` call, with `ask`'s other arguments.
+  ask["parts"] = %*[name]
+  st.stateReport(Frontend(), $ask).body[name]
+
+proc runOf(st: var AppState; name: string; ask = newJObject()): JsonNode =
+  let p = st.part(name, ask)
+  if name == "vibratorQc": p else: p["run"]
+
+proc ended(st: var AppState; name: string): bool =
+  st.runOf(name)["state"].getStr notin ["running", "listing"]
+
+proc tree(dir: string): seq[string] =
+  for f in walkDirRec(dir): result.add f.relativePath(dir)
+
+proc main*() =
+  block missingAndQuality:
+    withFixtures fx:
+      let sps = fx.mapSps()
+      let shots = fx.dir / "shots"
+      createDir(shots)
+      discard fx.mapShotSegd(0, 0, {mdMissing}, name = "shots" / "a.sgd")
+      discard fx.mapShotSegd(0, 1, {mdClipped}, name = "shots" / "b.sgd")
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r, fx.mapXps])
+      doAssert st.settle(st.jobs.active.len == 0 and st.survey.layers.len >= 3)
+      let before = tree(fx.dir)
+      let unset = st.command(%*{"kind": "run trace quality"})
+      doAssert unset.isError and NeedFolderWhy in unset.body.texts, unset
+      for window in ["missing", "quality"]:
+        let set = st.command(%*{"kind": "report options", "reportWindow": window,
+          "reportOptions": {"folder": shots}})
+        doAssert not set.isError, set
+
+      # Missing traces: the job is answered; the rows are those of the sink the window reads
+      let asked = st.command(%*{"kind": "run missing traces"})
+      doAssert not asked.isError, asked
+      let job = asked.body["job"].getInt
+      doAssert job > 0 and asked.body["run"].getStr == "running", asked
+      doAssert st.settle(st.ended("missing")), "the missing traces run did not end"
+      let missing = st.runOf("missing", %*{"rows": 50})
+      doAssert missing["state"].getStr == "done" and missing["job"].getInt == job, $missing
+      doAssert missing["folder"].getStr == shots and missing["side"].getStr == "receivers"
+      doAssert missing["columns"] == %*["line", "point", "missing"], $missing["columns"]
+      let side = QualitySink(st.folderRun(frMissing).sink).result.missing.shot
+      doAssert side.rows.len > 0, "the planted missing receiver was not found"
+      doAssert missing["total"].getInt == side.rows.len and missing["rows"].len == side.rows.len
+      for i, r in side.rows:
+        doAssert missing["rows"][i] == %*[r.line, r.point, r.missing], $missing["rows"][i]
+      # all parts: the run's state without rows
+      let all = st.stateReport(Frontend(), "{}").body["missing"]["run"]
+      doAssert all["state"].getStr == "done" and all["rows"].len == 0, $all
+
+      # Trace quality: one page of one row, then the next
+      let quality = st.command(%*{"kind": "run trace quality"})
+      doAssert not quality.isError, quality
+      doAssert st.settle(st.ended("quality")), "the trace quality run did not end"
+      let first = st.runOf("quality", %*{"rows": 1})
+      doAssert first["state"].getStr == "done", $first
+      let columns = first["columns"].mapIt(it.getStr)
+      doAssert columns[0 .. 1] == @["line", "point"] and "clipped" in columns and
+        "seen" in columns, $columns
+      let report = QualitySink(st.folderRun(frQuality).sink).result.receivers
+      doAssert first["total"].getInt == report.stations.len and report.stations.len > 1
+      doAssert first["rows"].len == 1 and first["next"].getInt == 1, $first
+      let r0 = report.stations[0]
+      doAssert first["rows"][0][0] == %r0.line and first["rows"][0][1] == %r0.point
+      doAssert first["rows"][0][columns.find("seen")] == %r0.seen
+      let second = st.runOf("quality", %*{"rows": 1, "offset": 1})
+      doAssert second["rows"][0][1] == %report.stations[1].point, $second
+      var clipped = 0
+      for s in report.stations: clipped += s.counts[qfClipped]
+      doAssert clipped > 0, "the planted clipped trace was not found"
+      doAssert tree(fx.dir) == before, "running wrote a file: " & $tree(fx.dir)
+
+      # a run waiting behind another job of its lane: refused again, then cancelled
+      gate.close()
+      let blocker = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground), held)
+      let waiting = st.command(%*{"kind": "run missing traces"})
+      doAssert not waiting.isError, waiting
+      let again = st.command(%*{"kind": "run missing traces"})
+      doAssert again.isError and RunGoingWhy in again.body.texts, again
+      let cancel = st.command(%*{"kind": "cancel job", "job": waiting.body["job"].getInt})
+      doAssert not cancel.isError, cancel
+      gate.open()
+      doAssert st.settle(st.ended("missing") and st.jobs.info(blocker).get.state == jsDone)
+      doAssert st.runOf("missing")["state"].getStr == "cancelled", $st.runOf("missing")
+
+      # below change: refused, and nothing runs
+      let serial = st.folderRun(frQuality).serial
+      st.agentLevel = alLook
+      let low = st.command(%*{"kind": "run trace quality"})
+      doAssert low.isError and st.folderRun(frQuality).serial == serial, low
+
+  block vibratorQc:
+    withFixtures fx:
+      let sigs = fx.dir / "sigs"
+      discard datFile(sigs, "one.dat", SynthDat(samples: 6000, fileNumber: 7001))
+      discard datFile(sigs, "two.dat", SynthDat(samples: 6000, fileNumber: 7002, vibrator: 13))
+      let configDir = fx.dir / "config"
+      createDir(configDir)
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(configDir, loadSettings(configDir / "settings.nif"))
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      let refused = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert refused.isError and NotConfigured in refused.body.texts, refused
+      # the configuration: what the user sets in a Vibrator signature window
+      let one = sigs / "one.dat"
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: one)
+      doAssert st.settle(st.sessions.len > 0 and st.panel(MainPanel).laidOut)
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[st.sessions[0].base])
+      let w = st.plots.high
+      doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting)
+      var p = st.plots[w].params
+      p.targetPct = 60
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p)
+      doAssert st.settle(not st.plots[w].waiting and vibQcConfig(st).configured and
+        vibQcConfig(st).blocked.len == 0 and not st.fileList.scanning)
+      let before = tree(fx.dir)
+      let unnamed = st.command(%*{"kind": "run vibrator qc"})
+      doAssert unnamed.isError and NeedVibFolderWhy in unnamed.body.texts, unnamed
+
+      let asked = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
+      doAssert not asked.isError, asked
+      doAssert asked.body["run"].getStr == "listing" and asked.body["job"].getInt > 0, asked
+      doAssert st.settle(st.ended("vibratorQc")), "the vibrator QC run did not end"
+      let run = st.runOf("vibratorQc", %*{"rows": 10})
+      doAssert run["state"].getStr == "done" and run["listed"].getInt == 2, $run
+      let columns = run["columns"].mapIt(it.getStr)
+      doAssert columns[0] == "file" and "verdict" in columns and "measures" in columns
+      let table = FolderQcSink(st.folderRun(frVibrator).sink).result
+      doAssert run["total"].getInt == 2 and table.rows.len == 2, $run
+      for i, r in table.rows:
+        let row = run["rows"][i]
+        doAssert row[0] == %r.path.extractFilename and row[2] == %r.vibrator, $row
+        doAssert row[columns.find("sentence")] == %r.sentence, $row
+      doAssert tree(fx.dir) == before, "running wrote a file: " & $tree(fx.dir)
+      # a folder with no signature file: listed, then failed with the reason
+      let empty = fx.dir / "empty"
+      createDir(empty)
+      doAssert not st.command(%*{"kind": "run vibrator qc", "vibFolder": empty}).isError
+      doAssert st.settle(st.ended("vibratorQc")), "the empty run did not end"
+      let nothing = st.runOf("vibratorQc")
+      doAssert nothing["state"].getStr == "failed" and nothing["why"].getStr == NoSignatureFiles,
+        $nothing
+
+when isMainModule:
+  main()

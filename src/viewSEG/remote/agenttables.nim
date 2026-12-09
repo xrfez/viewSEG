@@ -129,12 +129,13 @@ func medianSpread(xs: openArray[float64]): tuple[median, spread: float64] =
   dev.sort()
   (m, SpreadOfMad * median(dev))
 
-func pageOf(total: int; page: Page): Slice[int] =
+func pageOf*(total: int; page: Page): Slice[int] =
   ## The rows (0-based among the `total`) a page holds.
   let first = min(page.offset, total)
   first ..< min(total, first + page.limit)
 
-func paging(total: int; page: Page; returned: int): JsonNode =
+func paging*(total: int; page: Page; returned: int): JsonNode =
+  ## The paging fields of a table part: `total`, `offset`, `limit`, `returned` and `next`.
   result = %*{"total": total, "offset": page.offset, "limit": page.limit,
     "returned": returned, "hardCap": MaxRows,
     "next": (if returned > 0 and page.offset + returned < total: %(page.offset + returned)

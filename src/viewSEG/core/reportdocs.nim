@@ -6,7 +6,8 @@
 ##
 ## A window draws its tooltip from `optionTip` and its label from `optionLabel`;
 ## `qualityDocs` and `missingDocs` give the same, with the value now and whether the
-## option can be used now, to the agent.
+## option can be used now, to the agent. Run is offered to an agent as a command of its own
+## (`RunCommand`), refused for the reason the window's button is greyed (`runWhy`).
 
 import optiondocs, state
 
@@ -48,6 +49,15 @@ const
   ReportChange = "command \"" & $ckReportOptions & "\": reportWindow and reportOptions" &
     " (folder, subfolders or untold). Requires keep."
   NoCommand = "The window keeps this; no command is offered to an agent."
+  RunGoingWhy* = "A run is going: wait for it to end, or stop it (\"cancel job\")."
+    ## why Run does not start again while the window's folder run goes
+  RunCommand: array[ReportWindow, string] = [
+    "command \"" & $ckRunQuality & "\": runs the folder with the options above, the " &
+      "same job as Run; the job is in the answer and the result in this part's `run`. " &
+      "Requires change.",
+    "command \"" & $ckRunMissing & "\": runs the folder with the options above, the " &
+      "same job as Run; the job is in the answer and the result in this part's `run`. " &
+      "Requires change."]
 
 static:
   # A field of either view without an option here: the table must say what it does.
@@ -143,8 +153,16 @@ func whyNot(w: ReportWindow; o: ReportOption; st: AppState): string =
   of roRun:
     if noRelations: result = NoRelationsWhy
     elif w.folderOf(st).len == 0: result = NeedFolderWhy
+    elif st.folderRun(if w == rwQuality: frQuality else: frMissing).stage in
+        {rsListing, rsRunning}:
+      result = RunGoingWhy
   of roFolder, roSubfolders, roUntold, roSide:
     discard
+
+func runWhy*(w: ReportWindow; st: AppState): string =
+  ## Why the window's Run does not start its folder now, as the greyed button says and an
+  ## agent's run command is refused; "" when it can.
+  w.whyNot(roRun, st)
 
 func valueOf(w: ReportWindow; o: ReportOption; st: AppState): string =
   ## The setting's value as text; "" for what the window itself keeps.
@@ -162,8 +180,10 @@ func reportDocs(w: ReportWindow; st: AppState): seq[OptionDoc] =
       let why = w.whyNot(o, st)
       result.add OptionDoc(id: $w & "." & $o, label: w.optionLabel(o),
         explain: w.optionTip(o), value: w.valueOf(o, st), available: why.len == 0,
-        whyNot: why, change: (if o in SettingBacked: ReportChange else: ""),
-        refused: (if o in SettingBacked: "" else: NoCommand))
+        whyNot: why, change: (if o in SettingBacked: ReportChange
+        elif o == roRun: RunCommand[w]
+        else: ""),
+        refused: (if o in SettingBacked or o == roRun: "" else: NoCommand))
 
 func qualityDocs*(st: AppState): seq[OptionDoc] =
   ## The Trace quality window's options in the order the window shows them, with their

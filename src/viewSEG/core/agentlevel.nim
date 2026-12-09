@@ -177,6 +177,9 @@ const NeedOf*: array[CommandKind, Need] = [
     ckClearJobCounts: nKeep,
     ckJobSwitches: nKeep,
     ckAgentLevel: nNever,
+    ckRunMissing: nChange,
+    ckRunQuality: nChange,
+    ckRunVibratorQc: nChange,
   ]
   ## The floor of every command kind. A kind that is not named does not compile.
   ## A housekeeping write (the index cache, a records touch, a project's lock and

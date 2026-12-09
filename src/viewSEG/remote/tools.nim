@@ -40,7 +40,8 @@ from ../core/app/jobcountsstate import readySelection
 from ../core/app/relaunch import startsAgainWords
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
-import protocol, schema, agenttables
+import protocol, schema, agenttables, reportparts
+import ../core/reportrun # registers the folder reports' runs
 
 type
   StatePart* = object  ## One part of the `state` tool, as docs/agent-control.md lists it.
@@ -90,9 +91,14 @@ const
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
-      about: "The Trace quality window's controls."),
+      about: "The Trace quality window's controls and its folder run: running, done, " &
+        "cancelled or failed, and its table of stations, paged.", table: true),
     StatePart(name: "missing",
-      about: "The Missing traces window's controls."),
+      about: "The Missing traces window's controls and its folder run: running, done, " &
+        "cancelled or failed, and its table of stations, paged.", table: true),
+    StatePart(name: "vibratorQc",
+      about: "The Vibrator QC window's run: listing, running, done, cancelled or failed, " &
+        "and its table of files, paged.", table: true),
     StatePart(name: "picks",
       about: "The first-break picks of a panel's record, a row per trace.",
       args: @["panel", "only"], table: true),
@@ -148,6 +154,8 @@ const
     ckProcessing,
     ckDisplayPreset}
     ## the kinds of `Command`'s branch with `panel`, a display, a view, a filter
+  RunKinds = {ckRunMissing, ckRunQuality, ckRunVibratorQc}
+    ## the run commands: answered with the run's job
 
 type
   Shot* = object
@@ -323,8 +331,12 @@ proc toolList*(): string =
         "line as `words`, and `files` each file's number of rows. `traceRules` and " &
         "`stationMoves` are tables of the project's trace rules and station moves in effect, " &
         "paged the same way, each with `kept` (\"kept\", \"not kept\" or \"session only\") " &
-        "and `notes` saying why. All parts unless some are named. `picks`, `geometry`, " &
-        "`flaggedStations`, `traceRules` and `stationMoves` give their rows only when named; " &
+        "and `notes` saying why. `missing` and `quality` (with their window's options) and " &
+        "`vibratorQc` give the report's latest folder run (`run missing traces`, `run trace " &
+        "quality`, `run vibrator qc`): its state, job and folder, and the window's table, " &
+        "paged the same way. All parts unless some are named. `picks`, `geometry`, " &
+        "`flaggedStations`, `traceRules`, `stationMoves`, `missing`, `quality` and " &
+        "`vibratorQc` give their rows only when named; " &
         "`rows` and `offset` are refused when none of them is named, and a non-zero `offset` " &
         "when more than one is. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
@@ -351,11 +363,13 @@ proc toolList*(): string =
          "description": "for `picks` and `geometry`: the panel whose record they are of " &
            "(default 1)"},
        "offset": {"type": "integer", "minimum": 0,
-         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules` and " &
-           "`stationMoves`: the first row of the page (default 0)"},
+         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules`, " &
+           "`stationMoves`, `missing`, `quality` and `vibratorQc`: the first row of the " &
+           "page (default 0)"},
        "rows": {"type": "integer", "minimum": 1, "maximum": MaxRows,
-         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules` and " &
-           "`stationMoves`: the rows in a page (default " &
+         "description": "for `picks`, `geometry`, `flaggedStations`, `traceRules`, " &
+           "`stationMoves`, `missing`, `quality` and `vibratorQc`: the rows in a page " &
+           "(default " &
            $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
        "only": {"type": "string", "enum": allFilters,
          "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
@@ -627,6 +641,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   of ckShowFile, ckShowTrace: c.path = fromProgram(c.path)
   of ckTreatAs: c.treatPath = fromProgram(c.treatPath)
   of ckFileAuxMark: c.auxFile = fromProgram(c.auxFile)
+  of ckRunVibratorQc: c.vibFolder = fromProgram(c.vibFolder)
   of ckReportOptions:
     if n.hasKey("reportOptions") and n["reportOptions"].hasKey("folder"):
       c.reportOptions.folder = fromProgram(c.reportOptions.folder)
@@ -716,6 +731,13 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
       if e.source == "commands" and e.severity >= sevWarning: ignored = true
     var done = %*{"command": $kind, "ignored": ignored, "messages": said}
     if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
+    if kind in RunKinds and not ignored:
+      let run = state.folderRun(case kind
+        of ckRunMissing: frMissing
+        of ckRunQuality: frQuality
+        else: frVibrator)
+      done["job"] = %int(if run.job != NoJob: run.job else: run.listJob)
+      done["run"] = %($run.stage)
     # said only when the project's own limits are now others: not for a refusal or a no-op
     if kind == ckQcLimits and state.project.doc.qcLimits != limits:
       done["sentence"] = %LimitsKeepCounts
@@ -1812,8 +1834,6 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
       r["program"]["shortcuts"] = shortcuts
   if "agent" in wanted: r["agent"] = state.agentJson()
   if "map" in wanted: r["map"] = state.mapJson(fe, limit)
-  if "quality" in wanted: r["quality"] = optionsJson(state.qualityDocs)
-  if "missing" in wanted: r["missing"] = optionsJson(state.missingDocs)
   if "survey" in wanted:
     var layers = newJArray()
     for l in state.survey.layers:
@@ -1864,6 +1884,14 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["flaggedStations"] = flaggedStationsPart(state.surveyImportReport, table.page)
   if "traceRules" in wanted: r["traceRules"] = state.traceRulesPart(table.page)
   if "stationMoves" in wanted: r["stationMoves"] = state.stationMovesPart(table.page)
+  if "quality" in wanted:
+    r["quality"] = optionsJson(state.qualityDocs)
+    r["quality"]["run"] = qualityRun(state.folderRun(frQuality), table.page)
+  if "missing" in wanted:
+    r["missing"] = optionsJson(state.missingDocs)
+    r["missing"]["run"] = missingRun(state.folderRun(frMissing), table.page)
+  if "vibratorQc" in wanted:
+    r["vibratorQc"] = state.vibratorRun(state.folderRun(frVibrator), table.page)
   if "jobCounts" in wanted:
     r["jobCounts"] =
       if counts != nil: counts
@@ -1894,7 +1922,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool. Its table parts (picks, geometry, flaggedStations, traceRules,
-  ## stationMoves) give rows, paged, only when named; the shortcuts list is given only when `program` is named.
+  ## stationMoves, and the folder runs of missing, quality and vibratorQc) give rows, paged,
+  ## only when named; the shortcuts list is given only when `program` is named.
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.

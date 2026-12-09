@@ -35,12 +35,12 @@ type
     files*: seq[string]
     subfolders*: bool
 
-  FolderListSink* = ref object
+  FolderListSink* = ref object of RootObj
     ## Filled on the job thread before the list job returns.
     files*: seq[FolderListed]
     capped*: bool
 
-  FolderQcSink* = ref object
+  FolderQcSink* = ref object of RootObj
     ## Filled on the job thread before the job returns. Read it after the job ends.
     result*: FolderTable
 

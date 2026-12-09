@@ -15,8 +15,8 @@
 
 import std/[algorithm, options, os, strutils, tables]
 import imguin/cimgui
-import ../../core/[edits, exporttaken, filesystem, jobs, qualityjobs, qualityreport, settings,
-  state]
+import ../../core/[edits, exporttaken, filesystem, jobs, qualityjobs, qualityreport, reportrun,
+  settings, state]
 import ../../core/app/jobcountexport
 import ../../core/records as filerecs
 import ../../view/[jobcountwords, qualitywords]
@@ -45,6 +45,7 @@ type
   QualityUi* = object
     file, folder: Scan
     runAsked: bool
+    seenRun: int                       ## the folder run shown: its `folderRun` serial
     chosen: string
     exportJob: JobId = NoJob
     exported: bool
@@ -283,28 +284,32 @@ proc forcedKey(st: AppState; only = ""): string =
   forced.join(";")
 
 proc submit(ui: var QualityUi; s: var Scan; st: var AppState; consumer: JobCountConsumer;
-    key: string; paths: seq[string]; folder, title: string; subfolders: bool;
-    untold: UntoldKind) =
-  ## Reads the preview of the file `paths` or of `folder`: the scan already made or running
-  ## for Missing traces of the same selection, else a new one. A folder is run afresh.
+    key: string; paths: seq[string]; title: string; untold: UntoldKind) =
+  ## Reads the preview of the file `paths`: the scan already made or running for Missing
+  ## traces of the same file, else a new one. A folder is run by `runQuality`.
   let (inputs, inputsKey) = st.appJobCountInputs
   s = Scan(key: key, running: true, status: Scanning, logs: st.shotLogsRevision)
-  s.sink = st.requestJobCountPreview(consumer, inputs, inputsKey, paths, folder, subfolders,
-    some(untold), title, auto = folder.len == 0, # started by the program: no end announced
-    fresh = folder.len > 0)
+  s.sink = st.requestJobCountPreview(consumer, inputs, inputsKey, paths, "", false,
+    some(untold), title, auto = true) # started by the program: no end announced
   s.job = st.jobCounts.previewJob(consumer)
   if s.job == NoJob: ui.finish(s, jsDone, "")
 
 proc submitFile(ui: var QualityUi; st: var AppState; key, path: string) =
-  ui.submit(ui.file, st, jcQuality, key, @[path], "",
-    "Trace quality in " & path.extractFilename, false, ukNotChecked)
+  ui.submit(ui.file, st, jcQuality, key, @[path], "Trace quality in " & path.extractFilename,
+    ukNotChecked)
 
-proc submitFolder(ui: var QualityUi; st: var AppState; key: string) =
-  let folder = st.settings.quality.folder
-  let name = folder.extractFilename
-  ui.submit(ui.folder, st, jcQualityFolder, key, @[], folder,
-    (if name.len == 0: "Trace quality" else: "Trace quality in " & name),
-    st.settings.quality.subfolders, st.settings.quality.untold)
+proc adopt(ui: var QualityUi; s: var Scan; run: FolderRun; key: string; logs: int) =
+  ## Shows the folder run started last, by the Run button or by an agent (`core/reportrun`):
+  ## polled while it runs, read at once when it has ended.
+  s = Scan(key: key, job: run.job, sink: QualitySink(run.sink), running: true,
+    status: Scanning, logs: logs)
+  ui.shownKey = ["", ""]
+  if run.stage notin {rsListing, rsRunning} or s.job == NoJob:
+    s.job = NoJob
+    ui.finish(s, (case run.stage
+      of rsCancelled: jsCancelled
+      of rsFailed: jsFailed
+      else: jsDone), run.why)
 
 proc consider(ui: var QualityUi; st: var AppState) =
   ## Polls the jobs, drops an answer that is stale, and starts the File computation for
@@ -333,7 +338,11 @@ proc consider(ui: var QualityUi; st: var AppState) =
     ui.shownKey = ["", ""]
   if ui.runAsked:
     ui.runAsked = false
-    if folderKey.len > 0: ui.submitFolder(st, folderKey)
+    if folderKey.len > 0: discard st.runQuality
+  let run = st.folderRun(frQuality)
+  if run.serial != ui.seenRun:
+    ui.seenRun = run.serial
+    ui.adopt(ui.folder, run, folderKey, st.shotLogsRevision)
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown then, and

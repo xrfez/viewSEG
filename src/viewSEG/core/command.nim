@@ -358,6 +358,13 @@ type
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level
+    ckRunMissing = "run missing traces"
+      ## check the Missing traces window's folder with its options, as its Run button does
+    ckRunQuality = "run trace quality"
+      ## measure the Trace quality window's folder with its options, as its Run button does
+    ckRunVibratorQc = "run vibrator qc"
+      ## list a folder's vibrator signature files and judge every one against the project's
+      ## vibrator QC configuration, as the Vibrator QC window's Run button does
 
   Command* = object
     ## A user intent: the only way the UI changes the state.
@@ -645,7 +652,7 @@ type
       crsCode*: string
         ## ckProjectCrs: the system's code ("EPSG:2278"); "" takes the project's system away
     of ckCloseProject, ckUpdateSurvey, ckClearSurvey, ckClearShotLog, ckListReferences,
-        ckReloadVendors, ckBackupDatabase:
+        ckReloadVendors, ckBackupDatabase, ckRunMissing, ckRunQuality:
       discard
     of ckImportDatabase:
       confirmed*: bool
@@ -920,6 +927,9 @@ type
     of ckAgentLevel:
       agentLevel*: AgentLevel
         ## the level agent control runs at from now on
+    of ckRunVibratorQc:
+      vibFolder*: string ## required: the folder whose signature files are judged
+      vibSubfolders*: bool ## its subfolders' files too
 
   CommandOrigin* = enum
     ## Where a command came from: what normally decides whether its changes

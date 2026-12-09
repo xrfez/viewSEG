@@ -10,7 +10,7 @@
 
 import std/[os, strutils, tables]
 import imguin/cimgui
-import ../../core/[filesystem, jobs, state, vibfolderconf, vibfolderjobs, vibfolderqc]
+import ../../core/[filesystem, jobs, reportrun, state, vibfolderconf, vibfolderjobs, vibfolderqc]
 import ../../view/vibfolderwords
 import fittext, focus, icons, marks, overflow
 
@@ -53,6 +53,7 @@ type
     ranKey: FolderRunKey  ## ... and everything else they were judged with (`runKeyOf`)
     ranPaths: seq[string] ## the files they were made of, canonical (`choicesAt`)
     changed: bool         ## the last decided "settings changed since this run"
+    seenRun: int          ## the serial of the run shown (`folderRun`)
     viewRows: seq[FolderRow]
     viewCells: seq[seq[string]]
     viewWidths: seq[float32]
@@ -222,10 +223,41 @@ proc stopJobs(ui: var VibFolderUi; st: AppState) =
     ui.qcJob = NoJob
     ui.running = false
 
+proc adopt(ui: var VibFolderUi; st: AppState; run: FolderRun) =
+  ## Shows a run an agent started (`core/reportrun`) once it judges: its folder, the files it
+  ## listed and its result, as if they were chosen and run here.
+  ui.stopJobs(st)
+  ui.choice = FolderChoice(folder: run.folder, subfolders: run.subfolders)
+  ui.clearRun()
+  ui.wantList = false
+  let listed = FolderListSink(run.listSink)
+  if listed != nil:
+    ui.listed = listed.files
+    ui.capped = listed.capped
+  ui.haveList = true
+  let config = vibQcConfig(st)
+  ui.ranLines = configLines(config)
+  ui.ranKey = runKeyOf(config, folderChoices(st, ui.listed))
+  ui.ranPaths = canonicalPaths(ui.listed)
+  ui.sink = FolderQcSink(run.sink)
+  ui.qcJob = run.job
+  ui.running = true
+  ui.status = Judging
+  if run.stage notin {rsListing, rsRunning}:
+    ui.qcJob = NoJob
+    ui.finishQc((case run.stage
+      of rsCancelled: jsCancelled
+      of rsFailed: jsFailed
+      else: jsDone), run.why)
+
 proc consider(ui: var VibFolderUi; st: AppState) =
   if ui.dropJobs:
     ui.stopJobs(st)
     ui.dropJobs = false
+  let run = st.folderRun(frVibrator)
+  if run.serial != ui.seenRun and run.job != NoJob:
+    ui.seenRun = run.serial
+    ui.adopt(st, run)
   ui.poll(st)
   if ui.wantList and ui.choice.hasChoice:
     ui.wantList = false
@@ -236,40 +268,31 @@ proc ticked(ui: VibFolderUi): seq[FolderListed] =
   for item in ui.listed:
     if item.path notin ui.unticked: result.add item
 
-proc submitQc(ui: var VibFolderUi; st: AppState) =
+proc submitQc(ui: var VibFolderUi; st: var AppState) =
+  ## The Run button: judges the ticked files (`judgeFiles`), or says why not, as an agent's
+  ## run command is answered.
   if ui.listJob != NoJob or not ui.haveList: return
   let config = vibQcConfig(st)
-  let refusal = runRefusal(st)
+  let refusal = st.vibratorRunWhy(config)
   if refusal.len > 0:
     ui.status = refusal
-    return
-  if not config.configured:
-    ui.status = NotConfigured
-    return
-  if config.blocked.len > 0:
-    ui.status = config.blocked
     return
   let files = ui.ticked
   if files.len == 0:
     ui.status = NoTicked
     return
-  if ui.qcJob != NoJob:
-    discard st.jobs.cancel(ui.qcJob)
-    ui.qcJob = NoJob
-  let choices = folderChoices(st, files)
   ui.ranLines = configLines(config)
-  ui.ranKey = runKeyOf(config, choices)
+  ui.ranKey = runKeyOf(config, folderChoices(st, files))
   ui.ranPaths = canonicalPaths(files)
   ui.changed = false
-  ui.sink = FolderQcSink()
+  ui.sink = st.judgeFiles(config, files, ui.choice)
+  ui.qcJob = st.folderRun(frVibrator).job
+  ui.seenRun = st.folderRun(frVibrator).serial
   ui.running = true
   ui.have = false
   ui.progressDone = 0
   ui.progressTotal = 0
   ui.status = Judging
-  ui.qcJob = st.jobs.submit(folderQcSpec(files, config.reference.path),
-    folderQcWork(config.ask, config.weights, files, ui.sink,
-    reference = config.reference, choices = choices))
 
 proc refreshShots(ui: var VibFolderUi; st: AppState): string =
   ## Matches the rows with the shot table again when it changed, whichever tab is
@@ -631,7 +654,7 @@ proc drawConfig(config: VibQcConfig; ran: seq[string]; changed: bool; marks: var
       marks.mark("vibfolder.blocked " & config.blocked)
   igPopTextWrapPos()
 
-proc drawVibFolder*(ui: var VibFolderUi; title: string; st: AppState;
+proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
     marks: var Marks): VibFolderOutput =
   ## The window titled `title`. A list asked for since the last draw starts here.
   ui.consider(st)

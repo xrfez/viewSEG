@@ -146,6 +146,7 @@ import app/browsedrop
 import app/comparestate
 import app/leaveask
 import app/jobcountsstate
+import app/reportruns
 import app/shotcalls
 import app/shottable
 import app/defaultproject
@@ -178,6 +179,7 @@ export command
 export JoinOutcome, JoinReport
 export comparestate
 export jobcountsstate except JobCountRun
+export reportruns
 export jobcounttabs, recordspage
 export ShotQuestion
 export shottable
@@ -1080,6 +1082,7 @@ type
     recordsPage: RecordsPage # core/app/recordspage: File memory's look at the database itself
     projectDbs: ProjectDbs # core/app/projectdbs: this computer's project databases, for their window
     jobCounts: JobCountsState ## the job counts' shared preview (D326)
+    reportRuns: ReportRuns ## the folder reports' latest runs (core/reportrun)
     shotTable: ShotTable # core/app/shottable: the shot table's view, its load and edit history
     projectGap: ProjectGap ## the default project, and what waits while no project is open
     relaunch: Relaunch ## a project change as a new start of the program, once asked for
@@ -2577,6 +2580,14 @@ proc keepJobCountInputs*(state: var AppState; key: string; inputs: sink RootRef)
 proc closeJobCounts*(state: var AppState; consumer: JobCountConsumer) =
   ## `consumer` no longer reads the preview (`closePreview`).
   state.jobCounts.closePreview(state.jobs, consumer)
+
+func folderRun*(state: AppState; report: FolderReport): lent FolderRun {.inline.} =
+  ## The latest run of a folder report (`core/reportrun`).
+  state.reportRuns.run(report)
+
+func reportRunsOf*(state: var AppState): var ReportRuns {.inline.} =
+  ## The folder reports' runs, for `core/reportrun` to record a run in.
+  state.reportRuns
 
 func compareA*(state: AppState): lent CompareSlot {.inline.} =
   ## Compare slot A. Its copy does not follow the plot or the file.
@@ -13360,6 +13371,16 @@ proc needCrsCatalog*(state: var AppState) =
   ## with no coordinate library, which says so for good.
   state.crs.needCrsCatalog(state.jobs, state.inbox)
 
+var reportRunHook: proc (state: var AppState; cmd: Command): string {.nimcall.}
+var reportListedHook: proc (state: var AppState) {.nimcall.}
+
+proc setReportRunHooks*(run: proc (state: var AppState; cmd: Command): string {.nimcall.};
+    listed: proc (state: var AppState) {.nimcall.}) =
+  ## The folder reports' runs (`core/reportrun`): `run` starts one, `listed` judges a
+  ## Vibrator QC listing that ended. Nil until that module registers.
+  reportRunHook = run
+  reportListedHook = listed
+
 proc onFinished(state: var AppState; job: JobInfo) =
   ## Says how a job ended, and lets go of what the state kept for it.
   # Messages were taken already. An underlay open that posted nothing is still opening
@@ -13432,6 +13453,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.shotTableEnded(job): return
   if state.takeCorrelate(job): return
   state.compare.ended(job, state.jobs, state.inbox, state.log)
+  if state.reportRuns.ended(job) and not reportListedHook.isNil: reportListedHook(state)
   let said = state.jobCounts.ended(job, state.jobs)
   if said.len > 0: state.log.add(sevInfo, "job counts", said)
   if state.endProjectWork(job): return
@@ -16550,6 +16572,12 @@ proc setAddJobCountsHook*(h: proc (state: var AppState; cmd: Command): string {.
   ## The add built at the press. Nil until the module that owns it registers.
   addJobCountsHook = h
 
+proc runReport(state: var AppState; cmd: Command) =
+  if reportRunHook.isNil: state.ignore(cmd, "the folder reports are not available")
+  else:
+    let why = reportRunHook(state, cmd)
+    if why.len > 0: state.ignore(cmd, why)
+
 proc addJobCounts(state: var AppState; cmd: Command) =
   if addJobCountsHook.isNil: state.ignore(cmd, "job counts are not available")
   else:
@@ -17480,6 +17508,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckAddJobCounts: state.addJobCounts(cmd)
   of ckClearJobCounts: state.clearJobCounts(cmd)
   of ckJobSwitches: state.setJobSwitches(cmd)
+  of ckRunMissing, ckRunQuality, ckRunVibratorQc: state.runReport(cmd)
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")
