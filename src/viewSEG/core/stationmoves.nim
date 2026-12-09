@@ -57,9 +57,11 @@ type OwnPositionKind* = enum
   opNotRead ## the header was not read: `why` says
   opGiven   ## the header gives a position
 
-func ownPositionTip*(kind: OwnPositionKind; why, station: string): string =
+func ownPositionTip*(kind: OwnPositionKind; why, station: string; onGather = false): string =
   ## What the "header position" choice says when it offers no position, of `station` (words
-  ## naming it): the header gives none, is not read yet, or was not read for `why`.
+  ## naming it): the header gives none, is not read yet, or was not read for `why`. On a
+  ## receiver gather (`onGather`) the choice is not offered.
+  if onGather: return "Not offered on a receiver gather: show the file itself."
   case kind
   of opNotRead: "This trace's header was not read: " & why & ". The position can be typed " &
     "with \"Move this station\"."

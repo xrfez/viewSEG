@@ -13,7 +13,8 @@
 ## "any index" move was returned for a station with a move of its own; with `headerMoveOffered`
 ## still refusing moves under 1 m, "a move of half a metre is not offered". With the open-read
 ## applied although the carry's write is owed (`not s.pending` left out of `takeStatus`), "the
-## moves did not come along".
+## moves did not come along". With the gather's header choice still saying the header is being
+## read, "still being read" in that tip.
 
 import std/[math, options, os, sequtils, strutils, unicode]
 import parseSEG
@@ -180,6 +181,16 @@ proc main*() =
     doAssert st.project.doc.stationMoves.len == 1, "a hostile move was kept"
     doAssert st.said("within 1000000000") and st.said("below 100000000")
     st.shutdown()
+
+  block gatherHeaderTip:
+    # a file still says the header is being read; a gather says the choice is not offered
+    let reading = ownPositionTip(opReading, "", "receiver 100/101")
+    doAssert "still being read" in reading and "not offered" notin reading, reading
+    let gather = ownPositionTip(opReading, "", "receiver 100/101", onGather = true)
+    doAssert "Not offered on a receiver gather" in gather and "show the file itself" in gather and
+      "still being read" notin gather, gather
+    doAssert "still being read" notin ownPositionTip(opNone, "", "receiver 100/105",
+      onGather = true)
 
   block datedKept:
     var st = initAppState()

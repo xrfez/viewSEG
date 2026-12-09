@@ -2392,8 +2392,8 @@ gathering again, and an offset worked out from the coordinates is brought into t
 unit. One already converted, with no source placed, stays. So does a move made on a file
 while the gather is open. A move has no undo:
 remove it, or move the station again. *To the position in this trace's headers* is dim on a
-gather (show the file itself for it), and the fields of the traces' headers in the Headers window
-stay as they were written when the gather was made.
+gather and says it is not offered there (show the file itself for it), and the fields of the
+traces' headers in the Headers window stay as they were written when the gather was made.
 
 **First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces
 are picked and judged as one record, as a shot record's are, because by reciprocity the first
