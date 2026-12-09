@@ -1206,7 +1206,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `messages-<start time, UTC>.txt` (`core/app/messagefile`, armed by
   `AppState.logToProject`), the same lines as the session log, the entries logged before
   the project was open first. `persist` hands over what was logged since at most every
-  `HandEvery` (a quarter of a second), `shutdown` the rest. The first append takes a name
+  `HandEvery` (at most once a second), `shutdown` the rest. The first append takes a name
   no file has (`fresh`: `-2` after a start in the same second), so an earlier start's file is
   never appended to. A file that cannot be written is said once and not tried again that run.
 - **Settings.** One typed `Settings` object (`core/settings`), a default for every field:

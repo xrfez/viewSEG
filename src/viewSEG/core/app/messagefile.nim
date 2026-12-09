@@ -20,7 +20,7 @@ const
   LogsFolderName* = "Logs" ## the project's folder of the messages files
   MessagesFilePrefix* = "messages-"
   MessagesFileSuffix* = ".txt"
-  HandEvery* = initDuration(milliseconds = 250)
+  HandEvery* = initDuration(seconds = 1)
     ## the least time between two hand-overs, but at the quit
 
 type

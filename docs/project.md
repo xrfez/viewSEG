@@ -98,7 +98,7 @@ Land 2026/                  the project folder: this is what is opened
   a second start in the same second writes `...Z-2.txt`). Each message is a line as the
   session log has it (time, severity, who said it, the text, then the file and the place
   in it), in order, those said before the project was open first. The file is only appended
-  to, never rewritten, by the disk thread, a few times a second at most and the rest at the
+  to, never rewritten, by the disk thread, at most once a second (only when there are new lines) and the rest at the
   quit; a message the log dropped for its limit before it was handed over is counted in a
   line of its own ("(3 messages were dropped before they could be written)"). The files of
   earlier starts are left alone: viewSEG neither reads nor removes them. When the file

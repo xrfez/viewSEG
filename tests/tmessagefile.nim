@@ -12,7 +12,8 @@
 ## fresh name left out of the first append, `twoStarts` found one file holding both runs;
 ## with `handOver` starting before a project is open, `oneRun`'s file was Logs/ in the working
 ## folder; with the hand-over not waiting `HandEvery`, `notTooOften` found the second message
-## written early; with no line for the dropped entries, `dropped` found none; with `handOver`
+## written early; with `HandEvery` at 250 ms, `notTooOften` found the second message written
+## at 500 ms; with no line for the dropped entries, `dropped` found none; with `handOver`
 ## not looking at `arm`, `notArmed` found a Logs folder.
 
 import std/[algorithm, monotimes, os, sequtils, strutils, times]
@@ -159,6 +160,9 @@ proc main*() =
     mf.handOver(tmp / "often", log, d, t0 + initDuration(milliseconds = 100))
     d.flush()
     doAssert "second" notin readFile(mf.path), "handed over again within HandEvery"
+    mf.handOver(tmp / "often", log, d, t0 + initDuration(milliseconds = 500))
+    d.flush()
+    doAssert "second" notin readFile(mf.path), "handed over again within a second"
     mf.handOver(tmp / "often", log, d, t0 + HandEvery)
     d.flush()
     doAssert readFile(mf.path).count("second") == 1
