@@ -17,7 +17,8 @@
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
-## Seen to fail: SEEN
+## Seen to fail: with `drawSurveyCrsLine` not called by the Files window, the first click did
+## not bring the line.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
