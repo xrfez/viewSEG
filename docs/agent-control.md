@@ -545,14 +545,14 @@ Run is not offered then. Running writes no file: a CSV stays the user's Export.
 (`none`, `listing` (Vibrator QC), `running`, `done`, `cancelled`, `failed` with `why`), `job`
 (and `listJob` for Vibrator QC), `folder` and `subfolders`. The id `run vibrator qc` answers
 is that listing. `cancel job` with it stops the whole run: the listing, and the judging that
-follows (none is left queued). When it is done, they give the table the window shows, a row
-per station (Missing traces
-and Trace quality: the side the window shows, `side`) or per file (Vibrator QC), with a
-`summary` and the `columns` as keys, paged as the other tables are (`rows`, `offset`; `total`,
-`next`); the rows are given only when the part is named. When the folder mixes shot and
-receiver gathers, `quality.run` gives the window's note (`note`) and no rows. It also gives
-`taken`, `notChecked` and `unread` as the window's sentences, and `unreadFiles` (`path` and
-`why`) for each file or trace the window's Unread list names.
+follows (none is left queued). When a run is done, the parts give the table the window shows,
+a row per station (Missing traces: the side the window shows; Trace quality: the side with
+more traces, named by `side`) or per file (Vibrator QC), with a `summary` and the `columns`
+as keys, paged as the other tables are (`rows`, `offset`; `total`, `next`); the rows are
+given only when the part is named. When the folder mixes shot and receiver gathers,
+`quality.run` gives the window's note (`note`) and no rows. It also gives `taken`,
+`notChecked` and `unread` as the window's sentences, and `unreadFiles` (`path` and `why`)
+for each file or trace the window's Unread list names.
 
 ```json
 {"kind": "report options", "reportWindow": "missing", "reportOptions": {"folder": "/data/day3"}}

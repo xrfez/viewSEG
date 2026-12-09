@@ -14,7 +14,8 @@
 ## `stopAnswered`'s `run.stage = rsCancelled`, state stayed "done"; the held skip of
 ## "has finished" (`ckCancelJob`), `not early.isError`; listing adopt (`adopt`'s `rsListing`),
 ## status "Judging the signature files."; the failed-listing adopt, haveList stayed true;
-## judging follow (`consider`), status "Ready."; the ended-listing adopt, status "Ready.".
+## judging follow (`consider`), status "Ready."; the ended-listing adopt, status "Ready.";
+## the side sentence, `"Trace quality: the side with" in doc`.
 
 import std/[json, options, os, sequtils, strutils]
 import parseSEG
@@ -384,6 +385,12 @@ proc main*() =
       doAssert lateShown.status == vibfolderwords.Stopped and not lateShown.have and
         not lateShown.haveList and lateShown.folder == sigs, $lateShown
       doAssert st.settle(st.ended("vibratorQc"))
+
+  block qualitySide:
+    let doc = readFile(currentSourcePath().parentDir.parentDir / "docs" / "agent-control.md")
+    doAssert "Trace quality: the side with" in doc
+    doAssert "more traces, named by `side`" in doc
+    doAssert "and Trace quality: the side the window shows" notin doc
 
 when isMainModule:
   main()
