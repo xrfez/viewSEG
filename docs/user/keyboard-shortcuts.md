@@ -14,6 +14,7 @@ Mouse gestures are listed after the keys of each group.
 | Ctrl+W | Close the file the plot shows |
 | Ctrl+Q | Quit |
 | Drop files or a folder | List them, and show the first seismic file |
+| Enter | Go into the subfolder row that has the focus, and list it |
 
 ## Seismic plot
 
