@@ -25,7 +25,8 @@
 ## The application state (`core/state`) lives here, on the UI thread: each
 ## frame drains its inbox, and the Messages window shows its log, where the
 ## frontend's own messages go too; with `RunOptions.persist` the log is also
-## written to this run's session log file (`core/state.logTo`). File > Open file and the files named on the
+## written to this run's session log file (`core/state.logTo`) and to its messages file in
+## the project's Logs folder (`core/state.logToProject`). File > Open file and the files named on the
 ## command line (`RunOptions.openPaths`) are opened by `core`'s open job, with
 ## parseSEG's index cache in `RunOptions.indexCacheDir`. Debug builds time
 ## every frame (`core/watchdog`) and log the frames whose work is over budget,
@@ -291,8 +292,8 @@ type
       ## where parseSEG's index caches go; default `<cache>/index`
     persist*: bool
       ## read the settings from `configDir` at start and save them there as
-      ## they change, and write this run's session log in `logDir` (the
-      ## program does; tests choose)
+      ## they change, and write this run's session log in `logDir` and its
+      ## messages file in the project's Logs folder (the program does; tests choose)
     configDir*: Option[string]
       ## where the settings are kept; default `paths.configDir()`
     pathContext*: Option[PathContext]
@@ -2584,6 +2585,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
   if opts.persist:
     result.core.logTo(if opts.logDir.isSome: opts.logDir.get else: ctx.logDir)
     result.say("Session log: " & result.core.logFile)
+    result.core.logToProject()
     result.core.keepSettingsIn(configDir, loaded)
     result.core.rememberFilesIn(configDir)
     result.core.keepLayoutsIn(configDir, assets)

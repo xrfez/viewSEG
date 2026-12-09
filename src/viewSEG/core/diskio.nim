@@ -14,9 +14,11 @@
 ##   replace of a path waiting to be written takes the place of the one
 ##   before it: only the newest is written.
 ## - **Append** adds text to the end of a file, kept open between appends
-##   and flushed after each, so a crash keeps every line written. When a
-##   file cannot be written, that is said once, and nothing more is tried
-##   for it until an append to another file.
+##   (the few appended to last) and flushed after each, so a crash keeps every
+##   line written. When a file cannot be written, that is said once, and
+##   nothing more is tried for it this run. A `fresh` append starts a file of
+##   its own: the first goes under the first name no file has (`-2`, `-3` ...
+##   before the extension), and the later ones to that same file.
 ## - **Log entries** given to an append or a replace are written as the
 ##   session log's lines (`fileLine`) here, not on the UI thread: a line
 ##   costs a few microseconds (the local time zone), so a full log is a
@@ -84,19 +86,21 @@ type
     suffix: string         ## a prune: the names' end
     spare: string          ## a prune: a file never removed
     done: string           ## a replace: what to say once it is written ("" for nothing)
-    fresh: bool            ## a replace: under a name no file has (`-2`, `-3` ... before the extension)
-    source: string         ## a place: the closed copy handed over (`path` is its target)
-    beside: string         ## a place: a file of the project folder that must be there; "" for none
-    expect: string         ## a place: the stamp the target must have; "" for no file there
-    reply: ptr PlaceReply  ## a place: where the job waiting for it is told how it ended
-    stop: JobContext       ## a waiting place: asked to stop before the rename; none when it names no job
-    purpose: ReadPurpose   ## a read: what for
-    limit: int             ## a read: the largest file read, in bytes
-    dirs: seq[string]      ## a list of the layouts: the folders of the presets
-    first: bool            ## left before the tasks waiting (after those left so before it)
+    fresh: bool
+      ## a replace, or the first append to a path: under a name no file has (`-2`, `-3` ...
+      ## before the extension)
+    source: string ## a place: the closed copy handed over (`path` is its target)
+    beside: string ## a place: a file of the project folder that must be there; "" for none
+    expect: string ## a place: the stamp the target must have; "" for no file there
+    reply: ptr PlaceReply ## a place: where the job waiting for it is told how it ended
+    stop: JobContext ## a waiting place: asked to stop before the rename; none when it names no job
+    purpose: ReadPurpose ## a read: what for
+    limit: int ## a read: the largest file read, in bytes
+    dirs: seq[string] ## a list of the layouts: the folders of the presets
+    first: bool ## left before the tasks waiting (after those left so before it)
     report: SavedDoc
       ## a replace: which document it is, reported as written or failed (`mkSaved`)
-    revision: int          ## ... and the revision of it that this write holds
+    revision: int ## ... and the revision of it that this write holds
     serial: int
       ## ... and which handing of the document it is (told back, to tell old from new)
 
@@ -124,14 +128,18 @@ type
     ## dropped.
     p: ptr DiskObj
 
+  OpenLog = object
+    path: string ## as the appends name it
+    file: File
+
   Writer = object
     ## The thread's own state.
     d: ptr DiskObj
-    log: File      ## the file appended to last; nil for none
-    logPath: string
-    failed: string ## the file an append failed on last; "" for none
-    cur: SavedDoc  ## the reported document being written; `sdNone` for none
-    curFirst: bool ## ... it is a quit's write: its warning is always said
+    logs: seq[OpenLog]           ## the files appended to last, the newest last
+    failed: seq[string]          ## the files an append failed on, this run: never tried again
+    named: Table[string, string] ## a `fresh` append's path: the file it was given
+    cur: SavedDoc                ## the reported document being written; `sdNone` for none
+    curFirst: bool               ## ... it is a quit's write: its warning is always said
     lastWarn: array[SavedDoc, string]
       ## per reported document, the warning said last for it, until it is written: the same
       ## warning again (a retry that fails as before) is not said again
@@ -320,37 +328,47 @@ proc placeFor(w: var Writer; t: Task) =
       w.warn("Could not remove the copy of the records " & t.source & ": " & e.msg)
   fillReply(t.reply, outcome, error)
 
-proc closeLog(w: var Writer) =
-  if w.log != nil:
-    w.log.close()
-    w.log = nil
-  w.logPath = ""
+const OpenLogs = 4 ## files kept open for appends; the one appended to longest ago is closed
+
+proc closeLogs(w: var Writer) =
+  for l in w.logs: l.file.close()
+  w.logs.setLen 0
+
+proc appendFailed(w: var Writer; t: Task; path, why: string) =
+  ## Said once: nothing more is tried for `t.path` this run.
+  w.failed.add t.path
+  w.warn("Could not write " & t.what & " to " & path & ": " & why &
+    ". The Messages window still has every message.")
 
 proc appendTo(w: var Writer; t: Task) =
-  if t.path != w.logPath:
-    w.closeLog()
-    if t.path == w.failed: return # said once already
-    w.failed = ""
+  if t.path in w.failed: return # said once already
+  var at = w.logs.high
+  while at >= 0 and w.logs[at].path != t.path: dec at
+  var path = w.named.getOrDefault(t.path, t.path)
+  if at < 0:
+    var f: File = nil
     try:
-      fs.createDir(t.path.parentDir)
-      if not fs.open(w.log, t.path, fmAppend):
+      if t.fresh and t.path notin w.named:
+        path = freshName(t.path)
+        w.named[t.path] = path
+      fs.createDir(path.parentDir)
+      if not fs.open(f, path, fmAppend):
         raise newException(IOError, "it cannot be opened")
-      w.logPath = t.path
     except IOError, OSError:
-      w.log = nil
-      w.failed = t.path
-      w.warn("Could not write " & t.what & " to " & t.path & ": " & getCurrentExceptionMsg() &
-        ". The Messages window still has every message.")
+      w.appendFailed(t, path, getCurrentExceptionMsg())
       return
+    if w.logs.len == OpenLogs:
+      w.logs[0].file.close()
+      w.logs.delete 0
+    w.logs.add OpenLog(path: t.path, file: f)
+    at = w.logs.high
   try:
-    w.log.write t.body
-    w.log.flushFile()
+    w.logs[at].file.write t.body
+    w.logs[at].file.flushFile()
   except IOError:
-    let path = w.logPath
-    w.closeLog()
-    w.failed = path
-    w.warn("Could not write " & t.what & " to " & path & ": " & getCurrentExceptionMsg() &
-      ". The Messages window still has every message.")
+    w.logs[at].file.close()
+    w.logs.delete at
+    w.appendFailed(t, path, getCurrentExceptionMsg())
 
 proc pruneDir(w: var Writer; t: Task) =
   var names: seq[string]
@@ -490,7 +508,7 @@ proc run(d: ptr DiskObj) {.thread.} =
     withLock d.lock:
       d.busy = false
       if d.tasks.len == 0: broadcast(d.idle)
-  w.closeLog()
+  w.closeLogs()
   clearCycleRoots() # e.g. a caught exception's; and free the list before the thread ends
   withLock d.lock:
     d.ended = true
@@ -688,12 +706,17 @@ proc read*(x: DiskIo; path: string; purpose: ReadPurpose; limit: int) =
     x.leave Task(kind: tkRead, path: path, purpose: purpose, limit: limit)
 
 proc append*(x: DiskIo; path: string; text: sink string; what: string;
-    entries: sink seq[LogEntry] = @[]) =
+    entries: sink seq[LogEntry] = @[]; fresh = false) =
   ## Adds `text`, then each of `entries` as a line (`fileLine`), to the end
   ## of `path`, soon; `what` names the file in a message ("the session
-  ## log").
+  ## log"). With `fresh`, the first append to `path` this run starts a file of
+  ## its own, never one an earlier run wrote: under the first name no file has
+  ## (`path`, or `-2`, `-3` ... before its extension); the later appends to `path`
+  ## go to that file. A file that could not be written is said once and not
+  ## tried again this run.
   if x.p != nil and (text.len > 0 or entries.len > 0):
-    x.leave Task(kind: tkAppend, path: path, text: text, what: what, entries: entries)
+    x.leave Task(kind: tkAppend, path: path, text: text, what: what, entries: entries,
+      fresh: fresh)
 
 proc remove*(x: DiskIo; path: string; what: string; done = "") =
   ## Removes the file `path`, soon, in place of a replace of it waiting to

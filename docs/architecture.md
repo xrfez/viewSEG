@@ -363,7 +363,7 @@ How rule 3 maps onto parseSEG (0.11) and processSEG (0.4). The contracts come fr
 | UI (main) | `src/viewSEG.nim`; `initAppState` marks it | The frame loop: drains the inbox once per frame (`drainInbox`), applies `Command`s to `AppState` (`apply`), hands the files it lets go of to the closer, and makes every OpenGL call; it reads no header and no sample from a file (a trace's headers for an agent are read on a job: Network drives, below) |
 | Interactive jobs | `core/jobs`: a runner started by `initAppState`, with its own queue | Short work the user is waiting on: open and index, an open file's positions, survey files read, `ensureKeys`, survey joins, sorts across files, an opened file's quick identity and what is remembered about it (`identifyWork`), the File memory window's listing, a file's edits exported |
 | Background jobs | `core/jobs`: a second runner and queue | Long work: an opened file's hash of every byte (`fullHashWork`), whole-file columns, QC passes (an open file's records against the loaded relation file, `checkWork`), folder scans, the listed files' shots (`shotsWork`), the map's planned spreads (`spreadWork`), the record shown for the map's filters (`recordQcWork`), brute stack, conversions, exports and patches, queued workflows |
-| Disk | `core/diskio`, started by `AppState.logTo` | Writes the program's own files: appends the session log (making its lines from the log's entries), replaces settings and layouts atomically (a temporary file, flushed, then renamed), prunes old logs; lists the layouts; reads the documents the user imports and makes their NIF tree; failures come back as log messages |
+| Disk | `core/diskio`, started by `AppState.logTo` | Writes the program's own files: appends the session log and this run's messages file in the project's Logs folder (making their lines from the log's entries), replaces settings and layouts atomically (a temporary file, flushed, then renamed), prunes old logs; lists the layouts; reads the documents the user imports and makes their NIF tree; failures come back as log messages |
 | Records store | `core/records/storethread`: started by `rememberFilesIn`, stopped by `shutdown` (what it was handed is committed first) | Owns every connection to a records database (`core/records/schema`): opens them (it may wait on a busy file), runs lookups and writes in request order with interactive requests before bulk chunks, commits the writes of one turn as one transaction (a savepoint for each request, edit writes in order with their own expected revision) and a job-table write as its own, answers through the inbox (`mkRecords*`) or to a job thread that `ask`ed with a deadline, and about once a second reads `data_version` to report what another connection changed. No `Database` or statement leaves it |
 | Folder watch | `core/watch`, started by `AppState` when a listing or an open file needs it | Looks at the folder listed and at the open files about once a second (names, then `stat`; the first 4 KiB of a file not known to be seismic when it appears or changes), and posts what changed (`mkWatched`); never opens what is not a regular file |
 | Panel reader | `core/reader`, one per trace panel, started when the panel first shows a file | Owns that panel's `Prefetcher` and the samples it last read; applies the trace filter, sorts the traces in the layer's order (`core/sorting`), applies the file's edits, runs the layer's filters and the display pipeline on each chunk on its own `ProcessPool`, cuts the tile and posts it; once no view waits, works out the record's level asked for (`askLevel`) from the samples of the record's first request, which it keeps apart |
@@ -1202,6 +1202,13 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   (`MessageLog.since`), and `shutdown` the rest. The frontend echoes the log to stdout
   only when it is a terminal. Tests do not write one unless they ask
   (`RunOptions.persist`).
+- **Messages file.** One new file per start in the Logs folder of the project open first,
+  `messages-<start time, UTC>.txt` (`core/app/messagefile`, armed by
+  `AppState.logToProject`), the same lines as the session log, the entries logged before
+  the project was open first. `persist` hands over what was logged since at most every
+  `HandEvery` (a quarter of a second), `shutdown` the rest. The first append takes a name
+  no file has (`fresh`: `-2` after a start in the same second), so an earlier start's file is
+  never appended to. A file that cannot be written is said once and not tried again that run.
 - **Settings.** One typed `Settings` object (`core/settings`), a default for every field:
   the theme, the main window's place and size, the recent files and folders, what a new
   plot window starts with (display mode, fills, overlap, colours, density's colour map,
@@ -2018,6 +2025,8 @@ type
                              # their merge into the shot table, with the Remove/Keep question
     inbox: Inbox             # Poster handles for workers; freed with the last handle
     disk: DiskIo             # core/diskio: the session log, settings and layouts, off this thread
+    messageFile: MessageFile # core/app/messagefile: this run's messages file in the
+                             # project's Logs folder, and the serial handed over
     watch: FolderWatch       # core/watch: the folder listed and the open files, looked at
     indexCache: string       # the folder of parseSEG's index caches; "" for none
     settings: Settings       # in effect: the user's, with what agents changed this session

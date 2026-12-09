@@ -149,6 +149,7 @@ import app/jobcountsstate
 import app/shotcalls
 import app/shottable
 import app/defaultproject
+import app/messagefile
 import app/crsstate
 import app/jobcountpoll
 import app/jobcounttabs
@@ -1168,6 +1169,7 @@ type
     closer: Closer ## closes the files the state lets go of; none until needed
     logFile: string ## the session log; "" for none
     logged: int ## the log's serial the session log has reached
+    messageFile: MessageFile ## this run's messages in the project's Logs folder
     configDir: string ## where the settings and layouts are saved; "" for nowhere
     keepsSettings: bool ## the settings are saved there; false: their file is left alone
     savedLayouts: seq[SavedLayout] ## the layouts saved by name this run, kept in the list
@@ -1325,6 +1327,18 @@ proc logTo*(state: var AppState; dir: string) =
   state.logged = state.log.nextSerial - state.log.len
   state.disk.prune(dir, SessionLogPrefix, SessionLogSuffix, KeptSessionLogs - 1,
     spare = state.logFile)
+
+proc logToProject*(state: var AppState; start = getTime()) =
+  ## From now on, writes the log to this run's messages file in the Logs folder
+  ## of the project open first (`core/app/messagefile`), off this thread, the
+  ## entries logged so far first.
+  assertUiThread()
+  discard state.diskIo
+  state.messageFile.arm(start)
+
+func messagesFile*(state: AppState): lent string {.inline.} =
+  ## This run's messages file, as asked for; "" when none is written (yet).
+  state.messageFile.path
 
 func logFile*(state: AppState): lent string {.inline.} =
   ## This run's session log; "" when the log is not written to a file.
@@ -2315,6 +2329,7 @@ proc persist*(state: var AppState; now = getMonoTime()) =
   state.persistAt = now
   state.sayProfileChange(now, force = false)
   state.writeLog()
+  state.messageFile.handOver(state.project.dir, state.log, state.disk, now)
   if state.savedRev != state.keptRev and now - state.changedAt >= SaveDelay and
       not state.saves[sdSettings].held(state.keptRev, now):
     state.saveSettings()
@@ -2333,6 +2348,7 @@ proc flushFiles*(state: var AppState) =
   assertUiThread()
   state.sayProfileChange(getMonoTime(), force = true)
   state.writeLog()
+  state.messageFile.handOver(state.project.dir, state.log, state.disk, force = true)
   if state.savedRev != state.keptRev: state.saveSettings()
   if state.layoutSaved != state.layoutRev: state.saveArrangement()
   state.saveProject()
@@ -2483,6 +2499,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
       "only: viewSEG quit before its look-up ended.")
   state.treatJobs.clear()
   state.writeLog()
+  state.messageFile.handOver(state.project.dir, state.log, state.disk, force = true)
   state.disk.askStop()
   let deadline = getMonoTime() + wait
   result = true

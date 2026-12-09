@@ -2806,7 +2806,9 @@ for all of it), jobs that failed. Its strip:
   show those lines.
 - **Auto-scroll:** on, the list follows new messages; off, it stays where you scrolled.
 - **Copy** puts the lines shown on the clipboard (right-click a line to copy only it).
-- **Clear** empties the window; the session's log file keeps everything.
+- **Clear** empties the window; the session's log file keeps everything, and so does the
+  project's `Logs` folder: each start of viewSEG writes every message, as it comes, to a new
+  plain-text file there, `messages-<start time in UTC>.txt` (see [Projects](../project.md)).
 - **Export messages...** writes every message to a text file of your choice (never over a seismic
   file viewSEG has open or lists: it refuses, and says so), as Tools > Export messages...
   does.

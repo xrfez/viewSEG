@@ -86,11 +86,25 @@ Land 2026/                  the project folder: this is what is opened
   cache/                    what can be made again; safe to delete
   vendormaps/               the project's vendor header maps (*.nif), with a note and the guide to writing one
   shotlogs/                 copies an earlier version kept; neither read nor written
+  Logs/                     one plain-text file of the messages per start of the program (below)
   owner.nif                 who has the project open (a note; the lock is below)
   .lock                     the lock between programs, held while the project is open
   records.vsdb              a copy of the records database, written only by Project > Database > Backup
 ```
 
+- **Logs/ holds the messages of each start of the program in the project**, one new file
+  per start (a project change, a new start of the program, makes one too):
+  `messages-<start time>.txt`, the start time in UTC (`messages-2026-12-09T05-01-22Z.txt`;
+  a second start in the same second writes `...Z-2.txt`). Each message is a line as the
+  session log has it (time, severity, who said it, the text, then the file and the place
+  in it), in order, those said before the project was open first. The file is only appended
+  to, never rewritten, by the disk thread, a few times a second at most and the rest at the
+  quit; a message the log dropped for its limit before it was handed over is counted in a
+  line of its own ("(3 messages were dropped before they could be written)"). The files of
+  earlier starts are left alone: viewSEG neither reads nor removes them. When the file
+  cannot be written, Messages says so once ("Could not write this run's messages to
+  <path>: <why>. The Messages window still has every message.") and nothing more is tried
+  for it until the next start (`core/app/messagefile`).
 - **A folder that holds a `project.nif` is a project.** Open it with Project > Open project...,
   Project > Recent projects, the command line (`viewSEG <project folder>`,
   `viewSEG <project folder>/project.nif`, or `--project=<folder>`), or a drop on the window.
@@ -938,7 +952,7 @@ the new time is recorded in `project.nif`, so the next open does not read it aga
 survey from it are jobs on the background lane (`keepSurveyWork`, `updateSurveyWork`,
 `restoreWork`: `survey.bin` can be large, so its job writes it, not the disk thread,
 which must stay free for the settings and the log). These three are exclusive on the project's survey folder, so two never run at once, and each names its temporary files for its own job; copying and hashing a file have places for a cancel. The disk thread writes the project
-document and its layout. A project on a drive that does not answer
+document and its layout, and appends this run's messages to its file in Logs/. A project on a drive that does not answer
 holds only its own jobs.
 
 The modules: `core/project` (the types and rules: parts, paths, re-pointing),
