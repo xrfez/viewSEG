@@ -235,7 +235,7 @@ proc main*() =
       f.core.noiseInEffect.edgeMs == NoiseSettings().edgeMs)
 
     # Settings: the line is there once the project stores its own noise area.
-    step("Tools", proc (f: FrameInfo) = f.click(f.markOf("menu.Tools").centre),
+    step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.markOf("menu.Settings...").size.x > 0)
     step("Settings...", proc (f: FrameInfo) = f.click(f.markOf("menu.Settings...").centre),
       proc (f: FrameInfo): bool = f.markOf("settings.noise").size.x > 0)

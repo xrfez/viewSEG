@@ -111,7 +111,7 @@ proc main*() =
     let cancel = newSeq[string]()
     proc pickers(answers: array[3, seq[string]]): seq[Ask] =
       @[Ask(kind: dkOpenFolder, menu: "File", item: "Open folder...", answer: answers[0]),
-        Ask(kind: dkImportSettings, menu: "Tools", item: "Import settings...",
+        Ask(kind: dkImportSettings, menu: "Project", item: "Import settings...",
           answer: answers[1]),
         Ask(kind: dkImportLayout, menu: "Window", item: "Import layout...",
           answer: answers[2])]

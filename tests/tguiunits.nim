@@ -160,7 +160,7 @@ proc main*() =
       f.core.settings.units == usMetric and
         abs(f.core.plots[0].params.reactionMassKg - stored) < 1e-9)
     click("new plot 1.verdict") # closes the wheel
-    click("menu.Tools")
+    click("menu.Project")
     click("menu.Settings...")
     step("the Settings window", noop, proc (f: FrameInfo): bool =
       f.markOf("settings.units").size.x > 0 and f.markOf("settings.unit Imperial").size.x > 0)

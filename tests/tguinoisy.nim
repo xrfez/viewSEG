@@ -204,7 +204,7 @@ proc main*() =
       f.apply(Command(kind: ckSort, panel: MainPanel, order: @[])), proc (f: FrameInfo): bool =
       f.panel.shown.len == NoisyTraces and f.panel.shown[0] == 0 and
         not f.core.sorting(f.core.findPanel(MainPanel)))
-    clickMark("menu.Tools")
+    clickMark("menu.Project")
     clickMark("menu.Settings...")
     step("the Settings window holds the choice", noop, proc (f: FrameInfo): bool =
       result = f.markOf("settings.noise choice radius").size.x > 0

@@ -54,7 +54,7 @@ proc main*() =
       f.markOf("menu.Tools").size.x > 0)
     step("agent control on", proc (f: FrameInfo) = f.setAgentControl(true),
       proc (f: FrameInfo): bool = f.markOf("status.agent level").size.x > 0)
-    click("menu.Tools")
+    click("menu.Project")
     click("menu.Settings...")
     click("status.agent level") # scrolls the open window to the Agent section
     var keepWidth = 0.0'f32

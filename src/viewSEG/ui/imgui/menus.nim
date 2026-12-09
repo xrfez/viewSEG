@@ -7,15 +7,15 @@
 ## File opens, opens again with other options, follows and closes files;
 ## Project holds the job's folder (New project, Open project, Recent projects,
 ## the Project window, the vendor map, Database > Backup, Import and Project databases,
-## Import survey, Import shot log and Clear survey, Close
-## project); Edit undoes, redoes and clears the trace edits of the file the
+## Import survey, Import shot log and Clear survey, the settings (with their import,
+## export and reset), Close project); Edit undoes, redoes and clears the trace edits of the file the
 ## Seismic window shows (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y everywhere but in a
 ## text field, which keeps its own undo, and in the Shot log window, which
 ## undoes its own cell edits), and opens the File memory window (what is remembered about
 ## files: it is about files on disk); View shows, hides and brings forward each
 ## window and holds the theme; Analysis makes new plots, compares two traces and
-## holds the references; Tools holds the settings (with their import and
-## export), the vendor maps, the messages' export and Agent control; Window puts
+## holds the references; Tools holds the vendor maps, the messages' export and
+## Agent control; Window puts
 ## the windows right (Reset the windows, Bring all windows onto this screen),
 ## loads, saves, imports and exports layouts, and says whether the program's
 ## icon is in the tray and whether minimizing hides it there; Help lists the
