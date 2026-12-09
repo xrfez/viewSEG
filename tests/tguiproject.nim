@@ -34,6 +34,9 @@
 ## not happen.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+##
+## Seen to fail: with the Survey section drawn without its collapsing header, "the Survey rows
+## are drawn before the header is opened" failed.
 
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
@@ -264,6 +267,16 @@ proc main*() =
       f.core.inProject and f.core.project.offer)
     step("the Project window offers the update", noop, proc (f: FrameInfo): bool =
       f.projectWindows.shown and f.markOf("project.update").size.x > 0)
+    var surveyLooks = 0
+    step("the Survey header is opened", noop, proc (f: FrameInfo): bool =
+      # the section folds like QC limits: its rows are not drawn until the header is opened
+      inc surveyLooks
+      let rows = f.markOf("project.survey").size.x > 0
+      if surveyLooks == 1:
+        doAssert not rows, "the Survey rows are drawn before the header is opened"
+      let head = f.markOf("project.survey.header")
+      if not rows and head.size.x > 0 and surveyLooks mod 6 == 1: f.click(head.centre)
+      rows)
     press("project.update", @[], proc (f: FrameInfo): bool =
       f.core.project.survey == srLoaded and f.core.project.originals.len == 4 and
         f.core.project.originals[0].state == osAsCopied and f.core.project.doc.store.sources ==

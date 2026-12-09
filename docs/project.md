@@ -711,7 +711,8 @@ the first of the next.
 ### The project's coordinate system
 
 The **Project** window has a **Coordinate system** section (it is also there with no project
-open, for the run only). It shows the system's name, code and unit, or says that none is set.
+open, for the run only). It opens and closes like **Sensors**, **Survey**, **Underlays**, **QC limits**
+and **Job counts**, and is closed until its header is clicked. It shows the system's name, code and unit, or says that none is set.
 **Choose...** (**Change...** once one is set) opens a list of coordinate systems, searched by
 name or code, with the picked system's unit, area and projection, and **OK** accepts it;
 **Clear** takes the system away. The list also offers, under **From the files' headers**, the

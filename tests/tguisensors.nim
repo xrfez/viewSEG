@@ -18,6 +18,9 @@
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## Screenshots go to $VIEWSEG_SCREENSHOTS when it is set.
+##
+## Seen to fail: with the Sensors section drawn without its collapsing header, "the Sensors rows
+## are drawn before the header is opened" failed.
 
 import std/[monotimes, options, os, strutils]
 import parseSEG
@@ -197,6 +200,16 @@ proc main*() =
       if it.size.x > 0 and not f.projectWindows.shown: f.click(it.centre)
       f.projectWindows.shown and f.markOf("project.sensors").size.x > 0
     step("Project > Project...", openMenu, windowOpen)
+    var opened = 0
+    proc sensorsOpen(f: FrameInfo): bool =
+      # the section folds like QC limits: its rows are not drawn until the header is opened
+      inc opened
+      let rows = f.markOf("project.sensor.value.1").size.x > 0
+      if opened == 1:
+        doAssert not rows, "the Sensors rows are drawn before the header is opened"
+      if not rows and opened mod 6 == 1: f.clickInWindow("project.sensors")
+      rows
+    step("the Sensors header is opened", noop, sensorsOpen)
     proc listed(f: FrameInfo): bool =
       for c in 1 .. 4: doAssert f.markOf("project.sensor.value." & $c).size.x > 0, $c
       doAssert f.core.settings.amplitudeIn == aiCounts

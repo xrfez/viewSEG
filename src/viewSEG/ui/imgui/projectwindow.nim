@@ -311,8 +311,9 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   ## The sensors: one row per component present in the open files or already typed, its
   ## sensitivity as wired and its unit, and what is converted.
-  igSeparatorText("Sensors")
+  let open = igCollapsingHeader_TreeNodeFlags("Sensors##sensors", 0)
   marks.mark("project.sensors")
+  if not open: return
   let imperial = st.settings.units == usImperial
   t.dim((if st.inProject: "Sensors are kept in the project" else:
     "No project is open: these sensors hold for this run only") & ". They turn the status " &
@@ -384,8 +385,9 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   ## The coordinate system: the project's (the run's with no project open), with Change and
   ## Clear. Every change is a command; a read-only project, or one with a survey, shows it dimmed and says why.
-  igSeparatorText("Coordinate system")
+  let open = igCollapsingHeader_TreeNodeFlags("Coordinate system##crs", 0)
   marks.mark("project.crs")
+  if not open: return
   let readOnly = st.inProject and st.project.readOnly
   let locked = st.inProject and st.project.doc.hasSurvey
   let frozen = readOnly or locked
@@ -671,43 +673,47 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
           "Another folder of the job's seismic files", not p.readOnly, marks):
         res.ask = paData
         res.askAt = p.dir.parentDir
-      igSeparatorText("Survey")
-      if not p.doc.hasSurvey:
-        igTextDisabled("None imported: Project > Import survey imports it into the " &
-          "project, once.")
-      else:
-        let state = case p.survey
-          of srNone: "not loaded"
-          of srLoading: "loading from the project..."
-          of srLoaded: "on the map; every file opened is matched to it"
-          of srKeeping: "being copied into the project..."
-          of srFailed: "could not be made: " & p.surveyNote
-        igTextUnformatted(($p.doc.store.sources & " sources, " & $p.doc.store.receivers &
-          " receivers, " & (if p.doc.store.splitKnown: $p.doc.store.relations &
-            " X records, " & $p.doc.store.receiverRelations & " O records: "
-          else: $p.doc.store.relations & " relation records: ") & state).cstring, nil)
-        marks.mark("project.survey")
-        if p.restoreMs > 0:
-          t.dim("Made from the project's copy in " & formatFloat(p.restoreMs, ffDecimal, 0) &
-            " ms, without reading a survey file.")
-        for i, c in p.doc.survey:
-          let o = if i < p.originals.len: p.originals[i] else: OriginalLook()
-          let line = c.copy.extractFilename & ": " & originalWords(o.state)
-          if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
-          else: igTextUnformatted(line.cstring, nil)
-          tip("Copied from " & c.original.absolute)
-        if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
-            (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
-            else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
-          res.clearSurvey = true
-      igSeparatorText("Underlays")
-      let kept = keptLines(st.project.doc.underlays)
-      for i, line in kept:
-        igTextUnformatted(line.cstring, nil)
-        marks.mark("project.underlay." & $i)
-      if kept.len == 0:
-        igTextDisabled("None")
-        marks.mark("project.underlays none")
+      let surveyOpen = igCollapsingHeader_TreeNodeFlags("Survey##survey", 0)
+      marks.mark("project.survey.header")
+      if surveyOpen:
+        if not p.doc.hasSurvey:
+          igTextDisabled("None imported: Project > Import survey imports it into the " &
+            "project, once.")
+        else:
+          let state = case p.survey
+            of srNone: "not loaded"
+            of srLoading: "loading from the project..."
+            of srLoaded: "on the map; every file opened is matched to it"
+            of srKeeping: "being copied into the project..."
+            of srFailed: "could not be made: " & p.surveyNote
+          igTextUnformatted(($p.doc.store.sources & " sources, " & $p.doc.store.receivers &
+            " receivers, " & (if p.doc.store.splitKnown: $p.doc.store.relations &
+              " X records, " & $p.doc.store.receiverRelations & " O records: "
+            else: $p.doc.store.relations & " relation records: ") & state).cstring, nil)
+          marks.mark("project.survey")
+          if p.restoreMs > 0:
+            t.dim("Made from the project's copy in " & formatFloat(p.restoreMs, ffDecimal, 0) &
+              " ms, without reading a survey file.")
+          for i, c in p.doc.survey:
+            let o = if i < p.originals.len: p.originals[i] else: OriginalLook()
+            let line = c.copy.extractFilename & ": " & originalWords(o.state)
+            if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
+            else: igTextUnformatted(line.cstring, nil)
+            tip("Copied from " & c.original.absolute)
+          if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
+              (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
+              else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
+            res.clearSurvey = true
+      let underlaysOpen = igCollapsingHeader_TreeNodeFlags("Underlays##underlays", 0)
+      marks.mark("project.underlays.header")
+      if underlaysOpen:
+        let kept = keptLines(st.project.doc.underlays)
+        for i, line in kept:
+          igTextUnformatted(line.cstring, nil)
+          marks.mark("project.underlay." & $i)
+        if kept.len == 0:
+          igTextDisabled("None")
+          marks.mark("project.underlays none")
       ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)

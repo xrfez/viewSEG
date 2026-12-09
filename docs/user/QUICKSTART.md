@@ -1404,7 +1404,7 @@ Many recorders write counts, not ground motion. With a **sensor table** the stat
 raw amplitude (the sample as the file has it) can be read in volts, or in the unit of the
 sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
 
-- **Type the sensors.** **Project > Project...**, under **Sensors**: one row for each
+- **Type the sensors.** **Project > Project...**, under **Sensors** (a section that opens and closes; click its header): one row for each
   component in the open files (H, Z, X, Y, or the component's number). Type the sensitivity
   from the data sheet and choose its unit: V/(m/s) or V/(in/s) for a geophone, V/(m/s²) or V/g
   for an accelerometer, V/bar, V/Pa or µV/Pa for a hydrophone. The figure is kept exactly as
@@ -1776,7 +1776,7 @@ with them: [the map](../plot-window.md#underlays).
 
 ### The project's coordinate system
 
-The **Project** window has a **Coordinate system** section. **Choose...** (**Change...** once
+The **Project** window has a **Coordinate system** section: a header that opens and closes, as **Sensors**, **Survey**, **Underlays**, **QC limits** and **Job counts** do (closed until you click it). **Choose...** (**Change...** once
 one is set) opens a list of coordinate systems you can search by name or code; pick one and
 press OK. **Clear** takes it away. Survey files and underlays given in another system are
 transformed into it, and with none set their coordinates are drawn as the files give them.

@@ -31,6 +31,9 @@
 ## Long program paths above the open button hid it in the grid list's scroll area.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+##
+## Seen to fail: with the Coordinate system section drawn without its collapsing header, "the Coordinate system rows
+## are drawn before the header is opened" failed.
 
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
@@ -150,7 +153,17 @@ proc main*() =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
     step("a project is made", makeJob, proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == job)
-    openWindow(proc (f: FrameInfo): bool = f.markOf("project.crs.change").size.x > 0)
+    openWindow(proc (f: FrameInfo): bool = f.markOf("project.crs").size.x > 0)
+    var looks = 0
+    step("the Coordinate system header is opened", noop, proc (f: FrameInfo): bool =
+      # the section folds like QC limits: its rows are not drawn until the header is opened
+      inc looks
+      let rows = f.markOf("project.crs.change").size.x > 0
+      if looks == 1:
+        doAssert not rows, "the Coordinate system rows are drawn before the header is opened"
+      let head = f.markOf("project.crs")
+      if not rows and looks mod 6 == 1: f.click(head.centre)
+      rows)
     step("the section says Not set", noop, proc (f: FrameInfo): bool =
       doAssert f.core.mapCrs.isNone
       doAssert f.markOf("project.crs.clear").size.x == 0, "Clear with no system"
