@@ -42,9 +42,11 @@
 ## receiver gather was expected; with `absorb` summing the gathers of every file, 3 where 2.
 ## With the reason worded as before ("with no source station"), the words did not say what
 ## would place the source.
-## Reading every run of a shot's X record, including overlapping channels superseded
-## by earlier runs, admitted a dead trace outside the selected template.
-## Using all X runs in the record noise mask included the receiver of a shadowed channel.
+## Under the rule of parseSEG 0.22.2 (a source listed twice under one record keeps both
+## spreads), keeping only the first-listed run of a source (the rule before it) gave the
+## winning-calls block 5 traces where 6 are expected, and the both-spreads block 6 where 8 are
+## expected. The record noise mask using that rule counted traces 7 and 8 outside where none
+## are expected.
 
 import std/[atomics, math, os, sequtils, strutils, tables]
 import parseSEG
@@ -228,9 +230,12 @@ proc main*() =
       let other = xRec(7, "1.00", "99.00", 1, 4, 10, 1, 4)
       let x = surveyOf(winner & "\n" & other)
       let r = scanOne(path, rkShotGather, x, nil).receivers.totals
-      doAssert r.traces == 5 and r.outside == 3 and r.counts[qfHeaderDead] == 0,
-        "only the five recorded stations in the winning X template count: " & $r
+      # channel 1 is listed twice: at receiver 1 and at its reshoot to receiver 6; both count
+      doAssert r.traces == 6 and r.outside == 2 and r.counts[qfHeaderDead] == 1,
+        "the six recorded stations of the winning X template count, both spreads of " &
+        "channel 1 included: " & $r
       let tie = xRec(7, "1.00", "99.00", 1, 5, 10, 2, 6) & "\n" &
+        xRec(7, "1.00", "99.00", 7, 7, 10, 7, 7) & "\n" &
         xRec(7, "1.00", "99.00", 9, 9, 10, 9, 9)
       let ambiguous = scanOne(path, rkShotGather, surveyOf(winner & "\n" & tie),
         nil).receivers.totals
@@ -241,14 +246,16 @@ proc main*() =
       doAssert byChannel.traces == 8 and byChannel.unknown[tuByChannel] == 1,
         "channel-only matches must leave Quality's whole-record fallback: " & $byChannel
 
-  block a_shadowed_channel_is_outside_both_shot_checks:
+  block both_spreads_kept_quality_and_record_noise_agree:
     withFixtures fx:
       let path = fx.dir / "overlap.sgd"
       shotFile(path)
+      # channels 1 and 2 are listed twice (receivers 1 and 2, then 7 and 8); both spreads count
       let x = surveyOf(xRec(7, "1.00", "99.00", 1, 6, 10, 1, 6) & "\n" &
         xRec(7, "1.00", "99.00", 1, 2, 10, 7, 8))
       let r = scanOne(path, rkShotGather, x, nil).receivers.totals
-      doAssert r.traces == 6 and r.outside == 2 and r.counts[qfHeaderDead] == 1
+      doAssert r.traces == 8 and r.outside == 0 and r.counts[qfHeaderDead] == 1,
+        "all eight traces are inside the template with both spreads kept: " & $r
 
       let store = initJobs()
       let opened = openSession(path)
@@ -269,12 +276,12 @@ proc main*() =
         let summary = checked[0].qcNoise
         doAssert summary.ready
         if templateOnly:
-          doAssert summary.outsideCount == r.outside and summary.outsideAt(6) and
-            summary.outsideAt(7), "record noise must exclude the same shadowed receivers as Quality"
+          doAssert summary.outsideCount == r.outside and not summary.outsideAt(6) and
+            not summary.outsideAt(7), "record noise must agree with Quality: both spreads kept"
         else:
           doAssert summary.outsideCount == 0, "template-only off must leave the noise mask empty"
-        doAssert checked[0].qcHits[mfUnlisted].traces == @[6, 7],
-          "the shadowed receivers must also be marked as unlisted"
+        doAssert checked[0].qcHits[mfUnlisted].traces == newSeq[int](),
+          "no trace may be marked as unlisted when both spreads are kept"
 
   block a_folder_of_six_shots_is_the_same_on_one_thread_and_on_four:
     withFixtures fx:
