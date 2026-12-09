@@ -1292,7 +1292,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   Opening a project uses the restore worker for the map and keeps the database rows
   as saved. A new database starts with empty project tables.
   One survey operation is active at a time. Import survey, Update survey, Clear survey and
-  opening a survey file on the map share the same admission check. A copy hands its result to
+  opening a survey file on the map share the same admission check (`surveyRefused`), which
+  also refuses them while a records-database Import runs. A copy hands its result to
   the restore worker, then the database write completes the operation. Close, quit and project
   switch wait for active survey work without a deadline.
   Each fill replaces its supplied R or S preplot independently in the same transaction

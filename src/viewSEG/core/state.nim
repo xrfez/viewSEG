@@ -2423,17 +2423,17 @@ const SurveyBusyWords = "Survey work is running: try again when it ends"
 
 func surveyBusy(state: AppState): bool =
   state.importing or state.loading.anyIt(it.session == NoSession) or
-    state.opening.anyIt(it.surveyOpen[] == soAdmitted) or
-    state.project.surveyJob != NoJob or
+    state.opening.anyIt(it.surveyOpen[] == soAdmitted) or state.project.surveyJob != NoJob or
     state.surveyDbJobs.len > 0 or state.autoJob != NoJob or state.autoAwaits.len > 0
 
+proc surveyRefused(state: AppState): bool = state.surveyBusy or state.importRunning # D510
 proc refuseSurveyWork(state: var AppState; busyAtOpen = false): bool =
-  result = busyAtOpen or state.surveyBusy
+  result = busyAtOpen or state.surveyRefused
   if result: state.log.add(sevWarning, "commands", SurveyBusyWords)
 
 proc surveyOpen(state: AppState): ref SurveyOpen =
   new result
-  result[] = if state.surveyBusy: soInitiallyBusy else: soUnseen
+  result[] = if state.surveyRefused: soInitiallyBusy else: soUnseen
 
 proc admitSurveyOpen(state: var AppState; admission: ref SurveyOpen): bool =
   case admission[]
@@ -16572,7 +16572,7 @@ proc setJobSwitches(state: var AppState; cmd: Command) =
 proc importDatabase(state: var AppState; cmd: Command) =
   ## `ckImportDatabase`: replace the local records database with the folder's copy. Refused
   ## while survey work runs; else unconfirmed does nothing, unlogged, and an agent's is asked.
-  if state.refuseSurveyWork() or state.busyJobCounts(cmd): return
+  if (not state.importRunning and state.refuseSurveyWork()) or state.busyJobCounts(cmd): return
   if cmd.origin != coAgent and not cmd.confirmed: return
   if cmd.origin == coAgent and state.askPass <= 0:
     state.ignore(cmd, "an import is asked first")
@@ -16654,11 +16654,11 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
   else:
     if cmd.projectDrop and paths.len == 1:
       state.browseDrop.cancel(state.jobs)
-      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster, state.surveyBusy)
+      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster, state.surveyRefused)
       return
     # A copy: as an argument beside `paths`, `paths[0]` would be moved.
     let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
-    state.loadNamed = (paths, cmd.surveyBusyAtDrop or state.surveyBusy, "")
+    state.loadNamed = (paths, cmd.surveyBusyAtDrop or state.surveyRefused, "")
     state.startListing(paths, title, "", cmd.origin)
     state.quietScan = if cmd.quiet: state.files.job else: NoJob
     state.showFound = if cmd.showFirst: MainPanel else: NoPanel

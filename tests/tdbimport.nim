@@ -19,6 +19,14 @@
 ## waited on the store was not refused with "Survey work is running" (surveyWorkRefuses).
 ## Without forgetting the survey count on a swap, the survey noted for the replaced
 ## database was still noted after the import ("the replaced database's survey is still noted").
+## With a running Import not counted by `surveyRefused` (only `surveyBusy`), the survey
+## import started during the Import was taken ("the window's survey import was not
+## refused"); with the drop's check given only `surveyBusy`, the file dropped during the
+## Import was loaded once it ended ("the opened or dropped survey file was not refused"),
+## and so was a survey file opened during it with its admission given only `surveyBusy`;
+## with the named files' listing given only `surveyBusy`, a survey file named to Files
+## during the Import was loaded ("the survey file named during the import was not
+## refused") (surveyWorkWaitsForImport).
 
 ## Returning after a copy error or stop leaves the import job marked done.
 import std/[atomics, importutils, json, options, os, sequtils, strutils, times]
@@ -145,6 +153,15 @@ proc countsNoted(st: AppState): bool =
   ## Whether a fill's survey is kept as the one the records database was last given.
   privateAccess(AppState)
   not st.surveyCount.writtenGeometry.isNil
+
+proc refusedDuring(st: AppState; serial: int; what: string) =
+  ## `what`, asked while the Import runs, is refused with D410's words and starts nothing.
+  doAssert st.said(SurveyBusy, serial), what & " was not refused: " & st.saidText(serial)
+  doAssert not st.surveyBusy, what & " started during the import"
+
+proc refusals(st: AppState; serial: int): int =
+  for e in st.log.since(serial):
+    if e.text == SurveyBusy: inc result
 
 proc sps(paths: varargs[string]): seq[JoinFile] =
   for p in paths: result.add JoinFile(path: p, kind: jkSps)
@@ -603,6 +620,88 @@ proc main*() =
       # the copy was backed up before the survey: the next Update must not compare with it
       doAssert not st.countsNoted, "the replaced database's survey is still noted"
       st.shutdown()
+
+    block surveyWorkWaitsForImport:
+      # The Import is held at its check of the copy: a survey import from the window and
+      # from an agent, Update, Clear survey and a dropped survey file are refused with D410's
+      # words and nothing is written; once the Import ends, survey work runs again.
+      privateAccess(AppState)
+      let duringJob = fx.dir / "JobDuring"
+      var st = start(config)
+      st.newProject(duringJob, field)
+      let all = sps(Land & ".r", Land & ".s", Land & ".x")
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: all)
+      doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0), st.saidText()
+      let layers = st.survey.layers.len
+      doAssert layers > 0, "the survey was not imported"
+      st.backup()
+      holdImport.close()
+      importHeld.close()
+      setJobHook(importHook)
+      try:
+        let begun = st.log.nextSerial
+        st.doImport()
+        doAssert waitUntil(importHeld.isOpen), "the import did not reach the check"
+        var serial = st.log.nextSerial
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: all)
+        st.refusedDuring(serial, "the window's survey import")
+        serial = st.log.nextSerial
+        st.agentLevel = alKeep
+        var applied = false
+        discard st.runCommand(Frontend(), $(%*{"kind": "load survey",
+          "paths": [Land & ".r"]}), applied)
+        st.refusedDuring(serial, "the agent's survey import")
+        serial = st.log.nextSerial
+        st.apply Command(kind: ckUpdateSurvey)
+        st.refusedDuring(serial, "Update survey")
+        serial = st.log.nextSerial
+        st.apply Command(kind: ckClearSurvey)
+        st.refusedDuring(serial, "Clear survey")
+        doAssert st.survey.layers.len == layers, "the survey changed during the import"
+        serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.said("an import is already running", serial), st.saidText(serial)
+        # the open and the drop are taken in after the Import ended: refused all the same
+        let late = st.log.nextSerial
+        let opened = absolutePath(Land & ".s")
+        fault(opened, fkHang, {foOpen, foRead})
+        st.apply Command(kind: ckOpen, paths: @[opened])
+        doAssert waitUntil(hung() > 0), "the open did not reach the file"
+        st.apply Command(kind: ckBrowse, paths: @[Land & ".r"], projectDrop: true)
+        doAssert st.importRunning, "the import ended before the checks"
+        holdImport.open()
+        doAssert st.settle(st.said("Imported the records database", begun) and
+          not st.importRunning and st.recordsReady), st.saidText(begun)
+        releaseAll()
+        doAssert st.settle(st.opening.len == 0 and not st.fileList.scanning and
+          st.refusals(late) >= 2), "the opened or dropped survey file was not refused: " &
+          st.saidText(late)
+        doAssert not st.surveyBusy, "an opened or dropped survey file was loaded"
+        # a second Import: survey files named to Files while it runs are listed after it
+        # ended (the listing waits behind it), and refused
+        holdImport.close()
+        importHeld.close()
+        let again = st.log.nextSerial
+        st.doImport()
+        doAssert waitUntil(importHeld.isOpen), "the second import did not reach the check"
+        let named = st.log.nextSerial
+        st.apply Command(kind: ckBrowse, paths: @[Land & ".x"])
+        holdImport.open()
+        doAssert st.settle(st.said("Imported the records database", again) and
+          not st.importRunning and not st.fileList.scanning and st.said(SurveyBusy, named)),
+          "the survey file named during the import was not refused: " & st.saidText(named)
+        doAssert not st.surveyBusy, "the survey file named during the import was loaded"
+      finally:
+        setJobHook(nil)
+        holdImport.open()
+        releaseAll()
+      let after = st.log.nextSerial
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: all)
+      doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0), st.saidText(after)
+      doAssert not st.said(SurveyBusy, after), st.saidText(after)
+      doAssert st.countsNoted, "no fill ran after the import"
+      st.shutdown()
+
 
   echo "tdbimport: done"
 

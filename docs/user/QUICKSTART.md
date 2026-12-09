@@ -1955,7 +1955,7 @@ window beside the project's survey). The traces show their own file's coordinate
 open files joined with the survey are read again: their selection and windows stay), the map
 loses the survey's points, and a project keeps no survey (its copies of the survey files and
 its survey record are removed, so it does not come back when the project is opened again).
-While an import is running, Clear survey is refused with "Survey work is running: try again when it ends". Ask again after the import finishes.
+While an import is running (of the survey, or **Project > Database > Import**), Clear survey is refused with "Survey work is running: try again when it ends". Ask again after the import finishes.
 Clear survey asks first, and says the survey files on disk are not touched; the
 seismic files are never changed. There is no undo: to have the survey again, import it again.
 The item is disabled, with the tooltip "No survey is imported", when there is nothing to clear.
@@ -2921,8 +2921,9 @@ project and choose **Project > Database > Backup**: a copy is written into the p
 as `records.vsdb`. On another computer, **Project > Database > Import**, after you confirm,
 replaces all of these on that computer with the copy's, including writes still queued and the
 undo history; the project folder is not changed. Nothing is imported on its own. While
-survey work runs, Import is refused with "Survey work is running: try again when it ends".
-The Project window shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
+survey work runs, Import is refused with "Survey work is running: try again when it ends";
+while Import runs, importing, updating or clearing the survey and opening or dropping a survey
+file are refused with the same words, so ask again when it ends. The Project window shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
 answering`. Both items are dimmed with a reason while a backup or
 import is running, or no project is open. Import is also dimmed when there is no copy, while
 the copy is still being checked, and while the folder does not answer.

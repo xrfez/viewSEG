@@ -49,7 +49,10 @@ does not answer is given up, so the database stays open (or is opened again if t
 finishes later). Import never writes the project folder. While survey work runs (an import,
 Update or Clear survey, a survey file opening, or the survey's database writes), Import is
 refused with “Survey work is running: try again when it ends”, so it never replaces the
-database under that work.
+database under that work. The other way round too: while Import runs, a survey import, Update
+or Clear survey, and a survey file opened or dropped are refused with the same sentence and
+nothing of them is written, so no survey work is lost with the replaced database; nothing is
+queued, and survey work runs again once Import ends.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 Project > Database > Project databases... lists every project database on this computer,
@@ -146,7 +149,8 @@ from the original, and rebuilding `survey.bin` uses the same selection.
 Import survey, Update survey, Clear survey and opening a survey file on the map share
 one active operation. One Open can name
 several survey files. A second
-request is refused with “Survey work is running: try again when it ends”. Close project,
+request is refused with “Survey work is running: try again when it ends”, as is each of
+them while Project > Database > Import runs. Close project,
 quitting and switching projects wait for the running operation to finish, including its
 copies and database writes.
 If a station repeats, the project keeps its first position and reports the original
