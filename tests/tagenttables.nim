@@ -23,6 +23,8 @@
 ##
 ## Seen to fail: with the `shotLog` part not adding its `table` (the line in `stateReport`
 ## that calls `shotTablePart` switched off), "key not found: table" in `shotLogTable`;
+## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
+## in `projectSettings`;
 ## with a missing number written as 0.0, "a missing pick was 0.0"; with the
 ## off-model rows leaving out the far-off traces, "the off-model filter missed the far-off
 ## trace"; with a page one row too long, "two[\"returned\"].getInt == 2" failed; with the edit
@@ -84,6 +86,8 @@ import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 import viewSEG/core/[agentlevel, tracerules]
 from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime
+from viewSEG/core/outputtext import OutputText
+from viewSEG/core/project import VibJobWeights
 import viewSEG/core/app/[listsync, shottable]
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
@@ -363,6 +367,46 @@ proc listParts() =
       doAssert StillOpeningWords in p["notes"].elems.mapIt(it.getStr),
         name & " while opening: " & $p
     st.shutdown()
+
+proc projectSettings() =
+  ## The `project` part gives the project's own settings under the commands' field names.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    st.rememberFilesIn(config)
+    proc project(): JsonNode =
+      let answer = st.stateReport(Frontend(), """{"parts":["project"]}""")
+      doAssert not answer.isError, answer
+      answer.body["project"]
+    doAssert project()["crsCode"] == %"", "no system before any is chosen"
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
+    let fresh = project()
+    doAssert fresh["sensors"].len == 0 and fresh["qcLimits"]["toleranceStored"] == %false and
+      fresh["vibProfile"].kind == JNull and fresh["vibWeights"]["holdDownKg"].kind == JNull and
+      fresh["textHeaders"]["stored"] == %false and fresh["namePatterns"]["items"].len == 0,
+      "a new project's settings: " & $fresh
+    st.apply Command(kind: ckSensor, sensorComponent: 2, sensorValue: 2.032,
+      sensorUnit: "V/(m/s)")
+    st.apply Command(kind: ckVibWeights, vibWeights: VibJobWeights(holdDownKg: 1000))
+    st.apply Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: 12.5)
+    st.apply Command(kind: ckOutputText, textAction: otaSave,
+      textTemplate: OutputText(name: "field", encoding: teAscii, lines: @["C01 ONE"]))
+    st.apply Command(kind: ckOutputText, textAction: otaChoose,
+      textTemplate: OutputText(name: "field"))
+    let p = project()
+    doAssert p["sensors"].len == 1 and p["sensors"][0]["component"] == %2 and
+      p["sensors"][0]["value"].getFloat == 2.032 and p["sensors"][0]["unit"] == %"V/(m/s)",
+      "sensors: " & $p["sensors"]
+    doAssert p["vibWeights"]["holdDownKg"].getFloat == 1000.0 and
+      p["vibWeights"]["baseplateMassKg"].kind == JNull, $p["vibWeights"]
+    doAssert p["qcLimits"]["toleranceStored"] == %true and
+      p["qcLimits"]["qcPositionTolerance"].getFloat == 12.5, $p["qcLimits"]
+    doAssert p["textHeaders"]["stored"] == %true and p["textHeaders"]["chosen"] == %"field" and
+      p["textHeaders"]["items"][0]["lines"][0] == %"C01 ONE", $p["textHeaders"]
+    doAssert p.hasKey("crsCode") and p.hasKey("binaryHeaders") and p.hasKey("namePatterns"),
+      "the settings' names: " & $p
 
 proc shotLogTable() =
   ## The `shotLog` part's `table`: the columns and a page of rows the Shot log window holds,
@@ -1194,6 +1238,7 @@ proc main*() =
 
   listParts()
   shotLogTable()
+  projectSettings()
   jobCountTables()
   echo "tagenttables: ok"
 

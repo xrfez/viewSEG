@@ -1531,9 +1531,35 @@ proc missingGridsJson(state: AppState): JsonNode =
   for grid in state.surveyMissingGrids:
     result.add %*{"name": grid.name, "url": grid.url}
 
+proc projectSettingsJson(state: AppState): JsonNode =
+  ## The project's own settings an agent can set, under the names the commands' fields have:
+  ## `crsCode` (`project crs`), `qcLimits` (`qc limits`: each part as in effect, and whether
+  ## the project stores it), `vibProfile`, `vibWeights`, `sensors` (a `sensor` row each) and
+  ## the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output
+  ## text`, `output binary`: the items, the one chosen, and whether the project stores them).
+  let d = state.project.doc
+  let crs = state.mapCrs
+  var sensors = newJArray()
+  for row in d.sensors: sensors.add toJson(row)
+  result = %*{"crsCode": (if crs.isSome: crs.get.code else: ""),
+    "crsName": (if crs.isSome: crs.get.name else: ""),
+    "qcLimits": {"amplitudeStored": d.qcLimits.hasAmplitude,
+      "qcAmplitude": toJson(state.amplitudeInEffect),
+      "noiseStored": d.qcLimits.hasNoise, "qcNoise": toJson(state.noiseInEffect),
+      "toleranceStored": d.qcLimits.hasPositionTolerance,
+      "qcPositionTolerance": state.positionToleranceSetting},
+    "vibProfile": (if d.hasVibProfile: toJson(d.vibProfile) else: newJNull()),
+    "vibWeights": toJson(d.vibJobWeights), "sensors": sensors,
+    "namePatterns": {"stored": d.hasOutputPatterns, "chosen": d.outputPattern,
+      "items": toJson(d.outputPatterns)},
+    "textHeaders": {"stored": d.hasOutputTexts, "chosen": d.outputText,
+      "items": toJson(d.outputTexts)},
+    "binaryHeaders": {"stored": d.hasOutputBinaries, "chosen": d.outputBinary,
+      "items": toJson(d.outputBinaries)}}
+
 proc projectJson(state: AppState; limit: int): JsonNode =
   ## The `project` part: the project open (`open` false for none), its data
-  ## folders, its survey and where it stands.
+  ## folders, its survey and where it stands, and its own settings (`projectSettingsJson`).
   let p = state.project
   var earlier = newJArray() # of the file the plot shows: other files once at its path
   let shown = state.shownFile(state.findPanel(MainPanel))
@@ -1542,7 +1568,10 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       earlier.add %*{"key": c.doc, "kept": keptWords(c.edits), "traces": c.traces,
         "opened": $c.opened, "unconfirmed": c.unconfirmed}
   if not state.inProject:
-    return %*{"open": false, "opening": state.projectOpening, "earlierOutputs": earlier}
+    let crs = state.mapCrs
+    return %*{"open": false, "opening": state.projectOpening, "earlierOutputs": earlier,
+      "crsCode": (if crs.isSome: crs.get.code else: ""),
+      "crsName": (if crs.isSome: crs.get.name else: "")}
   var folders = newJArray()
   for i, d in p.doc.data:
     let look = if i < p.folders.len: p.folders[i] else: PlaceLook()
@@ -1565,6 +1594,8 @@ proc projectJson(state: AppState; limit: int): JsonNode =
     "displayPresets": (if p.doc.hasPresets: p.doc.displayPresets.len else: -1),
     "filters": p.doc.hasProcessing, "opening": state.projectOpening,
     "earlierOutputs": earlier, "gridFolders": state.gridFolders}
+  let settings = state.projectSettingsJson
+  for k, v in settings.pairs: result[k] = v
 
 proc vendorMapsJson(state: AppState): JsonNode =
   ## The `vendorMaps` part: the folders maps are loaded from, in order of
