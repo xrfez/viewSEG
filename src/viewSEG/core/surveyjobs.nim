@@ -1154,10 +1154,11 @@ proc applyJoin*(file: ptr SeismicFile; g, relations: ptr SurveyGeometry; replace
 
 type OwnJoin* = object
   ## What `joinOwnFile` did to one file.
-  traces*: int  ## traces in the file
-  matched*: int ## seismic traces the survey placed (source and receiver both)
-  changed*: int ## traces the survey changed
-  moved*: int   ## traces the station moves changed
+  traces*: int              ## traces in the file
+  matched*: int             ## seismic traces the survey placed (source and receiver both)
+  changed*: int             ## traces the survey changed
+  moved*: int               ## traces the station moves changed
+  bases*: seq[ReceiverBase] ## the receiver fields the moves replaced, by trace
 
 proc joinOwnFile*(file: ptr SeismicFile; g: ptr SurveyGeometry; opts: JoinOptions;
     moves: StationMoves; tableOnly: bool; progress: proc (done, total: int): bool): OwnJoin =
@@ -1177,9 +1178,8 @@ proc joinOwnFile*(file: ptr SeismicFile; g: ptr SurveyGeometry; opts: JoinOption
     if plan.changes == 0 and moves.len == 0: return
   elif moves.len == 0: return
   var stats: JoinStats
-  var posted: seq[ReceiverBase] = @[]
   (result.changed, result.moved) = file.applyJoin(g, nil, replace, tableOnly, moves, @[], stats,
-    posted)
+    result.bases)
 
 proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     g: ptr SurveyGeometry; replace, tableOnly: bool; holds: HoldRelease; to: Poster;
@@ -1223,13 +1223,14 @@ proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
       joinedMoves: moveChanged)
 
 proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
-    moves: StationMoves; bases: seq[ReceiverBase]; holds: HoldRelease; to: Poster): JobWork =
+    moves: StationMoves; bases: seq[ReceiverBase]; holds: HoldRelease; to: Poster;
+    offsetScale: seq[float64] = @[]): JobWork =
   ## Applies `moves` to open file `session` (`file`, at `path`) in memory and
   ## posts what changed (`mkMoves`). `bases` are the receiver fields a
   ## previous apply replaced; they are put back first, so a move taken out of
   ## the list restores the header position. Submitted with the file in
   ## `exclusive`. Never writes the file. A cancel before it applies stops it;
-  ## once committed, the apply is one step.
+  ## once committed, the apply is one step. `offsetScale` is `applyFileMoves`'.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     let held = holds.held(path)
@@ -1243,7 +1244,7 @@ proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     var posted: seq[ReceiverBase] = @[]
     {.cast(gcsafe).}:
       var kept: seq[ReceiverBase] = bases
-      changed = file[].applyFileMoves(moves, kept)
+      changed = file[].applyFileMoves(moves, kept, offsetScale)
       revision = file[].keysRevision
       posted = kept
     discard ctx.progress(1, 1)

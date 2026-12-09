@@ -287,7 +287,7 @@ func marksRemain(file: SeismicFile): bool =
     if groups.card > 0: return true
 
 proc applyFileMoves*(file: var SeismicFile; moves: StationMoves; bases: var seq[
-    ReceiverBase]): int =
+    ReceiverBase]; offsetScale: openArray[float64] = []): int =
   ## Puts `bases` back into `file`'s keys, then applies `moves` over the
   ## receiver positions now there. A trace a move touches is left in `bases`
   ## as it was before that move, so a later call with those bases and an
@@ -295,6 +295,10 @@ proc applyFileMoves*(file: var SeismicFile; moves: StationMoves; bases: var seq[
   ## changes, and marks the file joined when a move changed keys, so the
   ## cache is not written as the file's own. Never writes the file. Returns
   ## how many traces changed. A file without keys is left alone, `bases` included.
+  ##
+  ## `offsetScale`, when given, is per trace what an offset worked out here from
+  ## the trace's coordinates is multiplied by (a receiver gather's offsets are in
+  ## one unit); the distance between two survey positions is left as it is.
   if not file.hasKeys: return 0
   var entry: seq[ReceiverBase] = @[]
   for b in bases:
@@ -309,6 +313,8 @@ proc applyFileMoves*(file: var SeismicFile; moves: StationMoves; bases: var seq[
     if applyMoves(moves, file.mindex.keys[t]):
       file.mindex.keys[t].deriveGeometry(overwrite = true)
       file.mindex.markJoined(t, changedGroups(before, file.traceKeys(t)))
+      if t < offsetScale.len and not ({jgSourceXy, jgReceiverXy} <= file.index.joinedGroups(t)):
+        file.mindex.keys[t].offset *= offsetScale[t]
       next.add pre
       touched.add t
   var changed = 0

@@ -4037,6 +4037,7 @@ func plural(n: int; word: string): string =
 
 proc enqueueMoves(state: var AppState; id: SessionId)
 proc dropMoveBases(state: var AppState; id: SessionId)
+proc putMoveBases(state: var AppState; id: SessionId; bases: seq[ReceiverBase])
 
 func surveyMatchable(state: AppState): bool =
   ## Whether a file can still be matched to the project's survey. Station
@@ -8775,6 +8776,8 @@ proc takeGathered(state: var AppState; m: sink Msg) =
   state.gatherEdits.seen(looks, state.edits, state.parked) # (a source rewritten leaves the old)
   state.gatherSources.bindGather(state.sessions[i].path, move looks)
   state.mirrorGather(i) # (its edits are its files')
+  state.putMoveBases(id, state.sessions[i].gatherMoved)
+  state.enqueueMoves(id) # (a move may have changed while it was gathered)
   state.log.add(sevInfo, "receiver gather", m.gatherSaid & state.gatherWords(i))
   state.watchOpen()
   let k = state.findPanel(MainPanel)
@@ -11272,21 +11275,19 @@ proc startAutoJoin(state: var AppState; i: int) =
     survey: p.joinSurvey, auto: true, by: coWindow)
 
 proc queueOpenMoves(state: var AppState) =
-  ## Has every open file take the project's station moves. A project whose
-  ## survey can still be matched is joined again, so the survey is applied
-  ## and the moves win after it; a file with no survey, or one whose survey
-  ## failed to be restored, gets a job of its own. A file whose join is
-  ## still reading is left: that join reads the list when it applies.
+  ## Has every open file and gather take the station moves: a file the survey can
+  ## still match is joined again (one still reading is left: its join reads the
+  ## list when it applies), a gather and any other file get a job of their own.
   let moves = state.stationMoves
   let matchable = state.surveyMatchable
   for s in state.sessions:
-    if s.isSignature or s.noSeismic or s.gathered: continue # (a gather is no file)
+    if s.isSignature or s.noSeismic: continue
     # (a move job under way has not posted its bases yet: it is not "nothing to take back")
     let underWay = (state.movesJob != NoJob and state.movesSession == s.id) or
       (state.joining.job != NoJob and state.joining.session == s.id and
         state.joining.step == jpJoining)
     if moves.len == 0 and state.moveBasesOf(s.id).len == 0 and not underWay: continue
-    if matchable:
+    if matchable and not s.gathered: # (a gather is not matched to the survey)
       if state.joining.job != NoJob and state.joining.session == s.id and
           state.joining.step == jpReading: continue
       state.moveQueue.keepItIf(it != s.id)
@@ -11379,9 +11380,8 @@ proc noteScales(state: var AppState) =
     (if conflicts > 0: "; " & $conflicts & " differ from the file's headers" else: "") & ".")
 
 proc followMoves(state: var AppState) =
-  ## The next open file takes the project's station moves, once no import and
-  ## no other move job runs. A file a project survey can still match is left
-  ## on that queue instead.
+  ## The next queued file or gather takes the station moves, once no import and no
+  ## other move job runs. A file a survey can still match goes to that queue.
   if state.movesJob != NoJob or state.importing or state.leapJob != NoJob: return
   while state.moveQueue.len > 0:
     let id = state.moveQueue[0]
@@ -11389,8 +11389,8 @@ proc followMoves(state: var AppState) =
     let i = state.findSession(id)
     if i < 0: continue
     let s = state.sessions[i]
-    if s.isSignature or s.noSeismic or s.gathered: continue
-    if state.surveyMatchable:
+    if s.isSignature or s.noSeismic: continue
+    if state.surveyMatchable and not s.gathered:
       if id notin state.project.queue: state.project.queue.add id
       continue
     let moves = state.stationMoves
@@ -11402,7 +11402,7 @@ proc followMoves(state: var AppState) =
     state.movesChanged = 0
     state.movesJob = state.jobs.submit(JobSpec(title: "Apply station moves for " & s.name,
       lane: jlInteractive, exclusive: @[s.path]), movesApplyWork(s.filePtr, s.path, s.id, moves,
-      bases, state.jobs.holdRelease, state.inbox.poster))
+      bases, state.jobs.holdRelease, state.inbox.poster, s.gatherOffsetScale))
     return
 
 proc followProject(state: var AppState) =
