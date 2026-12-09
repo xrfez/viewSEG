@@ -915,8 +915,10 @@ of the toolbar (the project's icon and its name, or "No project"; a long name is
 in the middle; a click opens the Project menu's items; the tooltip is the folder and, in one
 line, how many survey files and data folders the project holds) and the **Project window**
 (Project > Project...): its name and
-place, its data folders (found, missing with Locate..., each with
-List and Remove: Remove takes the folder off the project's list at once, nothing on disk is
+place, its data folders (a row each: its buttons first, Remove, then List for a folder found
+or Locate... for a missing one, then its path and whether it was found, so that a long path
+runs on to the right and never pushes a button out of the window; Remove takes the folder
+off the project's list at once, nothing on disk is
 touched, and Add a data folder... or the star puts it back; the folder is found by where it
 is, or by the path the project stores for it exactly as written, so a folder named by another
 system or by hand can be removed as well), Add a data folder... (the star in the Files window adds the folder listed the same way, and

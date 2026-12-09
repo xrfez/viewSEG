@@ -149,9 +149,10 @@ folder reports take the files only. A list of files chosen one by one has no fol
 The **star** left of the Open folder button makes the folder listed a data folder of the
 project (as **Add a data folder...** in the Project window does). It is filled when the folder already
 is one: a click on the filled star removes it from the project's data folders again (nothing
-on disk is touched; the tip says so). The **Data folders** part of the Project window has a
-**Remove** button on each folder's row, a missing folder's too; it asks nothing, as adding
-the folder again is one click. The star is grey, with the reason in its tip, when the folder
+on disk is touched). In the **Data folders** part of the Project window each folder's row, a
+missing folder's too, starts with its buttons: **Remove**, then **List** (or **Locate...**
+when the folder is missing), then the folder's path, which may run past the window's edge.
+Remove asks nothing, as adding the folder again is one click. The star is grey, with the reason in its tip, when the folder
 cannot be added: the project's folder, or one inside or holding it, or a list of chosen files.
 
 A folder with no seismic files but with subfolders (a data folder with one folder a day, say)

@@ -1,7 +1,8 @@
 ## The project's windows (docs/project.md): "New project" (Project > New
 ## project...: a name, a place, the data folders, and what the session takes
 ## along) and "Project" (Project > Project...: the project open, its data
-## folders found or missing with Locate..., its survey and whether each file
+## folders, each with Remove, then List when found or Locate... when missing,
+## before its path, its survey and whether each file
 ## is as it was copied in, with Update from the original when one changed,
 ## the underlays it keeps, its QC limits, its job counts, and Close project).
 ## Both float, as "File memory" does; the Project window comes forward by itself
