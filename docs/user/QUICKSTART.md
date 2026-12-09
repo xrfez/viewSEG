@@ -244,7 +244,8 @@ vendor header maps change, since a start time may come from a vendor block.
   skip ten, **Home / End** go to the first and last. They do so wherever the focus is in
   the window, but in the filter box, which keeps its keys.
 - **Tab / Shift+Tab** move between the window's controls, as in any window: the folder's
-  drop-down, the star (**Make this folder a data folder of the project**), **Open folder...**,
+  drop-down, the star, which makes the folder a data folder of the project or takes it out,
+  **Open folder...**,
   **List the folder again**, **List the folder above this one**, the filter, **Follow the latest
   file** and the list (one stop, at the file shown, or at the first folder when no file is shown).
   A dimmed button is passed by. **Space** or **Enter** acts on the control reached.
@@ -993,7 +994,7 @@ the Seismic window shows, as wiggles
 with a gain of their own, and follows it: the next record, another file, "Follow the latest
 file" and a reload. A record with no auxiliary trace says so in one line ("This record has
 no auxiliary traces."). When every auxiliary trace is killed and killed traces are hidden,
-it says "Every auxiliary trace of this record is killed and hidden." Its strip has a
+it says "Every auxiliary trace of this record is killed and hidden." Its strip has the
 zoom and fit buttons (the view is its own: the time range is not tied to the Seismic
 window's), the **positive** and **negative fill** buttons, and the gain: **None**, **Fixed**
 or **Normalized** (Normalized for each trace at first: an aux reference and a monitor channel can
@@ -2890,7 +2891,7 @@ primary screen) or larger than any screen (it is made to fit the screen it was o
 start viewSEG with `--reset-windows`: the windows are as at a first start (every window
 shown and docked) and the main window opens in the middle of the primary screen at its
 default size. Every other setting stays as it is, and the arrangement is saved as usual
-from then on. Ctrl+Shift+R does the same in a running viewSEG, if the main window has a
+from then on. Ctrl+Shift+R does the same in a running viewSEG, if the main window has the
 keyboard. Deleting `layout.nif` in the folder of the project viewSEG opens at the start (the
 default project's is `default/layout.nif` in the settings folder) also works, with viewSEG
 closed.
