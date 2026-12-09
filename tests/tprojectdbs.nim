@@ -5,19 +5,20 @@
 ##   default project, and the same project opened again (a later time); a name over 65536
 ##   bytes or a negative time is refused and writes nothing;
 ##
-## - a deletion is refused for the open project's database, while the list is being read,
-##   and while the store holds the file; a side file that cannot be removed is named and
-##   the folder stays; a deletion that succeeds removes the database and its side files,
-##   leaves a file that is not one, and does not touch the records database used with no
-##   project.
+## - a deletion is refused for the open project's database, while a project is opening,
+##   while the list is being read, and while the store holds the file; a side file that
+##   cannot be removed is named and the folder stays; a deletion that succeeds removes the
+##   database and its side files, leaves a file that is not one, and does not touch the
+##   records database used with no project.
 ##
 ## Seen to fail: with the stamp left out of the store thread's open (`stampOpened` not called),
 ## "no name recorded" for the new project; with the length check left out of `stampOpened`, the
 ## long name was written ("expected raising 'StoreError'"), and the same with the negative time's.
 ## With the open-project refusal left out of `remove` and `whyNotRemove`, the log said the file
-## "is open" instead of "open project's database". With the listing refusal left out, the log
-## did not say "the list is being read". With a held side file removed anyway, "side file held"
-## was not in what was left.
+## "is open" instead of "open project's database". With the "a project is opening" refusal left
+## out of `remove`, the log did not say "a project is opening" ("a deletion while a project is
+## opening was not refused"). With the listing refusal left out, the log did not say "the list
+## is being read". With a held side file removed anyway, "side file held" was not in what was left.
 
 import std/[algorithm, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
@@ -31,6 +32,7 @@ import utils/[defaultproj, fixtures, records, steps, waiting]
 
 import std/importutils
 privateAccess(AppState)
+privateAccess(ProjectState)
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -311,6 +313,33 @@ proc main*() =
       finally:
         releaseStep("reading the project databases")
       doAssert st.settle(st.projectDbs.listed and not st.projectDbs.listing), "the list did not end"
+      st.shutdown()
+
+    block openingRefuses:
+      let cfg = fx.dir / "del-opening"
+      let job = fx.dir / "Del opening"
+      var maker = start(cfg)
+      maker.newProject(job, field)
+      let key = projectDb(cfg, job).parentDir.lastPathPart
+      maker.shutdown()
+      var st = start(cfg)
+      st.listProjectDbs()
+      doAssert st.settle(st.projectDbs.listed and not st.projectDbs.listing), "no list came"
+      doAssert st.projectDbs.whyNotRemove(key) == "", st.projectDbs.whyNotRemove(key)
+      installSteps()
+      holdStep("reading the project")
+      try:
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(inStep("reading the project").len == 1 and
+          st.project.job != NoJob), "the open was not held"
+        let before = filesUnder(cfg)
+        st.deleteProjectDb(key)
+        let text = st.said("a project is opening")
+        doAssert text.len > 0, "a deletion while a project is opening was not refused"
+        doAssert filesUnder(cfg) == before, "a refused deletion changed files"
+      finally:
+        releaseStep("reading the project")
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the open did not end"
       st.shutdown()
 
     block stampLimits:
