@@ -245,13 +245,13 @@ func shotProblemText(problems: ProblemList; row: int): string =
 
 proc shotTablePart*(state: AppState; page: Page): JsonNode =
   ## The shot table the Shot log window lists, as that window holds it (nothing is read
-  ## from disk): `columns`, a `col` (the number `edit shot log cell` takes) and a `name`
-  ## each, in the window's order, an ignored column left out; `rows`, `page` of them, each
-  ## with its `row` (the number `select shot log rows` and `edit shot log cell` take), its
-  ## `time` as the window shows it, `timeUs`, a `cells` text per column and `problems`
-  ## (the window's status tooltip for that row, empty when it flags none). Then the paging
-  ## fields and the table's `revision`. `rows` is empty when the table is not read yet or
-  ## `page.limit` is 0; `notes` says why.
+  ## from disk): `columns`, every column but an ignored one, in catalogue order (the window
+  ## may hide or move some), each with a `col` (what `edit shot log cell` takes) and a
+  ## `name`; `rows`, `page` of them, each with its `row` (the number `select shot log rows`
+  ## and `edit shot log cell` take), its `time` as the window shows it, `timeUs`, a `cells`
+  ## text per column and `problems` (the window's status tooltip for that row, empty when it
+  ## flags none). Then the paging fields and the table's `revision`. `rows` is empty when
+  ## the table is not read yet or `page.limit` is 0; `notes` says why.
   let v = state.shotTableView
   var columns = newJArray()
   var rows = newJArray()
