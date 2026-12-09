@@ -32,7 +32,6 @@ const
     "selection. Change what is shown with `command` (the same commands the windows " &
     "issue). Commands that start background work may reply before the work finishes. " &
     "Call `wait` before `screenshot` or `state` to see the result. " &
-    "Direct socket clients reconnect after a project restart. " &
     "At keep or write you can save project data and supported settings, and at write you can " &
     "request supported file writes outside the project with the user's approval in Messages. " &
     "Options carry their own explanation under `options` in `state`. " &
@@ -41,14 +40,13 @@ const
     "Work in order: open or make a project, load the survey, open a file, `wait`, then QC. " &
     "Guides: check-first-breaks, check-receiver-positions, explain-map-filter, " &
     "import-shot-log, choose-coordinate-systems. " &
-    "Opening or making another project, or leaving one not the default, starts a NEW " &
-    "instance of the program when the reply has `restarting` or Messages say \"viewSEG " &
-    "starts again\": reconnect and read `state` again, and only then. The project already " &
-    "open, Close of the open default, an open already running or below keep, and a change " &
-    "refused while writing work do not: do not wait for a disconnect that does not come. " &
+    "A project change (yours or the user's) ends this instance and starts a NEW one. The " &
+    "sure sign is the connection closing, or a call answered that viewSEG is closing or not " &
+    "running; a reply's `restarting` says it is coming. Then call again until it answers " &
+    "and read `state` again: `project` names the one open. Nothing else means a restart. " &
     "See the Agent control guide (docs/agent-control.md)."
-    ## Guidance on state, the four levels, the order of work, the guides, reconnection and
-    ## write approval for MCP clients.
+    ## Guidance on state, the four levels, the order of work, the guides, what a project
+    ## change does to the connection and write approval for MCP clients.
 
 type
   LineStatus* = enum

@@ -88,8 +88,8 @@
 ## With a shipped guide's name left out of the instructions, "the instructions lack the guide".
 ## With the how-to-work text taken out of `Instructions`, the handshake lacks the level, the
 ## order of work, the guides' names or the new-instance sentence.
-## With every open, make or leave still said to start a new instance, "do not wait for a
-## disconnect" is missing from the handshake.
+## With the restart part as it was (a Messages trigger and a list of exceptions), the
+## handshake lacks the restart sentence.
 ## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
 ## With the logging claim restored, the handshake wording check failed.
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
@@ -525,10 +525,7 @@ proc agentLimits() =
 
 proc alreadyOpenDoesNotRestart() =
   ## With relaunch on, opening the project already open does not start a new instance:
-  ## the reply has no `restarting`, and Messages say it is open already. The instructions
-  ## name that case and say not to wait for a disconnect that does not come.
-  doAssert "already open" in Instructions and "do not wait for a disconnect" in Instructions and
-    "Close of the open default" in Instructions, "the instructions still say every leave restarts"
+  ## the reply has no `restarting`, and Messages say it is open already.
   withFixtures fx:
     var st = initAppState()
     defer: discard st.shutdown()
@@ -624,7 +621,11 @@ proc main*() =
     const writeSentence = "At keep or write you can save project data and supported settings, " &
       "and at write you can request supported file writes outside the project with the user's " &
       "approval in Messages."
-    const reconnect = "Direct socket clients reconnect after a project restart."
+    const restart = "A project change (yours or the user's) ends this instance and starts a " &
+      "NEW one. The sure sign is the connection closing, or a call answered that viewSEG is " &
+      "closing or not running; a reply's `restarting` says it is coming. Then call again " &
+      "until it answers and read `state` again: `project` names the one open. Nothing else " &
+      "means a restart."
     for revision in @ProtocolVersions & @["1999-01-01"]:
       let request = %*{"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": revision}}
@@ -634,8 +635,11 @@ proc main*() =
       doAssert reply["protocolVersion"].getStr == expected
       let instructions = reply["instructions"].getStr
       doAssert writeSentence in instructions, revision & ": missing write approval sentence"
-      doAssert reconnect in instructions and "reconnect on the same socket" notin instructions,
-        revision & ": the handshake should scope reconnection to direct socket clients"
+      doAssert restart in instructions, revision & ": missing the restart sentence"
+      for exception in ["viewSEG starts again", "already open", "Close of the open default",
+          "do not wait for a disconnect", "reconnect on the same socket"]:
+        doAssert exception notin instructions,
+          revision & ": the restart part still predicts with \"" & exception & "\""
       doAssert "Commands and failures are logged" notin instructions and
         "Repeated read-only calls" notin instructions,
         revision & ": the handshake still makes a logging claim"
@@ -650,8 +654,7 @@ proc main*() =
         doAssert "`state.agent`" in instructions and (word & " ") in instructions,
           revision & ": the level " & word & " is not named"
       for phrase in ["open or make a project, load the survey, open a file, `wait`, then QC",
-          "starts a NEW instance of the program", "reconnect and read `state` again",
-          "do not wait for a disconnect", "Close of the open default", "already open"]:
+          "starts a NEW one", "read `state` again"]:
         doAssert phrase in instructions, revision & ": missing \"" & phrase & "\""
       for guide in promptItems():
         doAssert guide.name in instructions, revision & ": the guide " & guide.name &
