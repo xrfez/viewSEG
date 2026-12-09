@@ -28,7 +28,7 @@
 
 import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
-import ../../core/[geometry, recordingkind, state, traceorder, treatas]
+import ../../core/[geometry, project, recordingkind, state, traceorder, treatas]
 import ../../view/[editwait, filetable, recordingwords, theme]
 import chrome, focus, icons, listkeys, menus, style, tablesort
 from windows import awFiles, beginClosable
@@ -180,13 +180,39 @@ func folderLabel(f: FileList): string =
   elif f.title.len > 0: f.title
   else: "No folder"
 
-proc drawFolderRow(ui: var FileListUi; f: FileList; recent: openArray[string]; t: Theme;
-    marks: var Marks; res: var FileListOutput) =
-  ## The folder listed, with the folders opened before in its drop-down, the
-  ## "open folder", the refresh and the "up one folder" buttons.
+proc drawStar(f: FileList; st: AppState; t: Theme; side: float32; marks: var Marks;
+    res: var FileListOutput) =
+  ## The star: adds the folder listed to the project's data folders; filled when it is one
+  ## already, dimmed with why when the add would be refused.
+  let isData = f.folder.len > 0 and st.project.doc.isDataFolder(st.project.folders, f.folder)
+  let why =
+    if f.folder.len == 0:
+      (if f.asked.len > 1: "The list holds chosen files, not a folder" else: "No folder is listed")
+    elif isData: ""
+    else: st.addFolderRefusal(f.folder)
+  igBeginDisabled(why.len > 0)
+  if isData: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
+  let icon = if isData: IconStarFull else: IconStar
+  if igButton((icon & "##datafolder").cstring, ImVec2_c(x: side, y: side)) and not isData:
+    res.commands.add Command(kind: ckProjectFolder, folderAction: faAdd, folderPath: f.folder)
+  if isData: igPopStyleColor(1)
+  igEndDisabled()
+  marks.mark("files.star")
+  if isData: marks.mark("files.star filled")
+  if why.len > 0: marks.mark("files.star off " & why)
+  focused(marks)
+  tip(if isData: "A data folder of the project. The Project window removes it."
+      elif why.len > 0: why
+      else: "Make this folder a data folder of the project")
+
+proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: var Marks;
+    res: var FileListOutput) =
+  ## The folder listed, with the folders opened before in its drop-down, the data folder
+  ## star, the "open folder", the refresh and the "up one folder" buttons.
+  template recent: untyped = st.settings.recentFolders
   let style = igGetStyle()
   let button = igGetFrameHeight()
-  igSetNextItemWidth(max(button, igGetContentRegionAvail().x - 3 * (button + style.ItemSpacing.x)))
+  igSetNextItemWidth(max(button, igGetContentRegionAvail().x - 4 * (button + style.ItemSpacing.x)))
   let label = IconFolder & "  " & folderLabel(f)
   ui.keys.beforeFirst()
   if igBeginCombo("##folder", label.cstring, 0):
@@ -202,6 +228,8 @@ proc drawFolderRow(ui: var FileListUi; f: FileList; recent: openArray[string]; t
   focused(marks)
   tip(if f.title.len > 0: f.title & "\nThe folders opened before are in this list."
       else: "The folders opened before are in this list.")
+  igSameLine(0, -1)
+  drawStar(f, st, t, button, marks, res)
   igSameLine(0, -1)
   if igButton((IconOpenFolder & "##openfolder").cstring, ImVec2_c(x: button, y: button)):
     res.actions.incl maOpenFolder
@@ -453,9 +481,43 @@ proc footerText(f: FileList; shown, signatures: int; listed: bool; nameFilter: s
       colour = t.roles[rlWarning]
   text
 
+proc subfolderRow(ui: var FileListUi; f: FileList; name: string; stop: bool; t: Theme;
+    marks: var Marks; res: var FileListOutput) =
+  ## A folder's row: a double-click, or Enter (or Space) on it, lists it. `stop`: it is the
+  ## list's stop of Tab.
+  let path = f.folder / name
+  igTableNextRow(0, 0)
+  discard igTableNextColumn()
+  let x = igGetCursorPosX()
+  igPushID_Str(name.cstring)
+  if stop: ui.keys.beforeShownRow()
+  pushRowTabStop(stop)
+  let pressed = igSelectable_Bool("##subfolder", false, ImGui_SelectableFlags_SpanAllColumns.cint or
+    ImGui_SelectableFlags_AllowDoubleClick.cint, ImVec2_c(x: 0, y: 0))
+  popRowTabStop()
+  ui.keys.afterRow()
+  igPopID()
+  # (a single click only puts the cursor on the row: its release is the press then. Dear
+  # ImGui acts on Enter only while it draws that cursor, which a click does not.)
+  let enter = igIsItemFocused() and (igIsKeyPressed_Bool(ImGui_Key_Enter, false) or
+    igIsKeyPressed_Bool(ImGui_Key_KeypadEnter, false))
+  if enter or pressed and (igIsMouseDoubleClicked_Nil(0) or not igIsMouseReleased_Nil(0)):
+    res.commands.add Command(kind: ckBrowse, paths: @[path])
+  marks.markRow("files.subfolder " & name)
+  if igIsItemFocused(): marks.markRow("files.focused")
+  tip(path & "\nA folder: double-click it, or press Enter on it, to list it.")
+  igSameLine(0, 0)
+  igSetCursorPosX(x)
+  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+  igTextUnformatted(IconFolder.cstring, nil)
+  igPopStyleColor(1)
+  igSameLine(0, -1)
+  igTextUnformatted(name.cstring, nil)
+
 proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: var Marks;
     res: var FileListOutput) =
-  ## The table, sorted as its headers say, with only the rows in view drawn.
+  ## The table: the folders inside the folder listed, then the files sorted as its headers
+  ## say, with only the rows in view drawn.
   # The name takes the room the others leave; a column can be hidden from
   # the headers' context menu.
   const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_ScrollY.cint or
@@ -580,11 +642,18 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   let today = getTime()
   ui.keys.beforeRows()
   let clipper = ImGuiListClipper_ImGuiListClipper()
-  ImGuiListClipper_Begin(clipper, cint(ui.table.rows.len), -1)
+  # (no rows for several folders listed at once: a name alone would not say which one's)
+  let dirs = if f.folder.len > 0: f.subfolders.len else: 0
+  ImGuiListClipper_Begin(clipper, cint(dirs + ui.table.rows.len), -1)
   if ui.follow and chosenRow >= 0:
-    ImGuiListClipper_IncludeItemByIndex(clipper, cint(chosenRow))
+    ImGuiListClipper_IncludeItemByIndex(clipper, cint(dirs + chosenRow))
+  elif chosenRow < 0 and dirs > 0:
+    ImGuiListClipper_IncludeItemByIndex(clipper, 0)
   while ImGuiListClipper_Step(clipper):
-    for r in clipper.DisplayStart ..< clipper.DisplayEnd:
+    for i in clipper.DisplayStart.int ..< min(clipper.DisplayEnd.int, dirs):
+      # with no file shown here, the first folder is where Tab enters the list
+      ui.subfolderRow(f, f.subfolders[i], i == 0 and chosenRow < 0, t, marks, res)
+    for r in max(clipper.DisplayStart.int - dirs, 0) ..< clipper.DisplayEnd.int - dirs:
       template e: untyped = f.entries[ui.table.rows[r]]
       igTableNextRow(0, 0)
       discard igTableNextColumn()
@@ -743,7 +812,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     if f.chosen != ui.chosen:
       ui.chosen = f.chosen
       ui.follow = true
-    ui.drawFolderRow(f, st.settings.recentFolders, t, marks, result)
+    ui.drawFolderRow(st, f, t, marks, result)
     # The filter, then "Follow the latest" at the row's end.
     let following = st.settings.files.followLatest
     let label = IconFollow & " " & FollowWords

@@ -87,6 +87,8 @@ const
   IconMinimize* = "\u{EABA}"    ## nf-cod-chrome_minimize
   IconPin* = "\u{EB2B}"         ## nf-cod-pin
   IconReference* = "\u{EAA5}"   ## nf-cod-bookmark
+  IconStar* = "\u{EA6A}"        ## nf-cod-star_empty
+  IconStarFull* = "\u{EB59}"    ## nf-cod-star_full
 
   AllIcons* = [IconOpenFile, IconOpenFiles, IconOpenFolder, IconFolder, IconProject, IconSave,
     IconSettings, IconLog, IconMap, IconFilter, IconShift, IconEye, IconEyeOff, IconZoomIn,
@@ -100,7 +102,8 @@ const
     IconLayout, IconArrowUp, IconArrowDown, IconTrash, IconCopy, IconClearAll, IconTasks,
     IconList, IconGoTo, IconExport, IconHistory, IconRecordBack, IconRecordNext,
     IconRecords, IconNew, IconWriting, IconFollow, IconAgent, IconUndo, IconRedo,
-    IconTray, IconMinimize, IconPin, IconReference]
+    IconTray, IconMinimize, IconPin, IconReference,
+    IconStar, IconStarFull]
     ## for tests: every glyph above must be in the UI font
 
 func codepoint*(icon: string): int =

@@ -48,13 +48,13 @@ proc main*() =
     st.apply Command(kind: ckBrowse, paths: @[top])
     doAssert st.settle(st.fileList.title == top and not st.fileList.scanning)
     doAssert st.fileList.entries.len == 0
-    doAssert st.fileList.subfolders == 2, $st.fileList.subfolders
+    doAssert st.fileList.subfolders == @["day1", "day2"], $st.fileList.subfolders
     doAssert st.fileList.subfoldersNote == "No seismic files here; 2 subfolders",
       st.fileList.subfoldersNote
     removeDir(top / "day2")
     st.apply Command(kind: ckBrowse, paths: @[top])
     doAssert st.settle(st.fileList.title == top and not st.fileList.scanning and
-      st.fileList.subfolders == 1)
+      st.fileList.subfolders.len == 1)
     doAssert st.fileList.subfoldersNote == "No seismic files here; 1 subfolder"
     copyFile(fx.vibPlainSegy(), top / "a.sgy")
     st.apply Command(kind: ckBrowse, paths: @[top])

@@ -132,7 +132,7 @@ type
     entries*: seq[FileEntry] ## the seismic and survey files, in natural order of their names
     others*: int             ## files that are neither, so not listed
     unreadable*: int         ## files that could not be read
-    subfolders*: int         ## folders inside the folder listed (not hidden ones)
+    subfolders*: seq[string] ## names of the folders inside, not hidden: not files, not entries
     recursive*: bool         ## the subfolders' files are listed too ("Include subfolders")
     looked*: int             ## files looked at so far by a scan that goes through subfolders
     capped*: bool            ## the tree has more than `MaxTreeFiles` files: the list stops there
@@ -178,9 +178,9 @@ func subfoldersNote*(f: FileList): string =
   ## What an empty listing of a folder that has only subfolders says, so the empty
   ## list is not left unexplained; "" otherwise.
   if f.title.len > 0 and not f.scanning and f.error.len == 0 and f.entries.len == 0 and
-      f.subfolders > 0 and not f.recursive:
-    result = "No seismic files here; " & $f.subfolders &
-      (if f.subfolders == 1: " subfolder" else: " subfolders")
+      f.subfolders.len > 0 and not f.recursive:
+    result = "No seismic files here; " & $f.subfolders.len &
+      (if f.subfolders.len == 1: " subfolder" else: " subfolders")
 
 func sweepKey*(e: FileEntry): int64 =
   ## What a list sorts a signature file by: a `.dat`'s trigger, a `.vib`'s start second (a pair

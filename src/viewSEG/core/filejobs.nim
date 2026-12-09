@@ -457,6 +457,21 @@ proc listedNames*(paths: openArray[string]; recursive = false; capped: var bool;
     if unique.len == 0 or unique[^1] != p: unique.add p
   result = unique
 
+proc folderNames(paths: openArray[string]): seq[string] =
+  ## The names of the folders (and links to folders) inside the folders of `paths`, not
+  ## hidden ones, in natural order. A folder that cannot be read gives none.
+  result = @[]
+  for p in paths:
+    if fs.dirExists(p):
+      try:
+        for kind, path in fs.walkDir(p, checkDir = true):
+          let name = path.extractFilename
+          if kind in {pcDir, pcLinkToDir} and not name.startsWith("."):
+            result.add name
+      except OSError:
+        discard # `listedNames` says why a folder cannot be read
+  result.sort(naturalCmp)
+
 func treeFolder(roots: openArray[string]; path: string): string =
   ## The subfolders of the first of `roots` that holds `path` (`folderOf`).
   for r in roots:
@@ -471,6 +486,7 @@ proc scanWork*(gen: uint64; paths: seq[string]; to: Poster; recursive = false): 
   ## for its folder: the folder is listed, and the first message names both
   ## (`listFolder`, `listChosen`); one folder is named in it too; the last
   ## one has every file it looked at (`listLooked`), for the folder's watch.
+  ## The first batch of files names the folders inside (`subfolders`).
   ## With `recursive`, the folders' subfolders are listed too (`treeNames`: at
   ## most `MaxTreeFiles` files, each entry's `folder` is the path below the
   ## folder listed, and the scan says how many files it has looked at as it
@@ -497,7 +513,8 @@ proc scanWork*(gen: uint64; paths: seq[string]; to: Poster; recursive = false): 
       not ctx.cancelled)
     if ctx.cancelled: raise newException(JobCancelledError, "cancelled")
     ctx.setPhase "looking at the files"
-    var batch = Msg(job: ctx.id, kind: mkListed, listGen: gen)
+    # the folders first, with the first batch: their rows lead the table
+    var batch = Msg(job: ctx.id, kind: mkListed, listGen: gen, subfolders: folderNames(asked))
     var looked = newSeqOfCap[WatchedFile](names.len)
     var last = getMonoTime()
     for i, path in names:
@@ -529,14 +546,6 @@ proc scanWork*(gen: uint64; paths: seq[string]; to: Poster; recursive = false): 
         batch = Msg(job: ctx.id, kind: mkListed, listGen: gen)
         last = getMonoTime()
     discard ctx.progress(names.len, names.len)
-    for p in asked:
-      if fs.dirExists(p):
-        try:
-          for kind, path in fs.walkDir(p, checkDir = true):
-            if kind in {pcDir, pcLinkToDir} and not path.extractFilename.startsWith("."):
-              inc batch.subfolders
-        except OSError:
-          discard # the files were listed: the folder count is only a hint
     batch.listDone = true
     batch.listCapped = capped
     batch.listLooked = move looked

@@ -11420,6 +11420,13 @@ proc newProject(state: var AppState; cmd: Command) =
   state.openProject(dir, cmd.origin, make = true, np = np, useSurvey = cmd.useSurvey,
     leaving = some(cmd))
 
+func addFolderRefusal*(state: AppState; path: string): string =
+  ## Why `ckProjectFolder` `faAdd` of `path` (canonical) is refused, or ""; looks at no disk.
+  template p: untyped = state.project
+  if p.dir.len == 0: "no project is open"
+  elif p.readOnly: "the project is open read-only (" & p.whyReadOnly & ")"
+  else: p.doc.dataRefusal(p.dir, p.folders, path)
+
 proc projectFolder(state: var AppState; cmd: Command) =
   ## `ckProjectFolder`: a data folder added, removed or re-pointed.
   template p: untyped = state.project
@@ -11433,14 +11440,7 @@ proc projectFolder(state: var AppState; cmd: Command) =
   let path = if cmd.folderPath.len > 0: canonical(cmd.folderPath) else: ""
   case cmd.folderAction
   of faAdd:
-    var why = ""
-    if path.len == 0: why = "no folder was named"
-    elif p.dir.isInside(path) or path.isInside(p.dir):
-      why = "a project's data folder cannot hold the project, nor be inside it"
-    elif p.folders.anyIt(it.path == path) or p.doc.data.anyIt(it.absolute == path):
-      why = path & " is a data folder of the project already"
-    elif p.doc.data.len >= MaxProjectData:
-      why = "a project has at most " & $MaxProjectData & " data folders"
+    let why = state.addFolderRefusal(path)
     if why.len > 0:
       state.ignore(cmd, why)
       return
@@ -13811,7 +13811,7 @@ proc takeListed(state: var AppState; m: sink Msg) =
   f.merge(m.listed)
   f.others += m.others
   f.unreadable += m.unreadable
-  f.subfolders += m.subfolders
+  f.subfolders.add m.subfolders
   if m.listDone:
     f.scanning = false
     let named = move state.loadNamed

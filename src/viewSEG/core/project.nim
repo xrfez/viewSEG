@@ -412,6 +412,27 @@ func isInside*(path, folder: string): bool =
     let (p, q) = (path, f)
   p == q or (p.len > q.len and p.startsWith(q) and p[q.len] in {DirSep, AltSep})
 
+func isDataFolder*(doc: ProjectDoc; found: openArray[PlaceLook]; path: string): bool =
+  ## Whether `path` (canonical) is a data folder of `doc`: where the document names it, or
+  ## where it was `found`.
+  for f in found:
+    if f.path == path: return true
+  for d in doc.data:
+    if d.absolute == path: return true
+  false
+
+func dataRefusal*(doc: ProjectDoc; dir: string; found: openArray[PlaceLook];
+    path: string): string =
+  ## Why `path` (canonical) cannot be added to the data folders of the project in `dir`;
+  ## "" when it can.
+  if path.len == 0: "no folder was named"
+  elif dir.isInside(path) or path.isInside(dir):
+    "a project's data folder cannot hold the project, nor be inside it"
+  elif doc.isDataFolder(found, path): path & " is a data folder of the project already"
+  elif doc.data.len >= MaxProjectData:
+    "a project has at most " & $MaxProjectData & " data folders"
+  else: ""
+
 proc placeOf*(dir, target: string): ProjectPath =
   ## `target` (absolute) as the project in `dir` keeps it: relative to `dir`
   ## where it can be (on another drive it cannot), and absolute.
