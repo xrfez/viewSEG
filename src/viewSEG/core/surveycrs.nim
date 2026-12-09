@@ -250,6 +250,12 @@ func onMapDatumWords*(name: string): string =
   name & NoDatumClause & "it is already on the map, so its system is not chosen until " &
     "the survey is cleared (Project > Clear survey)."
 
+func cannotLoadWords*(path, error: string): string =
+  ## "Cannot load `path`: `error`.", with one period also when `error` ends in its own.
+  var why = error
+  why.removeSuffix('.')
+  "Cannot load " & path & ": " & why & "."
+
 func refusedForCrs*(error, name: string): bool =
   ## Whether `error`, why a load of survey file `name` failed, is the refusal of a file that
   ## gives latitude and longitude and names no datum: a system chosen for it lets it load.

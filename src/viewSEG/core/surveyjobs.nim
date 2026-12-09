@@ -449,7 +449,7 @@ proc refuseLoad*(to: Poster; job: JobId; path, error: string) =
   ## PATH: ERROR.` `error` is the `CoordError`'s words, which already end with a period, as
   ## a failed load's do.
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(), severity: sevError,
-    source: path.extractFilename, text: "Cannot load " & path & ": " & error & "."))
+    source: path.extractFilename, text: cannotLoadWords(path, error)))
 
 proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =

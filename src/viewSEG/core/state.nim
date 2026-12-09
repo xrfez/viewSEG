@@ -9043,7 +9043,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
         let name = f.path.extractFilename
         let sentence = onMapDatumWords(name)
         let s = state.sessions[i]
-        state.log.add(sevError, name, "Cannot load " & f.path & ": " & sentence & ".")
+        state.log.add(sevError, name, cannotLoadWords(f.path, sentence))
         state.joinReports.publish(JoinReport(session: s.id, name: s.name, outcome: joFailed,
           words: @[sentence]), replacesImport = not carried)
         return
@@ -13480,7 +13480,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
       if x.session == NoSession:
         case job.state
         of jsFailed:
-          state.log.add(sevError, name, "Cannot load " & x.path & ": " & job.error & ".")
+          state.log.add(sevError, name, cannotLoadWords(x.path, job.error))
           state.failed(x.path)
         of jsCancelled: state.log.add(sevInfo, name, "Loading " & name & " was cancelled.")
         else: discard

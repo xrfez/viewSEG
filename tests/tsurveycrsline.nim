@@ -20,6 +20,7 @@
 ## - a projected system chosen for such a file (EPSG:32040) is refused and forgotten, on a
 ##   load and on an import with a seismic file open; the file does not wait for it (that
 ##   refusal is not the want of a system), and loaded again it waits.
+## - no "Cannot load" sentence ends with two periods.
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
@@ -28,7 +29,8 @@
 ## projected-header refusal still ending "choose its datum", that sentence offered a
 ## choice. With the import refusal omitting "Import the survey again", the open-file
 ## import did not say to import again. With an on-map file using the button sentence,
-## that refusal named Choose system....
+## that refusal named Choose system.... With a period added to a refusal that has its
+## own, the log line ended with two.
 
 import std/[algorithm, importutils, os, strutils]
 from std/sequtils import keepItIf
@@ -299,6 +301,8 @@ when HaveCoords:
             refused = e.text
         doAssert refused.len > 0, st.story
         doAssert "the system its headers state" in refused and "choose" notin refused, refused
+      for e in st.log:
+        if e.text.startsWith("Cannot load"): doAssert not e.text.endsWith(".."), e.text
       st.shutdown()
       setJobHook(nil)
 else:
