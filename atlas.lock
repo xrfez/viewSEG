@@ -3,7 +3,7 @@
     "parseSEG": {
       "dir": "$deps/parseSEG",
       "url": "https://github.com/xrfez/parseSEG",
-      "commit": "a4a3dd868338af6ecc9d01f023f86f9228a33627",
+      "commit": "14b0258a8c206b22fb1e53cb86524a4fdd7dd8a9",
       "version": ""
     },
     "processSEG": {
@@ -149,7 +149,7 @@
       "# Dependencies",
       "",
       "requires \"nim >= 2.4.0\"",
-      "requires \"https://github.com/xrfez/parseSEG >= 0.22.0\"",
+      "requires \"https://github.com/xrfez/parseSEG >= 0.22.2\"",
       "requires \"https://github.com/xrfez/processSEG >= 0.12.0\"",
       "requires \"https://github.com/xrfez/parseSSDAT >= 0.1.1\"",
       "requires \"https://github.com/xrfez/parseSSVIB >= 0.1.0\"",
