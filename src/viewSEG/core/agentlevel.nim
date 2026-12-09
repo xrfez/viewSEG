@@ -259,7 +259,12 @@ func admit*(level: AgentLevel; need: Need): string =
 
 func writeRefused*(kind: CommandKind): string =
   ## What an agent is told for a write the schema refuses: the permanent refusal.
-  "\"" & $kind & "\": " & admit(alWrite, nNever)
+  ## The trace edit lists are not offered at all (D508), so they are not told the
+  ## user does them in the window.
+  if kind in {ckExportEdits, ckImportEdits}:
+    "\"" & $kind & "\": Not offered."
+  else:
+    "\"" & $kind & "\": " & admit(alWrite, nNever)
 
 func doorWords*(kind: CommandKind; level: AgentLevel; need: Need): string =
   ## What the door tells an agent for `kind` at `level`. "" when `level`

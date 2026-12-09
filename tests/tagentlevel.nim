@@ -22,6 +22,11 @@
 ## six reference kinds classed write and named in `FileRefusal`, they were not
 ## offered and `counts[nKeep] == 30` failed. With `ckExportEdits` still classed
 ## `nWrite`, "export edits is nWrite" failed.
+##
+## D508: the export and import trace edit kinds are "Not offered." (`writeRefused`).
+## Seen to fail: with the new expectations and the old `writeRefused`, the
+## `fileSentence` check failed for export edits ("The user does this in the window").
+## Removing the special case alone (`if false:`) fails the same check.
 
 import std/[json, strutils]
 import viewSEG/core/[agentlevel, state]
@@ -63,7 +68,8 @@ const
     ckAgentLevel}
 
 func fileSentence(k: CommandKind): string =
-  "\"" & $k & "\": The user does this in the window."
+  if k in {ckExportEdits, ckImportEdits}: "\"" & $k & "\": Not offered."
+  else: "\"" & $k & "\": The user does this in the window."
 
 func prefSentence(k: CommandKind): string =
   "\"" & $k & "\" changes the user's preferences or the windows' arrangement, " &
@@ -185,7 +191,7 @@ proc main*() =
     doAssert writeRefused(ckResetSettings) == fileSentence(ckResetSettings)
     for name in ["export edits", "import edits"]:
       let why = kindOf(parseJson("{\"kind\":\"" & name & "\"}"), k)
-      doAssert why == fileSentence(k), name & " is not refused: " & why
+      doAssert why == "\"" & name & "\": Not offered.", name & " is not refused: " & why
     doAssert "preferences" in kindOf(parseJson("""{"kind":"settings"}"""), k)
     doAssert "no command" in kindOf(parseJson("""{"kind":"rm -rf"}"""), k)
     doAssert kindOf(parseJson("[]"), k).len > 0 and kindOf(parseJson("{}"), k).len > 0
