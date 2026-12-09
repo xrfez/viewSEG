@@ -14,9 +14,11 @@
 ##   answer in time (a share that does not answer) is "not reachable", not gone.
 ## - `removeProjectDb` removes the database, then every side file beside it (`-wal`, `-shm`,
 ##   `-journal`, `outgoing-*`, `records-old-schema-*`), then the empty folder. A database
-##   the program has open is refused. When the database itself cannot be removed (another
-##   program holds it), nothing is; a side file that cannot be is named in the outcome, and
-##   the folder stays, so the next listing still shows what is left.
+##   the program has open is refused. On Windows a database another program holds is not
+##   removed (nothing is); elsewhere it is removed even when another program has it open.
+##   Another viewSEG on this configuration folder is refused at start (`instance.lock`). A
+##   side file that cannot be removed is named in the outcome, and the folder stays, so the
+##   next listing still shows what is left.
 
 import std/[algorithm, atomics, monotimes, os, times]
 import ../filesystem
@@ -227,8 +229,11 @@ proc listProjectDbs*(config: string; open: OpenProject; recent: openArray[string
 proc removeProjectDb*(config, key: string): DbRemoval =
   ## Removes the project database `key` under `config`: the database first, then every file
   ## with a database file's name beside it, then the folder when it is empty. A file of
-  ## another name is left and named. When the database cannot be removed (a link, a file
-  ## this program has open, one another program holds), nothing is (`why`). Never raises.
+  ## another name is left and named. When the database cannot be removed (a link, or a file
+  ## this program has open), nothing is (`why`). On Windows a database another program holds
+  ## is not removed (nothing is); elsewhere it is removed even when another program has it
+  ## open. Another viewSEG on this configuration folder is refused at start (`instance.lock`).
+  ## Never raises.
   result = DbRemoval(key: key)
   if not isProjectKey(key):
     result.why = key & " is not the name of a project database"
