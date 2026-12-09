@@ -10,8 +10,7 @@
 ## project); Edit undoes, redoes and clears the trace edits of the file the
 ## Seismic window shows (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y everywhere but in a
 ## text field, which keeps its own undo, and in the Shot log window, which
-## undoes its own cell edits), imports
-## and exports them, and opens the File memory window (what is remembered about
+## undoes its own cell edits), and opens the File memory window (what is remembered about
 ## files: it is about files on disk); View shows, hides and brings forward each
 ## window and holds the theme; Analysis makes new plots, compares two traces and
 ## holds the references; Tools holds the settings (with their import and
@@ -48,9 +47,9 @@ type
     maCutGather = "Slice by shot log...", maClearShotLog = "Clear shot log...",
     maClearSurvey = "Clear survey", maClearJobCounts = "Clear job counts...",
     maImportSettings = "Import settings...",
-    maImportLayout = "Import layout...", maImportEdits = "Import trace edits...",
+    maImportLayout = "Import layout...",
     maExportLog = "Export messages...", maExportSettings = "Export settings...",
-    maExportLayout = "Export layout...", maExportEdits = "Export trace edits...",
+    maExportLayout = "Export layout...",
     maFileMemory = "File memory...",
     maNewProject = "New project...", maOpenProject = "Open project...",
     maProject = "Project...", maCloseProject = "Close project",
@@ -183,8 +182,7 @@ const
     maClearJobCounts: 0,
     maImportSettings: 0,
     maImportLayout: 0,
-    maImportEdits: 0,
-    maExportLog: 0, maExportSettings: 0, maExportLayout: 0, maExportEdits: 0,
+    maExportLog: 0, maExportSettings: 0, maExportLayout: 0,
     maFileMemory: 0, maNewProject: 0, maOpenProject: 0, maProject: 0, maCloseProject: 0,
     maSettings: 0, maResetSettings: 0,
     maQuit: ImGui_Mod_Ctrl.cint or ImGui_Key_Q.cint,
@@ -212,8 +210,8 @@ const
     maClearJobCounts: IconTrash,
     maImportSettings: IconSliders,
     maImportLayout: IconLayout,
-    maImportEdits: IconWriting, maExportLog: IconExport, maExportSettings: IconSliders,
-    maExportLayout: IconLayout, maExportEdits: IconWriting, maFileMemory: IconMemory,
+    maExportLog: IconExport, maExportSettings: IconSliders,
+    maExportLayout: IconLayout, maFileMemory: IconMemory,
     maNewProject: IconProject, maOpenProject: IconProject, maProject: IconProject,
     maCloseProject: IconClose, maSettings: IconSettings,
     maResetSettings: IconReset, maQuit: IconQuit, maUndo: IconUndo, maRedo: IconRedo,
@@ -509,14 +507,6 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
   tip("Select every trace the Seismic window shows (as its Seismic / Aux switches and the " &
     "hidden killed traces leave them)")
   igSeparator()
-  item(maImportEdits, res, input.editsWait.len == 0)
-  tip(if input.editsWait.len > 0: input.editsWait
-      else: "Kill and reverse traces of the file shown as a list says (a CSV table with a " &
-        "\"trace\" column, or a list exported here); one step, which Edit > Undo takes back")
-  item(maExportEdits, res)
-  tip("Write the killed and reversed traces of the file shown to a file, to hand to " &
-    "processing: a CSV table (trace, record, channel, edit) or viewSEG's own (.nif), " &
-    "which Import trace edits reads again here or on another computer")
   if igMenuItem_Bool(label(maClearEdits).cstring, nil, false,
       input.edited and input.editsWait.len == 0):
     res.actions.incl maClearEdits

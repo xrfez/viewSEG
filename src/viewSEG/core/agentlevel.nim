@@ -67,7 +67,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckUndoEdit: nChange,
     ckRedoEdit: nChange,
     ckClearEdits: nChange,
-    ckExportEdits: nWrite,
+    ckExportEdits: nNever,
     ckImportEdits: nNever,
     ckFileMemory: nLook,
     ckForgetFiles: nNever,
@@ -283,8 +283,6 @@ func placeOf(cmd: Command): tuple[folder: string; files: int] =
     (writeFolder(cmd.spsDest), if cmd.spsDest.len == 0: 0 else: 1)
   of ckExportSettings, ckExportLayout, ckExportLog:
     (writeFolder(cmd.docPath), if cmd.docPath.len == 0: 0 else: 1)
-  of ckExportEdits:
-    (writeFolder(cmd.listPath), if cmd.listPath.len == 0: 0 else: 1)
   of ckNewProject:
     (writeFolder(cmd.projectPath), if cmd.projectPath.len == 0: 0 else: 1)
   of ckReopen:
@@ -307,7 +305,7 @@ func needOf*(cmd: Command): Need =
   else: discard
 
 const DestKinds = {
-  ckExportSettings, ckExportLayout, ckExportLog, ckExportEdits, ckNewProject,
+  ckExportSettings, ckExportLayout, ckExportLog, ckNewProject,
   ckCutGather, ckExportShotSps, ckReopen, ckStoreReference, ckGenerateReference,
   ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference,
   ckImportShotLog, ckUpdateSurvey}

@@ -20,7 +20,8 @@
 ## failed for reset settings. With `ckUpdateSurvey` classed `nWrite`,
 ## `NeedOf[k] != nWrite or k in FileRefusal` failed for update survey. With the
 ## six reference kinds classed write and named in `FileRefusal`, they were not
-## offered and `counts[nKeep] == 30` failed.
+## offered and `counts[nKeep] == 30` failed. With `ckExportEdits` still classed
+## `nWrite`, "export edits is nWrite" failed.
 
 import std/[json, strutils]
 import viewSEG/core/[agentlevel, state]
@@ -131,9 +132,9 @@ proc main*() =
         ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference,
         ckAddJobCounts, ckClearJobCounts, ckJobSwitches}
       Writes = {ckNewProject, ckExportSettings,
-        ckExportLayout, ckExportLog, ckExportEdits, ckExportShotSps, ckCutGather}
+        ckExportLayout, ckExportLog, ckExportShotSps, ckCutGather}
       Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
-        ckLoadLayout, ckSaveLayout, ckImportLayout, ckImportEdits, ckForgetFiles,
+        ckLoadLayout, ckSaveLayout, ckImportLayout, ckExportEdits, ckImportEdits, ckForgetFiles,
         ckCompactDatabase, ckAddLeap,
         ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel, ckAnswerShotImport}
     var counts: array[Need, int]
@@ -147,8 +148,8 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 10 and counts[nKeep] == 39 and counts[nWrite] == 7 and
-      counts[nNever] == 17 and counts[nChange] == 71, $counts
+    doAssert counts[nLook] == 10 and counts[nKeep] == 39 and counts[nWrite] == 6 and
+      counts[nNever] == 18 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:
@@ -182,6 +183,9 @@ proc main*() =
     doAssert kindOf(parseJson("""{"kind":"SORT"}"""), k) == "" and k == ckSort
     doAssert kindOf(parseJson("""{"kind":"export messages"}"""), k) == ""
     doAssert writeRefused(ckResetSettings) == fileSentence(ckResetSettings)
+    for name in ["export edits", "import edits"]:
+      let why = kindOf(parseJson("{\"kind\":\"" & name & "\"}"), k)
+      doAssert why == fileSentence(k), name & " is not refused: " & why
     doAssert "preferences" in kindOf(parseJson("""{"kind":"settings"}"""), k)
     doAssert "no command" in kindOf(parseJson("""{"kind":"rm -rf"}"""), k)
     doAssert kindOf(parseJson("[]"), k).len > 0 and kindOf(parseJson("{}"), k).len > 0

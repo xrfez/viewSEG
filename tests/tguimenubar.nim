@@ -11,7 +11,9 @@
 ## @[..., "Prepare the next file", "Reload vendor maps", "Quit"]"; with Reports
 ## left out of the bar's names, "File shows @[..., "Quit", "Reports"]"; with the
 ## Missing traces window left out of View, "View shows @[..., "window.aux",
-## "window.missing", "window.quality", "window.vibfolder", "window.join", ...]".
+## "window.missing", "window.quality", "window.vibfolder", "window.join", ...]". With
+## the trace edits' import and export items still in Edit, "Edit shows @["Undo", "Redo", "Select
+## all traces", "Import trace edits...", ...]".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -44,8 +46,8 @@ const
       "Trace rules...", "Import survey...", "Import shot log...", "Slice by shot log...",
       "Clear shot log...",
       "Clear survey", "Clear job counts...", "Close project"]),
-    ("Edit", @["Undo", "Redo", "Select all traces", "Import trace edits...",
-      "Export trace edits...", "Clear all edits for this file", "File memory..."]),
+    ("Edit", @["Undo", "Redo", "Select all traces",
+      "Clear all edits for this file", "File memory..."]),
     ("View", @["window.plot", "window.files", "window.records", "window.map", "window.headers",
       "window.jobs", "window.Messages", "window.spectrum", "window.aux", "window.missing",
       "window.quality", "window.vibfolder", "window.output", "window.shotlog", "window.rules",

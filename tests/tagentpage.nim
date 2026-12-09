@@ -237,7 +237,8 @@ proc main*() =
       "need write and the user's approval in Messages. A run grant covers the same kind of " &
       "write into the same folder."
     const refused = "The kinds refused at every level are settings, import settings, reset settings, " &
-      "remember place, window layout, save layout, load layout, import layout, import edits, " &
+      "remember place, window layout, save layout, load layout, import layout, export edits, " &
+      "import edits, " &
       "forget files, remove old records, answer shot import, add leap second, remove leap second, reload leap " &
       "seconds, reset leap seconds, agent level."
     doAssert writes in description, "the command description should explain write approval"

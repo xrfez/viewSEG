@@ -1113,11 +1113,6 @@ proc onShellEvent(ui: var Ui; ev: ShellEvent) =
       ui.core.apply Command(kind: ckExportLog, docPath: path)
     of dkJoinFiles:
       ui.join.addFiles(ev.paths)
-    of dkExportEdits:
-      let path = if ev.paths[0].splitFile.ext.len == 0: ev.paths[0] & ".csv" else: ev.paths[0]
-      ui.core.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: path)
-    of dkImportEdits:
-      ui.core.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: ev.paths[0])
     of dkExportMissing:
       ui.missing.startExport(ui.core, ev.paths[0])
     of dkExportQuality:
@@ -1364,16 +1359,6 @@ proc onActions(ui: var Ui; actions: set[MenuAction]) =
     of maProject:
       if ui.project.shown: ui.project.shown = false else: ui.project.open()
     of maCloseProject: ui.core.apply Command(kind: ckCloseProject)
-    of maExportEdits:
-      let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
-      if i < 0: ui.say("Export trace edits: no file is shown.", mlWarning)
-      else:
-        let s = ui.core.sessions[i]
-        ui.ask(dkExportEdits, s.path.parentDir / s.path.splitFile.name & "-edits.csv")
-    of maImportEdits:
-      let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
-      if i < 0: ui.say("Import trace edits: no file is shown.", mlWarning)
-      else: ui.ask(dkImportEdits, ui.core.sessions[i].path.parentDir & DirSep)
     of maQuit: ui.requestQuit()
     of maToggleTheme: ui.toggleTheme()
     of maExportSettings:

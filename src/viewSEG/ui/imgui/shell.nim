@@ -50,8 +50,6 @@ type
     dkImportLayout = "Import layout",          ## a NIF file to read
     dkExportLog = "Export messages"            ## a text file to write (a save dialog)
     dkJoinFiles = "Add survey files"           ## survey files to import: SPS, SEG P1, CSV tables
-    dkExportEdits = "Export trace edits"       ## a NIF or CSV file to write (a save dialog)
-    dkImportEdits = "Import trace edits"       ## a NIF or CSV file of trace edits to read
     dkOpenProject = "Open project"             ## a project's folder
     dkProjectPlace = "Place of the project"    ## the folder a new project is made in
     dkProjectData = "Add a data folder"        ## a data folder of a project
@@ -87,8 +85,6 @@ func pickerName*(kind: DialogKind): string =
   of dkImportLayout: "importLayout"
   of dkExportLog: "exportMessages"
   of dkJoinFiles: "joinFiles"
-  of dkExportEdits: "exportEdits"
-  of dkImportEdits: "importEdits"
   of dkOpenProject: "openProject"
   of dkProjectPlace: "projectPlace"
   of dkProjectData: "projectData"
@@ -119,7 +115,7 @@ func isFolderDialog*(kind: DialogKind): bool =
 
 func isSaveDialog*(kind: DialogKind): bool =
   ## Whether the dialog names a file to write.
-  kind in {dkExportSettings, dkExportLayout, dkExportLog, dkExportEdits, dkExportMissing,
+  kind in {dkExportSettings, dkExportLayout, dkExportLog, dkExportMissing,
     dkExportQuality, dkExportVibFolder, dkExportShotSps, dkOutputLog}
 
 type
@@ -308,12 +304,6 @@ let joinFilters = [
   SDL_DialogFileFilter(name: "Tables of stations (*.csv, *.txt)", pattern: "csv;txt;tsv"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
 
-let editsFilters = [
-  SDL_DialogFileFilter(name: "Trace edits (*.csv, *.nif)", pattern: "csv;nif"),
-  SDL_DialogFileFilter(name: "CSV table (*.csv)", pattern: "csv"),
-  SDL_DialogFileFilter(name: "viewSEG's own (*.nif)", pattern: "nif"),
-  SDL_DialogFileFilter(name: "All files", pattern: "*")]
-
 let logFilters = [
   SDL_DialogFileFilter(name: "Text (*.log, *.txt)", pattern: "log;txt"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
@@ -399,12 +389,6 @@ proc showDialog*(kind: DialogKind; parentWindowId = 0'u32; location = "") =
   of dkFindUnderlay:
     SDL_ShowOpenFileDialog(onDialogResult, userdata, parent, addr underlayFilters[0],
       underlayFilters.len.cint, at, false)
-  of dkExportEdits:
-    SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr editsFilters[0],
-      editsFilters.len.cint, at)
-  of dkImportEdits:
-    SDL_ShowOpenFileDialog(onDialogResult, userdata, parent, addr editsFilters[0],
-      editsFilters.len.cint, at, false)
   of dkExportMissing, dkExportQuality, dkExportVibFolder:
     SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr csvFilters[0],
       csvFilters.len.cint, at)

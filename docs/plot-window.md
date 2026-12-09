@@ -2104,23 +2104,6 @@ long, Messages says how many and File memory opens on the plan; nothing goes unl
 confirm it. With 0 there is no age limit (a plan holds only the files that keep nothing) and
 nothing is read or shown by itself.
 
-**Handing a list over.** Edit > Export trace edits... writes the edits of the file shown,
-as remembered: an edit shown for the session only (agent control's) is left out, since a
-list handed on outlives the session, and Messages says how many; one an agent hid for the
-session is in it,
-as a CSV table (`trace,record,channel,edit,file`: the trace's number in the file from 1,
-its field record and channel from the headers, `killed`, `reversed` or `excluded`, "all" for reverse
-all, and the name of the file the list is for on every row) or as viewSEG's own NIF
-document (with the file's identity), for processing. Edit > Import trace edits... reads
-either (a CSV table needs a header naming a `trace` column, within its first lines;
-without an `edit` column every trace listed is killed; a table saved by a spreadsheet,
-with a byte order mark, quoted cells, `;` or tabs, reads as well) onto the file shown, as
-one step that Undo takes back, read off the screen's thread (lists of up to 64 MB);
-traces past the file's last are left out and said, before any run is expanded (a list
-from elsewhere naming "1-50000000" costs no more than the file's traces), and a list
-names at most 20 million traces of each edit (the rest left out and said); a list made
-on another file is applied by trace number all the same, with a warning.
-
 An edit must show at once. The window's reader keeps the samples it last read from the
 file (as decoded, up to 128 MiB), so an edit of traces in view, a gain change, or a
 slightly shorter view, makes the picture again from them, off the screen's thread, with

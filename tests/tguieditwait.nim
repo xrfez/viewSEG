@@ -108,8 +108,7 @@ proc main*() =
         if result and shots.len > 0 and item == "menu.Undo":
           doAssert f.savePng(shots / "editwait-menu.png"))
       step(item & " is clicked", proc (f: FrameInfo) = f.click(f.markOf(item).centre), closeMenus)
-    for item in ["menu.Undo", "menu.Redo", "menu.Clear all edits for this file",
-        "menu.Import trace edits..."]:
+    for item in ["menu.Undo", "menu.Redo", "menu.Clear all edits for this file"]:
       editItem(item)
     step("the plot menu opens", noop, proc (f: FrameInfo): bool =
       if not openPlotMenu(f): return false

@@ -3,7 +3,7 @@
 ## (`core/records`): this module holds how they are written as NIF there (the `lists` column,
 ## `editPartsText`/`readEditParts`) and in a file's list, and the values the lists show.
 ##
-## A file's list (Edit > Export trace edits..., `.nif`) is a NIF document:
+## A file's list (`ckExportEdits`, `.nif`) is a NIF document:
 ##
 ## ```
 ## (.nif27)
@@ -30,8 +30,8 @@
 ## hashed. A reader skips what it does not know, so later versions can add
 ## flags, notes, the join used and filters beside the edits.
 ##
-## **A file's list** handed to a processor is the same document (Edit >
-## Export trace edits..., `.nif`), or a CSV table (`.csv`) with a row per
+## **A file's list** handed to a processor is the same document
+## (`.nif`), or a CSV table (`.csv`) with a row per
 ## edited trace: its number in the file, its record (field record number),
 ## its channel, and the edit. Either can be imported again (`readEdits`),
 ## here or on another machine.

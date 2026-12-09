@@ -843,10 +843,10 @@ the work: **Stop it and go on**, or **Stay**. This covers **Project > Close proj
 **Open project...**, a recent or dropped project and **New project**, and every way to quit
 (**Quit**, Ctrl+Q, closing the window, the tray's **Quit**, Ctrl+C in the console). The work
 asked about is what you ordered that writes, running or waiting: Output of a file or a
-batch, slices of a file or a folder, exports of SPS and trace edits, the O file, saving a
+batch, slices of a file or a folder, exports of SPS, the O file, saving a
 shot log, importing a shot log (while its merge writes), database **Backup** and
-**Import**, an import of trace edits, storing, generating or copying a reference, and
-survey import, **Update** and **Clear**. **Stay** (or Escape)
+**Import**, storing, generating or copying a reference, and survey import, **Update** and
+**Clear**. **Stay** (or Escape)
 changes nothing. **Stop it and go on** stops the work, except that a survey step being
 written is finished first. viewSEG's own reading and checking never asks. A second Ctrl+C
 quits at once. A quit from outside (a logout or shutdown, a SIGTERM) never asks, as nobody
@@ -2878,10 +2878,7 @@ never that the file was made smaller. It stays dimmed
 while a file open now is still being identified. The age limit (365
 days to begin with; 0 for none) is set at the window's foot: when the database opens and
 files older than it are found, File memory opens on the plan, and nothing goes until you
-confirm. **Edit > Export trace edits...** writes the edits of the file shown as a CSV
-table (`trace,record,channel,edit,file`, for a processing system) or as viewSEG's own `.nif`;
-**Edit > Import trace edits...** takes either back in (here or on another computer;
-one step that Undo takes back).
+confirm.
 
 **Tools > Export settings...** writes them to a file of your choice (to keep, or to take
 to another computer), **Tools > Import settings...** takes such a file in (what it does
@@ -2892,7 +2889,7 @@ with, and adds a leap second (the first of a month, after the last entry). The t
 kept in `leapseconds.nif` beside the settings (see [Leap seconds](leap-seconds.md)).
 
 Every import and export is in the menu of what it is about: **Project** (the survey),
-**Edit** (the trace edits), **Tools** (the settings, the messages) and **Window** (the
+**Tools** (the settings, the messages) and **Window** (the
 layout), each in that one place.
 
 `settings.nif` is a text file (NIF) you can read and edit while viewSEG is closed. If it

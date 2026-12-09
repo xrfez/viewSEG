@@ -712,7 +712,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `undo edit` | change | yes |
 | `redo edit` | change | yes |
 | `clear edits` | change | yes |
-| `export edits` | write | no |
+| `export edits` | never | no |
 | `import edits` | never | no |
 | `list file memory` | look | yes |
 | `forget files` | never | no |
@@ -873,21 +873,20 @@ Turn agent control on for agents you would let do what you can do in the windows
   agent changed: a selection you kill that holds a trace the agent killed is remembered
   whole, and your "Clear all edits" clears what is remembered too, also what the agent's
   undo hid from the plot. Its edits are written nowhere: no entry of File memory is made,
-  changed or removed by an agent, and an export of the file's trace edits (yours) leaves
-  them out and says how many. The plot's row of edits marks them: **K\*** for an edit
+  changed or removed by an agent. The plot's row of edits marks them: **K\*** for an edit
   shown for the session only, **(K)** for one of yours an agent's undo hid.
 
 ## What an agent cannot do
 
-- **Write a file outside the project without approval.** Exporting messages or trace edits
+- **Write a file outside the project without approval.** Exporting messages
   and creating a project need write and your approval. A run grant supplies approval for the
   same kind of write into the same folder. The project's own
   survey, shot table and references are keep, not asked. With no project, storing,
   generating, renaming, deleting or copying a reference, and storing a reference from a record, are
   asked the same way (a copy is then ignored: it never writes the program's own archive).
   You answer in the Messages window; an unanswered ask is refused after
-  ten minutes. Saving or importing a layout, resetting the settings (which keeps a backup),
-  importing trace edits and removing entries of File memory stay refused at every level.
+  ten minutes. Saving or importing a layout, resetting the settings (which keeps a backup)
+  and removing entries of File memory stay refused at every level.
   So does confirming `add job counts` or `clear job counts` for itself: an overwrite and a clear
   are asked of you first, and the agent's own `jobConfirmed` is ignored.
   So does answering a shot-log import's open question (`answer shot import`). An agent's

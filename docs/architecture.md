@@ -1422,9 +1422,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `Settings.recordsAgeDays` (D150); when the store answers that the database is ready,
   `autoLook` reads the plan for it (none at 0) on the background lane, so a file opened
   while the store is busy never waits behind it, and one holding an older file is said in
-  the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** for processing (`ckExportEdits`:
+  the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** for processing (`ckExportEdits`, sent by no menu and refused to an agent:
   CSV with each trace's record and channel from its keys, read on a job; or a NIF document,
-  `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
+  `memoryDocument`) and back (`ckImportEdits`, sent by the Project window's Apply them to this file; read and taken apart on a job,
   `importEditsWork`, one step).
 - **The project** (`project.md`; `core/project`, `core/projectnif`, `core/surveystore`,
   `core/projectjobs`, `ui/imgui/projectwindow`). A folder for one job, recognised by
