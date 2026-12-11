@@ -195,7 +195,7 @@ const
       "open review name map log"),
     ("shottable.ShotTableView",
       "revision ids columns columnIds sorts view index layer"),
-    ("shottable.ShotTableSink",
+    ("shottable.ShotTableSinkObj",
       "table why left"),
     ("shottable.ShotStep",
       "shot column columnId before after beforeSort afterSort"),
