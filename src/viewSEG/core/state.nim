@@ -170,11 +170,16 @@ from reads/helpers import plural, usable
 from reads/files import canonical, seismicAt, treatOf
 from reads/settings import keeps, needsKeepWords, stores
 from reads/panels import applyRememberedTraces, fileTrace, gatherKind, gatherOf,
-  pilotOfRecord, recordText, shotTraceKey, shownGather, surveyMatchable, wantsTemplate
+  wantsTemplate,
+  pilotOfRecord, recordText, shotTraceKey, shownGather, surveyMatchable
 from reads/linking import noPointNote, pointsOfTrace, stepsText
 from reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, pilotKeyOf,
   sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces
 import reads/spectra as readSpectra
+# Again, after the reads modules: `export panels` would otherwise name
+# `reads/panels` (that file is `panels.nim` too), and the same for settings
+# and spectra.
+import panels, settings, spectra
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join, joinedsurvey, listsync,
@@ -241,6 +246,11 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.projectOpening, readPanels.joins, readPanels.joinedOf, readPanels.geometryUnitsOf,
   readPanels.offsetUnitInForce, readPanels.spreads, readPanels.shots, readPanels.recordQc,
   readPanels.firstBreaks, readPanels.breaksOn
+export readFiles.canonical, readFiles.treatOf, readFiles.treatPendingOf, readFiles.samePath
+export readSettings.keeps, readSettings.stores
+export readPanels.auxEmptyText, readPanels.gatherOf, readPanels.auxPositionOf,
+  readPanels.shotRowsChosen, readPanels.shotIndexOf, readPanels.hoveredShotRows
+export readSpectra.spectrumAsked, readSpectra.shownKinds, readSpectra.filterReach
 import std/importutils
 
 privateAccess(AppState)
