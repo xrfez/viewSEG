@@ -2,16 +2,19 @@
 ## reference archive, treats and the folder copy. Writers stay in `core/state`.
 
 import std/importutils
-import std/[hashes, math, options, os, tables]
+import std/[hashes, math, options, os, sequtils, tables]
+when defined(windows):
+  import std/strutils
 import parseSEG
 import ../[command, edits, filelist, filememory, identity, jobs, pathlist, project,
-  recordingkind, references, session, treatas, watch]
+  recordingkind, references, session, survey, treatas, watch]
 import ../records/[storeprotocol, storethread]
 import ../records/queries except JoinOutcome
 import ../app/[listsync, refindexask]
 import ../appstate
 
 privateAccess(AppState)
+privateAccess(Pending)
 privateAccess(CorrelateHold)
 privateAccess(Remembered)
 privateAccess(Bound)
@@ -265,3 +268,44 @@ func recordsQuiet*(state: AppState): bool =
   ## the store thread and its write answered, and no other request to it waits for its
   ## answer (tests).
   state.recRequests.len == 0 and state.unwritten.len == 0
+
+proc canonical*(path: string): string =
+  ## `path` made absolute and normalized ("./a.sgy", "data/../a.sgy" and the
+  ## full path name one file), without touching the disk: jobs compare files
+  ## by these strings. As given, normalized, when there is no current
+  ## directory to resolve it against.
+  try:
+    absolutePath(path).normalizedPath
+  except OSError, ValueError:
+    path.normalizedPath
+
+proc treatOf*(state: AppState; path: string): TreatAs =
+  ## What the user forced for the file at `path` (kind and order); nothing is forced for a
+  ## file that has no choice.
+  state.shownTreat(canonical(path))
+
+proc treatPendingOf*(state: AppState; path: string): set[TreatPart] =
+  ## The parts of what `treatOf` says that no job uses yet: a listing found them in a document
+  ## that may be another content's, and the file's hash has not confirmed it.
+  state.pendingParts(canonical(path))
+
+func samePath*(a, b: string): bool =
+  ## Whether two canonical paths (`canonical`) name one file: on Windows,
+  ## where a drive's names are not case-sensitive, those that differ in case
+  ## only do; elsewhere none do.
+  when defined(windows): cmpIgnoreCase(a, b) == 0
+  else: a == b
+
+proc seismicAt*(state: AppState; path: string): bool =
+  ## Whether `path` names a seismic file the program has open, is opening or
+  ## closing, or lists: what it writes of its own never goes over one
+  ## (Working rules: a loaded file is never changed). On Windows `C:\Data\A.SGY`
+  ## and `c:\data\a.sgy` are one file (`samePath`).
+  let p = canonical(path)
+  result = state.sessions.anyIt(samePath(it.path, p)) or
+    state.opening.anyIt(samePath(it.path, p)) or
+    state.closing.anyIt(samePath(it.path, p)) or state.files.find(p) >= 0 or
+    state.survey.layers.findFile(p) >= 0
+  when defined(windows):
+    result = result or state.files.entries.anyIt(samePath(it.path, p)) or
+      state.survey.layers.layers.anyIt(it.origin == loSurveyFile and samePath(it.path, p))

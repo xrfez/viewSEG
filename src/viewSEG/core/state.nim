@@ -166,6 +166,15 @@ import app/surveystate
 import reads/settings as readSettings
 import reads/files as readFiles
 import reads/panels as readPanels
+from reads/helpers import plural, usable
+from reads/files import canonical, seismicAt, treatOf
+from reads/settings import keeps, needsKeepWords, stores
+from reads/panels import applyRememberedTraces, fileTrace, gatherKind, gatherOf,
+  pilotOfRecord, recordText, shotTraceKey, shownGather, surveyMatchable, wantsTemplate
+from reads/linking import noPointNote, pointsOfTrace, stepsText
+from reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, pilotKeyOf,
+  sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces
+import reads/spectra as readSpectra
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join, joinedsurvey, listsync,
@@ -304,7 +313,6 @@ type
     cause*: UnreadCause ## wkUnreadable: a drive that fails, a file cut short, or a stop
 
 
-
   Carry = object
     ## What a file that is opened again keeps, taken from the open file when
     ## the new one takes its place: its selection, geometry join and the
@@ -314,29 +322,6 @@ type
     joined: bool
     join: Joined
     plots, spectra: seq[int] ## the ids of the windows of its traces
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
   KeptFit* = enum
@@ -353,8 +338,6 @@ type
       ## the copy a save writes changed
     agentEntry*: bool
       ## that copy was not edited: the entry is only in effect
-
-
 
 
 proc addPanel*(state: var AppState; role = prSeismic): PanelId =
@@ -1982,7 +1965,6 @@ proc listingWait*(state: AppState; now = fs.now()): Waiting =
     result = Waiting(kind: wkWatching, path: title, silent: look, job: NoJob)
 
 
-
 func surveyStatus*(j: Joined; d: TraceDetail): SurveyStatus =
   ## What the join `j` of a trace's file did for `d`: `ssUnmatched` when it
   ## changed some of its keys (the survey rows show them) or when no match
@@ -2311,47 +2293,15 @@ proc report*(state: var AppState; severity: Severity; source, text: string) =
 
 # ---------------------------------------------------------------- helpers --
 
-func plural(n: int; word: string): string =
-  $n & " " & word & (if n == 1: "" else: "s")
 
 proc enqueueMoves(state: var AppState; id: SessionId)
 proc dropMoveBases(state: var AppState; id: SessionId)
 proc putMoveBases(state: var AppState; id: SessionId; bases: seq[ReceiverBase])
 
-func surveyMatchable(state: AppState): bool =
-  ## Whether a file can still be matched to the project's survey. Station
-  ## moves do not wait for a survey that failed to be restored.
-  state.project.dir.len > 0 and state.project.doc.hasSurvey and
-    state.project.survey != srFailed
-
-proc canonical*(path: string): string =
-  ## `path` made absolute and normalized ("./a.sgy", "data/../a.sgy" and the
-  ## full path name one file), without touching the disk: jobs compare files
-  ## by these strings. As given, normalized, when there is no current
-  ## directory to resolve it against.
-  try:
-    absolutePath(path).normalizedPath
-  except OSError, ValueError:
-    path.normalizedPath
-
-proc treatOf*(state: AppState; path: string): TreatAs =
-  ## What the user forced for the file at `path` (kind and order); nothing is forced for a
-  ## file that has no choice.
-  state.shownTreat(canonical(path))
-
-proc treatPendingOf*(state: AppState; path: string): set[TreatPart] =
-  ## The parts of what `treatOf` says that no job uses yet: a listing found them in a document
-  ## that may be another content's, and the file's hash has not confirmed it.
-  state.pendingParts(canonical(path))
 
 proc ignore(state: var AppState; cmd: Command; why: string) =
   state.log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
 
-func needsKeepWords(level: AgentLevel): string =
-  ## What an agent below keep is told. `admit` cannot be called here: that
-  ## module imports this one.
-  "It needs keep; this run is at " & agentLevelWord(level) &
-    ". The user raises it in Settings > Agent"
 
 proc refuseBelowKeep(state: var AppState; cmd: Command): bool =
   ## True when an agent below keep is ignored. A window, and an agent at keep
@@ -2374,26 +2324,6 @@ proc logProblems(state: var AppState; source: string; problems: openArray[string
   notes.addProblems(problems)
   for (severity, text) in notes: state.log.add(severity, source, text)
 
-func samePath*(a, b: string): bool =
-  ## Whether two canonical paths (`canonical`) name one file: on Windows,
-  ## where a drive's names are not case-sensitive, those that differ in case
-  ## only do; elsewhere none do.
-  when defined(windows): cmpIgnoreCase(a, b) == 0
-  else: a == b
-
-proc seismicAt(state: AppState; path: string): bool =
-  ## Whether `path` names a seismic file the program has open, is opening or
-  ## closing, or lists: what it writes of its own never goes over one
-  ## (Working rules: a loaded file is never changed). On Windows `C:\Data\A.SGY`
-  ## and `c:\data\a.sgy` are one file (`samePath`).
-  let p = canonical(path)
-  result = state.sessions.anyIt(samePath(it.path, p)) or
-    state.opening.anyIt(samePath(it.path, p)) or
-    state.closing.anyIt(samePath(it.path, p)) or state.files.find(p) >= 0 or
-    state.survey.layers.findFile(p) >= 0
-  when defined(windows):
-    result = result or state.files.entries.anyIt(samePath(it.path, p)) or
-      state.survey.layers.layers.anyIt(it.origin == loSurveyFile and samePath(it.path, p))
 
 proc refusedWrite(state: var AppState; cmd: Command; path: string): bool =
   ## Says why `cmd` (an export) writes nothing to `path`, when it may not:
@@ -2409,13 +2339,6 @@ proc refusedExport(state: var AppState; cmd: Command): bool =
   ## `refusedWrite` of the document `cmd` names.
   state.refusedWrite(cmd, cmd.docPath)
 
-func keeps*(origin: CommandOrigin): bool {.inline.} =
-  ## Whether a command from `origin` normally changes what is saved for the
-  ## next run (settings, recent files and folders, window arrangement): a
-  ## window's changes do; an agent's are for the session. Keep-level map
-  ## filters, report and noise options are applied as window changes and are saved.
-  ## Trace edits, file auxiliary marks and Treat as go by the agent's level (`stores`).
-  origin == coWindow
 
 proc takeSettings(state: var AppState; s: sink Settings) =
   ## Makes `s` the settings in effect, noting a change when it is one (as
@@ -2432,12 +2355,6 @@ proc keepSettings(state: var AppState; s: sink Settings) =
     inc state.keptRev
     state.changedAt = getMonoTime()
 
-func stores*(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.inline.} =
-  ## Whether a command from `origin` writes what a save keeps, at `level`.
-  ## A window always does. An agent does only when `admitsKept` says so, so a
-  ## change never is, and a keep is only from keep up. The level does not
-  ## constrain the window. The one test a module outside this file calls.
-  origin == coWindow or admitsKept(level, need)
 
 template commitKept(state: var AppState; origin: CommandOrigin; need: KeepNeed;
     effect, saved: untyped) =
@@ -2521,9 +2438,6 @@ template change(state: var AppState; by: CommandOrigin; s, edit: untyped) =
     edit
     state.takeSettings(s)
 
-func wantsTemplate(state: AppState): bool =
-  ## Whether a plot leaves out the traces the record's template does not list.
-  state.panels.anyIt(it.layers.len > 0 and it.layers[0].filter.templateOnly)
 
 func templateTraces(state: AppState; k: int): (bool, seq[int], int) =
   ## What the template of the record `panels[k]` shows says of its traces, when its check
@@ -2704,46 +2618,6 @@ proc followHidden(state: var AppState) =
       let want = state.hiddenOf(k, state.sessions[i].path, traces)
       if want != state.panels[k].hidden: state.newSource(k)
 
-func fileHasAuxiliary(state: AppState; file: SessionId): bool =
-  ## Whether `file` holds an auxiliary trace, from the record list's counts.
-  let i = state.findSession(file)
-  if i >= 0:
-    for r in state.sessions[i].records:
-      if r.aux > 0: return true
-  false
-
-func auxEmptyText*(state: AppState; k: int): string =
-  ## What the Aux window says in place of the plot when that record's auxiliary
-  ## traces are not drawn. "" when this is not the Aux window, the layout is not
-  ## known, or traces are drawn.
-  ## The Aux window keeps only auxiliary traces, and the only other traces it
-  ## leaves out are the killed ones when they are hidden. An empty layout of a
-  ## record that has auxiliary traces, with killed traces hidden, is every
-  ## auxiliary trace killed and hidden. A record with none says it has none.
-  result = ""
-  if k < 0 or k >= state.panels.len: return
-  template p: untyped = state.panels[k]
-  if p.role != prAux or not p.laidOut or p.layers.len == 0 or p.layout.traces > 0:
-    return
-  result = "This record has no auxiliary traces."
-  if p.layers[0].source.kind != lsRecord: return
-  let i = state.findSession(p.layers[0].source.file)
-  let g = p.layers[0].source.gather
-  if i >= 0 and g in 0 ..< state.sessions[i].records.len and
-      state.sessions[i].records[g].aux > 0 and state.settings.hideKilled:
-    result = "Every auxiliary trace of this record is killed and hidden."
-
-proc applyRememberedTraces(state: AppState; file: SessionId; filter: var TraceFilter) =
-  ## The Seismic / Aux choice a plot of `file` shows. A file with auxiliary
-  ## traces takes the choice a new plot starts with. A file with none shows
-  ## its seismic traces; the remembered choice is not written here.
-  if state.fileHasAuxiliary(file):
-    filter.seismic = state.settings.plot.seismic
-    filter.auxiliary = state.settings.plot.auxiliary
-  else:
-    filter.seismic = true
-    filter.auxiliary = false
-  filter.templateOnly = state.settings.plot.templateOnly
 
 const SignatureOverlap = 0.45
 
@@ -2869,13 +2743,6 @@ proc show(state: var AppState; panel: PanelId; file: SessionId; gather: int) =
   state.newSource(k)
   if panel == MainPanel: state.followAux()
 
-func gatherKind(state: AppState; layer: Layer): GatherKind =
-  ## The kind of the gather `layer` shows; unknown for none.
-  result = gkUnknown
-  if layer.source.kind == lsRecord:
-    let i = state.findSession(layer.source.file)
-    if i >= 0 and layer.source.gather in 0 ..< state.sessions[i].gathers.len:
-      result = state.sessions[i].gathers[layer.source.gather].kind
 
 func slowDrive*(state: AppState; panel: PanelId): bool =
   ## Whether `panel`'s reads wait long for the drive (`SlowPer64`): it then
@@ -3075,7 +2942,6 @@ proc reorder(state: var AppState; k: int) =
     state.readers[k].sortBy(p.orderGen, p.layers[0].order)
   state.requestView(k)
 
-func usable(x: float64): bool {.inline.} = x > 0 and x < Inf
 
 proc settleGain(state: var AppState; k: int; by: CommandOrigin) =
   ## After a change of display, view or tiles of `panels[k]` (`by` whom: a
@@ -3246,16 +3112,6 @@ proc failed(state: var AppState; path: string) =
 
 func plotsUse(state: AppState; file: SessionId): bool
 
-func spectraUse(state: AppState; file: SessionId): bool =
-  ## Whether a spectrum window is of traces of open file `file`: then
-  ## showing another file in the plot keeps it open (a frozen one, or one
-  ## not yet followed onto the new file).
-  let i = state.findSession(file)
-  if i < 0: return false
-  let s = state.sessions[i]
-  for w in state.spectra:
-    if w.traces.len > 0 and w.traces[0] in s: return true
-  false
 
 proc closeIfUnused(state: var AppState; id: SessionId) =
   ## Closes open file `id` when no panel shows it and no analysis window
@@ -3302,44 +3158,6 @@ proc showReplacing(state: var AppState; k: int; file: SessionId; gather: int) =
     if derived != NoSession: state.closeIfUnused(derived)
     state.closeIfUnused(old)
 
-func gatherOf*(s: Session; trace: int): int =
-  ## The index of the gather of `s` that holds trace `trace`; -1 for none.
-  var (lo, hi) = (0, s.gathers.high)
-  while lo <= hi:
-    let mid = (lo + hi) div 2
-    let g = s.gathers[mid].traces
-    if trace < g.a: hi = mid - 1
-    elif trace > g.b: lo = mid + 1
-    else: return mid
-  -1
-
-func auxPositionOf*(state: AppState; id: int): int =
-  ## The position, from 1, of survey-wide trace `id` among the auxiliary traces of its
-  ## record in file order (the position an auxiliary mark names); 0 for a seismic trace
-  ## or a trace that is in no record.
-  let i = state.findTrace(id)
-  if i < 0: return 0
-  let s = state.sessions[i]
-  let local = id - s.base
-  let f = s.filePtr
-  if f == nil or local notin 0 ..< f[].len or isSeismic(f[].index, local): return 0
-  let g = s.gatherOf(local)
-  if g < 0: return 0
-  for t in max(s.gathers[g].traces.a, 0) .. local:
-    if not isSeismic(f[].index, t): inc result
-
-func fileTrace(s: Session; record, trace: int): int =
-  ## The index in the file of trace `trace` of SEG-D record `record` (as
-  ## parseSEG's diagnostics count them); `trace` itself for a record below
-  ## 1 (SEG-Y, the first record) and when the record is not found.
-  result = trace
-  if record > 0:
-    template e: untyped = s.file.index.entries
-    var (lo, hi) = (0, e.len) # the first entry of the record: records are in file order
-    while lo < hi:
-      let mid = (lo + hi) div 2
-      if int(e[mid].record) < record: lo = mid + 1 else: hi = mid
-    if lo < e.len and int(e[lo].record) == record: result = lo + trace
 
 proc showTrace(state: var AppState; k: int; i: int; trace: int; record = -1) =
   ## Shows the gather of open file `sessions[i]` that holds `trace` (of
@@ -3356,91 +3174,6 @@ proc showTrace(state: var AppState; k: int; i: int; trace: int; record = -1) =
 
 # ---------------------------------------------------------------- linking --
 
-func keysOf(state: AppState; trace: int): (bool, TraceKeys) =
-  ## Survey-wide trace `trace`'s keys as a tile of a panel that shows its
-  ## file carries them (a copy); false when no tile holds it.
-  result = (false, initTraceKeys())
-  let i = state.findTrace(trace)
-  if i < 0: return
-  let t = trace - state.sessions[i].base
-  for k in 0 ..< state.panels.len:
-    if state.shownFile(k) == i:
-      for j in countdown(state.tiles[k].high, 0):
-        template tile: untyped = state.tiles[k][j]
-        for row in 0 ..< min(tile.traces.len, tile.keys.len):
-          if tile.traces[row] == t: return (true, tile.keys[row])
-
-func pointsOfTrace(state: AppState; trace: int): seq[PointRef] =
-  ## Where survey-wide trace `trace` was recorded, in every layer: from its
-  ## keys as a tile carries them, so that a loaded relation file fills the
-  ## stations they lack (`tracePoints`); else as its file's traces layer has
-  ## it. None for -1.
-  if trace < 0: return
-  let (has, keys) = state.keysOf(trace)
-  if has: state.survey.layers.tracePoints(trace, keys) else: state.survey.layers.tracePointsOf(trace)
-
-func stationWords(line, point: float64): string =
-  ## "line 100, point 105".
-  func num(x: float64): string =
-    if x == round(x) and abs(x) < 1e15: $int64(x) else: formatFloat(x, ffDecimal, 2)
-  "line " & num(line) & ", point " & num(point)
-
-func noPointNote(state: AppState): string =
-  ## Why the source or receiver of the trace under the plot's pointer is not
-  ## lit up on the map; "" when both are, or no trace is hovered.
-  template sel: untyped = state.selection
-  if sel.hover < 0: return ""
-  var found: set[PointRole]
-  for p in sel.hoverAt: found.incl p.role
-  if found == {prSource, prReceiver}: return ""
-  let i = state.findTrace(sel.hover)
-  if i < 0: return ""
-  let s = state.sessions[i]
-  let name = "Trace " & $(sel.hover - s.base + 1)
-  var (has, k) = state.keysOf(sel.hover)
-  let seismic = if has: k.isSeismic else: s.file.index.isSeismic(sel.hover - s.base)
-  if not seismic: return name & " is an auxiliary trace: it has no place on the map."
-  let own = state.survey.layers.findTraces(s.id)
-  if own < 0:
-    return name & " is not on the map yet: the positions of " & s.name & " are being read."
-  var surveyFiles, relations = false
-  for j in 0 ..< state.survey.layers.layers.len: # by index: `for l in` copies every layer
-    template l: untyped = state.survey.layers.layers[j]
-    if l.origin == loSurveyFile:
-      surveyFiles = true
-      if l.relationRuns > 0:
-        relations = true
-        if has: discard joinStations(k, l.relations[])
-  var stations: array[PointRole, Station]
-  for r in PointRole:
-    stations[r] = if not has: state.survey.layers.layers[own].stationOf(r, sel.hover - s.base)
-                  elif r == prSource: Station(line: k.srcLine, point: k.srcPoint, index: k.srcIndex)
-                  else: Station(line: k.rcvLine, point: k.rcvPoint, index: k.rcvIndex)
-  let missing = {prSource, prReceiver} - found
-  let unplaced = if relations: ", and the loaded relation file does not name its record " &
-                   "and channel" else: ""
-  proc reason(r: PointRole): string =
-    let st = stations[r]
-    if not st.known: "its header gives neither " & $r & " coordinates nor a " & $r & " station" &
-      unplaced
-    elif surveyFiles: "no loaded survey file has its " & $r & " station (" &
-      stationWords(st.line, st.point) & ")"
-    else: "its header gives no " & $r & " coordinates; load the survey's SPS or SEG P1 files " &
-      "to place it by its station (" & stationWords(st.line, st.point) & ")"
-  if missing.card == 2:
-    let (a, b) = (stations[prSource], stations[prReceiver])
-    let why = if not (a.known or b.known): "its headers give neither coordinates nor stations" &
-                unplaced
-              elif a.known and b.known and surveyFiles: "no loaded survey file has its stations " &
-                "(source " & stationWords(a.line, a.point) & "; receiver " &
-                stationWords(b.line, b.point) & ")"
-              elif a.known and b.known: "its headers give no coordinates; load the survey's SPS " &
-                "or SEG P1 files to place it by its stations"
-              else: reason(prSource) & "; " & reason(prReceiver)
-    result = name & " is not on the map: " & why & "."
-  else:
-    for r in missing:
-      result = name & "'s " & $r & " is not on the map: " & reason(r) & "."
 
 func noTraceNote(state: AppState): string =
   ## Why no trace lights up in the plot for the points under the map's
@@ -3506,10 +3239,6 @@ proc relink(state: var AppState) =
   state.linked = (state.survey.layers.revision, sel.revision, state.survey.loading.len,
       sel.activeGather)
 
-func stepsText(p: Pipeline): string =
-  ## A pipeline's steps and their parameters, as text, to compare (a step
-  ## has no `==`): another step or parameter is another text; "" for none.
-  for op in p: result.add $op & ";"
 
 proc followInspect(state: var AppState) =
   ## After every change: the traces the Headers window's Trace tab is about
@@ -3731,87 +3460,6 @@ proc spectrumReaderFor(state: var AppState; path: string): lent SpectrumReader =
     state.spectrumReader = newSpectrumReader(state.inbox.poster, state.jobs.holdRelease)
   state.spectrumReader
 
-proc spectrumAsked*(state: AppState): tuple[path: string; session: int] =
-  ## The path and session of the newest spectrum request; ("", -1) when none
-  ## was asked, or the reader was never started.
-  if state.spectrumReader.isNil: return ("", -1)
-  state.spectrumReader.asked
-
-func spectrumFilters(p: Panel): Processing =
-  ## The filters a spectrum of `p`'s traces is processed with: its layer
-  ## 0's, shown raw or not (the two curves compare), with whether its
-  ## auxiliary traces go through them. The spectrum's reader makes them for
-  ## the traces' own interval.
-  result = p.layers[0].processing
-  result.raw = false
-
-func shownKinds*(state: AppState; p: Panel): (int, int) =
-  ## The seismic and the auxiliary traces `p` shows: its positions, so as
-  ## its reader laid them out (the trace filter, killed traces hidden);
-  ## (0, 0) while it is not laid out or shows no file. Reads the file's
-  ## index only.
-  result = (0, 0)
-  if p.layers.len > 0 and p.laidOut and p.shown.len == p.layout.traces:
-    let i = state.findSession(p.layers[0].source.file)
-    if i >= 0:
-      let f = state.sessions[i].filePtr
-      for t in p.shown:
-        if t in 0 ..< f[].len:
-          if isSeismic(f[].index, t): inc result[0] else: inc result[1]
-
-func filterReach*(state: AppState; p: Panel): FilterReach =
-  ## Which of the traces `p` shows its filters reach (`Processing.reach`):
-  ## `frNoTrace` when they are all auxiliary and the Aux toggle is off.
-  if p.layers.len == 0: return frNone
-  let (seismic, aux) = state.shownKinds(p)
-  p.layers[0].processing.reach(seismic, aux)
-
-func filtersText(pr: Processing): string =
-  ## `pr` in words; "" for no filter.
-  if pr.hasFilters: pr.describe else: ""
-
-func recordText(s: Session; trace: int): string =
-  ## The record trace `trace` (in the file) is in, as the windows name it:
-  ## "FFID 151", or "record 3" when its FFID is not known.
-  let g = s.gatherOf(trace)
-  if g < 0 or g >= s.records.len: ""
-  elif abs(s.records[g].record) < 1e15: "FFID " & $int64(s.records[g].record)
-  else: "record " & $(g + 1)
-
-func editsStamp(state: AppState; e: FileEdits): int =
-  ## What a window compares to see that the edits or the project's trace rules moved: the
-  ## file's edits' revision with the rules' revision above it.
-  e.revision + (state.rulesRevision shl 32)
-
-func ownKeyOf(e: FileEdits; traces: openArray[int]; rulesRev = 0): string =
-  ## The own filters of `traces`, which of them are reversed on their own,
-  ## their time shifts, and whether every trace is reversed, as a key: a
-  ## change of one asks a spectrum or an analysis again. Reverse-all is one
-  ## mark, not a list of every trace.
-  if e.allReversed: result.add "all;"
-  if rulesRev > 0: result.add "rules:" & $rulesRev & ";" # (a rule's edit is not in `e`)
-  for t in traces:
-    let (has, f) = e.ownOf(t)
-    if has: result.add $t & ":" & $f.place & ":" & $f.spec & ";"
-    if e.has(teReversed, t): result.add $t & ":r;"
-    if e.has(teExcluded, t): result.add $t & ":e;"
-    let ms = e.shiftOf(t)
-    if ms != 0.0: result.add $t & ":s:" & $ms & ";"
-
-func pilotKeyOf(e: FileEdits; trace: int): string =
-  ## What a pilot taken by a rule depends on in its trace's edits: its own reversal
-  ## and its time shift, nothing the plot decides.
-  if e.has(teReversed, trace): result.add "r;"
-  let ms = e.shiftOf(trace)
-  if ms != 0.0: result.add "s:" & $ms & ";"
-
-func spanOf(traces: openArray[int]): Slice[int] =
-  ## The smallest range holding `traces` (empty for none).
-  if traces.len == 0: return 0 .. -1
-  result = traces[0] .. traces[0]
-  for t in traces:
-    if t < result.a: result.a = t
-    if t > result.b: result.b = t
 
 proc effectiveOfTraces(state: AppState; i: int; traces: openArray[int]): EffectiveEdits =
   ## The effective edits (the file's own with the project's rules) of the range that holds
@@ -3832,12 +3480,6 @@ proc reversedOf(state: AppState; i: int; traces: openArray[int]): seq[int] =
     if (eff.reversed.binarySearch(t) >= 0) != all: result.add t
   result.sort()
 
-func shiftsOfTraces(e: FileEdits; traces: openArray[int]): seq[ShiftEntry] =
-  ## The time shifts of `traces`, ascending. Empty when none is shifted.
-  if traces.len == 0: return
-  let span = spanOf(traces)
-  for s in e.shiftsIn(span):
-    if s.trace in traces: result.add s
 
 proc ownOfTraces(state: AppState; i: int; traces: openArray[int]): seq[FilterEntry] =
   ## The own filters of `traces` as the readers of the plot's filters need them,
@@ -3847,22 +3489,6 @@ proc ownOfTraces(state: AppState; i: int; traces: openArray[int]): seq[FilterEnt
   for f in state.effectiveOfTraces(i, traces).own:
     if f.trace in traces: result.add f
 
-proc pilotOfRecord(s: Session; g: int; rule: PilotRule; e: FileEdits;
-    rules: TraceRules): tuple[trace: int;
-    record, problem: string] =
-  ## The trace of file `s` that `rule` takes from its gather `g` (the record):
-  ## its index in the file and the record's name; else a `problem` saying what
-  ## the record lacks, or that the trace is killed or marked dead (`e`: the
-  ## file's edits; `rules`: the project's). Reads the keys already held, never the file.
-  result.trace = -1
-  if g notin 0 ..< s.gathers.len:
-    result.problem = "There is no record on show."
-    return
-  let span = s.gathers[g].traces
-  result.record = s.recordText(span.a)
-  let picked = pilotInSpan(s.filePtr, span, result.record, rule, e, rules)
-  result.trace = picked.trace
-  result.problem = picked.problem
 
 func killedOf(state: AppState; i: int; e: FileEdits; traces: openArray[int]): seq[int] =
   ## Those of `traces` (file indices of `sessions[i]`) killed in `e` or by a project rule,
@@ -3871,9 +3497,6 @@ func killedOf(state: AppState; i: int; e: FileEdits; traces: openArray[int]): se
   for t in traces:
     if e.has(teKilled, t) or state.traceKilled(i, t): result.add t
 
-func axisT0Of(state: AppState; k: int): float64 =
-  ## The time of sample 0 on the time axis of `panels[k]` (NaN until it is laid out).
-  if k >= 0 and state.panels[k].laidOut: state.panels[k].layout.t0Ms else: NaN
 
 proc askSpectrum(state: var AppState; w: int; i: int; traces: seq[int];
     window: (float64, float64); processing: Processing): bool =
@@ -3908,43 +3531,6 @@ proc askSpectrum(state: var AppState; w: int; i: int; traces: seq[int];
     fromMs: window[0], toMs: window[1], axisT0Ms: axisT0, processing: processing)
   true
 
-func spread(list: var seq[int]; samples: int) =
-  ## `list` (ascending) cut to the traces a spectrum takes of traces of
-  ## `samples` samples (`spectrumTraces`), spread evenly over it.
-  let most = spectrumTraces(samples)
-  if list.len > most:
-    var kept = newSeq[int]()
-    for j in evenly(list.len, most): kept.add list[j]
-    list = kept
-
-func liveTraces(state: AppState; k, i: int): (seq[int], SpectrumOf, int) =
-  ## What a spectrum that follows the plot is of: the selected traces of the
-  ## record `panels[k]` shows (`sessions[i]`), else the traces in its view;
-  ## at most what a spectrum takes (`spectrumTraces`), spread evenly;
-  ## indices in the file, ascending; and how many were chosen. A selection
-  ## in another record is not this record's.
-  template p: untyped = state.panels[k]
-  let s = state.sessions[i]
-  var list: seq[int]
-  var chosen = soNothing
-  if state.selection.anySelected:
-    var order: seq[int] = @[]
-    if p.shown.len > 0: order = p.shown
-    elif p.layers.len > 0:
-      let g = p.layers[0].source.gather
-      if g in 0 ..< s.gathers.len:
-        for t in s.gathers[g].traces: order.add t
-    for t in order:
-      if s.base + t in state.selection.selected: list.add t
-    if list.len > 0: chosen = soSelection
-  if list.len == 0 and p.laidOut and p.shown.len == p.layout.traces:
-    let vis = visiblePositions(p.layout, p.view)
-    for pos in vis: list.add p.shown[pos]
-    if list.len > 0: chosen = soVisible
-  list.sort()
-  let count = list.len
-  list.spread(p.layout.samples)
-  (list, chosen, count)
 
 proc askAgain(state: var AppState; w: int): bool =
   ## FFT window `spectra[w]` asked again for its traces over its time, with
@@ -3962,12 +3548,6 @@ proc askAgain(state: var AppState; w: int): bool =
     if t in s: traces.add t - s.base
   state.askSpectrum(w, i, traces, window, sw.processing)
 
-func sameFollow(a, b: LiveKey): bool =
-  ## Whether two follow keys are the same request. A window whose time is
-  ## not a number compares equal to another (both are the whole trace).
-  a.session == b.session and a.traces == b.traces and a.processing == b.processing and
-    a.killed == b.killed and a.own == b.own and
-    (a.window == b.window or (a.window[0].isNaN and b.window[0].isNaN))
 
 func killedNow(state: AppState; sw: SpectrumWindow): (bool, seq[int], int) =
   ## Whether the kills among FFT window `sw`'s traces changed since it
@@ -4071,7 +3651,7 @@ proc openSpectrum(state: var AppState; cmd: Command) =
   traces.sort()
   traces = deduplicate(traces, isSorted = true)
   let count = traces.len
-  traces.spread(state.panels[k].layout.samples)
+  readSpectra.spread(traces, state.panels[k].layout.samples)
   if traces.len == 0 and ids.len == 0:
     # nothing selected: the window opens saying what to click, and the selection fills it
     template p: untyped = state.panels[k]
@@ -4219,23 +3799,6 @@ proc showPoints(state: var AppState; cmd: Command) =
   if state.shownFile(k) != i: state.showReplacing(k, s.id, g)
   else: state.show(MainPanel, s.id, g)
 
-func shotRowsChosen*(state: AppState): lent ShotRows {.inline.} =
-  ## The rows chosen in the shot table, from the map or the grid; `log` is -1 for none.
-  state.shotRows
-
-func shotIndexOf*(state: AppState; log: int): typeof(state.follow.indexOf(0)) {.inline.} =
-  ## The lookup of loaded shot log `log` (by time, station and file number), or nil while it is
-  ## not built.
-  state.follow.indexOf(log)
-
-func hoveredShotRows*(state: AppState; log: int): seq[int] =
-  ## The rows of loaded shot log `log` at the map points under the pointer, each once.
-  for p in state.selection.hoverPoints:
-    let i = state.survey.layers.find(p.layer)
-    if i >= 0 and state.survey.layers.layers[i].origin == loShotLog and
-        state.survey.layers.layers[i].shotLog == log:
-      for row in state.survey.layers.layers[i].rowsAtPoint(p.point, state.follow.indexOf(log)):
-        if row notin result: result.add row
 
 proc showShotTraces(state: var AppState; k: int; found: seq[int]) =
   ## The main panel `k` shows the record that holds the first of survey-wide traces `found`
@@ -4250,15 +3813,6 @@ proc showShotTraces(state: var AppState; k: int; found: seq[int]) =
     if state.shownFile(k) != i: state.showReplacing(k, state.sessions[i].id, g)
     else: state.show(MainPanel, state.sessions[i].id, g)
 
-func shotTraceKey(state: AppState; i: int): tuple[session, keys, log, revision: int] =
-  ## What a map of the traces of `sessions[i]` against the shot table is for.
-  (int(state.sessions[i].id), state.sessions[i].keysRevision, ShotTableLogId,
-    int(state.shotTable.revision))
-
-func shownGather(state: AppState; k: int): tuple[file, gather: int] =
-  ## The file (its session id) and the gather panel `k` shows; (-1, -1) for none.
-  let i = state.shownFile(k)
-  if i < 0: (-1, -1) else: (int(state.sessions[i].id), state.panels[k].layers[0].source.gather)
 
 proc stopShotTraces(state: var AppState) =
   ## Lets go of the map of traces, and of the job that makes one.

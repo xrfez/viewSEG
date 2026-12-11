@@ -3,7 +3,8 @@
 
 import std/importutils
 import std/[math, monotimes, os]
-import ../[filesystem, inbox, jobs, layouts, leapfile, persist, project, windowbook]
+import ../[agentlevels, command, filesystem, inbox, jobs, layouts, leapfile, persist,
+  project, windowbook]
 import ../app/[messagefile, shottable]
 import ../appstate
 
@@ -103,3 +104,24 @@ func saveSerial*(state: AppState; doc: SavedDoc): int {.inline.} =
 func savePending*(state: AppState; doc: SavedDoc): bool {.inline.} =
   ## Whether a save of `doc` was handed to the disk thread and its outcome has not come in.
   state.saves[doc].inFlight
+
+func needsKeepWords*(level: AgentLevel): string =
+  ## What an agent below keep is told. `admit` cannot be called here: that
+  ## module imports this one.
+  "It needs keep; this run is at " & agentLevelWord(level) &
+    ". The user raises it in Settings > Agent"
+
+func keeps*(origin: CommandOrigin): bool {.inline.} =
+  ## Whether a command from `origin` normally changes what is saved for the
+  ## next run (settings, recent files and folders, window arrangement): a
+  ## window's changes do; an agent's are for the session. Keep-level map
+  ## filters, report and noise options are applied as window changes and are saved.
+  ## Trace edits, file auxiliary marks and Treat as go by the agent's level (`stores`).
+  origin == coWindow
+
+func stores*(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.inline.} =
+  ## Whether a command from `origin` writes what a save keeps, at `level`.
+  ## A window always does. An agent does only when `admitsKept` says so, so a
+  ## change never is, and a keep is only from keep up. The level does not
+  ## constrain the window. The one test a module outside this file calls.
+  origin == coWindow or admitsKept(level, need)

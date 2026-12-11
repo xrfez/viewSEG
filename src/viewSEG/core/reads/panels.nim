@@ -12,6 +12,10 @@ import ../[compare, coordreport, filelist, firstbreaks, inspector, jobs, join, l
   survey, tracerules, watch]
 import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
   surveystate]
+from ../correlatejobs import pilotInSpan
+from ../edits import FileEdits
+from ../references import PilotRule
+from ../shotselect import ShotRows, rowsAtPoint
 import ../appstate
 
 privateAccess(AppState)
@@ -491,3 +495,154 @@ func guidedIndex*(state: AppState; k: int): tuple[exact, other: int] =
       if b.key.guide == guide:
         if result.exact < 0: result.exact = i
       elif b.state == bkDone and result.other < 0: result.other = i
+
+func surveyMatchable*(state: AppState): bool =
+  ## Whether a file can still be matched to the project's survey. Station
+  ## moves do not wait for a survey that failed to be restored.
+  state.project.dir.len > 0 and state.project.doc.hasSurvey and
+    state.project.survey != srFailed
+
+func wantsTemplate*(state: AppState): bool =
+  ## Whether a plot leaves out the traces the record's template does not list.
+  state.panels.anyIt(it.layers.len > 0 and it.layers[0].filter.templateOnly)
+
+func fileHasAuxiliary(state: AppState; file: SessionId): bool =
+  ## Whether `file` holds an auxiliary trace, from the record list's counts.
+  let i = state.findSession(file)
+  if i >= 0:
+    for r in state.sessions[i].records:
+      if r.aux > 0: return true
+  false
+
+func auxEmptyText*(state: AppState; k: int): string =
+  ## What the Aux window says in place of the plot when that record's auxiliary
+  ## traces are not drawn. "" when this is not the Aux window, the layout is not
+  ## known, or traces are drawn.
+  ## The Aux window keeps only auxiliary traces, and the only other traces it
+  ## leaves out are the killed ones when they are hidden. An empty layout of a
+  ## record that has auxiliary traces, with killed traces hidden, is every
+  ## auxiliary trace killed and hidden. A record with none says it has none.
+  result = ""
+  if k < 0 or k >= state.panels.len: return
+  template p: untyped = state.panels[k]
+  if p.role != prAux or not p.laidOut or p.layers.len == 0 or p.layout.traces > 0:
+    return
+  result = "This record has no auxiliary traces."
+  if p.layers[0].source.kind != lsRecord: return
+  let i = state.findSession(p.layers[0].source.file)
+  let g = p.layers[0].source.gather
+  if i >= 0 and g in 0 ..< state.sessions[i].records.len and
+      state.sessions[i].records[g].aux > 0 and state.settings.hideKilled:
+    result = "Every auxiliary trace of this record is killed and hidden."
+
+proc applyRememberedTraces*(state: AppState; file: SessionId; filter: var TraceFilter) =
+  ## The Seismic / Aux choice a plot of `file` shows. A file with auxiliary
+  ## traces takes the choice a new plot starts with. A file with none shows
+  ## its seismic traces; the remembered choice is not written here.
+  if state.fileHasAuxiliary(file):
+    filter.seismic = state.settings.plot.seismic
+    filter.auxiliary = state.settings.plot.auxiliary
+  else:
+    filter.seismic = true
+    filter.auxiliary = false
+  filter.templateOnly = state.settings.plot.templateOnly
+
+func gatherKind*(state: AppState; layer: Layer): GatherKind =
+  ## The kind of the gather `layer` shows; unknown for none.
+  result = gkUnknown
+  if layer.source.kind == lsRecord:
+    let i = state.findSession(layer.source.file)
+    if i >= 0 and layer.source.gather in 0 ..< state.sessions[i].gathers.len:
+      result = state.sessions[i].gathers[layer.source.gather].kind
+
+func gatherOf*(s: Session; trace: int): int =
+  ## The index of the gather of `s` that holds trace `trace`; -1 for none.
+  var (lo, hi) = (0, s.gathers.high)
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    let g = s.gathers[mid].traces
+    if trace < g.a: hi = mid - 1
+    elif trace > g.b: lo = mid + 1
+    else: return mid
+  -1
+
+func auxPositionOf*(state: AppState; id: int): int =
+  ## The position, from 1, of survey-wide trace `id` among the auxiliary traces of its
+  ## record in file order (the position an auxiliary mark names); 0 for a seismic trace
+  ## or a trace that is in no record.
+  let i = state.findTrace(id)
+  if i < 0: return 0
+  let s = state.sessions[i]
+  let local = id - s.base
+  let f = s.filePtr
+  if f == nil or local notin 0 ..< f[].len or isSeismic(f[].index, local): return 0
+  let g = s.gatherOf(local)
+  if g < 0: return 0
+  for t in max(s.gathers[g].traces.a, 0) .. local:
+    if not isSeismic(f[].index, t): inc result
+
+func fileTrace*(s: Session; record, trace: int): int =
+  ## The index in the file of trace `trace` of SEG-D record `record` (as
+  ## parseSEG's diagnostics count them); `trace` itself for a record below
+  ## 1 (SEG-Y, the first record) and when the record is not found.
+  result = trace
+  if record > 0:
+    template e: untyped = s.file.index.entries
+    var (lo, hi) = (0, e.len) # the first entry of the record: records are in file order
+    while lo < hi:
+      let mid = (lo + hi) div 2
+      if int(e[mid].record) < record: lo = mid + 1 else: hi = mid
+    if lo < e.len and int(e[lo].record) == record: result = lo + trace
+
+func recordText*(s: Session; trace: int): string =
+  ## The record trace `trace` (in the file) is in, as the windows name it:
+  ## "FFID 151", or "record 3" when its FFID is not known.
+  let g = s.gatherOf(trace)
+  if g < 0 or g >= s.records.len: ""
+  elif abs(s.records[g].record) < 1e15: "FFID " & $int64(s.records[g].record)
+  else: "record " & $(g + 1)
+
+proc pilotOfRecord*(s: Session; g: int; rule: PilotRule; e: FileEdits;
+    rules: TraceRules): tuple[trace: int;
+    record, problem: string] =
+  ## The trace of file `s` that `rule` takes from its gather `g` (the record):
+  ## its index in the file and the record's name; else a `problem` saying what
+  ## the record lacks, or that the trace is killed or marked dead (`e`: the
+  ## file's edits; `rules`: the project's). Reads the keys already held, never the file.
+  result.trace = -1
+  if g notin 0 ..< s.gathers.len:
+    result.problem = "There is no record on show."
+    return
+  let span = s.gathers[g].traces
+  result.record = s.recordText(span.a)
+  let picked = pilotInSpan(s.filePtr, span, result.record, rule, e, rules)
+  result.trace = picked.trace
+  result.problem = picked.problem
+
+func shotRowsChosen*(state: AppState): lent ShotRows {.inline.} =
+  ## The rows chosen in the shot table, from the map or the grid; `log` is -1 for none.
+  state.shotRows
+
+func shotIndexOf*(state: AppState; log: int): typeof(state.follow.indexOf(0)) {.inline.} =
+  ## The lookup of loaded shot log `log` (by time, station and file number), or nil while it is
+  ## not built.
+  state.follow.indexOf(log)
+
+func hoveredShotRows*(state: AppState; log: int): seq[int] =
+  ## The rows of loaded shot log `log` at the map points under the pointer, each once.
+  for p in state.selection.hoverPoints:
+    let i = state.survey.layers.find(p.layer)
+    if i >= 0 and state.survey.layers.layers[i].origin == loShotLog and
+        state.survey.layers.layers[i].shotLog == log:
+      for row in state.survey.layers.layers[i].rowsAtPoint(p.point, state.follow.indexOf(log)):
+        if row notin result: result.add row
+
+func shotTraceKey*(state: AppState; i: int): tuple[session, keys, log, revision: int] =
+  ## What a map of the traces of `sessions[i]` against the shot table is for.
+  (int(state.sessions[i].id), state.sessions[i].keysRevision, ShotTableLogId,
+    int(state.shotTable.revision))
+
+func shownGather*(state: AppState; k: int): tuple[file, gather: int] =
+  ## The file (its session id) and the gather panel `k` shows; (-1, -1) for none.
+  let i = state.shownFile(k)
+  if i < 0: (-1, -1) else: (int(state.sessions[i].id), state.panels[k].layers[0].source.gather)
