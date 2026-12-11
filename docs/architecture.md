@@ -65,25 +65,37 @@ job's survey and refs, the kept join, the map copies kept in step with the recor
 the shot table's sort step write, so they stay in `core/state`.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
-It also reads whether a command keeps or stores what is saved, and what an agent below keep
-is told.
+It also reads whether a command keeps or stores what is saved, what an agent below keep
+is told, which survey layer holds O records, which copy the program made, and the made-survey
+folder.
 `core/reads/files.nim` reads file memory as the windows show it: the records database (its
 status, path and access, whether an import or a backup runs, what is not written yet), the
 list sync, the reference archive, correlation and the reference index ask, the open refusals,
 remembered files, treats and their pending parts, the folder copy's words, and a path made
-canonical, including whether it names a seismic file already open or listed.
+canonical, including whether it names a seismic file already open or listed. It also reads
+which gather a trace is in, the record a trace belongs to, and the pilot a rule takes from a
+record.
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow
 queries, joins and their units, own headers, spreads, shots, record QC and first breaks,
-which gather a trace is in, and whether a plot keeps the record's template.
-`core/reads/helpers.nim` turns a count into words and says whether a number is finite and
-above zero. It reads no field of the application state.
+whether a plot keeps the record's template, and the length and
+offset units a survey layer, a break and a station move are shown in.
+`core/reads/helpers.nim` turns a count into words, says whether a number is finite and
+above zero, and says what of the survey files named to a join is on the map.
 `core/reads/linking.nim` reads a trace's survey keys and station words, why a hovered point
 is not lit on the map, and a pipeline's steps as text.
 `core/reads/spectra.nim` reads spectrum windows, the filters a plot shows, the traces a
 following spectrum is of and how they are spread over it, and the edit keys a spectrum is
 asked again for.
+`core/reads/survey.nim` reads what the survey, its joins and the map show: derived receivers,
+relations, spreads, copies and places, vendor folders, the leave ask, first-break filters,
+and the keys an open file holds.
+`core/reads/project.nim` reads what a project window shows of the open project and of how
+this run was started: the records page, relaunch, grid folders, output catalogs, own
+position, and whether the project can be written.
+Plot and vibrator reads that call parseSEG's map readers stay in `core/stateplots.nim`:
+`core/reads/` is scanned as UI-thread code, and that scan forbids those calls.
 `core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
