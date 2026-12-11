@@ -60,6 +60,10 @@ const
     ("core/app/shotimport", "core/app/shotcalls"),
     ("core/app/shotimport", "core/app/shottable"),
     ("core/app/shottable", "core/app/shotcalls"),
+    ("core/app/surveystate", "core/app/joinreports"),
+    ("core/app/surveystate", "core/app/shottable"),
+    ("core/app/surveystate", "core/app/surveycount"),
+    ("core/app/surveystate", "core/app/surveywork"),
     ("core/app/surveywork", "core/app/surveygrids")]
   AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
@@ -68,7 +72,7 @@ const
     ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
     ("takeSurvey", 137), ("carryOver", 70), ("startCorrelate", 63), ("adopt", 142),
-    ("startJoin", 99), ("finishImport", 75), ("endJoin", 82), ("takeOpened", 226),
+    ("startJoin", 99), ("finishImport", 76), ("endJoin", 82), ("takeOpened", 226),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("refreshAround", 67), ("followFirstBreaks", 86), ("onFinished", 194),
     ("showPath", 65), ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
@@ -153,15 +157,25 @@ const
       "edited asked why"),
     ("shottable.CatalogueEdit",
       "why refused shot column before"),
+    ("surveystate.SurveyHolds",
+      "held left pins pinsLeft joined joinedFrom"),
+    ("surveystate.Loading",
+      "job path session order"),
+    ("surveystate.Joining",
+      "job step session loads added orders replaced checkLater waits outcome words path " &
+      "name files options units geometry relations reused plan survey joined revision " &
+      "movesTouched movesCount held paused auto carried by"),
+    ("surveystate.Joined",
+      "session files options units plan survey words geometry relations"),
+    ("surveystate.SurveyState",
+      "layers loading droppedLoads loadSerial checking leftChecks joining joins joinReports " &
+      "batchSurvey qcHeld loadNamed saidPositions surveyLeave surveyDbJobs surveyCount"),
     ("surveywork.SurveyImport",
       "options units notes"),
     ("surveywork.SurveyKeep",
       "files resume before importData grids madePath sources mapOnly update")]
   # Every loose field of `AppState`, by the group of fields it belongs to. Shrinks only.
   OwnerOf = [
-    ("survey",
-      "survey loading droppedLoads loadSerial checking leftChecks joining joins batchSurvey " &
-      "qcHeld loadNamed saidPositions surveyDbJobs"),
     ("crs",
       "underlays underlayNext gridDirs"),
     ("lifecycle",
