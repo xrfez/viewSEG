@@ -8,9 +8,9 @@
 ## A project that cannot write its database (read-only, or the database is not open) keeps
 ## no table: an import then fills a table for this run only
 ## (`holdSessionTable`), made in memory from the staged file on a worker. The worker
-## reads that file through its address; the caller keeps it alive and unchanged until
-## the work is back. The same view the grid, the map and the SPS export read. Nothing is
-## written; a load from a database
+## reaches that file and the sink it fills through their addresses; the caller keeps both
+## alive, and the file unchanged, until the work is back. The same view the grid, the map
+## and the SPS export read. Nothing is written; a load from a database
 ## does not replace it, and it goes with the view when the project or its database
 ## changes. It is not edited (`SessionNotEdited`).
 ##
@@ -49,11 +49,14 @@ type
     index*: ref ShotIndex ## `buildShotIndex` of `view`, for follow
     layer*: ref SurveyLayer ## the shots with a position; nil when none has one
 
-  ShotTableSink* = ref object
-    ## Filled by the load job; read once it has ended.
+  ShotTableSinkObj* = object of RootObj
+    ## Filled by the load job; read once it has ended. A table for this run only is
+    ## filled through its address: its submitter keeps the sink alive until that job's
+    ## work is back (`holdSessionTable`).
     table*: ref ShotTableView
-    why*: string              ## the store's words when it could not be read
+    why*: string ## the store's words when it could not be read
     left*: seq[ShotDuplicate] ## a table for this run only: the rows its file repeated
+  ShotTableSink* = ref ShotTableSinkObj
 
   ShotStep* = object
     ## One cell edit that can be taken back: the shot by its stable id, the column by
@@ -351,29 +354,32 @@ proc sessionTable(input: ShotInput; revision: int64; left: var seq[ShotDuplicate
     result.ids.add int64(result.ids.len + 1)
 
 proc sessionTableWork(input: ref ShotInput; revision: int64; sink: ShotTableSink): JobWork =
-  ## Makes the view of `input` as a table for this run only. `input` is read through
-  ## its address: the caller keeps that object alive and does not change it until the
-  ## work is back. Sends nothing when cancelled before it starts.
+  ## Makes the view of `input` as a table for this run only, into `sink`. Both are
+  ## reached through their addresses: the caller keeps them alive, and `input`
+  ## unchanged, until the work is back. Sends nothing when cancelled before it starts.
   let rows = addr input[]
+  let into = addr sink[]
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled: return
     var table: ref ShotTableView
     new table
-    table[] = toShotTableView(sessionTable(rows[], revision, sink.left))
-    sink.table = table
+    table[] = toShotTableView(sessionTable(rows[], revision, into.left))
+    into.table = table
 
-proc holdSessionTable*(t: var ShotTable; jobs: Jobs; input: ref ShotInput): JobId =
+proc holdSessionTable*(t: var ShotTable; jobs: Jobs; input: ref ShotInput;
+    sink: ShotTableSink): JobId =
   ## Fills the table for this run only from an import no database takes (`input`, the
-  ## staged file, not nil): its view replaces the one in force when the job ends, and
-  ## the edit history goes. Nothing is written. The caller keeps `input` alive and does
-  ## not change it until the returned job's work is back: the work reads it through its
-  ## address and holds no `ref` of it.
+  ## staged file, not nil) into `sink` (a new one, not nil): its view replaces the one in
+  ## force when the job ends, and the edit history goes. Nothing is written. The caller
+  ## keeps `input` and `sink` alive, and `input` unchanged, until the returned job's work
+  ## is back (`holdRef`): the work reaches both through their addresses and holds no
+  ## `ref` of either.
   if t.job != NoJob: discard jobs.cancel(t.job)
   t.again = false
   t.session = true
   t.clearShotHistory()
   let revision = (if t.current == nil: 0'i64 else: t.current.revision) + 1
-  t.sink = ShotTableSink()
+  t.sink = sink
   t.job = jobs.submit(JobSpec(title: "Show the shot log for this run", lane: jlBackground,
     auto: true), sessionTableWork(input, revision, t.sink))
   t.job
