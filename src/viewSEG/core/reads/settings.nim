@@ -108,8 +108,8 @@ func savePending*(state: AppState; doc: SavedDoc): bool {.inline.} =
   state.saves[doc].inFlight
 
 func needsKeepWords*(level: AgentLevel): string =
-  ## What an agent below keep is told. `admit` cannot be called here: that
-  ## module imports this one.
+  ## What an agent below keep is told: the command needs keep, the level this run is at,
+  ## and where the user raises it. `core/state` refuses commands with it.
   "It needs keep; this run is at " & agentLevelWord(level) &
     ". The user raises it in Settings > Agent"
 
@@ -125,5 +125,5 @@ func stores*(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.i
   ## Whether a command from `origin` writes what a save keeps, at `level`.
   ## A window always does. An agent does only when `admitsKept` says so, so a
   ## change never is, and a keep is only from keep up. The level does not
-  ## constrain the window. The one test a module outside this file calls.
+  ## constrain the window. `core/state` and `core/stateplots` call it.
   origin == coWindow or admitsKept(level, need)
