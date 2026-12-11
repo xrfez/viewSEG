@@ -61,8 +61,8 @@ not import `core/state`, `ui` or `remote`; a `core/app` module imports no read, 
 `core/appstate.nim` or other `core/app` module, `core/appstate.nim` no read or flow, a read
 no flow and a flow no other flow, except for the pairs the test lists. No file in
 `core/reads/` or `core/flows/` is over 1,500 lines. Each routine of `core/state.nim`, and of
-a file it includes, over 60 lines is listed with its length, so a change of length shows in
-the diff.
+a file it includes, of 60 lines or more is listed with its length, so a change of length
+shows in the diff.
 
 ## Rules that keep the toolkit replaceable
 

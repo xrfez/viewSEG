@@ -17,8 +17,8 @@
 ##   `appstate`, reads, flows nor another `core/app` module; `appstate` no reads or flows;
 ##   reads no flows; a flow no other flow. `AllowedImports` names the pairs let through.
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
-## - `LongRoutines` names every routine of `core/state.nim` over `MaxLines` lines, with its
-##   exact length. `IncludedLong` names the same for every file that `include` pulls into
+## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
+##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
 ##   `state.nim`, with the file. One that is new, longer, shorter or gone fails, so a change
 ##   in length shows in the diff.
 ##
@@ -36,7 +36,8 @@
 ##
 ## Seen to fail: each check of the rules, removed alone, failed its block, on the sources or
 ## on the made-up text of the self-tests below. Dropping the read of a routine under a
-## top-level `when` left `underWhen` unmeasured (`routineUnderWhenIsMeasured`).
+## top-level `when` left `underWhen` unmeasured (`routineUnderWhenIsMeasured`). Counting only
+## past `MaxLines` left a routine of exactly `MaxLines` unlisted (`exact`).
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -61,7 +62,7 @@ const
     ("core/app/shottable", "core/app/shotcalls"),
     ("core/app/surveywork", "core/app/surveygrids")]
   AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
-  # The routines of core/state.nim over `MaxLines` lines, each with its length.
+  # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 107), ("newSource", 64), ("show", 79), ("requestView", 102), ("closeSession", 99),
     ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
@@ -70,10 +71,11 @@ const
     ("startJoin", 99), ("finishImport", 75), ("endJoin", 82), ("takeOpened", 226),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("refreshAround", 67), ("followFirstBreaks", 86), ("onFinished", 194),
-    ("showPath", 65), ("takeWatched", 62), ("editTraces", 114), ("namePattern", 84),
-    ("outputText", 81), ("sensorCommand", 69), ("stationMove", 77), ("traceRuleCommand", 77),
-    ("outputBinary", 81), ("stepTrace", 61), ("takeReferences", 89), ("treatAs", 67),
-    ("applyCmdDisplay", 67), ("applyCommand", 296), ("drainInbox", 252)]
+    ("showPath", 65), ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
+    ("namePattern", 84), ("outputText", 81), ("sensorCommand", 69), ("stationMove", 77),
+    ("traceRuleCommand", 77), ("outputBinary", 81), ("stepTrace", 61),
+    ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 296),
+    ("drainInbox", 252)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong = [
     ("core/stateplots.nim", "chosenReferenceFor", 64),
@@ -608,7 +610,7 @@ func routineProblems(found, listed: openArray[(string, int)]; limit: int;
   result = @[]
   var now, before: OrderedTable[string, seq[int]]
   for (name, length) in found:
-    if length > limit:
+    if length >= limit:
       now.mgetOrPut(name, @[]).add length
   for (name, length) in listed:
     before.mgetOrPut(name, @[]).add length
@@ -620,7 +622,7 @@ func routineProblems(found, listed: openArray[(string, int)]; limit: int;
         Question & " If it must stay, write the new length in " & listName & "."
   for name in before.keys:
     if name notin now:
-      result.add "`" & name & "` of " & file & " is gone or at most " & $limit &
+      result.add "`" & name & "` of " & file & " is gone or under " & $limit &
         " lines: drop it from " & listName & ", which stays exact."
 
 func includeNames(text: string): seq[string] =
@@ -1067,12 +1069,17 @@ proc p*(x: int) = discard
     let found = routineLengths(text)
     doAssert found == @[("a", 6), ("b", 1), ("c", 2), ("d", 2), ("e", 2), ("f", 1),
       ("g", 1)], $found
-    doAssert routineProblems(found, [("a", 6)], 2).len == 0
-    doAssert routineProblems(found, [], 6).len == 0 # at the limit is not over it
+    doAssert routineProblems(found, [("a", 6)], 3).len == 0
+    let exact = routineLengths("proc exact =\n" & "  x\n".repeat(59))
+    doAssert exact == @[("exact", 60)], $exact
+    let atLimit = routineProblems(exact, [], 60)
+    doAssert atLimit.len == 1 and "`exact`" in atLimit[0], $atLimit
+    doAssert routineProblems(exact, [], 61).len == 0
+    doAssert routineProblems(found, [], 6).len == 1 # exactly the limit is listed
     doAssert "says nothing" in routineProblems(found, [], 5)[0]
-    doAssert "says 5" in routineProblems(found, [("a", 5)], 2)[0] # grew
-    doAssert "says 7" in routineProblems(found, [("a", 7)], 2)[0] # shorter
-    let gone = routineProblems(found, [("a", 6), ("e", 30)], 2)
+    doAssert "says 5" in routineProblems(found, [("a", 5)], 3)[0] # grew
+    doAssert "says 7" in routineProblems(found, [("a", 7)], 3)[0] # shorter
+    let gone = routineProblems(found, [("a", 6), ("e", 30)], 3)
     doAssert gone.len == 1 and "drop it" in gone[0], $gone
     doAssert routineProblems([("o", 30), ("o", 40)], [("o", 40), ("o", 30)], 25).len == 0
     doAssert routineProblems([("o", 30), ("o", 40)], [("o", 40)], 25).len == 1
