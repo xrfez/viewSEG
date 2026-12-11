@@ -81,9 +81,11 @@ belongs to, and a new field has such a type. The exported fields of the object t
 `core/app` and in `core/appstate.nim` are listed. Both lists only shrink. No file under
 `ui/`, `remote/` or `view/` imports `core/appstate` or a module of `core/reads/`, and
 `core/state` exports neither by name, path or alias.
-A routine of `core/reads/` changes nothing that outlives the call: no `WriterCalls`, no assignment
-to the state, no `ChangeCalls`. A tripwire beside reading each body, not a proof. It cannot see a
-write made by a callee, an alias, a state parameter under another name, or a one-line proc.
+A routine of `core/reads/` changes nothing that outlives the call: no call of a known writer (a
+hold, a kept join, a send, a post, a job, a sort step), no assignment to the state, no changing
+call on it (`add`, `incl`, `del`, `inc` and the like). A tripwire beside reading each body, not a
+proof. It cannot see a write made by a callee, an alias, a state parameter under another name, a
+one-line proc, or a writer called without parentheses.
 `privateAccess` appears only in
 `core/state.nim`, `core/reads/` and `core/flows/`, nothing under `src/` imports `core/state`
 or `core/appstate` with `{.all.}`, and the one `include` in `core` is `stateplots`. Imports
