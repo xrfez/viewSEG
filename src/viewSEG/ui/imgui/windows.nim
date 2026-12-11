@@ -125,17 +125,36 @@ func named*(text: string; w: AppWindow): bool =
 
 # ------------------------------------------------- the settings handler --
 
-proc readInit(ctx: ptr ImGuiContext; h: ptr ImGuiSettingsHandler) {.cdecl.} =
+type
+  SettingsHandler* = object
+    ## Dear ImGui's `ImGuiSettingsHandler` as its C++ header
+    ## (imgui_internal.h) lays it out. imguin's `ImGuiSettingsHandler` lacks
+    ## `CleanupFn` and is 8 bytes short, and Dear ImGui copies the whole C++
+    ## struct from what it is handed.
+    typeName: cstring
+    typeHash: ImGuiID
+    clearAllFn, readInitFn: proc (ctx: ptr ImGuiContext; h: ptr SettingsHandler) {.cdecl.}
+    readOpenFn: proc (ctx: ptr ImGuiContext; h: ptr SettingsHandler;
+        name: cstring): pointer {.cdecl.}
+    readLineFn: proc (ctx: ptr ImGuiContext; h: ptr SettingsHandler; entry: pointer;
+        line: cstring) {.cdecl.}
+    applyAllFn: proc (ctx: ptr ImGuiContext; h: ptr SettingsHandler) {.cdecl.}
+    writeAllFn: proc (ctx: ptr ImGuiContext; h: ptr SettingsHandler;
+        buf: ptr ImGuiTextBuffer) {.cdecl.}
+    cleanupFn: pointer ## nil: Dear ImGui then calls none
+    userData: pointer
+
+proc readInit(ctx: ptr ImGuiContext; h: ptr SettingsHandler) {.cdecl.} =
   # Before a layout is read: every window shown unless it says otherwise,
   # and the shortcut list closed unless the layout says it is open.
-  cast[ptr WindowsUi](h.UserData).hidden = ClosedAtStart
-  cast[ptr WindowsUi](h.UserData).shortcutsOpen = false
+  cast[ptr WindowsUi](h.userData).hidden = ClosedAtStart
+  cast[ptr WindowsUi](h.userData).shortcutsOpen = false
 
-proc readOpen(ctx: ptr ImGuiContext; h: ptr ImGuiSettingsHandler;
+proc readOpen(ctx: ptr ImGuiContext; h: ptr SettingsHandler;
     name: cstring): pointer {.cdecl.} =
-  if name == "Windows": h.UserData else: nil
+  if name == "Windows": h.userData else: nil
 
-proc readLine(ctx: ptr ImGuiContext; h: ptr ImGuiSettingsHandler; entry: pointer;
+proc readLine(ctx: ptr ImGuiContext; h: ptr SettingsHandler; entry: pointer;
     line: cstring) {.cdecl.} =
   let text = $line
   if text.startsWith("Hidden="):
@@ -143,9 +162,9 @@ proc readLine(ctx: ptr ImGuiContext; h: ptr ImGuiSettingsHandler; entry: pointer
   elif text.startsWith("Shortcuts="):
     cast[ptr WindowsUi](entry).shortcutsOpen = text.substr("Shortcuts=".len).strip == "1"
 
-proc writeAll(ctx: ptr ImGuiContext; h: ptr ImGuiSettingsHandler;
+proc writeAll(ctx: ptr ImGuiContext; h: ptr SettingsHandler;
     buf: ptr ImGuiTextBuffer) {.cdecl.} =
-  let w = cast[ptr WindowsUi](h.UserData)
+  let w = cast[ptr WindowsUi](h.userData)
   var text = hiddenSection(w.hidden)
   if text.endsWith("\n\n"): text.setLen(text.len - 1)
   text.add "Shortcuts=" & (if w.shortcutsOpen: "1" else: "0") & "\n\n"
@@ -156,10 +175,10 @@ proc installHandler*(w: var WindowsUi) =
   ## into and written from `w`, which must stay where it is until the
   ## context is destroyed. Once per Dear ImGui context, before a layout is
   ## loaded.
-  var h = ImGuiSettingsHandler(TypeName: "viewSEG", TypeHash: igImHashStr("viewSEG", 0, 0),
-    ReadInitFn: readInit, ReadOpenFn: readOpen, ReadLineFn: readLine, WriteAllFn: writeAll,
-    UserData: addr w)
-  igAddSettingsHandler(addr h) # Dear ImGui keeps a copy
+  var h = SettingsHandler(typeName: "viewSEG", typeHash: igImHashStr("viewSEG", 0, 0),
+    readInitFn: readInit, readOpenFn: readOpen, readLineFn: readLine, writeAllFn: writeAll,
+    userData: addr w)
+  igAddSettingsHandler(cast[ptr ImGuiSettingsHandler](addr h)) # Dear ImGui keeps a copy
 
 proc changed() =
   ## The layout changed: Dear ImGui says so (`WantSaveIniSettings`) a
