@@ -702,7 +702,8 @@ type
     importPath: string
       ## the local records file captured then
     importReopenOnClose: bool
-      ## a given-up close still to reopen; cleared when a new import starts
+      ## a given-up close still to reopen; cleared by that reopen, an import that closed
+      ## the store, or leaving
     importReopenStore: StoreId
       ## the store that close belongs to
     folderCopyState: string
@@ -10000,7 +10001,8 @@ proc adoptRecords(state: var AppState; force = false) =
 
 proc reopenIfImportClosed(state: var AppState; store: StoreId) =
   ## A close Import gave up finished later. The same file is opened again, and only for the
-  ## project that asked. Leaving that project clears the flag first, so this does not run.
+  ## project that asked, not under a running import: that import's end reopens it. The reopen
+  ## clears the flag; so do an import that closed or replaced the store, and leaving.
   if not state.importReopenOnClose or state.importHold: return
   if store != state.importReopenStore or store == NoStore: return
   if state.project.dir != state.importFolder or state.importFolder.len == 0: return
