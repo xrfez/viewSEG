@@ -8,7 +8,8 @@
 ## Seen to fail, each removed alone: `sessionTableWork` writing through the sink's `ref`
 ## (the address taken inside the closure), `work_holds_no_ref` ("the table job holds its
 ## sink"); `tookShotImport`'s pin of the table's sink, `session_left` ("the state did not
-## hold the table's sink while its job waited").
+## hold the table's sink while its job waited"); `importShotLogCmd`'s pin, `import_cleared`
+## ("the state did not hold the cleared import's sink while it read").
 
 import std/[atomics, importutils, monotimes, os, times]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
@@ -205,12 +206,19 @@ proc main*() =
   block import_cleared:
     var st = openState(config)
     defer: finish(st)
+    privateAccess(typeof(st.shotWork[0]))
     armHook()
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
     doAssert waitUntil(seen.load == 1), "the import command did not reach reading"
+    var first = st.shotWork[0].sink
     st.apply Command(kind: ckClearShotLog)
+    doAssert st.shotWork.len == 0, "Clear shot log kept the import"
+    let pinned = not first.unique
+    letGo(first)
     gate.open()
-    doAssert waitUntil(st.jobs.active.len == 0), "the cleared import did not end"
+    doAssert st.settle(st.jobs.active.len == 0), "the cleared import did not end"
+    doAssert pinned, "the state did not hold the cleared import's sink while it read"
+    doAssert first.unique, "the state still holds the cleared import's sink after it"
 
   block session_left:
     # a project opened: the table for this run only goes with the session before

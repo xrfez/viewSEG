@@ -9630,9 +9630,7 @@ proc dropShotLogs(state: var AppState) =
   ## this run only. A close, or a project opening, starts from none.
   state.shotImport.drop(state.jobs)
   for w in state.shotWork:
-    if w.job != NoJob:
-      state.holdRef(w.job, w.sink) # the read still fills it after this drops its own ref
-      discard state.jobs.cancel(w.job)
+    if w.job != NoJob: discard state.jobs.cancel(w.job)
   state.shotWork.setLen 0
   state.follow.dropAll()
   state.stopShotTraces()
