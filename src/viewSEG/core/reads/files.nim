@@ -12,27 +12,9 @@ import ../app/[listsync, refindexask]
 import ../appstate
 
 privateAccess(AppState)
-privateAccess(ProjectState)
-privateAccess(VendorState)
-privateAccess(Pending)
-privateAccess(Reopen)
 privateAccess(CorrelateHold)
-privateAccess(AutoOPlan)
-privateAccess(Asked)
-privateAccess(LiveKey)
 privateAccess(Remembered)
 privateAccess(Bound)
-privateAccess(RecWrite)
-privateAccess(BreakView)
-privateAccess(AroundCache)
-privateAccess(BreakFilterFind)
-privateAccess(ShotLogWork)
-privateAccess(DerivedReceivers)
-privateAccess(DerivedEntry)
-privateAccess(SaveTrack)
-privateAccess(Overlay)
-privateAccess(CatalogHold)
-privateAccess(KeptStep)
 
 func recordsStatus*(state: AppState): tuple[state: StoreState; path, why: string] =
   ## Where the records database stands (`ssClosed`: nothing is remembered in this run), its
