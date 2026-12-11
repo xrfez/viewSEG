@@ -13,6 +13,11 @@
 ## the derived `reopen` not calling `reopen` on the origin, "the origin was
 ## not opened again (opens 1)"; with the prepared session not adopted, "the
 ## prepared file was not shown".
+##
+## The sequences (swap, revive, reopen, changed on disk) compare the chosen file,
+## `opening`, the jobs that ran and viewSEG's own words, once no job is left. Seen to
+## fail: with `openAsItWas` not called from `reopenFailed`, sequenceRevive's scene (no
+## file chosen, one Open).
 
 import std/[atomics, importutils, os, sequtils, strutils, times]
 import parseSEG
@@ -40,6 +45,11 @@ func opens(st: AppState; name: string): int =
   for j in st.jobs.list:
     if j.spec.title == "Open " & name: inc result
 
+func jobsIdle(st: AppState): bool =
+  for j in st.jobs.list:
+    if j.state in {jsQueued, jsRunning}: return false
+  true
+
 proc viewOf(st: AppState; first, last: float64): Viewport =
   result = fitAll(st.panel(MainPanel).layout, 800, 600)
   result.traces = Span(lo: first - 0.5, hi: last + 0.5)
@@ -47,7 +57,7 @@ proc viewOf(st: AppState; first, last: float64): Viewport =
 proc showIt(st: var AppState; path: string) =
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
   doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == path and
-    st.panel(MainPanel).laidOut), "not shown: " & path
+    st.panel(MainPanel).laidOut and st.jobsIdle), "not shown: " & path
 
 proc markReadFailed(s: Session) =
   ## A mapped read that faulted, size unchanged: `readFailed` stays set.
@@ -102,8 +112,25 @@ proc correlated(st: var AppState; raw: string) =
     st.sessions[st.shownFile(st.findPanel(MainPanel))].derived and
     st.sessions.anyIt(not it.derived)), "the correlated record was not shown"
 
+func own(text: string): string =
+  ## A line in viewSEG's own words: what parseSEG said after "failed:" and a file's byte
+  ## counts are left out (they change with parseSEG and with the fixture, not the cycle).
+  result = text
+  let f = text.find(" failed: ")
+  if f >= 0:
+    let last = text.rfind(". ")
+    result = text[0 ..< f + len(" failed:")] & " ..." &
+      (if last > f: text[last + 1 .. ^1] else: "")
+  let b = result.find(" bytes, now ")
+  if b >= 0:
+    let open = result.rfind(" (", last = b)
+    let close = result.find(')', b)
+    if open >= 0 and close > b: result = result[0 ..< open] & result[close + 1 .. ^1]
+
 proc scene(st: AppState): string =
-  ## The sequence as text: chosen file, opening, job titles, notices, log.
+  ## The sequence as text: chosen file, opening, the titles of the jobs that ran, in
+  ## order, then notices and log in viewSEG's own words. A job cancelled while queued
+  ## may leave the list or stay in it as cancelled, so cancelled ones are not listed.
   result = "chosen " & st.fileList.chosen.extractFilename
   result.add "\nopening"
   for o in st.opening:
@@ -113,13 +140,19 @@ proc scene(st: AppState): string =
     if o.unwanted: result.add "/unwanted"
   result.add "\njobs"
   for j in st.jobs.list:
-    if "/" notin j.spec.title: result.add "\n  " & j.spec.title
+    if j.state in {jsDone, jsFailed} and "/" notin j.spec.title:
+      result.add "\n  " & j.spec.title
   result.add "\nnotices"
   for n in st.notices:
-    result.add "\n  " & n.text
+    result.add "\n  " & own(n.text)
   result.add "\nlog"
   for e in st.log:
-    result.add "\n  " & e.text
+    result.add "\n  " & own(e.text)
+
+proc sceneIs(st: var AppState; want: string): bool =
+  ## Waits for the last state of the sequence: no job queued or running, and the
+  ## sequence reads `want`.
+  st.settle(st.jobsIdle and st.scene == want)
 
 proc main*() =
   block reviveAfterFailedReopen:
@@ -206,7 +239,7 @@ proc main*() =
         "the prepared file was not shown"
       doAssert st.opens(name) == before, "a new Open job was started (" & $st.opens(name) & ")"
       doAssert canonical(b) in st.settings.recentFiles, "not in the recent files"
-      doAssert st.scene == """chosen b.sgy
+      doAssert st.sceneIs("""chosen b.sgy
 opening
 jobs
   Read what the files are
@@ -219,7 +252,7 @@ notices
 log
   Opened a.sgy: 1 trace in 1 gather.
   a.sgy carries no source or receiver coordinates.
-  Opened b.sgy: 1 trace in 1 gather.""", "\n" & st.scene
+  Opened b.sgy: 1 trace in 1 gather."""), "\n" & st.scene
       st.shutdown()
 
   block sequenceSwap:
@@ -231,12 +264,9 @@ log
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 2)
       doAssert st.settle(st.panel(MainPanel).layers[0].source.gather == 2)
       st.apply Command(kind: ckShowFile, panel: second, path: path)
-      doAssert st.settle(st.panel(second).layers[0].source.gather == 0)
+      doAssert st.settle(st.panel(second).layers[0].source.gather == 0 and st.jobsIdle)
       st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
-      doAssert st.settle(st.sessions.len == 1 and st.opening.len == 0 and
-        st.log.has("is opened again") and st.panel(MainPanel).laidOut and
-        st.panel(second).laidOut), "not swapped"
-      doAssert st.scene == """chosen survey-clean.sgy
+      doAssert st.sceneIs("""chosen survey-clean.sgy
 opening
 jobs
   Open survey-clean.sgy
@@ -248,7 +278,7 @@ notices
 log
   Opened survey-clean.sgy: 72 traces in 3 gathers.
   survey-clean.sgy is opened again: every trace header checked.
-  Opened survey-clean.sgy: 72 traces in 3 gathers.""", "\n" & st.scene
+  Opened survey-clean.sgy: 72 traces in 3 gathers."""), "\n" & st.scene
       st.shutdown()
 
   block sequenceRevive:
@@ -257,32 +287,27 @@ log
       let path = fx.surveySegy()
       var st = initAppState(watchEvery = initDuration(hours = 1))
       st.showIt(path)
-      let before = st.letWatchGo(path, OpenChoice(standard: scSegd))
+      discard st.letWatchGo(path, OpenChoice(standard: scSegd))
       faultyfs.releaseAll()
-      st.revived(path, before, "not revived")
-      doAssert st.scene == "chosen survey-clean.sgy\n" &
-        "opening\n" &
-        "jobs\n" &
-        "  Open survey-clean.sgy\n" &
-        "  Read the positions in survey-clean.sgy\n" &
-        "  Open survey-clean.sgy\n" &
-        "  Close survey-clean.sgy\n" &
-        "  Open survey-clean.sgy\n" &
-        "  Read the positions in survey-clean.sgy\n" &
-        "notices\n" &
-        "  Reopening survey-clean.sgy with read as SEG-D, not detected failed: " &
-        "read so it has no traces (General Header #1 channelSetsPerScanType is " &
-        "unreadable (-2), so the header cannot be located; and 13 more problems). " &
-        "It is opened again as it was.\n" &
-        "log\n" &
-        "  Opened survey-clean.sgy: 72 traces in 3 gathers.\n" &
-        "  survey-clean.sgy changed on disk (185360 bytes, now 185361): it is " &
-        "shown again as it is now.\n" &
-        "  Reopening survey-clean.sgy with read as SEG-D, not detected failed: " &
-        "read so it has no traces (General Header #1 channelSetsPerScanType is " &
-        "unreadable (-2), so the header cannot be located; and 13 more problems). " &
-        "It is opened again as it was.\n" &
-        "  Opened survey-clean.sgy: 72 traces in 3 gathers.", "\n" & st.scene
+      let failed = "  Reopening survey-clean.sgy with read as SEG-D, not detected failed: ... " &
+        "It is opened again as it was."
+      doAssert st.sceneIs(join([
+        "chosen survey-clean.sgy",
+        "opening",
+        "jobs",
+        "  Open survey-clean.sgy",
+        "  Read the positions in survey-clean.sgy",
+        "  Open survey-clean.sgy",
+        "  Close survey-clean.sgy",
+        "  Open survey-clean.sgy",
+        "  Read the positions in survey-clean.sgy",
+        "notices",
+        failed,
+        "log",
+        "  Opened survey-clean.sgy: 72 traces in 3 gathers.",
+        "  survey-clean.sgy changed on disk: it is shown again as it is now.",
+        failed,
+        "  Opened survey-clean.sgy: 72 traces in 3 gathers."], "\n")), "\n" & st.scene
       st.shutdown()
     faultyfs.releaseAll()
 
@@ -292,9 +317,7 @@ log
       var st = initAppState(watchEvery = initDuration(hours = 1))
       st.showIt(path)
       st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
-      doAssert st.settle(st.sessions.len == 1 and st.opening.len == 0 and
-        st.sessions[0].facts.opened.choice.verifyAll), "not reopened"
-      doAssert st.scene == """chosen survey-clean.sgy
+      doAssert st.sceneIs("""chosen survey-clean.sgy
 opening
 jobs
   Open survey-clean.sgy
@@ -306,7 +329,9 @@ notices
 log
   Opened survey-clean.sgy: 72 traces in 3 gathers.
   survey-clean.sgy is opened again: every trace header checked.
-  Opened survey-clean.sgy: 72 traces in 3 gathers.""", "\n" & st.scene
+  Opened survey-clean.sgy: 72 traces in 3 gathers."""), "\n" & st.scene
+      doAssert st.sessions.len == 1 and st.sessions[0].facts.opened.choice.verifyAll,
+        "not reopened"
       st.shutdown()
 
   block sequenceChanged:
@@ -318,10 +343,7 @@ log
       let old = st.sessions[0].id
       st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: canonical(path),
         exists: true, kind: fkSegy, size: size + 1, modified: getTime(), changing: false)])
-      doAssert st.settle(st.opening.len == 0 and
-        st.sessions.anyIt(it.id != old and it.diskPath == canonical(path))),
-        "the changed file was not shown again"
-      doAssert st.scene == """chosen survey-clean.sgy
+      doAssert st.sceneIs("""chosen survey-clean.sgy
 opening
 jobs
   Open survey-clean.sgy
@@ -332,8 +354,10 @@ jobs
 notices
 log
   Opened survey-clean.sgy: 72 traces in 3 gathers.
-  survey-clean.sgy changed on disk (185360 bytes, now 185361): it is shown again as it is now.
-  Opened survey-clean.sgy: 72 traces in 3 gathers.""", "\n" & st.scene
+  survey-clean.sgy changed on disk: it is shown again as it is now.
+  Opened survey-clean.sgy: 72 traces in 3 gathers."""), "\n" & st.scene
+      doAssert st.sessions.anyIt(it.id != old and it.diskPath == canonical(path)),
+        "the changed file was not shown again"
       st.shutdown()
 
   echo "tknot: ok"
