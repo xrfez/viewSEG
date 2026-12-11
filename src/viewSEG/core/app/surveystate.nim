@@ -1,7 +1,7 @@
-## The survey's own data: the survey files on the map and the open files' positions, their loads,
-## the import under way and the joins it made, and the geometries jobs read in place. The
-## application state holds one `SurveyState`; the flows that need other features stay in
-## `core/state`.
+## The survey's own data: the survey files on the map, the open files' positions and the shot
+## logs' positions, the loads of survey files and of positions, the import under way and the
+## joins it made, and the geometries jobs read in place. The application state holds one
+## `SurveyState`; the flows that need other features stay in `core/state`.
 
 import std/[sequtils, sets]
 import parseSEG
@@ -14,6 +14,8 @@ type
   SurveyHolds* = ref object
     ## The geometries jobs read in place (the project's survey a batch write joins from, the
     ## relation records and the survey a window's scan reads), kept alive for each job.
+    ## With them, the other objects jobs are given by address (`pins`) and the join kept
+    ## for the next scan (`joined`).
     ## A ref so the windows, which hold the state read-only, can add to it.
     held*: seq[tuple[job: JobId; geometry: ref SurveyGeometry]]
       ## per running job
@@ -42,20 +44,21 @@ type
     jpJoining = "matching"                 ## the readers stopped, the keys changed
 
   Joining* = object
-    ## The survey import under way (Project > Import survey): one at a time.
-    job*: JobId = NoJob           ## the job of its step; `NoJob`: none under way
+    ## The import (Project > Import survey) or `auto`/`carried` match under way: one at a time.
+    job*: JobId = NoJob           ## the job of its step; `NoJob`: no match runs (`importing`)
     step*: JoinStep               ## `jpReading`, then `jpJoining` when keys change
     session*: SessionId
       ## the file matched to; `NoSession`: the map only
     loads*: seq[JobId]
       ## its files' loads onto the map, until their layers come
     added*: seq[SurveyLayerId]
-      ## the layers they gave (taken out again at a cancel)
+      ## the layers they and its read gave (taken off again at a cancel or a failure)
     orders*: seq[tuple[path: string; order: int]]
       ## when each file its read makes a layer of was asked (`loadSerial`); guards two
       ## interactive jobs running at once (not reachable while that lane runs one at a time)
     replaced*: seq[tuple[by: SurveyLayerId; layers: seq[SurveyLayer]]]
-      ## the layers of the same files they took the place of (put back at a
+      ## the layers each of `added` (`by`) took the place of or kept off the map: the same
+      ## file's from before, and files holding a kind of record it holds (put back at a
       ## cancel or a failure)
     checkLater*: bool
       ## a relation file loaded meanwhile: the file's records are checked
@@ -90,8 +93,6 @@ type
       ## a file opened again: the match is said to start then, and kept or
       ## dropped only once it ends
     by*: CommandOrigin ## who asked for the import (the user's is kept in the project)
-                         ## Clear survey came while it ran: it is cancelled, and whatever its job
-                         ## still does is undone (its end never records a join)
 
   Joined* = object
     ## An open file joined with survey files: what it was joined with and how.
@@ -110,14 +111,16 @@ type
   SurveyState* = object
     ## The survey of the application state: one field of `AppState`, declared before its jobs
     ## so that it is destroyed after them (their runners stop first).
-    layers*: Survey ## the survey files loaded and the open files' positions
+    layers*: Survey ## the survey files loaded, the open files' and the shot logs' positions
     loading*: seq[Loading] ## the jobs that fill the survey
     droppedLoads*: seq[JobId]
-      ## loads a cancelled import started: a layer one still posts is not taken
-    loadSerial*: int ## counts the survey files asked for (`Loading.order`)
+      ## survey file loads cancelled with what wanted them (an import cancelled or failed,
+      ## the made O file dropped, the session cleared): a layer one still posts is not taken
+    loadSerial*: int ## the last serial given to an ask or a layer taken (`Loading.order`)
     checking*: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
-      ## the relations each record check reads in place, kept alive until it
-      ## ends (destroyed after `jobs`, whose runners stop first)
+      ## the relations each record check, and each derivation of the O records from the
+      ## X records, reads in place, kept alive until it ends (destroyed after `jobs`,
+      ## whose runners stop first)
     leftChecks*: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
       ## those of checks (and of the map's record checks, `qcHeld`) listed
       ## cancelled while their work still ran (abandoned, `Jobs.tend`): kept
@@ -128,24 +131,32 @@ type
       ## the open files joined with survey files
     joinReports*: JoinReports ## the last join to end, and the last direct import
     batchSurvey*: SurveyHolds
-      ## the geometries each job given their addresses reads (`holdSurvey`, `holdGeometry`),
-      ## until it ends
+      ## the geometries each job given their addresses reads (`holdSurvey`, `holdGeometry`)
+      ## and the other objects it is given so (`holdRef`), until it ends; and the join kept
+      ## for the next scan (`keepJoin`)
     qcHeld*: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
-      ## the relation records each filters' job reads in place, kept until it ends
+      ## the relation records and the stations geometry (the file's join's, else the
+      ## project's survey) each check of the record shown for the map's filters reads in
+      ## place, kept until it ends
     loadNamed*: tuple[paths: seq[string]; surveyBusy: bool; chosen: string]
-      ## the files the listing was asked for: loaded when it finds them survey files
+      ## the files the listing was asked for: loaded when it finds them survey files, unless
+      ## survey work is refused then or was when they were named (`surveyBusy`); `chosen`:
+      ## the one file named, when only a file was named
     saidPositions*: HashSet[string]
-      ## files whose positions' problems were said; folders said to hold no coordinates
+      ## what was said of open files' positions, once a folder: that its files carry no
+      ## coordinates (or auxiliary ones only), and each list of position problems
     surveyLeave*: SurveyLeave ## a project close or open held until the survey work ends
     surveyDbJobs*: seq[JobId]
-      ## Accepted survey reads and database writes still listed. Clear survey and
-      ## leaving the project cancel them before forgetting the survey.
-    surveyCount*: SurveyCount ## which made O file a receiver count may come from
+      ## Accepted survey reads and database writes still listed (the project's survey
+      ## load, the records database's fill and clear, the survey's removal from the
+      ## project). While one is, survey commands are refused and a project close or open
+      ## waits for it (`surveyLeave`).
+    surveyCount*: SurveyCount ## the X files and relations last submitted to the records database
 
 proc holdGeometry*(survey: SurveyState; job: JobId; geometry: ref SurveyGeometry) =
   ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
   ## `ref` meanwhile (a layer unloaded, a survey cleared): a job given its address reads it in
-  ## place, and so shares no `ref` with this thread. Released here when the job is seen
+  ## place, and so shares no `ref` with this thread. Released when the job is seen
   ## finished or cancelled, and, for one abandoned, when its work is back (`Jobs.workingOn`);
   ## at the quit, kept to the end of the process. Nil holds nothing.
   assertUiThread()
@@ -273,7 +284,8 @@ func wantsShots*(survey: SurveyState): bool =
 
 proc releaseSurvey*(survey: SurveyState; job: JobInfo) =
   ## Lets go of the geometries `job` read (`holdGeometry`) and of what else it was given by
-  ## address (`holdRef`).
+  ## address (`holdRef`). Those of an abandoned job, whose work still runs, are kept on
+  ## (`SurveyHolds.left`, `pinsLeft`) until its work is back.
   for c in survey.batchSurvey.held:
     if c.job == job.id and job.abandoned: survey.batchSurvey.left.add c # its work still runs
   survey.batchSurvey.held.keepItIf(it.job != job.id)
