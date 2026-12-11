@@ -43,7 +43,12 @@
 ## agent's edits (`keep = true`), "the agent's edits are remembered"; without `treated` in the
 ## file list's entries, the agent's kind could not be read back (a key error); with the
 ## choice issued after the survey file was loaded, "the agent's choice of a system was not
-## kept" (a loaded file is refused, and the choice is not stored).
+## kept" (a loaded file is refused, and the choice is not stored). With a run
+## recorded before the ignored-run check (`started` on missing), "an ignored run
+## started: missing done, vibrator none"; with trace quality aimed at a folder
+## that is not there, "the trace quality run did not end over the agent's
+## folder: done"; with a project's stored counts_started raised before the run,
+## "the trace quality run stored job counts".
 
 import std/[json, math, options, os, sequtils, strutils, tables]
 import parseSEG
@@ -53,6 +58,8 @@ import viewSEG/core/[analysis, breakmodel, colourmaps, components, coords, crsde
   outputtext,
   phasepicture,
   plotoptions, project, recordingkind, state, tracerules, treatas]
+import viewSEG/core/records/[schema, travelnames]
+import viewSEG/core/store/db
 import viewSEG/remote/[schema, tools]
 import utils/[fixtures, records, waiting]
 
@@ -196,6 +203,31 @@ func has(log: MessageLog; part: string): bool =
 const Plot = Viewport(traces: Span(lo: -0.5, hi: 23.5), timeMs: Span(lo: 0, hi: 998),
   columns: 640, rows: 1000)
   ## a plot's size and view, as a window reports them: then a panel reads
+
+proc storedJobMark(config: string): string =
+  ## Stored job counts under `config`: counts started, the count and shot revisions,
+  ## and the job-table rows, for the user's database and each project's. One line each.
+  proc mark(path: string): string =
+    var text = ""
+    if fileExists(path):
+      readDb(path, proc (d: Database) =
+        let meta = d.prepare("SELECT counts_started, count_revision, shot_revision " &
+          "FROM job_meta WHERE id = 1")
+        doAssert meta.step(), path
+        text = $meta.columnInt(0) & "," & $meta.columnInt(1) & "," & $meta.columnInt(2) &
+          "," & $d.counts.jobRows
+      )
+    text
+  var lines: seq[string] = @[]
+  let user = mark(config / RecordsFolder / RecordsFile)
+  if user.len > 0: lines.add user
+  let projects = config / RecordsFolder / ProjectsFolder
+  if dirExists(projects):
+    for kind, path in walkDir(projects):
+      if kind == pcDir:
+        let one = mark(path / WorkingName)
+        if one.len > 0: lines.add one
+  lines.join("\n")
 
 proc appIn(dir: string): AppState =
   ## A program that keeps its settings in `dir`, as one started again.
@@ -614,6 +646,15 @@ proc main*() =
       doAssert not st.treatOf(third).isSet
       doAssert not st.treated["forced"]["recording"].getBool, $st.treated
       st.agent(%*{"kind": "clear survey"}) # in memory only (ignored here: none is imported)
+      # no relation records are loaded, and vibrator QC is not configured, so each
+      # is ignored and starts no run. Counted in `given`.
+      st.agent(%*{"kind": "run missing traces"}) # no X records: ignored, no run
+      st.agent(%*{"kind": "run vibrator qc",
+        "vibFolder": agentDir}) # not configured: ignored, no run
+      doAssert st.folderRun(frMissing).stage == rsNone and
+        st.folderRun(frVibrator).stage == rsNone,
+        "an ignored run started: missing " & $st.folderRun(frMissing).stage &
+        ", vibrator " & $st.folderRun(frVibrator).stage
       # keep-class kinds the door offers. No shot log is loaded and no project is
       # open, so each is ignored and changes no setting. Counted in `given`.
       st.agent(%*{"kind": "project folder", "folderAction": "add", "folderPath": agentDir})
@@ -741,17 +782,26 @@ proc main*() =
       st.agent(%*{"kind": "report options", "reportWindow": "missing",
         "reportOptions": {"folder": agentDir, "subfolders": true, "untold": "receiver"}})
       st.agent(%*{"kind": "report options", "reportWindow": "quality",
-        "reportOptions": {"folder": dir / "quality reports", "subfolders": true,
-          "untold": "shot"}})
+        "reportOptions": {"folder": agentDir, "subfolders": true, "untold": "shot"}})
       doAssert st.settings.map.filters == {mfNoisy, mfKilled}
       doAssert st.settings.missing.folder == agentDir and st.settings.missing.subfolders and
         st.settings.missing.untold == ukReceiver
-      doAssert st.settings.quality.folder == dir / "quality reports" and
-        st.settings.quality.subfolders and st.settings.quality.untold == ukShot
-      # the three runs over a folder: each is a job the helper waits for, and writes no setting
-      st.agent(%*{"kind": "run missing traces"})
+      doAssert st.settings.quality.folder == agentDir and st.settings.quality.subfolders and
+        st.settings.quality.untold == ukShot
+      # trace quality over the agent's folder, which exists: a job the helper waits
+      # for. It writes no setting and stores no job counts. The other two runs are
+      # ignored above (no relation records; vibrator QC is not configured).
+      let countsBefore = storedJobMark(dir)
+      doAssert countsBefore.countLines >= 2,
+        "the project's stored job counts were not read: " & countsBefore
       st.agent(%*{"kind": "run trace quality"})
-      st.agent(%*{"kind": "run vibrator qc", "vibFolder": agentDir})
+      doAssert st.folderRun(frQuality).stage == rsDone and
+        st.folderRun(frQuality).folder == agentDir,
+        "the trace quality run did not end over the agent's folder: " &
+        $st.folderRun(frQuality).stage & " " & st.folderRun(frQuality).folder
+      let countsAfter = storedJobMark(dir)
+      doAssert countsAfter == countsBefore,
+        "the trace quality run stored job counts: " & countsBefore & " -> " & countsAfter
       doAssert given == Offered, "not given: " & $(Offered - given)
       let session = flat(st.settings)
       let kept = flat(st.keptSettings)
