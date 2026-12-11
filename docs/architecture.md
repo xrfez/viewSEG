@@ -55,7 +55,8 @@ be taken for a reason other than another copy holding it does not stop the start
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
 belongs to, and a new field has such a type. The exported fields of the object types in
-`core/app` are listed. Both lists only shrink. `privateAccess` appears only in
+`core/app` and in `core/appstate.nim` are listed. Both lists only shrink. No file under
+`ui/`, `remote/` or `view/` imports `core/appstate`. `privateAccess` appears only in
 `core/state.nim`, `core/reads/` and `core/flows/`, nothing under `src/` imports `core/state`
 or `core/appstate` with `{.all.}`, and the one `include` in `core` is `stateplots`. Imports
 point down inside `core` too: a `core/app` module, `core/appstate.nim`, a read and a flow do

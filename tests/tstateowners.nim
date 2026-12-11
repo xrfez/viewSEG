@@ -7,8 +7,8 @@
 ##   `core/app/`. A listed field that is gone, or has such a type now, fails too: the list
 ##   only shrinks. A field list the scan cannot read (a `when` or `case`, or a line with no
 ##   `:`) is refused, rather than skip the fields in it.
-## - `OpenFields` names the exported fields of the object types under `core/app/`, and only
-##   shrinks.
+## - `OpenFields` names the exported fields of the object types under `core/app/` and in
+##   `core/appstate.nim`, and only shrinks.
 ## - `privateAccess` is used only in `core/state.nim`, `core/reads/` and `core/flows/`; no
 ##   file under `src/` imports `core/state` or `core/appstate` with `{.all.}`; the one
 ##   `include` under `core/` is in `AllowedIncludes`.
@@ -16,6 +16,7 @@
 ##   `core/flows/` imports `ui/`, `remote/` or `core/state`; `core/app/` imports neither
 ##   `appstate`, reads, flows nor another `core/app` module; `appstate` no reads or flows;
 ##   reads no flows; a flow no other flow. `AllowedImports` names the pairs let through.
+##   No file under `ui/`, `remote/` or `view/` imports `core/appstate`.
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
 ## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
@@ -41,7 +42,11 @@
 ## of an exported object type as one of its fields listed `Sealed`'s, whose fields are all
 ## private (`openFieldCheckerCatchesViolations`). Taking only `privateAccess(AppState)` as a
 ## use let a `privateAccess` of another type name `core/appstate` exports through
-## (`accessCheckerCatchesViolations`).
+## (`accessCheckerCatchesViolations`). Leaving `core/appstate.nim` out of the open-field
+## scan listed none of its fields (`openFieldsAreListed`). A `*` on a field of `Pending`
+## is a new exported field (`openFieldCheckerCatchesViolations`). Dropping the check that
+## a file under `ui/`, `remote/` or `view/` imports `core/appstate` let that import
+## through (`importCheckerCatchesViolations`).
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -93,6 +98,15 @@ const
     ("core/stateplots.nim", "repick", 88)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
+    ("appstate.Notice",
+      "severity text serial"),
+    ("appstate.ProjectState",
+      "dir doc readOnly whyReadOnly owner folders originals offer survey surveyNote restoreMs " &
+      "revision"),
+    ("appstate.MemoryList",
+      "records problems listing listed revision"),
+    ("appstate.AppState",
+      "rulesRevision mapCounts mapFold ownReadLimit agentLevel askBook askPass"),
     ("crsstate.CrsTail",
       "keepPath keepDef setProject say sev reopen waited"),
     ("gatheredits.SourceFacts",
@@ -326,6 +340,11 @@ func fieldProblems(fields: openArray[tuple[name, kind: string]];
       result.add "AppState has no loose field `" & name & "`: drop it from OwnerOf" &
         " (the list only shrinks)."
 
+func scannedForOpenFields(file: string): bool =
+  ## Whether `OpenFields` reads the exported fields of the object types in `file`.
+  ## `file` is the source's path below src/viewSEG, with `.nim`.
+  file.startsWith("core/app/") or file == "core/appstate.nim"
+
 func exportedFields(text: string): seq[tuple[kind, field: string]] =
   ## Each exported field of each object type `text` declares at top level, `ref` and `ptr`
   ## objects and variant branches included.
@@ -489,6 +508,15 @@ func importProblems(file, text: string; modules: openArray[string];
       result.add file & " imports " & module & ". " & Question &
         " A feature takes what it needs as arguments and returns what others must do;" &
         " only otherwise add the pair to AllowedImports."
+
+func doorProblems(file, text: string): seq[string] =
+  ## `file` is a module path below src/viewSEG, without `.nim`. A file under ui/, remote/
+  ## or view/ imports core/state, not core/appstate.
+  result = @[]
+  if file.split('/')[0] notin ["ui", "remote", "view"]: return
+  for (module, _) in importedModules(file, text):
+    if module == "core/appstate":
+      result.add file & " imports core/appstate: ui/, remote/ and view/ import core/state."
 
 func codeOnly(line: string): string =
   ## `line` without its comment and with its string and character literals left empty.
@@ -821,7 +849,7 @@ proc main*() =
   block openFieldsAreListed:
     var found: seq[(string, string)] = @[]
     for (file, text) in sources:
-      if file.startsWith("core/app/"):
+      if scannedForOpenFields(file):
         for (kind, field) in exportedFields(text):
           found.add (file.splitFile.name & "." & kind, field)
     let problems = openProblems(found, OpenFields)
@@ -847,6 +875,7 @@ proc main*() =
     for (file, text) in sources:
       let module = file.changeFileExt("")
       problems.add importProblems(module, text, modules, AllowedImports)
+      problems.add doorProblems(module, text)
       for (other, _) in importedModules(module, text):
         imported.add (module, other)
     problems.add staleProblems(imported, AllowedImports, "AllowedImports")
@@ -1010,6 +1039,17 @@ proc p*(x: int) = discard
     doAssert added.len == 1 and "exports a new field `b`" in added[0], $added
     let sealed = openProblems(kinds, [("x.T", "a b c")])
     doAssert sealed.len == 1 and "drop it from OpenFields" in sealed[0], $sealed
+    doAssert scannedForOpenFields("core/appstate.nim")
+    doAssert scannedForOpenFields("core/app/crsstate.nim")
+    doAssert not scannedForOpenFields("core/state.nim")
+    const pending = "type\n  Pending* = object\n    session*: int\n"
+    var foundPending: seq[(string, string)] = @[]
+    if scannedForOpenFields("core/appstate.nim"):
+      for (kind, field) in exportedFields(pending):
+        foundPending.add ("appstate." & kind, field)
+    let starred = openProblems(foundPending, OpenFields)
+    doAssert starred.anyIt("appstate.Pending" in it and "exports a new field `session`" in it),
+      $starred
 
   block accessCheckerCatchesViolations:
     const peek = "import std/importutils\nprivateAccess(AppState)\n"
@@ -1079,6 +1119,12 @@ proc p*(x: int) = discard
     # a library's name resolves beside the importer, where there is no such module
     doAssert found(app, "import processSEG/stack/binning\n") == 0, "a library was refused"
     doAssert found("core/flows/a", "import parseSEG\n") == 0, "a library was refused"
+    doAssert doorProblems("ui/imgui/x", "import ../../core/appstate\n").len == 1
+    doAssert doorProblems("ui/imgui/x", "import viewSEG/core/appstate\n").len == 1
+    doAssert doorProblems("remote/x", "import ../core/appstate {.all.}\n").len == 1
+    doAssert doorProblems("view/x", "from ../core/appstate import AppState\n").len == 1
+    doAssert doorProblems("ui/imgui/x", "import ../../core/state\n").len == 0
+    doAssert doorProblems("core/state", "import appstate\n").len == 0
 
   block sizeCheckerCatchesViolations:
     let most = "x\n".repeat(MaxFileLines)
