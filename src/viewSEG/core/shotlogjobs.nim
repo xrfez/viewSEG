@@ -42,13 +42,16 @@ type
     found*: seq[TimedProblem] ## the reader's first `ProblemCap` problems, by time
     foundCount*: int ## the reader's problems in all
 
-  ShotLogSinkObj* = object of RootObj
+  ShotLogSinkObj* {.acyclic.} = object of RootObj
     ## Filled when the job ends, except when it is cancelled, through its address.
     ## The submitter keeps the sink alive until that job's work is back (`holdRef`);
     ## `importShotLog` holds no `ref` of it. Read it after the job is no longer
-    ## running. It holds no cycle (`staged` is not a `RootObj`).
+    ## running.
+    ## It can hold no cycle (every `ref` it reaches is of a type that holds none), so it
+    ## is `{.acyclic.}`: ORC never lists it as a possible cycle root nor walks into it,
+    ## and a collection on the UI thread reads nothing the job writes.
     result*: ShotLogJobResult
-  ShotLogSink* {.acyclic.} = ref ShotLogSinkObj
+  ShotLogSink* = ref ShotLogSinkObj
 
 proc fileName(path: string): string =
   let name = path.extractFilename
