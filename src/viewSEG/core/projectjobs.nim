@@ -302,11 +302,16 @@ proc noteProject(to: Poster; job: JobId; severity: Severity; text: string) =
 const
   ImportSwapped* = "import-swapped" ## the local file is the folder's copy; reopen, drop edits
   ImportReopen* = "import-reopen"   ## this job closed the store and did not replace the file
-  ImportIdle* = "import-idle"       ## nothing was closed; clear the hold only
+  ImportIdle* = "import-idle"       ## nothing was closed; clear the hold, reopen a late close
   ImportCloseLeft* = "import-close-left"
     ## the close finished after the ask gave up; reopen the same file
   ImportCloseLater* = "import-close-later"
     ## the close will finish; reopen when it does
+  ClosedMeanwhile* = "The project closed meanwhile."
+    ## the store closed under the import
+  EarlierCloseEnded* = "The records database was not replaced: the close an earlier " &
+    "Import gave up ended meanwhile, and the database is opened again."
+    ## what the UI says instead when a close an earlier import gave up closed that store
 
 proc noteControl(to: Poster; job: JobId; source: string; severity: Severity; text: string) =
   ## A log the UI rewrites to source "project" after it has finished the import.
@@ -444,7 +449,7 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
           failed(failureSource, "the project folder has no records copy")
         let fence = access.link.ask(fenceRequest(access.store), jobAskMs)
         if fence.kind == akUnavailable or closedWords(fence.why):
-          failed(failureSource, "The project closed meanwhile.")
+          failed(failureSource, ClosedMeanwhile)
         if fence.kind == akFailed: notReplaced(fence.why)
         let localDir = recordsPath.parentDir
         fs.createDir(localDir)
@@ -474,7 +479,7 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
           BackupAskMs)
         if looked.kind == akTimeout: notReplaced("no answer within 30 minutes")
         if looked.kind == akUnavailable or closedWords(looked.why):
-          failed(failureSource, "The project closed meanwhile.")
+          failed(failureSource, ClosedMeanwhile)
         if looked.kind != akOk:
           if looked.inspectProblem != 0:
             failed(failureSource, importRefusal(CopyProblem(looked.inspectProblem)))
@@ -493,7 +498,7 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
                        else: ImportCloseLeft
           failed(source, words)
         if closed.kind == akUnavailable or closedWords(closed.why):
-          failed(failureSource, "The project closed meanwhile.")
+          failed(failureSource, ClosedMeanwhile)
         if closed.kind != akOk: notReplaced(closed.why)
         failureSource = ImportReopen
         if ctx.cancelled: stopped()

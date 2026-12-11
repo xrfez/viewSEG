@@ -10001,7 +10001,7 @@ proc adoptRecords(state: var AppState; force = false) =
 proc reopenIfImportClosed(state: var AppState; store: StoreId) =
   ## A close Import gave up finished later. The same file is opened again, and only for the
   ## project that asked. Leaving that project clears the flag first, so this does not run.
-  if not state.importReopenOnClose: return
+  if not state.importReopenOnClose or state.importHold: return
   if store != state.importReopenStore or store == NoStore: return
   if state.project.dir != state.importFolder or state.importFolder.len == 0: return
   state.importReopenOnClose = false
@@ -16397,8 +16397,9 @@ proc finishDbImport(state: var AppState; entry: sink LogEntry) =
     elif source == ImportCloseLater:
       state.importReopenOnClose = true
       state.importReopenStore = state.recordsStore
-    elif source == ImportIdle:
-      state.importReopenOnClose = false
+    elif source == ImportIdle and state.importReopenOnClose:
+      if entry.text == ClosedMeanwhile: entry.text = EarlierCloseEnded
+      if state.recordsState == ssClosed: state.reopenIfImportClosed(state.recordsStore)
   state.askFolderCopy()
   state.log.add(entry)
 
@@ -16462,7 +16463,6 @@ proc importDatabase(state: var AppState; cmd: Command) =
     state.ignore(cmd, "the records database is not open")
   else:
     state.importHold = true
-    state.importReopenOnClose = false
     state.importFolder = state.project.dir
     state.importPath = state.recordsPath
     state.shotImport.drop(state.jobs)

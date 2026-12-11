@@ -34,13 +34,20 @@
 ## store says closed), "the late close did not reopen the store": the close, held behind the
 ## second chunk of a bulk write, ends after it and its withdrawal both timed out
 ## (lateCloseReopens).
+## With the reopen flag cleared when an import starts, a given-up close that ended while a
+## second Import ran left the store closed in the open project, and that Import said "The
+## project closed meanwhile." (lateCloseUnderImport, "during"); without the reopen at that
+## Import's end, the same; with the flag cleared by an Import that ended without closing,
+## the late close after it was not reopened ("refused"). Without the `importHold` check in
+## `reopenIfImportClosed`, the second Import's own close reopened the old file under it
+## (givenUpThenImport).
 
 ## Returning after a copy error or stop leaves the import job marked done.
 import std/[atomics, importutils, json, locks, options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentask, agentlevel, inbox, jobs]
 import viewSEG/core/records/[schema, storeprotocol, travelnames]
-from viewSEG/core/projectjobs import importCloseAskMs
+from viewSEG/core/projectjobs import ClosedMeanwhile, EarlierCloseEnded, importCloseAskMs
 from viewSEG/core/app/surveycount import writtenGeometry
 from viewSEG/core/diskio import statCopies
 from viewSEG/core/records/storethread import ask, isNone, jobAskMs, pauseGate, pauseHits,
@@ -93,13 +100,13 @@ proc newProject(st: var AppState; job, field: string) =
   doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady),
     "the project did not open"
 
-proc closeQueued(link: StoreLink): bool =
-  ## Whether a close waits in the store thread's interactive queue, not taken yet.
+proc queued(link: StoreLink; kind: RequestKind): bool =
+  ## Whether a request of `kind` waits in the store thread's interactive queue, not taken yet.
   privateAccess(StoreLink)
   privateAccess(StoreObj)
   privateAccess(Queued)
   withLock link.p.lock:
-    result = link.p.inter.anyIt(it.req.kind == rqClose)
+    result = link.p.inter.anyIt(it.req.kind == kind)
 
 proc said(st: AppState; part: string; serial = 0): bool =
   for e in st.log.since(serial):
@@ -610,10 +617,10 @@ proc main*() =
         doAssert access.link.send(bulkWriteRequest(access.store,
           @[@[pauseOp(1)], @[pauseOp(1)]])) != NoRequest, "the bulk write was not queued"
         doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the first chunk"
-        doAssert waitUntil(access.link.closeQueued), "the import did not ask the close"
+        doAssert waitUntil(access.link.queued(rqClose)), "the import did not ask the close"
         pauseRelease.store(1)
         doAssert waitUntil(pauseHits.load >= 2), "the store thread did not take the second chunk"
-        doAssert not access.link.closeQueued, "the close was not taken between the chunks"
+        doAssert not access.link.queued(rqClose), "the close was not taken between the chunks"
         doAssert st.settle(st.said("given up", serial) and not st.importRunning),
           st.saidText(serial)
         proc armed(st: AppState; store: StoreId): bool =
@@ -752,6 +759,76 @@ proc main*() =
         setJobHook(nil)
         release(fx.dir / "hangstat")
       st.shutdown()
+
+    block lateCloseUnderImport:
+      # Import 1's close is held behind the second chunk of a bulk write and given up, as in
+      # lateCloseReopens. Before that chunk ends: "during" starts Import 2, which waits on
+      # its check while the chunk runs, so the late close ends under it; "refused" starts an
+      # Import 2 that ends at once (no folder copy); "left" closes the project.
+      for path in ["during", "refused", "left"]:
+        holdClose.close()
+        pauseHits.store(0)
+        pauseRelease.store(0)
+        pauseGate = true
+        setJobHook(holdCloseHook)
+        var st = start(config)
+        st.openProject(job)
+        st.showFile(a)
+        st.backup()
+        let savedAsk = importCloseAskMs
+        let savedJob = jobAskMs
+        importCloseAskMs = 3000
+        try:
+          let serial = st.log.nextSerial
+          let kept = st.recordsAccess.store
+          let keptPath = st.recordsFile
+          st.doImport()
+          doAssert waitUntil(holdClose.isOpen), "the import did not reach the close"
+          jobAskMs = 50
+          let access = st.recordsAccess
+          doAssert access.link.send(bulkWriteRequest(access.store,
+            @[@[pauseOp(1)], @[pauseOp(1)]])) != NoRequest, "the bulk write was not queued"
+          doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the first chunk"
+          doAssert waitUntil(access.link.queued(rqClose)), "the import did not ask the close"
+          pauseRelease.store(1)
+          doAssert waitUntil(pauseHits.load >= 2), "the store thread did not take the second chunk"
+          doAssert st.settle(st.said("given up", serial) and not st.importRunning),
+            st.saidText(serial)
+          let serial2 = st.log.nextSerial
+          case path
+          of "during":
+            st.doImport()
+            doAssert waitUntil(access.link.queued(rqInspect)),
+              path & ": Import 2 did not ask its check"
+          of "refused":
+            moveFile(copy, copy & ".aside")
+            st.doImport()
+            doAssert st.settle(st.said("no records copy", serial2) and not st.importRunning),
+              path & ": " & st.saidText(serial2)
+            moveFile(copy & ".aside", copy)
+          else:
+            st.apply Command(kind: ckCloseProject)
+            doAssert st.settle(not st.inProject), path & ": the project did not close"
+          pauseRelease.store(2)
+          doAssert st.settle(not st.importRunning and st.jobs.active.len == 0 and
+            st.recordsReady and st.recordsAccess.store != kept),
+            path & ": the store is not open again: ready=" & $st.recordsReady & " store=" &
+            $st.recordsAccess.store & " kept=" & $kept & " " & st.saidText(serial2)
+          if path == "left":
+            doAssert not st.inProject and st.recordsFile != keptPath, path
+          else:
+            doAssert st.inProject and st.recordsFile == keptPath, path
+          doAssert not st.said(ClosedMeanwhile, serial2), path & ": " & st.saidText(serial2)
+          if path == "during":
+            doAssert st.said(EarlierCloseEnded, serial2), st.saidText(serial2)
+        finally:
+          pauseRelease.store(1_000_000)
+          pauseGate = false
+          importCloseAskMs = savedAsk
+          jobAskMs = savedJob
+          setJobHook(nil)
+          if fileExists(copy & ".aside"): moveFile(copy & ".aside", copy)
+        st.shutdown()
 
     block folderCopyChecking:
       var st = start(config)
