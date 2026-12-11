@@ -804,13 +804,14 @@ proc main*() =
   sort sources
 
   block fieldsAreListed:
-    let unread = unreadableFieldSplit(state)
+    let aggregate = readFile(srcDir / "core" / "appstate.nim")
+    let unread = unreadableFieldSplit(aggregate)
     doAssert unread.len == 0, unread
     var featureTypes: seq[string] = @[]
     for (file, text) in sources:
       if file.startsWith("core/app/"):
         featureTypes.add declaredTypes(text)
-    let problems = fieldProblems(appStateFields(state), OwnerOf, featureTypes)
+    let problems = fieldProblems(appStateFields(aggregate), OwnerOf, featureTypes)
     doAssert problems.len == 0, "\n  " & problems.join("\n  ")
 
   block openFieldsAreListed:
@@ -1003,7 +1004,7 @@ proc p*(x: int) = discard
   block accessCheckerCatchesViolations:
     const peek = "import std/importutils\nprivateAccess(AppState)\n"
     for file in ["core/app/x.nim", "core/appstate.nim", "core/survey.nim", "ui/imgui/x.nim",
-        "../viewSEG.nim"]:
+        "remote/x.nim", "../viewSEG.nim"]:
       doAssert accessProblems(file, peek).len == 1, file
     for file in ["core/state.nim", "core/reads/x.nim", "core/flows/x.nim"]:
       doAssert accessProblems(file, peek).len == 0, file
