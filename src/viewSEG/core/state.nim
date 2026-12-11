@@ -9830,8 +9830,10 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     if not state.inProject: state.log.add(sevInfo, "shot log", ShotLogNotStored)
     elif state.readOnlyProject: state.log.add(sevWarning, "shot log", ReadOnlyImport)
     else: state.log.add(sevWarning, "shot log", ShotLogNotKept)
-    let shown = state.shotTable.holdSessionTable(state.jobs, r.staged)
+    let table = ShotTableSink()
+    let shown = state.shotTable.holdSessionTable(state.jobs, r.staged, table)
     state.holdRef(shown, w.sink) # staged lives here; not written while that job reads it
+    state.holdRef(shown, table) # the job fills it through its address
     state.shotTable.noteFound(r.found, r.foundCount)
     state.settleShotMap(r.log, r.map)
     if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
