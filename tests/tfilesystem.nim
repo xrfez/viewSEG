@@ -84,7 +84,7 @@ const
     ]
     ## every call past the seam the program makes, and why it may: each on
     ## the program's own folders, or on a thread of its own
-  UiThread = ["core/state.nim", "core/app/", "remote/", "view/", "ui/"]
+  UiThread = ["core/state.nim", "core/appstate.nim", "core/app/", "remote/", "view/", "ui/"]
     ## modules (or folders) whose code runs on the UI thread
 
 proc code(line: string): string =

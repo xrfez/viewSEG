@@ -517,7 +517,7 @@ proc main*() =
         lengthRule(5, 10), defaultPilotName(PilotRule(aux: true, trace: 1, spanMs: 100)),
         $raPilotShown]:
       doAssert "pilot" notin text.toLowerAscii, text
-    for file in ["core/references.nim", "core/state.nim", "core/command.nim",
+    for file in ["core/references.nim", "core/state.nim", "core/appstate.nim", "core/command.nim",
         "core/stateplots.nim",
         "core/analysisreader.nim", "core/analysis.nim", "core/outputjobs.nim",
         "core/referencejobs.nim", "core/optiondocs.nim", "view/outputwords.nim",
