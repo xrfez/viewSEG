@@ -888,6 +888,10 @@ proc turnCountTab*(state: var AppState; report: CountReport; forward: bool) =
   ## The next or previous page of a report's Database tab.
   state.jobCounts.tabs[report].turn(forward)
 
+func showTreat(state: AppState; e: var FileEntry) =
+  e.treat = state.shownTreat(e.path)
+  e.treatPending = state.pendingParts(e.path)
+
 proc loadTreat(state: var AppState; path: string; t: TreatAs; pending = false) =
   ## What the store keeps of what the user forced for the file at `path`, as its document was
   ## read: by the kinds of a listing (`takeKinds`), or with the document an open takes

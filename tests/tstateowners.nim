@@ -22,8 +22,9 @@
 ##   with `except`, or by the name its import gives it, alias or own), which would export the
 ##   module too.
 ## - Catches a `WriterCalls` call, an assignment to `state` and a `ChangeCalls` call (a `var`
-##   it fills is the caller's): a tripwire beside reading each body, not a proof. It cannot see
-##   a write made by a callee, an alias, a state parameter under another name, a one-line proc,
+##   it fills is the caller's, a read only when every caller passes a local: a tripwire
+##   beside reading each body, not a proof. It cannot see the callers of an out-parameter, a
+##   write made by a callee, an alias, a state parameter under another name, a one-line proc,
 ##   or a writer called without parentheses (`x.holdRef y`).
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
 ## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
@@ -641,7 +642,8 @@ func writeProblems(file, text: string): seq[string] =
   ## `file` is the source's path below src/viewSEG, with `.nim`. A routine of `core/reads/`
   ## changes nothing that outlives the call: it calls none of `WriterCalls`, assigns to no
   ## part of `state` and changes none with a `ChangeCalls` call. A `var` parameter it fills
-  ## is the caller's to give. Read from each line's code, a statement after a `:` on the
+  ## is the caller's to give, a read only when every caller passes a local (this scan cannot
+  ## see callers: a routine that fills a `var` of the state's own list is a writer). Read from each line's code, a statement after a `:` on the
   ## same line too.
   result = @[]
   if not file.startsWith("core/reads/"): return
@@ -1318,7 +1320,7 @@ proc p*(x: int) = discard
     doAssert found("  state.recordsRev == 3 and state.loads <= 2\n") == 0
     doAssert found("  result.add r.path\n  result.incl tpKind\n  inc k\n") == 0
     doAssert found("  var k = state.loads\n  let f = state.follow.indexOf(id)\n") == 0
-    doAssert found("  e.treat = state.shownTreat(e.path)\n  q = traceQuery(s.file, 0)\n") == 0
+    doAssert found("  var k = state.loads\n  q = traceQuery(s.file, 0)\n") == 0
     doAssert found("  ## state.x = 1 and holdRef(job) in a comment\nlet s = \"send(\"\n") == 0
     doAssert writeProblems("core/state.nim", "  state.survey.keepJoin(joined)\n").len == 0
 

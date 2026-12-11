@@ -222,11 +222,6 @@ func pendingParts*(state: AppState; path: string): set[TreatPart] =
   if p.grouping.isSome: result.incl tpGrouping
   if p.subSort.isSome: result.incl tpSubSort
 
-func showTreat*(state: AppState; e: var FileEntry) =
-  ## Writes onto `e` the treat shown for its path and the parts of that choice no job uses yet.
-  e.treat = state.shownTreat(e.path)
-  e.treatPending = state.pendingParts(e.path)
-
 func knownIdentity*(state: AppState; path: string): FileIdentity =
   ## The identity of the file at `path` as this run knows it: an open file's, with the hash of
   ## every byte only when one was taken.
