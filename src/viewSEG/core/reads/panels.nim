@@ -276,36 +276,6 @@ func projectTableOnly*(state: AppState): bool =
   ## the table alone (`applyGeometry`), as the session decides it.
   state.project.doc.survey.len > 0 and state.project.doc.survey.allIt(it.kind == jkCsv)
 
-proc holdGeometry*(state: AppState; job: JobId; geometry: ref SurveyGeometry) =
-  ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
-  ## `ref` meanwhile (a layer unloaded, a survey cleared): a job given its address reads it in
-  ## place, and so shares no `ref` with this thread. Released when the job is seen
-  ## finished or cancelled, and, for one abandoned, when its work is back (`Jobs.workingOn`);
-  ## at the quit, kept to the end of the process. Nil holds nothing.
-  state.survey.holdGeometry(job, geometry)
-
-proc holdRef*(state: AppState; job: JobId; pin: RootRef) =
-  ## Keeps `pin` alive until `job` has ended, as `holdGeometry` keeps a geometry: a job given
-  ## its address (a window's sink, which the job fills, or its note) shares no `ref` with this
-  ## thread, so the window may let go of its own meanwhile (a cancel, a new answer asked for).
-  ## Released when the job is seen finished or cancelled, and, for one abandoned, when its
-  ## work is back (`Jobs.workingOn`); at the quit, kept to the end of the process. Nil holds
-  ## nothing.
-  state.survey.holdRef(job, pin)
-
-proc holdShotCalls*(state: AppState; job: JobId; calls: ShotCallSource) =
-  ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
-  ## is back. The write drops its own copy when the job is listed ended, which an
-  ## abandoned job is while its worker still reads (`holdGeometry`, `holdRef`).
-  state.holdGeometry(job, calls.x)
-  state.holdGeometry(job, calls.o)
-  state.holdRef(job, calls.join)
-
-proc keepJoin*(state: AppState; joined: RootRef) =
-  ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
-  ## the next scan, which is given it again (`keptJoin`); let go of when the survey changes.
-  state.survey.keepJoin(joined)
-
 func surveyFilesAre*(s: Survey; ids: openArray[int]): bool =
   ## Whether the survey files' layers of `s` are those of `ids`, in order.
   var k = 0
@@ -318,14 +288,6 @@ func surveyFilesAre*(s: Survey; ids: openArray[int]): bool =
 func keptJoin*(state: AppState): RootRef {.inline.} =
   ## What `keepJoin` kept; nil for none.
   state.survey.batchSurvey.joined
-
-proc holdSurvey*(state: AppState; job: JobId) =
-  ## Keeps the project's survey (the one `projectSurvey` gave when `job` was
-  ## submitted, in the same frame) alive until `job` has ended, whatever the
-  ## project does meanwhile: a close, a clear, an update or a new import
-  ## frees the state's own copy. Released when the job is seen finished or
-  ## cancelled, and, for one abandoned, when its work is back.
-  state.holdGeometry(job, state.project.geometry)
 
 func amplitudeInEffect*(state: AppState): AmplitudeParams =
   ## The amplitude limits a reader uses: the project's when one is open and that
@@ -489,12 +451,6 @@ proc shotTableMap*(state: AppState): ShotLogMap =
   ## (`catalogueMap`); an empty map before the table is read.
   let table = state.shotTable.view
   if table == nil: initShotLogMap() else: table[].catalogueMap(state.tableMap)
-
-proc shotSortStep*(state: AppState; sort: SortBuild; batch: int): bool =
-  ## Reads `batch` more rows of the shot table into `sort`, by its own columns
-  ## (`shotTableMap`); true once it is done, or when there is no table.
-  if state.shotTable.view == nil: return true
-  sort.advanceTableSort(state.shotTable.view, state.shotTableMap, batch)
 
 func projectOpening*(state: AppState): string =
   ## The project folder being checked, opened or made. "" for none.

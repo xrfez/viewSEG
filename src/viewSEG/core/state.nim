@@ -212,8 +212,8 @@ export readFiles.recordsStatus, readFiles.listSync, readFiles.recordsFile, readF
   readFiles.refViews, readFiles.referenceArchiveTitle, readFiles.editKeyOf,
       readFiles.ImportReplaces,
   readFiles.folderCopyWhy, readFiles.importQuestion, readFiles.importRunning,
-  readFiles.backupRunning, readFiles.recordsAccess, readFiles.followMapCounts,
-  readFiles.followMapFold, readFiles.remembering, readFiles.forcedKinds, readFiles.recordsQuiet
+  readFiles.backupRunning, readFiles.recordsAccess, readFiles.remembering, readFiles.forcedKinds,
+  readFiles.recordsQuiet
 export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.folderRun,
   readPanels.compareA, readPanels.compareB, readPanels.compareOptions, readPanels.comparePicture,
   readPanels.compareOpen, readPanels.compareRevision, readPanels.compareChip,
@@ -223,14 +223,12 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.panels, readPanels.auxOpen, readPanels.auxIndex, readPanels.sessions, readPanels.jobs,
   readPanels.fileList, readPanels.survey, readPanels.map, readPanels.surveyLoading,
   readPanels.notices, readPanels.project, readPanels.surveyMissingGrids, readPanels.projectSurvey,
-  readPanels.projectSurveyLoading, readPanels.projectTableOnly, readPanels.holdGeometry,
-  readPanels.holdRef, readPanels.keepJoin, readPanels.keptJoin, readPanels.holdSurvey,
+  readPanels.projectSurveyLoading, readPanels.projectTableOnly, readPanels.keptJoin,
   readPanels.amplitudeInEffect, readPanels.noiseInEffect, readPanels.positionToleranceSetting,
   readPanels.databaseBackupLine, readPanels.projectDir, readPanels.shotImportQuestion,
   readPanels.shotImportMapping, readPanels.shotTableListed, readPanels.shotLogsRevision,
   readPanels.shotTableView, readPanels.shotTableFollow, readPanels.shotTableOnMap,
   readPanels.shotLayout, readPanels.shotLogReading, readPanels.shotTableMap,
-      readPanels.shotSortStep,
   readPanels.projectOpening, readPanels.joins, readPanels.joinedOf, readPanels.geometryUnitsOf,
   readPanels.offsetUnitInForce, readPanels.spreads, readPanels.shots, readPanels.recordQc,
   readPanels.firstBreaks, readPanels.breaksOn
@@ -842,10 +840,32 @@ proc takeFolderCopy(state: var AppState; text: string) =
   state.folderCopySize = copy.size
   state.localAt = local.at
 
+proc syncMapCounts(state: AppState; by: ColourBy; side, component: int) =
+  if state.mapCounts.isNil: return
+  if not state.recordsOn or state.recordsPath == state.userRecordsPath:
+    state.mapCounts.noteClosed()
+  else:
+    state.mapCounts.follow(state.records, state.recordsStore, by, side, component)
+
+proc followMapCounts*(state: AppState; by: ColourBy; side, component: int) =
+  ## Keeps an existing station copy in step with Colour by. A user database is not read.
+  syncMapCounts(state, by, side, component)
+
 proc followMapCounts*(state: var AppState; by: ColourBy; side, component: int) =
   ## Makes the copy if it does not exist yet, then keeps it in step.
   if state.mapCounts.isNil: state.mapCounts = MapCounts()
   syncMapCounts(state, by, side, component)
+
+proc syncMapFold(state: AppState; on: bool) =
+  if state.mapFold.isNil: return
+  if not state.recordsOn or state.recordsPath == state.userRecordsPath:
+    state.mapFold.noteClosed()
+  else:
+    state.mapFold.follow(state.records, state.recordsStore, on)
+
+proc followMapFold*(state: AppState; on: bool) =
+  ## Keeps an existing stored-fold copy in step. A user database is not read.
+  syncMapFold(state, on)
 
 proc followMapFold*(state: var AppState; on: bool) =
   ## Makes the copy if it does not exist yet, then keeps it in step.
@@ -1350,6 +1370,44 @@ const
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from"
 
+proc holdGeometry*(state: AppState; job: JobId; geometry: ref SurveyGeometry) =
+  ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
+  ## `ref` meanwhile (a layer unloaded, a survey cleared): a job given its address reads it in
+  ## place, and so shares no `ref` with this thread. Released when the job is seen
+  ## finished or cancelled, and, for one abandoned, when its work is back (`Jobs.workingOn`);
+  ## at the quit, kept to the end of the process. Nil holds nothing.
+  state.survey.holdGeometry(job, geometry)
+
+proc holdRef*(state: AppState; job: JobId; pin: RootRef) =
+  ## Keeps `pin` alive until `job` has ended, as `holdGeometry` keeps a geometry: a job given
+  ## its address (a window's sink, which the job fills, or its note) shares no `ref` with this
+  ## thread, so the window may let go of its own meanwhile (a cancel, a new answer asked for).
+  ## Released when the job is seen finished or cancelled, and, for one abandoned, when its
+  ## work is back (`Jobs.workingOn`); at the quit, kept to the end of the process. Nil holds
+  ## nothing.
+  state.survey.holdRef(job, pin)
+
+proc holdShotCalls(state: AppState; job: JobId; calls: ShotCallSource) =
+  ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
+  ## is back. The write drops its own copy when the job is listed ended, which an
+  ## abandoned job is while its worker still reads (`holdGeometry`, `holdRef`).
+  state.holdGeometry(job, calls.x)
+  state.holdGeometry(job, calls.o)
+  state.holdRef(job, calls.join)
+
+proc keepJoin*(state: AppState; joined: RootRef) =
+  ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
+  ## the next scan, which is given it again (`keptJoin`); let go of when the survey changes.
+  state.survey.keepJoin(joined)
+
+proc holdSurvey*(state: AppState; job: JobId) =
+  ## Keeps the project's survey (the one `projectSurvey` gave when `job` was
+  ## submitted, in the same frame) alive until `job` has ended, whatever the
+  ## project does meanwhile: a close, a clear, an update or a new import
+  ## frees the state's own copy. Released when the job is seen finished or
+  ## cancelled, and, for one abandoned, when its work is back.
+  state.holdGeometry(job, state.project.geometry)
+
 proc shownId(state: AppState): int =
   ## The id of the file the main panel shows, or 0 when it shows none.
   result = 0
@@ -1423,6 +1481,12 @@ proc followAnswer*(state: var AppState): ShotFollowAnswer {.raises: [].} =
   if signatureQueryOf(state, q): return put(sfSignature, matched(index, q))
   if fileQueryOf(state, q): return put(sfFile, matched(index, q))
   put(sfNone, none)
+
+proc shotSortStep*(state: AppState; sort: SortBuild; batch: int): bool =
+  ## Reads `batch` more rows of the shot table into `sort`, by its own columns
+  ## (`shotTableMap`); true once it is done, or when there is no table.
+  if state.shotTable.view == nil: return true
+  sort.advanceTableSort(state.shotTable.view, state.shotTableMap, batch)
 
 type
   SurveyStatus* = enum

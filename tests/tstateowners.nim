@@ -20,6 +20,11 @@
 ##   and `core/state` passes on `appstate`'s names, and a read module's, by a list of them,
 ##   never by `export appstate` or `export reads/settings` (whole or with `except`, or by
 ##   the alias), which would export the module too.
+## - A routine of `core/reads/` changes nothing that outlives the call: it calls none of
+##   `WriterCalls` (a hold, a kept join, a copy kept in step, a send, a post, a job, a sort
+##   in progress), assigns to no part of `state` and changes none by a `ChangeCalls` call.
+##   A `var` parameter it fills is the caller's. Read from the text: a call in command form
+##   (`x.send y`) or through another name for the state is not seen.
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
 ## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
@@ -53,7 +58,9 @@
 ## by name only, fields private, failed `aggregateDocsSayWhatIsTrue`. Dropping the check that
 ## `core/state` exports the module `appstate` let `export appstate except` through
 ## (`exportCheckerCatchesViolations`). Dropping the same check for a read module let
-## `export reads/settings` and `export readSettings except` through.
+## `export reads/settings` and `export readSettings except` through. With the read modules
+## as the first move left them (seven writers and three that call or step one), the
+## write rule named each call (`readsWriteNothing`).
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -62,6 +69,15 @@ const
   srcDir = srcRoot / "viewSEG"
   MaxLines = 60
   MaxFileLines = 1500
+  # Routines that change what outlives the call: a hold or a kept join (`SurveyState`), a
+  # copy kept in step with the records thread (`MapCounts`, `MapFold`), a request sent or
+  # posted to a thread, a job submitted, a sort in progress. A read calls none of them.
+  WriterCalls = ["holdGeometry", "holdRef", "holdShotCalls", "holdSurvey", "keepJoin",
+    "syncMapCounts", "syncMapFold", "followMapCounts", "followMapFold", "shotSortStep",
+    "noteClosed", "follow", "advanceTableSort", "advanceFrom", "send", "post", "submit"]
+  # Calls that change their first argument, or the receiver of a dotted call.
+  ChangeCalls = ["add", "incl", "excl", "del", "delete", "insert", "inc", "dec", "setLen",
+    "clear", "reset", "swap", "pop"]
   Question = "Could this live in the feature's module under core/app/?"
   # (importer, imported) let through the import rule. A pair that is gone fails.
   AllowedImports = [
@@ -588,6 +604,66 @@ func accessProblems(file, text: string): seq[string] =
     if all and module in ["core/state", "core/appstate"]:
       result.add file & " imports " & module & " {.all.}: export what it needs, or move it."
 
+func rootedAtState(text: string): bool =
+  ## Whether the expression `text` starts with the `state` parameter, as in `state.x`.
+  text.startsWith("state.") or text.startsWith("state[")
+
+func assignsTo(code: string): string =
+  ## The target of the assignment the statement `code` is (`=` or a compound `+=` and the
+  ## like, not a comparison), stripped; "" when it is none.
+  result = ""
+  var depth = 0
+  for i, c in code:
+    case c
+    of '(', '[', '{': inc depth
+    of ')', ']', '}': dec depth
+    of '=':
+      let before = if i > 0: code[i - 1] else: ' '
+      let after = if i + 1 < code.len: code[i + 1] else: ' '
+      if depth == 0 and after != '=' and before notin {'=', '<', '>', '!'}:
+        return code.substr(0, i - 1).strip(chars = Whitespace + {'+', '-', '*', '/', '&'})
+      if depth == 0: return
+    else: discard
+
+func writeProblems(file, text: string): seq[string] =
+  ## `file` is the source's path below src/viewSEG, with `.nim`. A routine of `core/reads/`
+  ## changes nothing that outlives the call: it calls none of `WriterCalls`, assigns to no
+  ## part of `state` and changes none with a `ChangeCalls` call. A `var` parameter it fills
+  ## is the caller's to give. Read from each line's code, a statement after a `:` on the
+  ## same line too.
+  result = @[]
+  if not file.startsWith("core/reads/"): return
+  for n, raw in text.splitLines.toSeq:
+    let code = codeOnly(raw)
+    var statements = @[code.strip]
+    let colon = code.find(": ")
+    if colon >= 0: statements.add code.substr(colon + 2).strip
+    for statement in statements:
+      if rootedAtState(assignsTo(statement)):
+        result.add file & ":" & $(n + 1) & " assigns to the state: a read changes nothing."
+    var i = 0
+    while i < code.len:
+      if code[i] in IdentStartChars and (i == 0 or code[i - 1] notin IdentChars):
+        var e = i
+        while e < code.len and code[e] in IdentChars: inc e
+        let word = code.substr(i, e - 1)
+        let called = e < code.len and code[e] in {'(', ' '}
+        if e < code.len and code[e] == '(' and WriterCalls.anyIt(cmpIgnoreStyle(it, word) == 0):
+          result.add file & ":" & $(n + 1) & " calls " & word &
+            ", which changes what outlives the call: a read changes nothing."
+        elif called and ChangeCalls.anyIt(cmpIgnoreStyle(it, word) == 0):
+          var s = i - 1 # the receiver of a dotted call: the chain of names before the dot
+          if i > 0 and code[i - 1] == '.':
+            while s >= 0 and code[s] in IdentChars + {'.', '[', ']'}: dec s
+          let target = if i > 0 and code[i - 1] == '.': code.substr(s + 1, i - 2)
+            else: code.substr(e + 1).strip
+          if rootedAtState(target):
+            result.add file & ":" & $(n + 1) & " " & word &
+              "s to the state: a read changes nothing."
+        i = e
+      else:
+        inc i
+
 const RoutineWords = ["proc", "func", "template", "iterator", "method", "converter", "macro"]
 
 type RoutineFrame = object
@@ -922,6 +998,12 @@ proc main*() =
     doAssert "jobs reading or writing a shot log" notin app
     doAssert "its sink is read when the job ends." notin app
 
+  block readsWriteNothing:
+    var problems: seq[string] = @[]
+    for (file, text) in sources:
+      problems.add writeProblems(file, text)
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
   block readsAndFlowsStaySmall:
     var problems: seq[string] = @[]
     for (file, text) in sources:
@@ -1185,6 +1267,31 @@ proc p*(x: int) = discard
     doAssert exportProblems("core/state", "export reads/[settings, files]\n").len == 2
     doAssert exportProblems("core/state",
       "export readSettings.messagesFile, readFiles.recordsStatus\n").len == 0
+
+  block writeCheckerCatchesViolations:
+    proc found(text: string): int = writeProblems("core/reads/x.nim", text).len
+    # the seven writers of the first move, as they read there
+    doAssert found("  state.survey.holdGeometry(job, geometry)\n") == 1
+    doAssert found("  state.holdRef(job, calls.join)\n") == 1
+    doAssert found("  state.survey.keepJoin(joined)\n") == 1
+    doAssert found("    state.mapCounts.noteClosed()\n") == 1
+    doAssert found("    state.mapFold.follow(state.records, state.recordsStore, on)\n") == 1
+    doAssert found("  syncMapFold(state, on)\n") == 1
+    doAssert found("  sort.advanceTableSort(state.shotTable.view, state.shotTableMap, b)\n") == 1
+    doAssert found("  th.send(StoreReq(kind: srCount))\nstate.jobs.submit(x)\n") == 2
+    doAssert found("  state.hold_Ref(job, pin)\n") == 1 # Nim's other spellings
+    # assignments and changing calls on the state, also after a colon
+    doAssert found("  state.recordsRev = 3\n  state.x[k].y += 1\n") == 2
+    doAssert found("  if state.mapCounts.isNil: state.mapCounts = MapCounts()\n") == 1
+    doAssert found("  state.notices.add n\n  inc state.loads\n  incl(state.seen, k)\n") == 3
+    doAssert found("  state.log.add(sevInfo, \"x\", \"y\")\n  state.treats.del path\n") == 2
+    # reads: a comparison, a local or `result` changed, a field read, a caller's `var`
+    doAssert found("  state.recordsRev == 3 and state.loads <= 2\n") == 0
+    doAssert found("  result.add r.path\n  result.incl tpKind\n  inc k\n") == 0
+    doAssert found("  var k = state.loads\n  let f = state.follow.indexOf(id)\n") == 0
+    doAssert found("  e.treat = state.shownTreat(e.path)\n  q = traceQuery(s.file, 0)\n") == 0
+    doAssert found("  ## state.x = 1 and holdRef(job) in a comment\nlet s = \"send(\"\n") == 0
+    doAssert writeProblems("core/state.nim", "  state.survey.keepJoin(joined)\n").len == 0
 
   block sizeCheckerCatchesViolations:
     let most = "x\n".repeat(MaxFileLines)

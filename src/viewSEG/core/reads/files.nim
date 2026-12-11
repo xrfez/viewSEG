@@ -252,32 +252,6 @@ proc recordsAccess*(state: AppState): RecordsAccess =
   if state.recordsOn: RecordsAccess(link: state.records.link, store: state.recordsStore)
   else: RecordsAccess()
 
-proc syncMapCounts*(state: AppState; by: ColourBy; side, component: int) =
-  ## If a station-count copy exists, keeps it in step with Colour by, or notes it closed
-  ## when records are off or are the user's. Does not make the copy.
-  if state.mapCounts.isNil: return
-  if not state.recordsOn or state.recordsPath == state.userRecordsPath:
-    state.mapCounts.noteClosed()
-  else:
-    state.mapCounts.follow(state.records, state.recordsStore, by, side, component)
-
-proc followMapCounts*(state: AppState; by: ColourBy; side, component: int) =
-  ## Keeps an existing station copy in step with Colour by. A user database is not read.
-  syncMapCounts(state, by, side, component)
-
-proc syncMapFold*(state: AppState; on: bool) =
-  ## If a stored-fold copy exists, keeps it in step, or notes it closed when records are
-  ## off or are the user's. Does not make the copy.
-  if state.mapFold.isNil: return
-  if not state.recordsOn or state.recordsPath == state.userRecordsPath:
-    state.mapFold.noteClosed()
-  else:
-    state.mapFold.follow(state.records, state.recordsStore, on)
-
-proc followMapFold*(state: AppState; on: bool) =
-  ## Keeps an existing stored-fold copy in step. A user database is not read.
-  syncMapFold(state, on)
-
 func remembering*(state: AppState; path: string): tuple[state: RecordState;
     content: int64; identity: FileIdentity; looking: bool] =
   ## Where the file at `path` (opened this run) stands in what is remembered: its state, its
