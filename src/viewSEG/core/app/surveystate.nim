@@ -31,8 +31,8 @@ type
 
   Loading* = object
     ## A survey file being loaded, or an open file's positions being read.
-    job*: JobId = NoJob
-    path*: string
+    job*: JobId = NoJob ## the job that reads the file
+    path*: string       ## the survey file, or the open file whose positions are read
     session*: SessionId ## positions: the open file; `NoSession` for a survey file
     order*: int         ## the serial of the ask (`loadSerial`)
 
@@ -44,7 +44,7 @@ type
   Joining* = object
     ## The survey import under way (Project > Import survey): one at a time.
     job*: JobId = NoJob           ## the job of its step; `NoJob`: none under way
-    step*: JoinStep
+    step*: JoinStep               ## `jpReading`, then `jpJoining` when keys change
     session*: SessionId
       ## the file matched to; `NoSession`: the map only
     loads*: seq[JobId]
@@ -66,10 +66,10 @@ type
       ## how the match ended
     words*: seq[string]
       ## what it did, in plain words
-    path*, name*: string
-    files*: seq[JoinFile]
-    options*: JoinOptions
-    units*: JoinUnits
+    path*, name*: string ## path of the file matched to; name is that file's, or "the map"
+    files*: seq[JoinFile] ## the survey files being imported
+    options*: JoinOptions ## how those files are read and matched
+    units*: JoinUnits ## the coordinate units asked for, then as the headers say
     geometry*: ref SurveyGeometry ## once read: kept alive while the join reads it
     relations*: ref SurveyGeometry
       ## its relation records, when kept apart from `geometry`
@@ -77,8 +77,8 @@ type
     reused*: seq[ref SurveyGeometry]
       ## the loaded layers' relations its read uses where they are: kept
       ## alive until it ends
-    plan*: JoinPlan
-    survey*: JoinSurvey
+    plan*: JoinPlan ## what joining them does, before the keys are changed
+    survey*: JoinSurvey ## what the survey files gave (the project's, for an automatic match)
     joined*: bool ## the join's job said it was done (`mkJoined`)
     revision*: int ## the file's keys' revision after the join (`mkJoined`)
     movesTouched*: bool ## the join's moves changed a receiver field
@@ -95,10 +95,10 @@ type
 
   Joined* = object
     ## An open file joined with survey files: what it was joined with and how.
-    session*: SessionId
-    files*: seq[JoinFile]
-    options*: JoinOptions
-    units*: JoinUnits
+    session*: SessionId           ## the open file that was joined
+    files*: seq[JoinFile]         ## the survey files it was joined with
+    options*: JoinOptions         ## how it was joined
+    units*: JoinUnits             ## the coordinate units of that join
     plan*: JoinPlan               ## what the join did, trace by trace counted
     survey*: JoinSurvey           ## what the survey files gave
     words*: seq[string]           ## `plan` in plain words
@@ -126,7 +126,7 @@ type
       ## the join under way (its geometry, too, destroyed after `jobs`)
     joins*: seq[Joined]
       ## the open files joined with survey files
-    joinReports*: JoinReports
+    joinReports*: JoinReports ## the last join to end, and the last direct import
     batchSurvey*: SurveyHolds
       ## the geometries each job given their addresses reads (`holdSurvey`, `holdGeometry`),
       ## until it ends
@@ -136,7 +136,7 @@ type
       ## the files the listing was asked for: loaded when it finds them survey files
     saidPositions*: HashSet[string]
       ## files whose positions' problems were said; folders said to hold no coordinates
-    surveyLeave*: SurveyLeave
+    surveyLeave*: SurveyLeave ## a project close or open held until the survey work ends
     surveyDbJobs*: seq[JobId]
       ## Accepted survey reads and database writes still listed. Clear survey and
       ## leaving the project cancel them before forgetting the survey.
