@@ -272,7 +272,7 @@ type
     joining: bool ## being joined into another content of the same hash (`joinInto`)
 
   RecWriteKind* = enum
-    ## What a request handed to the store thread writes (`RecWrite.kind`).
+    ## What a request handed to the store thread was for.
     rwEdits   ## an edits write (`Bound.writing`)
     rwMake    ## a content made for a file (`Remembered.making`)
     rwRemake  ## a content made again after it was gone
@@ -329,7 +329,7 @@ type
     revision: int ## bumped when `hits` change
 
   ShotLogWork* = object
-    ## A job reading or writing a shot log; its sink is read when the job ends.
+    ## The import read; the sink is read when the job ends done, not when cancelled.
     job: JobId = NoJob
     sink: ShotLogSink
     name: string

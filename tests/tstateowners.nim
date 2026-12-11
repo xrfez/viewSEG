@@ -46,7 +46,8 @@
 ## scan listed none of its fields (`openFieldsAreListed`). A `*` on a field of `Pending`
 ## is a new exported field (`openFieldCheckerCatchesViolations`). Dropping the check that
 ## a file under `ui/`, `remote/` or `view/` imports `core/appstate` let that import
-## through (`importCheckerCatchesViolations`).
+## through (`importCheckerCatchesViolations`). The old sentence that every type is exported
+## by name only, fields private, failed `aggregateDocsSayWhatIsTrue`.
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -880,6 +881,18 @@ proc main*() =
         imported.add (module, other)
     problems.add staleProblems(imported, AllowedImports, "AllowedImports")
     doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block aggregateDocsSayWhatIsTrue:
+    let arch = readFile(srcRoot.parentDir / "docs" / "architecture.md").replace("\n", " ")
+    doAssert "exported by name only, their fields private" notin arch
+    doAssert "Object types are exported by name with private fields" in arch
+    doAssert "The tuple `Linked` and the five enums are whole." in arch
+    doAssert "`core/state` passes on what `appstate` exports except" in arch
+    let app = readFile(srcDir / "core" / "appstate.nim")
+    doAssert "What a request handed to the store thread was for" in app
+    doAssert "What a request handed to the store thread writes" notin app
+    doAssert "the sink is read when the job ends done, not when cancelled" in app
+    doAssert "its sink is read when the job ends." notin app
 
   block readsAndFlowsStaySmall:
     var problems: seq[string] = @[]

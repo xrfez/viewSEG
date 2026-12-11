@@ -50,7 +50,13 @@ be taken for a reason other than another copy holding it does not stop the start
 | `remote` | Agent control (below, "Agent control"): the Model Context Protocol subset, the server thread and its socket, the tools, the command schema made from `Command`, and the stdio bridge an MCP client starts. A front end beside the windows: it reads `AppState` and posts `Command`s, on the UI thread, when the frontend calls it once per frame | `ui`, `gpu`, `view`, `platform`, any toolkit |
 | `ui/imgui` | The frame loop, docking layout and viewports, widgets that draw view models, input → `Command`, and `shell` (SDL3's file dialog, system theme and tray; results come back as inbox messages); starts agent control and gives it the screenshot and the drawn view | (top layer) |
 
-`core/appstate.nim` owns `AppState` (its fields stay private), the types those fields need (exported by name only, their fields private: `core/state` opens each with `privateAccess`), and the lookups `shownFile`, `findPanel`, `findSession`, `findTrace` and `inProject`. `core/state` re-exports it.
+`core/appstate.nim` owns `AppState`, the types its fields need, and the lookups `shownFile`,
+`findPanel`, `findSession`, `findTrace` and `inProject`. Object types are exported by name
+with private fields, and `core/state` opens each with `privateAccess`. `Notice`,
+`ProjectState` and `MemoryList` keep the exported fields they had, and `AppState` keeps
+the fields it already exported. The tuple `Linked` and the five enums are whole.
+`core/state` passes on what `appstate` exports except the types that were private and the
+values of `SurveyOpen`, `RecWriteKind` and `KeptUndoKind`.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
