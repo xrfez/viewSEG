@@ -8,7 +8,7 @@
 ## block the file; one file named in several ways opens once; the log keeps
 ## its bound; and the files are never changed.
 ##
-## Seen to fail: with `adopt` no longer pointing the main panel at the new
+## Seen to fail: with `adoptOpened` no longer pointing the main panel at the new
 ## file, `openShowsTheFirstGather` found no layer; with `closeSession` not
 ## calling `forget`, `closeTakesTheFileAway` still had the closed file's
 ## trace under the cursor; with the close job cancellable, as it was,

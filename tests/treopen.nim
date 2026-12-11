@@ -41,9 +41,9 @@
 ## reopen.
 ##
 ## Seen to fail (the failing reopen): with the trace-count test taken out of
-## `adopt` (`elif false`), "stays as it was"; (the carried state): with
+## `adoptOpened` (`elif false`), "stays as it was"; (the carried state): with
 ## `carryOver` not called, "the selection was lost"; (the close after a
-## posted reopen): with `adopt` adding the new session when the old one is
+## posted reopen): with `adoptOpened` adding the new session when the old one is
 ## gone, "a closed file came back"; (the choice written before the open):
 ## with `reopenWith` storing the choice before the job, "the untried choice
 ## was kept"; (a cross-file reference): with every carried id shifted,

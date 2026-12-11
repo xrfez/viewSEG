@@ -20,7 +20,7 @@
 ## Seen to fail: with `keeps` true for agents, "the agent changed the
 ## settings kept"; the same with the command tool not marking its commands
 ## as an agent's, and with the show's origin not carried to the end of its
-## open (`adopt` taking every open as a window's); with `ckDisplay` keeping
+## open (`adoptOpened` taking every open as a window's); with `ckDisplay` keeping
 ## the whole display, "the agent's gain was saved: normalized" (through the
 ## user's click on a mode); with `keeps` false for windows, "the user's file
 ## is not among the recent files kept: @[]".

@@ -44,7 +44,7 @@
 ## ended the program (an unhandled `NifError` on lists that hold no `editParts` node); with
 ## the check of a file shown again asking the store, "the edits waited for the store"; with
 ## `tellLateWarnings` not taking what the hand-over held back, "the late warning was not
-## said"; with `takeJoined` leaving the candidates, "a row joined away is still a candidate";
+## said"; with `takeJoinedEdits` leaving the candidates, "a row joined away is still a candidate";
 ## with `link` writing no sighting, the copy was checked again (linkedCopySighted); with the
 ## hand-over not waiting at a project change, closeProjectBusy lost the kills; with
 ## `makeContentAt` matching by size, ends and time at any path, "the twins are one row"; with

@@ -18,7 +18,7 @@
 ##
 ## Seen to fail: with the new file's entry not marked new (`isNew` false in
 ## `takeWatched`), `newFilesAreListed` found it unmarked; with the follow
-## open not dropped when the file is cut short (`adopt` not looking at
+## open not dropped when the file is cut short (`adoptOpened` not looking at
 ## `cutShort`), `halfWrittenIsNotShownEarly` found the half file shown; with
 ## the watch not sniffing a file again when it changes (a file too short to
 ## tell at first), `newFilesAreListed` never showed the file written in two
