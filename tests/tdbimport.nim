@@ -147,12 +147,12 @@ const
 proc fillRunning(st: AppState): bool =
   ## Only the survey's fill is left: its import has ended.
   privateAccess(AppState)
-  st.surveyDbJobs.len > 0 and not st.importing
+  st.survey.surveyDbJobs.len > 0 and not st.importing
 
 proc countsNoted(st: AppState): bool =
   ## Whether a fill's survey is kept as the one the records database was last given.
   privateAccess(AppState)
-  not st.surveyCount.writtenGeometry.isNil
+  not st.survey.surveyCount.writtenGeometry.isNil
 
 proc refusedDuring(st: AppState; serial: int; what: string) =
   ## `what`, asked while the Import runs, is refused with D410's words and starts nothing.
@@ -632,7 +632,7 @@ proc main*() =
       let all = sps(Land & ".r", Land & ".s", Land & ".x")
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: all)
       doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0), st.saidText()
-      let layers = st.survey.layers.len
+      let layers = st.survey.layers.layers.len
       doAssert layers > 0, "the survey was not imported"
       st.backup()
       holdImport.close()
@@ -657,7 +657,7 @@ proc main*() =
         serial = st.log.nextSerial
         st.apply Command(kind: ckClearSurvey)
         st.refusedDuring(serial, "Clear survey")
-        doAssert st.survey.layers.len == layers, "the survey changed during the import"
+        doAssert st.survey.layers.layers.len == layers, "the survey changed during the import"
         serial = st.log.nextSerial
         st.doImport()
         doAssert st.said("an import is already running", serial), st.saidText(serial)

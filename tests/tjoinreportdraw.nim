@@ -74,7 +74,7 @@ proc main*() =
   var st = initAppState()
   defer: st.shutdown()
   privateAccess(AppState)
-  st.joinReports.publish(JoinReport(session: NoSession, outcome: joJoined, words: words),
+  st.survey.joinReports.publish(JoinReport(session: NoSession, outcome: joJoined, words: words),
     replacesImport = true)
 
   let ctx = igCreateContext(nil)

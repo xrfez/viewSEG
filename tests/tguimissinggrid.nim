@@ -82,7 +82,7 @@ proc writeTexasPoint(path: string; kind: SpsPointKind) =
 
 proc surveyIdle(st: AppState): bool =
   privateAccess(AppState)
-  st.jobs.active.len == 0 and st.surveyDbJobs.len == 0
+  st.jobs.active.len == 0 and st.survey.surveyDbJobs.len == 0
 
 proc checkImport(withSeismic: bool) =
   withFixtures fx:

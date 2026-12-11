@@ -770,7 +770,7 @@ proc main*() =
               copy: "survey/files/session.s", original: ProjectPath(absolute: file))]
           if not kept:
             st.apply Command(kind: ckLoadSurvey, paths: @[file])
-            if not st.settle(st.survey.findFile(file) >= 0 and st.jobs.active.len == 0):
+            if not st.settle(st.survey.layers.findFile(file) >= 0 and st.jobs.active.len == 0):
               result = tag & ": the file did not load: " & st.lastText
           if result.len == 0:
             let path = if kept: st.project.doc.survey[0].original.absolute else: file

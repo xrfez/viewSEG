@@ -1587,7 +1587,7 @@ proc main*() =
       for i in 0 ..< 2500: report.words.add "2050.0/" & $i & ".0 | ballpark | -96.0 | 120.0"
       report.flaggedStationRanges.add FlaggedStationRange(path: fx.dir / "many.s",
         rows: 0 ..< 2500)
-      st.joinReports.publish(report, replacesImport = true)
+      st.survey.joinReports.publish(report, replacesImport = true)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
       doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
       for i in 0 ..< MaxStationMoves:

@@ -433,10 +433,10 @@ proc askPlot(state: var AppState; w: int): bool =
     a.sig = state.signatureAsk(s, pw.params)
   # the unit of the file's distances: as imported, else what its headers say
   let joined = state.joinedOf(s.id)
-  let imported = joined >= 0 and state.joins[joined].units.file != suNotGiven
-  a.unit = if imported: state.joins[joined].units.file else: headerUnitOf(s.crs)
+  let imported = joined >= 0 and state.survey.joins[joined].units.file != suNotGiven
+  a.unit = if imported: state.survey.joins[joined].units.file else: headerUnitOf(s.crs)
   # the offsets' unit: the import's when joined, else the header's measurement system
-  a.offsetUnit = if imported: state.joins[joined].units.file else: offsetUnitOf(s.crs)
+  a.offsetUnit = if imported: state.survey.joins[joined].units.file else: offsetUnitOf(s.crs)
   let edits = state.editsAt(s.path)
   var killed = if pw.frozen: pw.killed else: state.killedOf(i, edits, traces)
   if pw.view in {avCorrelation, avEnvelope}:

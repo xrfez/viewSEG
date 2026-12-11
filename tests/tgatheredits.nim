@@ -446,7 +446,7 @@ proc joinSurvey(st: var AppState; fx: Fixtures) =
   st.apply Command(kind: ckJoin, joinFile: st.sessions[^1].id, joinFiles: @[
     JoinFile(path: fx.mapSps.s, kind: jkSps), JoinFile(path: fx.mapSps.r, kind: jkSps),
     JoinFile(path: fx.mapXps, kind: jkSps)])
-  doAssert st.settle(not st.importing and st.survey.layers.len >= 3 and
+  doAssert st.settle(not st.importing and st.survey.layers.layers.len >= 3 and
     st.jobs.active.len == 0)
 
 proc gather(st: var AppState; dir: string): Session =

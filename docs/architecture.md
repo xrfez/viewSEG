@@ -1154,7 +1154,7 @@ record shown (`recordQcWork`: a chunk of 512 traces at a time, processSEG's
 `traceAmplitudeInto`, then `recordAmplitude` over the seismic traces; the headers' dead and
 auxiliary traces; the traces parseSEG could not decode; with the relation records of the
 domain shown, the loaded file's or those made from the template, kept alive while the job
-reads them in place (`AppState.qcHeld`), `recordCompleteness` and the same rules for the
+reads them in place (`SurveyState.qcHeld`), `recordCompleteness` and the same rules for the
 traces; a record whose headers name no station checked with the survey file's station at
 its place, `shownPlace`), submitted again only when the record, its keys, those relation
 records, that station or the filters' need of the samples change;
@@ -1994,11 +1994,17 @@ type
                              # with that database: read yet (edits wait), a write owed
     remembered: PathList[Remembered] # per file opened: its stamp and where it stands
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
-    survey: Survey           # core/survey: the survey files loaded, the open files' positions
-    joining: Joining         # the join under way: its jobs, plan, geometry, paused panels
-    joins: seq[Joined]       # the open files joined with survey files, and how
-    joinReports: JoinReports # core/app/joinreports: the dialog's latest join and the agent's
-                             # latest direct survey import, sharing the report while current
+    survey: SurveyState      # core/app/surveystate: the survey's own data, held as one field
+                             # before `jobs`, so it is destroyed after them:
+      layers: Survey         # core/survey: the survey files loaded, the open files' positions
+      joining: Joining       # the join under way: its jobs, plan, geometry, paused panels
+      joins: seq[Joined]     # the open files joined with survey files, and how
+      joinReports: JoinReports # core/app/joinreports: the dialog's latest join and the
+                             # agent's latest direct survey import, sharing the report
+      surveyCount: SurveyCount # core/app/surveycount: which made O file a receiver
+                             # count may come from
+                             # (and the loads, record checks, held geometries, the
+                             # survey's database jobs and the project change it holds)
     map: MapState            # core/mapstate: the map's view, the views before it, the
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
@@ -2012,8 +2018,6 @@ type
                              # the project is left; and the Database tabs' pages
                              # (core/app/jobcounttabs)
     shotTable: ShotTable     # core/app/shottable: the shot table's view, its load and edit history
-    surveyCount: SurveyCount # core/app/surveycount: which made O file a receiver
-                             # count may come from
     crs: CrsState            # core/app/crsstate: survey header units, the library's
                              # list, the run's system and the choices still waiting
     relaunch: Relaunch       # core/app/relaunch: a project change as a new start, once

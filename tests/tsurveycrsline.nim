@@ -69,8 +69,8 @@ proc surveyWorkRuns(st: var AppState; runs: bool) =
   ## none.
   privateAccess(AppState)
   const Running = JobId(1_000_000_000)
-  if runs: st.surveyDbJobs.add Running
-  else: st.surveyDbJobs.keepItIf(it != Running)
+  if runs: st.survey.surveyDbJobs.add Running
+  else: st.survey.surveyDbJobs.keepItIf(it != Running)
 
 proc clear(st: var AppState; named: string) =
   ## Clear survey, with a survey in effect (`named` loaded): with none it is ignored.
