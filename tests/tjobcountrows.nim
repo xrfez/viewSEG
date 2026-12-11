@@ -575,8 +575,10 @@ proc main*() =
       let grown = peakKb() - before
       doAssert r.sources.len == receivers * perReceiver and r.memorySources == 16_384
       doAssert r.sources[int64(1_000_005) * 1000].loaded == 1
-      doAssert grown < 50_000,
-        "200 000 sources must not be held in memory: the peak grew by " & $grown & " kB"
+      # AddressSanitizer's bookkeeping per allocation is in the peak: no bound on it there
+      when not defined(addressSanitizer):
+        doAssert grown < 50_000,
+          "200 000 sources must not be held in memory: the peak grew by " & $grown & " kB"
 
   block overflowingRms:
     var b = initJobCountBuild("rms.sgy", scratch)

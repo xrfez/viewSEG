@@ -352,7 +352,9 @@ proc manySources(dir: string) =
     doAssert uiMs < 33, "the UI thread's share took " & $uiMs & " ms"
   else:
     doAssert uiMs < 500, "the UI thread's share took " & $uiMs & " ms"
-  doAssert storeMs < 1000, "the store task took " & $storeMs & " ms"
+  # AddressSanitizer checks every memory access: the store's bound is 3 times as wide there
+  const SlowBuild = when defined(addressSanitizer): 3 else: 1
+  doAssert storeMs < 1000 * SlowBuild, "the store task took " & $storeMs & " ms"
   th.stop()
   # Undo and Redo of the step over the 5000 files: each path is probed a constant number of
   # times, not once per file of the step. Seen to fail with the step's files a seq tested per

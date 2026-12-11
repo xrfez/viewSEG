@@ -181,12 +181,17 @@ proc main*() =
       if f.core.relaunchWanted: inc waited
       waited > 5 and f.asking
 
+    # The sanitizer build's -d:noSignalHandler (tests/config.nims) makes Nim's
+    # `setControlCHook` do nothing, so the program cannot take Ctrl+C there
+    let ctrlCSteps = when defined(addressSanitizer): newSeq[Step]() else: @[
+      step("Ctrl+C did not ask", ctrlC, asking), stay,
+      step("Ctrl+C did not ask a second time", ctrlC, asking), stay]
+
     drive(fx.dir / "a", false, @[
       step("closing the window did not ask", writeAndClose, asking), stay,
       step("Ctrl+Q did not ask", ctrlQ, asking), stay,
       step("New did not ask", newProject, asking), stay,
-      step("Ctrl+C did not ask", ctrlC, asking), stay,
-      step("Ctrl+C did not ask a second time", ctrlC, asking), stay,
+      ] & ctrlCSteps & @[
       step("closing the window did not ask again", closed, asking), goOn])
     doAssert not dirExists(fx.dir / "Unmade"), "Stay made the project"
 
