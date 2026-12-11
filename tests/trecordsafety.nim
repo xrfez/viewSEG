@@ -48,8 +48,11 @@
 ## with `link` writing no sighting, the copy was checked again (linkedCopySighted); with the
 ## hand-over not waiting at a project change, closeProjectBusy lost the kills; with
 ## `makeContentAt` matching by size, ends and time at any path, "the twins are one row"; with
-## the hand-over not taking the store's answer, "the conflict was not merged at the quit"
-## and the slow project switch never became fully written.
+## the hand-over not taking the store's answer (kept for the next drain instead), "the
+## conflict was not merged at the quit" and closeProjectBusy stored the kills without 9 (the
+## edit behind the write in flight is handed over only once that write's answer is taken).
+## slowProjectSwitch passes so: its store is held past `HandOverWait`, so no answer comes
+## within the wait either way, and the next drain takes it.
 
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
 when defined(posix):
