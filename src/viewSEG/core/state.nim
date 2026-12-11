@@ -169,13 +169,13 @@ import reads/panels as readPanels
 from reads/helpers import plural, usable
 from reads/files import canonical, seismicAt, treatOf
 from reads/settings import keeps, needsKeepWords, stores
-from reads/panels import applyRememberedTraces, fileTrace, gatherKind, gatherOf,
+from reads/panels import fileHasAuxiliary, fileTrace, gatherKind, gatherOf,
   wantsTemplate,
   pilotOfRecord, recordText, shotTraceKey, shownGather, surveyMatchable
 from reads/linking import noPointNote, pointsOfTrace, stepsText
 from reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, pilotKeyOf,
-  sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces
-import reads/spectra as readSpectra
+  sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces, spread,
+  spectrumAsked, shownKinds, filterReach
 # Again, after the reads modules: `export panels` would otherwise name
 # `reads/panels` (that file is `panels.nim` too), and the same for settings
 # and spectra.
@@ -250,7 +250,7 @@ export readFiles.canonical, readFiles.treatOf, readFiles.treatPendingOf, readFil
 export readSettings.keeps, readSettings.stores
 export readPanels.auxEmptyText, readPanels.gatherOf, readPanels.auxPositionOf,
   readPanels.shotRowsChosen, readPanels.shotIndexOf, readPanels.hoveredShotRows
-export readSpectra.spectrumAsked, readSpectra.shownKinds, readSpectra.filterReach
+export spectrumAsked, shownKinds, filterReach
 import std/importutils
 
 privateAccess(AppState)
@@ -2629,6 +2629,18 @@ proc followHidden(state: var AppState) =
       if want != state.panels[k].hidden: state.newSource(k)
 
 
+proc applyRememberedTraces(state: AppState; file: SessionId; filter: var TraceFilter) =
+  ## The Seismic / Aux choice a plot of `file` shows. A file with auxiliary
+  ## traces takes the choice a new plot starts with. A file with none shows
+  ## its seismic traces; the remembered choice is not written here.
+  if state.fileHasAuxiliary(file):
+    filter.seismic = state.settings.plot.seismic
+    filter.auxiliary = state.settings.plot.auxiliary
+  else:
+    filter.seismic = true
+    filter.auxiliary = false
+  filter.templateOnly = state.settings.plot.templateOnly
+
 const SignatureOverlap = 0.45
 
 const SignatureHeader = HeaderChoice(auto: false, fields: @[hfTraceId, hfTrace])
@@ -3661,7 +3673,7 @@ proc openSpectrum(state: var AppState; cmd: Command) =
   traces.sort()
   traces = deduplicate(traces, isSorted = true)
   let count = traces.len
-  readSpectra.spread(traces, state.panels[k].layout.samples)
+  traces.spread(state.panels[k].layout.samples)
   if traces.len == 0 and ids.len == 0:
     # nothing selected: the window opens saying what to click, and the selection fills it
     template p: untyped = state.panels[k]

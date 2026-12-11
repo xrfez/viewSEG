@@ -508,7 +508,7 @@ func wantsTemplate*(state: AppState): bool =
   ## Whether a plot leaves out the traces the record's template does not list.
   state.panels.anyIt(it.layers.len > 0 and it.layers[0].filter.templateOnly)
 
-func fileHasAuxiliary(state: AppState; file: SessionId): bool =
+func fileHasAuxiliary*(state: AppState; file: SessionId): bool =
   ## Whether `file` holds an auxiliary trace, from the record list's counts.
   let i = state.findSession(file)
   if i >= 0:
@@ -536,18 +536,6 @@ func auxEmptyText*(state: AppState; k: int): string =
   if i >= 0 and g in 0 ..< state.sessions[i].records.len and
       state.sessions[i].records[g].aux > 0 and state.settings.hideKilled:
     result = "Every auxiliary trace of this record is killed and hidden."
-
-proc applyRememberedTraces*(state: AppState; file: SessionId; filter: var TraceFilter) =
-  ## The Seismic / Aux choice a plot of `file` shows. A file with auxiliary
-  ## traces takes the choice a new plot starts with. A file with none shows
-  ## its seismic traces; the remembered choice is not written here.
-  if state.fileHasAuxiliary(file):
-    filter.seismic = state.settings.plot.seismic
-    filter.auxiliary = state.settings.plot.auxiliary
-  else:
-    filter.seismic = true
-    filter.auxiliary = false
-  filter.templateOnly = state.settings.plot.templateOnly
 
 func gatherKind*(state: AppState; layer: Layer): GatherKind =
   ## The kind of the gather `layer` shows; unknown for none.
