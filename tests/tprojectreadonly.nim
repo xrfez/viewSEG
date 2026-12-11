@@ -1,13 +1,19 @@
 ## A project that cannot be written is not opened. Each cause (another program
-## holds the lock, the lock file cannot be opened, a newer document) leaves the
-## previous project in place, as a missing project.nif does, holds nothing of
-## the refused project, and says why in one sentence in the log and on the
-## status line, ending "it was not opened". The same folder opens writable once
-## the cause is gone. A new project whose lock cannot be opened does not take
-## the session's survey.
+## holds the lock, the lock file cannot be opened, the folder cannot be written,
+## a newer document) leaves the previous project in place, as a missing
+## project.nif does, holds nothing of the refused project, and says why in one
+## sentence in the log and on the status line, ending "it was not opened". The
+## same from the window and from an agent. At start the last project is not
+## opened: the program starts in the default project and the sentence stays.
+## A result posted as opened, with no refusal, is refused the same way when the
+## lock was not taken or the document is newer, and a lock it holds is released.
+## The same folder opens writable once the cause is gone. A new project whose
+## lock cannot be opened does not take the session's survey.
 ##
 ## Seen to fail: with the open still adopted read-only, the held-lock case
 ## left the previous project ("the previous project was left: Held job").
+## With `takeOpened` still adopting a posted open whose lock was not taken,
+## "a posted open was adopted: Slipped".
 ##
 ## A project that cannot write its database keeps no shot table: an import fills one for
 ## this run only (Q157 a). With the project's database not open the import's rows are the table's view (in time order, a repeated time once),
@@ -21,7 +27,8 @@
 ##
 ## Quick; headless.
 
-import std/[options, os, strutils, times]
+import std/[importutils, options, os, strutils, times]
+import viewSEG/core/settingsnif
 import parseSEG
 import viewSEG/core/[filesystem, join, project, shotlogsps, state, survey]
 import viewSEG/core/records/jobqueries
@@ -286,6 +293,145 @@ proc main*() =
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
       doAssert st.shotTableView == nil, "the session table outlived the project"
+      st.shutdown()
+
+    block windowAndAgent:
+      let heldDir = fx.dir / "Agent held"
+      let newerDir = fx.dir / "Agent newer"
+      let writeDir = fx.dir / "Agent write"
+      var st = start(config)
+      for (dir, name) in [(heldDir, "Agent held"), (newerDir, "Agent newer"),
+          (writeDir, "Agent write")]:
+        st.apply Command(kind: ckNewProject, projectPath: dir, projectName: name)
+        doAssert st.settle(st.inProject and st.project.doc.name == name)
+        quiet(st)
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject)
+        quiet(st)
+      st.flushFiles()
+      let text = readFile(newerDir / ProjectFileName)
+      doAssert "(version 1)" in text, "the document has no version 1 to raise"
+      writeFile(newerDir / ProjectFileName, text.replace("(version 1)", "(version 2)"))
+      let keep = fx.dir / "Agent keep"
+      st.apply Command(kind: ckNewProject, projectPath: keep, projectName: "Agent keep")
+      doAssert st.settle(st.inProject)
+      quiet(st)
+      let records = st.recordsFile
+      var ours = fs.lockFile(heldDir / LockName, initDuration())
+      doAssert ours.locked, ours.failure
+      fault(writeDir, fkFail, {foWrite})
+      for origin in [coWindow, coAgent]:
+        for (dir, why) in [(heldDir, "has it open"), (newerDir, "a newer viewSEG made it"),
+            (writeDir, "cannot be written")]:
+          st.apply Command(kind: ckOpenProject, projectPath: dir, origin: origin)
+          quiet(st)
+          let said = st.refusalOf
+          doAssert st.project.doc.name == "Agent keep", st.project.doc.name
+          doAssert st.recordsFile == records, st.recordsFile
+          doAssert why in said and said.endsWith("it was not opened."), said
+          doAssert not st.project.readOnly, said
+          doAssert st.openRefusal == said, st.openRefusal
+      fs.unlock(ours)
+      fault(writeDir, fkNone)
+      st.shutdown()
+
+    block atStart:
+      proc landInDefault(name, why: string; arm: proc (dir: string)) =
+        let dir = fx.dir / name
+        var maker = start(config)
+        maker.apply Command(kind: ckNewProject, projectPath: dir, projectName: name)
+        doAssert maker.settle(maker.inProject and maker.project.doc.name == name)
+        quiet(maker)
+        maker.apply Command(kind: ckCloseProject)
+        doAssert maker.settle(not maker.inProject)
+        quiet(maker)
+        maker.flushFiles()
+        maker.shutdown()
+        arm(dir)
+        let cfg = fx.dir / ("cfg-" & name)
+        createDir(cfg)
+        writeFile(cfg / SettingsFileName, settingsDocument(Settings(
+          reopenProject: true, lastProject: dir)))
+        var st = start(cfg)
+        st.keepSettingsIn(cfg, loadSettings(cfg / SettingsFileName))
+        st.keepDefaultProjectIn(cfg)
+        st.openStartupProject(none(string), coWindow, @[])
+        doAssert st.settle(st.inProject and st.jobs.active.len == 0),
+          name & " at start did not open the default"
+        doAssert st.project.dir == st.defaultProjectDir, st.project.dir
+        doAssert not st.project.readOnly, name
+        doAssert why in st.openRefusal and name in st.openRefusal, st.openRefusal
+        st.shutdown()
+      var startLock: FileLock
+      landInDefault("Start held", "has it open") do (dir: string):
+        startLock = fs.lockFile(dir / LockName, initDuration())
+        doAssert startLock.locked, startLock.failure
+      fs.unlock(startLock)
+      landInDefault("Start newer", "a newer viewSEG made it") do (dir: string):
+        let doc = dir / ProjectFileName
+        writeFile(doc, readFile(doc).replace("(version 1)", "(version 2)"))
+      landInDefault("Nowrite", "cannot be written") do (dir: string):
+        fault(dir, fkFail, {foWrite})
+      fault(fx.dir / "Nowrite", fkNone)
+
+    block posted:
+      privateAccess(AppState)
+      privateAccess(ProjectState)
+      let keep = fx.dir / "Posted keep"
+      var st = start(config)
+      st.apply Command(kind: ckNewProject, projectPath: keep, projectName: "Posted keep")
+      doAssert st.settle(st.inProject and st.project.doc.name == "Posted keep")
+      quiet(st)
+      let records = st.recordsFile
+      let slipped = fx.dir / "Slipped"
+      createDir(slipped)
+      var held = fs.lockFile(slipped / LockName, initDuration())
+      doAssert held.locked, held.failure
+      st.project.job = JobId(1)
+      st.inbox.poster.post Msg(job: JobId(1), kind: mkProject, news: ProjectNews(
+        dir: slipped, kind: pnOpened,
+        doc: ProjectDoc(name: "Slipped", version: ProjectVersion + 1),
+        lock: held, owner: Owner(host: "ws", user: "ada", pid: 9)))
+      discard st.drainInbox()
+      quiet(st)
+      doAssert st.project.doc.name == "Posted keep",
+        "a posted open was adopted: " & st.project.doc.name
+      doAssert not st.project.readOnly, st.project.whyReadOnly
+      doAssert st.recordsFile == records, st.recordsFile
+      let said = st.refusalOf
+      doAssert "Slipped" in said and "a newer viewSEG made it" in said and
+        said.endsWith("it was not opened."), said
+      doAssert st.openRefusal == said, st.openRefusal
+      var again = fs.lockFile(slipped / LockName, initDuration())
+      doAssert again.locked, "the lock taken for the refused open was not released: " &
+        again.failure
+      fs.unlock(again)
+      let deniedDir = fx.dir / "Posted denied"
+      createDir(deniedDir)
+      st.project.job = JobId(2)
+      st.inbox.poster.post Msg(job: JobId(2), kind: mkProject, news: ProjectNews(
+        dir: deniedDir, kind: pnOpened, doc: ProjectDoc(name: "Posted denied"),
+        lock: FileLock(failure: "Permission denied"), owner: Owner()))
+      discard st.drainInbox()
+      quiet(st)
+      let denied = st.refusalOf
+      doAssert st.project.doc.name == "Posted keep",
+        "a posted open was adopted: " & st.project.doc.name
+      doAssert "cannot be opened" in denied and "Permission denied" in denied and
+        denied.endsWith("it was not opened."), denied
+      let busyDir = fx.dir / "Posted held"
+      createDir(busyDir)
+      st.project.job = JobId(3)
+      st.inbox.poster.post Msg(job: JobId(3), kind: mkProject, news: ProjectNews(
+        dir: busyDir, kind: pnOpened, doc: ProjectDoc(name: "Posted held"),
+        lock: FileLock(), owner: Owner()))
+      discard st.drainInbox()
+      quiet(st)
+      let busy = st.refusalOf
+      doAssert st.project.doc.name == "Posted keep",
+        "a posted open was adopted: " & st.project.doc.name
+      doAssert "has it open" in busy and busy.endsWith("it was not opened."), busy
+      doAssert not st.project.readOnly
       st.shutdown()
 
   echo "tprojectreadonly: done"

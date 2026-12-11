@@ -128,7 +128,7 @@ type
 
   ProjectDoc* = object
     ## What the project document holds.
-    version*: int = ProjectVersion ## as read: a later version's is opened read-only
+    version*: int = ProjectVersion ## as read: a later version's is not opened
     id*: string ## 32 lower-case hexadecimal characters, made with the project; "" when the document has none
     name*: string
     created*: Time

@@ -324,7 +324,7 @@ type
     ## The project open (`core/project`): none while `dir` is "".
     dir*: string                    ## the project folder
     doc*: ProjectDoc                ## its document as this run has it
-    readOnly*: bool                 ## another program has it open, or it is of a newer version: nothing is written
+    readOnly*: bool                 ## never set: a project that cannot be written is not opened
     whyReadOnly*: string
     owner*: Owner                   ## who holds its lock, when this program does not
     folders*: seq[PlaceLook]        ## where each data folder was found
@@ -10705,6 +10705,13 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   if news.refusal.len > 0:
     state.openFailed(news.refusal, not isDefault, refused = true)
     return
+  let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
+  if sentence.len > 0:
+    if news.lock.locked:
+      discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
+        cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+    state.openFailed(sentence, not isDefault, refused = true)
+    return
   if made:
     discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
       cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
@@ -10759,7 +10766,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.jobCounts.leavePreview(state.jobs)
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
-  p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
   state.adoptRecords()
   p.whyReadOnly = if not p.lock.locked and p.lock.failure.len > 0:
                     "the project's lock file cannot be opened (" & p.lock.failure & ")"
