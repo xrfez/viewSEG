@@ -3,10 +3,12 @@
 ## application state holds one `SurveyState`; the flows that need other features stay in
 ## `core/state`.
 
-import std/sets
+import std/[sequtils, sets]
 import parseSEG
-import ../[command, jobs, join, panels, session, survey]
+import ../command, ../jobs, ../join, ../panels, ../recordqc, ../session, ../spread, ../survey
+import ../threads
 import joinreports, surveycount, surveywork
+from shottable import ShotTableLogId
 
 type
   SurveyHolds* = ref object
@@ -139,3 +141,142 @@ type
       ## Accepted survey reads and database writes still listed. Clear survey and
       ## leaving the project cancel them before forgetting the survey.
     surveyCount*: SurveyCount ## which made O file a receiver count may come from
+
+proc holdGeometry*(survey: SurveyState; job: JobId; geometry: ref SurveyGeometry) =
+  ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
+  ## `ref` meanwhile (a layer unloaded, a survey cleared): a job given its address reads it in
+  ## place, and so shares no `ref` with this thread. Released here when the job is seen
+  ## finished or cancelled, and, for one abandoned, when its work is back (`Jobs.workingOn`);
+  ## at the quit, kept to the end of the process. Nil holds nothing.
+  assertUiThread()
+  if job != NoJob and not geometry.isNil:
+    survey.batchSurvey.held.add (job, geometry)
+
+proc holdRef*(survey: SurveyState; job: JobId; pin: RootRef) =
+  ## Keeps `pin` alive until `job` has ended, as `holdGeometry` keeps a geometry: a job given
+  ## its address (a window's sink, which the job fills, or its note) shares no `ref` with this
+  ## thread, so the window may let go of its own meanwhile (a cancel, a new answer asked for).
+  ## Released when the job is seen finished or cancelled, and, for one abandoned, when its
+  ## work is back (`Jobs.workingOn`); at the quit, kept to the end of the process. Nil holds
+  ## nothing.
+  assertUiThread()
+  if job != NoJob and not pin.isNil:
+    survey.batchSurvey.pins.add (job, pin)
+
+proc keepJoin*(survey: SurveyState; joined: RootRef) =
+  ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
+  ## the next scan, which is given it again (`keptJoin`); let go of when the survey changes.
+  assertUiThread()
+  survey.batchSurvey.joined = joined
+  survey.batchSurvey.joinedFrom.setLen 0
+  for i in 0 ..< survey.layers.layers.len:
+    if survey.layers.layers[i].origin == loSurveyFile:
+      survey.batchSurvey.joinedFrom.add int(survey.layers.layers[i].id)
+
+func shotTableOnMap*(survey: SurveyState): tuple[layers, points: int] =
+  ## Shot-log layers on the map, and the points of the table's own layer (0 when it
+  ## is not there). One list means `layers` is 1 and `points` is that layer's.
+  for l in survey.layers.layers:
+    if l.origin != loShotLog: continue
+    inc result.layers
+    if l.shotLog == ShotTableLogId: result.points = l.points[prSource].len
+
+func joins*(survey: SurveyState): lent seq[Joined] {.inline.} =
+  ## The open files joined with survey files, and how.
+  survey.joins
+
+func joinReport*(survey: SurveyState): lent JoinReport {.inline.} =
+  ## How the last join ended (its `serial` goes up with each).
+  survey.joinReports.latest
+
+func joinUnderWay*(survey: SurveyState): tuple[job: JobId; step: JoinStep; session: SessionId] =
+  ## The join under way: its job (`NoJob` for none), what it does, and the
+  ## file it joins to.
+  (survey.joining.job, survey.joining.step, survey.joining.session)
+
+func importing*(survey: SurveyState): bool {.inline.} =
+  ## Whether a survey import is under way: its match, or the loads of its
+  ## files onto the map.
+  survey.joining.job != NoJob or survey.joining.loads.len > 0 or survey.joining.waits
+
+func relationLayer*(survey: SurveyState): int =
+  ## The first loaded survey file with relations (X records): what the
+  ## records of the open files are checked against; -1 for none.
+  for i in 0 ..< survey.layers.layers.len: # indexed: a loop over the layers copies them
+    template l: untyped = survey.layers.layers[i]
+    if l.origin == loSurveyFile and l.xRuns > 0: return i
+  -1
+
+func checkLayer*(survey: SurveyState): int =
+  ## The loaded survey file the records of open files are checked against: the first with
+  ## X records (`relationLayer`), else the first with O records alone (its receiver
+  ## gathers are checked; its shots have no X records); -1 for none.
+  result = survey.relationLayer
+  if result < 0: result = survey.layers.listedLayer(rdReceiver)
+
+func checkKey*(survey: SurveyState): (SurveyLayerId, SurveyLayerId) =
+  ## What the records are checked against: the ids of the layer of `checkLayer` and of
+  ## the layer whose O records serve the receiver gathers; compared before and after a
+  ## change of the survey, to know whether to check again.
+  let c = survey.checkLayer
+  let o = survey.layers.listedLayer(rdReceiver)
+  let cid = if c >= 0: survey.layers.layers[c].id else: NoSurveyLayer
+  let oid = if o >= 0: survey.layers.layers[o].id else: NoSurveyLayer
+  (cid, oid)
+
+func surveyXSource*(survey: SurveyState): ref SurveyGeometry =
+  ## What the survey's O records are derived from when no loaded file has O records: the
+  ## X records of its relation file (`relationLayer`). Nil when a loaded file has O
+  ## records (they serve, never derived ones), or none has X records.
+  let r = survey.relationLayer
+  if r >= 0 and survey.layers.listedLayer(rdReceiver) < 0: survey.layers.layers[r].relations
+  else: nil
+
+func isSurveyFile*(survey: SurveyState; g: ref SurveyGeometry): bool =
+  ## Whether `g` is the relations of a loaded survey file (a join may read one's).
+  for i in 0 ..< survey.layers.layers.len:
+    if survey.layers.layers[i].origin == loSurveyFile and survey.layers.layers[i].relations == g:
+      return true
+
+func isJoinOwn*(survey: SurveyState; g: ref SurveyGeometry): bool =
+  ## Whether `g` is a join's own geometry or relations, not a loaded survey file's.
+  if survey.isSurveyFile(g): return false
+  for j in 0 ..< survey.joins.len:
+    if survey.joins[j].relations == g or survey.joins[j].geometry == g: return true
+
+func shownPlace*(survey: SurveyState; s: Session; gather: int;
+    domain: RelationDomain): Placed =
+  ## For a record whose headers name no station of the role its relation
+  ## record is found by (a shot's source, a receiver gather's receiver): the
+  ## loaded survey files' station at the record's own place (`stationNear`).
+  ## Not found when the headers name one, or nothing is there.
+  let role = if domain == rdSource: prSource else: prReceiver
+  let own = survey.layers.findTraces(s.id)
+  if own < 0: return
+  template l: untyped = survey.layers.layers[own]
+  var placed = -1
+  for t in s.gathers[gather].traces:
+    if l.stationOf(role, t).known: return
+    if placed < 0: placed = l.pointOf(role, t)
+  if placed >= 0:
+    let (found, st) = survey.layers.stationNear(role, l.points[role].index.x(placed),
+      l.points[role].index.y(placed))
+    result = (found, st)
+
+func wantsShots*(survey: SurveyState): bool =
+  ## Whether the listed files' shots are read: while a survey file with
+  ## sources is loaded (the map has nothing to match them to otherwise).
+  for i in 0 ..< survey.layers.layers.len:
+    template l: untyped = survey.layers.layers[i]
+    if l.origin == loSurveyFile and l.points[prSource].len > 0: return true
+  false
+
+proc releaseSurvey*(survey: SurveyState; job: JobInfo) =
+  ## Lets go of the geometries `job` read (`holdGeometry`) and of what else it was given by
+  ## address (`holdRef`).
+  for c in survey.batchSurvey.held:
+    if c.job == job.id and job.abandoned: survey.batchSurvey.left.add c # its work still runs
+  survey.batchSurvey.held.keepItIf(it.job != job.id)
+  for c in survey.batchSurvey.pins:
+    if c.job == job.id and job.abandoned: survey.batchSurvey.pinsLeft.add c
+  survey.batchSurvey.pins.keepItIf(it.job != job.id)

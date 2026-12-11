@@ -2691,9 +2691,7 @@ proc holdGeometry*(state: AppState; job: JobId; geometry: ref SurveyGeometry) =
   ## place, and so shares no `ref` with this thread. Released here when the job is seen
   ## finished or cancelled, and, for one abandoned, when its work is back (`Jobs.workingOn`);
   ## at the quit, kept to the end of the process. Nil holds nothing.
-  assertUiThread()
-  if job != NoJob and not geometry.isNil:
-    state.survey.batchSurvey.held.add (job, geometry)
+  state.survey.holdGeometry(job, geometry)
 
 proc holdRef*(state: AppState; job: JobId; pin: RootRef) =
   ## Keeps `pin` alive until `job` has ended, as `holdGeometry` keeps a geometry: a job given
@@ -2702,9 +2700,7 @@ proc holdRef*(state: AppState; job: JobId; pin: RootRef) =
   ## Released when the job is seen finished or cancelled, and, for one abandoned, when its
   ## work is back (`Jobs.workingOn`); at the quit, kept to the end of the process. Nil holds
   ## nothing.
-  assertUiThread()
-  if job != NoJob and not pin.isNil:
-    state.survey.batchSurvey.pins.add (job, pin)
+  state.survey.holdRef(job, pin)
 
 proc holdShotCalls(state: AppState; job: JobId; calls: ShotCallSource) =
   ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
@@ -2717,12 +2713,7 @@ proc holdShotCalls(state: AppState; job: JobId; calls: ShotCallSource) =
 proc keepJoin*(state: AppState; joined: RootRef) =
   ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
   ## the next scan, which is given it again (`keptJoin`); let go of when the survey changes.
-  assertUiThread()
-  state.survey.batchSurvey.joined = joined
-  state.survey.batchSurvey.joinedFrom.setLen 0
-  for i in 0 ..< state.survey.layers.layers.len:
-    if state.survey.layers.layers[i].origin == loSurveyFile:
-      state.survey.batchSurvey.joinedFrom.add int(state.survey.layers.layers[i].id)
+  state.survey.keepJoin(joined)
 
 func surveyFilesAre(s: Survey; ids: openArray[int]): bool =
   ## Whether the survey files' layers of `s` are those of `ids`, in order.
@@ -2919,10 +2910,7 @@ func shotTableFollow*(state: AppState): bool {.inline.} =
 func shotTableOnMap*(state: AppState): tuple[layers, points: int] =
   ## Shot-log layers on the map, and the points of the table's own layer (0 when it
   ## is not there). One list means `layers` is 1 and `points` is that layer's.
-  for l in state.survey.layers.layers:
-    if l.origin != loShotLog: continue
-    inc result.layers
-    if l.shotLog == ShotTableLogId: result.points = l.points[prSource].len
+  state.survey.shotTableOnMap
 
 proc followAnswer*(state: var AppState): ShotFollowAnswer {.raises: [].} =
   ## The shot of the shot table the plot follows: the trace under the pointer, or the last
@@ -2999,7 +2987,7 @@ func projectOpening*(state: AppState): string =
 
 func joins*(state: AppState): lent seq[Joined] {.inline.} =
   ## The open files joined with survey files, and how.
-  state.survey.joins
+  joins(state.survey)
 
 type
   SurveyStatus* = enum
@@ -3291,7 +3279,7 @@ func keptUnderlays*(state: AppState): seq[UnderlayEntry] =
 
 func joinReport*(state: AppState): lent JoinReport {.inline.} =
   ## How the last join ended (its `serial` goes up with each).
-  state.survey.joinReports.latest
+  state.survey.joinReport
 
 func surveyImportReport*(state: AppState): lent JoinReport {.inline.} =
   ## The direct import report that supplies the flagged-stations table.
@@ -3300,7 +3288,7 @@ func surveyImportReport*(state: AppState): lent JoinReport {.inline.} =
 func joinUnderWay*(state: AppState): tuple[job: JobId; step: JoinStep; session: SessionId] =
   ## The join under way: its job (`NoJob` for none), what it does, and the
   ## file it joins to.
-  (state.survey.joining.job, state.survey.joining.step, state.survey.joining.session)
+  state.survey.joinUnderWay
 
 func surveyInEffect*(state: AppState): bool =
   ## Whether a survey is imported: a file joined with one, a survey file on the
@@ -3316,8 +3304,7 @@ func surveyInEffect*(state: AppState): bool =
 func importing*(state: AppState): bool {.inline.} =
   ## Whether a survey import is under way: its match, or the loads of its
   ## files onto the map.
-  state.survey.joining.job != NoJob or state.survey.joining.loads.len > 0 or
-      state.survey.joining.waits
+  state.survey.importing
 
 func indexCache*(state: AppState): lent string {.inline.} =
   ## The folder of parseSEG's index caches; "" for none.
@@ -7396,27 +7383,7 @@ func derivedRuns*(state: AppState): int {.inline.} =
 func relationLayer*(state: AppState): int =
   ## The first loaded survey file with relations (X records): what the
   ## records of the open files are checked against; -1 for none.
-  for i in 0 ..< state.survey.layers.layers.len: # indexed: a loop over the layers copies them
-    template l: untyped = state.survey.layers.layers[i]
-    if l.origin == loSurveyFile and l.xRuns > 0: return i
-  -1
-
-func checkLayer(state: AppState): int =
-  ## The loaded survey file the records of open files are checked against: the first with
-  ## X records (`relationLayer`), else the first with O records alone (its receiver
-  ## gathers are checked; its shots have no X records); -1 for none.
-  result = state.relationLayer
-  if result < 0: result = state.survey.layers.listedLayer(rdReceiver)
-
-func checkKey(state: AppState): (SurveyLayerId, SurveyLayerId) =
-  ## What the records are checked against: the ids of the layer of `checkLayer` and of
-  ## the layer whose O records serve the receiver gathers; compared before and after a
-  ## change of the survey, to know whether to check again.
-  let c = state.checkLayer
-  let o = state.survey.layers.listedLayer(rdReceiver)
-  let cid = if c >= 0: state.survey.layers.layers[c].id else: NoSurveyLayer
-  let oid = if o >= 0: state.survey.layers.layers[o].id else: NoSurveyLayer
-  (cid, oid)
+  state.survey.relationLayer
 
 func joinedRelations(state: AppState; session: SessionId): int =
   ## The index in `joins` of open file `session`'s join when its survey has
@@ -7445,27 +7412,12 @@ func surveyXSource*(state: AppState): ref SurveyGeometry =
   ## What the survey's O records are derived from when no loaded file has O records: the
   ## X records of its relation file (`relationLayer`). Nil when a loaded file has O
   ## records (they serve, never derived ones), or none has X records.
-  let r = state.relationLayer
-  if r >= 0 and state.survey.layers.listedLayer(rdReceiver) < 0: state.survey.layers.layers[r].relations
-  else: nil
-
-func isSurveyFile(state: AppState; g: ref SurveyGeometry): bool =
-  ## Whether `g` is the relations of a loaded survey file (a join may read one's).
-  for i in 0 ..< state.survey.layers.layers.len:
-    if state.survey.layers.layers[i].origin == loSurveyFile and
-        state.survey.layers.layers[i].relations == g:
-      return true
-
-func isJoinOwn(state: AppState; g: ref SurveyGeometry): bool =
-  ## Whether `g` is a join's own geometry or relations, not a loaded survey file's.
-  if state.isSurveyFile(g): return false
-  for j in 0 ..< state.survey.joins.len:
-    if state.survey.joins[j].relations == g or state.survey.joins[j].geometry == g: return true
+  state.survey.surveyXSource
 
 func wanted(state: AppState; e: DerivedEntry): bool =
   ## Whether derivation `e` still serves: the survey's X file's as it is loaded now, or a
   ## join's own geometry's.
-  e.source == state.surveyXSource or state.isJoinOwn(e.source)
+  e.source == state.surveyXSource or state.survey.isJoinOwn(e.source)
 
 proc pruneDerived(state: var AppState) =
   ## Drops the derivations no longer wanted, cancelling their jobs: the survey's when its
@@ -7566,7 +7518,7 @@ proc checkRecords(state: var AppState; s: Session; retry = false) =
     if wantsReceivers and g[].relationCount(rdReceiver) == 0:
       # a loaded survey file's X records are the survey's: its O records, or the ones derived
       # from its X file; a join's own geometry is derived from itself alone
-      orel = if state.isSurveyFile(g): state.surveyReceivers(ready, retry)
+      orel = if state.survey.isSurveyFile(g): state.surveyReceivers(ready, retry)
              else: state.derivedFor(g, ready, retry)
     if not ready: return
     let job = state.jobs.submit(JobSpec(title: "Check the records of " & s.name &
@@ -7577,7 +7529,7 @@ proc checkRecords(state: var AppState; s: Session; retry = false) =
     state.survey.checking.add (job, g)
     if not orel.isNil: state.survey.checking.add (job, orel)
     return
-  let r = state.checkLayer
+  let r = state.survey.checkLayer
   if r < 0:
     s.setChecks("", [], [])
     return
@@ -7628,7 +7580,7 @@ proc takeChecked(state: var AppState; m: sink Msg) =
   let i = state.findSession(m.checkedSession)
   if i < 0 or state.sessions[i].keysRevision != m.keysRevision: return
   let joined = state.joinedRelations(m.checkedSession) >= 0
-  let r = state.checkLayer
+  let r = state.survey.checkLayer
   if (m.againstLayer == NoSurveyLayer and joined) or (not joined and r >= 0 and
       state.survey.layers.layers[r].id == m.againstLayer):
     state.sessions[i].setChecks(m.against, m.planned, m.plannedMissing, m.unlisted,
@@ -7935,7 +7887,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
       ": " & layer.summary & "." & (if problems.len > 0: " " & problems.join("; ") & "." else: "")
     var lost = 0
     for c in layer.counts: lost += c.missing + c.zero + c.moved
-    let wasKey = state.checkKey
+    let wasKey = state.survey.checkKey
     # An import's layer in place of the same file's keeps the one it
     # replaces until the import ends: a cancel or a failure puts it back.
     template j: untyped = state.survey.joining
@@ -7961,7 +7913,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     # An import's own read logs its placing lines once, when the import ends.
     if job == NoJob or job != state.survey.joining.job:
       for (severity, words) in placedWords: state.log.add(severity, name, words)
-    if state.checkLayer >= 0 and state.checkKey != wasKey:
+    if state.survey.checkLayer >= 0 and state.survey.checkKey != wasKey:
       for s in state.sessions: # against the relation file now loaded
         if state.survey.joining.job != NoJob and state.survey.joining.session == s.id:
           state.survey.joining.checkLater = true # its import checks it once, at its end
@@ -8450,7 +8402,7 @@ proc adopt(state: var AppState; s: sink Session; job: JobId) =
     state.enqueueMoves(id)
   if not state.sessions[^1].isSignature: # (a signature file has no place on the map)
     state.readPositions(state.sessions[^1])
-  if state.checkLayer >= 0: state.checkRecords(state.sessions[^1], retry = true)
+  if state.survey.checkLayer >= 0: state.checkRecords(state.sessions[^1], retry = true)
   state.watchOpen()
   let k = state.findPanel(panel)
   if holdOpen and state.correlateOn:
@@ -9208,7 +9160,7 @@ proc endJoin(state: var AppState; outcome: JoinOutcome; error = "") =
       discard state.jobs.cancel(job, force = true)
       state.survey.droppedLoads.add job
     # its layers taken off, those they replaced put back as they were
-    let wasKey = state.checkKey
+    let wasKey = state.survey.checkKey
     for n in countdown(j.added.high, 0): # the last put back first: it may have replaced one added
       let id = j.added[n]
       var back = -1
@@ -9225,7 +9177,7 @@ proc endJoin(state: var AppState; outcome: JoinOutcome; error = "") =
     state.pruneDerived()
     if j.added.len > 0:
       state.followMap()
-      if state.checkLayer >= 0 and state.checkKey != wasKey:
+      if state.survey.checkLayer >= 0 and state.survey.checkKey != wasKey:
         for s in state.sessions: # against the relation file the map has again
           if s.id == j.session: j.checkLater = true # (below)
           elif state.joinedRelations(s.id) < 0: state.checkRecords(s)
@@ -11936,18 +11888,7 @@ func shownPlace*(state: AppState; s: Session; gather: int;
   ## record is found by (a shot's source, a receiver gather's receiver): the
   ## loaded survey files' station at the record's own place (`stationNear`).
   ## Not found when the headers name one, or nothing is there.
-  let role = if domain == rdSource: prSource else: prReceiver
-  let own = state.survey.layers.findTraces(s.id)
-  if own < 0: return
-  template l: untyped = state.survey.layers.layers[own]
-  var placed = -1
-  for t in s.gathers[gather].traces:
-    if l.stationOf(role, t).known: return
-    if placed < 0: placed = l.pointOf(role, t)
-  if placed >= 0:
-    let (found, st) = state.survey.layers.stationNear(role, l.points[role].index.x(placed),
-      l.points[role].index.y(placed))
-    result = (found, st)
+  state.survey.shownPlace(s, gather, domain)
 
 func shownSpread*(state: AppState): PlannedSpread =
   ## The spread planned for the record on show in the main panel (its
@@ -12062,14 +12003,6 @@ proc takeSpreads(state: var AppState; m: sink Msg) =
     state.spreads.compared = m.compared
     inc state.spreads.revision
 
-func wantsShots(state: AppState): bool =
-  ## Whether the listed files' shots are read: while a survey file with
-  ## sources is loaded (the map has nothing to match them to otherwise).
-  for i in 0 ..< state.survey.layers.layers.len:
-    template l: untyped = state.survey.layers.layers[i]
-    if l.origin == loSurveyFile and l.points[prSource].len > 0: return true
-  false
-
 proc stillHangs(state: AppState; path: string): bool =
   ## Whether a shots job given up on file `path` (it did not answer) still
   ## runs: the file is not tried again meanwhile, as each try that hangs
@@ -12119,7 +12052,7 @@ proc followShots(state: var AppState) =
       givenUp: move x.givenUp, revision: x.revision + 1, listedRev: -1,
       surveyRev: state.survey.layers.revision)
   if x.surveyRev != state.survey.layers.revision: x.match(state.survey.layers)
-  if not state.wantsShots: return
+  if not state.survey.wantsShots: return
   state.queueShots()
   let now = fs.now()
   var i = 0
@@ -13201,16 +13134,6 @@ proc finishAutoO(state: var AppState; job: JobInfo) =
       state.dropMadeLayers()
       failed = true
   if failed and plan.identity notin state.oFailed: state.oFailed.add plan.identity
-
-proc releaseSurvey(state: AppState; job: JobInfo) =
-  ## Lets go of the geometries `job` read (`holdGeometry`) and of what else it was given by
-  ## address (`holdRef`).
-  for c in state.survey.batchSurvey.held:
-    if c.job == job.id and job.abandoned: state.survey.batchSurvey.left.add c # its work still runs
-  state.survey.batchSurvey.held.keepItIf(it.job != job.id)
-  for c in state.survey.batchSurvey.pins:
-    if c.job == job.id and job.abandoned: state.survey.batchSurvey.pinsLeft.add c
-  state.survey.batchSurvey.pins.keepItIf(it.job != job.id)
 
 proc kindFromOpen(state: var AppState) =
   ## The shown file's facts (`recFacts`, read from its own header keys) give its row of Files
@@ -17094,11 +17017,11 @@ proc applyCmdUnloadSurvey(state: var AppState; cmd: Command) =
     state.ignore(cmd, $cmd.layer & " holds an open file's positions: they go when it is closed")
   else:
     let name = state.survey.layers.layers[i].name
-    let wasKey = state.checkKey
+    let wasKey = state.survey.checkKey
     discard state.survey.layers.remove(cmd.layer)
     state.pruneDerived()
     state.log.add(sevInfo, name, name & " was taken out of the survey.")
-    if state.checkKey != wasKey: # the records were checked against it
+    if state.survey.checkKey != wasKey: # the records were checked against it
       for s in state.sessions:
         if state.joinedRelations(s.id) < 0: state.checkRecords(s)
 
@@ -17729,7 +17652,7 @@ proc drainInbox*(state: var AppState): bool =
   for job in finished:
     discard state.browseDrop.take(job.id)
     state.onFinished(job)
-    state.releaseSurvey(job)
+    state.survey.releaseSurvey(job)
   if state.project.surveyJob == NoJob and state.autoAwaits.len > 0 and
       not state.surveyLoading(state.autoAwaits):
     let madePath = move state.autoAwaits
