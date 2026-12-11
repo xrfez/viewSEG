@@ -177,7 +177,7 @@ func isEmpty*(p: CurvePlot): bool =
     if c.ys.len > 0: return false
   true
 
-func xsOf*(p: CurvePlot; c: Curve): lent seq[float64] {.inline.} =
+func xsOf*(p: CurvePlot; c: Curve): seq[float64] {.inline.} =
   ## The x values of curve `c` of `p`: its own, else the plot's.
   if c.xs.len > 0: c.xs else: p.xs
 
