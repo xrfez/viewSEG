@@ -13752,10 +13752,10 @@ proc startListing(state: var AppState; paths: seq[string]; title, folder: string
     state.pairAnswers.clear()
   let gen = state.files.gen + 1
   let recursive = state.includesSubfolders
+  let jobTitle = "List the files in " & (if folder.len > 0: folder.extractFilename else: title)
   state.files = FileList(title: title, folder: folder, asked: paths, scanning: true, gen: gen,
     recursive: recursive, chosen: state.files.chosen, revision: state.files.revision + 1)
-  state.files.job = state.jobs.submit(JobSpec(title: "List the files in " &
-    (if folder.len > 0: folder.extractFilename else: title), lane: jlBackground),
+  state.files.job = state.jobs.submit(JobSpec(title: jobTitle, lane: jlBackground),
     scanWork(gen, paths, state.inbox.poster, recursive))
 
 proc openPair(state: var AppState; cmd: Command) =
