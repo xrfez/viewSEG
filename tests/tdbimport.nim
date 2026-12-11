@@ -11,6 +11,9 @@
 ## `dropClose`, the timed-out close finished and the store was opened again.
 ## With the held close finished right after `rqClose`, the withdrawal queued behind it
 ## found no database and the import opened the store again (`closeGivesUp`).
+## With `importReopenOnClose` left set after a given-up close whose withdrawal had
+## already put the store back, a second Import's own close reopened the old file
+## while that import was replacing it (`givenUpThenImport`).
 ## With the confirmation naming only edits, kills and marks, the check of what it
 ## names failed, in the window's question and in the one an agent's import parks.
 ## With "the preplots" left out of ImportReplaces, namesReplaced failed the same
@@ -39,6 +42,7 @@ import viewSEG/core/[agentask, agentlevel, inbox, jobs]
 import viewSEG/core/records/[schema, storeprotocol, travelnames]
 from viewSEG/core/projectjobs import importCloseAskMs
 from viewSEG/core/app/surveycount import writtenGeometry
+from viewSEG/core/diskio import statCopies
 from viewSEG/core/records/storethread import ask, isNone, jobAskMs, pauseGate, pauseHits,
   pauseRelease, send, walTruncates
 from viewSEG/core/records/storethread {.all.} import Queued, StoreLink, StoreObj
@@ -655,6 +659,100 @@ proc main*() =
         importCloseAskMs = savedAsk
         jobAskMs = savedJob
         setJobHook(nil)
+      st.shutdown()
+
+    block givenUpThenImport:
+      # Import 1: the store is held in a pause, so the close and its withdrawal both
+      # time out ("given up") and the reopen flag stays set. The pause is then
+      # released: the queued close and withdrawal run together, the store stays
+      # open, and the flag is still set. Import 2's place waits behind a hung disk
+      # task, so a frame can take the close's ssClosed before the file is replaced.
+      holdClose.close()
+      pauseHits.store(0)
+      pauseRelease.store(0)
+      pauseGate = true
+      setJobHook(holdCloseHook)
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.backup()
+      st.kill 9
+      discard st.drainInbox()
+      doAssert st.settle(st.editsOf(0).has(teKilled, 9)), "the trace was not stored"
+      let savedClose = importCloseAskMs
+      let savedAsk = jobAskMs
+      importCloseAskMs = 200
+      jobAskMs = 200
+      try:
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert waitUntil(holdClose.isOpen), "the import did not reach the close"
+        let access = st.recordsAccess
+        let kept = access.store
+        doAssert access.link.send(bulkWriteRequest(access.store, @[@[pauseOp(1)]])) !=
+          NoRequest, "the pause was not queued"
+        doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the pause"
+        doAssert st.settle(st.said("given up", serial) and not st.importRunning),
+          st.saidText(serial)
+        privateAccess(AppState)
+        doAssert st.importReopenOnClose and st.importReopenStore == kept,
+          "the flag was not left set: " & st.saidText(serial)
+        pauseRelease.store(1)
+        pauseGate = false
+        setJobHook(nil)
+        let after = st.recordsAccess
+        if not after.isNone:
+          discard after.link.ask(fenceRequest(after.store), 10_000)
+        discard st.drainInbox()
+        doAssert st.recordsReady and st.recordsStore == kept and st.importReopenOnClose,
+          "the withdrawal did not leave the same store open with the flag set: " &
+          st.saidText(serial)
+        let hang = fx.dir / "hangstat"
+        writeFile(hang, "x")
+        fault(hang, fkHang, {foStat})
+        st.diskIo.statCopies(hang, hang & "-absent", 1)
+        doAssert waitUntil(hung() > 0), "the disk thread did not hang"
+        let serial2 = st.log.nextSerial
+        let before = readFile(st.recordsFile)
+        st.doImport()
+        var reopened = false
+        template secondMoved(): bool =
+          discard st.drainInbox()
+          if st.recordsStore != kept: reopened = true
+          reopened or not st.importRunning
+        doAssert waitUntil(secondMoved()),
+          "the second import neither reopened nor ended: " & st.saidText(serial2)
+        if reopened:
+          template openedAgain(): bool =
+            discard st.drainInbox()
+            st.recordsReady or not st.importRunning
+          doAssert waitUntil(openedAgain()),
+            "the reopened store did not become ready: " & st.saidText(serial2)
+        release(hang)
+        doAssert st.settle(not st.importRunning and st.recordsReady), st.saidText(serial2)
+        var diskNote = ""
+        try:
+          let killed = editsIn(st.recordsFile, a).lists[teKilled]
+          diskNote = "disk5=" & $(5 in killed) & " disk9=" & $(9 in killed)
+        except CatchableError as e:
+          diskNote = "disk unreadable: " & e.msg
+        let outcome = "reopenedWhileRunning=" & $reopened & " flag=" &
+          $st.importReopenOnClose & " store=" & $st.recordsStore & " kept=" & $kept &
+          " show5=" & $st.editsOf(0).has(teKilled, 5) & " show9=" &
+          $st.editsOf(0).has(teKilled, 9) & " " & diskNote & " bytesSame=" &
+          $(readFile(st.recordsFile) == before) & " log=" & st.saidText(serial2)
+        doAssert not reopened, "the second import reopened the old file while replacing it: " &
+          outcome
+        doAssert st.said("Imported the records database", serial2), outcome
+        doAssert not st.editsOf(0).has(teKilled, 9), outcome
+        doAssert 9 notin editsIn(st.recordsFile, a).lists[teKilled], outcome
+      finally:
+        pauseRelease.store(1_000_000)
+        pauseGate = false
+        importCloseAskMs = savedClose
+        jobAskMs = savedAsk
+        setJobHook(nil)
+        release(fx.dir / "hangstat")
       st.shutdown()
 
     block folderCopyChecking:
