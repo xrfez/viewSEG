@@ -31,6 +31,9 @@
 ## project had a
 ## value and no sentence; with the entries dropped on reading, they were not in the document
 ## until a value was set.
+##
+## Seen to fail under -d:addressSanitizer: with `freeze` passing the window's params straight to
+## the command, "heap-use-after-free" in `showPlot`.
 
 import std/[math, os, strutils]
 import viewSEG/core/[analysis, jobs, log, project, projectnif, settings, signatures, sigtypes,
@@ -435,7 +438,9 @@ proc main*() =
       let b2 = datFile(fx.dir, "v12b.dat", SynthDat(samples: 12000, vibrator: 12,
         fileNumber: 7002))
       proc freeze(st: var AppState; w: int; frozen = true) =
-        st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: st.plots[w].params,
+        # A copy: the command's field would borrow the window's params, which `apply` replaces.
+        let params = st.plots[w].params
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: params,
           plotFrozen: frozen, origin: coWindow)
         doAssert st.settle(st.plots[w].frozen == frozen and not st.plots[w].waiting)
       let w11 = st.window(a)
