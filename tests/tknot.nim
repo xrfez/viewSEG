@@ -15,9 +15,11 @@
 ## prepared file was not shown".
 ##
 ## The sequences (swap, revive, reopen, changed on disk) compare the chosen file,
-## `opening`, the jobs that ran and viewSEG's own words, once no job is left. Seen to
-## fail: with `openAsItWas` not called from `reopenFailed`, sequenceRevive's scene (no
-## file chosen, one Open).
+## `opening`, the jobs that ran and viewSEG's own words, once no job is left. A
+## file shown in two panels and opened again is shown new in both, each at its own
+## gather. Seen to fail: with `showAgain` not called from `adopt`, sequenceSwap:
+## "panel 2 shows file 1 at gather 0, not file 2 at gather 0"; with `openAsItWas`
+## not called from `reopenFailed`, sequenceRevive's scene (no file chosen, one Open).
 
 import std/[atomics, importutils, os, sequtils, strutils, times]
 import parseSEG
@@ -256,6 +258,8 @@ log
       st.shutdown()
 
   block sequenceSwap:
+    # The file shown in two panels is opened again with options: each panel shows the
+    # new session at its own gather.
     withFixtures fx:
       let path = fx.surveySegy()
       var st = initAppState(watchEvery = initDuration(hours = 1))
@@ -265,6 +269,7 @@ log
       doAssert st.settle(st.panel(MainPanel).layers[0].source.gather == 2)
       st.apply Command(kind: ckShowFile, panel: second, path: path)
       doAssert st.settle(st.panel(second).layers[0].source.gather == 0 and st.jobsIdle)
+      let old = st.sessions[0].id
       st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
       doAssert st.sceneIs("""chosen survey-clean.sgy
 opening
@@ -279,6 +284,13 @@ log
   Opened survey-clean.sgy: 72 traces in 3 gathers.
   survey-clean.sgy is opened again: every trace header checked.
   Opened survey-clean.sgy: 72 traces in 3 gathers."""), "\n" & st.scene
+      doAssert st.sessions.len == 1 and st.sessions[0].id != old, "not swapped"
+      let fresh = st.sessions[0].id
+      for (panel, gather) in [(MainPanel, 2), (second, 0)]:
+        let source = st.panel(panel).layers[0].source
+        doAssert source.file == fresh and source.gather == gather,
+          $panel & " shows " & $source.file & " at gather " & $source.gather & ", not " &
+          $fresh & " at gather " & $gather
       st.shutdown()
 
   block sequenceRevive:
