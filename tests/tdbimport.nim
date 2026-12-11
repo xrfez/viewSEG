@@ -676,9 +676,9 @@ proc main*() =
       st.openProject(job)
       st.showFile(a)
       st.backup()
-      st.kill 9
+      st.kill 11
       discard st.drainInbox()
-      doAssert st.settle(st.editsOf(0).has(teKilled, 9)), "the trace was not stored"
+      doAssert st.settle(st.editsOf(0).has(teKilled, 11)), "the trace was not stored"
       let savedClose = importCloseAskMs
       let savedAsk = jobAskMs
       importCloseAskMs = 200
@@ -716,36 +716,34 @@ proc main*() =
         let before = readFile(st.recordsFile)
         st.doImport()
         var reopened = false
-        template secondMoved(): bool =
+        template closeTaken(): bool =
           discard st.drainInbox()
           if st.recordsStore != kept: reopened = true
-          reopened or not st.importRunning
-        doAssert waitUntil(secondMoved()),
-          "the second import neither reopened nor ended: " & st.saidText(serial2)
-        if reopened:
-          template openedAgain(): bool =
-            discard st.drainInbox()
-            st.recordsReady or not st.importRunning
-          doAssert waitUntil(openedAgain()),
-            "the reopened store did not become ready: " & st.saidText(serial2)
+          reopened or not st.importRunning or st.recordsState == ssClosed
+        doAssert waitUntil(closeTaken()),
+          "the second import's close was not taken: " & st.saidText(serial2)
+        doAssert not reopened and st.importRunning and st.recordsState == ssClosed,
+          "the second import reopened the old file while replacing it: reopened=" &
+          $reopened & " running=" & $st.importRunning & " store=" & $st.recordsStore &
+          " kept=" & $kept & " state=" & $st.recordsState & " log=" & st.saidText(serial2)
         release(hang)
         doAssert st.settle(not st.importRunning and st.recordsReady), st.saidText(serial2)
         var diskNote = ""
         try:
           let killed = editsIn(st.recordsFile, a).lists[teKilled]
-          diskNote = "disk5=" & $(5 in killed) & " disk9=" & $(9 in killed)
+          diskNote = "disk11=" & $(11 in killed)
         except CatchableError as e:
           diskNote = "disk unreadable: " & e.msg
         let outcome = "reopenedWhileRunning=" & $reopened & " flag=" &
           $st.importReopenOnClose & " store=" & $st.recordsStore & " kept=" & $kept &
-          " show5=" & $st.editsOf(0).has(teKilled, 5) & " show9=" &
-          $st.editsOf(0).has(teKilled, 9) & " " & diskNote & " bytesSame=" &
-          $(readFile(st.recordsFile) == before) & " log=" & st.saidText(serial2)
+          " show11=" & $st.editsOf(0).has(teKilled, 11) & " " & diskNote &
+          " bytesSame=" & $(readFile(st.recordsFile) == before) & " log=" &
+          st.saidText(serial2)
         doAssert not reopened, "the second import reopened the old file while replacing it: " &
           outcome
-        doAssert st.said("Imported the records database", serial2), outcome
-        doAssert not st.editsOf(0).has(teKilled, 9), outcome
-        doAssert 9 notin editsIn(st.recordsFile, a).lists[teKilled], outcome
+        doAssert st.imported(a, serial2), outcome
+        doAssert not st.editsOf(0).has(teKilled, 11), outcome
+        doAssert 11 notin editsIn(st.recordsFile, a).lists[teKilled], outcome
       finally:
         pauseRelease.store(1_000_000)
         pauseGate = false

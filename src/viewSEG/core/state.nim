@@ -702,7 +702,7 @@ type
     importPath: string
       ## the local records file captured then
     importReopenOnClose: bool
-      ## a close Import gave up will still finish: reopen this store when it does
+      ## a given-up close still to reopen; cleared when a new import starts
     importReopenStore: StoreId
       ## the store that close belongs to
     folderCopyState: string
@@ -16462,6 +16462,7 @@ proc importDatabase(state: var AppState; cmd: Command) =
     state.ignore(cmd, "the records database is not open")
   else:
     state.importHold = true
+    state.importReopenOnClose = false
     state.importFolder = state.project.dir
     state.importPath = state.recordsPath
     state.shotImport.drop(state.jobs)
