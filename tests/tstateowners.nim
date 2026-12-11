@@ -16,10 +16,11 @@
 ##   `core/flows/` imports `ui/`, `remote/` or `core/state`; `core/app/` imports neither
 ##   `appstate`, reads, flows nor another `core/app` module; `appstate` no reads or flows;
 ##   reads no other read and no flows; a flow no other flow. `AllowedImports` names the
-##   pairs let through. No file under `ui/`, `remote/` or `view/` imports `core/appstate`,
-##   and `core/state` passes on `appstate`'s names, and a read module's, by a list of them,
-##   never by `export appstate` or `export reads/settings` (whole or with `except`, or by
-##   the alias), which would export the module too.
+##   pairs let through. No file under `ui/`, `remote/` or `view/` imports `core/appstate`
+##   or a module of `core/reads/`, and `core/state` passes on `appstate`'s names, and a read
+##   module's, by a list of them, never by `export appstate` or `export reads/<x>` (whole or
+##   with `except`, or by the name its import gives it, alias or own), which would export the
+##   module too.
 ## - A routine of `core/reads/` changes nothing that outlives the call: it calls none of
 ##   `WriterCalls` (a hold, a kept join, a copy kept in step, a send, a post, a job, a sort
 ##   in progress), assigns to no part of `state` and changes none by a `ChangeCalls` call.
@@ -60,7 +61,10 @@
 ## (`exportCheckerCatchesViolations`). Dropping the same check for a read module let
 ## `export reads/settings` and `export readSettings except` through. With the read modules
 ## as the first move left them (seven writers and three that call or step one), the
-## write rule named each call (`readsWriteNothing`).
+## write rule named each call (`readsWriteNothing`). With `import ../core/reads/files` added
+## to `remote/prompts.nim`, the door rule let it through until it held `core/reads/`
+## (`importsPointDown`). An export rule that held the three modules by a fixed list let
+## through `export later` of a read module imported later (`exportCheckerCatchesViolations`).
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -430,8 +434,8 @@ func openProblems(found: openArray[(string, string)];
     if (kind, name) notin found:
       result.add kind & " exports no field `" & name & "`: drop it from OpenFields."
 
-func expanded(item: string): seq[string] =
-  ## `a/[b, c as e]` as `a/b` and `a/c`.
+func importedAs(item: string): seq[tuple[module, alias: string]] =
+  ## `a/[b, c as e]` as `a/b` with no alias and `a/c` with the alias `e`.
   result = @[]
   var
     depth = 0
@@ -441,17 +445,22 @@ func expanded(item: string): seq[string] =
       let part = item.substr(start, i - 1)
       let open = part.find('[')
       if open >= 0:
-        for inner in expanded(part.substr(open + 1, part.rfind(']') - 1)):
-          result.add part.substr(0, open - 1).replace(" ", "") & inner
+        for (inner, alias) in importedAs(part.substr(open + 1, part.rfind(']') - 1)):
+          result.add (part.substr(0, open - 1).replace(" ", "") & inner, alias)
       else:
-        let name = part.split(" as ")[0].replace(" ", "")
+        let named = part.split(" as ")
+        let name = named[0].replace(" ", "")
         if name.len > 0:
-          result.add name
+          result.add (name, if named.len > 1: named[1].strip else: "")
       start = i + 1
     elif item[i] == '[':
       inc depth
     elif item[i] == ']':
       dec depth
+
+func expanded(item: string): seq[string] =
+  ## `a/[b, c as e]` as `a/b` and `a/c`.
+  importedAs(item).mapIt(it.module)
 
 func importStatements(text: string;
     words: openArray[string] = ["import", "include", "from"]): seq[string] =
@@ -536,25 +545,29 @@ func importProblems(file, text: string; modules: openArray[string];
 
 func doorProblems(file, text: string): seq[string] =
   ## `file` is a module path below src/viewSEG, without `.nim`. A file under ui/, remote/
-  ## or view/ imports core/state, not core/appstate.
+  ## or view/ imports core/state, not core/appstate nor a module of core/reads/.
   result = @[]
   if file.split('/')[0] notin ["ui", "remote", "view"]: return
   for (module, _) in importedModules(file, text):
-    if module == "core/appstate":
-      result.add file & " imports core/appstate: ui/, remote/ and view/ import core/state."
+    if module == "core/appstate" or module.startsWith("core/reads/"):
+      result.add file & " imports " & module & ": ui/, remote/ and view/ import core/state."
 
 func exportProblems(file, text: string): seq[string] =
   ## `file` is a module path below src/viewSEG, without `.nim`. core/state passes on
   ## appstate's names, and a read module's, by a list of them: `export appstate` or
-  ## `export reads/settings` (or the alias `readSettings`), whole or with `except`, exports
-  ## the module symbol too, and `appstate.X` then reaches every name it holds back.
-  const held = ["appstate", "reads/settings", "reads/files", "reads/panels",
-    "readSettings", "readFiles", "readPanels"]
+  ## `export reads/x`, whole or with `except`, exports the module symbol too, and
+  ## `appstate.X` then reaches every name it holds back. Held: `appstate`, every `reads/`
+  ## path, and the name each import of a read module gives it (its alias, else its own).
   result = @[]
   if file != "core/state": return
+  var held = @["appstate"]
+  for statement in importStatements(text, ["import"]):
+    for (module, alias) in importedAs(statement.split(" except ")[0]):
+      if "reads/" in module:
+        held.add(if alias.len > 0: alias else: module.splitPath.tail)
   for statement in importStatements(text, ["export"]):
     for name in expanded(statement.split(" except ")[0]):
-      if name in held:
+      if name in held or name.startsWith("reads/"):
         result.add file & " exports the module " & name & ": list the names it passes on" &
           " (`export AppState, Notice, ...`), or `" & name & ".X` reaches the ones held back."
 
@@ -1250,6 +1263,10 @@ proc p*(x: int) = discard
     doAssert doorProblems("remote/x", "import ../core/appstate {.all.}\n").len == 1
     doAssert doorProblems("view/x", "from ../core/appstate import AppState\n").len == 1
     doAssert doorProblems("ui/imgui/x", "import ../../core/state\n").len == 0
+    doAssert doorProblems("remote/prompts", "import ../core/reads/files\n").len == 1
+    doAssert doorProblems("ui/imgui/x", "import viewSEG/core/reads/[panels, settings]\n").len == 2
+    doAssert doorProblems("view/x", "from ../core/reads/later import y\n").len == 1
+    doAssert doorProblems("core/state", "import reads/files as readFiles\n").len == 0
     doAssert doorProblems("core/state", "import appstate\n").len == 0
 
   block exportCheckerCatchesViolations:
@@ -1263,10 +1280,20 @@ proc p*(x: int) = discard
     doAssert exportProblems("core/survey", "export appstate\n").len == 0
     doAssert exportProblems("core/state", "export reads/settings\n").len == 1
     doAssert exportProblems("core/state", "export reads/files except log\n").len == 1
-    doAssert exportProblems("core/state", "export readPanels except log\n").len == 1
+    doAssert exportProblems("core/state",
+      "import reads/panels as readPanels\nexport readPanels except log\n").len == 1
     doAssert exportProblems("core/state", "export reads/[settings, files]\n").len == 2
     doAssert exportProblems("core/state",
       "export readSettings.messagesFile, readFiles.recordsStatus\n").len == 0
+    # a read module added later, by its path, its own name or the alias its import gives
+    doAssert exportProblems("core/state", "export reads/later\n").len == 1
+    doAssert exportProblems("core/state", "import reads/later\nexport later\n").len == 1
+    doAssert exportProblems("core/state",
+      "import reads/later as readLater\nexport readLater except x\n").len == 1
+    doAssert exportProblems("core/state",
+      "import reads/[later as readLater, more]\nexport more, readLater\n").len == 2
+    doAssert exportProblems("core/state", "import reads/settings as readSettings\n" &
+      "import settings\nexport settings\n").len == 0, "the aliased read is not `settings`"
 
   block writeCheckerCatchesViolations:
     proc found(text: string): int = writeProblems("core/reads/x.nim", text).len
