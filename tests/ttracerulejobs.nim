@@ -18,6 +18,9 @@
 ## with the batch matching the rules on the file's own header keys, "the summary does not
 ## count the rules' edits"; with the loading-survey line not added, "the loading survey is not
 ## said" failed.
+##
+## Seen to fail under -d:addressSanitizer: with `folderScan` given a temporary `QualityNote()`,
+## "heap-use-after-free" in the scan's worker.
 
 import std/[math, os, sequtils, strutils, tables]
 import parseSEG
@@ -86,8 +89,9 @@ proc scanned(folder: string; paths: seq[string]; rules: TraceRules; edits = Edit
   let jobs = initJobs()
   let sink = QualitySink()
   let join = QualityJoin(rules: rules)
+  let note = QualityNote() # `folderScan` keeps only its address: it lives as long as the job
   let work =
-    if whole: folderScan(folder, false, "", edits, sink, QualityNote(), NoiseSettings(),
+    if whole: folderScan(folder, false, "", edits, sink, note, NoiseSettings(),
       forced, join = join)
     else: fileScan(paths[0], "", edits, sink, NoiseSettings(), forced, join = join)
   let id = jobs.submit(qualitySpec(paths), work)
