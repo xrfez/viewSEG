@@ -7,8 +7,10 @@
 ##
 ## A project that cannot write its database (read-only, or the database is not open) keeps
 ## no table: an import then fills a table for this run only
-## (`holdSessionTable`), made in memory from the staged file on a worker, the same view
-## the grid, the map and the SPS export read. Nothing is written; a load from a database
+## (`holdSessionTable`), made in memory from the staged file on a worker. The worker
+## reads that file through its address; the caller keeps it alive and unchanged until
+## the work is back. The same view the grid, the map and the SPS export read. Nothing is
+## written; a load from a database
 ## does not replace it, and it goes with the view when the project or its database
 ## changes. It is not edited (`SessionNotEdited`).
 ##
@@ -349,19 +351,23 @@ proc sessionTable(input: ShotInput; revision: int64; left: var seq[ShotDuplicate
     result.ids.add int64(result.ids.len + 1)
 
 proc sessionTableWork(input: ref ShotInput; revision: int64; sink: ShotTableSink): JobWork =
-  ## Makes the view of `input` as a table for this run only. Sends nothing when
-  ## cancelled before it starts.
+  ## Makes the view of `input` as a table for this run only. `input` is read through
+  ## its address: the caller keeps that object alive and does not change it until the
+  ## work is back. Sends nothing when cancelled before it starts.
+  let rows = addr input[]
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled: return
     var table: ref ShotTableView
     new table
-    table[] = toShotTableView(sessionTable(input[], revision, sink.left))
+    table[] = toShotTableView(sessionTable(rows[], revision, sink.left))
     sink.table = table
 
-proc holdSessionTable*(t: var ShotTable; jobs: Jobs; input: ref ShotInput) =
+proc holdSessionTable*(t: var ShotTable; jobs: Jobs; input: ref ShotInput): JobId =
   ## Fills the table for this run only from an import no database takes (`input`, the
   ## staged file, not nil): its view replaces the one in force when the job ends, and
-  ## the edit history goes. Nothing is written.
+  ## the edit history goes. Nothing is written. The caller keeps `input` alive and does
+  ## not change it until the returned job's work is back: the work reads it through its
+  ## address and holds no `ref` of it.
   if t.job != NoJob: discard jobs.cancel(t.job)
   t.again = false
   t.session = true
@@ -370,6 +376,7 @@ proc holdSessionTable*(t: var ShotTable; jobs: Jobs; input: ref ShotInput) =
   t.sink = ShotTableSink()
   t.job = jobs.submit(JobSpec(title: "Show the shot log for this run", lane: jlBackground,
     auto: true), sessionTableWork(input, revision, t.sink))
+  t.job
 
 proc reloadAfter*(t: var ShotTable; job: JobId) =
   ## Reads the table again when `job`, a merge or a clear of it, ends; the edit

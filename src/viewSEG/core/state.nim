@@ -9630,7 +9630,9 @@ proc dropShotLogs(state: var AppState) =
   ## this run only. A close, or a project opening, starts from none.
   state.shotImport.drop(state.jobs)
   for w in state.shotWork:
-    if w.job != NoJob: discard state.jobs.cancel(w.job)
+    if w.job != NoJob:
+      state.holdRef(w.job, w.sink) # the read still fills it after this drops its own ref
+      discard state.jobs.cancel(w.job)
   state.shotWork.setLen 0
   state.follow.dropAll()
   state.stopShotTraces()
@@ -9684,6 +9686,7 @@ proc importShotLogCmd(state: var AppState; cmd: Command) =
   let sink = ShotLogSink()
   let job = state.jobs.submit(importSpec(path),
     importShotLog(path, cmd.logMap, cmd.logMapped, sink, remembered, remember, headers))
+  state.holdRef(job, sink)
   state.shotWork.add ShotLogWork(job: job, sink: sink,
     name: name, source: path, map: cmd.logMap, showMap: cmd.logShowMap, answer: cmd.logAnswer)
 
@@ -9827,7 +9830,8 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     if not state.inProject: state.log.add(sevInfo, "shot log", ShotLogNotStored)
     elif state.readOnlyProject: state.log.add(sevWarning, "shot log", ReadOnlyImport)
     else: state.log.add(sevWarning, "shot log", ShotLogNotKept)
-    state.shotTable.holdSessionTable(state.jobs, r.staged)
+    let shown = state.shotTable.holdSessionTable(state.jobs, r.staged)
+    state.holdRef(shown, w.sink) # staged lives here; not written while that job reads it
     state.shotTable.noteFound(r.found, r.foundCount)
     state.settleShotMap(r.log, r.map)
     if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)

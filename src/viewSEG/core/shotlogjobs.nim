@@ -42,10 +42,13 @@ type
     found*: seq[TimedProblem] ## the reader's first `ProblemCap` problems, by time
     foundCount*: int ## the reader's problems in all
 
-  ShotLogSink* = ref object
-    ## Filled when the job ends, except when it is cancelled. Read it after
-    ## the job is no longer running.
+  ShotLogSinkObj* = object of RootObj
+    ## Filled when the job ends, except when it is cancelled, through its address.
+    ## The submitter keeps the sink alive until that job's work is back (`holdRef`);
+    ## `importShotLog` holds no `ref` of it. Read it after the job is no longer
+    ## running. It holds no cycle (`staged` is not a `RootObj`).
     result*: ShotLogJobResult
+  ShotLogSink* {.acyclic.} = ref ShotLogSinkObj
 
 proc fileName(path: string): string =
   let name = path.extractFilename
@@ -63,11 +66,11 @@ proc importSpec*(path: string): JobSpec =
   JobSpec(title: if name.len == 0: "Import shot log" else: "Import " & name,
     lane: jlBackground, reads: @[path])
 
-proc fail(sink: ShotLogSink; why: string) =
+proc fail(sink: ptr ShotLogSinkObj; why: string) =
   if sink != nil: sink.result = ShotLogJobResult(ok: false, reason: why)
   raise newException(ValueError, why)
 
-proc readCapped(ctx: JobContext; path: string; sink: ShotLogSink): string =
+proc readCapped(ctx: JobContext; path: string; sink: ptr ShotLogSinkObj): string =
   ## The text of `path`, or a sentence and a raise when it is too large or
   ## cannot be read. A cancel leaves `sink` as it was.
   let name = path.fileName
@@ -106,7 +109,7 @@ proc readCapped(ctx: JobContext; path: string; sink: ShotLogSink): string =
     close(f)
   text
 
-proc fill(sink: ShotLogSink; log: ShotLog; map: ShotLogMap; text: string;
+proc fill(sink: ptr ShotLogSinkObj; log: ShotLog; map: ShotLogMap; text: string;
     staged: ref ShotInput; found: seq[TimedProblem]; count: int; usedLast = false) =
   if sink != nil:
     sink.result = ShotLogJobResult(ok: true, log: log, map: map, text: text,
@@ -152,10 +155,13 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSin
   ## `remembered` fits the file (same column count, and the same header names
   ## when there is a header; a header name longer than a shot log's name does
   ## not fit), use that; else guess one. `headers` are the
-  ## names beside `remembered`. Worker-only. A cancel raises
-  ## `JobCancelledError` and leaves `sink` as it was.
+  ## names beside `remembered`. Worker-only. The sink is written through its
+  ## address: the work holds no `ref` of it, and the submitter keeps it alive
+  ## until the work is back. A cancel raises `JobCancelledError` and leaves
+  ## `sink` as it was.
+  let into = if sink.isNil: nil else: addr sink[]
   result = proc (ctx: JobContext) {.gcsafe.} =
-    let text = readCapped(ctx, path, sink)
+    let text = readCapped(ctx, path, into)
     ctx.checkCancelled()
     var used = map
     var usedLast = false
@@ -183,7 +189,7 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSin
     var count = 0
     let staged = stagedInput(log, used, found, count)
     ctx.checkCancelled()
-    fill(sink, log, used, text, staged, found, count, usedLast = usedLast)
+    fill(into, log, used, text, staged, found, count, usedLast = usedLast)
 
 proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSink): JobWork =
   ## `importShotLog` that guesses a map when `given` is false.
@@ -197,9 +203,10 @@ proc reparseShotLog*(text: string; map: ShotLogMap; sink: ShotLogSink): JobWork 
     var parsed = text
     let log = parseShotLog(parsed, map)
     ctx.checkCancelled()
-    if log == nil: fail(sink, "The shot log could not be read.")
+    let into = if sink.isNil: nil else: addr sink[]
+    if log == nil: fail(into, "The shot log could not be read.")
     var found: seq[TimedProblem] = @[]
     var count = 0
     let staged = stagedInput(log, map, found, count)
     ctx.checkCancelled()
-    fill(sink, log, map, text, staged, found, count)
+    fill(into, log, map, text, staged, found, count)
