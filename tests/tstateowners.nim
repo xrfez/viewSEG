@@ -21,9 +21,10 @@
 ##   module's, by a list of them, never by `export appstate` or `export reads/<x>` (whole or
 ##   with `except`, or by the name its import gives it, alias or own), which would export the
 ##   module too.
-## - Catches a `WriterCalls` call, an assignment to `state` and a `ChangeCalls` call (a `var`
-##   it fills is the caller's, a read only when every caller passes a local: a tripwire
-##   beside reading each body, not a proof. It cannot see the callers of an out-parameter, a
+## - Catches a `WriterCalls` call, an assignment to `state` and a `ChangeCalls` call. A `var`
+##   parameter a routine fills is the caller's, and the routine is a read only when every
+##   caller passes a local. A tripwire beside reading each body, not a proof. It cannot see
+##   the callers of an out-parameter, a
 ##   write made by a callee, an alias, a state parameter under another name, a one-line proc,
 ##   or a writer called without parentheses (`x.holdRef y`).
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
