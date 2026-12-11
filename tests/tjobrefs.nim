@@ -1,15 +1,30 @@
-## A Vibrator folder listing, a Vibrator QC run, a shot-log import and the table it shows
-## for this run only each fill a sink, or read a staged file, that the UI thread names too.
-## The work reaches that object through its address and holds no `ref` of it (a `ref` would
-## be counted on the job's thread and on the UI thread at once), and its submitter pins it
-## (`holdRef`) until the work is back, so the owner may drop or copy its own reference while
-## the job is held at its phase, or queued behind a job of the test held there.
+## A Vibrator folder listing (the window's and an agent run's), a Vibrator QC run, a
+## shot-log import and the table it shows for this run only each fill a sink, or read a
+## staged file, that a window or the state names too. The work reaches that object through
+## its address and holds no `ref` of it (a `ref` would be counted on the job's thread and on
+## the UI thread at once), and its submitter pins it (`holdRef`) until the work is back.
+## Each test holds the job (at its phase, or queued behind a job of the test held at its
+## phase), lets the owner drop its own reference as a user does (a new listing or run, Clear
+## shot log, the import taken, a project opened), and sees the object still held for that
+## job: the test's own copy is not unique. Once the job is taken, the copy is unique again.
 ##
-## Seen to fail, each removed alone: `sessionTableWork` writing through the sink's `ref`
-## (the address taken inside the closure), `work_holds_no_ref` ("the table job holds its
-## sink"); `tookShotImport`'s pin of the table's sink, `session_left` ("the state did not
-## hold the table's sink while its job waited"); `importShotLogCmd`'s pin, `import_cleared`
-## ("the state did not hold the cleared import's sink while it read").
+## A plain build cannot see a write into freed memory. Built with -d:useMalloc
+## (AddressSanitizer), the test lets go of its own copy before the job goes on, so a missing
+## pin is a use after free the sanitizer reports when the job still writes or reads.
+##
+## Seen to fail, each removed alone (plain build): `submitJudge`'s `holdRef`, `qc_replaced`
+## ("the state did not hold the first QC run's sink while it ran"); `runVibrator`'s,
+## `agent_listing_replaced` ("... the stopped listing's sink ..."); `importShotLogCmd`'s,
+## `import_cleared` ("... the cleared import's sink ..."); `tookShotImport`'s pin of the
+## import's sink, `session_staged_held` ("... the staged file ..."), and of the table's sink,
+## `session_left` ("... the table's sink ..."); `sessionTableWork` writing through the
+## sink's `ref` (the address taken inside the closure), `work_holds_no_ref` ("the table job
+## holds its sink"). Under AddressSanitizer, the QC run's and the staged file's pins removed
+## give a heap-use-after-free on the job's thread (`finish` and `sessionTableWork`); the
+## others end in the same assertion, since a cancelled listing or import, and a table job
+## taken off the queue, write nothing.
+## The window's own listing (`submitList`) needs a display; `list_replaced` runs the same
+## submit and pin.
 
 import std/[atomics, importutils, monotimes, os, times]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
@@ -125,19 +140,8 @@ proc main*() =
     doAssert isUniqueRef(table), "the table job holds its sink"
     doAssert st.jobs.cancel(job), "the queued table job was not taken off"
 
-  block list_dropped:
-    var st = openState(config)
-    defer: finish(st)
-    armHook()
-    var sink = FolderListSink()
-    let job = st.jobs.submit(folderListSpec(choice), folderListWork(choice, sink))
-    doAssert waitUntil(seen.load == 1), "the list job did not reach its phase"
-    discard st.jobs.cancel(job)
-    sink = nil
-    gate.open()
-    doAssert waitUntil(st.jobs.ended(job)), "the dropped list job did not end"
-
-  block list_copied:
+  block list_replaced:
+    # the window's listing (`submitList`): a new choice replaces its sink while it runs
     var st = openState(config)
     defer: finish(st)
     armHook()
@@ -145,63 +149,55 @@ proc main*() =
     let job = st.jobs.submit(folderListSpec(choice), folderListWork(choice, sink))
     st.holdRef(job, sink)
     doAssert waitUntil(seen.load == 1), "the list job did not reach its phase"
-    let copy = sink
+    var first = sink
     sink = FolderListSink()
+    let pinned = not first.unique
+    letGo(first)
     gate.open()
-    doAssert waitUntil(st.jobs.ended(job)), "the copied list job did not end"
-    doAssert copy.files.len == 1, "the list job did not fill the sink"
+    doAssert st.settle(st.jobs.ended(job)), "the replaced list job did not end"
+    doAssert pinned, "the state did not hold the listing's sink while it ran"
+    doAssert first.unique, "the state still holds the listing's sink after it"
+    if not first.isNil: doAssert first.files.len == 1, "the list job did not fill the sink"
 
-  block qc_dropped:
+  block qc_replaced:
     var st = openState(config)
     defer: finish(st)
     armHook()
     let files = @[FolderListed(path: missing)]
-    var sink = st.judgeFiles(VibQcConfig(), files, FolderChoice())
+    var first = st.judgeFiles(VibQcConfig(), files, FolderChoice())
+    let job = st.folderRun(frVibrator).job
     doAssert waitUntil(seen.load == 1), "the QC run did not reach its phase"
-    sink = nil
     discard st.judgeFiles(VibQcConfig(), files, FolderChoice())
+    let pinned = not first.unique
+    letGo(first)
     gate.open()
-    doAssert waitUntil(st.jobs.active.len == 0), "the replaced QC run did not end"
+    doAssert st.settle(st.jobs.active.len == 0), "the replaced QC run did not end"
+    doAssert st.jobs.info(job).get.state == jsDone, "the first QC run did not run to its end"
+    doAssert pinned, "the state did not hold the first QC run's sink while it ran"
+    doAssert first.unique, "the state still holds the first QC run's sink after it"
+    if not first.isNil: doAssert first.result.rows.len == 1, "the QC job did not fill the sink"
 
-  block qc_copied:
+  block agent_listing_replaced:
     var st = openState(config)
     defer: finish(st)
+    privateAccess(typeof(st.vibProfileOverlay))
+    st.vibProfileOverlay.on = true
     armHook()
-    let files = @[FolderListed(path: missing)]
-    let sink = st.judgeFiles(VibQcConfig(), files, FolderChoice())
-    doAssert waitUntil(seen.load == 1), "the QC run did not reach its phase"
-    let copy = sink
+    st.apply Command(kind: ckRunVibratorQc, vibFolder: root)
+    let job = st.folderRun(frVibrator).listJob
+    doAssert job != NoJob, "the agent's run did not list"
+    doAssert waitUntil(seen.load == 1), "the agent's listing did not reach its phase"
+    var first = FolderListSink(st.folderRun(frVibrator).listSink)
+    st.apply Command(kind: ckCancelJob, job: job)
+    st.apply Command(kind: ckRunVibratorQc, vibFolder: root)
+    doAssert st.folderRun(frVibrator).listJob notin [NoJob, job],
+      "the agent's run did not start again"
+    let pinned = not first.unique
+    letGo(first)
     gate.open()
-    doAssert waitUntil(st.jobs.ended(st.folderRun(frVibrator).job)), "the QC run did not end"
-    doAssert copy.result.rows.len == 1, "the QC job did not fill the sink"
-
-  block import_dropped:
-    var st = openState(config)
-    defer: finish(st)
-    armHook()
-    var sink = ShotLogSink()
-    let job = st.jobs.submit(importSpec(Sample),
-      importShotLog(Sample, ShotLogMap(), false, sink))
-    doAssert waitUntil(seen.load == 1), "the import did not reach reading"
-    discard st.jobs.cancel(job)
-    sink = nil
-    gate.open()
-    doAssert waitUntil(st.jobs.ended(job)), "the dropped import did not end"
-
-  block import_copied:
-    var st = openState(config)
-    defer: finish(st)
-    armHook()
-    var sink = ShotLogSink()
-    let job = st.jobs.submit(importSpec(Sample),
-      importShotLog(Sample, ShotLogMap(), false, sink))
-    st.holdRef(job, sink)
-    doAssert waitUntil(seen.load == 1), "the import did not reach reading"
-    let copy = sink
-    sink = ShotLogSink()
-    gate.open()
-    doAssert waitUntil(st.jobs.ended(job)), "the copied import did not end"
-    doAssert copy.result.ok and copy.result.staged.rows.len == 6, "the import did not fill the sink"
+    doAssert st.settle(st.jobs.active.len == 0), "the agent's listings did not end"
+    doAssert pinned, "the state did not hold the stopped listing's sink while it ran"
+    doAssert first.unique, "the state still holds the stopped listing's sink after it"
 
   block import_cleared:
     var st = openState(config)
@@ -219,6 +215,21 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0), "the cleared import did not end"
     doAssert pinned, "the state did not hold the cleared import's sink while it read"
     doAssert first.unique, "the state still holds the cleared import's sink after it"
+
+  block session_staged_held:
+    var st = openState(config)
+    defer: finish(st)
+    var staged: ShotLogSink = nil
+    var table: ShotTableSink = nil
+    st.stageSession(staged, table)
+    let pinned = not staged.unique
+    letGo(staged)
+    table = nil
+    gate.open()
+    doAssert st.settle(st.jobs.active.len == 0 and st.shotTableView != nil and
+      st.shotTableView.view.rows.len == 6), "the table for this run only was not shown"
+    doAssert pinned, "the state did not hold the staged file while its table job waited"
+    doAssert staged.unique, "the state still holds the staged file after its table job"
 
   block session_left:
     # a project opened: the table for this run only goes with the session before
