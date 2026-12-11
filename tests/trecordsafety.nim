@@ -47,7 +47,9 @@
 ## said"; with `takeJoined` leaving the candidates, "a row joined away is still a candidate";
 ## with `link` writing no sighting, the copy was checked again (linkedCopySighted); with the
 ## hand-over not waiting at a project change, closeProjectBusy lost the kills; with
-## `makeContentAt` matching by size, ends and time at any path, "the twins are one row".
+## `makeContentAt` matching by size, ends and time at any path, "the twins are one row"; with
+## the hand-over not taking the store's answer, "the conflict was not merged at the quit"
+## and the slow project switch never became fully written.
 
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
 when defined(posix):
@@ -268,6 +270,24 @@ proc main*() =
 
     block conflictAtQuit:
       inFlight(fresh(), dir / "flight-quit.sgy", quit = true)
+
+    block conflictTakenAtQuit:
+      # The conflicting write's answer is still in the inbox at the quit. The hand-over
+      # takes it in, merges, and writes again: the warning is not said.
+      let config = fresh()
+      let x = dir / "taken-quit.sgy"
+      shotFile(x, 4, Time0)
+      var st = start(config)
+      st.openFile(x)
+      st.edit(teKilled, 3)
+      doAssert st.written
+      let c = st.content(x)
+      theirEdits(config, c, 1, @[3, 20])
+      st.edit(teKilled, 5)
+      discard st.shutdown(initDuration(seconds = 5))
+      let l = editsAt(config, x).lists[teKilled]
+      doAssert l == @[3, 5, 20], "the conflict was not merged at the quit: " & $l
+      doAssert st.said("were not confirmed written", sevWarning) == 0, "the hand-over gave up"
 
     block baseFollowsWrites:
       let config = fresh()
