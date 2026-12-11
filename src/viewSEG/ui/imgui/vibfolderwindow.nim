@@ -4,9 +4,11 @@
 ## the configuration in force, or says that QC is not configured. The results
 ## table leaves room under it for the selected row.
 ##
-## Listing and judging are background jobs. The window reads a sink only after
-## that job is no longer running. The worker must not read `AppState`: the
-## configuration is copied before the job starts.
+## Listing and judging are background jobs. The state keeps each sink until that
+## job's work is back, so a new listing may replace the window's own reference
+## meanwhile. The window reads a sink only after that job is no longer running.
+## The worker must not read `AppState`: the configuration is copied before the
+## job starts.
 ##
 ## A run an agent starts is shown as if it were chosen and run here: the window
 ## follows it (`follows`) from its listing to its end. A folder or files the user
@@ -235,6 +237,7 @@ proc submitList(ui: var VibFolderUi; st: AppState) =
   ui.status = Listing
   ui.listJob = st.jobs.submit(folderListSpec(ui.choice),
     folderListWork(ui.choice, ui.listSink))
+  st.holdRef(ui.listJob, ui.listSink)
 
 proc stopJobs(ui: var VibFolderUi; st: AppState) =
   if ui.listJob != NoJob:

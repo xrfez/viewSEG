@@ -35,14 +35,20 @@ type
     files*: seq[string]
     subfolders*: bool
 
-  FolderListSink* = ref object of RootObj
-    ## Filled on the job thread before the list job returns.
+  FolderListSinkObj* = object of RootObj
+    ## Filled on the job thread, through its address, before the list job returns.
+    ## The submitter keeps the sink alive until that job's work is back (`holdRef`);
+    ## the work holds no `ref` of it. It holds no cycle.
     files*: seq[FolderListed]
     capped*: bool
+  FolderListSink* {.acyclic.} = ref FolderListSinkObj
 
-  FolderQcSink* = ref object of RootObj
-    ## Filled on the job thread before the job returns. Read it after the job ends.
+  FolderQcSinkObj* = object of RootObj
+    ## Filled on the job thread, through its address, before the job returns. The
+    ## submitter keeps the sink alive until that job's work is back (`holdRef`); the
+    ## work holds no `ref` of it. Read it after the job ends. It holds no cycle.
     result*: FolderTable
+  FolderQcSink* {.acyclic.} = ref FolderQcSinkObj
 
   HeldRef = object
     samples: seq[float32]
@@ -95,8 +101,11 @@ proc folderListSpec*(c: FolderChoice): JobSpec =
 proc folderListWork*(c: FolderChoice; sink: FolderListSink): JobWork =
   ## Lists the signature files `c` names, each with the header facts read
   ## (never a sample), in natural order of file name. `c.subfolders` is
-  ## honoured and nothing outside the choice is looked at. The sink is set
-  ## before the job returns. A folder that cannot be read fails the job.
+  ## honoured and nothing outside the choice is looked at. The sink is written
+  ## through its address and set before the job returns: the work holds no `ref`
+  ## of it, and the submitter keeps it alive until the work is back. A folder
+  ## that cannot be read fails the job.
+  let into = if sink.isNil: nil else: addr sink[]
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     ctx.setPhase(ListingPhase)
@@ -135,9 +144,9 @@ proc folderListWork*(c: FolderChoice; sink: FolderListSink): JobWork =
       except OSError as e:
         info.problem = if e.msg.len > 0: e.msg else: "it cannot be read"
       files.add FolderListed(path: path, info: info)
-    if sink != nil:
-      sink.capped = capped
-      sink.files = files
+    if into != nil:
+      into.capped = capped
+      into.files = files
 
 proc folderQcSpec*(files: openArray[FolderListed]; reference = ""): JobSpec =
   ## The job that judges `files`: background, reading each file, and the
@@ -236,14 +245,14 @@ proc folderSignature*(facts: SignatureFacts; scale: ForceScale; accelSet: AccelS
       result.ctl = pair.qc
   of sgNone: discard
 
-proc finish(sink: FolderQcSink; table: var FolderTable) =
+proc finish(sink: ptr FolderQcSinkObj; table: var FolderTable) =
   attachPairs(table.rows)
   table.totals = totalsOf(table.rows)
   if table.totals.forceNotJudged > 0 and ForceNotJudged notin table.problems:
     table.problems.add ForceNotJudged
   if sink != nil: sink.result = table
 
-proc stopJob(sink: FolderQcSink; table: var FolderTable) =
+proc stopJob(sink: ptr FolderQcSinkObj; table: var FolderTable) =
   table.cancelled = true
   finish(sink, table)
   raise newException(JobCancelledError, "Cancelled.")
@@ -569,7 +578,7 @@ proc judgeItem(it: ItemContext; a: ptr FolderItems; i: int): FolderRow {.nimcall
     judgeFile(it, item, partner, a.partnerInfos[i], a.ask, choice, a.held)
 
 proc runFolder(ctx: JobContext; ask: VibQcAsk; weights: VibJobWeights;
-    files: seq[FolderListed]; target: FolderQcSink; choice: SignatureChoice;
+    files: seq[FolderListed]; target: ptr FolderQcSinkObj; choice: SignatureChoice;
     choices: seq[SignatureChoice]; reference: FolderReference) =
   var table = FolderTable(problems: ask.problems, rows: @[])
   var keys: seq[PairKey] = @[]
@@ -659,7 +668,10 @@ proc folderQcWork*(ask: VibQcAsk; weights: VibJobWeights; files: seq[FolderListe
   ## samples, is a problem on every row and no file is judged. Up to the item
   ## pool's threads of files are open at once, and the rows are taken in file
   ## order; the files in hand hold at most 256 MiB together (a file
-  ## larger than that runs alone). The sink is set before this returns.
+  ## larger than that runs alone). The sink is written through its address and
+  ## set before this returns: the work holds no `ref` of it, and the submitter
+  ## keeps it alive until the work is back.
+  let into = if sink.isNil: nil else: addr sink[]
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
-      runFolder(ctx, ask, weights, files, sink, choice, choices, reference)
+      runFolder(ctx, ask, weights, files, into, choice, choices, reference)
