@@ -14,6 +14,9 @@
 ## sourceGeometry, "two sources on channels 1-3: @[(1.0, 11.0), (2.0, 11.0), (3.0, 11.0)]".
 ## With templateStations keeping only the first receiver of a repeated channel,
 ## "channel 3 lost receiver 30".
+##
+## Seen to fail under -d:addressSanitizer: with `shot` returning a view of its own local keys,
+## "heap-use-after-free" in `checkShot`.
 
 import std/algorithm
 import parseSEG
@@ -90,21 +93,22 @@ proc main*() =
         for p in int(r.fromReceiver) .. int(r.toReceiver):
           result.add (r.srcPoint, float64(p))
       result.sort()
-    proc shot(src: float64; rcvs: openArray[float64]): TraceRows =
-      var keys: seq[TraceKeys] = @[]
-      var counts: seq[int] = @[]
+    proc shot(src: float64; rcvs: openArray[float64]): seq[TraceKeys] =
+      result = @[]
       for i, rcv in rcvs:
-        keys.add TraceKeys(record: 7, channel: float64(i + 1), srcLine: 1, srcPoint: src,
+        result.add TraceKeys(record: 7, channel: float64(i + 1), srcLine: 1, srcPoint: src,
           srcIndex: 1, rcvLine: 10, rcvPoint: rcv, rcvIndex: 1, status: tsLive)
-        counts.add 0
-      rowsOf(keys, counts)
     var g = SurveyGeometry()
     g.addSps(SpsFile(relations: @[span(7, 11, 1, 3, 1, 3), span(7, 22, 4, 6, 1, 3)]))
     let pairs = heard(g.receiverRelationsBySource())
     doAssert pairs == @[(1.0, 11.0), (2.0, 11.0), (3.0, 11.0), (4.0, 22.0),
       (5.0, 22.0), (6.0, 22.0)], "two sources on channels 1-3: " & $pairs
-    let own = g.jobShotCalls(shot(11, [1.0, 2.0, 3.0]), JobContext())
-    let other = g.jobShotCalls(shot(22, [4.0, 5.0, 6.0]), JobContext())
+    # `rowsOf` is a view: the keys and sample counts must live as long as it does.
+    let ownKeys = shot(11, [1.0, 2.0, 3.0])
+    let otherKeys = shot(22, [4.0, 5.0, 6.0])
+    let counts = newSeq[int](ownKeys.len)
+    let own = g.jobShotCalls(rowsOf(ownKeys, counts), JobContext())
+    let other = g.jobShotCalls(rowsOf(otherKeys, counts), JobContext())
     doAssert own.why.len == 0 and other.why.len == 0, own.why & " / " & other.why
     doAssert own.receivers.lists(10, 1) and own.receivers.lists(10, 3) and
       not own.receivers.lists(10, 4), "source 11 took another source's receiver"
