@@ -3,8 +3,10 @@
 ## a newer document) leaves the previous project in place, as a missing
 ## project.nif does, holds nothing of the refused project, and says why in one
 ## sentence in the log and on the status line, ending "it was not opened". The
-## same from the window and from an agent. At start the last project is not
-## opened: the program starts in the default project and the sentence stays.
+## same words from the window and from an agent, with a project change done in this
+## program and with one done by a new start (the real program's Open). At start the
+## last project is not opened: the program starts in the default project and the
+## sentence stays.
 ## A result posted as opened, with no refusal, is refused the same way when the
 ## lock was not taken or the document is newer, and a lock it holds is released.
 ## The same folder opens writable once the cause is gone. A new project whose
@@ -13,7 +15,10 @@
 ## Seen to fail: with the open still adopted read-only, the held-lock case
 ## left the previous project ("the previous project was left: Held job").
 ## With `takeOpened` still adopting a posted open whose lock was not taken,
-## "a posted open was adopted: Slipped".
+## "a posted open was adopted: Slipped". With the Open of a new start
+## (`inspectProjectWork`) and the start's own open still saying "<why>" then "Cannot open
+## the project <dir>." on two lines, "not the one sentence (relaunch true)" and "not the
+## one sentence at start".
 ##
 ## A project that cannot write its database keeps no shot table: an import fills one for
 ## this run only (Q157 a). With the project's database not open the import's rows are the table's view (in time order, a repeated time once),
@@ -320,17 +325,27 @@ proc main*() =
       var ours = fs.lockFile(heldDir / LockName, initDuration())
       doAssert ours.locked, ours.failure
       fault(writeDir, fkFail, {foWrite})
-      for origin in [coWindow, coAgent]:
-        for (dir, why) in [(heldDir, "has it open"), (newerDir, "a newer viewSEG made it"),
-            (writeDir, "cannot be written")]:
-          st.apply Command(kind: ckOpenProject, projectPath: dir, origin: origin)
-          quiet(st)
-          let said = st.refusalOf
-          doAssert st.project.doc.name == "Agent keep", st.project.doc.name
-          doAssert st.recordsFile == records, st.recordsFile
-          doAssert why in said and said.endsWith("it was not opened."), said
-          doAssert not st.project.readOnly, said
-          doAssert st.openRefusal == said, st.openRefusal
+      var first: array[3, string]
+      for relaunch in [false, true]:
+        st.relaunchOnProjectChange(relaunch)
+        for origin in [coWindow, coAgent]:
+          for i, (dir, why) in [(heldDir, "has it open"), (newerDir, "a newer viewSEG made it"),
+              (writeDir, "cannot be written")]:
+            let before = st.log.len
+            st.apply Command(kind: ckOpenProject, projectPath: dir, origin: origin)
+            quiet(st)
+            let said = st.refusalOf
+            doAssert st.project.doc.name == "Agent keep", st.project.doc.name
+            doAssert st.recordsFile == records, st.recordsFile
+            doAssert st.log.len > before and st.log[st.log.len - 1].text == st.openRefusal,
+              "the refusal was not the last log line: " & st.openRefusal
+            doAssert said.startsWith("The project " & dir.extractFilename & " (") and
+              why in said and said.endsWith("it was not opened.") and '\n' notin said,
+              "not the one sentence (relaunch " & $relaunch & "): " & st.openRefusal
+            doAssert not st.project.readOnly, said
+            doAssert st.openRefusal == said, st.openRefusal
+            if first[i].len == 0: first[i] = said
+            doAssert said == first[i], "other words than " & first[i] & ": " & said
       fs.unlock(ours)
       fault(writeDir, fkNone)
       st.shutdown()
@@ -360,7 +375,9 @@ proc main*() =
           name & " at start did not open the default"
         doAssert st.project.dir == st.defaultProjectDir, st.project.dir
         doAssert not st.project.readOnly, name
-        doAssert why in st.openRefusal and name in st.openRefusal, st.openRefusal
+        doAssert st.openRefusal.startsWith("The project " & name & " (") and
+          why in st.openRefusal and st.openRefusal.endsWith("it was not opened.") and
+          '\n' notin st.openRefusal, "not the one sentence at start: " & st.openRefusal
         st.shutdown()
       var startLock: FileLock
       landInDefault("Start held", "has it open") do (dir: string):

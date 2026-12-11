@@ -690,14 +690,17 @@ func requestedProjectFailure(dir, reason: string): string =
 
 proc inspectProjectWork*(dir: string; to: Poster): JobWork =
   ## Checks whether `dir` can open, including a temporary write in its folder.
-  ## Posts `pnInspected` with the same refusal as startup, or an empty problem.
-  ## A refusal also fails the job.
+  ## Posts `pnInspected` with the problem, or an empty one: a project that cannot be
+  ## written gets the one sentence of an open in this program ("The project <name>
+  ## (<dir>): <why>; it was not opened."). A problem also fails the job.
   ## A successful check leaves project ownership for the program that opens it.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let inspected = readOrMakeProject(ctx, dir, false, false, NewProject(), probe = true)
-    let reason = if inspected.failure.len > 0: inspected.failure else: inspected.refusal
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
-    let failure = if reason.len > 0: requestedProjectFailure(dir, reason) else: ""
+    let failure =
+      if inspected.failure.len > 0: requestedProjectFailure(dir, inspected.failure)
+      elif inspected.refusal.len > 0: projectRefusal(inspected.doc.name, dir, inspected.refusal)
+      else: ""
     to.postResult(ctx, ProjectNews(dir: dir, kind: pnInspected, openProblem: failure), failure)
 
 proc isStartupProject(path, dir, defaultDir: string): bool =
@@ -710,7 +713,9 @@ proc isStartupProject(path, dir, defaultDir: string): bool =
 proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGap;
     np: NewProject; keepRefusal: string; to: Poster): JobWork =
   ## Classifies startup paths and opens the chosen project on the same job.
-  ## On refusal, opens the default and returns the first reason with the result.
+  ## On refusal, opens the default and returns the first reason with the result: a
+  ## requested project that cannot be written gets the one sentence of an open in this
+  ## program ("The project <name> (<dir>): <why>; it was not opened.").
   ## The refusal fails the job even when the default opens.
   ## The opened project's abandoned survey backups and temporaries are removed.
   ## If creation of a new default fails, takes back what it just made and reports any leftovers.
@@ -730,8 +735,11 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
         result = ProjectNews(kind: pnOpened, dir: dir, failure: denied)
       else:
         result = readOrMakeProject(ctx, dir, false, makeDefault, np)
-        if result.failure.len == 0: result.failure = result.refusal
-      if result.failure.len > 0:
+      if result.failure.len == 0 and result.refusal.len > 0:
+        result.failure =
+          if makeDefault: gap.failureWords(dir, result.refusal, result.created)
+          else: projectRefusal(result.doc.name, dir, result.refusal)
+      elif result.failure.len > 0:
         if makeDefault and denied.len == 0:
           result.failure = gap.failureWords(dir, result.failure, result.created)
         else:
