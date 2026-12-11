@@ -192,10 +192,28 @@ import appstate
 export appstate
 import std/importutils
 
-openAggregate(privateAccess)
 privateAccess(AppState)
 privateAccess(ProjectState)
 privateAccess(VendorState)
+privateAccess(Pending)
+privateAccess(Reopen)
+privateAccess(CorrelateHold)
+privateAccess(AutoOPlan)
+privateAccess(Asked)
+privateAccess(LiveKey)
+privateAccess(Remembered)
+privateAccess(Bound)
+privateAccess(RecWrite)
+privateAccess(BreakView)
+privateAccess(AroundCache)
+privateAccess(BreakFilterFind)
+privateAccess(ShotLogWork)
+privateAccess(DerivedReceivers)
+privateAccess(DerivedEntry)
+privateAccess(SaveTrack)
+privateAccess(Overlay)
+privateAccess(CatalogHold)
+privateAccess(KeptStep)
 
 const
   MainPanel* = PanelId(1)

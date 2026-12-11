@@ -70,9 +70,15 @@ type
     text*: string
     serial*: int ## counts up from 0, never reused
 
-  SurveyOpen = enum soUnseen, soInitiallyBusy, soAdmitted, soRefused
+  SurveyOpen* = enum
+    ## Whether one Open request may start survey work (`admitSurveyOpen`), shared by its
+    ## probes: the first probe that finds a survey file asks, the others take its answer.
+    soUnseen ## not asked yet
+    soInitiallyBusy ## not asked yet; survey work was running when the request came: refused
+    soAdmitted ## let in: other survey work is refused while its open is under way
+    soRefused ## refused (survey work was running): its other probes are refused too
 
-  Pending = object
+  Pending* = object
     ## An open or close job the state waits for.
     job: JobId = NoJob
     path: string
@@ -99,7 +105,7 @@ type
     hold: bool
       ## an open made so a correlation can run again: not shown; the derived view stays
 
-  Reopen = object
+  Reopen* = object
     ## A panel that showed a file another program changed: it shows the
     ## file again once the file stops changing.
     path: string
@@ -107,7 +113,7 @@ type
     gather: int
     held: bool ## the derived view stays; the file is opened and correlated, not shown raw
 
-  CorrelateHold = ref object
+  CorrelateHold* = ref object
     ## One correlation, kept until its job has ended. A ref, not shared memory:
     ## `result.opened` is a `Session`, and a `Session` in shared memory is not traced.
     job: JobId = NoJob
@@ -116,10 +122,11 @@ type
     refId: string ## the reference it was made from
     gen: uint64 ## `correlateGen` when it was submitted; a newer one drops this result
 
-  Linked = tuple[survey, selection, loading: int; active: GatherRef]
-    ## what the hover's links and note were found from
+  Linked* = tuple[survey, selection, loading: int; active: GatherRef]
+    ## What the hover's links and note were found from: the survey layers' and the
+    ## selection's revisions, how many survey loads were under way, and the active gather.
 
-  AutoOPlan = object
+  AutoOPlan* = object
     ## The O file to make from an import's X records (or a project's), and where.
     sources: seq[string]                ## the X files' paths
     names: seq[string]                  ## and their names
@@ -181,7 +188,7 @@ type
     userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes
     by: CommandOrigin               ## who opened it
 
-  Asked = object
+  Asked* = object
     ## What the Headers window's reader was asked for last.
     parts: set[InspectPart]
     traces: seq[int]
@@ -225,7 +232,7 @@ type
     tableOf: (SessionId, Slice[int])
       ## the trace table's file and the traces it has rows for; NoSession for none
 
-  LiveKey = object
+  LiveKey* = object
     ## What the live spectrum panel was asked for: a new request when it
     ## changes.
     session: SessionId
@@ -263,7 +270,7 @@ type
       ## nothing is remembered in this run, or the records database cannot be reached: its
       ## edits are for this session only
 
-  Remembered = object
+  Remembered* = object
     ## An opened file's place in what is remembered (`RecordState`).
     path: string
     state: RecordState
@@ -286,7 +293,7 @@ type
     lookupAt: MonoTime ## when `lookup` was asked
     opened: Time ## when it was opened
 
-  Bound = object
+  Bound* = object
     ## A content of the records database that files open this run are bound to.
     revision: int64    ## its edits row's revision as last known (0: no row)
     base: EditLists    ## what that row holds, as last known: the base of a merge
@@ -303,7 +310,8 @@ type
       ## files of it keep their edits for the session
     joining: bool ## being joined into another content of the same hash (`joinInto`)
 
-  RecWriteKind = enum
+  RecWriteKind* = enum
+    ## What a request handed to the store thread writes (`RecWrite.kind`).
     rwEdits   ## an edits write (`Bound.writing`)
     rwMake    ## a content made for a file (`Remembered.making`)
     rwRemake  ## a content made again after it was gone
@@ -314,7 +322,7 @@ type
     rwLists   ## the station moves and trace rules (`writeLists`)
     rwGather  ## an edit made on a receiver gather, in its files (`gatheredits`)
 
-  RecWrite = object
+  RecWrite* = object
     ## What a request handed to the store thread was for (`takeRecords`).
     kind: RecWriteKind
     content: ContentId
@@ -331,7 +339,7 @@ type
     listed*: bool             ## a listing came
     revision*: int            ## bumped when it changes
 
-  BreakView = object
+  BreakView* = object
     ## A record panel's first-break overlay as it shows it (`shownBreaks`): of the result with
     ## `key` at `revision`, with `model`, and whose picks those are.
     key: BreakKey
@@ -341,7 +349,7 @@ type
     why: string
     shown: FirstBreaks
 
-  AroundCache = object
+  AroundCache* = object
     ## What the scope "each trace, around the first break" asks the reader for, for one panel
     ## (`refreshAround`): made again only when the model, the record or the order changes.
     panel: PanelId
@@ -350,7 +358,7 @@ type
     entries: seq[WindowEntry]
     info: AroundInfo
 
-  BreakFilterFind = object
+  BreakFilterFind* = object
     ## What the map's first-break filters (`BreakFilters`) show for the record shown: the
     ## overlay's flags of the result its panel shows, or would show with the overlay on.
     hits: BreakFilterHits
@@ -359,7 +367,8 @@ type
       ## what `hits` were made of: made again only when it changes
     revision: int ## bumped when `hits` change
 
-  ShotLogWork = object
+  ShotLogWork* = object
+    ## A job reading or writing a shot log; its sink is read when the job ends.
     job: JobId = NoJob
     sink: ShotLogSink
     name: string
@@ -368,7 +377,7 @@ type
     showMap: bool                    ## a menu import: the column map is shown before any plan or write
     answer: Option[ShotImportAnswer] ## the import's own answer to the missing-shots question
 
-  DerivedReceivers = object
+  DerivedReceivers* = object
     ## The O records derived from X records, for the check of receiver gathers against
     ## them where no O records are loaded: made once on a job. One entry for the survey's
     ## X file (`relationLayer`), which the Records window, the record shown and the map's
@@ -379,7 +388,8 @@ type
     entries: seq[DerivedEntry]
     runs: int ## jobs started
 
-  DerivedEntry = object
+  DerivedEntry* = object
+    ## One entry of `DerivedReceivers`: O records derived from one set of X records.
     source: ref SurveyGeometry    ## the X records derived from (held: its identity)
     relations: ref SurveyGeometry ## the derived O records; nil while none are
     job: JobId = NoJob            ## the job deriving them
@@ -387,7 +397,7 @@ type
       ## why the job ended without them (cancelled, or its error); "" when it did not. Not
       ## derived again until the user asks (`retry` of `derivedFor`)
 
-  SaveTrack = object
+  SaveTrack* = object
     ## A saved document (the settings, the layout, the project's file) as the disk thread
     ## reports its saves (`takeSaved`). A save counts as done once handed over; a failure
     ## takes that back, and the document is tried again `SaveRetry` after the failure.
@@ -399,13 +409,13 @@ type
     warned: bool ## a failure was seen since the last success: the recovery is said
     name: string ## the document in words, as the last save named it
 
-  Overlay[T] = object
+  Overlay*[T] = object
     ## A value in effect beside the document. When `on`, reads use `value`;
     ## a save still writes the document.
     on: bool
     value: T
 
-  CatalogHold[T] = object
+  CatalogHold*[T] = object
     ## A named list in effect, with the label chosen and the nodes a save
     ## writes back. Not a field of the document.
     items: seq[T]
@@ -414,10 +424,11 @@ type
     chosen: string
     has: bool
 
-  KeptUndoKind = enum
+  KeptUndoKind* = enum
+    ## The list a `KeptStep` puts back: station moves, trace rules or roles.
     kuMoves, kuRules, kuRoles
 
-  KeptStep = object
+  KeptStep* = object
     ## One window edit of a list a save can write, so undo puts both copies back.
     agentEntry: bool
     touchedKept: bool
@@ -977,108 +988,3 @@ func findTrace*(state: AppState; trace: int): int {.raises: [].} =
   for i, s in state.sessions:
     if trace in s: return i
   -1
-
-type
-  SurveyOpenAlias = SurveyOpen
-  PendingAlias = Pending
-  ReopenAlias = Reopen
-  CorrelateHoldAlias = CorrelateHold
-  LinkedAlias = Linked
-  AutoOPlanAlias = AutoOPlan
-  AskedAlias = Asked
-  LiveKeyAlias = LiveKey
-  RememberedAlias = Remembered
-  BoundAlias = Bound
-  RecWriteKindAlias = RecWriteKind
-  RecWriteAlias = RecWrite
-  BreakViewAlias = BreakView
-  AroundCacheAlias = AroundCache
-  BreakFilterFindAlias = BreakFilterFind
-  ShotLogWorkAlias = ShotLogWork
-  DerivedReceiversAlias = DerivedReceivers
-  DerivedEntryAlias = DerivedEntry
-  SaveTrackAlias = SaveTrack
-  OverlayAlias[T] = Overlay[T]
-  CatalogHoldAlias[T] = CatalogHold[T]
-  KeptUndoKindAlias = KeptUndoKind
-  KeptStepAlias = KeptStep
-
-const
-  soUnseenReal = soUnseen
-  soInitiallyBusyReal = soInitiallyBusy
-  soAdmittedReal = soAdmitted
-  soRefusedReal = soRefused
-  rwEditsReal = rwEdits
-  rwMakeReal = rwMake
-  rwRemakeReal = rwRemake
-  rwTreatReal = rwTreat
-  rwOtherReal = rwOther
-  rwChangedReal = rwChanged
-  rwJoinReal = rwJoin
-  rwListsReal = rwLists
-  rwGatherReal = rwGather
-  kuMovesReal = kuMoves
-  kuRulesReal = kuRules
-  kuRolesReal = kuRoles
-
-template openAggregate*(access: untyped) =
-  ## Injects the private types and enum values into the caller and runs `access`
-  ## on each object type whose fields stay private.
-  access(Pending)
-  access(Reopen)
-  access(CorrelateHold)
-  access(AutoOPlan)
-  access(Asked)
-  access(LiveKey)
-  access(Remembered)
-  access(Bound)
-  access(RecWrite)
-  access(BreakView)
-  access(AroundCache)
-  access(BreakFilterFind)
-  access(ShotLogWork)
-  access(DerivedReceivers)
-  access(DerivedEntry)
-  access(SaveTrack)
-  access(Overlay)
-  access(CatalogHold)
-  access(KeptStep)
-  type SurveyOpen {.inject.} = SurveyOpenAlias
-  type Pending {.inject.} = PendingAlias
-  type Reopen {.inject.} = ReopenAlias
-  type CorrelateHold {.inject.} = CorrelateHoldAlias
-  type Linked {.inject.} = LinkedAlias
-  type AutoOPlan {.inject.} = AutoOPlanAlias
-  type Asked {.inject.} = AskedAlias
-  type LiveKey {.inject.} = LiveKeyAlias
-  type Remembered {.inject.} = RememberedAlias
-  type Bound {.inject.} = BoundAlias
-  type RecWriteKind {.inject.} = RecWriteKindAlias
-  type RecWrite {.inject.} = RecWriteAlias
-  type BreakView {.inject.} = BreakViewAlias
-  type AroundCache {.inject.} = AroundCacheAlias
-  type BreakFilterFind {.inject.} = BreakFilterFindAlias
-  type ShotLogWork {.inject.} = ShotLogWorkAlias
-  type DerivedReceivers {.inject.} = DerivedReceiversAlias
-  type DerivedEntry {.inject.} = DerivedEntryAlias
-  type SaveTrack {.inject.} = SaveTrackAlias
-  type Overlay[T] {.inject.} = OverlayAlias[T]
-  type CatalogHold[T] {.inject.} = CatalogHoldAlias[T]
-  type KeptUndoKind {.inject.} = KeptUndoKindAlias
-  type KeptStep {.inject.} = KeptStepAlias
-  const soUnseen {.inject.} = soUnseenReal
-  const soInitiallyBusy {.inject.} = soInitiallyBusyReal
-  const soAdmitted {.inject.} = soAdmittedReal
-  const soRefused {.inject.} = soRefusedReal
-  const rwEdits {.inject.} = rwEditsReal
-  const rwMake {.inject.} = rwMakeReal
-  const rwRemake {.inject.} = rwRemakeReal
-  const rwTreat {.inject.} = rwTreatReal
-  const rwOther {.inject.} = rwOtherReal
-  const rwChanged {.inject.} = rwChangedReal
-  const rwJoin {.inject.} = rwJoinReal
-  const rwLists {.inject.} = rwListsReal
-  const rwGather {.inject.} = rwGatherReal
-  const kuMoves {.inject.} = kuMovesReal
-  const kuRules {.inject.} = kuRulesReal
-  const kuRoles {.inject.} = kuRolesReal
