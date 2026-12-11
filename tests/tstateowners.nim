@@ -1,0 +1,1019 @@
+## The boundary around the program's state, checked from source text alone (nothing of the
+## program is compiled). `core/state.nim` holds `AppState`; a feature's data and logic live in
+## its module under `core/app/`; `core/appstate.nim`, `core/reads/` and `core/flows/` are the
+## places the rest of `state.nim` may go to. The rules, each with its list here:
+## - `OwnerOf` names every loose field of `AppState` (one whose type is not declared under
+##   `core/app/`) with the group of fields it belongs to. A new field has a type from
+##   `core/app/`. A listed field that is gone, or has such a type now, fails too: the list
+##   only shrinks. A field list the scan cannot read (a `when` or `case`, or a line with no
+##   `:`) is refused, rather than skip the fields in it.
+## - `OpenFields` names the exported fields of the object types under `core/app/`, and only
+##   shrinks.
+## - `privateAccess` is used only in `core/state.nim`, `core/reads/` and `core/flows/`; no
+##   file under `src/` imports `core/state` or `core/appstate` with `{.all.}`; the one
+##   `include` under `core/` is in `AllowedIncludes`.
+## - Imports point down: no module of `core/app/`, `core/appstate.nim`, `core/reads/` or
+##   `core/flows/` imports `ui/`, `remote/` or `core/state`; `core/app/` imports neither
+##   `appstate`, reads, flows nor another `core/app` module; `appstate` no reads or flows;
+##   reads no flows; a flow no other flow. `AllowedImports` names the pairs let through.
+## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
+## - `LongRoutines` names every top-level routine of `core/state.nim` over `MaxLines` lines,
+##   with its exact length. `IncludedLong` names the same for every file that `include`
+##   pulls into `state.nim`, with the file. One that is new, longer, shorter or gone fails,
+##   so a change in length shows in the diff.
+##
+## A routine's length counts from the line that starts with `proc`, `func`, `template`,
+## `iterator`, `method`, `converter` or `macro` in column 0 to the last indented line before
+## the next code in column 0: the signature, doc comment, body and the blank lines inside it,
+## not the blank lines or column-0 comments after it. Each file is counted on its own. An
+## `include` is resolved beside the including file (`.nim` added when the name has none), the
+## compiler's first look, and followed recursively, a `when`/`if`/`elif`/`else` on the same
+## line included: both branches. A file the scan cannot place fails the test, so its routines
+## cannot hide.
+##
+## Seen to fail: each check of the rules, removed alone, failed its block, on the sources or
+## on the made-up text of the self-tests below.
+
+import std/[algorithm, os, sequtils, strutils, tables]
+
+const
+  srcRoot = currentSourcePath().parentDir.parentDir / "src"
+  srcDir = srcRoot / "viewSEG"
+  MaxLines = 60
+  MaxFileLines = 1500
+  Question = "Could this live in the feature's module under core/app/?"
+  # (importer, imported) let through the import rule. A pair that is gone fails.
+  AllowedImports = [
+    ("core/app/foldcopy", "core/app/mapfold"),
+    ("core/app/gatheredits", "core/app/gathersources"),
+    ("core/app/jobcountadd", "core/app/jobcountcommit"),
+    ("core/app/jobcountadd", "core/app/jobcountpark"),
+    ("core/app/jobcountadd", "core/app/jobcountplan"),
+    ("core/app/jobcountplan", "core/app/jobcountcommit"),
+    ("core/app/jobcountsstate", "core/app/jobcountcommit"),
+    ("core/app/jobcountsstate", "core/app/jobcounttabs"),
+    ("core/app/shotimport", "core/app/shotcalls"),
+    ("core/app/shotimport", "core/app/shottable"),
+    ("core/app/shottable", "core/app/shotcalls"),
+    ("core/app/surveywork", "core/app/surveygrids")]
+  AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
+  # The routines of core/state.nim over `MaxLines` lines, each with its length.
+  LongRoutines = [
+    ("shutdown", 107), ("newSource", 64), ("show", 79), ("requestView", 102), ("closeSession", 99),
+    ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
+    ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
+    ("takeSurvey", 137), ("carryOver", 70), ("startCorrelate", 63), ("adopt", 142),
+    ("startJoin", 99), ("finishImport", 75), ("endJoin", 82), ("takeOpened", 226),
+    ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
+    ("filterHits", 71), ("refreshAround", 67), ("followFirstBreaks", 86), ("onFinished", 194),
+    ("showPath", 65), ("takeWatched", 62), ("editTraces", 114), ("namePattern", 84),
+    ("outputText", 81), ("sensorCommand", 69), ("stationMove", 77), ("traceRuleCommand", 77),
+    ("outputBinary", 81), ("stepTrace", 61), ("takeReferences", 89), ("treatAs", 67),
+    ("applyCmdDisplay", 67), ("applyCommand", 296), ("drainInbox", 252)]
+  ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
+  IncludedLong = [
+    ("core/stateplots.nim", "chosenReferenceFor", 64),
+    ("core/stateplots.nim", "askPlot", 120),
+    ("core/stateplots.nim", "openPlot", 120),
+    ("core/stateplots.nim", "showPlot", 185),
+    ("core/stateplots.nim", "repick", 88)]
+  # (module.Type, its exported fields). Shrinks only.
+  OpenFields = [
+    ("crsstate.CrsTail",
+      "keepPath keepDef setProject say sev reopen waited"),
+    ("gatheredits.SourceFacts",
+      "opened same wait"),
+    ("gatheredits.OpenedWrite",
+      "kind content revision extra savedRev"),
+    ("gatheredits.WriteEntry",
+      "path key opened make content sent sentRev"),
+    ("gatheredits.Written",
+      "entries results refused failed"),
+    ("gathersources.SourceLook",
+      "path traces identity modified standing content revision lists why"),
+    ("jobcountadd.AddBits",
+      "paths folder subfolders access scratchDir choice"),
+    ("jobcountcommit.AddStep",
+      "path readable commit"),
+    ("jobcountcommit.FileOutcome",
+      "path ordinal applied why"),
+    ("jobcountcommit.JobCountRun",
+      "applied generation kind why outcomes"),
+    ("jobcountcommit.CountSinkObj",
+      "run usedSpec"),
+    ("jobcountplan.CountedFile",
+      "path content readable rows"),
+    ("jobcountplan.CountedSelection",
+      "kind inputs generation shotRevision grid gridSpec files"),
+    ("jobcountpoll.CountPollAnswer",
+      "state page why"),
+    ("jobcountsstate.JobCountRequest",
+      "key spec work sink fresh paths folder subfolders inputs"),
+    ("jobcountsstate.JobCountsState",
+      "tabs job"),
+    ("joinreports.JoinReport",
+      "serial session name outcome words unmatched heldAtJoin flaggedStationRanges"),
+    ("mapcounts.StationLook",
+      "found measured value samples shots tip"),
+    ("recordspage.OpenContent",
+      "content candidates"),
+    ("relaunch.StartRequest",
+      "project by reopenLast lastProject defaultProject recentFolder"),
+    ("relaunch.StartPath",
+      "path project"),
+    ("relaunch.StartChoice",
+      "dir by makeDefault files quiet"),
+    ("relaunch.CarriedOn",
+      "agent socket level levelGiven fullscreen"),
+    ("reportruns.FolderRun",
+      "serial job listJob stage folder subfolders sink listSink why"),
+    ("reportruns.AnsweredStop",
+      "held also"),
+    ("shotcalls.ShotCallSource",
+      "x o join"),
+    ("shotimport.ShotQuestion",
+      "asked name missing"),
+    ("shotimport.ShotImported",
+      "name source read left"),
+    ("shotimport.MapOffer",
+      "open review name map log"),
+    ("shottable.ShotTableView",
+      "revision ids columns columnIds sorts view index layer"),
+    ("shottable.ShotTableSink",
+      "table why left"),
+    ("shottable.ShotStep",
+      "shot column columnId before after beforeSort afterSort"),
+    ("shottable.ShotEditSink",
+      "edited asked why"),
+    ("shottable.CatalogueEdit",
+      "why refused shot column before"),
+    ("surveywork.SurveyImport",
+      "options units notes"),
+    ("surveywork.SurveyKeep",
+      "files resume before importData grids madePath sources mapOnly update")]
+  # Every loose field of `AppState`, by the group of fields it belongs to. Shrinks only.
+  OwnerOf = [
+    ("survey",
+      "survey loading droppedLoads loadSerial checking leftChecks joining joins batchSurvey " &
+      "qcHeld loadNamed saidPositions surveyDbJobs"),
+    ("crs",
+      "underlays underlayNext gridDirs"),
+    ("lifecycle",
+      "project openRefusal openRefusals"),
+    ("qc",
+      "spreads derived shots recordQc breaks breaksReplaced breakRevisions breakViews arounds " &
+      "breakFilters"),
+    ("transfer",
+      "cutJob gatherJob backupJob importJob importHold importFolder importPath " &
+      "importReopenOnClose importReopenStore folderCopyState folderCopyAt folderCopySize localAt " &
+      "folderCopySerial folderCopyPending cutSink cutOutcome cutPath exports editImports"),
+    ("shot log",
+      "spsJob spsSink spsOutcome spsPath spsRevision oOutcome oPath autoJob autoSink autoPlan " &
+      "autoAwaits autoMapOnly autoFor oFailed shotStoreJobs follow shotRows stJob stSink stKey " &
+      "stMap stHave stWant stSelRev stShown stRemoved followTrace followShown shotLogsRev " &
+      "shotWork"),
+    ("recording facts",
+      "recJob recSink recPath recKey recFacts recHave recWhy vfJob vfKey vfLists vendor kindJob " &
+      "kindCache"),
+    ("records and memory",
+      "earlier earlierSaid records recordsStore recordsState recordsWhy recordsPath recordsHome " &
+      "userRecordsPath recordsSaid writeSaid heldMail bound parked recRequests remembered " &
+      "memoryList memoryJob memoryExpect memoryRetired memoryLooks lookGiven memoryWork"),
+    ("references and correlation",
+      "sigChoices pairSearch pairAnswers refsHome mainRefsHome refs mainRefs chosenRef " &
+      "lastFolderTried vibLayouts sessionHundreds refsLoaded mainRefsLoaded refsRev correlateOn " &
+      "correlateNote profileNoted profileNoteBase profileNoteAt profileNoteFile correlateSaid " &
+      "picksSaid correlateLimit correlateRef correlateGen correlate correlateRetired refViews " &
+      "pilotShown"),
+    ("edits and treat-as",
+      "edits editKey editsMoved noEdits noEffective rulesRevision effective treats treatsKept " &
+      "treatsPending treatsOwn treatsOwnKept treatsTouched treatJobs treatParts"),
+    ("settings, overlays and layouts",
+      "settings agentLevel askBook askPass moveOverlay ruleOverlay subfolderOverlay " &
+      "patternOverlay textOverlay binaryOverlay auxOverlay sensorOverlay vibProfileOverlay " &
+      "vibWeightsOverlay deleteBy notKept keptUndo keptRedo configDir keepsSettings savedLayouts " &
+      "themeNames defaults settingsRev kept keptRev savedRev changedAt arrangement windows " &
+      "keptWindows windowsRev layoutRev layoutSaved layoutAt layoutOnDisk persistAt saves " &
+      "layoutList loaded loads"),
+    ("inspect",
+      "selection hoverNote linked inspect chosenFrom asked inspectGen answerGen traceReads " &
+      "ownPositions ownAsking ownReadCount ownReadLimit inspector leftInspectors"),
+    ("station moves and leap",
+      "moveBases ownHeaders moveQueue movesJob movesPaused movesSession movesRevision " &
+      "movesChanged movesDone leapGen leapQueue leapJob leapPaused leapSession leapName " &
+      "leapRevision leapChanged leapDone"),
+    ("analysis",
+      "spectra spectrumGen liveKey spectrumReader leftSpectrumReaders plots plotGen " &
+      "analysisReader leftAnalysisReaders"),
+    ("sessions",
+      "sessions opening closing files showFound jump unmatched oldScans quietScan unread " &
+      "prepareWanted preparing prepared prepareFailed watch watchEvery reopens openChoices " &
+      "stoppedWaiting followed followedUpTo onDiskSaid listedBy openedBy importsBy nextFile " &
+      "nextBase"),
+    ("panels",
+      "panels auxOpen heldBack auxOnNoted speeds tiles nextPanel nextTile readers"),
+    ("infrastructure",
+      "log scratch inbox disk closer logFile logged notices nextNotice scalesNoted scalesStamp " &
+      "mail indexCache jobs"),
+    ("map",
+      "map")]
+
+func indentOf(line: string): int =
+  while result < line.len and line[result] == ' ':
+    inc result
+
+func isCode(line: string): bool =
+  ## Whether `line` holds more than blanks and a comment.
+  let at = indentOf(line)
+  at < line.len and line[at] != '#'
+
+func identAt(line: string; at: int): string =
+  ## The identifier that starts at `line[at]`; "" when none does.
+  var stop = at
+  while stop < line.len and line[stop] in IdentChars:
+    inc stop
+  line.substr(at, stop - 1)
+
+func declaredTypes(text: string): seq[string] =
+  ## The names of the types `text` declares at top level.
+  result = @[]
+  var inSection = false
+  for line in text.splitLines:
+    if line.isCode:
+      if indentOf(line) == 0:
+        inSection = line.strip == "type"
+        if line.startsWith("type "):
+          result.add identAt(line, 5)
+      elif inSection and indentOf(line) == 2 and line[2] in {'A'..'Z'} and '=' in line:
+        result.add identAt(line, 2)
+
+func unreadableFieldSplit(text: string): string =
+  ## "" when `AppState`'s fields are a flat list this scan can read, else why it cannot: a
+  ## `when` or `case` (or an `of`, `elif` or `else` branch of one), or a field line with no
+  ## `:`, as the first line of names written over two. The caller fails with this rather
+  ## than skip the fields.
+  result = ""
+  var inside = false
+  for line in text.splitLines:
+    if line.startsWith("  AppState* = object"):
+      inside = true
+    elif inside and line.isCode:
+      if indentOf(line) < 4:
+        break
+      let word = identAt(line, indentOf(line))
+      if word in ["when", "case", "of", "elif", "else"]:
+        return "the scan cannot read a `when`/`case` field list and must be taught it"
+      if indentOf(line) == 4 and ':' notin line.split('#')[0]:
+        return "the scan cannot read the field line `" & line.strip & "`: it has no `:`"
+
+func appStateFields(text: string): seq[tuple[name, kind: string]] =
+  ## Each field of `AppState` in `text` with its type as written on the field's first line,
+  ## a default left off. A field line is indented four spaces: `name*, other: Type ## doc`.
+  result = @[]
+  var inside = false
+  for line in text.splitLines:
+    if line.startsWith("  AppState* = object"):
+      inside = true
+    elif inside and line.isCode:
+      if indentOf(line) < 4:
+        break
+      let colon = line.find(':')
+      if indentOf(line) == 4 and colon >= 0:
+        let kind = line.substr(colon + 1).split('#')[0].split('=')[0].strip
+        for part in line.substr(0, colon - 1).split(','):
+          result.add (identAt(part.strip, 0), kind)
+
+func fieldProblems(fields: openArray[tuple[name, kind: string]];
+    owned: openArray[(string, string)]; featureTypes: openArray[string]): seq[string] =
+  ## `owned` is (group, the names of its fields, blank-separated).
+  result = @[]
+  var listed: seq[string] = @[]
+  for (group, names) in owned:
+    for name in names.splitWhitespace:
+      if name in listed:
+        result.add "OwnerOf names `" & name & "` twice"
+      listed.add name
+  for (name, kind) in fields:
+    if name notin listed and kind notin featureTypes:
+      result.add "AppState has a new field `" & name & ": " & kind & "`. " & Question &
+        " Give it a type declared there."
+  for name in listed:
+    if not fields.anyIt(it.name == name and it.kind notin featureTypes):
+      result.add "AppState has no loose field `" & name & "`: drop it from OwnerOf" &
+        " (the list only shrinks)."
+
+func exportedFields(text: string): seq[tuple[kind, field: string]] =
+  ## Each exported field of each object type `text` declares at top level, `ref` and `ptr`
+  ## objects and variant branches included.
+  result = @[]
+  var
+    inSection = false
+    typeIndent = 0
+    kind = ""  # the object type being read; "" outside one
+    names = "" # field names whose `:` is on a later line
+  for raw in text.splitLines:
+    let line = raw.split('#')[0].strip(leading = false)
+    if not line.isCode:
+      continue
+    let indent = indentOf(line)
+    var declaration = ""
+    if indent == 0:
+      inSection = line == "type"
+      kind = ""
+      if line.startsWith("type "):
+        declaration = line.substr(5)
+    elif inSection and indent == 2:
+      kind = ""
+      declaration = line.strip
+    elif kind.len > 0 and indent > typeIndent:
+      var field = names & line.strip
+      names = ""
+      if field.startsWith("case "):
+        field = field.substr(5)
+      let colon = field.find(':')
+      if colon < 0:
+        if field.endsWith(","):
+          names = field
+      else:
+        for part in field.substr(0, colon - 1).split(','):
+          let name = part.split('{')[0].strip
+          if name.endsWith("*"):
+            result.add (kind, name.substr(0, name.len - 2))
+    let equals = declaration.find('=')
+    if equals >= 0:
+      var body = declaration.substr(equals + 1).strip
+      body.removePrefix("ref ")
+      body.removePrefix("ptr ")
+      if identAt(body, 0) == "object":
+        kind = identAt(declaration, 0)
+        typeIndent = indent
+
+func openProblems(found: openArray[(string, string)];
+    listed: openArray[(string, string)]): seq[string] =
+  ## `found` is (module.Type, field); `listed` is (module.Type, its fields, blank-separated).
+  result = @[]
+  var before: seq[(string, string)] = @[]
+  for (kind, names) in listed:
+    for name in names.splitWhitespace:
+      before.add (kind, name)
+  for (kind, name) in found:
+    if (kind, name) notin before:
+      result.add kind & " exports a new field `" & name &
+        "`. Keep it private and give it an accessor or a proc."
+  for (kind, name) in before:
+    if (kind, name) notin found:
+      result.add kind & " exports no field `" & name & "`: drop it from OpenFields."
+
+func expanded(item: string): seq[string] =
+  ## `a/[b, c as e]` as `a/b` and `a/c`.
+  result = @[]
+  var
+    depth = 0
+    start = 0
+  for i in 0..item.len:
+    if i == item.len or (item[i] == ',' and depth == 0):
+      let part = item.substr(start, i - 1)
+      let open = part.find('[')
+      if open >= 0:
+        for inner in expanded(part.substr(open + 1, part.rfind(']') - 1)):
+          result.add part.substr(0, open - 1).replace(" ", "") & inner
+      else:
+        let name = part.split(" as ")[0].replace(" ", "")
+        if name.len > 0:
+          result.add name
+      start = i + 1
+    elif item[i] == '[':
+      inc depth
+    elif item[i] == ']':
+      dec depth
+
+func importStatements(text: string): seq[string] =
+  ## The module list of each import, include and from statement of `text`, its lines joined.
+  result = @[]
+  var
+    open = false
+    column = 0
+    body = ""
+  for raw in text.splitLines:
+    let line = raw.split('#')[0].strip
+    if line.len == 0:
+      continue
+    if open and (indentOf(raw) > column or body.count('[') > body.count(']')):
+      # keep words on two lines apart, as in `from x import` with the names below
+      if body.len > 0 and body[^1] notin {',', '[', '/'} and line[0] notin {',', ']', '/'}:
+        body.add ' '
+      body.add line
+    else:
+      if open:
+        result.add body
+        open = false
+      for statement in line.split(';'):
+        var s = statement.strip
+        if s.startsWith("when ") or s.startsWith("if ") or s.startsWith("else:"):
+          s = s.substr(s.find(':') + 1).strip # `when x: import y`
+        let word = identAt(s, 0)
+        if word in ["import", "include", "from"]:
+          open = true
+          column = indentOf(raw)
+          body = s.substr(word.len).strip
+  if open:
+    result.add body
+
+func importedModules(file, text: string): seq[tuple[module: string; all: bool]] =
+  ## The modules `text` imports, as paths below src/viewSEG without `.nim`, each with whether
+  ## it is imported `{.all.}`; `file` is the importing module's path in the same form. A name
+  ## that is no relative path is read as the module beside `file`, as Nim looks there first.
+  result = @[]
+  for statement in importStatements(text):
+    let modules = statement.split(" import ")[0].split(" except ")[0]
+    for item in expanded(modules.replace("\"", "")):
+      let pragma = item.find('{')
+      var name = if pragma < 0: item else: item.substr(0, pragma - 1)
+      let all = pragma >= 0 and "all" in item.substr(pragma)
+      name.removeSuffix(".nim")
+      let parts = name.split('/')
+      if parts[0] == "viewSEG":
+        result.add (parts[1..^1].join("/"), all)
+      elif parts[0] in ["ui", "remote"]:
+        result.add (name, all)
+      elif parts[0] notin ["std", "pkg"]:
+        result.add (normalizedPath(file.parentDir / name).replace('\\', '/'), all)
+
+func layerOf(module: string): string =
+  ## The layer of `module` the import rule knows; "" for any other module.
+  if module.startsWith("core/app/"): "app"
+  elif module == "core/appstate": "aggregate"
+  elif module.startsWith("core/reads/"): "reads"
+  elif module.startsWith("core/flows/"): "flows"
+  else: ""
+
+func importProblems(file, text: string; modules: openArray[string];
+    allowed: openArray[(string, string)]): seq[string] =
+  ## The imports of module `file` that do not point down. `modules` are the sources there
+  ## are: a name that is none of them is a library's.
+  result = @[]
+  let banned = case layerOf(file)
+    of "app": @["app", "aggregate", "reads", "flows"]
+    of "aggregate": @["reads", "flows"]
+    of "reads": @["flows"]
+    of "flows": @["flows"]
+    else: return
+  for (module, _) in importedModules(file, text):
+    if module in modules and (module == "core/state" or module.startsWith("ui/") or
+        module.startsWith("remote/") or layerOf(module) in banned) and
+        (file, module) notin allowed:
+      result.add file & " imports " & module & ". " & Question &
+        " A feature takes what it needs as arguments and returns what others must do;" &
+        " only otherwise add the pair to AllowedImports."
+
+func codeOnly(line: string): string =
+  ## `line` without its comment and with its string and character literals left empty.
+  result = ""
+  var
+    quote = '\0' # the quote of the literal being skipped
+    raw = false  # a string written `r"..."`: no escapes
+    i = 0
+  while i < line.len:
+    let c = line[i]
+    if quote != '\0':
+      if c == '\\' and not raw:
+        inc i
+      elif c == quote:
+        quote = '\0'
+        result.add c
+    elif c == '#':
+      break
+    else:
+      let named = i > 0 and line[i - 1] in IdentChars
+      # an apostrophe after a digit is a number's suffix, as in `1'u8`
+      if c == '"' or (c == '\'' and not named):
+        quote = c
+        raw = named
+      result.add c
+    inc i
+
+func usesPrivateAccess(text: string): bool =
+  ## Whether the code of `text` names `privateAccess`, in any of Nim's spellings of it.
+  const Name = "privateAccess"
+  for line in text.splitLines:
+    for word in codeOnly(line).split(AllChars - IdentChars):
+      if word.len > 0 and word[0] == Name[0] and cmpIgnoreStyle(word, Name) == 0:
+        return true
+  false
+
+func accessProblems(file, text: string): seq[string] =
+  ## `file` is the source's path below src/viewSEG, with `.nim`.
+  result = @[]
+  if file != "core/state.nim" and not file.startsWith("core/reads/") and
+      not file.startsWith("core/flows/") and usesPrivateAccess(text):
+    result.add file & " uses privateAccess: only core/state.nim, core/reads/ and" &
+      " core/flows/ may. " & Question
+  for (module, all) in importedModules(file, text):
+    if all and module in ["core/state", "core/appstate"]:
+      result.add file & " imports " & module & " {.all.}: export what it needs, or move it."
+
+func routineLengths(text: string): seq[(string, int)] =
+  ## Each top-level proc, func, template and iterator of `text` with its length, counted as
+  ## the header comment says.
+  result = @[]
+  var
+    name = ""
+    first, last = 0
+    number = 0
+  for line in text.splitLines:
+    inc number
+    if indentOf(line) > 0:
+      if line.strip.len > 0:
+        last = number
+    elif line.isCode:
+      if name.len > 0:
+        result.add (name, last - first + 1)
+        name = ""
+      let word = identAt(line, 0)
+      if word in ["proc", "func", "template", "iterator", "method", "converter",
+          "macro"]:
+        name = line.substr(word.len).strip.split({'*', '(', '[', ':', ' ', '{'})[0]
+        first = number
+        last = number
+  if name.len > 0:
+    result.add (name, last - first + 1)
+
+func routineProblems(found, listed: openArray[(string, int)]; limit: int;
+    file = "core/state.nim"; listName = "LongRoutines"): seq[string] =
+  ## Overloads share a name, so each name's lengths are compared as a sorted list.
+  ## `file` is where the routines live; `listName` is the list to edit.
+  result = @[]
+  var now, before: OrderedTable[string, seq[int]]
+  for (name, length) in found:
+    if length > limit:
+      now.mgetOrPut(name, @[]).add length
+  for (name, length) in listed:
+    before.mgetOrPut(name, @[]).add length
+  for name, lengths in now:
+    if sorted(lengths) != sorted(before.getOrDefault(name)):
+      result.add "`" & name & "` of " & file & " is " & sorted(lengths).join(" and ") &
+        " lines, " & listName & " says " &
+        (if name in before: sorted(before[name]).join(" and ") else: "nothing") & ". " &
+        Question & " If it must stay, write the new length in " & listName & "."
+  for name in before.keys:
+    if name notin now:
+      result.add "`" & name & "` of " & file & " is gone or at most " & $limit &
+        " lines: drop it from " & listName & ", which stays exact."
+
+func includeNames(text: string): seq[string] =
+  ## The module names of each `include` in `text`. Comments are dropped and a statement's
+  ## lines joined, as `importStatements` does. A `when`, `if`, `elif` or `else` on the same
+  ## line is skipped, so `when defined(x): include y` is seen; both branches are named.
+  result = @[]
+  var
+    open = false
+    column = 0
+    body = ""
+    kind = ""
+  for raw in text.splitLines:
+    let line = raw.split('#')[0].strip
+    if line.len == 0:
+      continue
+    if open and (indentOf(raw) > column or body.count('[') > body.count(']')):
+      if body.len > 0 and body[^1] notin {',', '[', '/'} and line[0] notin {',', ']', '/'}:
+        body.add ' '
+      body.add line
+    else:
+      if open and kind == "include":
+        for name in expanded(body.replace("\"", "")):
+          result.add name
+      open = false
+      kind = ""
+      for statement in line.split(';'):
+        var s = statement.strip
+        if s.startsWith("when ") or s.startsWith("if ") or s.startsWith("elif ") or
+            s.startsWith("else:"):
+          let colon = s.find(':')
+          if colon >= 0:
+            s = s.substr(colon + 1).strip
+        let word = identAt(s, 0)
+        if word in ["import", "include", "from"]:
+          open = true
+          kind = word
+          column = indentOf(raw)
+          body = s.substr(word.len).strip
+  if open and kind == "include":
+    for name in expanded(body.replace("\"", "")):
+      result.add name
+
+func placeInclude(name, fromFile: string): string =
+  ## Where the compiler looks first for `include name` written in `fromFile`: beside that
+  ## file, `.nim` added when the name has none. "" for an empty, `std/` or `pkg/` name:
+  ## the scan does not search the path, and the caller fails rather than skip the file.
+  var m = name.strip
+  let alias = m.find(" as ")
+  if alias >= 0:
+    m = m.substr(0, alias - 1).strip
+  if m.len == 0 or m.startsWith("std/") or m.startsWith("pkg/"):
+    return ""
+  if not m.endsWith(".nim"):
+    m.add ".nim"
+  if isAbsolute(m):
+    return normalizedPath(m).replace('\\', '/')
+  normalizedPath(fromFile.parentDir / m).replace('\\', '/')
+
+proc includedSources(file, text: string; known: Table[string, string]):
+    tuple[files: seq[(string, string)]; problems: seq[string]] =
+  ## `file` and every file its `include` statements name, recursively, each once. `known`
+  ## supplies the text of a path (the checks); anything else is read from disk. An include
+  ## that cannot be placed is a problem, not a skip: skipping it would hide its routines.
+  var
+    files: seq[(string, string)] = @[]
+    problems: seq[string] = @[]
+    done: seq[string] = @[]
+  proc present(path: string): bool =
+    known.hasKey(path) or fileExists(path)
+  proc read(path: string): string =
+    if known.hasKey(path): known[path] else: readFile(path)
+  proc walk(file, text: string; depth: int) =
+    if depth > 32:
+      problems.add "include nesting is past 32, from `" & file &
+        "`; a cycle, or a chain the scan was not taught"
+      return
+    for name in includeNames(text):
+      let path = placeInclude(name, file)
+      if path.len == 0 or not present(path):
+        problems.add "include `" & name & "` from `" & file &
+          "` cannot be placed (beside the including file, as the compiler looks first);" &
+          " teach the scan where it is, or a file's long routines stay hidden"
+      elif path notin done:
+        done.add path
+        let body = read(path)
+        files.add (path, body)
+        walk(path, body, depth + 1)
+  let root = normalizedPath(file).replace('\\', '/')
+  done.add root
+  files.add (root, text)
+  walk(root, text, 0)
+  (files, problems)
+
+proc sourceLabel(path: string): string =
+  ## `path` relative to `src/viewSEG` when it lives there, else `path` itself.
+  if path.startsWith(srcDir):
+    relativePath(path, srcDir).replace('\\', '/')
+  else:
+    path
+
+func longRoutineProblems(found, listed: openArray[(string, string, int)]; limit: int;
+    listName: string): seq[string] =
+  ## `found` and `listed` are (file, name, length). Each file is checked on its own.
+  result = @[]
+  var files: seq[string] = @[]
+  for (file, _, _) in found:
+    if file notin files:
+      files.add file
+  for (file, _, _) in listed:
+    if file notin files:
+      files.add file
+  for file in files:
+    var
+      now: seq[(string, int)] = @[]
+      before: seq[(string, int)] = @[]
+    for (f, name, length) in found:
+      if f == file:
+        now.add (name, length)
+    for (f, name, length) in listed:
+      if f == file:
+        before.add (name, length)
+    for problem in routineProblems(now, before, limit, file, listName):
+      result.add problem
+
+func includedPaths(file, text: string): seq[(string, string)] =
+  ## Each `include` of `text` as (`file`, the included file), both below src/viewSEG.
+  result = @[]
+  for name in includeNames(text):
+    var path = normalizedPath(file.parentDir / name).replace('\\', '/')
+    if not path.endsWith(".nim"):
+      path.add ".nim"
+    result.add (file, path)
+
+func includeProblems(file, text: string; allowed: openArray[(string, string)]): seq[string] =
+  ## `file` is a source under core/, as a path below src/viewSEG with `.nim`.
+  result = @[]
+  for pair in includedPaths(file, text):
+    if pair notin allowed:
+      result.add file & " includes " & pair[1] & ". Make it a module that is imported."
+
+func staleProblems(found, allowed: openArray[(string, string)];
+    listName: string): seq[string] =
+  ## Each pair of `allowed` the sources no longer have.
+  result = @[]
+  for (file, other) in allowed:
+    if (file, other) notin found:
+      result.add file & " no longer has " & other & ": drop the pair from " & listName & "."
+
+func sizeProblems(file, text: string): seq[string] =
+  ## `file` is a source below src/viewSEG; only reads and flows are held to a length.
+  result = @[]
+  if file.startsWith("core/reads/") or file.startsWith("core/flows/"):
+    let lines = text.count('\n') + ord(text.len > 0 and text[^1] != '\n')
+    if lines > MaxFileLines:
+      result.add file & " is " & $lines & " lines, over " & $MaxFileLines &
+        ": cut it along what it reads or writes."
+
+proc main*() =
+  let state = readFile(srcDir / "core" / "state.nim")
+  var sources: seq[tuple[file, text: string]] = @[]       # every source under src/
+  for path in walkDirRec(srcRoot):
+    if path.endsWith(".nim") or path.endsWith(".nims"):
+      sources.add (path.relativePath(srcDir).replace('\\', '/'), readFile(path))
+  sort sources
+
+  block fieldsAreListed:
+    let unread = unreadableFieldSplit(state)
+    doAssert unread.len == 0, unread
+    var featureTypes: seq[string] = @[]
+    for (file, text) in sources:
+      if file.startsWith("core/app/"):
+        featureTypes.add declaredTypes(text)
+    let problems = fieldProblems(appStateFields(state), OwnerOf, featureTypes)
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block openFieldsAreListed:
+    var found: seq[(string, string)] = @[]
+    for (file, text) in sources:
+      if file.startsWith("core/app/"):
+        for (kind, field) in exportedFields(text):
+          found.add (file.splitFile.name & "." & kind, field)
+    let problems = openProblems(found, OpenFields)
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block stateIsReachedOnlyFromItsPlaces:
+    var
+      problems: seq[string] = @[]
+      included: seq[(string, string)] = @[]
+    for (file, text) in sources:
+      problems.add accessProblems(file, text)
+      if file.startsWith("core/"):
+        problems.add includeProblems(file, text, AllowedIncludes)
+        included.add includedPaths(file, text)
+    problems.add staleProblems(included, AllowedIncludes, "AllowedIncludes")
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block importsPointDown:
+    let modules = sources.mapIt(it.file.changeFileExt(""))
+    var
+      problems: seq[string] = @[]
+      imported: seq[(string, string)] = @[]
+    for (file, text) in sources:
+      let module = file.changeFileExt("")
+      problems.add importProblems(module, text, modules, AllowedImports)
+      for (other, _) in importedModules(module, text):
+        imported.add (module, other)
+    problems.add staleProblems(imported, AllowedImports, "AllowedImports")
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block readsAndFlowsStaySmall:
+    var problems: seq[string] = @[]
+    for (file, text) in sources:
+      problems.add sizeProblems(file, text)
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block includedFilesAreScanned:
+    const
+      root = "/no/such/dir/a.nim"
+      mid = "/no/such/dir/b.nim"
+      leaf = "/no/such/dir/c.nim"
+      longBody = "proc showPlot =\n" & "  x\n".repeat(26)
+    doAssert includeNames("include b, c\n") == @["b", "c"]
+    doAssert includeNames("include \"b.nim\"\n") == @["b.nim"]
+    doAssert includeNames("when defined(x): include b\n") == @["b"], "when-include not read"
+    doAssert includeNames("elif defined(x): include b\n") == @["b"], "when-include not read"
+    doAssert includeNames("when defined(x):\n  include b\n") == @["b"]
+    doAssert includeNames("# include b\nimport os\n") == @[]
+    doAssert placeInclude("b", root) == mid
+    doAssert placeInclude("std/os", root).len == 0
+    doAssert placeInclude("pkg/x", root).len == 0
+    var known = {mid: longBody}.toTable
+    let direct = includedSources(root, "include b\nproc short = discard\n", known)
+    doAssert direct.problems.len == 0, $direct.problems
+    doAssert direct.files.anyIt(it[0] == mid), "included file not scanned"
+    doAssert routineLengths(direct.files.filterIt(it[0] == mid)[0][1]) == @[("showPlot", 27)]
+    known[mid] = "include c\n"
+    known[leaf] = "proc nestedLong =\n" & "  x\n".repeat(26)
+    let nested = includedSources(root, "include b\n", known)
+    doAssert nested.problems.len == 0, $nested.problems
+    doAssert nested.files.anyIt(it[0] == leaf), "nested include not scanned"
+    known[mid] = "include c\n" & longBody
+    known[leaf] = "include b\n"
+    let cycled = includedSources(root, "include b\n", known)
+    doAssert cycled.files.countIt(it[0] == mid) == 1, "included file scanned more than once"
+    let missing = includedSources(root, "include gone\n", known)
+    doAssert missing.problems.anyIt("cannot be placed" in it and "`gone`" in it),
+      "unplaced include was not refused"
+    let branched = includedSources(root, "when defined(x): include b\n", known)
+    doAssert branched.files.anyIt(it[0] == mid), "when-include not read"
+
+  block longRoutinesAreListed:
+    let root = srcDir / "core" / "state.nim"
+    let (parts, placeProblems) = includedSources(root, state, initTable[string, string]())
+    var found: seq[(string, string, int)] = @[]
+    for (path, text) in parts:
+      let label = sourceLabel(path)
+      for (name, length) in routineLengths(text):
+        found.add (label, name, length)
+    var
+      stateFound: seq[(string, string, int)] = @[]
+      otherFound: seq[(string, string, int)] = @[]
+      stateListed: seq[(string, string, int)] = @[]
+    for item in found:
+      if item[0] == "core/state.nim": stateFound.add item
+      else: otherFound.add item
+    for (name, length) in LongRoutines:
+      stateListed.add ("core/state.nim", name, length)
+    var problems = placeProblems
+    for problem in longRoutineProblems(stateFound, stateListed, MaxLines, "LongRoutines"):
+      problems.add problem
+    for problem in longRoutineProblems(otherFound, IncludedLong, MaxLines, "IncludedLong"):
+      problems.add problem
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block fieldCheckerCatchesViolations:
+    const text = """
+type
+  Other = object
+    stray: int
+
+  AppState* = object
+    ## doc
+    log: MessageLog ## why: said
+    a*, b: seq[tuple[job: JobId;
+      label: string]]
+      ## more: doc
+# a comment in column 0
+    crs: CrsState # trailing
+    job: JobId = NoJob
+
+  Later = object
+    late: int
+"""
+    let fields = appStateFields(text)
+    doAssert fields.mapIt(it.name) == @["log", "a", "b", "crs", "job"], $fields
+    doAssert fields[^1].kind == "JobId", $fields
+    let owned = [("one", "log a"), ("two", "b job")]
+    doAssert fieldProblems(fields, owned, ["CrsState"]).len == 0
+    let added = fieldProblems(fields, owned, [])
+    doAssert added.len == 1 and "`crs: CrsState`" in added[0], $added
+    let gone = fieldProblems(fields, [("one", "log a old"), ("two", "b job")], ["CrsState"])
+    doAssert gone.len == 1 and "drop it from OwnerOf" in gone[0], $gone
+    let moved = fieldProblems(fields, owned, ["CrsState", "JobId"])
+    doAssert moved.len == 1 and "`job`" in moved[0], $moved # a feature's type now
+    let twice = fieldProblems(fields, [("one", "log a"), ("two", "b job a")], ["CrsState"])
+    doAssert twice == @["OwnerOf names `a` twice"], $twice
+    doAssert declaredTypes("type One* = object\nconst\n  NotOne = 1\ntype\n  Two*[T] = object\n" &
+      "    Three = 1\n  Four {.pure.} = enum\n") == @["One", "Two", "Four"]
+
+  block unreadableFieldListIsRefused:
+    const branched = """
+  AppState* = object
+    log: int
+    when defined(x):
+      extra: int
+"""
+    doAssert "cannot read a `when`/`case` field list" in unreadableFieldSplit(branched),
+      "when/case field list was not refused"
+    doAssert "has no `:`" in
+      unreadableFieldSplit("  AppState* = object\n    hidden, # x: y\n      log: int\n"),
+      "a field line with no `:` was not refused"
+    doAssert unreadableFieldSplit("  AppState* = object\n    log: int\n").len == 0
+    let typed = appStateFields("  AppState* = object\n    n: when defined(x): int else: float\n")
+    doAssert typed.mapIt(it.name) == @["n"], $typed
+
+  block openFieldCheckerCatchesViolations:
+    const text = """
+import std/tables
+type
+  Kind* = enum
+    kA, kB
+  Open* = object
+    a*, b: int ## doc: x*
+    c*,
+      d*: string
+    e* {.cursor.}: Table[int,
+      string]
+    case k*: Kind
+    of kA:
+      f*: int
+    else: discard
+  Hidden = ref object of RootObj
+    g*: int
+
+const
+  NotAField = 1
+
+type Alone* = object
+  h*: int
+
+proc p*(x: int) = discard
+"""
+    let found = exportedFields(text)
+    doAssert found == @[("Open", "a"), ("Open", "c"), ("Open", "d"), ("Open", "e"),
+      ("Open", "k"), ("Open", "f"), ("Hidden", "g"), ("Alone", "h")], $found
+    let kinds = @[("x.T", "a"), ("x.T", "b")]
+    doAssert openProblems(kinds, [("x.T", "a b")]).len == 0
+    let added = openProblems(kinds, [("x.T", "a")])
+    doAssert added.len == 1 and "exports a new field `b`" in added[0], $added
+    let sealed = openProblems(kinds, [("x.T", "a b c")])
+    doAssert sealed.len == 1 and "drop it from OpenFields" in sealed[0], $sealed
+
+  block accessCheckerCatchesViolations:
+    const peek = "import std/importutils\nprivateAccess(AppState)\n"
+    for file in ["core/app/x.nim", "core/appstate.nim", "core/survey.nim", "ui/imgui/x.nim",
+        "../viewSEG.nim"]:
+      doAssert accessProblems(file, peek).len == 1, file
+    for file in ["core/state.nim", "core/reads/x.nim", "core/flows/x.nim"]:
+      doAssert accessProblems(file, peek).len == 0, file
+    doAssert usesPrivateAccess("AppState.private_Access\n")
+    doAssert usesPrivateAccess("if c == '\"': privateAccess AppState\n")
+    doAssert not usesPrivateAccess("# privateAccess(x)\nlet s = \"privateAccess\"  ## privateAccess\n")
+    doAssert not usesPrivateAccess("PrivateAccess(x)\nmyprivateAccess(x)\n")
+    doAssert accessProblems("ui/imgui/x.nim", "import ../../core/state {.all.}\n").len == 1
+    doAssert accessProblems("core/app/x.nim", "from ../state {.all.} as s import y\n").len == 1
+    doAssert accessProblems("remote/x.nim", "import ../core/[log, appstate {.all.}]\n").len == 1
+    doAssert accessProblems("view/x.nim", "import viewSEG/core/state{.all}\n").len == 1
+    doAssert accessProblems("view/x.nim",
+      "import ../core/state\nimport ../core/log {.all.}\n## `{.all.}` on state\n").len == 0
+
+  block includeCheckerCatchesViolations:
+    let allowed = [("core/state.nim", "core/stateplots.nim")]
+    doAssert includeProblems("core/state.nim", "include stateplots\n", allowed).len == 0
+    doAssert includeProblems("core/state.nim", "include stateflows\n", allowed).len == 1
+    doAssert includeProblems("core/survey.nim", "include stateplots\n", allowed).len == 1
+    doAssert includeProblems("core/app/x.nim", "when defined(y): include z\n", allowed).len == 1
+    let included = includedPaths("core/state.nim", "include stateplots\n")
+    doAssert staleProblems(included, allowed, "AllowedIncludes").len == 0
+    let stale = staleProblems([], allowed, "AllowedIncludes")
+    doAssert stale.len == 1 and "from AllowedIncludes" in stale[0], "a stale pair was not named"
+
+  block importCheckerCatchesViolations:
+    const mods = ["core/app/x", "core/app/y", "core/app/z", "core/appstate", "core/state",
+      "core/survey", "core/reads/a", "core/reads/b", "core/flows/a", "core/flows/b",
+      "ui/x", "ui/imgui/app", "remote/x", "remote/tools"]
+    func found(file, text: string): int =
+      importProblems(file, text, mods, [("core/app/x", "core/app/z")]).len
+    const app = "core/app/x"
+    doAssert found(app, "import ../state\n") == 1
+    doAssert found(app, "import ../state {.all.}\n") == 1
+    doAssert found(app, "from ../state import AppState\n") == 1
+    doAssert found(app, "import std/os, ../[command, state]\n") == 1
+    doAssert found(app, "import\n  std/os,\n  ../state as s\n") == 1
+    doAssert found(app, "import ../[command,\n  state]\n") == 1
+    doAssert found(app, "when defined(linux): import ../state\n") == 1
+    doAssert found(app, "include \"../state.nim\"\n") == 1
+    doAssert found(app, "import viewSEG/core/state\n") == 1
+    doAssert found(app, "import ../../ui/imgui/app\n") == 1
+    doAssert found(app, "import ../../[remote/tools]\n") == 1
+    doAssert found(app, "import y\n") == 1
+    doAssert found(app, "from ./y import a, b\n") == 1
+    doAssert found(app, "import ../app/y\n") == 1
+    doAssert found(app, "import ../command as c, ../state\n") == 1
+    doAssert found(app, "from ../state\n  import AppState\n") == 1
+    doAssert found(app, "import ../appstate\nimport ../reads/a\nimport ../flows/b\n") == 3
+    doAssert found(app, "import z\n") == 0 # the allowed pair
+    doAssert found(app, "import ../command except state, y\nimport std/[os, strutils]\n" &
+      "from ../session import state\nimport parseSEG\n# import ../state\n") == 0
+    doAssert found("core/appstate", "import app/x, survey\n") == 0
+    doAssert found("core/appstate",
+      "import state\nimport reads/a, flows/b\nimport ../ui/x\n") == 4
+    doAssert found("core/reads/a", "import ../appstate, ../app/x, b\n") == 0
+    doAssert found("core/reads/a", "import ../state, ../flows/b, ../../remote/x\n") == 3
+    doAssert found("core/flows/a", "import ../appstate, ../reads/b, ../app/x\n") == 0
+    doAssert found("core/flows/a", "import ../state\nimport b\n") == 2
+    doAssert found("core/survey", "import state\n") == 0 # no layer of this rule
+    # a library's name resolves beside the importer, where there is no such module
+    doAssert found(app, "import processSEG/stack/binning\n") == 0, "a library was refused"
+    doAssert found("core/flows/a", "import parseSEG\n") == 0, "a library was refused"
+
+  block sizeCheckerCatchesViolations:
+    let most = "x\n".repeat(MaxFileLines)
+    for file in ["core/reads/a.nim", "core/flows/a.nim"]:
+      doAssert sizeProblems(file, most).len == 0, file
+      doAssert sizeProblems(file, most & "x").len == 1, file
+    doAssert sizeProblems("core/state.nim", most & "x\n").len == 0
+
+  block routineCheckerCatchesViolations:
+    const text = "proc a*(x: int) =\n  discard\n\n  discard\n# note\n  discard\n\n# after\n" &
+      "func b[T](x: T) = discard\nconst C = 1\ntemplate c: untyped =\n  1\n" &
+      "iterator d(): int =\n  yield 1\nmethod e() =\n  discard\n" &
+      "converter f(x: int): float = 1\nmacro g() = discard\n"
+    let found = routineLengths(text)
+    doAssert found == @[("a", 6), ("b", 1), ("c", 2), ("d", 2), ("e", 2), ("f", 1),
+      ("g", 1)], $found
+    doAssert routineProblems(found, [("a", 6)], 2).len == 0
+    doAssert routineProblems(found, [], 6).len == 0 # at the limit is not over it
+    doAssert "says nothing" in routineProblems(found, [], 5)[0]
+    doAssert "says 5" in routineProblems(found, [("a", 5)], 2)[0] # grew
+    doAssert "says 7" in routineProblems(found, [("a", 7)], 2)[0] # shorter
+    let gone = routineProblems(found, [("a", 6), ("e", 30)], 2)
+    doAssert gone.len == 1 and "drop it" in gone[0], $gone
+    doAssert routineProblems([("o", 30), ("o", 40)], [("o", 40), ("o", 30)], 25).len == 0
+    doAssert routineProblems([("o", 30), ("o", 40)], [("o", 40)], 25).len == 1
+
+
+when isMainModule:
+  main()
