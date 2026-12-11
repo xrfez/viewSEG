@@ -2688,7 +2688,7 @@ func projectTableOnly*(state: AppState): bool =
 proc holdGeometry*(state: AppState; job: JobId; geometry: ref SurveyGeometry) =
   ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
   ## `ref` meanwhile (a layer unloaded, a survey cleared): a job given its address reads it in
-  ## place, and so shares no `ref` with this thread. Released here when the job is seen
+  ## place, and so shares no `ref` with this thread. Released when the job is seen
   ## finished or cancelled, and, for one abandoned, when its work is back (`Jobs.workingOn`);
   ## at the quit, kept to the end of the process. Nil holds nothing.
   state.survey.holdGeometry(job, geometry)

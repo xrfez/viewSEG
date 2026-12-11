@@ -1996,15 +1996,42 @@ type
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
     survey: SurveyState      # core/app/surveystate: the survey's own data, held as one field
                              # before `jobs`, so it is destroyed after them:
-      layers: Survey         # core/survey: the survey files loaded, the open files' positions
-      joining: Joining       # the join under way: its jobs, plan, geometry, paused panels
+      layers: Survey         # core/survey: the survey files loaded, the open files' and the
+                             # shot logs' positions
+                             # loading: the jobs that fill the survey
+                             # droppedLoads: survey file loads cancelled with what wanted them;
+                             # a layer one still posts is not taken
+                             # loadSerial: the last serial given to an ask or a layer taken
+                             # checking: the relations each record check, and each derivation of
+                             # the O records from the X records, reads in place, kept until it
+                             # ends
+                             # leftChecks: those of checks (and of the map's record checks,
+                             # `qcHeld`) listed cancelled while their work still ran, kept until
+                             # the work is back
+      joining: Joining       # the join under way (its geometry too, destroyed after `jobs`):
+                             # its jobs, plan and paused panels
       joins: seq[Joined]     # the open files joined with survey files, and how
-      joinReports: JoinReports # core/app/joinreports: the dialog's latest join and the
-                             # agent's latest direct survey import, sharing the report
-      surveyCount: SurveyCount # core/app/surveycount: which made O file a receiver
-                             # count may come from
-                             # (and the loads, record checks, held geometries, the
-                             # survey's database jobs and the project change it holds)
+      joinReports: JoinReports # core/app/joinreports: the last join to end, and the last
+                             # direct import
+                             # batchSurvey: the geometries each job given their addresses reads,
+                             # and the other objects given so, until it ends; the join kept for
+                             # the next scan
+                             # qcHeld: the relation records and the stations geometry (the file's
+                             # join's, else the project's survey) each check of the record shown
+                             # for the map's filters reads in place, kept until it ends
+                             # loadNamed: the files the listing was asked for, loaded when it
+                             # finds them survey files, unless survey work is refused then or was
+                             # when they were named; `chosen` when only a file was named
+                             # saidPositions: what was said of open files' positions, once a
+                             # folder: no coordinates (or auxiliary ones only), and each list of
+                             # position problems
+                             # surveyLeave: a project close or open held until the survey work ends
+                             # surveyDbJobs: accepted survey reads and database writes still listed
+                             # (the project's survey load, the records database's fill and clear,
+                             # the survey's removal); while one is, survey commands are refused and
+                             # a close or open waits
+      surveyCount: SurveyCount # core/app/surveycount: the X files and relations last submitted
+                             # to the records database
     map: MapState            # core/mapstate: the map's view, the views before it, the
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
