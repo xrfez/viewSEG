@@ -27,10 +27,13 @@
 ## with the named files' listing given only `surveyBusy`, a survey file named to Files
 ## during the Import was loaded ("the survey file named during the import was not
 ## refused") (surveyWorkWaitsForImport).
-## Without the closed store reopening the import, "the late close did not reopen the store".
+## Without the closed store reopening the import (`reopenIfImportClosed` not called when the
+## store says closed), "the late close did not reopen the store": the close, held behind the
+## second chunk of a bulk write, ends after it and its withdrawal both timed out
+## (lateCloseReopens).
 
 ## Returning after a copy error or stop leaves the import job marked done.
-import std/[atomics, importutils, json, options, os, sequtils, strutils, times]
+import std/[atomics, importutils, json, locks, options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentask, agentlevel, inbox, jobs]
 import viewSEG/core/records/[schema, storeprotocol, travelnames]
@@ -38,6 +41,7 @@ from viewSEG/core/projectjobs import importCloseAskMs
 from viewSEG/core/app/surveycount import writtenGeometry
 from viewSEG/core/records/storethread import ask, isNone, jobAskMs, pauseGate, pauseHits,
   pauseRelease, send, walTruncates
+from viewSEG/core/records/storethread {.all.} import Queued, StoreLink, StoreObj
 import viewSEG/remote/tools
 import utils/[faultyfs, fixtures, records, waiting]
 
@@ -84,6 +88,14 @@ proc newProject(st: var AppState; job, field: string) =
   st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
   doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady),
     "the project did not open"
+
+proc closeQueued(link: StoreLink): bool =
+  ## Whether a close waits in the store thread's interactive queue, not taken yet.
+  privateAccess(StoreLink)
+  privateAccess(StoreObj)
+  privateAccess(Queued)
+  withLock link.p.lock:
+    result = link.p.inter.anyIt(it.req.kind == rqClose)
 
 proc said(st: AppState; part: string; serial = 0): bool =
   for e in st.log.since(serial):
@@ -567,8 +579,10 @@ proc main*() =
       st.shutdown()
 
     block lateCloseReopens:
-      # The close and its withdrawal both time out while the store is paused, so the
-      # close will finish later. When it does, the store is opened again.
+      # The store thread takes the close between the two chunks of a bulk write and holds
+      # it behind the second. The close and its withdrawal both time out while that chunk
+      # runs. When it ends, the thread finishes the close before it reads the withdrawal:
+      # the close ends late, and the store is opened again.
       holdClose.close()
       pauseHits.store(0)
       pauseRelease.store(0)
@@ -580,39 +594,61 @@ proc main*() =
       st.backup()
       let savedAsk = importCloseAskMs
       let savedJob = jobAskMs
-      importCloseAskMs = 50
+      importCloseAskMs = 3000
       try:
         let serial = st.log.nextSerial
         let kept = st.recordsAccess.store
+        let firstJob = st.jobs.list.len
         st.doImport()
         doAssert waitUntil(holdClose.isOpen), "the import did not reach the close"
         jobAskMs = 50
         let access = st.recordsAccess
-        doAssert access.link.send(bulkWriteRequest(access.store, @[@[pauseOp(1)]])) !=
-          NoRequest, "the pause was not queued"
-        doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the pause"
+        doAssert access.link.send(bulkWriteRequest(access.store,
+          @[@[pauseOp(1)], @[pauseOp(1)]])) != NoRequest, "the bulk write was not queued"
+        doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the first chunk"
+        doAssert waitUntil(access.link.closeQueued), "the import did not ask the close"
+        pauseRelease.store(1)
+        doAssert waitUntil(pauseHits.load >= 2), "the store thread did not take the second chunk"
+        doAssert not access.link.closeQueued, "the close was not taken between the chunks"
         doAssert st.settle(st.said("given up", serial) and not st.importRunning),
           st.saidText(serial)
-        doAssert st.recordsAccess.store == kept, "the store was replaced before the close ended"
-        proc armed(st: AppState): StoreId =
+        proc armed(st: AppState; store: StoreId): bool =
           privateAccess(AppState)
-          doAssert st.importReopenOnClose, "the late close was not armed"
-          st.importReopenStore
-        let store = st.armed()
-        proc postClosed(st: var AppState) =
-          privateAccess(AppState)
-          st.mailbox.post Msg(kind: mkRecordsState, recStatus: StoreStatus(store: store,
-            state: ssClosed))
-        st.postClosed()
-        pauseRelease.store(1)
+          st.importReopenOnClose and st.importReopenStore == store
+        doAssert st.armed(kept), "the late close was not armed"
+        var text = "given up\n  store " & (if st.recordsAccess.store == kept: "kept" else:
+          "replaced") & "\n"
+        pauseRelease.store(2)
         doAssert st.settle(st.recordsReady and st.recordsAccess.store != kept),
-          "the late close did not reopen the store"
-        var text = "log\n"
+          "the late close did not reopen the store: " & st.saidText(serial)
+        doAssert st.settle(st.jobs.active.len == 0), "a job was left running"
+        text.add "closed late\n  store opened again\njobs\n"
+        let jobs = st.jobs.list
+        for j in firstJob ..< jobs.len:
+          text.add "  " & jobs[j].spec.title & ": " & $jobs[j].state & "\n"
+        text.add "notices\n"
+        for n in st.notices: text.add "  " & n.text & "\n"
+        text.add "log\n"
         for e in st.log.since(serial):
-          if "given up" in e.text: text.add "  " & e.text & "\n"
-        text.add "store reopened\n"
-        doAssert text == "log\n  The records database was not replaced: the close did " &
-          "not answer in time, so it was given up.\nstore reopened\n", text
+          let at = e.text.find(" (")
+          text.add "  " & (if at < 0: e.text else: e.text[0 ..< at] & " (...)" &
+            e.text[e.text.find(')', at) + 1 .. ^1]) & "\n"
+        doAssert text == "given up\n" &
+          "  store kept\n" &
+          "closed late\n" &
+          "  store opened again\n" &
+          "jobs\n" &
+          "  Import the records database: failed\n" &
+          "  Look up what is remembered about line7.sgy: done\n" &
+          "  Read the shot table: done\n" &
+          "  Count what the records database holds: done\n" &
+          "notices\n" &
+          "  Backup the records database is done.\n" &
+          "log\n" &
+          "  The records database was not replaced: the close did not answer in time, so it " &
+          "was given up.\n" &
+          "  line7.sgy: 2 killed, as you left it (...). The file itself holds none of it.\n",
+          text
       finally:
         pauseRelease.store(1_000_000)
         pauseGate = false
