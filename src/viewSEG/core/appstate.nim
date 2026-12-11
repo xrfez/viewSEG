@@ -329,7 +329,7 @@ type
     revision: int ## bumped when `hits` change
 
   ShotLogWork* = object
-    ## The import read; the sink is read when the job ends done, not when cancelled.
+    ## The import read; the sink is read when the job ends, unless it was cancelled.
     job: JobId = NoJob
     sink: ShotLogSink
     name: string
@@ -885,7 +885,8 @@ type
       ## id of the file on show when `followTrace` was taken; 0 when none is
     shotLogsRev: int ## bumps when the shot table's view changes or goes
     shotWork: seq[ShotLogWork]
-      ## jobs reading or writing a shot log; the sink is read when the job ends
+      ## the shot log imports being read; each sink is read when its job ends, unless it was
+      ## cancelled
     jobs: Jobs
       ## Fields are destroyed last to first: the runners stop before
       ## anything a running job uses is freed.

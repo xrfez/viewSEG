@@ -910,7 +910,10 @@ proc main*() =
     let app = readFile(srcDir / "core" / "appstate.nim")
     doAssert "What a request handed to the store thread was for" in app
     doAssert "What a request handed to the store thread writes" notin app
-    doAssert "the sink is read when the job ends done, not when cancelled" in app
+    doAssert "the sink is read when the job ends, unless it was cancelled" in app
+    doAssert "when the job ends done, not when cancelled" notin app
+    doAssert "the shot log imports being read; each sink is read when its job ends" in app
+    doAssert "jobs reading or writing a shot log" notin app
     doAssert "its sink is read when the job ends." notin app
 
   block readsAndFlowsStaySmall:
