@@ -35,20 +35,26 @@ type
     files*: seq[string]
     subfolders*: bool
 
-  FolderListSinkObj* = object of RootObj
+  FolderListSinkObj* {.acyclic.} = object of RootObj
     ## Filled on the job thread, through its address, before the list job returns.
     ## The submitter keeps the sink alive until that job's work is back (`holdRef`);
-    ## the work holds no `ref` of it. It holds no cycle.
+    ## the work holds no `ref` of it.
+    ## It can hold no cycle (every `ref` it reaches is of a type that holds none), so it
+    ## is `{.acyclic.}`: ORC never lists it as a possible cycle root nor walks into it,
+    ## and a collection on the UI thread reads nothing the job writes.
     files*: seq[FolderListed]
     capped*: bool
-  FolderListSink* {.acyclic.} = ref FolderListSinkObj
+  FolderListSink* = ref FolderListSinkObj
 
-  FolderQcSinkObj* = object of RootObj
+  FolderQcSinkObj* {.acyclic.} = object of RootObj
     ## Filled on the job thread, through its address, before the job returns. The
     ## submitter keeps the sink alive until that job's work is back (`holdRef`); the
-    ## work holds no `ref` of it. Read it after the job ends. It holds no cycle.
+    ## work holds no `ref` of it. Read it after the job ends.
+    ## It can hold no cycle (every `ref` it reaches is of a type that holds none), so it
+    ## is `{.acyclic.}`: ORC never lists it as a possible cycle root nor walks into it,
+    ## and a collection on the UI thread reads nothing the job writes.
     result*: FolderTable
-  FolderQcSink* {.acyclic.} = ref FolderQcSinkObj
+  FolderQcSink* = ref FolderQcSinkObj
 
   HeldRef = object
     samples: seq[float32]

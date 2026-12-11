@@ -49,10 +49,13 @@ type
     index*: ref ShotIndex ## `buildShotIndex` of `view`, for follow
     layer*: ref SurveyLayer ## the shots with a position; nil when none has one
 
-  ShotTableSinkObj* = object of RootObj
+  ShotTableSinkObj* {.acyclic.} = object of RootObj
     ## Filled by the load job; read once it has ended. A table for this run only is
     ## filled through its address: its submitter keeps the sink alive until that job's
     ## work is back (`holdSessionTable`).
+    ## It can hold no cycle (every `ref` it reaches is of a type that holds none), so it
+    ## is `{.acyclic.}`: ORC never lists it as a possible cycle root nor walks into it,
+    ## and a collection on the UI thread reads nothing the job writes.
     table*: ref ShotTableView
     why*: string ## the store's words when it could not be read
     left*: seq[ShotDuplicate] ## a table for this run only: the rows its file repeated
