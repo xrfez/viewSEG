@@ -28,12 +28,14 @@
 ## The pre-install recorder check protects the Windows lock initialization at module load.
 ## Skipping the POSIX pathname check accepts a lock on a file whose name was replaced.
 ## Allowing removal after unlock lets the old lock remove the file while another caller holds it.
+## Opening the lock file without `O_CLOEXEC` lets a program started by the killed one keep
+## its lock: `aKilledProgramLetsItsLockGo` says "a killed program's lock was still held".
 
 import std/[monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[filejobs, filekinds, threads]
 import utils/[faultyfs, waiting]
 when defined(linux):
-  import std/posix
+  import std/[osproc, posix]
   import utils/flockfail
 
 when defined(windows):
@@ -359,6 +361,48 @@ proc main*() =
       var ours = fs.lockFile(path, initDuration())
       doAssert ours.locked, "the failed lock left the file held: " & ours.failure
       fs.unlock(ours)
+
+    block aKilledProgramLetsItsLockGo:
+      # A program that takes a project's lock, starts another program (a new start of
+      # itself, D368) and is then killed leaves no lock: the next program takes it at once.
+      let path = dir / "killed.lock"
+      let note = dir / "killed.note"
+      let pid = fork()
+      if pid == 0:
+        var code = 0
+        try:
+          let lock = fs.lockFile(path, initDuration())
+          if lock.locked:
+            let started = startProcess("sleep", args = ["30"], options = {poUsePath})
+            writeFile(note, $started.processID)
+            while true: sleep 1000
+          else:
+            writeFile(note, "not locked: " & lock.failure)
+            code = 1
+        except CatchableError as e:
+          try: writeFile(note, e.msg)
+          except CatchableError: discard
+          code = 9
+        exitnow(cint(code))
+      var started = 0
+      try:
+        doAssert waitUntil(fileExists(note) and readFile(note).len > 0), "the child said nothing"
+        let said = readFile(note)
+        doAssert said.allCharsInSet(Digits), "the child did not lock: " & said
+        started = parseInt(said)
+        var held = fs.lockFile(path, initDuration())
+        doAssert not held.locked and held.failure.len == 0,
+          "the child's lock was not held: " & held.failure
+      finally:
+        discard kill(pid, SIGKILL)
+        var status: cint
+        doAssert waitpid(pid, status, 0) == pid
+      try:
+        var after = fs.lockFile(path, initDuration())
+        doAssert after.locked, "a killed program's lock was still held: " & after.failure
+        fs.unlock(after)
+      finally:
+        if started > 0: discard kill(Pid(started), SIGKILL)
 
   when not defined(windows):
     block aLockOnAReplacedNameIsRefused:

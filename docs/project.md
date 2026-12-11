@@ -946,9 +946,11 @@ ends) and writes `owner.nif` beside it (the computer, the user, the process, sin
 A second program that opens the project finds the lock taken and does not open it: the log
 and the status line name who has it open, and say that it was not opened. Nothing of that
 project is held. Two programs never write the project at once, so the project needs no merging.
-A lock that is still held cannot be told from one a live program holds, on this computer or
-another: `owner.nif` names a process but is only a note. The project is not opened, and there
-is no Open anyway.
+The system lets the lock go when the program ends, a crash included, so a crash leaves no lock
+to override. On a shared folder the server keeps the lock of a computer that crashed or lost
+the connection until its own time-out (seconds to minutes), then lets it go. Only a program
+that hangs but still runs keeps the lock, and the sentence names its computer and process
+(from `owner.nif`). There is no Open anyway.
 
 ## Threads and files
 
