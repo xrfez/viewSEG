@@ -27,6 +27,7 @@
 ## with the named files' listing given only `surveyBusy`, a survey file named to Files
 ## during the Import was loaded ("the survey file named during the import was not
 ## refused") (surveyWorkWaitsForImport).
+## Without the closed store reopening the import, "the late close did not reopen the store".
 
 ## Returning after a copy error or stop leaves the import job marked done.
 import std/[atomics, importutils, json, options, os, sequtils, strutils, times]
@@ -35,8 +36,8 @@ import viewSEG/core/[agentask, agentlevel, inbox, jobs]
 import viewSEG/core/records/[schema, storeprotocol, travelnames]
 from viewSEG/core/projectjobs import importCloseAskMs
 from viewSEG/core/app/surveycount import writtenGeometry
-from viewSEG/core/records/storethread import ask, isNone, pauseGate, pauseHits, pauseRelease,
-  send, walTruncates
+from viewSEG/core/records/storethread import ask, isNone, jobAskMs, pauseGate, pauseHits,
+  pauseRelease, send, walTruncates
 import viewSEG/remote/tools
 import utils/[faultyfs, fixtures, records, waiting]
 
@@ -562,6 +563,61 @@ proc main*() =
         pauseRelease.store(1_000_000)
         pauseGate = false
         importCloseAskMs = saved
+        setJobHook(nil)
+      st.shutdown()
+
+    block lateCloseReopens:
+      # The close and its withdrawal both time out while the store is paused, so the
+      # close will finish later. When it does, the store is opened again.
+      holdClose.close()
+      pauseHits.store(0)
+      pauseRelease.store(0)
+      pauseGate = true
+      setJobHook(holdCloseHook)
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.backup()
+      let savedAsk = importCloseAskMs
+      let savedJob = jobAskMs
+      importCloseAskMs = 50
+      try:
+        let serial = st.log.nextSerial
+        let kept = st.recordsAccess.store
+        st.doImport()
+        doAssert waitUntil(holdClose.isOpen), "the import did not reach the close"
+        jobAskMs = 50
+        let access = st.recordsAccess
+        doAssert access.link.send(bulkWriteRequest(access.store, @[@[pauseOp(1)]])) !=
+          NoRequest, "the pause was not queued"
+        doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the pause"
+        doAssert st.settle(st.said("given up", serial) and not st.importRunning),
+          st.saidText(serial)
+        doAssert st.recordsAccess.store == kept, "the store was replaced before the close ended"
+        proc armed(st: AppState): StoreId =
+          privateAccess(AppState)
+          doAssert st.importReopenOnClose, "the late close was not armed"
+          st.importReopenStore
+        let store = st.armed()
+        proc postClosed(st: var AppState) =
+          privateAccess(AppState)
+          st.mailbox.post Msg(kind: mkRecordsState, recStatus: StoreStatus(store: store,
+            state: ssClosed))
+        st.postClosed()
+        pauseRelease.store(1)
+        doAssert st.settle(st.recordsReady and st.recordsAccess.store != kept),
+          "the late close did not reopen the store"
+        var text = "log\n"
+        for e in st.log.since(serial):
+          if "given up" in e.text: text.add "  " & e.text & "\n"
+        text.add "store reopened\n"
+        doAssert text == "log\n  The records database was not replaced: the close did " &
+          "not answer in time, so it was given up.\nstore reopened\n", text
+      finally:
+        pauseRelease.store(1_000_000)
+        pauseGate = false
+        importCloseAskMs = savedAsk
+        jobAskMs = savedJob
         setJobHook(nil)
       st.shutdown()
 
