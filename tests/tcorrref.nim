@@ -22,7 +22,9 @@
 ## recorded reference, "the deletion log still claims the recorded reference". With
 ## the none sentence still "No reference is chosen.", "none does not say to
 ## choose one". With `carryOver` asking a frozen correlation again, "a frozen
-## correlation was asked again".
+## correlation was asked again". With the literal "the pilot is gone" in
+## `core/reads/files.nim` and that folder not walked, the scan stays quiet;
+## walking `core/reads/` names the file.
 
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
@@ -507,7 +509,8 @@ proc main*() =
     # chooser, the correlation labels, the output, slice and aux words. Allowed: the archive's
     # own stored keys "pilot" and "pilotAux" (a stored file's keys are not renamed) and the
     # format word of a SEG-D header (core/headers.nim, not scanned). Seen to fail with the
-    # word back in `NoFilePilot` ("the pilot is taken from the record").
+    # word back in `NoFilePilot` ("the pilot is taken from the record"), and with the literal
+    # "the pilot is gone" in `core/reads/files.nim`.
     for k in CommandKind:
       doAssert "pilot" notin ($k).toLowerAscii, "a command kind says pilot: " & $k
     let root = currentSourcePath().parentDir.parentDir
@@ -517,12 +520,18 @@ proc main*() =
         lengthRule(5, 10), defaultPilotName(PilotRule(aux: true, trace: 1, spanMs: 100)),
         $raPilotShown]:
       doAssert "pilot" notin text.toLowerAscii, text
-    for file in ["core/references.nim", "core/state.nim", "core/appstate.nim", "core/command.nim",
-        "core/stateplots.nim",
-        "core/analysisreader.nim", "core/analysis.nim", "core/outputjobs.nim",
-        "core/referencejobs.nim", "core/optiondocs.nim", "view/outputwords.nim",
-        "view/cutwords.nim", "ui/imgui/references.nim", "ui/imgui/plotwindows.nim",
-        "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim", "ui/imgui/menus.nim"]:
+    var files = @[
+      "core/references.nim", "core/state.nim", "core/appstate.nim", "core/command.nim",
+      "core/stateplots.nim", "core/analysisreader.nim", "core/analysis.nim",
+      "core/outputjobs.nim", "core/referencejobs.nim", "core/optiondocs.nim",
+      "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
+      "ui/imgui/plotwindows.nim", "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim",
+      "ui/imgui/menus.nim"]
+    let readsDir = root / "src/viewSEG" / "core" / "reads"
+    for path in walkDirRec(readsDir):
+      if path.endsWith(".nim"):
+        files.add path.relativePath(root / "src/viewSEG").replace('\\', '/')
+    for file in files:
       for text in stringLiterals(root / "src/viewSEG" / file):
         if text.toLowerAscii.contains("pilot") and text notin ["pilot", "pilotAux"]:
           doAssert false, file & " says pilot in \"" & text & "\""
