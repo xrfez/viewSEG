@@ -1,5 +1,7 @@
 ## Log paths, layouts, the window book, themes and save status, read from the
-## application state. The routines that write those stay in `core/state`.
+## application state, and whether a command keeps or stores what is saved.
+## What an agent below keep is told is read here too. The routines that write
+## those stay in `core/state`.
 
 import std/importutils
 import std/[math, monotimes, os]

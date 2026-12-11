@@ -1,5 +1,6 @@
-## Spectrum windows, the filters a plot shows, and the edit keys a spectrum is
-## asked again for. Writers stay in `core/state`.
+## Spectrum windows, the filters a plot shows, the traces a following spectrum
+## is of and how they are spread over it, and the edit keys a spectrum is asked
+## again for. Writers stay in `core/state`.
 
 import std/importutils
 import std/[algorithm, math]

@@ -1,5 +1,5 @@
-## A trace's survey keys, the map note when a point is not lit, and a pipeline's
-## steps as text. Writers stay in `core/state`.
+## A trace's survey keys and station words, the map note when a point is not
+## lit, and a pipeline's steps as text. Writers stay in `core/state`.
 
 import std/importutils
 import std/[math, strutils]

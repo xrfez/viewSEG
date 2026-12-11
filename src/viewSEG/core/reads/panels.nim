@@ -1,5 +1,7 @@
 ## The accessors a window reads the application state through: panels, sessions,
-## the project, the shot table and the survey geometry. Writers stay in `core/state`.
+## the project, the shot table and the survey geometry, which gather a trace is
+## in, and whether a plot keeps the record's template. Writers stay in
+## `core/state`.
 
 import std/importutils
 import std/[math, options, sequtils, sets, tables]

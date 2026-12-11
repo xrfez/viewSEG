@@ -1,5 +1,7 @@
 ## What file memory shows of the application state: the records database, the
-## reference archive, treats and the folder copy. Writers stay in `core/state`.
+## reference archive, treats, the folder copy, and a path made canonical,
+## including whether it names a seismic file already open or listed. Writers
+## stay in `core/state`.
 
 import std/importutils
 import std/[hashes, math, options, os, sequtils, tables]

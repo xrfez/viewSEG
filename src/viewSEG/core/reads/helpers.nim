@@ -1,4 +1,5 @@
-## Small pure helpers the reads of the application state share. Writers stay in `core/state`.
+## How many of a word, and whether a number is finite and above zero. Writers
+## stay in `core/state`.
 
 import std/math
 
