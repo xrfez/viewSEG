@@ -59,16 +59,31 @@ the fields it already exported. The tuple `Linked` and the five enums are whole.
 `Notice`, `ProjectState`, `VendorState`, `MemoryList`, the enums `SurveyRestore` and
 `RecordState` with their values, and the five lookups. It does not export the module itself,
 so neither a type that was private nor `appstate.X` can be named through it.
-`core/reads/settings.nim` reads log paths, layouts, the window book, themes and save status.
-`core/reads/files.nim` reads file memory: the records database, the reference archive, treats and the folder copy.
-`core/reads/panels.nim` reads what a window names of panels, sessions, the project, the shot table and the survey geometry.
+`core/reads/` holds routines that only read: they post nothing, start nothing and change
+nothing that outlives the call (a `var` parameter they fill is the caller's). The holds on a
+job's survey and refs, the kept join, the map copies kept in step with the records thread and
+the shot table's sort step write, so they stay in `core/state`.
+`core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
+book, the arrangement, the item threads, and whether each saved document is due or saving.
+`core/reads/files.nim` reads file memory as the windows show it: the records database (its
+status, path and access, whether an import or a backup runs, what is not written yet), the
+list sync, the reference archive, correlation and the reference index ask, the open refusals,
+remembered files, treats and their pending parts, and the folder copy's words.
+`core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
+spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
+and its survey, the QC limits in effect, the shot table, its imports and the shot follow
+queries, joins and their units, own headers, spreads, shots, record QC and first breaks.
 `core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
 belongs to, and a new field has such a type. The exported fields of the object types in
 `core/app` and in `core/appstate.nim` are listed. Both lists only shrink. No file under
-`ui/`, `remote/` or `view/` imports `core/appstate`. `privateAccess` appears only in
+`ui/`, `remote/` or `view/` imports `core/appstate` or a module of `core/reads/`, and
+`core/state` exports neither by name, path or alias. A routine of `core/reads/` calls no
+routine the test lists as a writer (a hold, a kept join, a map copy kept in step, a send, a
+post, a job, a sort step), assigns to no part of the state and changes none by `add`,
+`incl`, `del`, `inc` or the like. `privateAccess` appears only in
 `core/state.nim`, `core/reads/` and `core/flows/`, nothing under `src/` imports `core/state`
 or `core/appstate` with `{.all.}`, and the one `include` in `core` is `stateplots`. Imports
 point down inside `core` too: a `core/app` module, `core/appstate.nim`, a read and a flow do

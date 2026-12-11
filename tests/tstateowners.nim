@@ -1002,6 +1002,9 @@ proc main*() =
     doAssert "The tuple `Linked` and the five enums are whole." in arch
     doAssert "`core/state` passes on what `appstate` exports except" notin arch
     doAssert "It does not export the module itself" in arch
+    doAssert "reads file memory: the records database, the reference archive" notin arch
+    doAssert "the shot table's sort step write, so they stay in `core/state`" in arch
+    doAssert "imports `core/appstate` or a module of `core/reads/`" in arch
     let app = readFile(srcDir / "core" / "appstate.nim")
     doAssert "What a request handed to the store thread was for" in app
     doAssert "What a request handed to the store thread writes" notin app
