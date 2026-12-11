@@ -7,10 +7,10 @@
 ##
 ## A project that cannot write its database (read-only, or the database is not open) keeps
 ## no table: an import then fills a table for this run only
-## (`holdSessionTable`), made in memory from the staged file on a worker. The worker
-## reaches that file and the sink it fills through their addresses; the caller keeps both
-## alive, and the file unchanged, until the work is back. The same view the grid, the map
-## and the SPS export read. Nothing is written; a load from a database
+## (`holdSessionTable`), made in memory from the staged file on a worker: the same view
+## the grid, the map and the SPS export read. The worker reaches that file and the sink it
+## fills through their addresses; the caller keeps both alive, and the file unchanged,
+## until the work is back. Nothing is written; a load from a database
 ## does not replace it, and it goes with the view when the project or its database
 ## changes. It is not edited (`SessionNotEdited`).
 ##
