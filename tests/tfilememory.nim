@@ -142,11 +142,14 @@ proc main*() =
       var has: bool
       var outside = 0
       let text = "(fileMemory (version 1) (killed" & " \"1-5000000\"".repeat(8) & " 7))"
-      let peak = getMaxMem()
+      # Nim's heap counters do not exist under -d:useMalloc (`nim asan`): skipped there
+      when not defined(useMalloc):
+        let peak = getMaxMem()
       let l = readEdits("", "far.nif", parseNif(text, "far.nif"), "", 1000, problems, fid, has,
         outside)
-      doAssert getMaxMem() - peak < 32 shl 20, "the runs were expanded before the cut: " &
-        $((getMaxMem() - peak) shr 20) & " MB more"
+      when not defined(useMalloc):
+        doAssert getMaxMem() - peak < 32 shl 20, "the runs were expanded before the cut: " &
+          $((getMaxMem() - peak) shr 20) & " MB more"
       doAssert l.lists[teKilled].len == 1000 and l.lists[teKilled][^1] == 999, $l.lists[teKilled].len
       doAssert outside == 5_000_000 - 1000, "the traces past the file's last are not counted: " &
         $outside

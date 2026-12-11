@@ -187,11 +187,14 @@ proc measurePeak(spec: string) =
   ## The memory the O records of a `peakSurvey` take at their peak, said on stdout.
   let parts = spec.split(':')
   let gs = peakSurvey(parseInt(parts[1]), parseInt(parts[0]))
-  let before = getMaxMem()
+  # Nim's heap counters do not exist under -d:useMalloc (`nim asan`): no peak said there
+  when not defined(useMalloc):
+    let before = getMaxMem()
   var made = deriveOFile(gs, SpsFile())
   let text = renderOFile(made.file, made.summary)
   doAssert text.len > 0 and made.summary.pairs == 40 * 50 * parseInt(parts[1]), $made.summary
-  echo "peak ", getMaxMem() - before
+  when not defined(useMalloc):
+    echo "peak ", getMaxMem() - before
 
 proc peakOf(files, stations: int): int =
   putEnv(PeakVar, $files & ":" & $stations)
