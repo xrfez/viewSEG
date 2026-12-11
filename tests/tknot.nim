@@ -1,0 +1,341 @@
+## Pins the back edges of the open-file cycle that no test drove.
+##
+## A reopen with options that fails after the watch has let the file go is
+## opened again as it was: one new "Open" job, and the file stays chosen.
+## The same when that open fails outright. A failed read of a correlated
+## view, retried, opens the origin again (the shown session is not a file).
+## Showing a file prepared in the background starts no open job, and the
+## file is in the recent files.
+##
+## Seen to fail: with `openAsItWas` not called from `reopenFailed`, "no new
+## Open after the failed reopen: opens 2, chosen"; with it not called from
+## `endOpening`, "no new Open after the open failed: opens 2, chosen"; with
+## the derived `reopen` not calling `reopen` on the origin, "the origin was
+## not opened again (opens 1)"; with the prepared session not adopted, "the
+## prepared file was not shown".
+
+import std/[atomics, importutils, os, sequtils, strutils, times]
+import parseSEG
+import parseSEG/model/traceindex {.all.}
+import parseSEG/io/memsource
+import parseSEG/private/mapguard {.all.}
+import viewSEG/core/references
+import viewSEG/core/state {.all.}
+import viewSEG/core/watch
+import utils/[faultyfs, fixtures, waiting]
+
+privateAccess(AppState)
+privateAccess(Pending)
+privateAccess(SeismicFile)
+privateAccess(MapOwner)
+privateAccess(MemFileSource)
+privateAccess(GuardSlot)
+
+func has(log: MessageLog; part: string): bool =
+  for e in log:
+    if part in e.text: return true
+  false
+
+func opens(st: AppState; name: string): int =
+  for j in st.jobs.list:
+    if j.spec.title == "Open " & name: inc result
+
+proc viewOf(st: AppState; first, last: float64): Viewport =
+  result = fitAll(st.panel(MainPanel).layout, 800, 600)
+  result.traces = Span(lo: first - 0.5, hi: last + 0.5)
+
+proc showIt(st: var AppState; path: string) =
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == path and
+    st.panel(MainPanel).laidOut), "not shown: " & path
+
+proc markReadFailed(s: Session) =
+  ## A mapped read that faulted, size unchanged: `readFailed` stays set.
+  let f = s.filePtr
+  doAssert f != nil and f.map != nil and f.map.src != nil and f.map.src.guard != nil,
+    "the file is not mapped"
+  f.map.src.guard.failed.store(true, moSequentiallyConsistent)
+
+proc letWatchGo(st: var AppState; path: string; c: OpenChoice): int =
+  ## Hangs a reopen of `path` and lets the watch show it again. The reopen
+  ## job is marked revived; how many Open jobs the name had is returned.
+  let name = path.extractFilename
+  let size = st.sessions[0].size
+  result = st.opens(name)
+  fault(path, fkHang, {foMapped})
+  st.apply Command(kind: ckReopen, reopenPath: path, openChoice: c)
+  doAssert waitUntil(hung() > 0), "the reopen was not held in its read"
+  st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: canonical(path),
+    exists: true, kind: fkSegy, size: size + 1, modified: getTime(), changing: false)])
+  discard st.drainInbox()
+  doAssert st.opening.anyIt(it.reopened and it.revived), "the watch did not revive the reopen"
+
+proc revived(st: var AppState; path: string; before: int; what: string) =
+  let name = path.extractFilename
+  doAssert st.settle(st.opens(name) == before + 2 and st.sessions.len == 1 and
+    st.sessions[0].path == canonical(path) and st.fileList.chosen == canonical(path) and
+    st.log.has("It is opened again as it was.")), what & ": opens " & $st.opens(name) &
+    ", chosen " & st.fileList.chosen &
+    (if st.log.len > 0: ", " & st.log[st.log.len - 1].text else: "")
+
+proc correlated(st: var AppState; raw: string) =
+  ## Shows `raw` correlated on demand, so the view reads the open file.
+  st.setCorrelateLimit(0)
+  var settings = st.settings
+  settings.files.prepareNext = false
+  st.apply Command(kind: ckSettings, settings: settings)
+  st.rememberFilesIn(raw.parentDir / "knot-config")
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: raw)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut), "not shown"
+  doAssert st.settle(st.referencesLoaded), "the archive was not read"
+  let trace = st.sessions[0].base
+  st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "knot",
+    trace: trace, fromMs: 0, toMs: 100))
+  doAssert st.settle(st.references.entries.anyIt(it.name == "knot")), "the sweep was not stored"
+  var id = ""
+  for e in st.references.entries:
+    if e.name == "knot": id = e.id
+  st.apply Command(kind: ckSelectReference, refId: id)
+  st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+  doAssert st.settle(st.sessions.anyIt(it.derived) and
+    st.shownFile(st.findPanel(MainPanel)) >= 0 and
+    st.sessions[st.shownFile(st.findPanel(MainPanel))].derived and
+    st.sessions.anyIt(not it.derived)), "the correlated record was not shown"
+
+proc scene(st: AppState): string =
+  ## The sequence as text: chosen file, opening, job titles, notices, log.
+  result = "chosen " & st.fileList.chosen.extractFilename
+  result.add "\nopening"
+  for o in st.opening:
+    result.add " " & o.path.extractFilename
+    if o.reopened: result.add "/reopened"
+    if o.revived: result.add "/revived"
+    if o.unwanted: result.add "/unwanted"
+  result.add "\njobs"
+  for j in st.jobs.list:
+    if "/" notin j.spec.title: result.add "\n  " & j.spec.title
+  result.add "\nnotices"
+  for n in st.notices:
+    result.add "\n  " & n.text
+  result.add "\nlog"
+  for e in st.log:
+    result.add "\n  " & e.text
+
+proc main*() =
+  block reviveAfterFailedReopen:
+    # The watch lets the file go while a reopen named SEG-D is still reading.
+    # That open has no traces: it is opened again as it was.
+    faultyfs.install()
+    withFixtures fx:
+      let path = fx.surveySegy()
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.showIt(path)
+      let before = st.letWatchGo(path, OpenChoice(standard: scSegd))
+      faultyfs.releaseAll()
+      st.revived(path, before, "no new Open after the failed reopen")
+      st.shutdown()
+    faultyfs.releaseAll()
+
+  block reviveAfterOpenFailed:
+    # The same let-go, then the hung read fails: the job ends failed, and
+    # the file is opened again as it was.
+    faultyfs.install()
+    withFixtures fx:
+      let path = fx.surveySegy()
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.showIt(path)
+      let before = st.letWatchGo(path, OpenChoice(verifyAll: true))
+      fault(path, fkFail, {foMapped})
+      doAssert waitUntil(hung() == 0), "the hung read did not fail"
+      faultyfs.releaseAll()
+      st.revived(path, before, "no new Open after the open failed")
+      st.shutdown()
+    faultyfs.releaseAll()
+
+  block derivedRetryOpensOrigin:
+    # The view reads the open file. Retry after a failed read asks to open
+    # the shown session again; it is not a file, so the origin is opened.
+    withFixtures fx:
+      let raw = fx.oneTraceSegy()
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.correlated(raw)
+      let path = canonical(raw)
+      let name = path.extractFilename
+      var old = SessionId(0)
+      for s in st.sessions:
+        if not s.derived and s.diskPath == path: old = s.id
+      doAssert old != SessionId(0), "the origin is not open"
+      let shown = st.shownFile(st.findPanel(MainPanel))
+      st.sessions[shown].markReadFailed()
+      doAssert st.sessions[shown].file.readFailed, "the shown file's read was not failed"
+      let before = st.opens(name)
+      st.apply Command(kind: ckRetry, panel: MainPanel)
+      doAssert st.settle(st.opens(name) == before + 1 and
+        st.sessions.anyIt(not it.derived and it.diskPath == path and it.id != old)),
+        "the origin was not opened again (opens " & $st.opens(name) & ")"
+      st.shutdown()
+
+  block preparedShowStartsNoOpen:
+    # A file opened in the background is shown at once: no "Open" job, and
+    # it is one of the recent files.
+    withFixtures fx:
+      let folder = fx.dir / "prep"
+      createDir(folder)
+      let a = folder / "a.sgy"
+      let b = folder / "b.sgy"
+      copyFile(fx.oneTraceSegy, a)
+      copyFile(fx.oneTraceSegy, b)
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      var settings = st.settings
+      settings.files.prepareNext = true
+      st.apply Command(kind: ckSettings, settings: settings)
+      st.apply Command(kind: ckBrowse, paths: @[folder], showFirst: true)
+      doAssert st.settle(not st.fileList.scanning and st.panel(MainPanel).laidOut),
+        "the first file was not shown"
+      st.apply Command(kind: ckView, panel: MainPanel, view: st.viewOf(0, 0))
+      doAssert st.settle(st.tiles(st.findPanel(MainPanel)).len > 0),
+        "the first file has no tile"
+      st.apply Command(kind: ckPrepare, panel: MainPanel, path: b)
+      doAssert st.settle(not st.prepared.session.isNil and st.prepared.session.path ==
+        canonical(b)), "the next file was not prepared"
+      let name = b.extractFilename
+      let before = st.opens(name)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: b)
+      doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0 and
+        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == canonical(b)),
+        "the prepared file was not shown"
+      doAssert st.opens(name) == before, "a new Open job was started (" & $st.opens(name) & ")"
+      doAssert canonical(b) in st.settings.recentFiles, "not in the recent files"
+      doAssert st.scene == """chosen b.sgy
+opening
+jobs
+  Read what the files are
+  Open a.sgy
+  Read the positions in a.sgy
+  Prepare b.sgy
+  Read the positions in b.sgy
+  Close a.sgy
+notices
+log
+  Opened a.sgy: 1 trace in 1 gather.
+  a.sgy carries no source or receiver coordinates.
+  Opened b.sgy: 1 trace in 1 gather.""", "\n" & st.scene
+      st.shutdown()
+
+  block sequenceSwap:
+    withFixtures fx:
+      let path = fx.surveySegy()
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      let second = st.addPanel()
+      st.showIt(path)
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 2)
+      doAssert st.settle(st.panel(MainPanel).layers[0].source.gather == 2)
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      doAssert st.settle(st.panel(second).layers[0].source.gather == 0)
+      st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
+      doAssert st.settle(st.sessions.len == 1 and st.opening.len == 0 and
+        st.log.has("is opened again") and st.panel(MainPanel).laidOut and
+        st.panel(second).laidOut), "not swapped"
+      doAssert st.scene == """chosen survey-clean.sgy
+opening
+jobs
+  Open survey-clean.sgy
+  Read the positions in survey-clean.sgy
+  Open survey-clean.sgy
+  Close survey-clean.sgy
+  Read the positions in survey-clean.sgy
+notices
+log
+  Opened survey-clean.sgy: 72 traces in 3 gathers.
+  survey-clean.sgy is opened again: every trace header checked.
+  Opened survey-clean.sgy: 72 traces in 3 gathers.""", "\n" & st.scene
+      st.shutdown()
+
+  block sequenceRevive:
+    faultyfs.install()
+    withFixtures fx:
+      let path = fx.surveySegy()
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.showIt(path)
+      let before = st.letWatchGo(path, OpenChoice(standard: scSegd))
+      faultyfs.releaseAll()
+      st.revived(path, before, "not revived")
+      doAssert st.scene == "chosen survey-clean.sgy\n" &
+        "opening\n" &
+        "jobs\n" &
+        "  Open survey-clean.sgy\n" &
+        "  Read the positions in survey-clean.sgy\n" &
+        "  Open survey-clean.sgy\n" &
+        "  Close survey-clean.sgy\n" &
+        "  Open survey-clean.sgy\n" &
+        "  Read the positions in survey-clean.sgy\n" &
+        "notices\n" &
+        "  Reopening survey-clean.sgy with read as SEG-D, not detected failed: " &
+        "read so it has no traces (General Header #1 channelSetsPerScanType is " &
+        "unreadable (-2), so the header cannot be located; and 13 more problems). " &
+        "It is opened again as it was.\n" &
+        "log\n" &
+        "  Opened survey-clean.sgy: 72 traces in 3 gathers.\n" &
+        "  survey-clean.sgy changed on disk (185360 bytes, now 185361): it is " &
+        "shown again as it is now.\n" &
+        "  Reopening survey-clean.sgy with read as SEG-D, not detected failed: " &
+        "read so it has no traces (General Header #1 channelSetsPerScanType is " &
+        "unreadable (-2), so the header cannot be located; and 13 more problems). " &
+        "It is opened again as it was.\n" &
+        "  Opened survey-clean.sgy: 72 traces in 3 gathers.", "\n" & st.scene
+      st.shutdown()
+    faultyfs.releaseAll()
+
+  block sequenceReopen:
+    withFixtures fx:
+      let path = fx.surveySegy()
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.showIt(path)
+      st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
+      doAssert st.settle(st.sessions.len == 1 and st.opening.len == 0 and
+        st.sessions[0].facts.opened.choice.verifyAll), "not reopened"
+      doAssert st.scene == """chosen survey-clean.sgy
+opening
+jobs
+  Open survey-clean.sgy
+  Read the positions in survey-clean.sgy
+  Open survey-clean.sgy
+  Close survey-clean.sgy
+  Read the positions in survey-clean.sgy
+notices
+log
+  Opened survey-clean.sgy: 72 traces in 3 gathers.
+  survey-clean.sgy is opened again: every trace header checked.
+  Opened survey-clean.sgy: 72 traces in 3 gathers.""", "\n" & st.scene
+      st.shutdown()
+
+  block sequenceChanged:
+    withFixtures fx:
+      let path = fx.surveySegy()
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.showIt(path)
+      let size = st.sessions[0].size
+      let old = st.sessions[0].id
+      st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: canonical(path),
+        exists: true, kind: fkSegy, size: size + 1, modified: getTime(), changing: false)])
+      doAssert st.settle(st.opening.len == 0 and
+        st.sessions.anyIt(it.id != old and it.diskPath == canonical(path))),
+        "the changed file was not shown again"
+      doAssert st.scene == """chosen survey-clean.sgy
+opening
+jobs
+  Open survey-clean.sgy
+  Read the positions in survey-clean.sgy
+  Close survey-clean.sgy
+  Open survey-clean.sgy
+  Read the positions in survey-clean.sgy
+notices
+log
+  Opened survey-clean.sgy: 72 traces in 3 gathers.
+  survey-clean.sgy changed on disk (185360 bytes, now 185361): it is shown again as it is now.
+  Opened survey-clean.sgy: 72 traces in 3 gathers.""", "\n" & st.scene
+      st.shutdown()
+
+  echo "tknot: ok"
+
+when isMainModule: main()
