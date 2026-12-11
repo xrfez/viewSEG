@@ -1,7 +1,8 @@
 ## The accessors a window reads the application state through: panels, sessions,
 ## the project, the shot table and the survey geometry, which gather a trace is
-## in, and whether a plot keeps the record's template. Writers stay in
-## `core/state`.
+## in, whether a plot keeps the record's template, and the length and offset
+## units a survey layer, a break and a station move are shown in. Writers stay
+## in `core/state`.
 
 import std/importutils
 import std/[math, options, sequtils, sets, tables]
@@ -14,12 +15,15 @@ import ../[compare, coordreport, filelist, firstbreaks, inspector, jobs, join, l
   survey, tracerules, watch]
 import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
   surveystate]
-from ../correlatejobs import pilotInSpan
-from ../edits import FileEdits
-from ../references import PilotRule
 from ../shotselect import ShotRows, rowsAtPoint
 import ../appstate
+import std/strutils
 
+import ../breakmodel
+import ../geometryqc
+import ../noisearea
+import ../filekinds
+import ../surveyunit
 privateAccess(AppState)
 privateAccess(ProjectState)
 privateAccess(VendorState)
@@ -545,31 +549,6 @@ func gatherKind*(state: AppState; layer: Layer): GatherKind =
     if i >= 0 and layer.source.gather in 0 ..< state.sessions[i].gathers.len:
       result = state.sessions[i].gathers[layer.source.gather].kind
 
-func gatherOf*(s: Session; trace: int): int =
-  ## The index of the gather of `s` that holds trace `trace`; -1 for none.
-  var (lo, hi) = (0, s.gathers.high)
-  while lo <= hi:
-    let mid = (lo + hi) div 2
-    let g = s.gathers[mid].traces
-    if trace < g.a: hi = mid - 1
-    elif trace > g.b: lo = mid + 1
-    else: return mid
-  -1
-
-func auxPositionOf*(state: AppState; id: int): int =
-  ## The position, from 1, of survey-wide trace `id` among the auxiliary traces of its
-  ## record in file order (the position an auxiliary mark names); 0 for a seismic trace
-  ## or a trace that is in no record.
-  let i = state.findTrace(id)
-  if i < 0: return 0
-  let s = state.sessions[i]
-  let local = id - s.base
-  let f = s.filePtr
-  if f == nil or local notin 0 ..< f[].len or isSeismic(f[].index, local): return 0
-  let g = s.gatherOf(local)
-  if g < 0: return 0
-  for t in max(s.gathers[g].traces.a, 0) .. local:
-    if not isSeismic(f[].index, t): inc result
 
 func fileTrace*(s: Session; record, trace: int): int =
   ## The index in the file of trace `trace` of SEG-D record `record` (as
@@ -584,30 +563,6 @@ func fileTrace*(s: Session; record, trace: int): int =
       if int(e[mid].record) < record: lo = mid + 1 else: hi = mid
     if lo < e.len and int(e[lo].record) == record: result = lo + trace
 
-func recordText*(s: Session; trace: int): string =
-  ## The record trace `trace` (in the file) is in, as the windows name it:
-  ## "FFID 151", or "record 3" when its FFID is not known.
-  let g = s.gatherOf(trace)
-  if g < 0 or g >= s.records.len: ""
-  elif abs(s.records[g].record) < 1e15: "FFID " & $int64(s.records[g].record)
-  else: "record " & $(g + 1)
-
-proc pilotOfRecord*(s: Session; g: int; rule: PilotRule; e: FileEdits;
-    rules: TraceRules): tuple[trace: int;
-    record, problem: string] =
-  ## The trace of file `s` that `rule` takes from its gather `g` (the record):
-  ## its index in the file and the record's name; else a `problem` saying what
-  ## the record lacks, or that the trace is killed or marked dead (`e`: the
-  ## file's edits; `rules`: the project's). Reads the keys already held, never the file.
-  result.trace = -1
-  if g notin 0 ..< s.gathers.len:
-    result.problem = "There is no record on show."
-    return
-  let span = s.gathers[g].traces
-  result.record = s.recordText(span.a)
-  let picked = pilotInSpan(s.filePtr, span, result.record, rule, e, rules)
-  result.trace = picked.trace
-  result.problem = picked.problem
 
 func shotRowsChosen*(state: AppState): lent ShotRows {.inline.} =
   ## The rows chosen in the shot table, from the map or the grid; `log` is -1 for none.
@@ -636,3 +591,108 @@ func shownGather*(state: AppState; k: int): tuple[file, gather: int] =
   ## The file (its session id) and the gather panel `k` shows; (-1, -1) for none.
   let i = state.shownFile(k)
   if i < 0: (-1, -1) else: (int(state.sessions[i].id), state.panels[k].layers[0].source.gather)
+
+
+func joinedRelations*(state: AppState; session: SessionId): int =
+  ## The index in `joins` of open file `session`'s join when its survey has
+  ## relation records (what its records are then checked against); -1 when not.
+  let j = state.joinedOf(session)
+  if j >= 0 and state.survey.joins[j].survey.relations > 0: j else: -1
+
+
+func surveyLengthUnit*(state: AppState): SurveyUnit
+
+
+func fileOffsetUnit(state: AppState; k: int): SurveyUnit =
+  ## The unit the file names for the offsets of the record panel `panels[k]`: the import's
+  ## when the file is joined, else its header's measurement system; not given when it names
+  ## none.
+  if k < 0 or k >= state.panels.len or state.panels[k].layers.len == 0: return suNotGiven
+  let src = state.panels[k].layers[0].source
+  if src.kind != lsRecord: return suNotGiven
+  let i = state.findSession(src.file)
+  if i < 0: return suNotGiven
+  let joined = state.joinedOf(src.file)
+  if joined >= 0 and state.survey.joins[joined].units.file != suNotGiven:
+    state.survey.joins[joined].units.file
+  else: offsetUnitOf(state.sessions[i].crs)
+
+
+func layerUnit*(l: SurveyLayer): SurveyUnit =
+  ## The unit of a survey file's coordinates as they are on the map: the target's when they
+  ## were placed into it, else the file's own (`gridUnit`).
+  if not l.placed.noTarget and l.placed.placedUnit != suNotGiven: l.placed.placedUnit
+  elif l.gridUnit.known: unitOf(l.gridUnit)
+  else: suNotGiven
+
+
+func lengthUnitKnown(u: SurveyUnit): bool {.inline.} = u in {suMetres, suFeet, suUsFeet}
+
+
+func surveyLengthUnit*(state: AppState): SurveyUnit =
+  ## The unit of the project's survey, when it is a length: the one an import confirmed or
+  ## read from its headers, else the first survey file's; not given otherwise.
+  result = suNotGiven
+  for j in state.survey.joins:
+    if result == suNotGiven and j.units.survey.lengthUnitKnown: result = j.units.survey
+  for l in state.survey.layers.layers:
+    if result == suNotGiven and l.origin == loSurveyFile and l.layerUnit.lengthUnitKnown:
+      result = l.layerUnit
+
+
+func breakOffsetUnit*(state: AppState; k: int; shown: FirstBreaks): SurveyUnit =
+  ## The unit of the offsets the first-break model of the record panel `panels[k]` shows
+  ## was fitted on, as a label (nothing is converted): the survey's when the offsets are the
+  ## distance between its positions, else the file's (the import's when the
+  ## file is joined, else its header's measurement system, as an analysis reads them); when
+  ## the file names none, the project's survey's, if it names a length.
+  result = state.fileOffsetUnit(k)
+  if result == suNotGiven: result = state.surveyLengthUnit
+  # offsets taken from the survey's positions are in the survey's unit
+  if shown.fromPositions > 0:
+    let src = state.panels[k].layers[0].source
+    let joined = if src.kind == lsRecord: state.joinedOf(src.file) else: -1
+    if joined >= 0 and state.survey.joins[joined].units.survey.lengthUnitKnown:
+      result = state.survey.joins[joined].units.survey
+
+
+func breakUnitFromSurvey*(state: AppState; k: int): bool =
+  ## Whether `breakOffsetUnit` is the project's survey's because the file names none.
+  state.fileOffsetUnit(k) == suNotGiven and state.surveyLengthUnit != suNotGiven
+
+
+func stationMoveUnit*(state: AppState): SurveyUnit =
+  ## The unit the station moves are written in: the project's survey's when it is a length;
+  ## not given otherwise.
+  state.surveyLengthUnit
+
+
+func moveDistanceWords*(state: AppState; d: float64): string =
+  ## A distance `d` in survey units, in metres when the unit is a length ("41.8 m"), else
+  ## in the survey's own units.
+  let m = state.stationMoveUnit.metresPerUnit
+  if m == m: formatFloat(d * m, ffDecimal, 1) & " m"
+  else: formatFloat(d, ffDecimal, 1) & " units"
+
+
+func headerMoveOffered*(state: AppState; d: float64): bool =
+  ## Whether a header position `d` survey units from the one in force is offered as a station
+  ## move: any move above zero, of any size. A position equal to the one in force has nothing
+  ## to record.
+  let m = state.stationMoveUnit.metresPerUnit
+  d == d and d * (if m == m: m else: 1.0) > 0
+
+
+func headerUnitsProblem*(state: AppState; trace: int): string =
+  ## Why the position the header of survey-wide trace `trace` gives cannot be taken as a
+  ## station move: the file's positions are in another length unit than the survey's. "" when
+  ## they agree, are not both known, or no join was made.
+  let i = state.findTrace(trace)
+  if i < 0: return ""
+  let j = state.joinedOf(state.sessions[i].id)
+  if j < 0: return ""
+  let (file, survey) = (state.survey.joins[j].units.file, state.survey.joins[j].units.survey)
+  if file.lengthUnitKnown and survey.lengthUnitKnown and file != survey:
+    "the file's positions are in " & $file & " and the survey's in " & $survey &
+      ": type the position instead"
+  else: ""

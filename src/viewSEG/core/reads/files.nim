@@ -1,7 +1,8 @@
 ## What file memory shows of the application state: the records database, the
 ## reference archive, treats, the folder copy, and a path made canonical,
-## including whether it names a seismic file already open or listed. Writers
-## stay in `core/state`.
+## including whether it names a seismic file already open or listed. Also which
+## gather a trace is in, the record a trace belongs to, and the pilot a rule
+## takes from a record. Writers stay in `core/state`.
 
 import std/importutils
 import std/[hashes, math, options, os, sequtils, tables]
@@ -14,7 +15,20 @@ import ../records/[storeprotocol, storethread]
 import ../records/queries except JoinOutcome
 import ../app/[listsync, refindexask]
 import ../appstate
+import ../join
+import ../app/gathersources
+import ../records/travelnames
+import ../app/shottable
 
+import ../app/gatheredits
+
+import ../app/shotcalls
+import ../surveyjobs
+import ../correlatejobs
+from ../correlatejobs import pilotInSpan
+from ../edits import FileEdits
+from ../references import PilotRule
+import ../tracerules
 privateAccess(AppState)
 privateAccess(Pending)
 privateAccess(CorrelateHold)
@@ -306,3 +320,211 @@ proc seismicAt*(state: AppState; path: string): bool =
   when defined(windows):
     result = result or state.files.entries.anyIt(samePath(it.path, p)) or
       state.survey.layers.layers.anyIt(it.origin == loSurveyFile and samePath(it.path, p))
+
+func editsChecking*(state: AppState; path: string): bool =
+  ## Whether the edits of open file `path` wait for what is remembered of it to be decided
+  ## (`rsReading`, `rsLookingUp`, `rsChecking`): edits are refused meanwhile, and no remembered
+  ## edit is shown.
+  let i = state.rememberedAt(path)
+  i >= 0 and (state.remembered[i].state in {rsReading, rsLookingUp, rsChecking} or
+    state.remembered[i].verifying)
+
+proc checkingWords*(state: AppState; path: string): string =
+  ## What the edits of open file `path` wait for, in words; "" when they wait for nothing.
+  let i = state.rememberedAt(path)
+  if i < 0: return ""
+  let r = state.remembered[i]
+  let name = r.path.extractFilename
+  if r.verifying:
+    return name & " is being checked: viewSEG is reading its first and last bytes again"
+  case r.state
+  of rsReading, rsLookingUp:
+    result = name & " is being checked: viewSEG is reading its first and last bytes and " &
+      "looking up what is remembered of it"
+  of rsChecking:
+    if r.hashWhy.len > 0:
+      result = name & " cannot be checked: " & r.hashWhy & " (open it again to check again)"
+    else:
+      var done = ""
+      if r.hashJob != NoJob:
+        let info = state.jobs.info(r.hashJob)
+        if info.isSome and info.get.progress.total > 0:
+          done = " (" & $(info.get.progress.done * 100 div info.get.progress.total) & " %)"
+      result = name & " is being checked" & done & ": its whole content is compared with " &
+        "the files remembered of its size and first and last bytes"
+  else: result = ""
+
+proc editsWriteWait*(state: AppState; path: string): string =
+  ## Why an edit of open file `path` waits for a write of its own; "" when none is in flight.
+  let i = state.rememberedAt(path)
+  if i < 0: return ""
+  let r = state.remembered[i]
+  let writing = r.making != NoRequest or (r.state == rsConfirmed and int64(r.content) in
+    state.bound and state.bound[int64(r.content)].writing != NoRequest)
+  if writing: r.path.extractFilename & " is being written: its edits are going to the " &
+    "records database" else: ""
+
+proc editsWaitWords*(state: AppState; path: string): string =
+  ## What the edits of open file `path` wait for, a check or a write of its own; "" for neither.
+  result = state.checkingWords(path)
+  if result.len == 0: result = state.editsWriteWait(path)
+
+func fileIdentifying*(state: AppState): bool =
+  ## Whether a file open now is still being identified: its stamp read or looked up
+  ## (`rsReading`, `rsLookingUp`). A compaction is refused meanwhile; not for a file checked
+  ## by its hash (`rsChecking`, a hash stopped too), whose candidates it spares (`spared`).
+  for s in state.sessions:
+    if state.remembering(s.path).state in {rsReading, rsLookingUp}: return true
+
+proc tableAccess*(state: AppState): RecordsAccess
+
+func readAs*(l: SurveyLayer; lines: JoinOptions): bool =
+  ## Whether survey file layer `l` was read with `lines`' line names and
+  ## trailing digits.
+  l.sameLineNames(lines.lineNaming, lines.trailingDigits)
+
+proc copyAt*(state: AppState; path: string): int =
+  ## The survey copy whose copy or original is `path`; -1 when the project keeps none.
+  result = -1
+  if path.len == 0 or not state.inProject: return
+  template p: untyped = state.project
+  for i, c in p.doc.survey:
+    if p.dir.partOf(c.copy) == path or c.original.absolute == path: return i
+
+proc surveyLoaded*(state: AppState; path: string): bool =
+  ## Whether survey file `path` is loaded: it is a survey layer, or the project keeps a
+  ## copy of it (that copy, or the original it was copied from).
+  if path.len == 0: return false
+  if state.survey.layers.findFile(path) >= 0 or state.copyAt(path) >= 0: return true
+  let asked = canonical(path)
+  asked != path and (state.survey.layers.findFile(asked) >= 0 or state.copyAt(asked) >= 0)
+
+func showsOpen*(state: AppState; look: SourceLook): bool =
+  ## Whether a receiver gather shows, for `look`'s file, its edits in this run: it holds what the
+  ## gather read (`gathersources.showsOpen`; `rsSession`: by the stamp read at open, until it is
+  ## read whenever it has edits; not open: those a gather made on that content, `holds`).
+  let r = state.rememberedAt(look.path)
+  if r >= 0 and state.remembered[r].state != rsSession:
+    return look.showsOpen(state.remembered[r].identity)
+  if r >= 0 and state.remembered[r].stamped and
+      not look.showsOpen(state.remembered[r].identity):
+    return false
+  state.keyOf(look.path) in state.edits and state.gatherEdits.holds(look)
+
+func gatherEditsWait*(state: AppState; path: string): string =
+  ## Why no edit can be made on receiver gather `path` now: an edit on a gather under way, or a
+  ## source file of it open in this run being checked or written; "" when one can.
+  if state.gatherSources.sourcesOf(path).len == 0: return ""
+  result = state.gatherEdits.busy
+  for r in 0 ..< state.remembered.len: # (the files open in this run: few, the sources many)
+    let words = if result.len > 0: "" else: state.editsWaitWords(state.remembered[r].path)
+    if words.len > 0 and state.gatherSources.sourcesOf(path).anyIt(
+        it.path == state.remembered[r].path): result = words
+
+proc shotTableAccess*(state: AppState): RecordsAccess
+
+func recordsWanted*(state: AppState): string
+
+proc shotTableAccess*(state: AppState): RecordsAccess =
+  ## The way to the project's shot table: none when that database is not the one open,
+  ## or when the project is not a writable one with an id.
+  result = RecordsAccess()
+  if not state.inProject or state.readOnlyProject: return
+  if not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  if state.recordsPath != wanted: return
+  let access = state.recordsAccess
+  if not access.isNone and access.store == state.recordsStore: result = access
+
+proc tableAccess*(state: AppState): RecordsAccess =
+  ## The project's own database, for its shot table; none when that is not the one open.
+  if not state.inProject or not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath or state.recordsPath != wanted: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  state.recordsAccess
+
+func shotTableState*(state: AppState): lent ShotTable {.inline.} =
+  ## The shot table's view, load and edit history.
+  state.shotTable
+
+func pendingShotEdit*(state: AppState): tuple[job: JobId; calls: ShotCallSource] {.inline.} =
+  ## The shot-table edit being written and the calls source its worker reads.
+  state.shotTable.pendingEdit
+
+func recordsWanted*(state: AppState): string =
+  ## The records database of now. A writable project with an id has its own, under the
+  ## configuration folder (`<config>/records/projects/<id>-<folder hash>/records.vsdb`),
+  ## created empty when it is not there. No project, a project with no id, and one open
+  ## read-only keep the user's.
+  if state.recordsHome.len > 0 and state.project.dir.len > 0 and not state.project.readOnly and
+      isProjectId(state.project.doc.id):
+    let key = projectKey(state.project.doc.id, canonicalFolder(state.project.dir))
+    result = localDir(state.recordsHome, key) / WorkingName
+  else:
+    result = state.userRecordsPath
+
+proc nextRefView*(state: AppState): int =
+  ## The next unused id for a reference view.
+  result = 1
+  var taken = true
+  while taken:
+    taken = false
+    for w in state.refViews:
+      if w.id == result:
+        taken = true
+        inc result
+
+func gatherOf*(s: Session; trace: int): int =
+  ## The index of the gather of `s` that holds trace `trace`; -1 for none.
+  var (lo, hi) = (0, s.gathers.high)
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    let g = s.gathers[mid].traces
+    if trace < g.a: hi = mid - 1
+    elif trace > g.b: lo = mid + 1
+    else: return mid
+  -1
+
+func auxPositionOf*(state: AppState; id: int): int =
+  ## The position, from 1, of survey-wide trace `id` among the auxiliary traces of its
+  ## record in file order (the position an auxiliary mark names); 0 for a seismic trace
+  ## or a trace that is in no record.
+  let i = state.findTrace(id)
+  if i < 0: return 0
+  let s = state.sessions[i]
+  let local = id - s.base
+  let f = s.filePtr
+  if f == nil or local notin 0 ..< f[].len or isSeismic(f[].index, local): return 0
+  let g = s.gatherOf(local)
+  if g < 0: return 0
+  for t in max(s.gathers[g].traces.a, 0) .. local:
+    if not isSeismic(f[].index, t): inc result
+
+func recordText*(s: Session; trace: int): string =
+  ## The record trace `trace` (in the file) is in, as the windows name it:
+  ## "FFID 151", or "record 3" when its FFID is not known.
+  let g = s.gatherOf(trace)
+  if g < 0 or g >= s.records.len: ""
+  elif abs(s.records[g].record) < 1e15: "FFID " & $int64(s.records[g].record)
+  else: "record " & $(g + 1)
+
+proc pilotOfRecord*(s: Session; g: int; rule: PilotRule; e: FileEdits;
+    rules: TraceRules): tuple[trace: int;
+    record, problem: string] =
+  ## The trace of file `s` that `rule` takes from its gather `g` (the record):
+  ## its index in the file and the record's name; else a `problem` saying what
+  ## the record lacks, or that the trace is killed or marked dead (`e`: the
+  ## file's edits; `rules`: the project's). Reads the keys already held, never the file.
+  result.trace = -1
+  if g notin 0 ..< s.gathers.len:
+    result.problem = "There is no record on show."
+    return
+  let span = s.gathers[g].traces
+  result.record = s.recordText(span.a)
+  let picked = pilotInSpan(s.filePtr, span, result.record, rule, e, rules)
+  result.trace = picked.trace
+  result.problem = picked.problem
+

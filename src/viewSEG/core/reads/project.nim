@@ -1,0 +1,331 @@
+## What a project window reads of the open project and of how this run was
+## started: the records page, relaunch, grid folders, output catalogs, own
+## position, and whether the project can be written. Writers stay in
+## `core/state`.
+
+import std/importutils
+import ../appstate
+import ../app/recordspage
+import std/sequtils
+
+import std/tables
+
+import ../command
+import ../records/queries
+import ../edits
+import ../jobs
+import ../project
+import std/options
+import ../outputbinary
+import ../outputnames
+import ../outputtext
+import ../stationmoves
+import ../shotlog
+import ../survey
+import ../underlays
+import ../vendormaps
+import parseSEG
+import std/strutils
+import std/os
+import ../app/leaveask
+import ../app/defaultproject
+import ../filelist
+import ../session
+import ../pathlist
+import ../app/relaunch
+privateAccess(AppState)
+privateAccess(VendorState)
+privateAccess(Remembered)
+privateAccess(ProjectState)
+privateAccess(CatalogHold)
+privateAccess(Overlay)
+
+
+func memoryList*(state: AppState): lent MemoryList {.inline.} =
+  ## What the File memory window lists (`ckFileMemory` reads it again).
+  state.memoryList
+
+
+func spared*(state: AppState): seq[ContentId] =
+  ## What a compaction spares now (`spareIds`): what files are bound to and park, and what
+  ## this run remembers of each file, as ids. Wiring only: the spare list is `recordspage`'s.
+  var open: seq[OpenContent] = @[]
+  for r in state.remembered:
+    open.add OpenContent(content: int64(r.content), candidates: r.candidates.mapIt(int64(it.id)))
+  spareIds(toSeq(state.bound.keys), toSeq(state.parked.keys), open)
+
+
+proc readRow*(row: EditsRow; problems: var seq[string]): EditLists =
+  ## The edit lists memory row `row` names; problems in reading it are added to `problems`.
+  var outside = 0
+  row.toEditLists(problems, high(int), outside)
+
+
+func contentsListed*(state: AppState; path: string): set[SurveyContent] =
+  ## The kinds of record the file list says survey file `path` holds; none when it is
+  ## not listed or says several kinds.
+  let e = state.files.find(path)
+  if e < 0: return {}
+  contentsOf(state.files.entries[e].kind, relationDomainOf(path))
+
+
+func settingsGridFolder*(state: AppState): string {.inline.} =
+  ## The settings grid path supplied by the frontend, or "" before it is supplied.
+  if state.gridDirs.len > 0: state.gridDirs[0] else: ""
+
+
+proc lastFolderText*(p: ProjectState; folder: string): string =
+  ## `folder` as the project keeps its last folder: "N|rest", under the found data folder
+  ## N; "" when it lies under none (a string check, no file system).
+  for i, f in p.folders:
+    if f.state == psFound and f.path.len > 0:
+      if folder == f.path: return $i & "|"
+      if folder.startsWith(f.path & DirSep): return $i & "|" & folder[f.path.len + 1 .. ^1]
+
+
+proc lastFolderStart*(p: ProjectState; first: string): string =
+  ## The folder a project opens listing: its last one when it lies under a data folder that
+  ## was found, else `first`, the first data folder found.
+  result = first
+  let at = p.doc.lastFolder.find('|')
+  if at > 0:
+    try:
+      let i = parseInt(p.doc.lastFolder[0 ..< at])
+      if i in 0 ..< p.folders.len and p.folders[i].state == psFound:
+        let rest = p.doc.lastFolder[at + 1 .. ^1]
+        result = if rest.len == 0: p.folders[i].path else: p.folders[i].path / rest
+    except ValueError:
+      discard
+
+
+proc lastFolderAfterRemove*(text: string; at: int): string =
+  ## `text` ("N|rest") once data folder `at` is off the list: "" when it pointed into that
+  ## folder (forgotten, so the next open lists the first data folder), the index one lower
+  ## when it pointed past that folder, else `text`.
+  result = text
+  let bar = text.find('|')
+  if bar > 0:
+    try:
+      let i = parseInt(text[0 ..< bar])
+      if i == at: result = ""
+      elif i > at: result = $(i - 1) & text[bar .. ^1]
+    except ValueError:
+      discard
+
+
+proc headerTooLong*(log: ShotLog): bool =
+  ## Whether any header name is longer than a shot log's name. `columnName`
+  ## has already trimmed the ends.
+  if log == nil: return false
+  for col in 0 ..< log.width:
+    if log.columnName(col).len > MaxShotLogName: return true
+  false
+
+
+proc headerNamesOf*(log: ShotLog; map: ShotLogMap): seq[string] =
+  ## Header names of `log`, as `columnName` returns them. Empty when `map`
+  ## has no header. A name longer than a shot log's name is not stored: the
+  ## caller does not remember that file.
+  result = @[]
+  if log == nil or not map.hasHeader: return
+  let n = min(log.width, MaxShotLogColumns)
+  for col in 0 ..< n:
+    result.add log.columnName(col)
+
+
+proc writingWork*(state: AppState): seq[string] =
+  ## The ordered writing work that waits or runs, by its job's title. A project
+  ## change or a quit asks before stopping it.
+  writingWork(state.jobs.list)
+
+
+proc leaveRefusal*(state: AppState; cmd: Command): string =
+  ## Why the project change `cmd` (Close, Open or New, an agent's) is refused
+  ## while ordered writing work runs, before the user is asked to approve it;
+  ## "" when it is not refused or not a project change.
+  if cmd.kind in {ckNewProject, ckOpenProject, ckCloseProject} and state.project.dir.len > 0:
+    let work = state.writingWork
+    if state.leaveAsk.refused(cmd, work): result = refusalWords(work)
+
+
+func vendorLoad*(state: AppState): lent VendorLoad {.inline.} =
+  ## The vendor maps loaded, what they apply to and what went wrong.
+  state.vendor.load
+
+
+func vendorChoice*(state: AppState): VendorChoice {.inline.} =
+  ## The project's rule for the vendor maps; automatic outside a project.
+  state.vendor.choice
+
+
+proc agentMayChange*(a: UnderlayActionKind): bool =
+  ## What an agent may do to a picture the user added, when no project keeps it: show or
+  ## hide it, set its opacity.
+  a in {uaShow, uaOpacity}
+
+
+proc preparedCurrent*(state: AppState): bool =
+  ## Whether the file prepared is as the folder's watch saw it last: steady,
+  ## with the size and time it was opened with.
+  let s = state.prepared.session
+  let e = state.files.find(s.path)
+  e >= 0 and state.files.entries[e].status == fsSteady and
+    state.files.entries[e].size == s.size and state.files.entries[e].modified == s.modified
+
+
+func defaultProjectDir*(state: AppState): string {.inline.} =
+  ## The default project's folder; "" when this run has none.
+  state.projectGap.dir
+
+
+func relaunchPreparation*(state: AppState): JobId =
+  ## The job checking or making the next project before a restart, or `NoJob`.
+  if state.relaunch.on and state.inProject: state.project.job else: NoJob
+
+
+func checkedOpen*(state: AppState; job: JobId): string =
+  ## The inspected destination ready to be included in this Open's reply, or "".
+  state.relaunch.checkedOpen(job)
+
+
+func relaunchWanted*(state: AppState): bool {.inline.} =
+  ## Whether a new start of the program is asked for: the frontend quits and starts it
+  ## again in `relaunchProject`, unless the user asked it to quit by then.
+  state.relaunch.wanted
+
+
+func relaunchProject*(state: AppState): string {.inline.} =
+  ## The project folder the new start opens; "" for the default project.
+  state.relaunch.dir
+
+
+func relaunchBy*(state: AppState): CommandOrigin {.inline.} =
+  ## Who asked for the new start: it opens `relaunchProject` as theirs.
+  state.relaunch.by
+
+
+func namePatternCap*(): string =
+  ## Why one more name pattern cannot be kept.
+  "at most " & $MaxOutputPatterns & " name patterns are kept; delete one first"
+
+
+func noNamePattern*(name: string): string =
+  ## Why a label that names nothing cannot be deleted or chosen.
+  "no name pattern is named \"" & name & "\""
+
+
+proc patternHoldOf(doc: ProjectDoc): CatalogHold[OutputPattern] =
+  result.items = doc.outputPatterns
+  result.itemLater = doc.outputPatternLater
+  result.restLater = doc.outputPatternsLater
+  result.chosen = doc.outputPattern
+  result.has = doc.hasOutputPatterns
+
+
+proc textHoldOf(doc: ProjectDoc): CatalogHold[OutputText] =
+  result.items = doc.outputTexts
+  result.itemLater = doc.outputTextLater
+  result.restLater = doc.outputTextsLater
+  result.chosen = doc.outputText
+  result.has = doc.hasOutputTexts
+
+
+proc binaryHoldOf(doc: ProjectDoc): CatalogHold[OutputBinary] =
+  result.items = doc.outputBinaries
+  result.itemLater = doc.outputBinaryLater
+  result.restLater = doc.outputBinariesLater
+  result.chosen = doc.outputBinary
+  result.has = doc.hasOutputBinaries
+
+
+proc catalogHold*(doc: ProjectDoc; kind: typedesc[OutputPattern]): CatalogHold[OutputPattern] =
+  ## The pattern catalog `doc` holds.
+  patternHoldOf(doc)
+
+
+proc catalogHold*(doc: ProjectDoc; kind: typedesc[OutputText]): CatalogHold[OutputText] =
+  ## The text catalog `doc` holds.
+  textHoldOf(doc)
+
+
+proc catalogHold*(doc: ProjectDoc; kind: typedesc[OutputBinary]): CatalogHold[OutputBinary] =
+  ## The binary catalog `doc` holds.
+  binaryHoldOf(doc)
+
+
+proc livePatterns*(state: AppState): CatalogHold[OutputPattern] =
+  ## The pattern catalog in force: the overlay when it is on, else the project's.
+  if state.patternOverlay.on: state.patternOverlay.value
+  else: patternHoldOf(state.project.doc)
+
+
+proc liveTexts*(state: AppState): CatalogHold[OutputText] =
+  ## The text catalog in force: the overlay when it is on, else the project's.
+  if state.textOverlay.on: state.textOverlay.value
+  else: textHoldOf(state.project.doc)
+
+
+proc liveBinaries*(state: AppState): CatalogHold[OutputBinary] =
+  ## The binary catalog in force: the overlay when it is on, else the project's.
+  if state.binaryOverlay.on: state.binaryOverlay.value
+  else: binaryHoldOf(state.project.doc)
+
+
+func outputTextCap*(): string =
+  ## Why one more text header template cannot be kept.
+  "at most " & $MaxOutputTexts & " text header templates are kept; delete one first"
+
+
+func noOutputText*(name: string): string =
+  ## Why a name that names no template cannot be deleted or chosen.
+  "no text header template is named \"" & name & "\""
+
+
+proc ownPositionState*(state: AppState; trace: int): tuple[kind: OwnPositionKind; why: string] =
+  ## What is known of the receiver position the header of survey-wide trace `trace` gives,
+  ## read from the file on disk by `ckOwnPosition`.
+  result = (kind: opReading, why: "")
+  let i = state.findTrace(trace)
+  if i < 0: return
+  let local = trace - state.sessions[i].base
+  for o in state.ownPositions:
+    if o.session == state.sessions[i].id and o.index == local:
+      if o.why.len > 0: return (kind: opNotRead, why: o.why)
+      let k = o.keys
+      return (kind: if k.rcvX == k.rcvX and k.rcvY == k.rcvY and (k.rcvX != 0 or k.rcvY != 0):
+        opGiven else: opNone, why: "")
+
+
+proc ownPositionOf*(state: AppState; trace: int): Option[tuple[x, y, z: float64]] =
+  ## The receiver position the header of survey-wide trace `trace` gives, read from the file
+  ## on disk by `ckOwnPosition`; none until it is read, when the header gives none (NaN or
+  ## (0, 0)) and when it was not read (`ownPositionState`).
+  result = none(tuple[x, y, z: float64])
+  if state.ownPositionState(trace).kind != opGiven: return
+  let i = state.findTrace(trace)
+  let local = trace - state.sessions[i].base
+  for o in state.ownPositions:
+    if o.session == state.sessions[i].id and o.index == local:
+      return some((x: o.keys.rcvX, y: o.keys.rcvY, z: o.keys.rcvZ))
+
+
+func ownPositionReads*(state: AppState): int {.inline.} =
+  ## How many reads of a trace's own header position were started (`askOwnPosition`).
+  state.ownReadCount
+
+
+func outputBinaryCap*(): string =
+  ## Why one more binary header set cannot be kept.
+  "at most " & $MaxOutputBinaries & " binary header sets are kept; delete one first"
+
+
+func noOutputBinary*(name: string): string =
+  ## Why a name that names no set cannot be deleted or chosen.
+  "no binary header set is named \"" & name & "\""
+
+
+proc readOnlyWhy*(state: AppState): string =
+  ## Why the open project is read-only; "" when it is not, or none is open.
+  if state.inProject and state.project.readOnly:
+    if state.project.whyReadOnly.len > 0: state.project.whyReadOnly else: "it is read-only"
+  else: ""

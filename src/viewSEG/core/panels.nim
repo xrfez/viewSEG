@@ -81,6 +81,11 @@ type
   PanelId* = distinct int
     ## Names a panel; never reused. `NoPanel` (0) names none.
 
+const
+  MainPanel* = PanelId(1)
+    ## The panel `initAppState` makes; opened files appear in it.
+
+type
   LayerSourceKind* = enum
     lsRecord = "record"             ## a gather of an open file
     lsGenerated = "generated trace" ## a trace made by the viewer, such as a pilot sweep
