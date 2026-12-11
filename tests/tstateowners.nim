@@ -71,7 +71,7 @@ const
     ("shutdown", 107), ("newSource", 64), ("show", 79), ("requestView", 102), ("closeSession", 99),
     ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
-    ("takeSurvey", 137), ("carryOver", 70), ("startCorrelate", 63), ("adopt", 142),
+    ("takeSurvey", 137), ("carryOver", 70), ("startCorrelate", 63), ("adoptOpened", 142),
     ("startJoin", 99), ("finishImport", 76), ("endJoin", 82), ("takeOpened", 232),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("refreshAround", 67), ("followFirstBreaks", 86), ("onFinished", 194),

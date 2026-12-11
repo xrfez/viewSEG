@@ -3,7 +3,7 @@
  given up, or reopen a replaced file without dropping the old edits.
  Source: src/viewSEG/core/projectjobs.nim importDatabaseWork (inspect, bare close,
  place, then import-swapped or import-reopen) and src/viewSEG/core/state.nim
- finishImport (drop edits only on import-swapped, then force-reopen).
+ finishDbImport (drop edits only on import-swapped, then force-reopen).
  Variables: phase 0 start, 1 checked, 2 closed, 3 placed, 4 failed, 5 reopened,
   6 given up; file 0 old, 1 new; conn 0 none, 1 open, 2 closed, 3 reopened,
   4 close will finish; edits 0 old still visible, 1 dropped; crash 0 none,

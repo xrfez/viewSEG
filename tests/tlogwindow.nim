@@ -5,7 +5,7 @@
 ## every message, one line each, off the UI thread (a full log holds no
 ## frame); the Messages window's toggles are settings and survive a restart.
 ##
-## Seen to fail: with `adopt` not taking up the pending jump, `closedFile`
+## Seen to fail: with `adoptOpened` not taking up the pending jump, `closedFile`
 ## found the first gather shown and nothing selected; with `gatherOf` off
 ## by one at a gather's last trace, `openFile` showed gather 0 for trace 47;
 ## with the export writing only the newest entry, `exported` found one line;

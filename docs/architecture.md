@@ -1124,7 +1124,7 @@ file and an `OpenChoice` (the standard, `vfFull`, two's-complement mantissas, th
 the demultiplexed copy's folder), kept per file for the run (`AppState.openChoices`) and
 given to every open job of that file (`openFileWork`, `openWork`: `openOptions`). The file
 is opened again with the choice by an open job while the open one stays shown. Only when
-that open has traces does it take the open one's place (`adopt`), in every panel that
+that open has traces does it take the open one's place (`adoptOpened`), in every panel that
 showed it, each at the record it showed, with the selection, the analysis windows and the
 survey join carried over; when it fails, or has no traces, the file stays as it was and
 the choice is not kept. The choice is written to `openChoices` only at that swap. A choice

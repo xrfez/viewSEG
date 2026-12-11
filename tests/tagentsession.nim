@@ -30,7 +30,7 @@
 ## recentFiles, which is saved"; with `keeps` false for windows, "what the
 ## user did by hand was not saved"; with the command tool not marking its
 ## commands as an agent's, the same as the first; with the open's origin not
-## carried to its end (`adopt` taking every open as a window's), and with
+## carried to its end (`adoptOpened` taking every open as a window's), and with
 ## the listing's not carried (the file it shows first), "... reached
 ## recentFiles" (and with a prepared file's show not carrying it, the same,
 ## for third.sgy); with `ckDisplay` keeping the whole display (`s.plot.display

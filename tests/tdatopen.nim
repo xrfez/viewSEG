@@ -13,7 +13,7 @@
 ##
 ## Seen to fail: with the signature kinds told after `detectKind`, `segyLookalike` found the
 ## file SEG-Y; with the reopen's refusal of a chosen standard taken out, `reopenAsSegy` found no
-## refusal (the open job itself still decodes such a file: `openFileWork` tells the kind first); with `adopt` reading positions for a signature file, `noMapPoint` found a
+## refusal (the open job itself still decodes such a file: `openFileWork` tells the kind first); with `adoptOpened` reading positions for a signature file, `noMapPoint` found a
 ## layer; with the signature branch of `rolesOf` off, `vibratorWindow` found the hand-made
 ## swap in the next window's roles; with the shot block not added to the in-memory SEG-Y,
 ## `shotBlock` found no block for the shipped maps to decode; with `vibratorOf` ignoring `forceNote`, the masses made a

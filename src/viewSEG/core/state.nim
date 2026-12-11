@@ -7192,7 +7192,7 @@ proc takeMade(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
 proc joinInto(state: var AppState; dup, keep: ContentId; path: string) =
   ## Content `dup` turned out to have the hash of every byte of `keep` (two rows of one
   ## content: made before either hash was known): the store thread joins them in one write
-  ## (`joinContents`), and the files of `dup` are bound to `keep` once it has (`takeJoined`).
+  ## (`joinContents`), and the files of `dup` are bound to `keep` once it has (`takeJoinedEdits`).
   ## No write of `dup`'s edits is handed over meanwhile.
   if int64(dup) in state.bound:
     if state.bound[int64(dup)].joining: return
@@ -7203,7 +7203,7 @@ proc joinInto(state: var AppState; dup, keep: ContentId; path: string) =
     state.recRequests[uint64(id)] = RecWrite(kind: rwJoin, content: dup, other: keep,
       path: path)
 
-proc takeJoined(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
+proc takeJoinedEdits(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
   ## Two contents of one hash joined (`joinInto`): the files bound to the one that went are
   ## bound to the one kept, with the joined edits (said in one line when they differed); the
   ## files already bound to that one share their edits now (`link`).
@@ -7317,7 +7317,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
           if r.full.outcome == sfDuplicate and r.full.other.isSome and
               w.content != NoContent and r.full.other.get != w.content:
             state.joinInto(w.content, r.full.other.get, w.path)
-    of rwJoin: state.takeJoined(w, m.recAnswer, failed)
+    of rwJoin: state.takeJoinedEdits(w, m.recAnswer, failed)
     of rwLists: state.lists.written(m.recAnswer, failed, state.log)
     of rwGather: state.takeGatherWritten(m.recAnswer)
     of rwChanged:
@@ -8284,7 +8284,7 @@ proc warnStatedCrs(state: var AppState; s: Session) =
   ## open job read (`Session.crs`); nothing is read or transformed here.
   state.crs.warnStatedCrs(s, state.project.dir, state.project.doc.crs, state.log)
 
-proc adopt(state: var AppState; s: sink Session; job: JobId) =
+proc adoptOpened(state: var AppState; s: sink Session; job: JobId) =
   ## Takes in a file an open job opened, and shows its first gather (or the
   ## gather the open asks for) in the panel the open was for (the main panel
   ## unless `ckShowFile` named another); drops it when no longer wanted, and
@@ -8799,7 +8799,7 @@ proc endOpening(state: var AppState; i: int; how: JobState; error = "") =
     else:
       state.log.add(sevError, name, said)
   of jsCancelled: state.log.add(sevInfo, name, "Opening " & name & " was cancelled.")
-  else: discard # done: `adopt` took the file
+  else: discard # done: `adoptOpened` took the file
   if how in {jsFailed, jsCancelled} and (o.panel == MainPanel or o.hold):
     if o.hold: state.closeDerivedOf(p)
     if how == jsFailed: state.failed(p)
@@ -13498,7 +13498,7 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
       state.prepared = (NoJob, nil)
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
         follow: follow, by: by, surveyOpen: state.surveyOpen())
-      state.adopt(s, job)
+      state.adoptOpened(s, job)
       state.opening.keepItIf(it.job != job)
     else:
       if not state.prepared.session.isNil and state.prepared.session.path == path:
@@ -13821,7 +13821,7 @@ proc reopenWith(state: var AppState; path: string; choice: OpenChoice; by: Comma
   ## which its later opens this run take too, in the panels that show it
   ## (keeping their display, view and record), or in the main panel when
   ## none does. The new open runs first, on the open job; it takes the open
-  ## file's place only when it opened with traces (`adopt`), keeping the
+  ## file's place only when it opened with traces (`adoptOpened`), keeping the
   ## selection, the geometry join and the windows of the traces when it has
   ## as many. Else the file stays as it was, and so does its choice: the
   ## choice is written only once the new open is taken in, so a reopen that
@@ -14176,7 +14176,7 @@ proc editTraces(state: var AppState; cmd: Command) =
 
 proc applyCommand(state: var AppState; cmd: Command)
 
-proc retry(state: var AppState; k: int) =
+proc retryPanel(state: var AppState; k: int) =
   ## Opens or reads again what `panels[k]` waits for: a new open of the file
   ## it is to show (the one before, cancelled, is left by its lane when it
   ## does not answer), or a new reader for the file it shows.
@@ -16378,7 +16378,7 @@ proc dropImportedEdits(state: var AppState) =
   state.editKey.clear()
   inc state.editsMoved
 
-proc finishImport(state: var AppState; entry: sink LogEntry) =
+proc finishDbImport(state: var AppState; entry: sink LogEntry) =
   ## The import job's control log: clear the hold, and reopen only the project that asked.
   let source = entry.source
   entry.source = "project"
@@ -17291,7 +17291,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       let k = state.findPanel(cmd.panel)
       if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
       else:
-        state.retry(k)
+        state.retryPanel(k)
         state.retryDerived()
   of ckStopReading: state.applyCmdStopReading(cmd)
   of ckInspect: state.applyCmdInspect(cmd)
@@ -17480,12 +17480,12 @@ proc drainInbox*(state: var AppState): bool =
     case m.kind
     of mkOpened:
       if m.job == state.preparing.job: state.takePrepared(move m.session, m.job)
-      else: state.adopt(move m.session, m.job)
+      else: state.adoptOpened(move m.session, m.job)
     of mkLog:
       if m.entry.source == ImportSwapped or m.entry.source == ImportReopen or
           m.entry.source == ImportIdle or m.entry.source == ImportCloseLeft or
           m.entry.source == ImportCloseLater:
-        state.finishImport(move m.entry)
+        state.finishDbImport(move m.entry)
       elif m.entry.source == "folder-copy":
         state.takeFolderCopy(m.entry.text)
       else:
