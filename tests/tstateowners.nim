@@ -17,22 +17,26 @@
 ##   `appstate`, reads, flows nor another `core/app` module; `appstate` no reads or flows;
 ##   reads no flows; a flow no other flow. `AllowedImports` names the pairs let through.
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
-## - `LongRoutines` names every top-level routine of `core/state.nim` over `MaxLines` lines,
-##   with its exact length. `IncludedLong` names the same for every file that `include`
-##   pulls into `state.nim`, with the file. One that is new, longer, shorter or gone fails,
-##   so a change in length shows in the diff.
+## - `LongRoutines` names every routine of `core/state.nim` over `MaxLines` lines, with its
+##   exact length. `IncludedLong` names the same for every file that `include` pulls into
+##   `state.nim`, with the file. One that is new, longer, shorter or gone fails, so a change
+##   in length shows in the diff.
 ##
-## A routine's length counts from the line that starts with `proc`, `func`, `template`,
-## `iterator`, `method`, `converter` or `macro` in column 0 to the last indented line before
-## the next code in column 0: the signature, doc comment, body and the blank lines inside it,
-## not the blank lines or column-0 comments after it. Each file is counted on its own. An
-## `include` is resolved beside the including file (`.nim` added when the name has none), the
-## compiler's first look, and followed recursively, a `when`/`if`/`elif`/`else` on the same
-## line included: both branches. A file the scan cannot place fails the test, so its routines
-## cannot hide.
+## A routine is a line that starts with `proc`, `func`, `template`, `iterator`, `method`,
+## `converter` or `macro`, in column 0, or further in only because it stands under a
+## top-level `when` (or an `else` or `elif` of one, a `when` nested there included). One
+## nested inside another routine is not listed, nor a `proc` that is only the text of a
+## `when` condition before its colon. Its length counts from that line to the last line
+## indented further, before the next code at the same indent or less: the signature, doc
+## comment, body and the blank lines inside it, not the blank lines or comments at its
+## indent after it. Each file is counted on its own. An `include` is resolved beside the
+## including file (`.nim` added when the name has none), the compiler's first look, and
+## followed recursively, a `when`/`if`/`elif`/`else` on the same line included: both
+## branches. A file the scan cannot place fails the test, so its routines cannot hide.
 ##
 ## Seen to fail: each check of the rules, removed alone, failed its block, on the sources or
-## on the made-up text of the self-tests below.
+## on the made-up text of the self-tests below. Dropping the read of a routine under a
+## top-level `when` left `underWhen` unmeasured (`routineUnderWhenIsMeasured`).
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -512,31 +516,90 @@ func accessProblems(file, text: string): seq[string] =
     if all and module in ["core/state", "core/appstate"]:
       result.add file & " imports " & module & " {.all.}: export what it needs, or move it."
 
+const RoutineWords = ["proc", "func", "template", "iterator", "method", "converter", "macro"]
+
+type RoutineFrame = object
+  isWhen: bool
+  indent: int
+  headerOpen: bool # a `when`/`elif` whose condition has not reached its colon
+  name: string
+  first, last: int
+
+func whenOpen(stack: seq[RoutineFrame]): bool =
+  for frame in stack:
+    if frame.isWhen:
+      return true
+  false
+
+func routineOpen(stack: seq[RoutineFrame]): bool =
+  for frame in stack:
+    if not frame.isWhen:
+      return true
+  false
+
+func headerStillOpen(stack: seq[RoutineFrame]): bool =
+  stack.len > 0 and stack[^1].isWhen and stack[^1].headerOpen
+
+func colonBeforeComment(line: string; start: int): bool =
+  ## Whether `line` from `start` has a `:` before a `#` comment.
+  let hash = line.find('#', start)
+  let stop = if hash >= 0: hash else: line.len
+  let colon = line.find(':', start)
+  colon >= 0 and colon < stop
+
+func routineNameAt(line: string; at: int): string =
+  ## The name of the routine whose keyword starts at `line[at]`.
+  let word = identAt(line, at)
+  line.substr(at + word.len).strip.split({'*', '(', '[', ':', ' ', '{'})[0]
+
+func extendRoutine(stack: var seq[RoutineFrame]; number, indent: int) =
+  for i in countdown(stack.high, 0):
+    if not stack[i].isWhen:
+      if indent > stack[i].indent:
+        stack[i].last = number
+      break
+
 func routineLengths(text: string): seq[(string, int)] =
-  ## Each top-level proc, func, template and iterator of `text` with its length, counted as
+  ## Each routine of `text` the long-routine rule measures, with its length, counted as
   ## the header comment says.
   result = @[]
   var
-    name = ""
-    first, last = 0
+    stack: seq[RoutineFrame] = @[]
     number = 0
   for line in text.splitLines:
     inc number
-    if indentOf(line) > 0:
+    let ind = indentOf(line)
+    if not line.isCode:
       if line.strip.len > 0:
-        last = number
-    elif line.isCode:
-      if name.len > 0:
-        result.add (name, last - first + 1)
-        name = ""
-      let word = identAt(line, 0)
-      if word in ["proc", "func", "template", "iterator", "method", "converter",
-          "macro"]:
-        name = line.substr(word.len).strip.split({'*', '(', '[', ':', ' ', '{'})[0]
-        first = number
-        last = number
-  if name.len > 0:
-    result.add (name, last - first + 1)
+        extendRoutine(stack, number, ind)
+      continue
+    var closedWhen = false
+    while stack.len > 0 and stack[^1].indent >= ind:
+      let top = stack.pop()
+      if not top.isWhen:
+        result.add (top.name, top.last - top.first + 1)
+      elif top.indent == ind:
+        closedWhen = true
+    let word = identAt(line, ind)
+    if routineOpen(stack):
+      extendRoutine(stack, number, ind)
+    elif word in RoutineWords and (ind == 0 or whenOpen(stack)) and
+        not headerStillOpen(stack):
+      stack.add RoutineFrame(isWhen: false, indent: ind, name: routineNameAt(line, ind),
+        first: number, last: number)
+    elif word == "when" and (ind == 0 or whenOpen(stack)) and not headerStillOpen(stack):
+      stack.add RoutineFrame(isWhen: true, indent: ind,
+        headerOpen: not colonBeforeComment(line, ind))
+    elif word in ["else", "elif"] and closedWhen:
+      stack.add RoutineFrame(isWhen: true, indent: ind,
+        headerOpen: not colonBeforeComment(line, ind))
+    elif headerStillOpen(stack) and ind > stack[^1].indent and
+        colonBeforeComment(line, ind):
+      stack[^1].headerOpen = false
+  while stack.len > 0:
+    let top = stack.pop()
+    if not top.isWhen:
+      result.add (top.name, top.last - top.first + 1)
 
 func routineProblems(found, listed: openArray[(string, int)]; limit: int;
     file = "core/state.nim"; listName = "LongRoutines"): seq[string] =
@@ -1014,6 +1077,56 @@ proc p*(x: int) = discard
     doAssert routineProblems([("o", 30), ("o", 40)], [("o", 40), ("o", 30)], 25).len == 0
     doAssert routineProblems([("o", 30), ("o", 40)], [("o", 40)], 25).len == 1
 
+  block routineUnderWhenIsMeasured:
+    # A routine not in column 0 because it stands under a top-level when (or else/elif of
+    # one) is measured. One nested in another routine, or only inside a when condition, is not.
+    const text = """
+when defined(windows):
+  proc underWhen =
+    discard
+
+    discard
+elif defined(posix):
+  template underElif: untyped =
+    1
+else:
+  func underElse = discard
+when defined(x):
+  proc outer =
+    proc nested =
+      discard
+    discard
+  when defined(y):
+    iterator underNested(): int =
+      yield 1
+  {.push.}
+  proc afterPragma =
+    discard
+  {.pop.}
+proc stillTop =
+  discard
+when defined(z) and
+    defined(z):
+  proc afterHeader =
+    discard
+when compiles(
+    proc notARoutine() = discard):
+  discard
+"""
+    let found = routineLengths(text)
+    doAssert found == @[("underWhen", 4), ("underElif", 2), ("underElse", 1), ("outer", 4),
+      ("underNested", 2), ("afterPragma", 2), ("stillTop", 2), ("afterHeader", 2)], $found
+    let long = "when defined(windows):\n  proc hidden =\n" & "    x\n".repeat(60)
+    let listed = routineProblems(routineLengths(long), [], 60)
+    doAssert listed.len == 1 and "`hidden`" in listed[0], $listed
+    let inner = "proc outer =\n  when defined(windows):\n    proc hidden =\n" &
+      "      x\n".repeat(60)
+    let innerProblems = routineProblems(routineLengths(inner), [], 60)
+    doAssert innerProblems.len == 1 and "`outer`" in innerProblems[0], $innerProblems
+    let innerElse = "proc outer =\n  when defined(windows):\n    discard\n  else:\n" &
+      "    proc hidden =\n" & "      x\n".repeat(60)
+    let elseProblems = routineProblems(routineLengths(innerElse), [], 60)
+    doAssert elseProblems.len == 1 and "`outer`" in elseProblems[0], $elseProblems
 
 when isMainModule:
   main()
