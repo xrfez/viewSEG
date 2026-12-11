@@ -68,6 +68,7 @@ import std/importutils
 import parseSEG
 import viewSEG/core/[command, edits, identity, jobs, receivergather, session]
 import viewSEG/core/state {.all.}
+import viewSEG/core/appstate
 import viewSEG/core/app/[gatheredits, gathersources]
 import viewSEG/core/records/[queries, storeprotocol, storethread]
 import viewSEG/view/editwait

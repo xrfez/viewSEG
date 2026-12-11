@@ -28,6 +28,7 @@ import parseSEG/io/memsource
 import parseSEG/private/mapguard {.all.}
 import viewSEG/core/references
 import viewSEG/core/state {.all.}
+import viewSEG/core/appstate
 import viewSEG/core/watch
 import utils/[faultyfs, fixtures, waiting]
 

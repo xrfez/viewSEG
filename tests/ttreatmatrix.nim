@@ -31,6 +31,7 @@
 import std/[importutils, json, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/state {.all.}
+import viewSEG/core/appstate
 import viewSEG/core/[agentlevel, edits, filelist, identity, jobs, pathlist, recordingkind, treatas]
 import viewSEG/remote/[protocol, tools]
 import viewSEG/view/[filetable, recordingwords]
