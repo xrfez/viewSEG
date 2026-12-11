@@ -65,6 +65,7 @@ proc modeZeroIsReadable(): bool =
   else: true
 import parseSEG
 import viewSEG/core/state {.all.}
+import viewSEG/core/reads/files
 import viewSEG/core/appstate
 import viewSEG/core/[edits, filememory, identity, pathlist]
 import viewSEG/core/store/db

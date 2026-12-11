@@ -163,6 +163,9 @@ import app/refindexask
 import app/relaunch
 import app/shotimport
 import app/surveystate
+import reads/settings as readSettings
+import reads/files as readFiles
+import reads/panels as readPanels
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join, joinedsurvey, listsync,
@@ -398,14 +401,6 @@ proc logToProject*(state: var AppState; start = getTime()) =
   discard state.diskIo
   state.messageFile.arm(start)
 
-func messagesFile*(state: AppState): lent string {.inline.} =
-  ## This run's messages file, as asked for; "" when none is written (yet).
-  state.messageFile.path
-
-func logFile*(state: AppState): lent string {.inline.} =
-  ## This run's session log; "" when the log is not written to a file.
-  state.logFile
-
 proc writeLog(state: var AppState) =
   ## Hands what was logged since the last call to the disk thread, which
   ## makes the lines: a line takes a few microseconds (the local time), a
@@ -421,16 +416,6 @@ proc writeLog(state: var AppState) =
     entries.add e
   state.logged = state.log.nextSerial
   state.disk.append(state.logFile, text, "the session log", entries)
-
-proc settingsFile*(state: AppState): string =
-  ## Where the settings are saved; "" when they are not.
-  if state.configDir.len == 0 or not state.keepsSettings: ""
-  else: state.configDir / SettingsFileName
-
-proc leapFilePath*(state: AppState): string =
-  ## Where the leap-second table is saved; "" when settings are not kept.
-  if state.configDir.len == 0 or not state.keepsSettings: ""
-  else: leapPath(state.configDir)
 
 proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   ## Takes the settings `loadSettings` read from `dir` and logs what it
@@ -522,46 +507,6 @@ proc offerThemes*(state: var AppState; names: seq[string]) =
   ## The themes the frontend can draw in (its theme files' names, as View >
   ## Theme lists them): `ckTheme` takes one of them, and agents are told.
   state.themeNames = names
-
-func themeNames*(state: AppState): lent seq[string] {.inline.} =
-  ## The themes `offerThemes` gave; none when no frontend said.
-  state.themeNames
-
-func layouts*(state: AppState): lent seq[SavedLayout] {.inline.} =
-  ## The layouts that can be loaded: the user's, then the presets.
-  state.layoutList
-
-func loadedLayout*(state: AppState): lent Layout {.inline.} =
-  ## The layout loaded last (`ckLoadLayout`, `ckImportLayout`): the
-  ## frontend arranges its windows so when `layoutLoads` goes up.
-  state.loaded
-
-func layoutLoads*(state: AppState): int {.inline.} =
-  ## Bumped each time a layout is loaded.
-  state.loads
-
-func windows*(state: AppState): WindowBook {.inline.} =
-  ## The window book in effect: the windows' job settings.
-  state.windows
-
-func keptWindows*(state: AppState): WindowBook {.inline.} =
-  ## The window book a save writes.
-  state.keptWindows
-
-func windowsRevision*(state: AppState): int {.inline.} =
-  ## Bumped when the window book in effect changes.
-  state.windowsRev
-
-proc mapFileToken*(dir, path: string): string =
-  ## The project-relative path a map layer is named by in the window book, when `path`
-  ## is inside the project folder `dir`; `ShotTablePath` for the shot table's layer. ""
-  ## when there is no project, or the file is outside it: that layer's size and tick
-  ## last the session only.
-  if dir.len == 0 or path.len == 0: return
-  if path == ShotTablePath: return path
-  if not isInside(path, dir): return
-  let rel = placeOf(dir, path).path
-  if rel.isMapToken: result = rel
 
 proc clearMapLayerChoices(state: var AppState) =
   ## The size and tick of every map layer the book can name, gone. A project open
@@ -671,23 +616,6 @@ proc noteLayoutFile*(state: var AppState) =
   assertUiThread()
   state.layoutOnDisk = true
 
-func arrangement*(state: AppState): lent string {.inline.} =
-  ## How the windows are arranged, as the frontend last said (`ckLayout`).
-  state.arrangement
-
-func settingsRevision*(state: AppState): int {.inline.} =
-  ## Bumped on every change of the settings.
-  state.settingsRev
-
-func itemThreads*(state: AppState): int =
-  ## Files one folder report reads at once now (`Settings.itemThreads`, or the automatic number).
-  state.jobs.itemThreads
-
-func held(t: SaveTrack; rev: int; now: MonoTime): bool =
-  ## Whether the save of revision `rev` waits for its retry time: that very revision failed
-  ## lately. A newer revision is not held.
-  t.failed and t.failedRev == rev and now < t.retryAt
-
 proc handing(state: var AppState; doc: SavedDoc; name: string): int =
   ## Notes that a save of `doc` goes to the disk thread, whose outcome comes (`takeSaved`);
   ## the number of this handing, which the outcome carries back.
@@ -756,24 +684,6 @@ proc saveProject(state: var AppState; first = false; again = false) =
       serial = state.handing(sdProject, "the project " & p.doc.name))
   p.savedRev = p.docRev
 
-func needsSave*(state: AppState; doc: SavedDoc): bool =
-  ## Whether `doc` holds a change that is not yet known to be written: not handed to the
-  ## disk thread, or handed and not reported, or reported failed (it is tried again).
-  case doc
-  of sdSettings: state.savedRev != state.keptRev or state.saves[doc].inFlight
-  of sdLayout: state.layoutSaved != state.layoutRev or state.saves[doc].inFlight
-  of sdProject:
-    state.project.docRev != state.project.savedRev or state.saves[doc].inFlight
-  of sdNone: false
-
-func saveSerial*(state: AppState; doc: SavedDoc): int {.inline.} =
-  ## Which handing of `doc` to the disk thread was the last (its outcome carries it).
-  state.saves[doc].serial
-
-func savePending*(state: AppState; doc: SavedDoc): bool {.inline.} =
-  ## Whether a save of `doc` was handed to the disk thread and its outcome has not come in.
-  state.saves[doc].inFlight
-
 proc takeSaved(state: var AppState; m: Msg) =
   ## The disk thread wrote a saved document, or could not (it has said why, once). A failure
   ## makes the document need a save again, tried after `SaveRetry` (`persist`) and at the
@@ -835,147 +745,12 @@ proc rememberFilesIn*(state: var AppState; dir: string) =
     state.vibLayouts = state.settings.vibRoles
     state.loadReferences(state.mainRefsHome, main = true)
 
-func recordsStatus*(state: AppState): tuple[state: StoreState; path, why: string] =
-  ## Where the records database stands (`ssClosed`: nothing is remembered in this run), its
-  ## file, and why it cannot be used when it cannot.
-  (state.recordsState, state.recordsPath, state.recordsWhy)
-
-func listSync*(state: AppState): lent ListSync {.inline.} =
-  ## The station moves and trace rules with the records database (`opening`, `unkept`).
-  state.lists
-
-func recordsFile*(state: AppState): string =
-  ## The records database's file; "" when nothing is remembered in this run.
-  if state.records.isNone: "" else: state.recordsPath
-
-func references*(state: AppState): lent ReferenceIndex {.inline.} =
-  ## The reference archive in force, as last read.
-  state.refs
-
-func mainReferences*(state: AppState): lent ReferenceIndex {.inline.} =
-  ## The program's own reference archive, listed beside a project's.
-  state.mainRefs
-
-func chosenReference*(state: AppState): string {.inline.} =
-  ## The reference the plots use; "" is none.
-  state.chosenRef
-
 proc setCorrelateLimit*(state: var AppState; bytes: int64) =
   ## A correlated copy of more than `bytes` bytes is not held in memory: Correlate then
   ## shows a view that correlates what is read. Starts at `MaxPrepareBytes`.
   state.correlateLimit = bytes
 
-func correlateOn*(state: AppState): bool {.inline.} =
-  ## Whether the Seismic window is set to show the correlated record.
-  state.correlateOn
-
-func correlateNote*(state: AppState): string {.inline.} =
-  ## A sentence for the status line while correlating; "" for none. Not the hover.
-  state.correlateNote
-
-func profileNoted*(state: AppState): bool {.inline.} =
-  ## Whether the status line should say the vibrator QC profile was stored.
-  state.profileNoted
-
-func openRefusal*(state: AppState): lent string {.inline.} =
-  ## The status line's sentence when a project was not opened; "" otherwise.
-  state.openRefusal
-
-func openRefusals*(state: AppState): int {.inline.} =
-  ## How many times `openRefusal` was set: a window that closed the line shows it
-  ## again when this grows, whether or not the words changed.
-  state.openRefusals
-
-func correlating*(state: AppState): bool {.inline.} =
-  ## Whether a correlation is running.
-  not state.correlate.isNil and state.correlate.job != NoJob
-
-func referencesHome*(state: AppState): string {.inline.} =
-  ## The folder of the archive in force; "" when none was set.
-  state.refsHome
-
-func referencesLoaded*(state: AppState): bool {.inline.} =
-  ## Whether the archive in force has been read this run.
-  state.refsLoaded
-
-func indexAskSerial*(state: AppState): int {.inline.} =
-  ## Bumps each time a window's store or generate meets an archive index that
-  ## cannot be read or is damaged: the window asks whether to overwrite it.
-  state.refIndexAsk.serial
-
-func indexAsked*(state: AppState): lent Command {.inline.} =
-  ## That store or generate.
-  state.refIndexAsk.asked
-
-func indexAskReason*(state: AppState): string {.inline.} =
-  ## Why that archive's index cannot be read.
-  state.refIndexAsk.reason
-
-func pilotPreview*(state: AppState): lent PilotPreview {.inline.} =
-  ## The pilot of the record on show that the Generate dialog asked for.
-  state.pilotShown
-
-func refViews*(state: AppState): lent seq[RefView] {.inline.} =
-  ## The windows showing a reference.
-  state.refViews
-
-func referenceArchiveTitle*(state: AppState): string =
-  ## Which archive the window shows: the project's name, or the main one.
-  if state.project.dir.len > 0: "project " & state.project.doc.name else: "main"
-
-func keyOf(state: AppState; path: string): string =
-  ## The key of `edits` of the file at `path`: the file on disk (a derived
-  ## session's origin), or that of another path of the same file opened this
-  ## run (`linkSame`).
-  let path = diskOf(path)
-  state.editKey.getOrDefault(path, path)
-
-func editKeyOf*(state: AppState; path: string): string =
-  ## The key of `edits` for the file open under `path`: that of the file on disk or, for a
-  ## derived session, of the file it was derived from. A receiver gather's is its own, which
-  ## no file's is.
-  state.keyOf(path)
-
 const NoContent = ContentId(0)
-
-func rememberedAt(state: AppState; path: string): int =
-  let path = diskOf(path)
-  state.remembered.find(path)
-
-func storeFor(state: AppState; path: string): StoreId =
-  ## The records database the records of the file at `path` go to: the one open now (a
-  ## writable project's own, or the user's).
-  state.recordsStore
-
-const ImportReplaces* = ## What Import's confirmation says is replaced, after the
-                        ## copy's date and size (`importQuestion`).
-  "This computer's edits, kills and marks, Treat as choices, shot table, job counts, " &
-  "survey stations, the preplots, station moves and trace rules are replaced, including " &
-  "writes still queued and the undo history. They are dropped with the old database, not " &
-  "replayed onto the new one. Open files show the copy's records, with no restart. " &
-  "The project folder is not changed."
-
-proc folderCopyWhy*(state: AppState): string =
-  ## Why Import is off, from the folder copy last looked at on the disk thread. "" when
-  ## that copy is there. "checking" until the first answer; a folder that does not answer
-  ##   stays "checking" or says so.
-  if state.folderCopyState == "yes": return ""
-  if state.folderCopyState == "no": return "The project folder has no records copy"
-  if state.folderCopyState == "silent": return "the folder does not answer"
-  "checking"
-
-proc importQuestion*(state: AppState): string =
-  ## What Import asks, with the folder copy's date and size and the local file's last
-  ## change, from the look the disk thread posted. It does not stat either file.
-  let copyBit = if state.folderCopyState == "yes":
-      "from " & state.folderCopyAt & " (" & state.folderCopySize & ")"
-    elif state.folderCopyState == "no": "not there"
-    elif state.folderCopyState == "silent": "not answering"
-    else: "still being checked"
-  let localBit = if state.localAt.len > 0: state.localAt else: "checking"
-  "Replace this computer's records with the project folder's copy?\n\nThe folder's copy is " &
-    copyBit & ". This computer's records were last changed " & localBit &
-    ".\n\n" & ImportReplaces
 
 proc askFolderCopy(state: var AppState) =
   ## Asks the disk thread whether the project folder holds a records copy, and the local
@@ -1029,57 +804,10 @@ proc takeFolderCopy(state: var AppState; text: string) =
   state.folderCopySize = copy.size
   state.localAt = local.at
 
-func recordsOn(state: AppState): bool =
-  ## Whether records are looked up and written in this run: the database is open, or opening
-  ## (what is asked meanwhile waits for the open).
-  not state.records.isNone and state.recordsState in {ssOpening, ssReady}
-
-proc importRunning*(state: AppState): bool =
-  ## Whether a records-database import is held, queued or still running.
-  if state.importHold: return true
-  if state.importJob == NoJob: return false
-  if state.jobs.workingOn(state.importJob): return true
-  for info in state.jobs.active:
-    if info.id == state.importJob: return true
-
-proc backupRunning*(state: AppState): bool =
-  ## Whether a records-database backup is queued or still running.
-  if state.backupJob == NoJob: return false
-  if state.jobs.workingOn(state.backupJob): return true
-  for info in state.jobs.active:
-    if info.id == state.backupJob: return true
-
-proc recordsAccess*(state: AppState): RecordsAccess =
-  ## The way to the records database for a job; none when nothing is remembered in this run.
-  if state.recordsOn: RecordsAccess(link: state.records.link, store: state.recordsStore)
-  else: RecordsAccess()
-
-proc syncMapCounts(state: AppState; by: ColourBy; side, component: int) =
-  if state.mapCounts.isNil: return
-  if not state.recordsOn or state.recordsPath == state.userRecordsPath:
-    state.mapCounts.noteClosed()
-  else:
-    state.mapCounts.follow(state.records, state.recordsStore, by, side, component)
-
-proc followMapCounts*(state: AppState; by: ColourBy; side, component: int) =
-  ## Keeps an existing station copy in step with Colour by. A user database is not read.
-  syncMapCounts(state, by, side, component)
-
 proc followMapCounts*(state: var AppState; by: ColourBy; side, component: int) =
   ## Makes the copy if it does not exist yet, then keeps it in step.
   if state.mapCounts.isNil: state.mapCounts = MapCounts()
   syncMapCounts(state, by, side, component)
-
-proc syncMapFold(state: AppState; on: bool) =
-  if state.mapFold.isNil: return
-  if not state.recordsOn or state.recordsPath == state.userRecordsPath:
-    state.mapFold.noteClosed()
-  else:
-    state.mapFold.follow(state.records, state.recordsStore, on)
-
-proc followMapFold*(state: AppState; on: bool) =
-  ## Keeps an existing stored-fold copy in step. A user database is not read.
-  syncMapFold(state, on)
 
 proc followMapFold*(state: var AppState; on: bool) =
   ## Makes the copy if it does not exist yet, then keeps it in step.
@@ -1109,50 +837,6 @@ proc turnCountTab*(state: var AppState; report: CountReport; forward: bool) =
   ## The next or previous page of a report's Database tab.
   state.jobCounts.tabs[report].turn(forward)
 
-func remembering*(state: AppState; path: string): tuple[state: RecordState;
-    content: int64; identity: FileIdentity; looking: bool] =
-  ## Where the file at `path` (opened this run) stands in what is remembered: its state, its
-  ## content's id in the records database (0 for none), its identity as known, and whether a
-  ## job of it is still under way. `rsSession` for a file not opened.
-  result.state = rsSession
-  let i = state.rememberedAt(path)
-  if i >= 0:
-    let r = state.remembered[i]
-    result = (r.state, int64(r.content), r.identity, r.job != NoJob or r.hashJob != NoJob)
-
-func treatInForce(state: AppState; path: string): TreatAs =
-  ## What jobs use as the file's forced treatment: what the commands set and what the file's
-  ## hash confirmed, never what a listing found in a document not yet confirmed.
-  state.treats.getOrDefault(path)
-
-func forcedKinds*(state: AppState): Table[string, RecordingKind] =
-  ## The kind the user set for each file, by canonical path: what a slice of a folder and the
-  ## reports that tell shot gathers from receiver gathers treat the files as, over the kind
-  ## told from the file; only what jobs use (`treatInForce`).
-  for path, t in state.treats:
-    if t.kind.isSome: result[path] = t.kind.get
-
-func shownTreat(state: AppState; path: string): TreatAs =
-  ## What the file is shown as treated as: what is in force, and under it, for the parts none
-  ## of it sets, what a listing found in a document not yet confirmed.
-  result = state.treats.getOrDefault(path)
-  let p = state.treatsPending.getOrDefault(path)
-  if result.kind.isNone: result.kind = p.kind
-  if result.grouping.isNone: result.grouping = p.grouping
-  if result.subSort.isNone: result.subSort = p.subSort
-
-func pendingParts(state: AppState; path: string): set[TreatPart] =
-  ## The parts of the choice shown for the file at `path` (canonical) that no job uses yet: a
-  ## listing found them in a document that may be another content's (`treatsPending`).
-  let p = state.treatsPending.getOrDefault(path)
-  if p.kind.isSome: result.incl tpKind
-  if p.grouping.isSome: result.incl tpGrouping
-  if p.subSort.isSome: result.incl tpSubSort
-
-func showTreat(state: AppState; e: var FileEntry) =
-  e.treat = state.shownTreat(e.path)
-  e.treatPending = state.pendingParts(e.path)
-
 proc loadTreat(state: var AppState; path: string; t: TreatAs; pending = false) =
   ## What the store keeps of what the user forced for the file at `path`, as its document was
   ## read: by the kinds of a listing (`takeKinds`), or with the document an open takes
@@ -1181,13 +865,6 @@ proc loadTreat(state: var AppState; path: string; t: TreatAs; pending = false) =
       state.showTreat(state.files.entries[i])
       state.files.changedAt(i)
 
-func knownIdentity(state: AppState; path: string): FileIdentity =
-  ## The identity of the file at `path` as this run knows it: an open file's, with the hash of
-  ## every byte only when one was taken.
-  let i = state.rememberedAt(path)
-  if i >= 0 and state.remembered[i].identity.fullKnown: state.remembered[i].identity
-  else: FileIdentity()
-
 proc hashFile(state: var AppState; i: int) =
   ## Hashes every byte of `remembered[i]`'s file, on the lane of hashes (a
   ## large file's hash never holds the background work), unless that is
@@ -1209,19 +886,6 @@ proc sendRecords(state: var AppState; ops: seq[WriteOp]; kind: RecWriteKind;
   result = state.records.send(writeRequest(state.storeFor(path), ops))
   if result != NoRequest:
     state.recRequests[uint64(result)] = RecWrite(kind: kind, content: content, path: path)
-
-proc readOnlyProject(state: AppState): bool =
-  ## A project is open and another program has it: nothing is written into
-  ## its store (what is remembered is kept in memory for the session).
-  state.project.dir.len > 0 and state.project.readOnly
-
-proc boundPath(state: AppState; c: ContentId): int =
-  ## A file open this run that is bound to content `c` (`rsConfirmed`); -1 for none.
-  result = -1
-  for i in 0 ..< state.remembered.len:
-    if result < 0 and state.remembered[i].state == rsConfirmed and
-        state.remembered[i].content == c:
-      result = i
 
 proc makeContent(state: var AppState; i: int) =
   ## Makes the content of `remembered[i]`'s file (no remembered one is its own, `rsNew`) at
@@ -1292,24 +956,6 @@ proc storeEdits(state: var AppState) =
   for c, e in state.parked:
     if c notin done and c in state.bound: state.writeEdits(ContentId(c), e, "")
 
-func unwritten(state: AppState): seq[string] =
-  ## The names of the files whose kept edits are not known to be written (handed over and
-  ## answered); an earlier content parked unwritten is named after the file it was seen as.
-  for r in state.remembered:
-    let key = state.keyOf(r.path)
-    if key in state.edits and r.state in {rsNew, rsConfirmed}:
-      let e = state.edits[key]
-      let missing = if r.state == rsNew: not e.kept.isEmpty
-        else: int64(r.content) in state.bound and
-          not state.bound[int64(r.content)].unreadable and
-          state.bound[int64(r.content)].savedRev != e.keptRevision
-      if missing and r.path.extractFilename notin result:
-        result.add r.path.extractFilename
-  for c, e in state.parked:
-    if c in state.bound and state.bound[c].savedRev != e.keptRevision and
-        not state.bound[c].unreadable:
-      result.add "an earlier content (" & keptWords(e.kept) & ")"
-
 proc takeRecords(state: var AppState; m: sink Msg)
 proc takeGatherWritten(state: var AppState; ans: Answer)
 proc followMoves(state: var AppState; docChanged: bool)
@@ -1362,12 +1008,6 @@ proc sayUnwritten(state: var AppState; names: seq[string]; whenWords: string;
         stderr.writeLine "viewSEG: ", text
       except IOError:
         discard # no standard error: the log has it
-
-func recordsQuiet*(state: AppState): bool =
-  ## Whether every kept edit of a file open this run (and of a content parked) was handed to
-  ## the store thread and its write answered, and no other request to it waits for its
-  ## answer (tests).
-  state.recRequests.len == 0 and state.unwritten.len == 0
 
 proc sayProfileChange(state: var AppState; now: MonoTime; force: bool) =
   ## Tells the Messages window, once and in words, what changed in the project's
@@ -1629,20 +1269,6 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   state.release(move state.prepared.session)
   if not state.closer.stop(getMonoTime() + CloseWait): result = false
 
-# --------------------------------------------------------------- reading --
-
-func log*(state: AppState): lent MessageLog {.inline.} =
-  ## The message log.
-  state.log
-
-func selection*(state: AppState): lent Selection {.inline.} =
-  ## The trace under the cursor, the selected traces, the gather on show.
-  state.selection
-
-func jobCounts*(state: AppState): lent JobCountsState {.inline.} =
-  ## The job counts' shared preview and its readers.
-  state.jobCounts
-
 proc requestJobCounts*(state: var AppState; consumer: JobCountConsumer;
     request: sink JobCountRequest): JobId =
   ## `consumer` reads the preview of `request` (`requestPreview`): the id of the scan submitted,
@@ -1657,147 +1283,9 @@ proc closeJobCounts*(state: var AppState; consumer: JobCountConsumer) =
   ## `consumer` no longer reads the preview (`closePreview`).
   state.jobCounts.closePreview(state.jobs, consumer)
 
-func folderRun*(state: AppState; report: FolderReport): lent FolderRun {.inline.} =
-  ## The latest run of a folder report (`core/reportrun`).
-  state.reportRuns.run(report)
-
 func reportRunsOf*(state: var AppState): var ReportRuns {.inline.} =
   ## The folder reports' runs, for `core/reportrun` to record a run in.
   state.reportRuns
-
-func compareA*(state: AppState): lent CompareSlot {.inline.} =
-  ## Compare slot A. Its copy does not follow the plot or the file.
-  state.compare.compareA
-
-func compareB*(state: AppState): lent CompareSlot {.inline.} =
-  ## Compare slot B.
-  state.compare.compareB
-
-func compareOptions*(state: AppState): lent CompareOptions {.inline.} =
-  ## How the compare window aligns B and what it draws.
-  state.compare.compareOptions
-
-func comparePicture*(state: AppState): lent ComparePicture {.inline.} =
-  ## The curves and the table of the two slots, as last worked out.
-  state.compare.comparePicture
-
-func compareOpen*(state: AppState): bool {.inline.} =
-  ## Whether the compare window is open.
-  state.compare.compareOpen
-
-func compareRevision*(state: AppState): int {.inline.} =
-  ## Bumps when a new picture arrives. The one on screen stays until then.
-  state.compare.compareRevision
-
-func compareChip*(state: AppState; which: CompareWhich): string =
-  ## The chip of slot `which`: file, trace, time window, and B's alignment.
-  let align = if which == cwB: state.compare.comparePicture.alignNote else: ""
-  chipText(if which == cwB: state.compare.compareB else: state.compare.compareA, which, align)
-
-func compareLetters*(state: AppState; path: string; trace: int): string =
-  ## "A", "B" or "AB" when a filled slot was fed by file-index `trace`
-  ## (from 0) of `path`; "" otherwise.
-  if path.len == 0: return ""
-  if state.compare.compareA.filled and state.compare.compareA.path == path and
-      state.compare.compareA.trace == trace + 1:
-    result.add "A"
-  if state.compare.compareB.filled and state.compare.compareB.path == path and
-      state.compare.compareB.trace == trace + 1:
-    result.add "B"
-
-func compareBadge*(state: AppState; path: string): string =
-  ## "A", "B" or "AB" when a filled slot was fed by the file at `path`.
-  if path.len == 0: return ""
-  if state.compare.compareA.filled and state.compare.compareA.path == path: result.add "A"
-  if state.compare.compareB.filled and state.compare.compareB.path == path: result.add "B"
-
-func compareWaiting*(state: AppState): bool {.inline.} =
-  ## Whether a slot is still being copied.
-  state.compare.compareA.waiting or state.compare.compareB.waiting
-
-func spectra*(state: AppState): lent seq[SpectrumWindow] {.inline.} =
-  ## The spectrum windows: the live panel first (id 0), then the FFT
-  ## windows in the order opened.
-  state.spectra
-
-func findSpectrum*(state: AppState; id: int): int =
-  ## The index in `spectra` of window `id`; -1 when there is none.
-  for i, w in state.spectra:
-    if w.id == id: return i
-  -1
-
-proc spectrumSamplesHeld*(state: AppState): int =
-  ## The samples of traces the spectrum reader keeps at hand (none once no
-  ## spectrum window needs them).
-  state.spectrumReader.held
-
-func spectraWaiting*(state: AppState): bool =
-  ## Whether a spectrum window waits for its spectrum.
-  for w in state.spectra:
-    if w.waiting: return true
-  false
-
-func cachedTraceColumns*(state: AppState): int =
-  ## Whole columns the trace table still holds, plus its order and catalogue.
-  if state.inspector.isNil: 0 else: state.inspector.cachedColumns
-
-func inspection*(state: AppState): lent Inspection {.inline.} =
-  ## What the Headers window shows of the files' bytes: the traces its Trace
-  ## tab is about, and the newest answer of its reader.
-  state.inspect
-
-func hoverNote*(state: AppState): lent string {.inline.} =
-  ## Why the hover lights nothing up in the other view, in plain words, for
-  ## the status bar: a trace with no place on the map, a point no trace of
-  ## the open files was recorded at, a point whose traces are in other
-  ## records. "" when the hover lights up what it should, or there is none.
-  state.hoverNote
-
-func tilesTaken*(state: AppState): int {.inline.} =
-  ## How many tiles the panels have taken in since the start: each is a read
-  ## (for tests: a hover reads nothing).
-  int(state.nextTile) - 1
-
-func panels*(state: AppState): lent seq[Panel] {.inline.} =
-  ## The trace panels, `MainPanel` first.
-  state.panels
-
-func auxOpen*(state: AppState): bool {.inline.} =
-  ## Whether the Aux window is open (`ckAuxWindow`).
-  state.auxOpen
-
-func auxIndex*(state: AppState): int =
-  ## The index in `panels` of the Aux window's panel; -1 while it was never opened.
-  result = -1
-  for i, p in state.panels:
-    if p.role == prAux: return i
-
-func sessions*(state: AppState): lent seq[Session] {.inline.} =
-  ## The open files, in the order they were opened.
-  state.sessions
-
-func jobs*(state: AppState): lent Jobs {.inline.} =
-  ## The jobs, for the Jobs window and the status bar (`list`, `info`).
-  state.jobs
-
-func fileList*(state: AppState): lent FileList {.inline.} =
-  ## The file list: the files of the folder (or the files) listed last, and
-  ## the one the main panel shows.
-  state.files
-
-func survey*(state: AppState): lent Survey {.inline.} =
-  ## The survey: the survey files loaded and the open files' positions.
-  state.survey.layers
-
-func map*(state: AppState): lent MapState {.inline.} =
-  ## The map's view, the views before it and its hidden layers.
-  state.map
-
-func surveyLoading*(state: AppState; path: string): bool =
-  ## Whether survey file `path` (canonical) is being loaded, or opened by a
-  ## job that may find it one.
-  state.survey.loading.anyIt(it.session == NoSession and it.path == path) or
-    state.opening.anyIt(it.path == path and not it.unwanted)
 
 
 const
@@ -1824,210 +1312,6 @@ const
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from"
 
-func notices*(state: AppState): lent seq[Notice] {.inline.} =
-  ## The newest notices, oldest first: what background jobs had to say
-  ## when they ended. Each has its own `serial`.
-  state.notices
-
-func project*(state: AppState): lent ProjectState {.inline.} =
-  ## The project open; `dir` "" for none.
-  state.project
-
-func surveyMissingGrids*(state: AppState): lent seq[MissingGrid] {.inline.} =
-  ## The grids reported missing when the project's kept survey files were placed or joined.
-  ## An import's list takes effect when the project copy succeeds.
-  state.project.surveyGrids.missing
-
-func projectSurvey*(state: AppState): ptr SurveyGeometry =
-  ## The project's survey as its joins read it, or nil when the project has
-  ## none that can be matched (no project, none made yet, or it failed to be
-  ## restored). The state keeps it alive; a job that reads it must end first
-  ## when the project closes.
-  if state.project.dir.len > 0 and state.project.doc.hasSurvey and
-      state.project.survey != srFailed and not state.project.geometry.isNil:
-    cast[ptr SurveyGeometry](state.project.geometry)
-  else: nil
-
-func projectSurveyLoading*(state: AppState): bool =
-  ## Whether the project has a survey that is not ready to be joined yet.
-  state.project.dir.len > 0 and state.project.doc.hasSurvey and
-    state.project.survey != srFailed and state.project.geometry.isNil
-
-func projectTableOnly*(state: AppState): bool =
-  ## Whether the project's survey is CSV tables only, which a file joins with
-  ## the table alone (`applyGeometry`), as the session decides it.
-  state.project.doc.survey.len > 0 and state.project.doc.survey.allIt(it.kind == jkCsv)
-
-proc holdGeometry*(state: AppState; job: JobId; geometry: ref SurveyGeometry) =
-  ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
-  ## `ref` meanwhile (a layer unloaded, a survey cleared): a job given its address reads it in
-  ## place, and so shares no `ref` with this thread. Released when the job is seen
-  ## finished or cancelled, and, for one abandoned, when its work is back (`Jobs.workingOn`);
-  ## at the quit, kept to the end of the process. Nil holds nothing.
-  state.survey.holdGeometry(job, geometry)
-
-proc holdRef*(state: AppState; job: JobId; pin: RootRef) =
-  ## Keeps `pin` alive until `job` has ended, as `holdGeometry` keeps a geometry: a job given
-  ## its address (a window's sink, which the job fills, or its note) shares no `ref` with this
-  ## thread, so the window may let go of its own meanwhile (a cancel, a new answer asked for).
-  ## Released when the job is seen finished or cancelled, and, for one abandoned, when its
-  ## work is back (`Jobs.workingOn`); at the quit, kept to the end of the process. Nil holds
-  ## nothing.
-  state.survey.holdRef(job, pin)
-
-proc holdShotCalls(state: AppState; job: JobId; calls: ShotCallSource) =
-  ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
-  ## is back. The write drops its own copy when the job is listed ended, which an
-  ## abandoned job is while its worker still reads (`holdGeometry`, `holdRef`).
-  state.holdGeometry(job, calls.x)
-  state.holdGeometry(job, calls.o)
-  state.holdRef(job, calls.join)
-
-proc keepJoin*(state: AppState; joined: RootRef) =
-  ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
-  ## the next scan, which is given it again (`keptJoin`); let go of when the survey changes.
-  state.survey.keepJoin(joined)
-
-func surveyFilesAre(s: Survey; ids: openArray[int]): bool =
-  ## Whether the survey files' layers of `s` are those of `ids`, in order.
-  var k = 0
-  for i in 0 ..< s.layers.len:
-    if s.layers[i].origin == loSurveyFile:
-      if k >= ids.len or int(s.layers[i].id) != ids[k]: return false
-      inc k
-  k == ids.len
-
-func keptJoin*(state: AppState): RootRef {.inline.} =
-  ## What `keepJoin` kept; nil for none.
-  state.survey.batchSurvey.joined
-
-proc holdSurvey*(state: AppState; job: JobId) =
-  ## Keeps the project's survey (the one `projectSurvey` gave when `job` was
-  ## submitted, in the same frame) alive until `job` has ended, whatever the
-  ## project does meanwhile: a close, a clear, an update or a new import
-  ## frees the state's own copy. Released when the job is seen finished or
-  ## cancelled, and, for one abandoned, when its work is back.
-  state.holdGeometry(job, state.project.geometry)
-
-
-func amplitudeInEffect*(state: AppState): AmplitudeParams =
-  ## The amplitude limits a reader uses: the project's when one is open and that
-  ## part was set, else the library's.
-  amplitudeOf(state.inProject, state.project.doc.qcLimits)
-
-func noiseInEffect*(state: AppState): NoiseSettings =
-  ## The noise exclusion a reader uses: the project's when one is open and that
-  ## part was set, else the settings as they are now.
-  noiseOf(state.inProject, state.project.doc.qcLimits, state.settings.noise)
-
-func positionToleranceSetting*(state: AppState): float64 =
-  ## The position-tolerance setting a reader uses: the project's when one is open
-  ## and that part was set, else the settings'. 0 is the filter's built-in default.
-  toleranceOf(state.inProject, state.project.doc.qcLimits, state.settings.map.positionTolerance)
-
-proc databaseBackupLine*(state: AppState): string =
-  ## The Project window's one quiet line about the folder's records copy: its date and
-  ## time (the file's last change, in local time) or "none". "" with no project. It reads
-  ## the look the disk thread posted and does not stat the file.
-  if not state.inProject: return ""
-  result = "Database backup: " & (case state.folderCopyState
-    of "yes": state.folderCopyAt
-    of "no": "none"
-    of "silent": "not answering"
-    else: "checking")
-
-func projectDir*(state: AppState): string {.inline.} =
-  ## The open project's folder, or "" when none is open.
-  state.project.dir
-
-func shotImportQuestion*(state: AppState): ShotQuestion {.inline.} =
-  ## The open question of a shot-log import (Remove, Keep or Cancel); `asked` 0 for none.
-  state.shotImport.question
-
-func shotImportMapping*(state: AppState): MapOffer {.inline.} =
-  ## The column map open for a menu import, before any plan or write. `open` false for none.
-  state.shotImport.mapping
-
-func shotTableListed*(state: AppState): bool =
-  ## Whether the shot table has shots: what the grid, the map, slicing, follow and the
-  ## reports read, and the one place a cell edit is written.
-  let table = state.shotTable.view
-  table != nil and table.view.rows.len > 0
-
-func shotLogsRevision*(state: AppState): int {.inline.} =
-  ## Bumps when the shot table's view changes or goes.
-  state.shotLogsRev
-
-
-proc sameDisk(s: Session; path: string): bool {.inline.} =
-  ## Whether `s` is the file at `path`. Does not build a new path string.
-  if s.origin.len > 0: s.origin == path else: s.path == path
-
-proc followStamp(state: AppState): tuple[hover, hoverSession, hoverKeys, chosenSession,
-    chosenKeys, filesRev, sessions: int] {.raises: [].} =
-  result.hover = state.selection.hover
-  result.hoverSession = -1
-  result.chosenSession = -1
-  if result.hover >= 0:
-    let i = state.findTrace(result.hover)
-    if i >= 0:
-      result.hoverSession = int(state.sessions[i].id)
-      result.hoverKeys = state.sessions[i].keysRevision
-  if state.files.chosen.len > 0:
-    for i in 0 ..< state.sessions.len:
-      let hit = sameDisk(state.sessions[i], state.files.chosen)
-      if hit:
-        result.chosenSession = int(state.sessions[i].id)
-        result.chosenKeys = state.sessions[i].keysRevision
-        break
-  result.filesRev = state.fileList.revision
-  result.sessions = state.sessions.len
-
-proc pointerQuery(state: AppState; trace: int; q: var ShotQuery): bool =
-  ## Trace `trace`, when it is a trace of an open seismic file.
-  if trace < 0: return false
-  let i = state.findTrace(trace)
-  if i < 0: return false
-  let s = state.sessions[i]
-  if s.isSignature: return false
-  q = traceQuery(s.file, trace - s.base)
-  true
-
-proc signatureQueryOf(state: AppState; q: var ShotQuery): bool =
-  ## The selected signature, from the open session when it has one, else the list.
-  let chosen = state.files.chosen
-  if chosen.len == 0: return false
-  for s in state.sessions:
-    if s.isSignature and sameDisk(s, chosen):
-      let facts = s.signature
-      q = signatureQuery(facts.info, facts.pairTriggerNs, facts.pairFileNumber)
-      return true
-  let at = state.files.find(chosen)
-  if at < 0: return false
-  let e = state.files.entries[at]
-  if e.kind notin SignatureFileKinds: return false
-  if e.sweep.triggerNs == 0 and e.sweep.problem.len > 0: return false
-  var pairNs = 0'i64
-  var pairFile = -1'i64
-  if e.kind == fkVib:
-    let partner = state.files.pairs.getOrDefault(chosen)
-    let p = if partner.len == 0: -1 else: state.files.find(partner)
-    if p >= 0:
-      pairNs = state.files.entries[p].sweep.triggerNs
-      pairFile = state.files.entries[p].sweep.fileNumber
-  q = signatureQuery(e.sweep, pairNs, pairFile)
-  true
-
-proc fileQueryOf(state: AppState; q: var ShotQuery): bool =
-  ## The selected file's first trace, when that file is open and not a signature.
-  let chosen = state.files.chosen
-  if chosen.len == 0: return false
-  for s in state.sessions:
-    if not s.isSignature and s.len > 0 and sameDisk(s, chosen):
-      q = traceQuery(s.file, 0)
-      return true
-  false
-
 proc shownId(state: AppState): int =
   ## The id of the file the main panel shows, or 0 when it shows none.
   result = 0
@@ -2040,13 +1324,6 @@ proc shownId(state: AppState): int =
   let i = state.shownFile(k)
   if i < 0: return
   result = int(state.sessions[i].id)
-
-proc seismicTrace(state: AppState; trace: int): bool =
-  ## Whether `trace` is a trace of an open seismic file.
-  if trace < 0: return false
-  let i = state.findTrace(trace)
-  if i < 0: return false
-  not state.sessions[i].isSignature
 
 proc followedTrace(state: var AppState): int =
   ## The seismic trace under the pointer, or the last one hovered while the
@@ -2067,19 +1344,6 @@ proc followedTrace(state: var AppState): int =
   if state.seismicTrace(state.followTrace): return state.followTrace
   state.followTrace = -1
   -1
-
-func shotTableView*(state: AppState): ref ShotTableView {.inline.} =
-  ## The project's shot table as last read (one revision); nil before it is read.
-  state.shotTable.view
-
-func shotTableFollow*(state: AppState): bool {.inline.} =
-  ## Whether follow keeps the shot table's index (the list the plot is matched to).
-  state.follow.indexOf(ShotTableLogId) != nil
-
-func shotTableOnMap*(state: AppState): tuple[layers, points: int] =
-  ## Shot-log layers on the map, and the points of the table's own layer (0 when it
-  ## is not there). One list means `layers` is 1 and `points` is that layer's.
-  state.survey.shotTableOnMap
 
 proc followAnswer*(state: var AppState): ShotFollowAnswer {.raises: [].} =
   ## The shot of the shot table the plot follows: the trace under the pointer, or the last
@@ -2122,42 +1386,6 @@ proc followAnswer*(state: var AppState): ShotFollowAnswer {.raises: [].} =
   if fileQueryOf(state, q): return put(sfFile, matched(index, q))
   put(sfNone, none)
 
-func shotLayout*(state: AppState): ShotLayout =
-  ## How the shot table's grid is laid out: as the project keeps it, or as set for this run.
-  state.shotTable.gridLayout(if state.inProject: state.project.doc.shotLayout
-    else: ShotLayout())
-
-func shotLogReading*(state: AppState): bool =
-  ## An import is being read and has not reached the shot table yet.
-  for w in state.shotWork:
-    if w.job != NoJob: return true
-  false
-
-proc tableMap(state: AppState): ShotLogMap =
-  if state.inProject and state.project.doc.lastShotMap.isSome:
-    state.project.doc.lastShotMap.get.map
-  else: initShotLogMap()
-
-proc shotTableMap*(state: AppState): ShotLogMap =
-  ## How the shot table's grid reads its columns: column `k` is catalogue column `k`
-  ## (`catalogueMap`); an empty map before the table is read.
-  let table = state.shotTable.view
-  if table == nil: initShotLogMap() else: table[].catalogueMap(state.tableMap)
-
-proc shotSortStep*(state: AppState; sort: SortBuild; batch: int): bool =
-  ## Reads `batch` more rows of the shot table into `sort`, by its own columns
-  ## (`shotTableMap`); true once it is done, or when there is no table.
-  if state.shotTable.view == nil: return true
-  sort.advanceTableSort(state.shotTable.view, state.shotTableMap, batch)
-
-func projectOpening*(state: AppState): string =
-  ## The project folder being checked, opened or made. "" for none.
-  if state.project.job != NoJob: state.project.jobDir else: ""
-
-func joins*(state: AppState): lent seq[Joined] {.inline.} =
-  ## The open files joined with survey files, and how.
-  joins(state.survey)
-
 type
   SurveyStatus* = enum
     ## What the project's survey did for a trace, when its file is matched.
@@ -2167,50 +1395,6 @@ type
     ssAgrees = "agrees" ## its stations are in the survey and its headers already agree
     ssAux = "auxiliary" ## an auxiliary trace: the survey leaves it alone
     ssNotIn = "notInSurvey" ## its source or receiver is not in the survey
-
-func joinedOf*(state: AppState; session: SessionId): int =
-  ## The index in `joins` of open file `session`'s join; -1 when it is not
-  ## joined.
-  for i in 0 ..< state.survey.joins.len:
-    if state.survey.joins[i].session == session: return i
-  -1
-
-func geometryUnitsOf*(state: AppState; i: int): GeometryUnits =
-  ## Whether the offsets and the coordinates of open file `sessions[i]` are lengths of one
-  ## unit, so its geometry can be checked (`core/geometryqc`): the units its join confirmed
-  ## (the survey's when the join replaced the coordinates and the offsets with them),
-  ## else those its headers give (as an analysis reads them). The offsets keep their own
-  ## unit, the header's measurement system, unless the join replaced them.
-  let s = state.sessions[i]
-  let joined = state.joinedOf(s.id)
-  if joined >= 0 and state.survey.joins[joined].units.file != suNotGiven:
-    template units: untyped = state.survey.joins[joined].units
-    if state.survey.joins[joined].plan.replace:
-      let u = if units.survey in {suMetres, suFeet, suUsFeet}: units.survey else: units.file
-      geometryUnits(u, u)
-    else: geometryUnits(units.file, offsetUnitOf(s.crs))
-  else: geometryUnits(headerUnitOf(s.crs), offsetUnitOf(s.crs))
-
-func offsetUnitInForce*(state: AppState; i: int): SurveyUnit =
-  ## The unit of the offsets of open file `sessions[i]` as its keys hold them: the file's own
-  ## (its header's measurement system), or the survey's (else the import's) when the join
-  ## replaced the offsets with ones from the survey's positions.
-  let s = state.sessions[i]
-  let joined = state.joinedOf(s.id)
-  if joined >= 0 and state.survey.joins[joined].units.file != suNotGiven and
-      state.survey.joins[joined].plan.replace:
-    template units: untyped = state.survey.joins[joined].units
-    result = if units.survey in {suMetres, suFeet, suUsFeet}: units.survey else: units.file
-  else: result = offsetUnitOf(s.crs)
-
-func stationsOf(state: AppState; i: int): ref SurveyGeometry =
-  ## The stations open file `sessions[i]` is joined with: its join's, else the project's
-  ## survey; nil when none.
-  let joined = state.joinedOf(state.sessions[i].id)
-  if joined >= 0 and not state.survey.joins[joined].geometry.isNil:
-    state.survey.joins[joined].geometry
-  elif joined >= 0 or state.project.dir.len > 0: state.project.geometry
-  else: nil
 
 func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
     stations: ref SurveyGeometry; surveyUnit: SurveyUnit): GeometryAsk =
@@ -2231,16 +1415,6 @@ func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
     tolerance: positionTolerance(state.positionToleranceSetting, unit), own: position)
   if position: result.moves = state.stationMoves
 
-func ownHeadersAt(state: AppState; session: SessionId; traces: Slice[int]): int =
-  ## Where the own header positions of record `traces` of open file `session` are kept in
-  ## `ownHeaders`, read with the vendor maps in force; -1 when nowhere.
-  result = -1
-  for k, e in state.ownHeaders:
-    if e.session == session and e.traces == traces and e.own.vendors == state.vendor.gen:
-      return k
-
-func bytesOf(own: OwnHeaders): int = own.rows.len * sizeof(OwnHeader)
-
 proc keepOwnHeaders(state: var AppState; session: SessionId; traces: Slice[int];
     read: sink OwnHeaders) =
   ## Keeps the own header positions a record job read of record `traces` of open file
@@ -2257,52 +1431,6 @@ proc keepOwnHeaders(state: var AppState; session: SessionId; traces: Slice[int];
   while total > MaxOwnHeaderBytes and state.ownHeaders.len > 1:
     total -= bytesOf(state.ownHeaders[0].own)
     state.ownHeaders.delete(0)
-
-func spreads*(state: AppState): lent Spreads {.inline.} =
-  ## The relation records made for the map's planned spreads, and what was
-  ## made in words (`core/spread`).
-  state.spreads
-
-func shots*(state: AppState): lent ShotIndex {.inline.} =
-  ## The shots of the folder listed: each listed file's records, matched to
-  ## the survey files' sources (`core/shots`).
-  state.shots
-
-func recordQc*(state: AppState): lent RecordQc {.inline.} =
-  ## What the map's filters found in the record shown, as its job read it
-  ## (`core/recordqc`); `filterHits` gives every filter.
-  state.recordQc
-
-func firstBreaks*(state: AppState): lent seq[FirstBreaks] {.inline.} =
-  ## The first-break overlay's results (`core/firstbreaks`), oldest first.
-  state.breaks
-
-func breaksOn*(state: AppState; id: PanelId): bool =
-  ## Whether panel `id` has the first-break overlay on.
-  for p in state.panels:
-    if p.id == id: return p.layers.len > 0 and p.layers[0].display.firstBreaks
-
-func panelGuide(state: AppState; k: int): BreakModel =
-  ## The model the picks of record panel `panels[k]`'s overlay are to be guided by: its given
-  ## model, or `BreakModel()` (the record's fit).
-  let m = state.panels[k].layers[0].display.breakModel.bounded
-  if m.given: m else: BreakModel()
-
-func guidedIndex(state: AppState; k: int): tuple[exact, other: int] =
-  ## The results in `firstBreaks` of the record panel `panels[k]` shows: the newest of its own
-  ## guide (`exact`) and the newest done one of another (`other`); -1 for none.
-  result = (-1, -1)
-  if k < 0 or k >= state.panels.len or state.panels[k].layers.len == 0: return
-  let src = state.panels[k].layers[0].source
-  if src.kind != lsRecord: return
-  let guide = state.panelGuide(k)
-  let pick = state.panels[k].layers[0].display.breakPickOn
-  for i in countdown(state.breaks.high, 0):
-    template b: untyped = state.breaks[i]
-    if b.key.file == src.file and b.key.gather == src.gather and b.key.pick == pick:
-      if b.key.guide == guide:
-        if result.exact < 0: result.exact = i
-      elif b.state == bkDone and result.other < 0: result.other = i
 
 func breaksIndex*(state: AppState; k: int): int =
   ## The index in `firstBreaks` of the result the record panel `panels[k]` shows; -1 when it
