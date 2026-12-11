@@ -196,6 +196,44 @@ import appstate
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
 export RecordState, shownFile, SurveyRestore, VendorState
+# What ui/, remote/ and view/ named before, by name: exporting the read module would
+# pass that module on too.
+export readSettings.messagesFile, readSettings.logFile, readSettings.settingsFile,
+  readSettings.leapFilePath, readSettings.themeNames, readSettings.layouts,
+  readSettings.loadedLayout, readSettings.layoutLoads, readSettings.windows,
+  readSettings.keptWindows, readSettings.windowsRevision, readSettings.mapFileToken,
+  readSettings.arrangement, readSettings.settingsRevision, readSettings.itemThreads,
+  readSettings.needsSave, readSettings.saveSerial, readSettings.savePending
+export readFiles.recordsStatus, readFiles.listSync, readFiles.recordsFile, readFiles.references,
+  readFiles.mainReferences, readFiles.chosenReference, readFiles.correlateOn,
+  readFiles.correlateNote, readFiles.profileNoted, readFiles.openRefusal, readFiles.openRefusals,
+  readFiles.correlating, readFiles.referencesHome, readFiles.referencesLoaded,
+  readFiles.indexAskSerial, readFiles.indexAsked, readFiles.indexAskReason, readFiles.pilotPreview,
+  readFiles.refViews, readFiles.referenceArchiveTitle, readFiles.editKeyOf,
+      readFiles.ImportReplaces,
+  readFiles.folderCopyWhy, readFiles.importQuestion, readFiles.importRunning,
+  readFiles.backupRunning, readFiles.recordsAccess, readFiles.followMapCounts,
+  readFiles.followMapFold, readFiles.remembering, readFiles.forcedKinds, readFiles.recordsQuiet
+export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.folderRun,
+  readPanels.compareA, readPanels.compareB, readPanels.compareOptions, readPanels.comparePicture,
+  readPanels.compareOpen, readPanels.compareRevision, readPanels.compareChip,
+  readPanels.compareLetters, readPanels.compareBadge, readPanels.compareWaiting, readPanels.spectra,
+  readPanels.findSpectrum, readPanels.spectrumSamplesHeld, readPanels.spectraWaiting,
+  readPanels.cachedTraceColumns, readPanels.inspection, readPanels.hoverNote, readPanels.tilesTaken,
+  readPanels.panels, readPanels.auxOpen, readPanels.auxIndex, readPanels.sessions, readPanels.jobs,
+  readPanels.fileList, readPanels.survey, readPanels.map, readPanels.surveyLoading,
+  readPanels.notices, readPanels.project, readPanels.surveyMissingGrids, readPanels.projectSurvey,
+  readPanels.projectSurveyLoading, readPanels.projectTableOnly, readPanels.holdGeometry,
+  readPanels.holdRef, readPanels.keepJoin, readPanels.keptJoin, readPanels.holdSurvey,
+  readPanels.amplitudeInEffect, readPanels.noiseInEffect, readPanels.positionToleranceSetting,
+  readPanels.databaseBackupLine, readPanels.projectDir, readPanels.shotImportQuestion,
+  readPanels.shotImportMapping, readPanels.shotTableListed, readPanels.shotLogsRevision,
+  readPanels.shotTableView, readPanels.shotTableFollow, readPanels.shotTableOnMap,
+  readPanels.shotLayout, readPanels.shotLogReading, readPanels.shotTableMap,
+      readPanels.shotSortStep,
+  readPanels.projectOpening, readPanels.joins, readPanels.joinedOf, readPanels.geometryUnitsOf,
+  readPanels.offsetUnitInForce, readPanels.spreads, readPanels.shots, readPanels.recordQc,
+  readPanels.firstBreaks, readPanels.breaksOn
 import std/importutils
 
 privateAccess(AppState)
