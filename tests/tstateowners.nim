@@ -15,10 +15,11 @@
 ## - Imports point down: no module of `core/app/`, `core/appstate.nim`, `core/reads/` or
 ##   `core/flows/` imports `ui/`, `remote/` or `core/state`; `core/app/` imports neither
 ##   `appstate`, reads, flows nor another `core/app` module; `appstate` no reads or flows;
-##   reads no flows; a flow no other flow. `AllowedImports` names the pairs let through.
-##   No file under `ui/`, `remote/` or `view/` imports `core/appstate`, and `core/state`
-##   passes on `appstate`'s names by a list of them, never by `export appstate` (whole or
-##   with `except`), which would export the module too and let `appstate.X` reach them all.
+##   reads no other read and no flows; a flow no other flow. `AllowedImports` names the
+##   pairs let through. No file under `ui/`, `remote/` or `view/` imports `core/appstate`,
+##   and `core/state` passes on `appstate`'s names, and a read module's, by a list of them,
+##   never by `export appstate` or `export reads/settings` (whole or with `except`, or by
+##   the alias), which would export the module too.
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
 ## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
@@ -51,7 +52,8 @@
 ## through (`importCheckerCatchesViolations`). The old sentence that every type is exported
 ## by name only, fields private, failed `aggregateDocsSayWhatIsTrue`. Dropping the check that
 ## `core/state` exports the module `appstate` let `export appstate except` through
-## (`exportCheckerCatchesViolations`).
+## (`exportCheckerCatchesViolations`). Dropping the same check for a read module let
+## `export reads/settings` and `export readSettings except` through.
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -505,7 +507,7 @@ func importProblems(file, text: string; modules: openArray[string];
   let banned = case layerOf(file)
     of "app": @["app", "aggregate", "reads", "flows"]
     of "aggregate": @["reads", "flows"]
-    of "reads": @["flows"]
+    of "reads": @["flows", "reads"]
     of "flows": @["flows"]
     else: return
   for (module, _) in importedModules(file, text):
@@ -527,14 +529,18 @@ func doorProblems(file, text: string): seq[string] =
 
 func exportProblems(file, text: string): seq[string] =
   ## `file` is a module path below src/viewSEG, without `.nim`. core/state passes on
-  ## appstate's names by a list of them: `export appstate`, whole or with `except`, exports
+  ## appstate's names, and a read module's, by a list of them: `export appstate` or
+  ## `export reads/settings` (or the alias `readSettings`), whole or with `except`, exports
   ## the module symbol too, and `appstate.X` then reaches every name it holds back.
+  const held = ["appstate", "reads/settings", "reads/files", "reads/panels",
+    "readSettings", "readFiles", "readPanels"]
   result = @[]
   if file != "core/state": return
   for statement in importStatements(text, ["export"]):
-    if "appstate" in expanded(statement.split(" except ")[0]):
-      result.add file & " exports the module appstate: list the names it passes on" &
-        " (`export AppState, Notice, ...`), or `appstate.X` reaches the ones held back."
+    for name in expanded(statement.split(" except ")[0]):
+      if name in held:
+        result.add file & " exports the module " & name & ": list the names it passes on" &
+          " (`export AppState, Notice, ...`), or `" & name & ".X` reaches the ones held back."
 
 func codeOnly(line: string): string =
   ## `line` without its comment and with its string and character literals left empty.
@@ -1146,7 +1152,10 @@ proc p*(x: int) = discard
     doAssert found("core/appstate", "import app/x, survey\n") == 0
     doAssert found("core/appstate",
       "import state\nimport reads/a, flows/b\nimport ../ui/x\n") == 4
-    doAssert found("core/reads/a", "import ../appstate, ../app/x, b\n") == 0
+    doAssert found("core/reads/a", "import ../appstate, ../app/x\n") == 0
+    doAssert found("core/reads/a", "import b\n") == 1 # another read, not a listed pair
+    doAssert importProblems("core/reads/a", "import b\n", mods,
+      [("core/reads/a", "core/reads/b")]).len == 0
     doAssert found("core/reads/a", "import ../state, ../flows/b, ../../remote/x\n") == 3
     doAssert found("core/flows/a", "import ../appstate, ../reads/b, ../app/x\n") == 0
     doAssert found("core/flows/a", "import ../state\nimport b\n") == 2
@@ -1170,6 +1179,12 @@ proc p*(x: int) = discard
     doAssert exportProblems("core/state",
       "export crsstate except placeOf\nimport appstate\n# export appstate\n").len == 0
     doAssert exportProblems("core/survey", "export appstate\n").len == 0
+    doAssert exportProblems("core/state", "export reads/settings\n").len == 1
+    doAssert exportProblems("core/state", "export reads/files except log\n").len == 1
+    doAssert exportProblems("core/state", "export readPanels except log\n").len == 1
+    doAssert exportProblems("core/state", "export reads/[settings, files]\n").len == 2
+    doAssert exportProblems("core/state",
+      "export readSettings.messagesFile, readFiles.recordsStatus\n").len == 0
 
   block sizeCheckerCatchesViolations:
     let most = "x\n".repeat(MaxFileLines)

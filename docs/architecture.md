@@ -59,6 +59,10 @@ the fields it already exported. The tuple `Linked` and the five enums are whole.
 `Notice`, `ProjectState`, `VendorState`, `MemoryList`, the enums `SurveyRestore` and
 `RecordState` with their values, and the five lookups. It does not export the module itself,
 so neither a type that was private nor `appstate.X` can be named through it.
+`core/reads/settings.nim` reads log paths, layouts, the window book, themes and save status.
+`core/reads/files.nim` reads file memory: the records database, the reference archive, treats and the folder copy.
+`core/reads/panels.nim` reads what a window names of panels, sessions, the project, the shot table and the survey geometry.
+`core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
@@ -70,7 +74,8 @@ or `core/appstate` with `{.all.}`, and the one `include` in `core` is `stateplot
 point down inside `core` too: a `core/app` module, `core/appstate.nim`, a read and a flow do
 not import `core/state`, `ui` or `remote`; a `core/app` module imports no read, flow,
 `core/appstate.nim` or other `core/app` module, `core/appstate.nim` no read or flow, a read
-no flow and a flow no other flow, except for the pairs the test lists. No file in
+no other read and no flow, and a flow no other flow, except for the pairs the test lists.
+No file in
 `core/reads/` or `core/flows/` is over 1,500 lines. Each routine of `core/state.nim`, and of
 a file it includes, of 60 lines or more is listed with its length, so a change of length
 shows in the diff.
