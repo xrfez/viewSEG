@@ -16,7 +16,9 @@
 ##   `core/flows/` imports `ui/`, `remote/` or `core/state`; `core/app/` imports neither
 ##   `appstate`, reads, flows nor another `core/app` module; `appstate` no reads or flows;
 ##   reads no flows; a flow no other flow. `AllowedImports` names the pairs let through.
-##   No file under `ui/`, `remote/` or `view/` imports `core/appstate`.
+##   No file under `ui/`, `remote/` or `view/` imports `core/appstate`, and `core/state`
+##   passes on `appstate`'s names by a list of them, never by `export appstate` (whole or
+##   with `except`), which would export the module too and let `appstate.X` reach them all.
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
 ## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
@@ -47,7 +49,9 @@
 ## is a new exported field (`openFieldCheckerCatchesViolations`). Dropping the check that
 ## a file under `ui/`, `remote/` or `view/` imports `core/appstate` let that import
 ## through (`importCheckerCatchesViolations`). The old sentence that every type is exported
-## by name only, fields private, failed `aggregateDocsSayWhatIsTrue`.
+## by name only, fields private, failed `aggregateDocsSayWhatIsTrue`. Dropping the check that
+## `core/state` exports the module `appstate` let `export appstate except` through
+## (`exportCheckerCatchesViolations`).
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -431,8 +435,10 @@ func expanded(item: string): seq[string] =
     elif item[i] == ']':
       dec depth
 
-func importStatements(text: string): seq[string] =
-  ## The module list of each import, include and from statement of `text`, its lines joined.
+func importStatements(text: string;
+    words: openArray[string] = ["import", "include", "from"]): seq[string] =
+  ## The module list of each import, include and from statement of `text` (of each statement
+  ## that starts with one of `words`), its lines joined.
   result = @[]
   var
     open = false
@@ -456,7 +462,7 @@ func importStatements(text: string): seq[string] =
         if s.startsWith("when ") or s.startsWith("if ") or s.startsWith("else:"):
           s = s.substr(s.find(':') + 1).strip # `when x: import y`
         let word = identAt(s, 0)
-        if word in ["import", "include", "from"]:
+        if word in words:
           open = true
           column = indentOf(raw)
           body = s.substr(word.len).strip
@@ -518,6 +524,17 @@ func doorProblems(file, text: string): seq[string] =
   for (module, _) in importedModules(file, text):
     if module == "core/appstate":
       result.add file & " imports core/appstate: ui/, remote/ and view/ import core/state."
+
+func exportProblems(file, text: string): seq[string] =
+  ## `file` is a module path below src/viewSEG, without `.nim`. core/state passes on
+  ## appstate's names by a list of them: `export appstate`, whole or with `except`, exports
+  ## the module symbol too, and `appstate.X` then reaches every name it holds back.
+  result = @[]
+  if file != "core/state": return
+  for statement in importStatements(text, ["export"]):
+    if "appstate" in expanded(statement.split(" except ")[0]):
+      result.add file & " exports the module appstate: list the names it passes on" &
+        " (`export AppState, Notice, ...`), or `appstate.X` reaches the ones held back."
 
 func codeOnly(line: string): string =
   ## `line` without its comment and with its string and character literals left empty.
@@ -877,6 +894,7 @@ proc main*() =
       let module = file.changeFileExt("")
       problems.add importProblems(module, text, modules, AllowedImports)
       problems.add doorProblems(module, text)
+      problems.add exportProblems(module, text)
       for (other, _) in importedModules(module, text):
         imported.add (module, other)
     problems.add staleProblems(imported, AllowedImports, "AllowedImports")
@@ -887,7 +905,8 @@ proc main*() =
     doAssert "exported by name only, their fields private" notin arch
     doAssert "Object types are exported by name with private fields" in arch
     doAssert "The tuple `Linked` and the five enums are whole." in arch
-    doAssert "`core/state` passes on what `appstate` exports except" in arch
+    doAssert "`core/state` passes on what `appstate` exports except" notin arch
+    doAssert "It does not export the module itself" in arch
     let app = readFile(srcDir / "core" / "appstate.nim")
     doAssert "What a request handed to the store thread was for" in app
     doAssert "What a request handed to the store thread writes" notin app
@@ -1138,6 +1157,16 @@ proc p*(x: int) = discard
     doAssert doorProblems("view/x", "from ../core/appstate import AppState\n").len == 1
     doAssert doorProblems("ui/imgui/x", "import ../../core/state\n").len == 0
     doAssert doorProblems("core/state", "import appstate\n").len == 0
+
+  block exportCheckerCatchesViolations:
+    doAssert exportProblems("core/state", "import appstate\nexport appstate\n").len == 1
+    doAssert exportProblems("core/state", "export appstate except Pending,\n  Linked\n").len == 1
+    doAssert exportProblems("core/state", "export command, appstate except Pending\n").len == 1
+    doAssert exportProblems("core/state", "when true: export appstate\n").len == 1
+    doAssert exportProblems("core/state", "export AppState, Notice,\n  findTrace\n").len == 0
+    doAssert exportProblems("core/state",
+      "export crsstate except placeOf\nimport appstate\n# export appstate\n").len == 0
+    doAssert exportProblems("core/survey", "export appstate\n").len == 0
 
   block sizeCheckerCatchesViolations:
     let most = "x\n".repeat(MaxFileLines)

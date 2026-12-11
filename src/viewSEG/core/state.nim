@@ -189,12 +189,10 @@ export shottable
 export crsstate except placeOf
 
 import appstate
-# Names that were private stay in this module: ui/, remote/ and view/ import it.
-export appstate except SurveyOpen, Pending, Reopen, CorrelateHold, Linked, AutoOPlan, Asked,
-    LiveKey, Remembered, Bound, RecWriteKind, RecWrite, BreakView, AroundCache, BreakFilterFind,
-    ShotLogWork, DerivedReceivers, DerivedEntry, SaveTrack, Overlay, CatalogHold, KeptUndoKind,
-    KeptStep, soUnseen, soInitiallyBusy, soAdmitted, soRefused, rwEdits, rwMake, rwRemake, rwTreat,
-    rwOther, rwChanged, rwJoin, rwLists, rwGather, kuMoves, kuRules, kuRoles
+# What ui/, remote/ and view/ named before, by name: `export appstate` would pass on the
+# module too, and `appstate.X` would reach the names that were private.
+export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
+export RecordState, shownFile, SurveyRestore, VendorState
 import std/importutils
 
 privateAccess(AppState)

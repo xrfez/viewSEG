@@ -55,8 +55,10 @@ be taken for a reason other than another copy holding it does not stop the start
 with private fields, and `core/state` opens each with `privateAccess`. `Notice`,
 `ProjectState` and `MemoryList` keep the exported fields they had, and `AppState` keeps
 the fields it already exported. The tuple `Linked` and the five enums are whole.
-`core/state` passes on what `appstate` exports except the types that were private and the
-values of `SurveyOpen`, `RecWriteKind` and `KeptUndoKind`.
+`core/state` passes on, by a list of names, what ui/, remote/ and view/ named before: `AppState`,
+`Notice`, `ProjectState`, `VendorState`, `MemoryList`, the enums `SurveyRestore` and
+`RecordState` with their values, and the five lookups. It does not export the module itself,
+so neither a type that was private nor `appstate.X` can be named through it.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
