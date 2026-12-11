@@ -2,69 +2,9 @@
 ## application state. The routines that write those stay in `core/state`.
 
 import std/importutils
-import std/[algorithm, hashes, math, monotimes, options, os, sequtils, sets, strutils, tables,
-  times]
-from std/unicode import runeSubStr, cmpRunesIgnoreCase
-import parseSEG
-from processSEG/core/types import sameInterval
-from processSEG/core/workspace import Workspace, initWorkspace
-from processSEG/qc/amplitude import AmplitudeParams
-from processSEG/pipeline import Pipeline, items, initPipeline
-from ../cutfile import readProblem
-from ../processing import changesSamples, ownShownWords, reverseShownWords
-from ../editmarks import shiftNote
-from ../shotfollow import ShotQuery, ShotMatch
-import ../pathlist, ../signatures, ../sweeppairs, ../nif
-import ../agentlevels, ../analysis, ../analysisreader, ../breaknorm, ../closer, ../compare,
-    ../comparejobs, ../components,
-  ../correlatejobs,
-  ../coordreport, ../crsdef, ../crsrows,
-  ../correlateread, ../cutgather, ../cutgatherjobs, ../diskio,
-  ../edits, ../filejobs,
-  ../filelist, ../filememory, ../filesystem, ../firstbreakjobs, ../firstbreaks, ../identity,
-      ../inbox, ../inspector, ../jobs, ../join, ../joinedsurvey, ../layouts, ../leapfile, ../log,
-  ../mapstate, ../memoryjobs, ../panels, ../persist, ../pick, ../project, ../projectjobs,
-      ../projectnif, ../qclimits,
-    ../receivergather,
-    ../outputbinary, ../outputnames, ../outputtext, ../reader,
-  ../recordingkind, ../recordqc, ../referencejobs, ../references, ../selection, ../session,
-      ../settings, ../shotfollowtarget, ../shotlayout, ../shotlog, ../shotsort,
-  ../ofile, ../jobsurvey, ../shotlogjobs, ../shotlogstore, ../shotlogsps, ../shotselect,
-      ../shotselectjobs, ../shotspsjobs,
-  ../shots, ../spectra,
-  ../spectrumreader, ../spread, ../stationindex, ../stationmoves, ../stationzoom, ../survey,
-      ../surveycrs, ../surveyjobs, ../threads,
-      ../tiles, ../traceids, ../tracerules,
-      ../vendorfieldjobs,
-  ../traceorder, ../treatas, ../underlays, ../underlaystate, ../underlaywork, ../vendorfieldlist,
-      ../vendorjobs,
-  ../vendormaps, ../vibjudge, ../vibprofile, ../watch, ../windowbook, ../zoom
-import ../records/[jobcountread, jobqueries, schema, storeprotocol, storethread, travelnames]
-import ../records/queries except JoinOutcome
-from ../writeest import sizeWords
-import ../command
-import ../app/agentoptions
-import ../app/browsedrop
-import ../app/comparestate
-import ../app/leaveask
-import ../app/jobcountsstate
-import ../app/reportruns
-import ../app/shotcalls
-import ../app/shottable
-import ../app/defaultproject
-import ../app/messagefile
-import ../app/crsstate
-import ../app/jobcountpoll
-import ../app/jobcounttabs
-import ../app/mapcounts
-import ../app/mapfold
-import ../app/[gathersources, gatheredits]
-import ../app/[joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
-  surveywork]
-import ../app/refindexask
-import ../app/relaunch
-import ../app/shotimport
-import ../app/surveystate
+import std/[math, monotimes, os]
+import ../[filesystem, inbox, jobs, layouts, leapfile, persist, project, windowbook]
+import ../app/[messagefile, shottable]
 import ../appstate
 
 privateAccess(AppState)
