@@ -37,7 +37,11 @@
 ## Seen to fail: each check of the rules, removed alone, failed its block, on the sources or
 ## on the made-up text of the self-tests below. Dropping the read of a routine under a
 ## top-level `when` left `underWhen` unmeasured (`routineUnderWhenIsMeasured`). Counting only
-## past `MaxLines` left a routine of exactly `MaxLines` unlisted (`exact`).
+## past `MaxLines` left a routine of exactly `MaxLines` unlisted (`exact`). Counting the name
+## of an exported object type as one of its fields listed `Sealed`'s, whose fields are all
+## private (`openFieldCheckerCatchesViolations`). Taking only `privateAccess(AppState)` as a
+## use let a `privateAccess` of another type name `core/appstate` exports through
+## (`accessCheckerCatchesViolations`).
 
 import std/[algorithm, os, sequtils, strutils, tables]
 
@@ -982,6 +986,12 @@ type
     else: discard
   Hidden = ref object of RootObj
     g*: int
+  Sealed*[T] = object ## exported by name only: no field of it is open
+    i: T
+    case j: bool
+    of true:
+      k: int
+    else: discard
 
 const
   NotAField = 1
@@ -1008,6 +1018,7 @@ proc p*(x: int) = discard
       doAssert accessProblems(file, peek).len == 1, file
     for file in ["core/state.nim", "core/reads/x.nim", "core/flows/x.nim"]:
       doAssert accessProblems(file, peek).len == 0, file
+    doAssert accessProblems("ui/imgui/x.nim", "privateAccess(Pending)\n").len == 1
     doAssert usesPrivateAccess("AppState.private_Access\n")
     doAssert usesPrivateAccess("if c == '\"': privateAccess AppState\n")
     doAssert not usesPrivateAccess("# privateAccess(x)\nlet s = \"privateAccess\"  ## privateAccess\n")
