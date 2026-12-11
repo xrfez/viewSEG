@@ -352,8 +352,8 @@ proc main*() =
     doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
     st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
       shotAnswer: siaKeep)
-    doAssert st.settle(st.shotTableView.view.rows.len == 3 and st.jobs.active.len == 0),
-      "the early log was not stored"
+    doAssert st.settle(st.shotTableView != nil and st.shotTableView.view.rows.len == 3 and
+      st.jobs.active.len == 0), "the early log was not stored"
     let db = st.recordsFile
     proc point(time: int64): int64 =
       cellInt(db, "SELECT shot_point FROM job_source WHERE time_utc_us = " & $time)
@@ -409,7 +409,8 @@ proc main*() =
     again.apply Command(kind: ckImportShotLog, logPath: csv)
     # it keeps no table: the import fills one for this run only
     doAssert again.settle(again.jobs.active.len == 0 and again.shotTableState.session and
-      again.shotTableView.view.rows.len > 0), "the import did not fill the table for this run"
+      again.shotTableView != nil and again.shotTableView.view.rows.len > 0),
+      "the import did not fill the table for this run"
     doAssert again.said(ShotLogNotKept) and again.imported == 0
     doAssert jobCount(again.recordsFile) == 0, "a project with no id wrote the user database"
     doAssert jobCount(projectDb) == 0, "a project with no id wrote the project database"
@@ -999,8 +1000,8 @@ proc main*() =
       "the point log did not ask Keep: " & st.lastSaid
     st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
       shotAnswer: siaKeep)
-    doAssert st.settle(st.shotTableView.view.rows.len == 5 and st.jobs.active.len == 0),
-      "the point log was not kept: " & st.lastSaid
+    doAssert st.settle(st.shotTableView != nil and st.shotTableView.view.rows.len == 5 and
+      st.jobs.active.len == 0), "the point log was not kept: " & st.lastSaid
     let v = st.shotTableView
     doAssert not st.shotTableMap.decimalComma, "the last map still has a decimal comma"
     doAssert "MISS" notin st.shotTableMap.sentinels
