@@ -21,11 +21,9 @@
 ##   module's, by a list of them, never by `export appstate` or `export reads/<x>` (whole or
 ##   with `except`, or by the name its import gives it, alias or own), which would export the
 ##   module too.
-## - A routine of `core/reads/` changes nothing that outlives the call: it calls none of
-##   `WriterCalls` (a hold, a kept join, a copy kept in step, a send, a post, a job, a sort
-##   in progress), assigns to no part of `state` and changes none by a `ChangeCalls` call.
-##   A `var` parameter it fills is the caller's. Read from the text: a call in command form
-##   (`x.send y`) or through another name for the state is not seen.
+## - Catches a `WriterCalls` call, an assignment to `state` and a `ChangeCalls` call (a `var`
+##   it fills is the caller's): a tripwire beside reading each body, not a proof. It cannot see
+##   a write made by a callee, an alias, a state parameter under another name, or a one-line proc.
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
 ## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into

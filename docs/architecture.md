@@ -80,10 +80,11 @@ field of `AppState` whose type is not a `core/app` module's own is listed with t
 belongs to, and a new field has such a type. The exported fields of the object types in
 `core/app` and in `core/appstate.nim` are listed. Both lists only shrink. No file under
 `ui/`, `remote/` or `view/` imports `core/appstate` or a module of `core/reads/`, and
-`core/state` exports neither by name, path or alias. A routine of `core/reads/` calls no
-routine the test lists as a writer (a hold, a kept join, a map copy kept in step, a send, a
-post, a job, a sort step), assigns to no part of the state and changes none by `add`,
-`incl`, `del`, `inc` or the like. `privateAccess` appears only in
+`core/state` exports neither by name, path or alias.
+A routine of `core/reads/` changes nothing that outlives the call: no `WriterCalls`, no assignment
+to the state, no `ChangeCalls`. A tripwire beside reading each body, not a proof. It cannot see a
+write made by a callee, an alias, a state parameter under another name, or a one-line proc.
+`privateAccess` appears only in
 `core/state.nim`, `core/reads/` and `core/flows/`, nothing under `src/` imports `core/state`
 or `core/appstate` with `{.all.}`, and the one `include` in `core` is `stateplots`. Imports
 point down inside `core` too: a `core/app` module, `core/appstate.nim`, a read and a flow do
