@@ -50,6 +50,20 @@ be taken for a reason other than another copy holding it does not stop the start
 | `remote` | Agent control (below, "Agent control"): the Model Context Protocol subset, the server thread and its socket, the tools, the command schema made from `Command`, and the stdio bridge an MCP client starts. A front end beside the windows: it reads `AppState` and posts `Command`s, on the UI thread, when the frontend calls it once per frame | `ui`, `gpu`, `view`, `platform`, any toolkit |
 | `ui/imgui` | The frame loop, docking layout and viewports, widgets that draw view models, input → `Command`, and `shell` (SDL3's file dialog, system theme and tray; results come back as inbox messages); starts agent control and gives it the screenshot and the drawn view | (top layer) |
 
+`tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
+field of `AppState` whose type is not a `core/app` module's own is listed with the group it
+belongs to, and a new field has such a type. The exported fields of the object types in
+`core/app` are listed. Both lists only shrink. `privateAccess` appears only in
+`core/state.nim`, `core/reads/` and `core/flows/`, nothing under `src/` imports `core/state`
+or `core/appstate` with `{.all.}`, and the one `include` in `core` is `stateplots`. Imports
+point down inside `core` too: a `core/app` module, `core/appstate.nim`, a read and a flow do
+not import `core/state`, `ui` or `remote`; a `core/app` module imports no read, flow,
+`core/appstate.nim` or other `core/app` module, `core/appstate.nim` no read or flow, a read
+no flow and a flow no other flow, except for the pairs the test lists. No file in
+`core/reads/` or `core/flows/` is over 1,500 lines. Each routine of `core/state.nim`, and of
+a file it includes, over 60 lines is listed with its length, so a change of length shows in
+the diff.
+
 ## Rules that keep the toolkit replaceable
 
 1. **No toolkit types outside `ui/`.** `core` and `view` use their own `Vec2`, `Rect`, `Rgba`
