@@ -111,10 +111,10 @@ effect and on what a save writes, with the step kept for undo; a path of the fil
 could not be shown; and the pins that keep a job's survey and refs alive. Its templates
 `change` and `commitKept` expand in `core/state`. `core/state` passes on `report`,
 `holdGeometry` and `holdRef`, and no other name of the module. `report` is called by
-`ui/imgui/app`, `ui/imgui/crschooser`, `remote/control` and `core/agentask`. `holdGeometry`
-is called by `core/qualityjobs` and by two tests, through `core/state`. `holdRef` is called
-by `ui/imgui/vibfolderwindow`, and through `core/state` by `core/qualityjobs` and
-`core/reportrun`.
+window and agent code (`ui/imgui/app`, `ui/imgui/lookstate`, `ui/imgui/crschooser`,
+`remote/control`) and by `core/agentask`. `holdGeometry` is called by `core/qualityjobs`
+and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow`, and
+through `core/state` by `core/qualityjobs`, `core/reportrun` and tests.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it

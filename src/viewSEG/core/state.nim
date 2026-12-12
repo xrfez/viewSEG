@@ -295,10 +295,11 @@ export checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
 export breakOffsetUnit, breakUnitFromSurvey, headerMoveOffered, headerUnitsProblem,
   moveDistanceWords, stationMoveUnit
 export isMadePath
-# The shared writers of the flows. Passed on, by name, are `report` (called by ui/imgui/app,
-# ui/imgui/crschooser, remote/control and core/agentask), `holdGeometry` (core/qualityjobs and
-# the tests that hold a survey for a job) and `holdRef` (ui/imgui/vibfolderwindow,
-# core/qualityjobs and core/reportrun). `export base` would pass the whole module on too.
+# The shared writers of the flows. Passed on, by name, are `report` (called by window and
+# agent code and core/agentask, among them ui/imgui/app, lookstate, crschooser and
+# remote/control), `holdGeometry` (core/qualityjobs and the tests that hold a survey for a
+# job) and `holdRef` (ui/imgui/vibfolderwindow, core/qualityjobs, core/reportrun and the
+# tests that pin a job's sink). `export base` would pass the whole module on too.
 import flows/base
 export base.report, base.holdGeometry, base.holdRef
 import std/importutils
