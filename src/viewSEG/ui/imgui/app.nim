@@ -12,9 +12,11 @@
 ## lies under the mouse in the plot (or its coordinates on the map); files
 ## and folders dropped on the window are opened;
 ## `-d:imguiDemo` adds the Dear ImGui demo window. The look comes from a theme file
-## (`view/theme`, `style`, `fonts`), kept in `lookstate`; the shell services (dialogs, system theme,
-## icon, tray) are in `shell`, DPI handling in `dpi`, the chrome in `chrome`,
-## the frames the OS draws around the windows in `frames`.
+## (`view/theme`, `style`, `fonts`), kept in `lookstate`; the docking layout,
+## Save layout and bringing windows back onto a screen are in `layoutflow`;
+## the shell services (dialogs, system theme, icon, tray) are in `shell`, DPI
+## handling in `dpi`, the chrome in `chrome`, the frames the OS draws around
+## the windows in `frames`.
 ##
 ## With `RunOptions.tray` the program's icon is in the system tray while the
 ## settings say so (`Settings.tray.icon`, Window > Icon in the tray), with a
@@ -46,7 +48,7 @@ import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
 import ../../core/[agentask, explain, filesystem, geometry, leapfile, ofile, pickstrip, readout,
-  screens, state, watchdog, writeest]
+  state, watchdog, writeest]
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
 import ../../core/app/relaunch
@@ -73,7 +75,7 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   placement, references,
   recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
-import lookstate, mainwindow, siminput, startup
+import layoutflow, lookstate, mainwindow, siminput, startup
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
@@ -105,7 +107,6 @@ const
   projectTitle = IconProject & "  Project###project"
   newProjectTitle = IconProject & "  New project###newproject"
   noticeSeconds = 5.0 ## how long a notice stays on screen
-  CheckFrames = 8     ## frames after a layout's arrival to look for windows off screen
 
 var stopAsked: Atomic[bool] ## Ctrl+C was pressed in the console (`RunOptions.tray`)
 
@@ -113,71 +114,64 @@ type
   Ui = object
     ## The frontend's own state between frames.
     window: ptr SDL_Window
-    core: AppState                             ## the application state
-    trace: TracePanelUi                        ## the main panel's plot window
-    auxTrace: TracePanelUi                     ## the Aux window's plot (its own panel)
-    auxSeen: bool                              ## whether the core had the Aux window open last frame
-    map: MapUi                                 ## the map window
-    headers: HeadersUi                         ## the Headers window
-    mapCursor: string                          ## the pointer's coordinates over the map last frame
-    findUnderlay: string                       ## the underlay **Find...** is choosing a file for
-    files: FileListUi                          ## the file list's window
-    records: RecordListUi                      ## the record list's window
-    missing: MissingUi                         ## the Missing traces window
-    quality: QualityUi                         ## the Trace quality window
-    vibfolder: VibFolderUi                     ## the Vibrator QC window
-    output: OutputUi                           ## the Output window
-    join: JoinUi                               ## the "Import survey" window
-    shotLog: ShotLogUi                         ## the "Shot log" window
-    importMap: ImportMapUi                     ## a menu import's column map, before it is written
-    rules: RulesUi                             ## the "Trace rules" window
-    clearSurvey: ClearSurveyUi                 ## Clear survey's confirmation
-    clearJobCounts: ClearJobCountsUi           ## Clear job counts' confirmation
-    quitAsking: bool                           ## a quit waits for the answer: work is still writing
-    clearShotLog: ClearShotLogUi               ## Clear shot log's confirmation
-    importDb: ImportDbUi                       ## Import's confirmation
-    memory: MemoryUi                           ## the "File memory" window
-    projectDbs: ProjectDbsUi                   ## the "Project databases" window
-    refs: ReferencesUi                         ## the Reference archive window and Generate
-    project: ProjectUi                         ## the "Project" and "New project" windows
-    titled: string                             ## the main window's title, as set last
-    reopen: ReopenUi                           ## the "Reopen with options" dialog
-    about: AboutUi                             ## Help > About viewSEG
-    shortcuts: ShortcutsUi                     ## Help > Keyboard shortcuts
-    settingsWin: SettingsUi                    ## Project > Settings
-    leap: LeapUi                               ## Tools > Leap seconds
-    cut: CutUi                                 ## Project > Slice by shot log
-    spectra: SpectraUi                         ## the spectrum windows: the live panel, the FFT windows
-    compare: CompareUi                         ## the compare window: two traces, A and B
-    plotWins: PlotWindowsUi                    ## the analysis windows (New plot)
-    dropped: seq[string]                       ## paths dropped on the window, until the drop ends
-    dropAt: float64                            ## when a drag was last seen over the window
-    dropWindow: uint32                         ## the OS window the drag was last seen over
-    dropPos: Vec2                              ## where in it, in its coordinates
-    windows: WindowsUi                         ## which windows are shown (the Window menu)
-    checkPlaces: int                           ## frames left to bring back windows off every screen
-    offScreen: seq[string]                     ## the windows brought back meanwhile
-    arrangeNext: Option[string]                ## a layout text to arrange the windows by (tests)
-    noticed: int                               ## the core's notices taken so far (serials)
-    shownNotices: seq[(Notice, float64)]       ## notices on screen, and since when
-    pick: Pick                                 ## under the mouse in the plot last frame: the readout
+    core: AppState                       ## the application state
+    trace: TracePanelUi                  ## the main panel's plot window
+    auxTrace: TracePanelUi               ## the Aux window's plot (its own panel)
+    auxSeen: bool                        ## whether the core had the Aux window open last frame
+    map: MapUi                           ## the map window
+    headers: HeadersUi                   ## the Headers window
+    mapCursor: string                    ## the pointer's coordinates over the map last frame
+    findUnderlay: string                 ## the underlay **Find...** is choosing a file for
+    files: FileListUi                    ## the file list's window
+    records: RecordListUi                ## the record list's window
+    missing: MissingUi                   ## the Missing traces window
+    quality: QualityUi                   ## the Trace quality window
+    vibfolder: VibFolderUi               ## the Vibrator QC window
+    output: OutputUi                     ## the Output window
+    join: JoinUi                         ## the "Import survey" window
+    shotLog: ShotLogUi                   ## the "Shot log" window
+    importMap: ImportMapUi               ## a menu import's column map, before it is written
+    rules: RulesUi                       ## the "Trace rules" window
+    clearSurvey: ClearSurveyUi           ## Clear survey's confirmation
+    clearJobCounts: ClearJobCountsUi     ## Clear job counts' confirmation
+    quitAsking: bool                     ## a quit waits for the answer: work is still writing
+    clearShotLog: ClearShotLogUi         ## Clear shot log's confirmation
+    importDb: ImportDbUi                 ## Import's confirmation
+    memory: MemoryUi                     ## the "File memory" window
+    projectDbs: ProjectDbsUi             ## the "Project databases" window
+    refs: ReferencesUi                   ## the Reference archive window and Generate
+    project: ProjectUi                   ## the "Project" and "New project" windows
+    titled: string                       ## the main window's title, as set last
+    reopen: ReopenUi                     ## the "Reopen with options" dialog
+    about: AboutUi                       ## Help > About viewSEG
+    shortcuts: ShortcutsUi               ## Help > Keyboard shortcuts
+    settingsWin: SettingsUi              ## Project > Settings
+    leap: LeapUi                         ## Tools > Leap seconds
+    cut: CutUi                           ## Project > Slice by shot log
+    spectra: SpectraUi                   ## the spectrum windows: the live panel, the FFT windows
+    compare: CompareUi                   ## the compare window: two traces, A and B
+    plotWins: PlotWindowsUi              ## the analysis windows (New plot)
+    dropped: seq[string]                 ## paths dropped on the window, until the drop ends
+    dropAt: float64                      ## when a drag was last seen over the window
+    dropWindow: uint32                   ## the OS window the drag was last seen over
+    dropPos: Vec2                        ## where in it, in its coordinates
+    windows: WindowsUi                   ## which windows are shown (the Window menu)
+    noticed: int                         ## the core's notices taken so far (serials)
+    shownNotices: seq[(Notice, float64)] ## notices on screen, and since when
+    pick: Pick                           ## under the mouse in the plot last frame: the readout
     logView: LogView
-    askSeen: string                            ## the newest ask the Messages window was shown for
-    echoed: int                                ## the core log's entries echoed to stdout so far
-    echoing: bool                              ## stdout is a terminal
+    askSeen: string                      ## the newest ask the Messages window was shown for
+    echoed: int                          ## the core log's entries echoed to stdout so far
+    echoing: bool                        ## stdout is a terminal
     dog: FrameWatchdog
     slow: SlowFrameDigest
     marks: Marks
     look: Look
       ## the theme drawn with, its fonts and the display scale, kept by
       ## `lookstate` (View > Theme, a preview, the system's mode)
-    layoutLoads: int ## the core's `layoutLoads` last followed
-    startReset: bool ## --reset-windows: the start's project does not arrange the windows
-    layoutName: array[MaxLayoutName + 1, char] ## the name typed in "Save layout"
-    askLayoutName: bool ## open the "Save layout" popup this frame
-    keepsLayouts: bool
-    placed: bool ## the main window moved or changed size this frame
-    layoutDone: bool
+    layout: LayoutFlow
+      ## the docking layout, Save layout and whether the main window moved,
+      ## kept by `layoutflow`
     running: bool
     agent: AgentControl ## agent control: off until turned on
     statusJob: JobId = NoJob ## the job the status bar showed last frame (it keeps showing it)
@@ -412,13 +406,13 @@ proc layoutText*(frame: FrameInfo): string =
 proc resetLayout*(frame: FrameInfo) =
   ## Puts the windows back where they are at a first start, as Window >
   ## Reset the windows does; it takes effect next frame.
-  frame.ui.layoutDone = false
+  frame.ui.layout.clearDone()
   frame.ui.windows.showAll()
 
 proc arrangeWindows*(frame: FrameInfo; text: string) =
   ## Arranges the windows as Dear ImGui's layout `text` says, after this
   ## frame, as loading a layout does (for tests).
-  frame.ui.arrangeNext = some(text)
+  frame.ui.layout.queueArrange(text)
 
 type
   WindowPlace* = object
@@ -874,79 +868,19 @@ proc onShellEvent(ui: var Ui; ev: ShellEvent) =
     of taQuit:
       ui.requestQuit()
 
-func everyWindow(core: AppState): seq[string] =
-  ## The ImGui IDs of the windows that can be outside the main window: the
-  ## docked ones, the "Import survey" window and the FFT windows.
-  for w in AppWindow: result.add $w
-  result.add "join"
-  result.add "memory"
-  result.add "shortcuts"
-  result.add "settings"
-  for w in core.spectra:
-    if w.id != LiveSpectrum: result.add "fft-" & $w.id
-
-proc mainRect(ui: Ui): Rect =
-  ## Where the main window is, in the desktop's coordinates.
-  var x, y, w, h: cint
-  discard SDL_GetWindowPosition(ui.window, addr x, addr y)
-  discard SDL_GetWindowSize(ui.window, addr w, addr h)
-  rect(x.int, y.int, w.int, h.int)
-
-proc placeMain(ui: var Ui; wholly: bool): Rect =
-  ## Brings the main window onto a screen: onto the primary one, at its
-  ## size, when it is off every screen; with `wholly`, also wholly onto the
-  ## one it is on when it hangs over an edge. Returns where it is then.
-  ## A maximized or full-screen window is the desktop's to place.
-  result = ui.mainRect
-  let (screens, primary) = screensNow()
-  let flags = SDL_GetWindowFlags(ui.window)
-  if screens.len > 0 and (flags and (SDL_WINDOW_MAXIMIZED or SDL_WINDOW_FULLSCREEN)) == 0:
-    let was = result
-    if not result.reachable(screens):
-      result = result.size.centredOn(screens[max(primary, 0)])
-    elif wholly:
-      result = result.fitOnto(screens[result.homeScreen(screens, primary)])
-    if result != was:
-      if result.size != was.size:
-        discard SDL_SetWindowSize(ui.window, cint(result.size.x), cint(result.size.y))
-      discard SDL_SetWindowPosition(ui.window, cint(result.pos.x), cint(result.pos.y))
-      ui.placed = true
-
 proc resetWindows(ui: var Ui) =
   ## Window > Reset the windows: the default layout next frame (the windows
   ## docked as at a first start; one closed until asked stays closed), the
   ## "Import survey" window at its first place, and the main window brought
   ## onto a screen when it is off every one.
   ui.windows.showAll()
-  ui.layoutDone = false
+  ui.layout.clearDone()
   ui.join.placeAgain()
   ui.memory.placeAgain()
   ui.projectDbs.placeAgain()
   ui.refs.placeAgain()
-  discard ui.placeMain(wholly = false)
+  discard ui.layout.placeMain(ui.window, wholly = false)
   ui.say("The windows are back as at a first start.")
-
-proc bringWindows(ui: var Ui) =
-  ## Window > Bring all windows onto this screen: the main window wholly on
-  ## its screen, and every window outside it moved there.
-  let main = ui.placeMain(wholly = true)
-  let (screens, primary) = screensNow()
-  if screens.len == 0:
-    ui.say("The screens are not known: no window was moved.", mlWarning)
-  else:
-    # every floating window, from Dear ImGui's registry: into the main window's work area
-    # (the part of its work area that is on the screen: the main window may have been
-    # moved only a moment ago)
-    let vp = igGetMainViewport()
-    let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
-      size: vec2(vp.WorkSize.x, vp.WorkSize.y))
-    let home = screens[main.homeScreen(screens, primary)]
-    let (x0, y0) = (max(work.pos.x, home.pos.x), max(work.pos.y, home.pos.y))
-    let (x1, y1) = (min(work.pos.x + work.size.x, home.pos.x + home.size.x),
-      min(work.pos.y + work.size.y, home.pos.y + home.size.y))
-    let moved = bringAllInto(Rect(pos: vec2(x0, y0), size: vec2(max(x1 - x0, 1), max(y1 - y0, 1))))
-    ui.say(if moved.len > 0: "Brought onto this screen: " & moved.join(", ") & "."
-           else: "Every window is on this screen already.")
 
 proc moveFloatingWindow*(frame: FrameInfo; titlePart: string; x, y: float32): bool =
   ## Puts the floating window whose title holds `titlePart` at (`x`, `y`) on the desktop,
@@ -955,25 +889,7 @@ proc moveFloatingWindow*(frame: FrameInfo; titlePart: string; x, y: float32): bo
 
 proc bringAllWindows*(frame: FrameInfo) =
   ## Window > Bring all windows onto this screen. For tests.
-  frame.ui[].bringWindows()
-
-proc offScreenCheck(ui: var Ui) =
-  ## For a few frames after a layout is applied (the desktop's windows for
-  ## those outside the main window come and report where they are), the
-  ## windows it put off every screen (one left on a monitor that is gone)
-  ## are brought onto the main window's screen; then the log says which.
-  if ui.checkPlaces > 0:
-    dec ui.checkPlaces
-    let (screens, primary) = screensNow()
-    if screens.len > 0:
-      for name in bringOnto(screens[ui.mainRect.homeScreen(screens, primary)], true, screens,
-          everyWindow(ui.core)):
-        if name notin ui.offScreen: ui.offScreen.add name
-    if ui.checkPlaces == 0 and ui.offScreen.len > 0:
-      ui.core.report(sevWarning, "layouts", "The layout put " & ui.offScreen.join(", ") &
-        " off every screen (on a monitor that is gone, or past a screen's edge): brought " &
-        "onto the main window's screen.")
-      ui.offScreen.setLen 0
+  frame.ui.layout.bringWindows(frame.ui.window, frame.ui.core)
 
 proc projectsHome(): string =
   ## Where New project makes a project by default: a folder the user sees
@@ -1079,9 +995,9 @@ proc onActions(ui: var Ui; actions: set[MenuAction]) =
     of maImportSettings: ui.ask(dkImportSettings)
     of maSettings: ui.settingsWin.open()
     of maResetSettings: ui.core.apply Command(kind: ckResetSettings)
-    of maSaveLayout: ui.askLayoutName = true
+    of maSaveLayout: ui.layout.askSave()
     of maResetWindows: ui.resetWindows()
-    of maBringWindows: ui.bringWindows()
+    of maBringWindows: ui.layout.bringWindows(ui.window, ui.core)
     of maExportLayout:
       let dir = ui.core.settingsFile.parentDir
       ui.ask(dkExportLayout,
@@ -1123,93 +1039,6 @@ proc echoNewLog(ui: var Ui) =
     except IOError:
       discard
   ui.echoed = ui.core.log.nextSerial
-
-proc buildLayout(ui: var Ui; dockId: ImGuiID; size: ImVec2_c) =
-  ## The first layout: the file list at the left over the record list, the
-  ## plot beside them with the messages (and the jobs) under it, the map on
-  ## the right over the header table.
-  igDockBuilderRemoveNode(dockId)
-  discard igDockBuilderAddNode(dockId, ImGui_DockNodeFlags_DockSpace.cint)
-  igDockBuilderSetNodeSize(dockId, size)
-  var side, files, records, rest, left, right, top, bottom, map, table: ImGuiID
-  discard igDockBuilderSplitNode(dockId, ImGuiDir_Left, 0.22, addr side, addr rest)
-  discard igDockBuilderSplitNode(side, ImGui_Dir_Down, 0.4, addr records, addr files)
-  discard igDockBuilderSplitNode(rest, ImGuiDir_Right, 0.34, addr right, addr left)
-  discard igDockBuilderSplitNode(left, ImGui_Dir_Down, 0.3, addr bottom, addr top)
-  discard igDockBuilderSplitNode(right, ImGui_Dir_Down, 0.35, addr table, addr map)
-  igDockBuilderDockWindow(filesTitle, files)
-  igDockBuilderDockWindow(recordsTitle, records)
-  igDockBuilderDockWindow("###" & plotId, top)
-  igDockBuilderDockWindow(SpectrumWindowTitle, map) # a tab behind the map
-  igDockBuilderDockWindow("###" & mapId, map)
-  igDockBuilderDockWindow(headersTitle, table)
-  igDockBuilderDockWindow(jobsTitle, bottom)
-  igDockBuilderDockWindow(messagesTitle, bottom) # the tab shown
-  igDockBuilderFinish(dockId)
-  ui.layoutDone = true
-  igMarkIniSettingsDirty_Nil() # saved as the arrangement a moment later
-
-proc drawDockSpace(ui: var Ui) =
-  ## The dockspace over the rest of the main window, on the backdrop colour,
-  ## with a gap around and between the panels (the splitters).
-  let vp = igGetMainViewport()
-  let backdrop = vec4(ui.look.theme.roles[rlBackdrop])
-  let gap = igGetStyle().DockingSeparatorSize
-  igSetNextWindowPos(vp.WorkPos, 0, ImVec2_c(x: 0, y: 0))
-  igSetNextWindowSize(vp.WorkSize, 0)
-  igSetNextWindowViewport(vp.ID)
-  igPushStyleVar_Vec2(ImGui_StyleVar_WindowPadding.cint, ImVec2_c(x: gap, y: gap))
-  igPushStyleVar_Float(ImGui_StyleVar_WindowBorderSize.cint, 0)
-  igPushStyleColor_Vec4(ImGui_Col_WindowBg.cint, backdrop)
-  const hostFlags = ImGui_WindowFlags_NoDecoration.cint or ImGui_WindowFlags_NoDocking.cint or
-    ImGui_WindowFlags_NoBringToFrontOnFocus.cint or ImGui_WindowFlags_NoNavFocus.cint or
-    ImGui_WindowFlags_NoSavedSettings.cint or ImGui_WindowFlags_NoMove.cint
-  discard igBegin("##dockhost", nil, hostFlags)
-  igPopStyleColor(1)
-  igPopStyleVar(2)
-  let dockId = igGetID_Str("viewSEG.dockspace")
-  ui.windows.dockspace = dockId
-  if not ui.layoutDone:
-    ui.buildLayout(dockId, igGetContentRegionAvail())
-  igPushStyleColor_Vec4(ImGui_Col_Border.cint, backdrop) # ImGui draws splitters in it
-  discard igDockSpace(dockId, ImVec2_c(x: 0, y: 0), 0, nil)
-  igPopStyleColor(1)
-  igEnd()
-
-proc drawSaveLayout(ui: var Ui) =
-  ## The "Save layout" popup: a name, then Save.
-  const id = "Save layout##savelayout"
-  if ui.askLayoutName:
-    igOpenPopup_Str(id, 0)
-    ui.askLayoutName = false
-  centreModal(id)
-  if igBeginPopupModal(id, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
-    ui.marks.markWindow("save layout")
-    igTextUnformatted("A name for the arrangement on screen:", nil)
-    if igIsWindowAppearing(): igSetKeyboardFocusHere(0)
-    igSetNextItemWidth(igGetFontSize() * 18)
-    let entered = igInputText("##name", cast[cstring](addr ui.layoutName[0]),
-      csize_t(ui.layoutName.len), ImGui_InputTextFlags_EnterReturnsTrue.cint, nil, nil)
-    ui.marks.mark("save layout.name")
-    let name = $cast[cstring](addr ui.layoutName[0])
-    let why = layoutNameProblem(name)
-    if why.len > 0 and name.len > 0:
-      igTextColored(vec4(ui.look.theme.roles[rlWarning]), "%s", why.cstring)
-    var taken = false
-    for e in ui.core.layouts:
-      if not e.preset and e.name.toLowerAscii == name.strip.toLowerAscii: taken = true
-    if taken: igTextDisabled("A layout of this name is replaced.")
-    igBeginDisabled(why.len > 0)
-    if (igButton("Save", ImVec2_c(x: 0, y: 0)) or entered) and why.len == 0:
-      ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
-      ui.core.apply Command(kind: ckSaveLayout, layoutName: name)
-      igCloseCurrentPopup()
-    igEndDisabled()
-    ui.marks.mark("save layout.save")
-    igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape, false):
-      igCloseCurrentPopup()
-    igEndPopup()
 
 proc drop(paths: var seq[string]; core: var AppState) =
   ## Opens what was dropped on the window: one file is shown with its folder
@@ -1391,7 +1220,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     canClose: shownAt >= 0, canReopen: shownAt >= 0 and not ui.core.sessions[shownAt].gathered,
     layouts: ui.core.layouts,
     signature: signatureWord(ui.core), pairName: pairNameOf(ui.core),
-    keepsLayouts: ui.keepsLayouts, followLatest: ui.core.settings.files.followLatest,
+    keepsLayouts: ui.layout.keepsLayouts, followLatest: ui.core.settings.files.followLatest,
     agentOn: ui.agent.running, agentSocket: ui.agentSocket,
     prepareNext: ui.core.settings.files.prepareNext,
     shown: {AppWindow.low .. AppWindow.high} - ui.windows.hidden,
@@ -1511,7 +1340,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     var s = ui.core.settings
     s.readout = status.fields
     ui.core.apply Command(kind: ckSettings, settings: s)
-  ui.drawDockSpace()
+  ui.layout.drawDockSpace(ui.windows, ui.look.theme)
   # Each window is drawn when it is shown (the Window menu), after it is
   # brought forward or placed as asked (`beforeDrawing`).
   ui.windows.beforeDrawing(awSeismic) # always shown
@@ -1736,7 +1565,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   if ui.shortcuts.shown != ui.windows.shortcutsOpen:
     ui.windows.shortcutsOpen = ui.shortcuts.shown
     igMarkIniSettingsDirty_Nil()
-  ui.drawSaveLayout()
+  ui.layout.drawSaveLayout(ui.core, ui.marks, ui.look.theme)
   ui.drawDropHint()
   if ui.windows.shows(awJobs):
     ui.windows.beforeDrawing(awJobs)
@@ -1948,26 +1777,6 @@ func simulating(opts: RunOptions; steps: set[StartupStep]): RunOptions =
   result = opts
   result.simulate = steps
 
-proc placement(ui: Ui): WindowPlacement =
-  ## Where the main window is now: its place and size, kept from before
-  ## while it is maximized or full screen.
-  let flags = SDL_GetWindowFlags(ui.window)
-  result = ui.core.settings.window
-  result.maximized = (flags and SDL_WINDOW_MAXIMIZED) != 0
-  if (flags and (SDL_WINDOW_MAXIMIZED or SDL_WINDOW_FULLSCREEN or SDL_WINDOW_MINIMIZED)) == 0:
-    var x, y, w, h: cint
-    if SDL_GetWindowPosition(ui.window, addr x, addr y) and
-        SDL_GetWindowSize(ui.window, addr w, addr h) and w > 0 and h > 0:
-      (result.x, result.y, result.width, result.height) = (x.int, y.int, w.int, h.int)
-
-proc notePlacement(ui: var Ui) =
-  ## Puts where the main window is now in the settings, if it moved.
-  let p = ui.placement
-  if p != ui.core.settings.window:
-    var s = ui.core.settings
-    s.window = p
-    ui.core.apply Command(kind: ckSettings, settings: s)
-
 const SavingShownAfter = initDuration(milliseconds = 150)
   ## a quit that waits this long for the disk says so in the window
 
@@ -2008,37 +1817,6 @@ proc savingFrame(ui: var Ui; window: ptr SDL_Window; opts: RunOptions; frame: in
   igRenderPlatformWindowsDefault(nil, nil)
   discard SDL_GL_MakeCurrent(backupWindow, backupContext)
   discard SDL_GL_SwapWindow(window)
-
-proc noteLayout(ui: var Ui) =
-  ## Tells `core` how the windows are arranged when Dear ImGui says it
-  ## changed (it waits `IniSavingRate` after a change).
-  let io = igGetIO_Nil()
-  if io.WantSaveIniSettings:
-    io.WantSaveIniSettings = false
-    ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
-
-proc arrange(ui: var Ui; text: string) =
-  ## Arranges the windows as Dear ImGui's layout `text` says (which are
-  ## hidden too: `windows`); between frames. Text without the dockspace's
-  ## arrangement leaves the default one to be built; a window it does not
-  ## name is docked beside its neighbours, and after the next frame a
-  ## window it puts off every screen is brought onto the main window's.
-  igClearIniSettings()
-  igLoadIniSettingsFromMemory(text.cstring, csize_t(text.len))
-  ui.layoutDone = "[Docking]" in text and "DockSpace" in text
-  ui.windows.arranged(text, ui.layoutDone)
-  ui.checkPlaces = CheckFrames
-
-proc followLayouts(ui: var Ui) =
-  ## A layout `core` loaded (Window > a preset, Load, Import layout, a project) is shown;
-  ## with --reset-windows, not the one of the project opened at the start.
-  if ui.core.layoutLoads != ui.layoutLoads:
-    ui.layoutLoads = ui.core.layoutLoads
-    if not ui.startReset: ui.arrange(ui.core.loadedLayout.imgui)
-  if ui.startReset and ui.core.projectOpening.len == 0: ui.startReset = false
-  if ui.arrangeNext.isSome:
-    ui.arrange(ui.arrangeNext.get)
-    ui.arrangeNext = none(string)
 
 proc defaultVendorFolders(ctx: PathContext; configDir: string): seq[VendorFolder] =
   ## The paths the vendor loader will check, in search order.
@@ -2090,7 +1868,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
                   else: defaultVendorFolders(ctx, configDir)
     result.core.setVendorFolders(folders, prepare = opts.prepareVendorFolder)
     result.core.setGridFolders(ctx.gridSearchPaths(configDir / GridFolderName))
-    result.keepsLayouts = true
+    result.layout.keep()
   if opts.agentLevel.isSome: result.core.useLiveAgentLevel(opts.agentLevel.get)
   result.look.markFollowed(result.core)
   var names: seq[string] = @[]
@@ -2227,14 +2005,14 @@ proc run*(opts = RunOptions()): int =
       LayoutFileName) else: LoadedLayout()
   if ssProject in opts.simulate: return opts.fail(ssProject, "")
   var ui = initUi(window, opts, loaded, configDir)
-  ui.startReset = opts.resetWindows
+  ui.layout.noteStartReset(opts.resetWindows)
   ui.windows.installHandler() # before a layout is read: it says which windows are hidden
   if place.note.len > 0: ui.core.report(place.severity, "window", place.note)
   for n in leapNotes: ui.core.report(n.severity, "leap seconds", n.text)
-  ui.placed = place.moved # its place now is saved after the first frame
+  ui.layout.notePlaced(place.moved) # its place now is saved after the first frame
   for (severity, text) in last.notes: ui.core.report(severity, "layouts", text)
   if last.found:
-    ui.arrange(last.layout.imgui)
+    ui.layout.arrange(ui.windows, last.layout.imgui)
     ui.core.takeWindows(last.layout.windows)
     ui.core.noteLayoutFile()
   ui.look.setTheme(ui.core)
@@ -2303,7 +2081,7 @@ proc run*(opts = RunOptions()): int =
       elif mainWindowEvent and event.type_field in [SDL_EVENT_WINDOW_MOVED.uint32,
           SDL_EVENT_WINDOW_RESIZED.uint32, SDL_EVENT_WINDOW_MAXIMIZED.uint32,
           SDL_EVENT_WINDOW_RESTORED.uint32]:
-        ui.placed = true
+        ui.layout.notePlaced()
       elif event.type_field == SDL_EVENT_DROP_BEGIN.uint32:
         droppingAtStart = awaitingStart
         ui.dropped.setLen 0
@@ -2400,14 +2178,14 @@ proc run*(opts = RunOptions()): int =
       # Actions change fonts and styles, which ImGui allows only between frames.
       ui.mark "actions"
       ui.onActions(actions)
-      if ui.placed:
-        ui.notePlacement()
-        ui.placed = false
+      if ui.layout.placed:
+        notePlacement(ui.window, ui.core)
+        ui.layout.clearPlaced()
       ui.look.followSettings(ui.core)
       ui.followTitle()
-      ui.offScreenCheck()
-      ui.noteLayout()
-      ui.followLayouts()
+      ui.layout.offScreenCheck(ui.window, ui.core)
+      noteLayout(ui.core)
+      ui.layout.followLayouts(ui.windows, ui.core)
       ui.look.followPreview(ui.core)
       ui.look.applyPicked(ui.core)
 
@@ -2441,7 +2219,7 @@ proc run*(opts = RunOptions()): int =
   ui.auxTrace.stopGpu()
   ui.trace.stopGpu()
   if not openingStart:
-    ui.notePlacement()
+    notePlacement(ui.window, ui.core)
     ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
   # Saves the settings and the layout. A disk slow to write them is waited
   # for (up to `DiskQuitLimit`); past a moment the window says so, and goes

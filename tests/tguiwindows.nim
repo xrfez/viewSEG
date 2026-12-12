@@ -161,6 +161,41 @@ proc menuShots(dir: string) =
   doAssert code == 0 and saved.len == shots.len, "screenshots saved: " & $saved
   echo "tguiwindows: saved ", saved.join(", "), " in ", dir
 
+proc saveLayoutShot(dir: string) =
+  ## Window > Save layout as..., then the dialog.
+  var stage = 0
+  var wait = 0
+  var since = getMonoTime()
+  var saved: seq[string]
+  proc onFrame(f: FrameInfo) =
+    inc wait
+    template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
+    if stage == 0:
+      if wait > 8 and f.markOf("menu.Window").size.x > 0:
+        f.click(f.markOf("menu.Window").centre)
+        next 1
+    elif stage == 1:
+      let item = f.markOf("menu.Save layout as...")
+      if item.size.x > 0:
+        if f.savePng(dir / "save-layout-menu.png"): saved.add "save-layout-menu.png"
+        f.click(item.centre)
+        next 2
+    elif stage == 2:
+      if f.markOf("save layout").size.x > 0:
+        if f.savePng(dir / "save-layout.png"): saved.add "save-layout.png"
+        f.stop()
+    if overdue(wait, 400, since): f.stop()
+  withFixtures fx:
+    let tmp = fx.dir / "shot"
+    let code = run(RunOptions(openPaths: @[fx.surveySegy()], windowSize: (1400, 900),
+      theme: forceDark, persist: true, configDir: some(tmp / "config"),
+      logDir: some(tmp / "logs"), indexCacheDir: some(tmp / "cache"),
+      userThemeDir: some(tmp / "no-user-themes"),
+      assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]),
+      onFrame: onFrame))
+    doAssert code == 0 and saved.len == 2, "save layout shots: " & $saved
+  echo "tguiwindows: saved ", saved.join(", "), " in ", dir
+
 proc main*() =
 
   withFixtures fx:
@@ -385,8 +420,10 @@ proc main*() =
     drive(next, opts)
     echo "tguiwindows: ", next.len, " steps in the second run"
 
-  if getEnv("VIEWSEG_SCREENSHOTS").len > 0 and privateFile("landSegd").len > 0:
+  if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
     createDir(getEnv("VIEWSEG_SCREENSHOTS"))
+    saveLayoutShot(getEnv("VIEWSEG_SCREENSHOTS"))
+  if getEnv("VIEWSEG_SCREENSHOTS").len > 0 and privateFile("landSegd").len > 0:
     menuShots(getEnv("VIEWSEG_SCREENSHOTS"))
 
 when isMainModule:

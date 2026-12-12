@@ -33,6 +33,12 @@ proc startupNamesKept*(): bool =
       discard f.text
       discard f.logFile)
 
+proc layoutModuleHidden*(): bool =
+  ## The layout module and its part stay unnamed through the frontend.
+  not declared(layoutflow) and not declared(LayoutFlow) and
+    not declared(drawDockSpace) and not declared(drawSaveLayout) and
+    not declared(askSave) and not compiles(layoutflow.arrange)
+
 proc simModuleHidden*(): bool =
   ## The test-input module and what it keeps from the frontend's importers stay
   ## unnamed: its part object, its queue routine and the module itself.
