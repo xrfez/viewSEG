@@ -24,7 +24,7 @@ type
     asked: bool ## a question was put for `key` and its answer is not in yet
     taken: bool
 
-proc lookWork(path: string; sink: DestSink): JobWork {.jobMaker: shares.} =
+proc lookWork(path: string; sink: DestSink): JobWork {.jobMaker: shares(sink).} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     let found = fs.fileExists(path) or fs.dirExists(path)

@@ -199,7 +199,7 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool;
   importShotLog(path, map, given, sink, ShotLogMap(), false, newSeq[string]())
 
 proc reparseShotLog*(text: string; map: ShotLogMap;
-    sink: ShotLogSink): JobWork {.jobMaker: shares.} =
+    sink: ShotLogSink): JobWork {.jobMaker: shares(sink).} =
   ## Parses `text`, already read, with `map`, and stages the rows for the shot
   ## table. The file is not opened. Worker-only. A cancel leaves `sink` as it was.
   result = proc (ctx: JobContext) {.gcsafe.} =

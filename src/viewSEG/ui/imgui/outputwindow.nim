@@ -308,7 +308,7 @@ proc visible(ui: OutputUi; n: Node; filt: string): bool =
   for k in n.kids:
     if ui.visible(k, filt): return true
 
-proc listWork(folder: string; note: ListNote; gen: int): JobWork {.jobMaker: shares.} =
+proc listWork(folder: string; note: ListNote; gen: int): JobWork {.jobMaker: shares(note).} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     ctx.setPhase Listing
@@ -337,7 +337,8 @@ proc listWork(folder: string; note: ListNote; gen: int): JobWork {.jobMaker: sha
     note.capped = capped
     note.gen = gen
 
-proc refuseWork(source, dest: string; note: RefuseNote; gen: int): JobWork {.jobMaker: shares.} =
+proc refuseWork(source, dest: string; note: RefuseNote; gen: int): JobWork
+    {.jobMaker: shares(note).} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase Checking
     note.sentence = refuseOutputRoot(source, dest)
@@ -352,7 +353,7 @@ proc setBuf(buf: var openArray[char]; text: string) =
   if n > 0: copyMem(addr buf[0], unsafeAddr text[0], n)
   for i in n ..< buf.len: buf[i] = '\0'
 
-proc importWork(path: string; note: ImportNote; gen: int): JobWork {.jobMaker: shares.} =
+proc importWork(path: string; note: ImportNote; gen: int): JobWork {.jobMaker: shares(note).} =
   ## Reads the start of the file, at most `ImportLimit` + 1 bytes. The file is only
   ## opened to be read.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -1544,7 +1545,7 @@ proc drawTextRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Out
   if why.len > 0: marks.mark("output.text.dim " & why)
 
 proc valuesWork(fp: ptr SeismicFile; path: string; facts: SignatureFacts; edits: FileEdits;
-    e: TextEdit; note: ValuesNote; gen: int): JobWork {.jobMaker: shares.} =
+    e: TextEdit; note: ValuesNote; gen: int): JobWork {.jobMaker: shares(note).} =
   ## Reads the shown file's keys on a job, never on the UI thread.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
@@ -1824,7 +1825,7 @@ proc drawBinaryRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var O
   tip(if why.len > 0: why else: BinaryEditTip)
   if why.len > 0: marks.mark("output.binary.dim " & why)
 
-proc shownWork(fp: ptr SeismicFile; note: ShownNote; gen: int): JobWork {.jobMaker: shares.} =
+proc shownWork(fp: ptr SeismicFile; note: ShownNote; gen: int): JobWork {.jobMaker: shares(note).} =
   ## Reads the shown file's binary header values on a job, never on the UI thread.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:

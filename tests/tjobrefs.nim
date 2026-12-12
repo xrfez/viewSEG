@@ -29,7 +29,8 @@
 ## The guard, from source text alone (`core/jobs.nim`'s `{.jobMaker.}` refuses a maker's
 ## `ref` parameter at compile time; this keeps every maker under it):
 ## - every routine under `src/` that returns a `JobWork` carries `{.jobMaker.}`, but for
-##   `NotMakers`; the ones marked `shares` equal `SharedRefRows`, a list that only shrinks;
+##   `NotMakers`; the ones marked `shares(name)` name the same parameters as
+##   `SharedRefRows`, a list that only shrinks;
 ## - no closure literal is handed to `submit` but as `ClosureSubmits` counts, file by file;
 ## - every `holdRef` call is in `PinnedRefs` with the types it pins, and each pinned sink
 ##   (`PinnedSinks`) is `{.acyclic.}` on its object type, or is in `CyclicSinks`.
@@ -42,12 +43,13 @@
 ##
 ## `maker_with_ref_is_refused` runs `nim check` on makers the compile check refuses (a
 ## `ref` parameter, a `ref` the closure names only through a local, a `ref` in a field's
-## `Option`, a closure, a `shares` mark on a maker that takes no `ref`, a routine that
-## makes no `JobWork`, an unknown mark) and expects each sentence; makers of values,
-## addresses and the `shares` mark pass. Seen to fail, each removed alone in
-## `core/jobs.nim`: the parameter check ("not said: job maker `refWork` takes ...", and
-## `heldWork`, whose closure does not name the parameter), the mark's no-`ref` check
-## (`noShareWork`), the return-type check, the mark-name check.
+## `Option`, a closure, a `shares` name that holds no `ref`, a `ref` parameter `shares`
+## does not name, a `shares` mark that names none, a routine that makes no `JobWork`, an
+## unknown mark) and expects each sentence; makers of values, addresses and a `shares`
+## mark that names its `ref` pass. Seen to fail, each removed alone in `core/jobs.nim`:
+## the parameter check ("not said: job maker `refWork` takes ...", and `heldWork`, whose
+## closure does not name the parameter, and `grownWork`, whose extra `ref` is unnamed),
+## the mark's no-`ref` check (`noShareWork`), the return-type check, the mark-name check.
 
 import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils, times]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
@@ -78,7 +80,11 @@ proc closureWork(ask: proc (): int {.gcsafe.}): JobWork {.jobMaker.} =
 proc heldWork(into: ref int64): JobWork {.jobMaker.} =
   let held = into
   result = proc (ctx: JobContext) {.gcsafe.} = held[] = 1
-proc noShareWork(n: int): JobWork {.jobMaker: shares.} =
+proc noShareWork(n: int): JobWork {.jobMaker: shares(n).} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard n
+proc grownWork(into: ref int64; also: ref int): JobWork {.jobMaker: shares(into).} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard also[]
+proc openShare(n: int): JobWork {.jobMaker: shares.} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard n
 proc count(n: int): int {.jobMaker.} = n
 proc otherWork(n: int): JobWork {.jobMaker: copies.} =
@@ -93,9 +99,11 @@ proc otherWork(n: int): JobWork {.jobMaker: copies.} =
     "job maker `closureWork` takes `ask: proc (): int {.gcsafe.}`, which holds a `ref` at " &
       "`ask (a closure's environment)`",
     "job maker `heldWork` takes `into: ref int64`, which holds a `ref` at `into`",
-    "job maker `noShareWork` is marked `shares` but takes no `ref`: drop the mark",
+    "job maker `noShareWork` marks `n` on `shares` but it holds no `ref`: drop the name",
+    "job maker `grownWork` takes `also: ref int`",
+    "`shares` names the parameters that still hold a `ref`",
     "`jobMaker` is for a proc that returns a `JobWork`",
-    "`jobMaker` takes one mark, `shares`",
+    "`jobMaker` takes one mark, `shares`, naming the ref parameters it still takes",
   ]
 
   # Makers the compile check lets through: values and addresses, and the shares mark.
@@ -110,7 +118,7 @@ proc valueWork(into: ptr int64; facts: Facts; at: ptr Facts; ask: proc (): int {
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = facts.names.len + at.names.len
 proc addressWork(into: ptr int64): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
-proc shareWork(into: ref int64): JobWork {.jobMaker: shares.} =
+proc shareWork(into: ref int64): JobWork {.jobMaker: shares(into).} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
 """
 
@@ -119,31 +127,31 @@ proc shareWork(into: ref int64): JobWork {.jobMaker: shares.} =
     ("core/jobs.nim", "cancelQueued", "takes a queued job's work off its queue to drop it"),
   ]
 
-  # The makers whose work holds a `ref` the UI thread holds too (`{.jobMaker: shares.}`),
-  # with the types it holds. Only shrinks: a maker leaves it when its work is given an
-  # address instead.
+  # The makers whose work holds a `ref` the UI thread holds too, with the parameters
+  # `{.jobMaker: shares(name).}` names, in parameter order. Only shrinks: a name leaves
+  # it when that parameter is given an address instead.
   SharedRefRows = [
-    ("core/destwatch.nim", "lookWork", "DestSink"),
-    ("core/app/shottable.nim", "loadShotTableWork", "ShotTableSink"),
-    ("core/app/shottable.nim", "editShotWork", "ShotEditSink"),
-    ("core/shotlogjobs.nim", "reparseShotLog", "ShotLogSink"),
-    ("core/app/shotimport.nim", "askWork", "ref ShotInput, StoreSink"),
-    ("core/shotselectjobs.nim", "traceMapWork", "ref ShotIndex, ShotTraceSink"),
-    ("core/app/jobcountcommit.nim", "clearWork", "CountSink (the records database's clear)"),
-    ("ui/imgui/outputwindow.nim", "listWork", "ListNote"),
-    ("ui/imgui/outputwindow.nim", "refuseWork", "RefuseNote"),
-    ("ui/imgui/outputwindow.nim", "importWork", "ImportNote"),
-    ("core/outputbatch.nim", "outputBatchWork", "BatchSink"),
-    ("core/namepreviewjobs.nim", "vendorPreviewWork", "VendorPreview"),
-    ("ui/imgui/outputwindow.nim", "valuesWork", "ValuesNote"),
-    ("ui/imgui/outputwindow.nim", "shownWork", "ShownNote"),
-    ("core/recordingkind.nim", "recordingFactsWork", "RecordingSink"),
-    ("core/cutgatherjobs.nim", "cutGatherWork", "CutSink"),
-    ("core/cutgatherjobs.nim", "countHeldWork", "HeldCache"),
-    ("core/shotspsjobs.nim", "spsExportWork", "SpsSink"),
-    ("core/outputjobs.nim", "outputWork", "OutputSink"),
-    ("core/app/jobcountcommit.nim", "addWork", "CountSink, AddFeed, FileAsk"),
-    ("core/app/jobcountcommit.nim", "clearWork", "CountSink, ClearAsk"),
+    ("core/destwatch.nim", "lookWork", "sink"),
+    ("core/app/shottable.nim", "loadShotTableWork", "sink"),
+    ("core/app/shottable.nim", "editShotWork", "sink"),
+    ("core/shotlogjobs.nim", "reparseShotLog", "sink"),
+    ("core/app/shotimport.nim", "askWork", "input sink"),
+    ("core/shotselectjobs.nim", "traceMapWork", "index sink"),
+    ("core/app/jobcountcommit.nim", "clearWork", "sink"),
+    ("ui/imgui/outputwindow.nim", "listWork", "note"),
+    ("ui/imgui/outputwindow.nim", "refuseWork", "note"),
+    ("ui/imgui/outputwindow.nim", "importWork", "note"),
+    ("core/outputbatch.nim", "outputBatchWork", "sink"),
+    ("core/namepreviewjobs.nim", "vendorPreviewWork", "sink"),
+    ("ui/imgui/outputwindow.nim", "valuesWork", "note"),
+    ("ui/imgui/outputwindow.nim", "shownWork", "note"),
+    ("core/recordingkind.nim", "recordingFactsWork", "sink"),
+    ("core/cutgatherjobs.nim", "cutGatherWork", "sink"),
+    ("core/cutgatherjobs.nim", "countHeldWork", "cache"),
+    ("core/shotspsjobs.nim", "spsExportWork", "sink"),
+    ("core/outputjobs.nim", "outputWork", "sink"),
+    ("core/app/jobcountcommit.nim", "addWork", "feed ask sink"),
+    ("core/app/jobcountcommit.nim", "clearWork", "ask sink"),
   ]
 
   # The files that hand a closure literal straight to `submit`, with how many: its
@@ -198,10 +206,29 @@ func codeOf(line: string): string =
     if c == '"': quoted = not quoted
     elif c == '#' and not quoted: return line[0 ..< i]
 
-func makers(text: string): seq[tuple[name, mark: string]] =
+func shareOf(head: string): tuple[mark, names: string] =
+  ## The `jobMaker` mark of a routine's head, and the parameter names `shares` lists.
+  ## ("", "") is the plain pragma; ("none", "") is none.
+  let at = head.find("{.jobMaker")
+  if at < 0: return ("none", "")
+  let after = head[at + "{.jobMaker".len .. ^1]
+  if after.len == 0 or after[0] != ':': return ("", "")
+  let rest = after[1 .. ^1].strip
+  if rest.startsWith("shares("):
+    let close = rest.find(')')
+    let inside = if close < 0: "" else: rest["shares(".len ..< close]
+    var names: seq[string] = @[]
+    for part in inside.split(','):
+      let n = part.strip
+      if n.len > 0: names.add n
+    return ("shares", names.join(" "))
+  (rest.split({'.', '}', ' ', ',', '('})[0], "")
+
+func makers(text: string): seq[tuple[name, mark, names: string]] =
   ## The routines of `text` that return a `JobWork`, with their `jobMaker` mark: "" for
-  ## the plain pragma, "none" for none. A head runs from `proc`/`func` and a name to the
-  ## line that ends in `=` (or a forward declaration's last line).
+  ## the plain pragma, "none" for none, and the names a `shares` mark lists. A head runs
+  ## from `proc`/`func` and a name to the line that ends in `=` (or a forward
+  ## declaration's last line).
   let lines = text.splitLines
   for i, line in lines:
     let s = line.strip
@@ -221,13 +248,8 @@ func makers(text: string): seq[tuple[name, mark: string]] =
         if code.endsWith("=") or (j > i and code.len == 0): break
         inc j
       if "): JobWork" in head:
-        let at = head.find("{.jobMaker")
-        let mark =
-          if at < 0: "none"
-          elif head[at + "{.jobMaker".len] == ':':
-            head[at + "{.jobMaker:".len .. ^1].strip.split({'.', '}', ' ', ','})[0]
-          else: ""
-        result.add (name, mark)
+        let (mark, names) = shareOf(head)
+        result.add (name, mark, names)
 
 func callArgs(text: string; at: int): string =
   ## The text between the parenthesis that opens at `at` and the one that closes it.
@@ -302,19 +324,33 @@ func listProblems(what: string; found, listed: openArray[(string, string)]): seq
     else: result.add f[0] & ": `" & f[1] & "` is new on " & what & ", which only shrinks"
   for r in rest: result.add r[0] & ": `" & r[1] & "` is listed on " & what & ": take it off"
 
+func shareProblems(found, listed: openArray[(string, string, string)]): seq[string] =
+  ## `found` against `listed` (file, maker, parameter names), as multisets.
+  var rest = @listed
+  for f in found:
+    let i = rest.find(f)
+    if i >= 0: rest.delete(i)
+    else:
+      result.add f[0] & ": `" & f[1] & "` shares `" & f[2] &
+        "`, not a row of SharedRefRows (which only shrinks)"
+  for r in rest:
+    result.add r[0] & ": `" & r[1] & "` sharing `" & r[2] &
+      "` is listed on SharedRefRows: take it off"
+
 func makerProblems(files: openArray[(string, string)]): seq[string] =
   ## Every routine returning a `JobWork` carries `{.jobMaker.}` (or is in `NotMakers`), and
-  ## the ones marked `shares` equal `SharedRefRows`.
-  var shares, bare: seq[(string, string)] = @[]
+  ## the parameters a `shares` mark names equal `SharedRefRows`.
+  var shares: seq[(string, string, string)] = @[]
+  var bare: seq[(string, string)] = @[]
   for (file, text) in files:
-    for (name, mark) in makers(text):
+    for (name, mark, names) in makers(text):
       case mark
       of "none": bare.add (file, name)
-      of "shares": shares.add (file, name)
+      of "shares": shares.add (file, name, names)
       else: discard
   result = listProblems("the routines that return a JobWork without {.jobMaker.} (NotMakers)",
     bare, NotMakers.mapIt((it[0], it[1])))
-  result.add listProblems("SharedRefRows", shares, SharedRefRows.mapIt((it[0], it[1])))
+  result.add shareProblems(shares, SharedRefRows)
 
 func submitProblems(files: openArray[(string, string)]): seq[string] =
   ## The closure literals handed to `submit` are as many, file by file, as `ClosureSubmits`.
@@ -443,9 +479,17 @@ proc main*() =
 
   block shared_maker:
     let shared = makerProblems(@[("core/x.nim",
-      "proc bWork(s: S): JobWork {.jobMaker: shares.} =\n")])
-    doAssert shared.anyIt("`bWork` is new on SharedRefRows" in it), $shared
-    doAssert makerProblems([]).anyIt("`lookWork` is listed on SharedRefRows: take it off" in it)
+      "proc bWork(s: S): JobWork {.jobMaker: shares(s).} =\n")])
+    doAssert shared.anyIt("`bWork` shares `s`" in it), $shared
+    doAssert makerProblems([]).anyIt(
+      "`lookWork` sharing `sink` is listed on SharedRefRows: take it off" in it)
+    var files = sources()
+    for f in files.mitems:
+      if f[0] == "core/destwatch.nim":
+        f[1] = f[1].replace("{.jobMaker: shares(sink).}",
+          "{.jobMaker: shares(sink, extra).}")
+    let grown = makerProblems(files)
+    doAssert grown.anyIt("shares `sink extra`" in it), $grown
 
   block closure_submitted:
     let literal = "  id = jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =\n    discard)\n"

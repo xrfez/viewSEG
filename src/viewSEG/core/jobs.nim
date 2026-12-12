@@ -68,8 +68,9 @@
 ## closure is moved to that thread and destroyed there, so it must not share
 ## a `ref` with the UI thread: it is given values and addresses, and the procs
 ## that make it carry `jobMaker`, which refuses a parameter whose type holds a
-## `ref`. A maker that still shares one is marked `{.jobMaker: shares.}` and
-## named on the one list in `tests/tjobrefs.nim` that only shrinks. Work that hands
+## `ref`. A maker that still shares one names it on `{.jobMaker: shares(name).}`,
+## and those names are the one list in `tests/tjobrefs.nim` that only shrinks.
+## Work that hands
 ## objects to the UI thread calls `clearCycleRoots` before it posts them; the
 ## runner calls it after every job (`core/threads`, "Handing objects to
 ## another thread").
@@ -287,12 +288,28 @@ macro checkJobParam(maker: static string; param: typed) =
       "a `ref` the UI thread also holds. Take a `ptr` (`addr x[]`) and pin `x` with " &
       "`holdRef` until the job's work is back.", param)
 
-macro checkJobMark(maker, mark: static string; params: varargs[typed]) =
-  if not params.anyIt(it.refIn.len > 0):
-    error("job maker `" & maker & "` is marked `" & mark & "` but takes no `ref`: drop " &
-      "the mark, and its row of the list in tests/tjobrefs.nim", params)
+macro checkJobShares(maker, allowed: static string; params: varargs[typed]) =
+  ## Each name of `allowed` is a parameter, and that parameter holds a `ref`.
+  var want: seq[string] = @[]
+  for part in allowed.split(' '):
+    if part.len > 0: want.add part
+  var seen: seq[string] = @[]
+  for p in params:
+    let n = p.strVal.nimIdentNormalize
+    var named = false
+    for w in want:
+      if w.nimIdentNormalize == n: named = true
+    if named:
+      seen.add n
+      if p.refIn.len == 0:
+        error("job maker `" & maker & "` marks `" & p.strVal &
+          "` on `shares` but it holds no `ref`: drop the name", p)
+  for w in want:
+    if w.nimIdentNormalize notin seen:
+      error("job maker `" & maker & "` marks `" & w &
+        "` on `shares` but has no such parameter", params)
 
-proc jobMakerChecks(def: NimNode; mark: string): NimNode =
+proc jobMakerChecks(def: NimNode; allowed: seq[string]): NimNode =
   def.expectKind {nnkProcDef, nnkFuncDef}
   if not def.params[0].eqIdent"JobWork":
     error("`jobMaker` is for a proc that returns a `JobWork`", def.params[0])
@@ -300,13 +317,16 @@ proc jobMakerChecks(def: NimNode; mark: string): NimNode =
   let maker = $def.name
   let checks = newStmtList()
   var params: seq[NimNode] = @[]
+  var permitted: seq[string] = @[]
+  for a in allowed: permitted.add a.nimIdentNormalize
   for defs in def.params[1..^1]:
     for name in defs[0..^3]:
       params.add copyNimTree(name)
-      if mark != "shares":
+      if name.strVal.nimIdentNormalize notin permitted:
         checks.add newCall(bindSym"checkJobParam", newLit(maker), copyNimTree(name))
-  if mark.len > 0:
-    checks.add newCall(bindSym"checkJobMark", newLit(maker), newLit(mark)).add(params)
+  if allowed.len > 0:
+    checks.add newCall(bindSym"checkJobShares", newLit(maker),
+      newLit(allowed.join(" "))).add(params)
   if def.body.kind != nnkEmpty and checks.len > 0:
     var body = def.body
     if body.kind != nnkStmtList: body = newStmtList(body)
@@ -325,22 +345,36 @@ macro jobMaker*(def: untyped): untyped =
   ## until the work is back. A `ptr` is not walked. The error names the parameter and where
   ## in its type the `ref` is. Every maker under `src/` carries it (`tests/tjobrefs.nim`).
   ##
-  ## `{.jobMaker: shares.}` lets through a maker whose work still holds a `ref` the UI
-  ## thread holds. It is on `SharedRefRows` in `tests/tjobrefs.nim`, a list that only
-  ## shrinks, and is refused once the maker takes no `ref`.
+  ## `{.jobMaker: shares(name).}` lets through the named parameters, whose types still
+  ## hold a `ref` the UI thread holds. Those names are `SharedRefRows` in
+  ## `tests/tjobrefs.nim`, a list that only shrinks. A parameter not named there is
+  ## refused, and so is a name that is not a parameter or holds no `ref`.
   runnableExamples:
     proc sizeWork(path: string; into: ptr int64): JobWork {.jobMaker.} =
       result = proc (ctx: JobContext) {.gcsafe.} = into[] = path.len
     doAssert not compiles(block:
       proc bad(into: ref int64): JobWork {.jobMaker.} =
         result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1)
-  jobMakerChecks(def, "")
+  jobMakerChecks(def, @[])
+
+proc shareNames(mark: NimNode): seq[string] =
+  ## The parameter names of `{.jobMaker: shares(name).}`.
+  if mark.kind == nnkCall and mark[0].kind == nnkIdent and mark[0].eqIdent"shares":
+    if mark.len == 1:
+      error("`shares` names the parameters that still hold a `ref`", mark)
+    for i in 1 ..< mark.len:
+      if mark[i].kind != nnkIdent:
+        error("`shares` names parameters", mark[i])
+      result.add mark[i].strVal
+  elif mark.kind == nnkIdent and mark.eqIdent"shares":
+    error("`shares` names the parameters that still hold a `ref`", mark)
+  else:
+    error("`jobMaker` takes one mark, `shares`, naming the ref parameters it still takes",
+      mark)
 
 macro jobMaker*(mark, def: untyped): untyped =
-  ## `{.jobMaker: shares.}`: see the other `jobMaker`.
-  if not mark.eqIdent"shares":
-    error("`jobMaker` takes one mark, `shares`", mark)
-  jobMakerChecks(def, "shares")
+  ## `{.jobMaker: shares(name).}`: see the other `jobMaker`.
+  jobMakerChecks(def, shareNames(mark))
 
 var jobHook: Atomic[pointer] # a `JobHook`; nil for none (the program)
 

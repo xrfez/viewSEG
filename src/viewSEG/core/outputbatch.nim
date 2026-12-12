@@ -893,7 +893,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
     discard ctx.progress(int64(doneFiles) * BatchScale, int64(count) * BatchScale)
 
 proc outputBatchWork*(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile];
-    sink: BatchSink): JobWork {.jobMaker: shares.} =
+    sink: BatchSink): JobWork {.jobMaker: shares(sink).} =
   ## Writes each of `ask.items` in order, on a job thread (`outputBatchSpec`).
   ## A file in `openFiles` whose path is that item's source is written as it
   ## stands, edits included, and is not closed here; every other file is

@@ -18,7 +18,7 @@ proc spsExportSpec*(dest: string): JobSpec =
     userWrite: true)
 
 proc spsExportWork*(view: ShotView; opts: ShotSpsOptions; dest: string;
-    sink: SpsSink): JobWork {.jobMaker: shares.} =
+    sink: SpsSink): JobWork {.jobMaker: shares(sink).} =
   ## Writes `view` to the new file `dest` on a job thread (submit it with
   ## `spsExportSpec`). `sink.result` is set before the job returns; its `error`
   ## is empty when the file was written. `view` is a copy: edits made while the

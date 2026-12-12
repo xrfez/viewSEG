@@ -479,7 +479,7 @@ func keysJoined(f: SeismicFile): bool =
     if groups.card > 0: return true
 
 proc recordingFactsWork*(file: ptr SeismicFile; source: string; dtMs: float64;
-    reg: VendorRegistry; sink: RecordingSink): JobWork {.jobMaker: shares.} =
+    reg: VendorRegistry; sink: RecordingSink): JobWork {.jobMaker: shares(sink).} =
   ## Describes `file` on a job thread (`file` stays open until the job ends).
   ## `sink.facts` and `sink.ownKeys` are set when it finishes; a cancel leaves them unset.
   result = proc (ctx: JobContext) {.gcsafe.} =

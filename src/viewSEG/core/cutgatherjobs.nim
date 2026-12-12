@@ -1136,7 +1136,8 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     raise
 
 proc cutGatherWork*(file: ptr SeismicFile; source, dest: string; shots: CutShots;
-    opts: CutOptions; sink: CutSink; openPaths: seq[string] = @[]): JobWork {.jobMaker: shares.} =
+    opts: CutOptions; sink: CutSink; openPaths: seq[string] = @[]): JobWork
+    {.jobMaker: shares(sink).} =
   ## Cuts `file` at `shots` into `dest` on a job thread (submit it with
   ## `cutGatherSpec`; `file` stays open until the job ends). `sink.result` is
   ## set before the job returns, fails or is cancelled. A cancel is looked for
@@ -1255,7 +1256,7 @@ proc countFrom(ctx: JobContext; span: SliceSpan; shots: CutShots; opts: CutOptio
   result.outside = kept.outside
 
 proc countHeldWork(file: ptr SeismicFile; source: string; shots: CutShots; opts: CutOptions;
-    cache: HeldCache; cacheKey: string; into: ptr HeldCount): JobWork {.jobMaker: shares.} =
+    cache: HeldCache; cacheKey: string; into: ptr HeldCount): JobWork {.jobMaker: shares(cache).} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       var made: HeldCache = nil

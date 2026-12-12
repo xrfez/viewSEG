@@ -236,7 +236,7 @@ proc clearOnWorker(ctx: JobContext; clear: JobCountClear;
     if not result.applied and result.why.len == 0: result.why = e.msg
 
 proc addWork*(kind: string; generation, shotRevision: int64; mixed: bool; feed: AddFeed;
-    ask: FileAsk; sink: CountSink): JobWork {.jobMaker: shares.} =
+    ask: FileAsk; sink: CountSink): JobWork {.jobMaker: shares(feed, ask, sink).} =
   ## The job that runs `runAdd` against a test ask. The sink is filled before the
   ## job ends. Locals, not the parameters: a closure that names a parameter sees
   ## it cleared once this proc returns.
@@ -260,7 +260,7 @@ proc addWork*(kind: string; generation, shotRevision: int64; mixed: bool; feed: 
     box.run = run
 
 proc clearWork*(clear: JobCountClear; ask: ClearAsk;
-    sink: CountSink): JobWork {.jobMaker: shares.} =
+    sink: CountSink): JobWork {.jobMaker: shares(ask, sink).} =
   ## The job that runs `runClear` against a test ask.
   let clearing = clear
   let asking = ask
@@ -276,7 +276,7 @@ proc clearWork*(clear: JobCountClear; ask: ClearAsk;
     box.run = run
 
 proc clearWork*(clear: JobCountClear; access: RecordsAccess;
-    sink: CountSink): JobWork {.jobMaker: shares.} =
+    sink: CountSink): JobWork {.jobMaker: shares(sink).} =
   ## The job that runs `runClear` against the records database.
   result = proc (ctx: JobContext) {.gcsafe.} =
     sink.run = clearOnWorker(ctx, clear, access)
