@@ -12,7 +12,7 @@
 ## lies under the mouse in the plot (or its coordinates on the map); files
 ## and folders dropped on the window are opened;
 ## `-d:imguiDemo` adds the Dear ImGui demo window. The look comes from a theme file
-## (`view/theme`, `style`, `fonts`); the shell services (dialogs, system theme,
+## (`view/theme`, `style`, `fonts`), kept in `lookstate`; the shell services (dialogs, system theme,
 ## icon, tray) are in `shell`, DPI handling in `dpi`, the chrome in `chrome`,
 ## the frames the OS draws around the windows in `frames`.
 ##
@@ -57,7 +57,7 @@ import curveplot as curveplotui
 import ../../view/[breakbars, breakpaint, editwait, jobstatus, missingwords, outputwords, plotink,
   qualitywords, vibfolderwords]
 import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey, dpi,
-    filelist, fonts,
+    filelist,
     importdb,
     frames,
     genpreview,
@@ -73,7 +73,7 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   placement, references,
   recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
-import mainwindow, startup
+import lookstate, mainwindow, startup
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
@@ -118,15 +118,6 @@ type
   Ui = object
     ## The frontend's own state between frames.
     window: ptr SDL_Window
-    choice: ThemeChoice
-    system: SystemTheme
-    themes: seq[ThemeFile]                     ## the theme files found, user's first
-    selected: string                           ## the chosen theme file's name; "" follows the system
-    theme: Theme
-    scale: float32
-    fontDirs: seq[string]
-    fonts: Fonts
-    messages: Messages                         ## the frontend's messages, on their way to the log
     core: AppState                             ## the application state
     trace: TracePanelUi                        ## the main panel's plot window
     auxTrace: TracePanelUi                     ## the Aux window's plot (its own panel)
@@ -183,15 +174,9 @@ type
     dog: FrameWatchdog
     slow: SlowFrameDigest
     marks: Marks
-    pendingTheme: Option[string]               ## picked in the menu, applied after the frame
-    previewWanted: Option[string]
-      ## the theme the pointer rests on in View > Theme ("" for Follow system),
-      ## drawn after the frame until the submenu closes (`followPreview`)
-    previewing: bool ## `theme` is a preview of `previewName`
-    previewName: string
-    beforePreview: Theme ## the theme the preview replaced, to go back to
-    previewKept: bool ## the preview ends with a pick of another theme
-    appliedTheme: string ## the settings' theme last followed
+    look: Look
+      ## the theme drawn with, its fonts and the display scale, kept by
+      ## `lookstate` (View > Theme, a preview, the system's mode)
     layoutLoads: int ## the core's `layoutLoads` last followed
     startReset: bool ## --reset-windows: the start's project does not arrange the windows
     layoutName: array[MaxLayoutName + 1, char] ## the name typed in "Save layout"
@@ -831,126 +816,9 @@ proc setAgentControl*(frame: FrameInfo; on: bool) =
 
 # ------------------------------------------------------------------ themes --
 
-proc themeDirs(userDir: string; assetDirs: openArray[string]): seq[string] =
-  result = @[userDir]
-  for d in assetDirs:
-    result.add d / "themes"
-
-proc pickTheme(ui: var Ui): Theme =
-  ## The theme to draw with now: the selected file, else the default file for
-  ## the system's (or the forced) mode, else the built-in theme.
-  ## A theme named but found nowhere (one viewSEG no longer ships, such as
-  ## Retro 82 and Ristretto, or a file since removed) gives way to Follow
-  ## system, said once, and the settings follow the system from then on.
-  let mode = resolveTheme(ui.choice, ui.system)
-  var path = ""
-  var listed = -1
-  proc find(ui: Ui; wanted: string; path: var string; listed: var int) =
-    for i, f in ui.themes:
-      if f.name == wanted: (path, listed) = (f.path, i)
-    if path.len == 0 and fileExists(wanted):
-      path = wanted
-  if ui.selected.len > 0:
-    find(ui, ui.selected, path, listed)
-    if path.len == 0:
-      const NoLongerShipped = ["retro-82", "ristretto"] # their licences do not allow it
-      ui.messages.add "The theme `" & ui.selected & "` is not here" &
-        (if ui.selected in NoLongerShipped: " (it no longer comes with viewSEG)" else: "") &
-        ": following the system's theme instead. Its colors.toml in your themes folder " &
-        "(viewSEG --paths) brings it back.", mlInfo
-      if ui.core.settings.theme == ui.selected:
-        var s = ui.core.settings
-        s.theme = ""
-        ui.core.apply Command(kind: ckSettings, settings: s)
-        ui.appliedTheme = ""
-      ui.selected = ""
-  if ui.selected.len == 0:
-    find(ui, DefaultThemeNames[mode], path, listed)
-  if path.len == 0:
-    result = builtinTheme(mode)
-  elif listed >= 0 and themeStamp(path) == ui.themes[listed].stamp:
-    # As read at start, so a pick parses nothing on the UI thread; a file
-    # changed since (being edited) is read again below.
-    result = ui.themes[listed].theme
-    for p in ui.themes[listed].problems:
-      ui.messages.add p, mlWarning
-  else:
-    var problems: seq[string] = @[]
-    result = loadTheme(path, mode, problems) # at most `MaxThemeBytes`
-    for p in problems:
-      ui.messages.add p, mlWarning
-  ui.messages.add "Theme: " & result.name & " (" &
-    (if path.len > 0: path else: "built in") & ")"
-
-proc restyle(ui: var Ui) =
-  ## The theme on every widget and on the frames the OS draws around the
-  ## windows (a theme set, a preview, a new display scale).
-  applyStyle(ui.theme, ui.scale)
-  dressWindows(lookOf(ui.theme))
-
 proc say(ui: var Ui; text: string; level = mlInfo) =
   ## Puts one of the frontend's own messages in the log.
   ui.core.report(severityOf(level), "", text)
-
-proc flushMessages(ui: var Ui) =
-  ## Moves what the theme and the fonts said into the log.
-  for m in ui.messages.items:
-    ui.say(m.text, m.level)
-  ui.messages.items.setLen 0
-
-proc setTheme(ui: var Ui) =
-  ## Loads the theme `pickTheme` names, with its fonts, and restyles.
-  ui.theme = ui.pickTheme()
-  ui.previewing = false # what is set now replaces a preview
-  ui.fonts.load(ui.theme, ui.fontDirs, ui.messages)
-  ui.flushMessages()
-  ui.restyle()
-
-proc followPreview(ui: var Ui) =
-  ## Draws the theme View > Theme's pointer rests on, from the file as read
-  ## at start (no message: its problems are said when it is picked), or
-  ## goes back to the theme before once the submenu closes without a pick
-  ## of another. Between frames: fonts and styles change.
-  if ui.previewWanted.isSome:
-    let name = ui.previewWanted.get
-    if not ui.previewing or name != ui.previewName:
-      let wanted = if name.len > 0: name
-                   else: DefaultThemeNames[resolveTheme(ui.choice, ui.system)]
-      for f in ui.themes:
-        if f.name == wanted:
-          if not ui.previewing: (ui.beforePreview, ui.previewKept) = (ui.theme, false)
-          (ui.previewing, ui.previewName, ui.theme) = (true, name, f.theme)
-          ui.fonts.load(ui.theme, ui.fontDirs, ui.messages)
-          ui.flushMessages()
-          ui.restyle()
-  elif ui.previewing:
-    ui.previewing = false
-    if not ui.previewKept:
-      ui.theme = ui.beforePreview
-      ui.fonts.load(ui.theme, ui.fontDirs, ui.messages)
-      ui.flushMessages()
-      ui.restyle()
-    ui.previewKept = false
-
-proc chooseTheme(ui: var Ui; name: string) =
-  ## Makes theme file `name` ("" follows the system) the settings' theme;
-  ## `followSettings` applies it after the frame.
-  var s = ui.core.settings
-  s.theme = name
-  ui.core.apply Command(kind: ckSettings, settings: s)
-
-proc toggleTheme(ui: var Ui) =
-  ## Switches to the default theme of the other mode.
-  let other = if ui.theme.mode == tmDark: tmLight else: tmDark
-  ui.chooseTheme(DefaultThemeNames[other])
-
-proc followSettings(ui: var Ui) =
-  ## A theme the settings name now (the menu, an import, a reset) is
-  ## applied after this frame.
-  let wanted = ui.core.settings.theme
-  if wanted != ui.appliedTheme:
-    ui.appliedTheme = wanted
-    if wanted != ui.selected: ui.pendingTheme = some(wanted)
 
 # ------------------------------------------------------------------- tray --
 
@@ -1137,11 +1005,7 @@ proc onShellEvent(ui: var Ui; ev: ShellEvent) =
     ui.say($ev.dialog & ": the dialog could not be shown: " & ev.error & hint, mlError)
   of seThemeChanged:
     ui.say("System theme: " & $ev.theme)
-    ui.system = ev.theme
-    if ui.selected.len == 0 and resolveTheme(ui.choice, ev.theme) != ui.theme.mode:
-      ui.setTheme()
-    else:
-      dressWindows(lookOf(ui.theme)) # SDL has just set the title bars to the system's mode
+    ui.look.systemChanged(ui.core, ev.theme)
   of seTray:
     case ev.action
     of taShow:
@@ -1349,7 +1213,7 @@ proc onActions(ui: var Ui; actions: set[MenuAction]) =
       if ui.project.shown: ui.project.shown = false else: ui.project.open()
     of maCloseProject: ui.core.apply Command(kind: ckCloseProject)
     of maQuit: ui.requestQuit()
-    of maToggleTheme: ui.toggleTheme()
+    of maToggleTheme: ui.look.toggleTheme(ui.core)
     of maExportSettings:
       let dir = ui.core.settingsFile.parentDir
       ui.ask(dkExportSettings,
@@ -1431,7 +1295,7 @@ proc drawDockSpace(ui: var Ui) =
   ## The dockspace over the rest of the main window, on the backdrop colour,
   ## with a gap around and between the panels (the splitters).
   let vp = igGetMainViewport()
-  let backdrop = vec4(ui.theme.roles[rlBackdrop])
+  let backdrop = vec4(ui.look.theme.roles[rlBackdrop])
   let gap = igGetStyle().DockingSeparatorSize
   igSetNextWindowPos(vp.WorkPos, 0, ImVec2_c(x: 0, y: 0))
   igSetNextWindowSize(vp.WorkSize, 0)
@@ -1472,7 +1336,7 @@ proc drawSaveLayout(ui: var Ui) =
     let name = $cast[cstring](addr ui.layoutName[0])
     let why = layoutNameProblem(name)
     if why.len > 0 and name.len > 0:
-      igTextColored(vec4(ui.theme.roles[rlWarning]), "%s", why.cstring)
+      igTextColored(vec4(ui.look.theme.roles[rlWarning]), "%s", why.cstring)
     var taken = false
     for e in ui.core.layouts:
       if not e.preset and e.name.toLowerAscii == name.strip.toLowerAscii: taken = true
@@ -1517,8 +1381,8 @@ proc drawDropHint(ui: Ui) =
   let dl = igGetForegroundDrawList_ViewportPtr(vp)
   let a = vp.WorkPos
   let b = ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x, y: vp.WorkPos.y + vp.WorkSize.y)
-  ImDrawList_AddRectFilled(dl, a, b, u32(withAlpha(ui.theme.roles[rlAccent], 40)), 0, 0)
-  ImDrawList_AddRect(dl, a, b, u32(ui.theme.roles[rlAccent]), 0, 4, 0) # 4 pixels thick
+  ImDrawList_AddRectFilled(dl, a, b, u32(withAlpha(ui.look.theme.roles[rlAccent], 40)), 0, 0)
+  ImDrawList_AddRect(dl, a, b, u32(ui.look.theme.roles[rlAccent]), 0, 4, 0) # 4 pixels thick
   let text = "Drop to open: a folder lists its files; a seismic file is shown, its folder " &
     "listed; survey files (SPS, P1) are loaded into the survey"
   let ts = igCalcTextSize(text.cstring, nil, false, -1)
@@ -1526,8 +1390,8 @@ proc drawDropHint(ui: Ui) =
   let pad = igGetStyle().FramePadding
   ImDrawList_AddRectFilled(dl, ImVec2_c(x: at.x - 2 * pad.x, y: at.y - 2 * pad.y),
     ImVec2_c(x: at.x + ts.x + 2 * pad.x, y: at.y + ts.y + 2 * pad.y),
-    u32(ui.theme.roles[rlPopup]), igGetStyle().FrameRounding, 0)
-  ImDrawList_AddText_Vec2(dl, at, u32(ui.theme.roles[rlText]), text.cstring, nil)
+    u32(ui.look.theme.roles[rlPopup]), igGetStyle().FrameRounding, 0)
+  ImDrawList_AddText_Vec2(dl, at, u32(ui.look.theme.roles[rlText]), text.cstring, nil)
 
 proc drawNotices(ui: var Ui) =
   ## The notices of background jobs that ended, each for `noticeSeconds`, in
@@ -1547,7 +1411,7 @@ proc drawNotices(ui: var Ui) =
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x - pad.x,
     y: vp.WorkPos.y + vp.WorkSize.y - pad.y), ImGui_Cond_Always.cint, ImVec2_c(x: 1, y: 1))
   igSetNextWindowViewport(vp.ID)
-  igPushStyleColor_Vec4(ImGui_Col_WindowBg.cint, vec4(ui.theme.roles[rlPopup]))
+  igPushStyleColor_Vec4(ImGui_Col_WindowBg.cint, vec4(ui.look.theme.roles[rlPopup]))
   const flags = ImGui_WindowFlags_NoDecoration.cint or ImGui_WindowFlags_AlwaysAutoResize.cint or
     ImGui_WindowFlags_NoSavedSettings.cint or ImGui_WindowFlags_NoFocusOnAppearing.cint or
     ImGui_WindowFlags_NoNav.cint or ImGui_WindowFlags_NoDocking.cint
@@ -1556,7 +1420,8 @@ proc drawNotices(ui: var Ui) =
     for (n, _) in kept:
       let level = levelOf(n.severity)
       let icon = if level == mlError: IconError else: IconCheck
-      let colour = if level == mlError: ui.theme.roles[rlError] else: ui.theme.roles[rlInfo]
+      let colour = if level == mlError: ui.look.theme.roles[rlError]
+                   else: ui.look.theme.roles[rlInfo]
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(colour))
       igTextUnformatted(icon.cstring, nil)
       igPopStyleColor(1)
@@ -1600,8 +1465,8 @@ proc drawAux(ui: var Ui) =
   if not ui.windows.shows(awAux) or k < 0: return
   ui.windows.beforeDrawing(awAux)
   let before = ui.marks.len
-  var aux = ui.auxTrace.drawTracePanel(auxId, ui.core, ui.core.panels[k].id, ui.theme,
-    ui.fonts, ui.marks)
+  var aux = ui.auxTrace.drawTracePanel(auxId, ui.core, ui.core.panels[k].id, ui.look.theme,
+    ui.look.fonts, ui.marks)
   for i in before ..< ui.marks.len:
     if ui.marks[i][0].startsWith("plot."): ui.marks[i][0] = "aux." & ui.marks[i][0].substr(5)
   if aux.pick.found or aux.pick.inside:
@@ -1662,8 +1527,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     edited: not e.isEmpty, editedName: (if shownAt >= 0: ui.core.sessions[shownAt].name
     else: ""),
     editsWait: (if shownAt >= 0: ui.core.editsWaitTip(ui.core.sessions[shownAt].path) else: ""),
-        memoryShown: ui.memory.shown, themes: ui.themes, theme: ui.selected,
-    follows: DefaultThemeNames[resolveTheme(ui.choice, ui.system)],
+        memoryShown: ui.memory.shown, themes: ui.look.themes, theme: ui.look.selected,
+    follows: DefaultThemeNames[resolveTheme(ui.look.choice, ui.look.system)],
     recent: ui.core.settings.recentFiles, recentFolders: ui.core.settings.recentFolders,
     canClose: shownAt >= 0, canReopen: shownAt >= 0 and not ui.core.sessions[shownAt].gathered,
     layouts: ui.core.layouts,
@@ -1723,20 +1588,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   if menu.loadLayout.len > 0:
     ui.core.apply Command(kind: ckLoadLayout, docPath: menu.loadLayout)
   result = menu.actions
-  if menu.pickedTheme and menu.theme != ui.selected:
-    ui.chooseTheme(menu.theme) # the settings' theme
-    # Applied between frames (fonts and styles change), also when the
-    # settings named it already (a theme given at start by name).
-    ui.pendingTheme = some(menu.theme)
-  # Resting on an entry previews it until the submenu closes; a pick of
-  # another theme replaces it (`setTheme`), any other pick goes back.
-  if menu.pickedTheme:
-    ui.previewKept = menu.theme != ui.selected
-    ui.previewWanted = none(string)
-  elif not menu.themeMenu.open:
-    ui.previewWanted = none(string)
-  elif menu.themeMenu.rests:
-    ui.previewWanted = some(menu.themeMenu.rested)
+  ui.look.followMenu(ui.core, menu)
   if menu.openRecent.len > 0:
     ui.core.apply Command(kind: ckShowFile, panel: MainPanel, path: menu.openRecent,
       listFolder: true)
@@ -1748,7 +1600,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     s.recentFolders.setLen 0
     ui.core.apply Command(kind: ckSettings, settings: s)
   let p = ui.core.project
-  let bar = drawToolbar(ui.theme, ui.marks, menuInput, ProjectBar(
+  let bar = drawToolbar(ui.look.theme, ui.marks, menuInput, ProjectBar(
     open: ui.core.inProject, name: p.doc.name, path: p.dir, readOnly: p.readOnly,
     dataFolders: p.doc.data.len, surveyFiles: p.doc.survey.len))
   result.incl bar.actions
@@ -1777,8 +1629,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     let source = ses.gatherSource(hovered - ses.base)
     if source.len > 0: fromFile = "Source file: " & source.extractFilename
   # The readout is last frame's pick: the bar is drawn before the plot.
-  let status = drawStatusBar(ui.fonts, ui.theme,
-    ChromeInfo(themeName: ui.theme.name, scale: ui.scale, agent: AgentSign(
+  let status = drawStatusBar(ui.look.fonts, ui.look.theme,
+    ChromeInfo(themeName: ui.look.theme.name, scale: ui.look.scale, agent: AgentSign(
       on: ui.agent.running, clients: ui.agent.clients, names: ui.agent.clientNames,
       socket: ui.agent.path, lastCall: ui.agent.lastCall, level: ui.core.agentLevel,
       asks: ui.core.openAsks.len,
@@ -1805,7 +1657,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   # Each window is drawn when it is shown (the Window menu), after it is
   # brought forward or placed as asked (`beforeDrawing`).
   ui.windows.beforeDrawing(awSeismic) # always shown
-  var plot = ui.trace.drawTracePanel(plotId, ui.core, MainPanel, ui.theme, ui.fonts,
+  var plot = ui.trace.drawTracePanel(plotId, ui.core, MainPanel, ui.look.theme, ui.look.fonts,
     ui.marks)
   result.incl plot.actions
   ui.pick = plot.pick
@@ -1829,7 +1681,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   var files = FileListOutput()
   if ui.windows.shows(awFiles):
     ui.windows.beforeDrawing(awFiles)
-    files = ui.files.drawFileList(filesTitle, ui.core, ui.theme, ui.marks)
+    files = ui.files.drawFileList(filesTitle, ui.core, ui.look.theme, ui.marks)
   result.incl files.actions
   if files.needCatalog: ui.core.needCrsCatalog()
   if files.crsCode.len > 0: ui.core.chooseWaitingCrs(files.crsCode)
@@ -1855,7 +1707,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply move c
   if ui.windows.shows(awRecords):
     ui.windows.beforeDrawing(awRecords)
-    var records = ui.records.drawRecordList(recordsTitle, ui.core, MainPanel, ui.theme,
+    var records = ui.records.drawRecordList(recordsTitle, ui.core, MainPanel, ui.look.theme,
       ui.marks)
     for c in records.commands.mitems:
       ui.core.apply move c
@@ -1889,7 +1741,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     if folderQc.closed: ui.windows.hide(awVibFolder)
   if ui.windows.shows(awOutput):
     ui.windows.beforeDrawing(awOutput)
-    var written = ui.output.drawOutput(outputTitle, ui.core, ui.fonts, ui.theme, ui.marks)
+    var written = ui.output.drawOutput(outputTitle, ui.core, ui.look.fonts, ui.look.theme, ui.marks)
     for c in written.commands.mitems:
       ui.core.apply move c
     if written.askSource: ui.ask(dkOutputSource, written.askAt, explicit = true)
@@ -1900,7 +1752,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.windows.beforeDrawing(awHeaders)
     # The pick is this frame's: the plot is drawn first.
     var headers = ui.headers.drawHeaders(headersTitle, ui.core,
-      (if ui.pick.inside: ui.pick.at.tMs else: NaN), ui.pick.inside, ui.fonts, ui.theme,
+      (if ui.pick.inside: ui.pick.at.tMs else: NaN), ui.pick.inside, ui.look.fonts, ui.look.theme,
       ui.marks)
     for c in headers.commands.mitems:
       ui.core.apply move c
@@ -1911,7 +1763,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     # A layout saved before the map came names no map: it joins the Headers
     # window's place (`beforeDrawing`, as any window a layout does not know).
     ui.windows.beforeDrawing(awMap)
-    var map = ui.map.drawMap(mapId, ui.core, ui.theme, ui.marks)
+    var map = ui.map.drawMap(mapId, ui.core, ui.look.theme, ui.marks)
     ui.mapCursor = map.cursor
     if map.needCatalog: ui.core.needCrsCatalog()
     if map.addUnderlay: ui.ask(dkAddUnderlay)
@@ -1923,11 +1775,11 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   # The live spectrum panel (it works only while on screen) and the FFT windows.
   if ui.windows.shows(awSpectrum): ui.windows.beforeDrawing(awSpectrum)
   var spectra = SpectraOutput()
-  ui.spectra.drawLive(ui.core, ui.windows.shows(awSpectrum), ui.theme, ui.marks, spectra)
+  ui.spectra.drawLive(ui.core, ui.windows.shows(awSpectrum), ui.look.theme, ui.marks, spectra)
   ui.windows.closeClicked() # the title bars' close buttons, as the Window menu's unticking
-  ui.spectra.drawFfts(ui.core, ui.theme, ui.scale, ui.marks, spectra)
+  ui.spectra.drawFfts(ui.core, ui.look.theme, ui.look.scale, ui.marks, spectra)
   var plotWins = PlotWindowsOutput()
-  ui.plotWins.drawPlotWindows(ui.core, ui.theme, ui.scale, ui.marks, plotWins)
+  ui.plotWins.drawPlotWindows(ui.core, ui.look.theme, ui.look.scale, ui.marks, plotWins)
   for n in plotWins.notes: ui.say(n, mlWarning)
   for c in plotWins.commands.mitems:
     ui.core.apply move c
@@ -1937,13 +1789,13 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   if spectra.bringForward: ui.windows.bringForward(awSpectrum)
   for c in spectra.commands.mitems:
     ui.core.apply move c
-  var join = ui.join.drawJoin(joinTitle, ui.core, ui.theme, ui.marks)
+  var join = ui.join.drawJoin(joinTitle, ui.core, ui.look.theme, ui.marks)
   if join.stopImport: discard ui.core.jobs.cancel(ui.core.joinUnderWay.job)
   for c in join.commands.mitems:
     ui.core.apply move c
   if ui.windows.shows(awShotLog):
     ui.windows.beforeDrawing(awShotLog)
-    var shotLog = ui.shotLog.drawShotLog(shotLogTitle, ui.core, ui.theme, ui.marks)
+    var shotLog = ui.shotLog.drawShotLog(shotLogTitle, ui.core, ui.look.theme, ui.marks)
     for c in shotLog.mitems:
       ui.core.apply move c
     let spsAsk = ui.shotLog.spsAsked()
@@ -1955,7 +1807,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     var ruled = ui.rules.drawRules(rulesTitle, ui.core, ui.marks)
     for c in ruled.mitems:
       ui.core.apply move c
-  var memory = ui.memory.drawMemory(memoryTitle, ui.core, ui.theme, ui.marks)
+  var memory = ui.memory.drawMemory(memoryTitle, ui.core, ui.look.theme, ui.marks)
   for c in memory.commands.mitems:
     ui.core.apply move c
   var projectDbs = ui.projectDbs.drawProjectDbs(projectDbsTitle, ui.core, ui.marks)
@@ -1963,14 +1815,14 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   if projectDbs.deleteKey.len > 0: ui.core.deleteProjectDb(projectDbs.deleteKey)
   let refsTitle = IconReference & "  Reference archive (" & referenceArchiveTitle(ui.core) &
     ")###refs"
-  var refs = ui.refs.drawReferences(refsTitle, ui.core, ui.theme, ui.marks)
+  var refs = ui.refs.drawReferences(refsTitle, ui.core, ui.look.theme, ui.marks)
   for c in refs.commands.mitems:
     ui.core.apply move c
-  for c in ui.refs.drawRefViews(ui.core, ui.theme, ui.scale, ui.marks):
+  for c in ui.refs.drawRefViews(ui.core, ui.look.theme, ui.look.scale, ui.marks):
     ui.core.apply c
-  for c in ui.compare.drawCompare(ui.core, ui.theme, ui.scale, ui.marks):
+  for c in ui.compare.drawCompare(ui.core, ui.look.theme, ui.look.scale, ui.marks):
     ui.core.apply c
-  var project = ui.project.drawProjectWindows(projectTitle, newProjectTitle, ui.core, ui.theme,
+  var project = ui.project.drawProjectWindows(projectTitle, newProjectTitle, ui.core, ui.look.theme,
     ui.marks)
   for c in project.commands.mitems:
     ui.core.apply move c
@@ -1990,7 +1842,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply c
   for c in drawShotQuestion(ui.core.shotImportQuestion, ui.marks):
     ui.core.apply c
-  for c in drawImportMap(ui.importMap, ui.core.shotImportMapping, ui.theme, ui.marks):
+  for c in drawImportMap(ui.importMap, ui.core.shotImportMapping, ui.look.theme, ui.marks):
     ui.core.apply c
   for c in ui.importDb.drawImportDb(ui.marks):
     ui.core.apply c
@@ -2003,15 +1855,15 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
     let folder = if i >= 0: ui.core.sessions[i].path.parentDir & DirSep else: ""
     ui.ask(dkJoinFiles, folder)
-  var reopen = ui.reopen.drawReopen(ui.theme, ui.marks)
+  var reopen = ui.reopen.drawReopen(ui.look.theme, ui.marks)
   for c in reopen.mitems:
     ui.core.apply move c
-  ui.about.drawAbout(ui.theme, ui.marks)
-  for c in ui.leap.drawLeap(ui.core, ui.theme, ui.marks):
+  ui.about.drawAbout(ui.look.theme, ui.marks)
+  for c in ui.leap.drawLeap(ui.core, ui.look.theme, ui.marks):
     ui.core.apply c
   ui.core.watchRecording(ui.cut.shown)
   ui.core.watchVendorFields()
-  var cut = ui.cut.drawCut(ui.core, ui.theme, ui.marks)
+  var cut = ui.cut.drawCut(ui.core, ui.look.theme, ui.marks)
   for c in cut.commands.mitems:
     ui.core.apply move c
   if cut.askFolder: ui.ask(dkCutDest, cut.askAt, explicit = true)
@@ -2019,8 +1871,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   if cut.askFile: ui.askOpenFile()
   if ui.windows.shortcutsOpen and not ui.shortcuts.shown:
     ui.shortcuts.shown = true
-  ui.shortcuts.drawShortcuts(ui.theme, ui.marks)
-  var settingsCmds = ui.settingsWin.drawSettingsWindow(ui.core, ui.theme, ui.marks)
+  ui.shortcuts.drawShortcuts(ui.look.theme, ui.marks)
+  var settingsCmds = ui.settingsWin.drawSettingsWindow(ui.core, ui.look.theme, ui.marks)
   for c in settingsCmds.mitems:
     ui.core.apply move c
   if ui.shortcuts.shown != ui.windows.shortcutsOpen:
@@ -2030,7 +1882,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   ui.drawDropHint()
   if ui.windows.shows(awJobs):
     ui.windows.beforeDrawing(awJobs)
-    var jobs = drawJobs(jobsTitle, ui.core, ui.theme, ui.marks)
+    var jobs = drawJobs(jobsTitle, ui.core, ui.look.theme, ui.marks)
     for c in jobs.commands.mitems:
       ui.core.apply move c
   let asks = ui.core.openAsks
@@ -2042,7 +1894,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     else: ui.windows.bringForward(awMessages)
   if ui.windows.shows(awMessages):
     ui.windows.beforeDrawing(awMessages)
-    let log = ui.logView.draw(ui.core.log, messagesTitle, ui.theme, ui.core.settings.messages,
+    let log = ui.logView.draw(ui.core.log, messagesTitle, ui.look.theme, ui.core.settings.messages,
       asks, ui.marks)
     if log.changed:
       var s = ui.core.settings
@@ -2167,7 +2019,7 @@ proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
     return Shot(error: "the strip lies outside what the plot shows now (positions " &
       $ask.firstPos & " to " & $ask.lastPos & ", " & $ask.loMs & " to " & $ask.hiMs &
       " ms): change its view (command view) to show it")
-  let ink = plotInk(ui.theme, layer.display)
+  let ink = plotInk(ui.look.theme, layer.display)
   # the overlay's scale (the font's, as `drawBreakMarks` takes it) in the image's pixels
   let scale = max(1'f32, igGetFontSize() / 15) * igGetIO_Nil().DisplayFramebufferScale.x
   let g = breakGeometry(breaks, ui.core.panels[k].shown, ui.core.panels[k].layout, view,
@@ -2286,13 +2138,13 @@ proc savingFrame(ui: var Ui; window: ptr SDL_Window; opts: RunOptions; frame: in
   var w, h: cint
   discard SDL_GetWindowSizeInPixels(window, addr w, addr h)
   glViewport(0, 0, w, h)
-  let bg = ui.theme.roles[rlBackdrop]
+  let bg = ui.look.theme.roles[rlBackdrop]
   glClearColor(bg.r.float32 / 255, bg.g.float32 / 255, bg.b.float32 / 255, 1)
   glClear(GL_COLOR_BUFFER_BIT)
   ImGui_Impl_OpenGL3_RenderDrawData(igGetDrawData())
   if opts.onFrame != nil:
-    opts.onFrame(FrameInfo(index: frame, width: w.int, height: h.int, theme: ui.theme,
-      scale: ui.scale, ui: addr ui))
+    opts.onFrame(FrameInfo(index: frame, width: w.int, height: h.int, theme: ui.look.theme,
+      scale: ui.look.scale, ui: addr ui))
   let (backupWindow, backupContext) = (SDL_GL_GetCurrentWindow(), SDL_GL_GetCurrentContext())
   igUpdatePlatformWindows()
   igRenderPlatformWindowsDefault(nil, nil)
@@ -2360,8 +2212,8 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     selected.setLen selected.len - ThemeExt.len
   let indexCache = if opts.indexCacheDir.isSome: opts.indexCacheDir.get
                    else: ctx.cacheDir / "index"
-  result = Ui(window: window, choice: choice, system: systemTheme(), selected: selected,
-    themes: themeFiles(themeDirs(userThemes, assets)), scale: windowScale(window),
+  result = Ui(window: window,
+    look: initLook(choice, systemTheme(), selected, userThemes, assets, windowScale(window)),
     core: initAppState(indexCache = indexCache), pick: noPick(), dog: initFrameWatchdog(),
     slow: initSlowFrameDigest(), echoing: isatty(stdout), running: true,
     agentSocket: opts.agentSocket, dialogs: opts.dialogs, trayAllowed: opts.tray,
@@ -2382,12 +2234,10 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     result.core.setGridFolders(ctx.gridSearchPaths(configDir / GridFolderName))
     result.keepsLayouts = true
   if opts.agentLevel.isSome: result.core.useLiveAgentLevel(opts.agentLevel.get)
-  result.appliedTheme = result.core.settings.theme
+  result.look.markFollowed(result.core)
   var names: seq[string] = @[]
-  for f in result.themes: names.add f.name
+  for f in result.look.themes: names.add f.name
   result.core.offerThemes(names)
-  for d in assets:
-    result.fontDirs.add d / "fonts"
   if assets.len == 0:
     result.say("No assets folder found next to the program; using the built-in theme " &
       "and font.", mlWarning)
@@ -2529,7 +2379,7 @@ proc run*(opts = RunOptions()): int =
     ui.arrange(last.layout.imgui)
     ui.core.takeWindows(last.layout.windows)
     ui.core.noteLayoutFile()
-  ui.setTheme()
+  ui.look.setTheme(ui.core)
   when defined(windows):
     ui.say(framesNote(windowsVersionNow()))
   if opts.tray:
@@ -2622,9 +2472,7 @@ proc run*(opts = RunOptions()): int =
           mainWindowEvent:
         let scale = windowScale(window)
         refreshIcons() # the title bar's and taskbar's icons at the new size
-        if scale != ui.scale:
-          ui.scale = scale
-          ui.restyle()
+        if ui.look.rescale(scale):
           ui.say("Display scale: " & $int(round(scale * 100)) & " %")
     if awaitingStart and not droppingAtStart:
       ui.core.openStartupProject(opts.project, opts.projectBy, startPaths)
@@ -2671,7 +2519,7 @@ proc run*(opts = RunOptions()): int =
       var w, h: cint
       discard SDL_GetWindowSizeInPixels(window, addr w, addr h)
       glViewport(0, 0, w, h)
-      let bg = ui.theme.roles[rlBackdrop]
+      let bg = ui.look.theme.roles[rlBackdrop]
       glClearColor(bg.r.float32 / 255, bg.g.float32 / 255, bg.b.float32 / 255, 1)
       glClear(GL_COLOR_BUFFER_BIT)
       ImGui_Impl_OpenGL3_RenderDrawData(igGetDrawData())
@@ -2679,8 +2527,8 @@ proc run*(opts = RunOptions()): int =
       ui.agent.serve(ui.core, awake)
       if opts.onFrame != nil:
         ui.mark("test hook", idle = true) # not the program's own work
-        opts.onFrame(FrameInfo(index: frame, width: w.int, height: h.int, theme: ui.theme,
-          scale: ui.scale, ui: addr ui))
+        opts.onFrame(FrameInfo(index: frame, width: w.int, height: h.int, theme: ui.look.theme,
+          scale: ui.look.scale, ui: addr ui))
       ui.mark "viewports"
       if (io.ConfigFlags and ImGui_ConfigFlags_ViewportsEnable.cint) != 0:
         # Viewport windows switch the GL context; restore the main one.
@@ -2697,16 +2545,13 @@ proc run*(opts = RunOptions()): int =
       if ui.placed:
         ui.notePlacement()
         ui.placed = false
-      ui.followSettings()
+      ui.look.followSettings(ui.core)
       ui.followTitle()
       ui.offScreenCheck()
       ui.noteLayout()
       ui.followLayouts()
-      ui.followPreview()
-      if ui.pendingTheme.isSome:
-        ui.selected = ui.pendingTheme.get
-        ui.pendingTheme = none(string)
-        ui.setTheme()
+      ui.look.followPreview(ui.core)
+      ui.look.applyPicked(ui.core)
 
       inc frame
       if opts.maxFrames > 0 and frame >= opts.maxFrames:

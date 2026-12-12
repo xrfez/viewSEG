@@ -23,7 +23,8 @@
 ## back for a qualifier left out, `theScanSeesEveryForm` says "not seen: if
 ## p.fileExists". With every `flock` failure returned not locked and
 ## `failure` empty, `aLockTheKernelCannotTakeIsSaid` waited out the wait and
-## reported an empty failure ("empty failure").
+## reported an empty failure ("empty failure"). With `ui/imgui/lookstate.nim`
+## off `PastTheSeam`, the scan names its `fileExists` (the theme chosen).
 ## Assuming an absent lock file is available makes the ENOLCK probe report it can open.
 ## Tracking creation on ordinary locking reports a new file on the untracked call.
 ## Reopening an exclusively created lock file leaves the original descriptor open.
@@ -68,7 +69,8 @@ const
     ("view/theme.nim", "dirExists walkDir getFileInfo readBuffer open",
       "theme files (64 KiB at most): at start, and when chosen and changed since; a database " &
       "file is refused first (`fs.refuseDbFile`)"),
-    ("ui/imgui/app.nim", "fileExists", "the theme chosen"),
+    ("ui/imgui/app.nim", "fileExists", "the theme named at start: a path given with `.toml`"),
+    ("ui/imgui/lookstate.nim", "fileExists", "the theme chosen"),
     ("ui/imgui/startup.nim", "createDir writeFile",
       "the start-up failure's log, before any window"),
     ("ui/imgui/fonts.nim", "fileExists readFile", "the bundled fonts, at start"),

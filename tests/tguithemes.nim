@@ -26,10 +26,12 @@
 ## (the built-in theme and a warning), "messages about retro-82" held a
 ## warning and the settings kept retro-82; with the entries in file order, "Catppuccin Latte (light) is
 ## listed among the dark ones"; with no swatch drawn, "White's swatch: 0
-## white pixels".
+## white pixels"; with a light theme's preview not restyled (`followPreview`
+## restyling dark themes only), "the menu bar is not White's".
 ##
 ## `VIEWSEG_SCREENSHOTS=<dir>` also saves the menu open (themes-menu.png)
-## and previewing Tokyo Night (themes-preview.png) there.
+## and previewing Tokyo Night (themes-preview.png) and White
+## (themes-preview-light.png) there.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -172,6 +174,12 @@ proc main*() =
       doAssert f.core.settings.theme == "", "a preview changed the settings"
       f.shot("themes-preview.png"))
     rest("white", "White")
+    step("White drawn", noop, proc (f: FrameInfo): bool =
+      result = true
+      let bar = f.markOf("menu.View")
+      doAssert distance(f.readPixel(int(bar.pos.x) - 4, int(bar.pos.y) + 2),
+        themeOf("white").roles[rlBar]) <= 2, "the menu bar is not White's"
+      f.shot("themes-preview-light.png"))
     step("Escape: back to Everforest Dark", proc (f: FrameInfo) =
       f.pressKey(skEscape, true)
       f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
