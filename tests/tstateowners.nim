@@ -82,6 +82,9 @@
 ## `export flows/base except ignore` ("a flow module's path was exported"). With the modules of
 ## `core/flows/` not measured, a routine of `MaxLines` lines there was listed nowhere
 ## (`flowCheckerCatchesViolations`: "a flow's long routine was not measured").
+## Dropping the pair that lets `core/app/relaunch` import `core/app/lifecycle` failed
+## `importsPointDown`: "core/app/relaunch imports core/app/lifecycle". Likewise
+## `core/app/leaveask`, `core/app/defaultproject` and `core/app/surveywork`.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
