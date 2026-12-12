@@ -41,6 +41,8 @@
 ## same: `write_owner_dropped` holds it at "writing", drops the owner's sink and lets the
 ## job end. Seen to fail: the pin removed, "the state did not hold the write's sink while
 ## it wrote"; on the maker as it was (given the sink's `ref`), "the write holds its sink".
+## The phase hold waits on the gate alone. Seen to fail: that wait removed, `batch_replaced`
+## ("the running output batch was not asked to stop"): the job had ended before cancel.
 ## The window's five notes (the list, the
 ## destination check, the import, the values and the shown file's binary values) are private
 ## to the window: their pins are held by the guard below (each `holdRef` removed alone:
@@ -106,10 +108,11 @@
 ## line of `refAt` removed, "not said: job maker `stepsWork` takes `steps: Steps`" (the
 ## shape is then one the check does not know).
 ##
-## The waits are `Patience` (`utils/waiting`): the gate that holds a job, and the project
-## a test waits to see opened.
+## A job is held at its phase until the gate opens (`holdPhase`). A time-out there let the
+## job end before cancel under load (`batch_replaced`: the job was already done). `Patience`
+## (`utils/waiting`) is what a test waits to see a project opened.
 
-import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils]
+import std/[atomics, importutils, os, osproc, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, outputjobs, project, reportrun,
   shotlog, shotlogjobs, sigtypes, state, vendormaps, vibfolderconf, vibfolderjobs, vibfolderqc,
@@ -595,8 +598,7 @@ proc holdPhase(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: 
   if back or phase.len == 0 or not arm.load: return
   arm.store(false)
   seen.store(seen.load + 1)
-  let deadline = getMonoTime() + Patience
-  while not gate.isOpen and getMonoTime() < deadline:
+  while not gate.isOpen:
     sleep 1
 
 proc ended(jobs: Jobs; id: JobId): bool =
