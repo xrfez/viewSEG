@@ -1,0 +1,142 @@
+## Starting the program: the steps that can fail, the message a failed step shows
+## (`failureText`, saved in `<logs>/startup-failure.log`) and the claim on the data
+## folder that refuses a second copy (`claimInstance`). Nothing here needs the
+## window or the frontend's state: `ui/imgui/app` reports a failure with these.
+
+import std/[sequtils, strutils, times, os, wordwrap]
+import sdl3_nim
+import ../../core/filesystem
+
+const
+  failureLogName* = "startup-failure.log" ## in the log folder; the last failure only
+
+type
+  StartupStep* = enum
+    ## The steps of starting the program, in order.
+    ssVideo = "start SDL's video subsystem"
+    ssWindow = "create the main window"
+    ssGlContext = "create an OpenGL 3.3 core context"
+    ssGlFunctions = "load the OpenGL functions"
+    ssImguiSdl = "start Dear ImGui's SDL3 backend"
+    ssImguiGl = "start Dear ImGui's OpenGL 3 backend"
+    ssProject = "open a startup project"
+
+  StartupFailure* = object
+    ## Why the program could not start.
+    step*: StartupStep
+    reason*: string  ## the project or library error; "" when there was no detail
+    text*: string    ## the whole message shown to the user
+    logFile*: string ## the unwrapped message's log file; "" if logging failed
+
+  FailureHook* = proc (failure: StartupFailure) {.closure.}
+
+func hint*(step: StartupStep): string =
+  ## The advice a failed `step` adds to its message; "" when there is none.
+  case step
+  of ssVideo:
+    "No display was found, or SDL has no video driver for it."
+  of ssWindow:
+    "The display did not accept a new window."
+  of ssGlContext, ssGlFunctions:
+    "viewSEG needs OpenGL 3.3. The graphics driver may be missing or too old: " &
+      "update it, or use a computer whose graphics support OpenGL 3.3."
+  of ssImguiSdl, ssImguiGl:
+    "The graphics driver did not accept the display code."
+  of ssProject:
+    ""
+
+func failureText*(step: StartupStep; reason, logFile: string): string =
+  ## The message a start-up failure shows: what failed, the library's words,
+  ## a hint, and where the details are kept.
+  result = "viewSEG cannot start: it could not " & $step & "."
+  if reason.len > 0:
+    result.add "\n\n" & reason
+  let advice = hint(step)
+  if advice.len > 0:
+    result.add "\n\n" & advice
+  if logFile.len > 0:
+    result.add "\n\nThis message is saved in " & logFile
+
+proc writeFailureLog*(dir, text: string): string =
+  ## Writes `text`, dated, to `dir/startup-failure.log`; the file's path, or ""
+  ## when it cannot be written.
+  result = dir / failureLogName
+  try:
+    createDir(dir)
+    writeFile(result, now().format("yyyy-MM-dd HH:mm:ss") & "\n" & text & "\n")
+  except OSError, IOError:
+    result = ""
+
+proc toStderr*(text: string) =
+  ## Writes `text` as a line on stderr if it can. A failed write raises, and a
+  ## program started from the desktop (on Windows, say) may have no usable
+  ## stderr.
+  try:
+    stderr.writeLine "viewSEG: ", text
+  except IOError:
+    discard
+
+const InstanceLockName* = "instance.lock"
+  ## The file in the user's data folder (`configDir`) a window start locks.
+  ## Not `.lock`: that name is a project's lock.
+
+const AlreadyRunningText* = "viewSEG is already running."
+  ## The one sentence a second start on the same data folder says.
+
+type
+  InstanceClaim* = enum
+    icStarted        ## this copy may open the window
+    icAlreadyRunning ## another copy holds the data folder's lock
+
+var heldInstanceLocks: seq[FileLock] = @[]
+
+proc claimInstance*(folder: string): InstanceClaim {.raises: [].} =
+  ## Takes the lock `lockFile` already uses, waiting not at all, on
+  ## `folder / InstanceLockName`, and holds it until this process ends.
+  ## `icAlreadyRunning` only when another copy holds that lock (`failure`
+  ## empty). An empty folder, or a lock that could not be taken for another
+  ## reason, is `icStarted`: the start goes on.
+  if folder.len == 0: return icStarted
+  try:
+    fs.createDir(folder)
+  except OSError, IOError:
+    return icStarted
+  let lock = fs.lockFile(folder / InstanceLockName, initDuration())
+  if lock.locked:
+    heldInstanceLocks.add lock
+    return icStarted
+  if lock.failure.len == 0: return icAlreadyRunning
+  icStarted
+
+proc releaseInstance*() {.raises: [].} =
+  ## Lets go the data folder's lock `claimInstance` took, at the end of a quit
+  ## after which this copy starts its new copy (a project change): the new
+  ## copy takes it.
+  for l in heldInstanceLocks.mitems: fs.unlock(l)
+  heldInstanceLocks.setLen 0
+
+proc sayAlreadyRunning*(instead: proc (text: string) {.closure, raises: [].} = nil): int
+    {.raises: [].} =
+  ## Says `AlreadyRunningText` on stderr and in the same message box a start
+  ## that cannot open a window uses. `instead` stands in for the box. Returns
+  ## the exit code, 1. A failed write or a missing box does not raise.
+  toStderr AlreadyRunningText
+  if instead != nil:
+    instead(AlreadyRunningText)
+  elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG cannot start",
+      AlreadyRunningText.cstring, nil):
+    toStderr "no message box either: " & $SDL_GetError()
+  1
+
+proc wrapStartupDialog*(text: string; window: ptr SDL_Window): string =
+  ## `text` with its lines wrapped to the width of the display `window` is on (the
+  ## primary one when it has none), for a message box that has no wrapping of its own.
+  var display = SDL_GetDisplayForWindow(window)
+  if display == 0: display = SDL_GetPrimaryDisplay()
+  var bounds: SDL_Rect
+  let columns = if SDL_GetDisplayUsableBounds(display, addr bounds):
+      # Leave room for the native dialog's margins and wide glyphs.
+      let scale = max(1'f32, SDL_GetDisplayContentScale(display))
+      clamp(int(bounds.w.float32 / scale / 24), 8, 64)
+    else: 60
+  result = text.splitLines().mapIt(it.wrapWords(columns)).join("\n")

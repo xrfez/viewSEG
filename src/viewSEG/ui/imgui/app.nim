@@ -39,7 +39,7 @@
 ## and `run` is not called. In release builds a failed Dear ImGui check is
 ## logged instead of aborting (`asserts`).
 
-import std/[atomics, math, options, os, sequtils, strutils, terminal, times, wordwrap]
+import std/[atomics, math, options, os, sequtils, strutils, terminal, times]
 import asserts # before imguin: Nim keys its cache of imguin's C++ objects on the
                # C flags in force when imguin is compiled, and this adds one
 import sdl3_nim
@@ -73,15 +73,16 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   placement, references,
   recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
+import mainwindow, startup
 
+export startup except hint, writeFailureLog, toStderr, wrapStartupDialog
 export ThemeChoice, theme, messages, ImguiCheck, tracepanel, mapwindow, AppWindow, DialogKind,
   SpectraUi, readoutOf
 
 const
   glslVersion = "#version 330"
-  defaultSize = (1280, 800)               ## the first window size at 100 %
-  plotId = "plot"                         ## the main plot window's ImGui ID: "###plot"
-  mapId = "map"                           ## the map window's ImGui ID: "###map"
+  plotId = "plot"     ## the main plot window's ImGui ID: "###plot"
+  mapId = "map"       ## the map window's ImGui ID: "###map"
   headersTitle = IconTable & "  Headers###headers"
   messagesTitle = IconLog & "  Messages###Messages"
   filesTitle = IconList & "  Files###files"
@@ -98,9 +99,8 @@ const
   projectDbsTitle = IconRecords & "  Project databases###projectdbs"
   projectTitle = IconProject & "  Project###project"
   newProjectTitle = IconProject & "  New project###newproject"
-  noticeSeconds = 5.0                     ## how long a notice stays on screen
-  CheckFrames = 8                         ## frames after a layout's arrival to look for windows off screen
-  failureLogName* = "startup-failure.log" ## in the log folder; the last failure only
+  noticeSeconds = 5.0 ## how long a notice stays on screen
+  CheckFrames = 8     ## frames after a layout's arrival to look for windows off screen
 
 var stopAsked: Atomic[bool] ## Ctrl+C was pressed in the console (`RunOptions.tray`)
 
@@ -226,25 +226,6 @@ type
     ui: ptr Ui
 
   FrameHook* = proc (frame: FrameInfo) {.closure.}
-
-  StartupStep* = enum
-    ## The steps of starting the program, in order.
-    ssVideo = "start SDL's video subsystem"
-    ssWindow = "create the main window"
-    ssGlContext = "create an OpenGL 3.3 core context"
-    ssGlFunctions = "load the OpenGL functions"
-    ssImguiSdl = "start Dear ImGui's SDL3 backend"
-    ssImguiGl = "start Dear ImGui's OpenGL 3 backend"
-    ssProject = "open a startup project"
-
-  StartupFailure* = object
-    ## Why the program could not start.
-    step*: StartupStep
-    reason*: string  ## the project or library error; "" when there was no detail
-    text*: string    ## the whole message shown to the user
-    logFile*: string ## the unwrapped message's log file; "" if logging failed
-
-  FailureHook* = proc (failure: StartupFailure) {.closure.}
 
   DialogHook* = proc (kind: DialogKind; location: string): seq[string] {.closure.}
     ## Stands for the system's file dialogs (tests): given the dialog asked
@@ -2075,114 +2056,6 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     igShowDemoWindow(nil)
     ImPlot_ShowDemoWindow(nil)
 
-func hint(step: StartupStep): string =
-  case step
-  of ssVideo:
-    "No display was found, or SDL has no video driver for it."
-  of ssWindow:
-    "The display did not accept a new window."
-  of ssGlContext, ssGlFunctions:
-    "viewSEG needs OpenGL 3.3. The graphics driver may be missing or too old: " &
-      "update it, or use a computer whose graphics support OpenGL 3.3."
-  of ssImguiSdl, ssImguiGl:
-    "The graphics driver did not accept the display code."
-  of ssProject:
-    ""
-
-func failureText*(step: StartupStep; reason, logFile: string): string =
-  ## The message a start-up failure shows: what failed, the library's words,
-  ## a hint, and where the details are kept.
-  result = "viewSEG cannot start: it could not " & $step & "."
-  if reason.len > 0:
-    result.add "\n\n" & reason
-  let advice = hint(step)
-  if advice.len > 0:
-    result.add "\n\n" & advice
-  if logFile.len > 0:
-    result.add "\n\nThis message is saved in " & logFile
-
-proc writeFailureLog(dir, text: string): string =
-  ## Writes `text`, dated, to `dir/startup-failure.log`; the file's path, or ""
-  ## when it cannot be written.
-  result = dir / failureLogName
-  try:
-    createDir(dir)
-    writeFile(result, now().format("yyyy-MM-dd HH:mm:ss") & "\n" & text & "\n")
-  except OSError, IOError:
-    result = ""
-
-proc toStderr(text: string) =
-  ## Writes `text` as a line on stderr if it can. A failed write raises, and a
-  ## program started from the desktop (on Windows, say) may have no usable
-  ## stderr.
-  try:
-    stderr.writeLine "viewSEG: ", text
-  except IOError:
-    discard
-
-const InstanceLockName* = "instance.lock"
-  ## The file in the user's data folder (`configDir`) a window start locks.
-  ## Not `.lock`: that name is a project's lock.
-
-const AlreadyRunningText* = "viewSEG is already running."
-  ## The one sentence a second start on the same data folder says.
-
-type
-  InstanceClaim* = enum
-    icStarted        ## this copy may open the window
-    icAlreadyRunning ## another copy holds the data folder's lock
-
-var heldInstanceLocks: seq[FileLock] = @[]
-
-proc claimInstance*(folder: string): InstanceClaim {.raises: [].} =
-  ## Takes the lock `lockFile` already uses, waiting not at all, on
-  ## `folder / InstanceLockName`, and holds it until this process ends.
-  ## `icAlreadyRunning` only when another copy holds that lock (`failure`
-  ## empty). An empty folder, or a lock that could not be taken for another
-  ## reason, is `icStarted`: the start goes on.
-  if folder.len == 0: return icStarted
-  try:
-    fs.createDir(folder)
-  except OSError, IOError:
-    return icStarted
-  let lock = fs.lockFile(folder / InstanceLockName, initDuration())
-  if lock.locked:
-    heldInstanceLocks.add lock
-    return icStarted
-  if lock.failure.len == 0: return icAlreadyRunning
-  icStarted
-
-proc releaseInstance*() {.raises: [].} =
-  ## Lets go the data folder's lock `claimInstance` took, at the end of a quit
-  ## after which this copy starts its new copy (a project change): the new
-  ## copy takes it.
-  for l in heldInstanceLocks.mitems: fs.unlock(l)
-  heldInstanceLocks.setLen 0
-
-proc sayAlreadyRunning*(instead: proc (text: string) {.closure, raises: [].} = nil): int
-    {.raises: [].} =
-  ## Says `AlreadyRunningText` on stderr and in the same message box a start
-  ## that cannot open a window uses. `instead` stands in for the box. Returns
-  ## the exit code, 1. A failed write or a missing box does not raise.
-  toStderr AlreadyRunningText
-  if instead != nil:
-    instead(AlreadyRunningText)
-  elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG cannot start",
-      AlreadyRunningText.cstring, nil):
-    toStderr "no message box either: " & $SDL_GetError()
-  1
-
-proc wrapStartupDialog(text: string; window: ptr SDL_Window): string =
-  var display = SDL_GetDisplayForWindow(window)
-  if display == 0: display = SDL_GetPrimaryDisplay()
-  var bounds: SDL_Rect
-  let columns = if SDL_GetDisplayUsableBounds(display, addr bounds):
-      # Leave room for the native dialog's margins and wide glyphs.
-      let scale = max(1'f32, SDL_GetDisplayContentScale(display))
-      clamp(int(bounds.w.float32 / scale / 24), 8, 64)
-    else: 60
-  result = text.splitLines().mapIt(it.wrapWords(columns)).join("\n")
-
 proc fail(opts: RunOptions; step: StartupStep; reason: string; window: ptr SDL_Window = nil): int =
   ## Reports a failed start-up step everywhere the user may look; returns the
   ## exit code, 1.
@@ -2360,97 +2233,6 @@ func simulating(opts: RunOptions; steps: set[StartupStep]): RunOptions =
   ## with `{.all.}`).
   result = opts
   result.simulate = steps
-
-type
-  MainPlace = object
-    ## Where the main window was opened, and what was corrected.
-    window: ptr SDL_Window
-    moved: bool  ## not where the settings say: to be saved as it is now
-    note: string ## what was corrected, for the log; "" for nothing
-    severity: Severity
-
-proc screenCorner(window: ptr SDL_Window): (int, int) =
-  ## The top-left corner of the screen `window` is on.
-  var b: SDL_Rect
-  discard SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window), addr b)
-  (b.x.int, b.y.int)
-
-proc fillScreen(window: ptr SDL_Window; corner: (int, int)) =
-  ## Makes `window` fullscreen on the screen with its top-left corner at `corner`, or on
-  ## the primary screen when none is there. A window on another screen is moved first.
-  var count: cint
-  let displays = SDL_GetDisplays(addr count)
-  if displays != nil:
-    let ids = cast[ptr UncheckedArray[SDL_DisplayID]](displays)
-    var screens: seq[Rect] = @[]
-    var primary = 0
-    for i in 0 ..< count.int:
-      var b: SDL_Rect
-      discard SDL_GetDisplayBounds(ids[i], addr b)
-      if ids[i] == SDL_GetPrimaryDisplay(): primary = i
-      screens.add rect(b.x.int, b.y.int, b.w.int, b.h.int)
-    let i = screenCornered(vec2(float32(corner[0]), float32(corner[1])), screens, primary)
-    var w, h: cint
-    if i < screens.len and ids[i] != SDL_GetDisplayForWindow(window) and
-        SDL_GetWindowSize(window, addr w, addr h):
-      let at = vec2(float32(w), float32(h)).centredOn(screens[i])
-      discard SDL_SetWindowPosition(window, cint(at.pos.x), cint(at.pos.y))
-    SDL_free(displays)
-  discard SDL_SetWindowFullscreen(window, true)
-
-proc createMainWindow(size: (int, int); placed: WindowPlacement; reset, hidden: bool): MainPlace =
-  ## The main window: `size` (pixels at 100 %) when given; else where and as
-  ## large as it was (`placed`) when a screen still holds its top edge (made
-  ## to fit the screen it is on when no screen is that large); else, and
-  ## with `reset` (`--reset-windows`), at the default size in the middle of
-  ## the primary screen; at the default size where the desktop puts it when
-  ## it was never saved, maximized when the primary screen is too small for
-  ## it (`startsMaximized`).
-  let flags = SDL_WINDOW_OPENGL or SDL_WINDOW_RESIZABLE or SDL_WINDOW_HIGH_PIXEL_DENSITY or
-    (if hidden: SDL_WINDOW_HIDDEN else: 0)
-  result = MainPlace(severity: sevInfo)
-  let (screens, primary) = screensNow()
-  let home = if primary >= 0: screens[primary] elif screens.len > 0: screens[0] else: Rect()
-  let wanted = if size[0] > 0 and size[1] > 0: size else: defaultSize
-  let (w, h) = scaledWindowSize(wanted, primaryDisplayScale(), (int(home.size.x),
-    int(home.size.y)))
-  var at = Rect()
-  if size[0] <= 0 and (reset or placed.width > 0):
-    let saved = rect(placed.x, placed.y, placed.width, placed.height)
-    let (r, how) = if reset: (Rect(), spOffScreen) else: mainWindowAtStart(saved, screens)
-    at = r
-    if reset:
-      result.note = "Started with --reset-windows: the windows are as at a first start " &
-        "(every window shown and docked), and the main window is on the primary screen at " &
-        "its default size; the other settings are as they were."
-    elif how == spOffScreen:
-      result.note = "The main window's saved place (" & $placed.x & ", " & $placed.y & ", " &
-        $placed.width & " × " & $placed.height & ") is off every screen (on a monitor " &
-        "that is not there now?): it opens on the primary screen at its default size."
-      result.severity = sevWarning
-    elif how == spShrunk:
-      result.note = "The main window's saved size (" & $placed.width & " × " &
-        $placed.height & ") is larger than any screen: it opens at " & $int(r.size.x) &
-        " × " & $int(r.size.y) & " on the screen it was on."
-      result.severity = sevWarning
-    if at.size.x <= 0 and home.size.x > 0:
-      at = vec2(float32(w), float32(h)).centredOn(home)
-    result.moved = how != spKept or reset
-  if at.size.x > 0:
-    # Hidden until it is in place, so it does not jump.
-    result.window = SDL_CreateWindow("viewSEG", cint(at.size.x), cint(at.size.y),
-      flags or SDL_WINDOW_HIDDEN)
-    if result.window != nil:
-      discard SDL_SetWindowPosition(result.window, cint(at.pos.x), cint(at.pos.y))
-      if placed.maximized and not result.moved: discard SDL_MaximizeWindow(result.window)
-      if not hidden: discard SDL_ShowWindow(result.window)
-  elif size[0] <= 0 and startsMaximized(wanted, primaryDisplayScale(),
-      (int(home.size.x), int(home.size.y))):
-    # A small screen (or a large scale): the whole of it, as Windows
-    # programs open there; restored, the window is `w` x `h`.
-    result.window = SDL_CreateWindow("viewSEG", w.cint, h.cint, flags or SDL_WINDOW_MAXIMIZED)
-  else:
-    result.window = SDL_CreateWindow("viewSEG", w.cint, h.cint, flags)
 
 proc placement(ui: Ui): WindowPlacement =
   ## Where the main window is now: its place and size, kept from before

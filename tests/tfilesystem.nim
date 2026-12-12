@@ -68,8 +68,9 @@ const
     ("view/theme.nim", "dirExists walkDir getFileInfo readBuffer open",
       "theme files (64 KiB at most): at start, and when chosen and changed since; a database " &
       "file is refused first (`fs.refuseDbFile`)"),
-    ("ui/imgui/app.nim", "fileExists createDir writeFile",
-      "the theme chosen; the start-up failure's log, before any window"),
+    ("ui/imgui/app.nim", "fileExists", "the theme chosen"),
+    ("ui/imgui/startup.nim", "createDir writeFile",
+      "the start-up failure's log, before any window"),
     ("ui/imgui/fonts.nim", "fileExists readFile", "the bundled fonts, at start"),
     ("platform/paths.nim", "dirExists writeFile removeFile createDir",
       "the program's own folders, probed at start"),
