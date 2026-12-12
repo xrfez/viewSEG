@@ -316,8 +316,8 @@ func closureNames(text: string): seq[string] =
       let left = s[0 ..< eq].strip
       let right = s[eq + 1 .. ^1].strip
       if left.len == 0 or left in result or right notin result: continue
-      if not left.allIt(it.isAlphaNumeric or it == '_') : continue
-      if not right.allIt(it.isAlphaNumeric or it == '_') : continue
+      if not left.allIt(it.isAlphaNumeric or it == '_'): continue
+      if not right.allIt(it.isAlphaNumeric or it == '_'): continue
       result.add left
       grew = true
 
