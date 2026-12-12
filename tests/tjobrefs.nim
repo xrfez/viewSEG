@@ -23,6 +23,10 @@
 ## give a heap-use-after-free on the job's thread (`finish` and `sessionTableWork`); the
 ## others end in the same assertion, since a cancelled listing or import, and a table job
 ## taken off the queue, write nothing.
+## A shot import's ask (`submit`) pins the staged file the ask reads. `ask_staged_held`
+## holds that ask at its phase, then Clear shot log drops the owner's staged file and the
+## job is let go. Seen to fail: that pin removed, "the state did not hold the staged file
+## while its ask read it".
 ## The window's own listing (`submitList`) needs a display; `list_replaced` runs the same
 ## submit and pin.
 ## The Output window's run and name preview fill a sink the same way: `batch_replaced` (a
@@ -109,7 +113,7 @@ import parseSEG
 import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, outputjobs, project, reportrun,
   shotlog, shotlogjobs, sigtypes, state, vendormaps, vibfolderconf, vibfolderjobs, vibfolderqc,
   vibprofile]
-import viewSEG/core/app/[reportruns, shottable]
+import viewSEG/core/app/[reportruns, shotimport, shottable]
 import viewSEG/core/records/jobqueries
 import utils/waiting
 
@@ -963,6 +967,36 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0), "the table job of the session left did not end"
     doAssert pinned, "the state did not hold the table's sink while its job waited"
     doAssert table.unique, "the state still holds the table's sink after its job"
+
+  block ask_staged_held:
+    # a shot import's ask (`submit`): Clear shot log drops the staged file while the
+    # ask waits at its phase; the pin keeps it for the read that follows
+    var st = openState(config)
+    defer: finish(st)
+    st.apply Command(kind: ckNewProject, projectPath: root / "Ask")
+    doAssert st.settle(st.inProject and st.recordsStatus.state == ssReady and
+      st.jobs.active.len == 0), "the project did not open"
+    privateAccess(typeof(st.shotWork[0]))
+    st.apply Command(kind: ckImportShotLog, logPath: Sample)
+    doAssert st.shotWork.len == 1, "the import was not submitted"
+    let read = st.shotWork[0].job
+    doAssert waitUntil(st.jobs.ended(read)), "the import did not end"
+    armHook()
+    doAssert waitUntil((discard st.drainInbox(); seen.load == 1)),
+      "the ask did not reach its phase"
+    privateAccess(ShotImport)
+    privateAccess(typeof(st.shotImport.staged[0]))
+    doAssert st.shotImport.staged.len == 1 and st.shotImport.staged[0].read.staged != nil,
+      "the ask has no staged file"
+    var first = st.shotImport.staged[0].read.staged
+    st.apply Command(kind: ckClearShotLog)
+    doAssert st.shotImport.staged.len == 0, "Clear shot log kept the import"
+    let pinned = not first.unique
+    letGo(first)
+    gate.open()
+    doAssert st.settle(st.jobs.active.len == 0), "the cleared ask did not end"
+    doAssert pinned, "the state did not hold the staged file while its ask read it"
+    doAssert first.unique, "the state still holds the staged file after its ask"
 
   block write_owner_dropped:
     # a file written (`outputWork`): the owner drops its sink while the job writes
