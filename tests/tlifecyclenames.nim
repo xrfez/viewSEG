@@ -1,7 +1,7 @@
-## An importer of relaunch, leaveask, defaultproject, surveywork and core/state
-## names what it named before the decisions moved, and not the module they moved
-## to. A scan of every identifier of src/, `when declared`, against devel, for
-## each of those imports: gained none, lost none.
+## An importer of relaunch, leaveask, defaultproject and surveywork, and of
+## core/state, names what it named before the decisions moved, and not the
+## module they moved to. It checks a fixed list of names through each old
+## module and through core/state, not every identifier of src/.
 ##
 ## Seen to fail: with `export lifecycle` in place of the named exports,
 ## `declared(lifecycle)` was true ("the lifecycle module is named"). With one
