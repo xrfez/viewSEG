@@ -269,17 +269,18 @@ proc typeKey(t: NimNode): string =
     result.add ")"
 
 proc refAt(t: NimNode; at: string; walk: var RefWalk): string =
-  ## Where a value of type `t`, reached as `at`, holds a `ref` or a closure ("" for none).
-  ## Only INSTANTIATED types are read: a named type or a generic instance (`Box[int]`) is
-  ## asked for its implementation (`getTypeImpl`), where every field has its final type,
-  ## never for a generic type's body, which is source (`when`, `typeof(...)`, type
-  ## parameters). Walked: object fields (inherited and in every case branch), tuple fields,
-  ## the elements of `ElementTypes`, a distinct type's base. Free of a `ref`, by name:
-  ## `FreeKinds`, `FreeTypes`, an enum, a `ptr` (an address is not followed: the submitter
-  ## keeps what it points to alive, `holdRef`) and a proc type of a `NoEnvironment`
-  ## convention. The hand-over types pass by their own fields, with no list: `Poster` and
-  ## `RecordsAccess` hold a `ptr` whose count is atomic (`core/inbox`, `StoreLink`). Any
-  ## other shape stops the build (`unknownShape`): none is taken for "no ref".
+  ## Where a value of type `t`, reached as `at`, holds a `ref`, a closure or a closure
+  ## iterator ("" for none). Only INSTANTIATED types are read: a named type or a generic
+  ## instance (`Box[int]`) is asked for its implementation (`getTypeImpl`), where every
+  ## field has its final type, never for a generic type's body, which is source (`when`,
+  ## `typeof(...)`, type parameters). Walked: object fields (inherited and in every case
+  ## branch), tuple fields, the elements of `ElementTypes`, a distinct type's base. Free of
+  ## a `ref`, by name: `FreeKinds`, `FreeTypes`, an enum, a `ptr` (an address is not
+  ## followed: the submitter keeps what it points to alive, `holdRef`) and a proc type of a
+  ## `NoEnvironment` convention. The hand-over types pass by their own fields, with no
+  ## list: `Poster` and `RecordsAccess` hold a `ptr` whose count is atomic (`core/inbox`,
+  ## `StoreLink`). Any other shape stops the build (`unknownShape`): none is taken for
+  ## "no ref".
   result = ""
   let named = t.kind in {nnkSym, nnkBracketExpr}
   let impl = if named: t.getTypeImpl else: t
@@ -293,6 +294,7 @@ proc refAt(t: NimNode; at: string; walk: var RefWalk): string =
     let head = if t.kind == nnkBracketExpr and t[0].kind == nnkSym: t[0].strVal else: ""
     let builtin = if t.kind == nnkSym: t.typeKind else: ntyNone
     if t.kind == nnkRefTy: result = at
+    elif t.kind == nnkIteratorTy: result = at & " (a closure iterator's environment)"
     elif t.kind == nnkProcTy:
       var plain = false # a calling convention that carries no environment
       for pragma in t[1]:

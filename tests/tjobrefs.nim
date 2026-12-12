@@ -80,9 +80,15 @@
 ## at `h.kept.val`", the path of the instance's own field); with the last `else` of `refAt`
 ## a `discard`, "not said: `jobMaker` cannot tell whether `nil`"; with `NoEnvironment`
 ## naming `nimcall` alone, the allowed makers fail (`fine == 0`: `valueWork` is refused at
-## `facts.done`).
+## `facts.done`). A closure iterator carries an environment as a closure does, and is
+## refused as a parameter and as a field (`stepsWork`, `stepperWork`); with the iterator's
+## line of `refAt` removed, "not said: job maker `stepsWork` takes `steps: Steps`" (the
+## shape is then one the check does not know).
+##
+## The waits are `Patience` (`utils/waiting`): the gate that holds a job, and the project
+## a test waits to see opened.
 
-import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils, times]
+import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
   vibfolderjobs, vibfolderqc, vibprofile]
 import viewSEG/core/app/[reportruns, shottable]
@@ -119,6 +125,9 @@ type
     boxes: seq[Box[int]]
   Odd = object
     spare: typeof(nil)
+  Steps = iterator (): int {.closure.}
+  Stepper = object
+    step: Steps
 proc refWork(into: ref int64): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
 proc fieldWork(h: Holder): JobWork {.jobMaker.} =
@@ -162,6 +171,10 @@ proc anyWork[T](x: T): JobWork {.jobMaker.} =
 discard anyWork(Box[int]())
 proc oddWork(o: Odd): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc stepsWork(steps: Steps): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc stepperWork(s: Stepper): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
 """
 
   # What `nim check` says of `RefusedMakers`, one line each.
@@ -190,6 +203,10 @@ proc oddWork(o: Odd): JobWork {.jobMaker.} =
     "job maker `anyWork` takes `x: Box[int]`, which holds a `ref` at `x.p`",
     "`jobMaker` cannot tell whether `nil` (at `o.spare`, nnkSym) holds a `ref`: it does not " &
       "know this shape of type, and a shape it does not know stops the build.",
+    "job maker `stepsWork` takes `steps: Steps`, which holds a `ref` at `steps (a closure " &
+      "iterator's environment)`",
+    "job maker `stepperWork` takes `s: Stepper`, which holds a `ref` at `s.step (a closure " &
+      "iterator's environment)`",
   ]
 
   # Makers the compile check lets through: values and addresses, and the shares mark.
@@ -539,7 +556,7 @@ proc holdPhase(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: 
   if back or phase.len == 0 or not arm.load: return
   arm.store(false)
   seen.store(seen.load + 1)
-  let deadline = getMonoTime() + initDuration(seconds = 30)
+  let deadline = getMonoTime() + Patience
   while not gate.isOpen and getMonoTime() < deadline:
     sleep 1
 
@@ -841,8 +858,8 @@ proc main*() =
     st.stageSession(staged, table)
     st.apply Command(kind: ckNewProject, projectPath: root / "Job")
     privateAccess(ShotTable)
-    doAssert waitUntil((discard st.drainInbox(); st.shotTable.sink == nil),
-      initDuration(seconds = 10)), "opening a project kept the table for this run only"
+    doAssert waitUntil((discard st.drainInbox(); st.shotTable.sink == nil)),
+      "opening a project kept the table for this run only"
     let pinned = not table.unique
     letGo(table)
     staged = nil

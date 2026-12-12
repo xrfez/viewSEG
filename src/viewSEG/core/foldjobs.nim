@@ -503,9 +503,11 @@ proc foldWork*(stations: array[PointRole, FoldStations]; binAlong, binAcross: fl
     rel: ptr SurveyGeometry; filesAt: ptr ActualInputs;
     sink: ptr FoldSinkObj): JobWork {.jobMaker.} =
   ## The work of a job that counts the fold into `sink`
-  ## (`foldSpec` is the spec to submit it with). Worker-only. `rel`, `filesAt`, `known` and
-  ## `sink` are addresses: the caller keeps what they point at until the work is back
-  ## (`Jobs.workingOn`). A cancel raises `JobCancelledError` and leaves `sink` as it was.
+  ## (`foldSpec` is the spec to submit it with). Worker-only. `rel`, `known` and `sink` are
+  ## addresses: the caller keeps what they point at until the work is back
+  ## (`Jobs.workingOn`). `filesAt[]` is copied here, by the maker on the UI thread, so the
+  ## work reads its own copy and the caller need not keep it. A cancel raises
+  ## `JobCancelledError` and leaves `sink` as it was.
   ## For the recorded fold and the difference the same job counts the pre-plot and the
   ## recorded traces over one grid: `sink.result` is the layer asked for, `sink.other` the
   ## other of the two.
