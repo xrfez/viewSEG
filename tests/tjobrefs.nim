@@ -25,6 +25,18 @@
 ## taken off the queue, write nothing.
 ## The window's own listing (`submitList`) needs a display; `list_replaced` runs the same
 ## submit and pin.
+## The Output window's run and name preview fill a sink the same way: `batch_replaced` (a
+## stopped run whose sink the next run replaces while it still runs, as after a leave left it
+## running) and `preview_replaced` (a new key's sink taken while the old key's job waits) run
+## the window's submit and pin (`submitRun`, `vendorPreview`, which need a display). Seen to
+## fail: the test's pin removed, "the state did not hold the stopped output batch's sink
+## while it ran" and "... the replaced preview's sink while it waited"; on the makers as they
+## were (given the sink's `ref`), `work_holds_no_ref`'s "the output batch's work holds its
+## sink" (and the preview's work held its sink too). The window's five notes (the list, the
+## destination check, the import, the values and the shown file's binary values) are private
+## to the window: their pins are held by the guard below (each `holdRef` removed alone:
+## "`ui.listNote` is listed on PinnedRefs ...: take it off"; each `{.acyclic.}` removed alone:
+## "`ListNote`, a pinned sink, is not `{.acyclic.}` on its object type").
 ##
 ## The guard, from source text alone (`core/jobs.nim`'s `{.jobMaker.}` refuses a maker's
 ## `ref` parameter at compile time; this keeps every maker under it):
@@ -89,13 +101,16 @@
 ## a test waits to see opened.
 
 import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils]
-import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
-  vibfolderjobs, vibfolderqc, vibprofile]
+import parseSEG
+import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, project, reportrun,
+  shotlog, shotlogjobs, sigtypes, state, vendormaps, vibfolderconf, vibfolderjobs, vibfolderqc,
+  vibprofile]
 import viewSEG/core/app/[reportruns, shottable]
 import viewSEG/core/records/jobqueries
 import utils/waiting
 
 const Sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+const Shots = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy"
 
 const
   SrcRoot = currentSourcePath().parentDir.parentDir / "src" / "viewSEG"
@@ -754,6 +769,14 @@ proc main*() =
     doAssert isUniqueRef(judged), "the QC run's work holds its sink"
     doAssert isUniqueRef(read), "the import's work holds its sink"
     doAssert list != nil and judge != nil and imported != nil
+    let batch = BatchSink()
+    let preview = VendorPreview()
+    let wrote = outputBatchWork(BatchAsk(), RecordsAccess(), @[], addr batch[])
+    let previewed = vendorPreviewWork(nil, SignatureFacts(), FileEdits(), false, @[],
+      VendorRegistry(), "", addr preview[])
+    doAssert isUniqueRef(batch), "the output batch's work holds its sink"
+    doAssert isUniqueRef(preview), "the vendor name preview's work holds its sink"
+    doAssert wrote != nil and previewed != nil
     st.jobs.holdLane()
     let input = new ShotInput
     let table = ShotTableSink()
@@ -783,6 +806,61 @@ proc main*() =
     doAssert pinned, "the state did not hold the listing's sink while it ran"
     doAssert first.unique, "the state still holds the listing's sink after it"
     if not first.isNil: doAssert first.files.len == 1, "the list job did not fill the sink"
+
+  block batch_replaced:
+    # the Output window's run (`submitRun`): stopped, and its sink replaced by the next
+    # run's while the stopped one still runs (a run left behind by a leave is listed as
+    # cancelled while its work goes on, and the window may then start another)
+    var st = openState(config)
+    defer: finish(st)
+    let source = root / "batch"
+    createDir(source)
+    let ask = BatchAsk(root: source, destRoot: root / "written",
+      items: @[BatchItem(source: source / "gone.sgy", relative: "gone.sgy")])
+    armHook()
+    var sink = BatchSink()
+    let job = st.jobs.submit(outputBatchSpec(ask),
+      outputBatchWork(ask, st.recordsAccess, @[], addr sink[]))
+    st.holdRef(job, sink)
+    doAssert waitUntil(seen.load == 1), "the output batch did not reach its first file"
+    doAssert st.jobs.cancel(job), "the running output batch was not asked to stop"
+    var first = sink
+    sink = BatchSink()
+    let pinned = not first.unique
+    letGo(first)
+    gate.open()
+    doAssert st.settle(st.jobs.ended(job)), "the stopped output batch did not end"
+    doAssert pinned, "the state did not hold the stopped output batch's sink while it ran"
+    doAssert first.unique, "the state still holds the stopped output batch's sink after it"
+    if not first.isNil:
+      doAssert first.result.cancelled and first.result.skipped == 1,
+        "the stopped output batch did not fill its sink: " & $first.result
+
+  block preview_replaced:
+    # the Output window's name preview (`vendorPreview`): a new key asks again and the
+    # window's state takes a new sink while the old key's job waits for its lane
+    var st = openState(config)
+    defer: finish(st)
+    var f = openSeismic(Shots, keys = true)
+    defer: f.close()
+    st.jobs.holdLane()
+    var sink = VendorPreview()
+    let job = st.jobs.submit(vendorPreviewSpec("shots.sgy", Shots),
+      vendorPreviewWork(addr f, SignatureFacts(), FileEdits(), false, @[], VendorRegistry(),
+      "old key", addr sink[]))
+    st.holdRef(job, sink)
+    doAssert st.jobs.info(job).get.state == jsQueued, "the preview did not wait behind the lane"
+    var first = sink
+    sink = VendorPreview()
+    let pinned = not first.unique
+    letGo(first)
+    gate.open()
+    doAssert st.settle(st.jobs.ended(job)), "the replaced preview did not end"
+    doAssert st.jobs.info(job).get.state == jsDone, "the replaced preview did not run"
+    doAssert pinned, "the state did not hold the replaced preview's sink while it waited"
+    doAssert first.unique, "the state still holds the replaced preview's sink after it"
+    if not first.isNil:
+      doAssert first.ready and first.key == "old key", "the preview did not fill its sink"
 
   block qc_replaced:
     var st = openState(config)
