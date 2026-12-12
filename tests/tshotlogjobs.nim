@@ -26,6 +26,8 @@
 ## remembered map for a longer name, and `long_header_is_not_remembered` kept
 ## the re-mapped roles. With the warning left out of `tookShotImport`,
 ## `unavailable_database_says_not_kept` rejected "no warning that the shot log is not kept".
+## With `settle` returning while a finish waited, `settle_reads_the_taken_end` rejected
+## "the completion sentence was not said".
 
 import std/[options, os, strutils]
 import viewSEG/core/[filesystem, jobs, project, shotlog, shotlogjobs, state]
@@ -682,6 +684,31 @@ proc main*() =
     doAssert st.project.doc.lastShotMap.isNone
     doAssert not st.said(ColumnsAsLast)
     doAssert st.said(ShotLogNotStored)
+    discard st.shutdown()
+
+  block settle_reads_the_taken_end:
+    # A job can end after takeFinished and before the condition is read: it is
+    # not active, and what it made is applied when the end is taken. The next
+    # two takes are held, which is all the old wait drained.
+    let job = root / "JobSettle"
+    let table = root / "settle.csv"
+    writeFile(table, "file;shot;note;gpstb\n3;12;c;1300000001000000\n")
+    var st = start(root / "config-settle")
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
+    st.apply Command(kind: ckImportShotLog, logPath: table)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
+      "the log was not stored"
+    doAssert not st.said(ColumnsAsLast), "a guess said the remembered sentence"
+    doAssert not st.jobs.finishPending, "a finish was still waiting"
+    holdFinished(2)
+    defer: holdFinished(0)
+    st.apply Command(kind: ckImportShotLog, logPath: table)
+    doAssert waitUntil(st.jobs.finishPending and st.jobs.active.len == 0),
+      "the import did not end untaken"
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows > 0),
+      "the import did not finish"
+    doAssert st.said(ColumnsAsLast), "the completion sentence was not said"
     discard st.shutdown()
 
   removeDir(root)
