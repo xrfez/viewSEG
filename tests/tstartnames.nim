@@ -53,7 +53,7 @@ proc main*() =
   doAssert layoutFieldsPrivate(), "a layout field is named outside its module"
   doAssert trayPartsHidden(), "a tray, notices or drop-zone name is passed on"
   doAssert trayFrameProcsKept(), "a tray or drop proc a test used is gone"
-  doAssert uistatePartsHidden(), "the Ui or event module is named"
+  doAssert uistatePartsHidden(), "the Ui, event or frame module is named"
   doAssert dialogHookKept(), "DialogHook is gone"
   doAssert trayFieldsPrivate(), "a tray field is named outside its module"
   doAssert noticeFieldsPrivate(), "a notices field is named outside its module"

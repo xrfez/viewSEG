@@ -17,7 +17,9 @@
 ## Save layout and bringing windows back onto a screen are in `layoutflow`;
 ## the shell services (dialogs, system theme, icon, tray) are in `shell`, DPI
 ## handling in `dpi`, the chrome in `chrome`, the frames the OS draws around
-## the windows in `frames`.
+## the windows in `frames`. What one frame draws is `uicontent`. What a menu
+## action, a shell event, a quit and the agent-control switch do is `uievents`.
+## What the frontend keeps between frames is `uistate`.
 ##
 ## With `RunOptions.tray` the program's icon is in the system tray while the
 ## settings say so (`Settings.tray.icon`, Window > Icon in the tray), with a

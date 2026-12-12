@@ -73,9 +73,11 @@ proc trayPartsHidden*(): bool =
     not declared(drawDropHint) and not declared(openOnMap)
 
 proc uistatePartsHidden*(): bool =
-  ## The `Ui` module, the event module and what they hold stay unnamed through the frontend:
-  ## the state object, its titles and IDs, and the event routines.
-  not declared(uistate) and not declared(uievents) and not declared(Ui) and
+  ## The `Ui` module, the event module, the frame module and what they hold stay
+  ## unnamed through the frontend: the state object, its titles and IDs, the
+  ## event routines, and the frame's draw routine and stop flag.
+  not declared(uistate) and not declared(uievents) and not declared(uicontent) and
+    not declared(drawUi) and not declared(stopAsked) and not declared(Ui) and
     not declared(onActions) and not declared(onShellEvent) and not declared(requestQuit) and
     not declared(toggleAgent) and not declared(echoNewLog) and not declared(followTitle) and
     not declared(openReopen) and not declared(askOpenFile) and not declared(glslVersion) and
