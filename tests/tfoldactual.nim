@@ -130,7 +130,10 @@ proc count(st: var AppState; actual: ref ActualInputs; kind = fkActual;
   if threads > 0: st.jobs.setItemThreads(threads)
   let inp = foldInputs(st.survey, NaN, NaN, kind, actual)
   result = FoldSink()
-  discard st.jobs.submit(foldSpec(kind), foldWork(inp, result))
+  discard st.jobs.submit(foldSpec(kind), foldWork(inp.stations, inp.binAlong,
+    inp.binAcross, inp.maxCells, inp.kind, inp.split, inp.known,
+    (if inp.relations.isNil: nil else: addr inp.relations[]),
+    (if inp.actual.isNil: nil else: addr inp.actual[]), addr result[]))
   doAssert waitUntil(st.jobs.active.len == 0)
 
 proc preplotCounts(): seq[int32] =
@@ -339,7 +342,10 @@ proc main*() =
     block cancel:
       let inp = foldInputs(st.survey, NaN, NaN, fkActual, inputsOf(files))
       let sink = FoldSink()
-      let id = st.jobs.submit(foldSpec(fkActual), foldWork(inp, sink))
+      let id = st.jobs.submit(foldSpec(fkActual), foldWork(inp.stations, inp.binAlong,
+        inp.binAcross, inp.maxCells, inp.kind, inp.split, inp.known,
+        (if inp.relations.isNil: nil else: addr inp.relations[]),
+        (if inp.actual.isNil: nil else: addr inp.actual[]), addr sink[]))
       discard st.jobs.cancel(id)
       doAssert waitUntil(st.jobs.active.len == 0)
       doAssert sink.result.counts.len == 0 and not sink.result.ok and not sink.other.ok,

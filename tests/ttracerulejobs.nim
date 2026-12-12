@@ -56,7 +56,10 @@ proc counted(st: var AppState; rules: TraceRules; kills: seq[int]): FoldResult =
   inp.key = "shots"
   let sink = FoldSink()
   let want = foldInputs(st.survey, NaN, NaN, fkActual, inp)
-  discard st.jobs.submit(foldSpec(fkActual), foldWork(want, sink))
+  discard st.jobs.submit(foldSpec(fkActual), foldWork(want.stations, want.binAlong,
+    want.binAcross, want.maxCells, want.kind, want.split, want.known,
+    (if want.relations.isNil: nil else: addr want.relations[]),
+    (if want.actual.isNil: nil else: addr want.actual[]), addr sink[]))
   doAssert waitUntil(st.jobs.active.len == 0), "the fold did not finish"
   doAssert sink.result.ok, sink.result.reason
   sink.result
@@ -91,9 +94,9 @@ proc scanned(folder: string; paths: seq[string]; rules: TraceRules; edits = Edit
   let join = QualityJoin(rules: rules)
   let note = QualityNote() # `folderScan` keeps only its address: it lives as long as the job
   let work =
-    if whole: folderScan(folder, false, "", edits, sink, note, NoiseSettings(),
+    if whole: folderScan(folder, false, "", edits, addr sink[], addr note[], NoiseSettings(),
       forced, join = join)
-    else: fileScan(paths[0], "", edits, sink, NoiseSettings(), forced, join = join)
+    else: fileScan(paths[0], "", edits, addr sink[], NoiseSettings(), forced, join = join)
   let id = jobs.submit(qualitySpec(paths), work)
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
     "the scan did not finish"

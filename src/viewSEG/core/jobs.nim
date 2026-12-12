@@ -67,7 +67,9 @@
 ## lane's thread, which is marked as a worker (`core/threads`). The work
 ## closure is moved to that thread and destroyed there, so it must not share
 ## a `ref` with the UI thread: it is given values and addresses, and the procs
-## that make it carry `jobMaker`, which refuses a `ref` parameter. Work that hands
+## that make it carry `jobMaker`, which refuses a parameter whose type holds a
+## `ref`. A maker that still shares one is marked `{.jobMaker: shares.}` and
+## named on the one list in `tests/tjobrefs.nim` that only shrinks. Work that hands
 ## objects to the UI thread calls `clearCycleRoots` before it posts them; the
 ## runner calls it after every job (`core/threads`, "Handing objects to
 ## another thread").
@@ -277,10 +279,9 @@ proc refIn(param: NimNode): string =
   var seen: seq[string] = @[]
   refAt(param.getTypeInst, param.strVal, seen)
 
-macro checkJobParam(maker: static string; named: static bool; param: typed) =
-  # `named`: a closure literal of the maker's body names the parameter
+macro checkJobParam(maker: static string; param: typed) =
   let at = param.refIn
-  if at.len > 0 and named:
+  if at.len > 0:
     error("job maker `" & maker & "` takes `" & param.strVal & ": " & param.getTypeInst.repr &
       "`, which holds a `ref` at `" & at & "`: a job is given addresses and values, never " &
       "a `ref` the UI thread also holds. Take a `ptr` (`addr x[]`) and pin `x` with " &
@@ -291,34 +292,21 @@ macro checkJobMark(maker, mark: static string; params: varargs[typed]) =
     error("job maker `" & maker & "` is marked `" & mark & "` but takes no `ref`: drop " &
       "the mark, and its row of the list in tests/tjobrefs.nim", params)
 
-proc addNames(n: NimNode; into: var seq[string]) =
-  if n.kind == nnkIdent: into.add n.strVal.nimIdentNormalize
-  for child in n: addNames(child, into)
-
-proc closureNames(n: NimNode; into: var seq[string]) =
-  ## The names the closure literals within `n` use.
-  if n.kind == nnkLambda: addNames(n, into)
-  else:
-    for child in n: closureNames(child, into)
-
 proc jobMakerChecks(def: NimNode; mark: string): NimNode =
   def.expectKind {nnkProcDef, nnkFuncDef}
   if not def.params[0].eqIdent"JobWork":
     error("`jobMaker` is for a proc that returns a `JobWork`", def.params[0])
   result = def
   let maker = $def.name
-  var named: seq[string] = @[]
-  closureNames(def.body, named)
   let checks = newStmtList()
   var params: seq[NimNode] = @[]
   for defs in def.params[1..^1]:
     for name in defs[0..^3]:
       params.add copyNimTree(name)
       if mark != "shares":
-        let inWork = mark.len == 0 or name.strVal.nimIdentNormalize in named
-        checks.add newCall(bindSym"checkJobParam", newLit(maker), newLit(inWork),
-          copyNimTree(name))
-  if mark.len > 0: checks.add newCall(bindSym"checkJobMark", newLit(maker), newLit(mark)).add(params)
+        checks.add newCall(bindSym"checkJobParam", newLit(maker), copyNimTree(name))
+  if mark.len > 0:
+    checks.add newCall(bindSym"checkJobMark", newLit(maker), newLit(mark)).add(params)
   if def.body.kind != nnkEmpty and checks.len > 0:
     var body = def.body
     if body.kind != nnkStmtList: body = newStmtList(body)
@@ -337,11 +325,9 @@ macro jobMaker*(def: untyped): untyped =
   ## until the work is back. A `ptr` is not walked. The error names the parameter and where
   ## in its type the `ref` is. Every maker under `src/` carries it (`tests/tjobrefs.nim`).
   ##
-  ## Two marks let through a maker that takes a `ref` today; each is on a list in
-  ## `tests/tjobrefs.nim` that only shrinks, and is refused once the maker takes no `ref`:
-  ## - `{.jobMaker: takesRef.}`: the maker takes the `ref` but gives its work only the
-  ##   address; refused when a closure literal of its body names such a parameter.
-  ## - `{.jobMaker: shares.}`: the work holds a `ref` the UI thread holds too. Not checked.
+  ## `{.jobMaker: shares.}` lets through a maker whose work still holds a `ref` the UI
+  ## thread holds. It is on `SharedRefRows` in `tests/tjobrefs.nim`, a list that only
+  ## shrinks, and is refused once the maker takes no `ref`.
   runnableExamples:
     proc sizeWork(path: string; into: ptr int64): JobWork {.jobMaker.} =
       result = proc (ctx: JobContext) {.gcsafe.} = into[] = path.len
@@ -351,10 +337,10 @@ macro jobMaker*(def: untyped): untyped =
   jobMakerChecks(def, "")
 
 macro jobMaker*(mark, def: untyped): untyped =
-  ## `{.jobMaker: takesRef.}` or `{.jobMaker: shares.}`: see the other `jobMaker`.
-  if not (mark.eqIdent"takesRef" or mark.eqIdent"shares"):
-    error("`jobMaker` takes one of two marks, `takesRef` or `shares`", mark)
-  jobMakerChecks(def, if mark.eqIdent"shares": "shares" else: "takesRef")
+  ## `{.jobMaker: shares.}`: see the other `jobMaker`.
+  if not mark.eqIdent"shares":
+    error("`jobMaker` takes one mark, `shares`", mark)
+  jobMakerChecks(def, "shares")
 
 var jobHook: Atomic[pointer] # a `JobHook`; nil for none (the program)
 

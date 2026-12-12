@@ -236,7 +236,7 @@ proc submitList(ui: var VibFolderUi; st: AppState) =
   ui.haveList = false
   ui.status = Listing
   ui.listJob = st.jobs.submit(folderListSpec(ui.choice),
-    folderListWork(ui.choice, ui.listSink))
+    folderListWork(ui.choice, addr ui.listSink[]))
   st.holdRef(ui.listJob, ui.listSink)
 
 proc stopJobs(ui: var VibFolderUi; st: AppState) =

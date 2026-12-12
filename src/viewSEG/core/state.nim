@@ -6318,7 +6318,7 @@ proc importShotLogCmd(state: var AppState; cmd: Command) =
     remember = true
   let sink = ShotLogSink()
   let job = state.jobs.submit(importSpec(path),
-    importShotLog(path, cmd.logMap, cmd.logMapped, sink, remembered, remember, headers))
+    importShotLog(path, cmd.logMap, cmd.logMapped, addr sink[], remembered, remember, headers))
   state.holdRef(job, sink)
   state.shotWork.add ShotLogWork(job: job, sink: sink,
     name: name, source: path, map: cmd.logMap, showMap: cmd.logShowMap, answer: cmd.logAnswer)

@@ -154,7 +154,7 @@ type
       ## actual and difference only: the project's stored survey is another than the map's,
       ## and the map's placed the traces
 
-  FoldSink* = ref object
+  FoldSinkObj* = object
     ## Filled when the job ends, except when it is cancelled. The job fills it through its
     ## address: whoever submits the work keeps it alive until the work is back.
     result*: FoldResult
@@ -164,6 +164,7 @@ type
     fresh*: seq[ActualPart]
       ## the recorded fold and the difference: for each file, its part as the job read it (an
       ## empty part for one it was lent, `FoldInputs.known`)
+  FoldSink* = ref FoldSinkObj
 
   FoldInputs* = object
     key*: string                   ## names the survey files and the bin sizes
@@ -497,25 +498,22 @@ proc restrictPlan(m: var FoldMap; split: FoldSplit): seq[int32] =
     cast[ptr UncheckedArray[int32]](cells.unsafe_raw_offset(aligned = false)))
   copyMem(dest, addr src[k * result.len], result.len * sizeof(int32))
 
-proc foldWork*(inp: FoldInputs; sink: FoldSink): JobWork {.jobMaker: takesRef.} =
-  ## The work of a job that counts the fold of `inp` into `sink`
-  ## (`foldSpec` is the spec to submit it with). Worker-only. The work holds `sink`, the
-  ## relations and the parts of `inp.known` by their addresses: the caller keeps them until
-  ## the work is back (`Jobs.workingOn`). A cancel raises `JobCancelledError` and leaves
-  ## `sink` as it was. For the recorded
-  ## fold and the difference the same job counts the pre-plot and the recorded
-  ## traces over one grid: `sink.result` is the layer asked for, `sink.other` the
+proc foldWork*(stations: array[PointRole, FoldStations]; binAlong, binAcross: float64;
+    maxCells: int; kind: FoldKind; split: FoldSplit; known: seq[ptr ActualPart];
+    rel: ptr SurveyGeometry; filesAt: ptr ActualInputs;
+    sink: ptr FoldSinkObj): JobWork {.jobMaker.} =
+  ## The work of a job that counts the fold into `sink`
+  ## (`foldSpec` is the spec to submit it with). Worker-only. `rel`, `filesAt`, `known` and
+  ## `sink` are addresses: the caller keeps what they point at until the work is back
+  ## (`Jobs.workingOn`). A cancel raises `JobCancelledError` and leaves `sink` as it was.
+  ## For the recorded fold and the difference the same job counts the pre-plot and the
+  ## recorded traces over one grid: `sink.result` is the layer asked for, `sink.other` the
   ## other of the two.
-  let rel = if inp.relations.isNil: nil else: addr inp.relations[]
-  let stations = inp.stations
-  let (along, across) = (inp.binAlong, inp.binAcross)
-  let kind = inp.kind
-  let split = inp.split
   var files = ActualInputs()
-  if not inp.actual.isNil: files = inp.actual[]
-  let known = inp.known
-  let cells = cellsOf(inp.maxCells)
-  let into = addr sink[] # the job shares no `ref`: the caller keeps the sink
+  if filesAt != nil: files = filesAt[]
+  let (along, across) = (binAlong, binAcross)
+  let cells = cellsOf(maxCells)
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     var res = FoldResult(kind: kind, firstInline: 1, firstCrossline: 1, maxCells: cells)
@@ -808,7 +806,10 @@ proc start(t: var FoldTracker; jobs: Jobs; s: Survey; want: FoldWant; along, acr
     t.jobJoin = join
     t.jobCount = t.counts
   (t.jobKey, t.jobOther, t.jobScope) = (key, otherKey, scope)
-  t.job = jobs.submit(foldSpec(want.kind), foldWork(inp, t.pins.sink))
+  t.job = jobs.submit(foldSpec(want.kind), foldWork(inp.stations, inp.binAlong,
+    inp.binAcross, inp.maxCells, inp.kind, inp.split, inp.known,
+    (if inp.relations.isNil: nil else: addr inp.relations[]),
+    (if inp.actual.isNil: nil else: addr inp.actual[]), addr t.pins.sink[]))
   t.pins.job = t.job
   t.reason = ""
 

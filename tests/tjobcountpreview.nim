@@ -187,7 +187,7 @@ proc main*() =
       let x = st.survey.layers[st.relationsLayer].relations
       let alone = MissingSink()
       let id = st.jobs.submit(missingSpec("", @[gather]), scanMissing("", @[gather], addr x[],
-        alone, "", st.forcedKinds, addr st.derivedReceivers[], true))
+        addr alone[], "", st.forcedKinds, addr st.derivedReceivers[], true))
       doAssert waitUntil(st.jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       doAssert alone.result.ok, alone.result.reason
       doAssert counted.receiver.stats.derived and

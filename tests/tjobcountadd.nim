@@ -653,7 +653,11 @@ proc mapReads(st: var AppState; grid: Binning; want: Table[int, int64]; name: st
   for t in st.mapFold.tiles[]: got[t.inline * g.crosslines + t.crossline] = int64(t.fold)
   doAssert got == want, name & " map read " & $got & " not the stored " & $want
   let plan = FoldSink()
-  discard st.jobs.submit(foldSpec(), foldWork(foldInputs(st.survey, 50, 50), plan))
+  let inp = foldInputs(st.survey, 50, 50)
+  discard st.jobs.submit(foldSpec(), foldWork(inp.stations, inp.binAlong, inp.binAcross,
+    inp.maxCells, inp.kind, inp.split, inp.known,
+    (if inp.relations.isNil: nil else: addr inp.relations[]),
+    (if inp.actual.isNil: nil else: addr inp.actual[]), addr plan[]))
   doAssert st.settled(st.jobs.active.len == 0 and plan.result.ok), "no pre-plot fold"
   doAssert g.sameGrid(plan.result), name & " stored grid is not the map's pre-plot grid"
   st.followMapFold(false)

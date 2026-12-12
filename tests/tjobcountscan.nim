@@ -102,7 +102,7 @@ proc scan(paths: seq[string]; kind: RecordingKind; x, o: ref SurveyGeometry;
     inputs: JobCountInputs; join = QualityJoin()): QualityJobResult =
   let sink = QualitySink()
   let jobs = initJobs()
-  let work = scanQuality(paths, initTable[string, FileEdits](), sink, "",
+  let work = scanQuality(paths, initTable[string, FileEdits](), addr sink[], "",
     NoiseSettings(templateOnly: true), forcedKinds(paths, kind),
     relations = (if x.isNil: nil else: addr x[]), receivers = (if o.isNil: nil else: addr o[]),
     join = join,
@@ -118,7 +118,7 @@ proc missingScan(paths: seq[string]; kind: RecordingKind; x: ref SurveyGeometry;
   ## What the Missing traces job reports for these files, from its own opens.
   let sink = MissingSink()
   let jobs = initJobs()
-  let work = scanMissing("", paths, (if x.isNil: nil else: addr x[]), sink, "",
+  let work = scanMissing("", paths, (if x.isNil: nil else: addr x[]), addr sink[], "",
     forcedKinds(paths, kind), (if o.isNil: nil else: addr o[]))
   let id = jobs.submit(missingSpec("", paths), work)
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
@@ -432,7 +432,7 @@ proc main*() =
       var kinds = forcedKinds([shotPath], rkShotGather)
       for k, v in forcedKinds([a], rkReceiverSliced): kinds[k] = v
       let id = jobs.submit(qualitySpec(@[shotPath, a]), scanQuality(@[shotPath, a],
-        initTable[string, FileEdits](), sink, "", NoiseSettings(), kinds,
+        initTable[string, FileEdits](), addr sink[], "", NoiseSettings(), kinds,
         relations = addr x[], jobCounts = JobCountScan(inputs: addr inputs[])))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       doAssert sink.result.mixed.len > 0

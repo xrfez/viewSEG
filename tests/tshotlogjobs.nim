@@ -44,7 +44,7 @@ proc runImport(path: string; map = ShotLogMap(); given = false;
     tuple[st: JobState; sink: ShotLogSink; error: string] =
   let jobs = initJobs()
   result.sink = ShotLogSink()
-  let id = jobs.submit(importSpec(path), importShotLog(path, map, given, result.sink,
+  let id = jobs.submit(importSpec(path), importShotLog(path, map, given, addr result.sink[],
     remembered, remember, headers))
   doAssert waitUntil(jobs.ended(id)), "the import did not finish: " & $jobs.stateOf(id)
   let info = jobs.info(id).get
@@ -145,7 +145,8 @@ proc main*() =
     let sink = ShotLogSink()
     setJobHook(stopReading)
     defer: setJobHook(nil)
-    let id = lane.submit(importSpec(Sample), importShotLog(Sample, ShotLogMap(), false, sink))
+    let id = lane.submit(importSpec(Sample),
+      importShotLog(Sample, ShotLogMap(), false, addr sink[]))
     doAssert waitUntil(lane.ended(id)), "the import did not finish: " & $lane.stateOf(id)
     doAssert lane.stateOf(id) == jsCancelled, $lane.stateOf(id) & " " & lane.info(id).get.error
     doAssert not sink.result.ok

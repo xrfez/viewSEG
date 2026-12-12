@@ -193,7 +193,7 @@ proc scan*(sc: Scenario; threads: int; cacheDir = ""): tuple[st: JobState;
   let jobs = initJobs()
   jobs.setItemThreads(threads)
   let sink = QualitySink()
-  let id = jobs.submit(qualitySpec(sc.paths), scanQuality(sc.paths, sc.edits, sink, cacheDir,
+  let id = jobs.submit(qualitySpec(sc.paths), scanQuality(sc.paths, sc.edits, addr sink[], cacheDir,
     NoiseSettings(), sc.forced, sc.untold, sc.folderRun))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
     "the scan did not finish"

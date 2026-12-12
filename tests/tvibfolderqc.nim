@@ -279,7 +279,8 @@ proc main*() =
         let files = @[listed(dat), listed(vib), listed(lone)]
         let sink = FolderQcSink()
         let id = jobs.submit(folderQcSpec(files), folderQcWork(applied(profileOf(QcLimits(),
-          500.0, 5, asB, ForceScale(), NaN, NaN, "", NaN), []), VibJobWeights(), files, sink))
+          500.0, 5, asB, ForceScale(), NaN, NaN, "", NaN), []), VibJobWeights(), files,
+          addr sink[]))
         doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
         doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
         var seen = 0

@@ -60,7 +60,7 @@ proc submitJudge(st: AppState; config: VibQcConfig; files: seq[FolderListed]): (
     FolderQcSink) =
   let sink = FolderQcSink()
   let job = st.jobs.submit(folderQcSpec(files, config.reference.path),
-    folderQcWork(config.ask, config.weights, files, sink, reference = config.reference,
+    folderQcWork(config.ask, config.weights, files, addr sink[], reference = config.reference,
     choices = folderChoices(st, files)))
   st.holdRef(job, sink)
   (job, sink)
@@ -80,7 +80,7 @@ proc runVibrator(st: var AppState; cmd: Command): string =
   if result.len > 0: return
   let choice = FolderChoice(folder: cmd.vibFolder, subfolders: cmd.vibSubfolders)
   let listSink = FolderListSink()
-  let job = st.jobs.submit(folderListSpec(choice), folderListWork(choice, listSink))
+  let job = st.jobs.submit(folderListSpec(choice), folderListWork(choice, addr listSink[]))
   st.holdRef(job, listSink)
   st.reportRunsOf.listing(frVibrator, job, choice.folder, choice.subfolders, listSink)
 

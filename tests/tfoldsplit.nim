@@ -153,7 +153,10 @@ proc count(st: var AppState; actual: ref ActualInputs; kind: FoldKind; split: Fo
   if threads > 0: st.jobs.setItemThreads(threads)
   let inp = foldInputs(st.survey, NaN, NaN, kind, actual, split)
   result = FoldSink()
-  discard st.jobs.submit(foldSpec(kind), foldWork(inp, result))
+  discard st.jobs.submit(foldSpec(kind), foldWork(inp.stations, inp.binAlong, inp.binAcross,
+    inp.maxCells, inp.kind, inp.split, inp.known,
+    (if inp.relations.isNil: nil else: addr inp.relations[]),
+    (if inp.actual.isNil: nil else: addr inp.actual[]), addr result[]))
   doAssert waitUntil(st.jobs.active.len == 0)
 
 func slice(t: Tensor[int32]; k: int): seq[int32] =

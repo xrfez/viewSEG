@@ -567,9 +567,9 @@ so the wait the user notices is never behind a long job.
   it holds no `ref` the UI thread also holds: it is given values and addresses, and the
   submitter keeps what it gave by address (`holdRef`) until the work is back. Every proc
   that makes a job's work carries `{.jobMaker.}` (`core/jobs`), which stops the build when
-  a parameter's type holds a `ref` or a closure; `tests/tjobrefs.nim` keeps every maker
-  under it and lists the makers that still take a `ref` (marked `takesRef` or `shares`),
-  lists that only shrink.
+  a parameter's type holds a `ref` or a closure. A maker whose work still holds a `ref`
+  the UI thread holds is marked `{.jobMaker: shares.}` and named in `tests/tjobrefs.nim`
+  (`SharedRefRows`), a list that only shrinks. Every other maker takes addresses and values.
 - **Files.** A job does not start while a running job, or a job queued ahead of it in its
   lane, uses one of its files in a conflicting way: reading is shared, exclusive use is
   not. A job that must wait does not hold up the jobs behind it that need not.

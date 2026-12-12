@@ -38,7 +38,7 @@ proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
 proc runJob(files: seq[FolderListed]; ask: VibQcAsk): FolderTable =
   let jobs = initJobs()
   let sink = FolderQcSink()
-  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, sink))
+  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}), "the job did not finish"
   doAssert jobs.state(id) == jsDone, jobs.info(id).get.error
   sink.result

@@ -313,7 +313,7 @@ proc checkSet(ss: SetSpec; scratch: string) =
     let lane = initJobs()
     let sink = MissingSink()
     lane.waitJob lane.submit(missingSpec(dir / "shots", paths),
-      scanMissing(dir / "shots", paths, addr relations[], sink))
+      scanMissing(dir / "shots", paths, addr relations[], addr sink[]))
     let r = sink.result
     doAssert r.ok, r.reason
     let t = r.shot.stats
@@ -424,7 +424,7 @@ proc checkSet(ss: SetSpec; scratch: string) =
     let lane = initJobs()
     let sink = QualitySink()
     lane.waitJob lane.submit(qualitySpec(paths),
-      scanQuality(paths, initTable[string, FileEdits](), sink))
+      scanQuality(paths, initTable[string, FileEdits](), addr sink[]))
     doAssert sink.result.ok, sink.result.reason
     var found = false
     for st in sink.result.receivers.stations:

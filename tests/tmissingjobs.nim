@@ -225,8 +225,8 @@ proc run(folder: string; paths: seq[string]; relations: ref SurveyGeometry; cach
   let jobs = initJobs()
   let sink = MissingSink()
   let id = jobs.submit(missingSpec(folder, paths),
-    scanMissing(folder, paths, (if relations.isNil: nil else: addr relations[]), sink, cacheDir,
-      forced, (if receivers.isNil: nil else: addr receivers[])))
+    scanMissing(folder, paths, (if relations.isNil: nil else: addr relations[]), addr sink[],
+      cacheDir, forced, (if receivers.isNil: nil else: addr receivers[])))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the scan did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
@@ -444,7 +444,7 @@ proc main*() =
       let lane = initJobs()
       let sink = MissingSink()
       let id = lane.submit(missingSpec(root, @[root]),
-        folderScan(root, subfolders, "", addr survey[], sink))
+        folderScan(root, subfolders, "", addr survey[], addr sink[]))
       doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
         "the walk did not finish"
       doAssert lane.state(id) == jsDone, lane.info(id).get.error
@@ -798,7 +798,7 @@ proc main*() =
     let two = dir / "two.sgd"
     let survey = surveyOf(xRec(1, "1.00", "1.00", 1, 4, 10, 1, 4))
     let id = lane.submit(missingSpec(dir, @[one, two]),
-      scanMissing(dir, @[one, two], addr survey[], sink))
+      scanMissing(dir, @[one, two], addr survey[], addr sink[]))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the scan did not finish: " & $lane.state(id)
     doAssert lane.state(id) == jsCancelled, $lane.state(id) & " " & lane.info(id).get.error
@@ -814,7 +814,8 @@ proc main*() =
     defer: setJobHook(nil)
     let one = dir / "sub" / "one.sgd"
     let survey = surveyOf(xRec(1, "1.00", "1.00", 1, 4, 10, 1, 4))
-    let id = lane.submit(missingSpec(dir, @[one]), scanMissing(dir, @[one], addr survey[], sink))
+    let id = lane.submit(missingSpec(dir, @[one]),
+      scanMissing(dir, @[one], addr survey[], addr sink[]))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the scan did not finish: " & $lane.state(id)
     doAssert lane.state(id) == jsCancelled, $lane.state(id) & " " & lane.info(id).get.error
@@ -836,7 +837,7 @@ proc main*() =
     let folder = dir / "across-receivers"
     let paths = @[folder / "r7.sgd", folder / "r8.sgd"]
     let id = lane.submit(missingSpec(folder, paths),
-      scanMissing(folder, paths, addr survey[], sink))
+      scanMissing(folder, paths, addr survey[], addr sink[]))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the scan did not finish: " & $lane.state(id)
     doAssert lane.state(id) == jsCancelled, $lane.state(id) & " " & lane.info(id).get.error
@@ -918,7 +919,7 @@ proc main*() =
     setFsHook(holdOpen)
     let sink = MissingSink()
     let id = st.jobs.submit(missingSpec(folder, @[one]),
-      scanMissing(folder, @[one], addr survey[], sink))
+      scanMissing(folder, @[one], addr survey[], addr sink[]))
     st.holdGeometry(id, survey)
     doAssert waitUntil(reached.load), "the job did not reach its file"
     survey = nil # the state's own `ref` goes (a layer unloaded): only the hold keeps them
@@ -946,8 +947,8 @@ proc main*() =
     let sink = MissingSink()
     let note = ScanNote()
     block:
-      let file = scanMissing(folder, @[one], addr survey[], sink)
-      let all = folderScan(folder, false, "", addr survey[], sink, note)
+      let file = scanMissing(folder, @[one], addr survey[], addr sink[])
+      let all = folderScan(folder, false, "", addr survey[], addr sink[], addr note[])
       doAssert isUniqueRef(sink) and isUniqueRef(note), "a work holds the sink or the note"
     var st = initAppState()
     st.rememberFilesIn(dir / "pinned-config")
@@ -955,7 +956,7 @@ proc main*() =
     reached.store(false)
     setFsHook(holdOpen)
     let id = st.jobs.submit(missingSpec(folder, @[folder]),
-      folderScan(folder, false, "", addr survey[], sink, note))
+      folderScan(folder, false, "", addr survey[], addr sink[], addr note[]))
     st.holdGeometry(id, survey)
     for pin in [RootRef(sink), note]: st.holdRef(id, pin)
     doAssert waitUntil(reached.load), "the job did not reach its file"

@@ -371,9 +371,6 @@ proc fail(into: ptr MissingSinkObj; why: string; skipped: seq[tuple[path, why: s
     into.result = MissingJobResult(ok: false, reason: why, skipped: skipped)
   raise newException(ValueError, why)
 
-func addrOf[T](r: ref T): ptr T {.inline.} =
-  if r.isNil: nil else: addr r[]
-
 proc checkShot[C: JobContext | ItemContext](tally: var StationTally; g: SurveyGeometry;
     rows: TraceRows; path: string; ctx: C; unmatched: var seq[tuple[path: string; record: int64;
         why: string]]):
@@ -838,9 +835,9 @@ proc missingInto(ctx: JobContext; folder: string; paths: seq[string];
     fail(into, if e.msg.len > 0: e.msg else: $e.name, skipped)
 
 proc scanMissing*(folder: string; paths: seq[string]; relations: ptr SurveyGeometry;
-    target: MissingSink; cacheDir = ""; forced = initTable[string, RecordingKind]();
+    target: ptr MissingSinkObj; cacheDir = ""; forced = initTable[string, RecordingKind]();
     receivers: ptr SurveyGeometry = nil; receiversDerived = false;
-    untold = ukNotChecked; folderRun = false): JobWork {.jobMaker: takesRef.} =
+    untold = ukNotChecked; folderRun = false): JobWork {.jobMaker.} =
   ## The work of a job that scans `paths` (relative to `folder` in messages)
   ## against `relations` and fills `target` (`missingSpec` is the spec to
   ## submit it with). Worker-only. A cancel raises `JobCancelledError` and
@@ -860,22 +857,22 @@ proc scanMissing*(folder: string; paths: seq[string]; relations: ptr SurveyGeome
   ## `ref`, and the caller keeps them alive and unchanged until the work is back
   ## (`Jobs.workingOn`; the app's `holdGeometry`). So is `target`: the work fills it
   ## through its address and touches no `ref` (the app's `holdRef`).
-  let into = target.addrOf
+  let into = target
   result = proc (ctx: JobContext) {.gcsafe.} =
     missingInto(ctx, folder, paths, relations, into, cacheDir, forced, receivers,
       receiversDerived, untold, folderRun)
 
 proc folderScan*(folder: string; subfolders: bool; cacheDir: string;
-    relations: ptr SurveyGeometry; sink: MissingSink; note: ScanNote = nil;
+    relations: ptr SurveyGeometry; sink: ptr MissingSinkObj; note: ptr ScanNoteObj = nil;
     forced = initTable[string, RecordingKind](); receivers: ptr SurveyGeometry = nil;
-    receiversDerived = false; untold = ukNotChecked): JobWork {.jobMaker: takesRef.} =
+    receiversDerived = false; untold = ukNotChecked): JobWork {.jobMaker.} =
   ## The work of a job that lists the seismic files of `folder`, its
   ## subfolders only when `subfolders`, and scans them as `scanMissing` does (`relations`
   ## and `receivers` read in place as it reads them).
   ## `note.capped` says the list stopped at the file limit: `sink` and `note` are reached
   ## through their addresses, and the caller keeps them alive until the work is back.
-  let into = sink.addrOf
-  let noted = note.addrOf
+  let into = sink
+  let noted = note
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     ctx.setPhase Listing

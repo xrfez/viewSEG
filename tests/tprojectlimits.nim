@@ -388,7 +388,7 @@ proc main*() =
       let sink = QualitySink()
       var forced = initTable[string, RecordingKind]()
       forced[forcedPath(path)] = rkShotGather
-      let id = jobs.submit(qualitySpec(@[path]), fileScan(path, "", EditsSnapshot(), sink,
+      let id = jobs.submit(qualitySpec(@[path]), fileScan(path, "", EditsSnapshot(), addr sink[],
         NoiseSettings(), forced, amplitude = amp))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       let info = jobs.info(id).get

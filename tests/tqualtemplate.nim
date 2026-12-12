@@ -175,7 +175,7 @@ proc scanOne(path: string; kind: RecordingKind; relations, receivers: ref Survey
     templateOnly = true; threads = 0; join = QualityJoin();
     traceMatch = tmAuto): QualityJobResult =
   let sink = QualitySink()
-  run(scanQuality(@[path], initTable[string, FileEdits](), sink, "",
+  run(scanQuality(@[path], initTable[string, FileEdits](), addr sink[], "",
     NoiseSettings(templateOnly: templateOnly), forcedKinds([path], kind),
     relations = relations.addrOf, receivers = receivers.addrOf, join = join,
     traceMatch = traceMatch), @[path], sink, threads)
@@ -215,7 +215,8 @@ proc main*() =
       doAssert r.totals.unknown == default(array[TemplateUnknown, int]), $r.totals
       # the file tab and the folder tab are the same
       let sink = QualitySink()
-      run(folderScan(fx.dir, false, "", EditsSnapshot(), sink, QualityNote(),
+      let note = QualityNote()
+      run(folderScan(fx.dir, false, "", EditsSnapshot(), addr sink[], addr note[],
         NoiseSettings(), forcedKinds([path], rkShotGather), relations = x.addrOf), @[path],
         sink, 4)
       doAssert sink.result.receivers.totals == r.totals
@@ -297,8 +298,10 @@ proc main*() =
         var digests: seq[string] = @[]
         for threads in [1, 4]:
           let sink = QualitySink()
-          run(folderScan(dir, false, "", EditsSnapshot(), sink, QualityNote(), NoiseSettings(),
-            forcedKinds(paths, rkShotGather), relations = x.addrOf), paths, sink, threads)
+          let note = QualityNote()
+          run(folderScan(dir, false, "", EditsSnapshot(), addr sink[], addr note[],
+            NoiseSettings(), forcedKinds(paths, rkShotGather), relations = x.addrOf), paths,
+            sink, threads)
           let t = sink.result.receivers.totals
           doAssert t.files == 6 and t.outside == outside and t.unknown[tuNoStation] == whole and
             t.traces == 6 * (8 - outside div 6), folder & " on " & $threads & ": " & $t
@@ -394,7 +397,7 @@ proc main*() =
         writeFile(paths[^1], shotRows(0, 0, false), false)
       for threads in [1, 4]:
         let sink = QualitySink()
-        run(scanQuality(paths, initTable[string, FileEdits](), sink, "", NoiseSettings(),
+        run(scanQuality(paths, initTable[string, FileEdits](), addr sink[], "", NoiseSettings(),
           forcedKinds(paths, rkShotGather), relations = addr x[], join = join), paths, sink,
           threads)
         let t = sink.result.receivers.totals
@@ -444,7 +447,7 @@ proc main*() =
       for threads in [1, 4]:
         let paths = @[rpath, again, third]
         let sink = QualitySink()
-        run(scanQuality(paths, initTable[string, FileEdits](), sink, "", NoiseSettings(),
+        run(scanQuality(paths, initTable[string, FileEdits](), addr sink[], "", NoiseSettings(),
           forcedKinds(paths, rkReceiverSliced), receivers = addr elsewhere[]), paths, sink,
           threads)
         let t = sink.result.sources.totals
@@ -491,7 +494,7 @@ proc main*() =
       setFsHook(holdOpen)
       let sink = QualitySink()
       let id = st.jobs.submit(qualitySpec(@[path]), scanQuality(@[path],
-        initTable[string, FileEdits](), sink, "", NoiseSettings(),
+        initTable[string, FileEdits](), addr sink[], "", NoiseSettings(),
         forcedKinds([path], rkShotGather), relations = addr x[]))
       st.holdGeometry(id, x)
       doAssert waitUntil(reached.load), "the job did not reach its file"
@@ -531,7 +534,7 @@ proc main*() =
         paths.add fx.dir / ("receiver" & $i & ".sgd")
         receiverFile(paths[^1])
       let sink = QualitySink()
-      run(scanQuality(paths, initTable[string, FileEdits](), sink, "", NoiseSettings(),
+      run(scanQuality(paths, initTable[string, FileEdits](), addr sink[], "", NoiseSettings(),
         forcedKinds(paths, rkReceiverSliced), relations = addr xs[]), paths, sink, 4)
       doAssert sink.result.sources.totals.traces == 12 and
         sink.result.sources.totals.outside == 8, $sink.result.sources.totals
@@ -571,9 +574,10 @@ proc main*() =
       let sink = QualitySink()
       let note = QualityNote()
       block:
-        let one = scanQuality(@[path], initTable[string, FileEdits](), sink)
-        let file = fileScan(path, "", EditsSnapshot(), sink, NoiseSettings())
-        let all = folderScan(fx.dir, false, "", EditsSnapshot(), sink, note, NoiseSettings())
+        let one = scanQuality(@[path], initTable[string, FileEdits](), addr sink[])
+        let file = fileScan(path, "", EditsSnapshot(), addr sink[], NoiseSettings())
+        let all = folderScan(fx.dir, false, "", EditsSnapshot(), addr sink[], addr note[],
+          NoiseSettings())
         doAssert isUniqueRef(sink) and isUniqueRef(note), "a work holds the sink or the note"
       var st = initAppState()
       st.rememberFilesIn(fx.dir / "config")
@@ -581,7 +585,8 @@ proc main*() =
       reached.store(false)
       setFsHook(holdOpen)
       let id = st.jobs.submit(qualitySpec(@[fx.dir]), folderScan(fx.dir, false, "",
-        EditsSnapshot(), sink, note, NoiseSettings(), forcedKinds([path], rkShotGather),
+        EditsSnapshot(), addr sink[], addr note[], NoiseSettings(),
+        forcedKinds([path], rkShotGather),
         relations = addr x[]))
       st.holdGeometry(id, x)
       for pin in [RootRef(sink), note]: st.holdRef(id, pin)

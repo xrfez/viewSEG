@@ -1443,7 +1443,7 @@ proc folderRow(path: string; reference: string; delayLimit = SweepDelaySamples):
     forceHundredUnit: "counts", topHz: 80)
   let jobs = initJobs()
   let sink = FolderQcSink()
-  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, sink,
+  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, addr sink[],
     reference = FolderReference(path: reference, name: "plan", exactTopHz: 80)))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
   doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error

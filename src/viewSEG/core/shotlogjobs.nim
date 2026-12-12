@@ -151,18 +151,17 @@ proc rememberedFits(log: ShotLog; map: ShotLogMap; headers: openArray[string]): 
     if not sameHeader(name, headers[col]): return false
   true
 
-proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSink;
-    remembered: ShotLogMap; remember: bool; headers: seq[string]): JobWork {.jobMaker: takesRef.} =
+proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ptr ShotLogSinkObj;
+    remembered: ShotLogMap; remember: bool; headers: seq[string]): JobWork {.jobMaker.} =
   ## The work of a job that reads `path` (`importSpec` is the spec to submit
   ## it with). `given`: use `map`. Otherwise, when `remember` is set and
   ## `remembered` fits the file (same column count, and the same header names
   ## when there is a header; a header name longer than a shot log's name does
   ## not fit), use that; else guess one. `headers` are the
-  ## names beside `remembered`. Worker-only. The sink is written through its
-  ## address: the work holds no `ref` of it, and the submitter keeps it alive
-  ## until the work is back. A cancel raises `JobCancelledError` and leaves
-  ## `sink` as it was.
-  let into = if sink.isNil: nil else: addr sink[]
+  ## names beside `remembered`. Worker-only. `sink` is that address: the work
+  ## holds no `ref` of it, and the submitter keeps it alive until the work is
+  ## back. A cancel raises `JobCancelledError` and leaves `sink` as it was.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     let text = readCapped(ctx, path, into)
     ctx.checkCancelled()
@@ -195,7 +194,7 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSin
     fill(into, log, used, text, staged, found, count, usedLast = usedLast)
 
 proc importShotLog*(path: string; map: ShotLogMap; given: bool;
-    sink: ShotLogSink): JobWork {.jobMaker: takesRef.} =
+    sink: ptr ShotLogSinkObj): JobWork {.jobMaker.} =
   ## `importShotLog` that guesses a map when `given` is false.
   importShotLog(path, map, given, sink, ShotLogMap(), false, newSeq[string]())
 

@@ -29,8 +29,7 @@
 ## The guard, from source text alone (`core/jobs.nim`'s `{.jobMaker.}` refuses a maker's
 ## `ref` parameter at compile time; this keeps every maker under it):
 ## - every routine under `src/` that returns a `JobWork` carries `{.jobMaker.}`, but for
-##   `NotMakers`; the ones marked `shares` equal `SharedRefRows` and the ones marked
-##   `takesRef` equal `TakesRefMakers`, two lists that only shrink;
+##   `NotMakers`; the ones marked `shares` equal `SharedRefRows`, a list that only shrinks;
 ## - no closure literal is handed to `submit` but as `ClosureSubmits` counts, file by file;
 ## - every `holdRef` call is in `PinnedRefs` with the types it pins, and each pinned sink
 ##   (`PinnedSinks`) is `{.acyclic.}` on its object type, or is in `CyclicSinks`.
@@ -38,18 +37,17 @@
 ## stored first and submitted after, or a pin's types other than as `PinnedRefs` names them.
 ## Seen to fail, each removed alone: the unmarked makers' list, `bare_maker` ("`aWork` is
 ## new on the routines that return a JobWork"); the `shares` list, `shared_maker`; the
-## `takesRef` list, `takes_maker`; the submit count, `closure_submitted`; the pin list,
-## `unnamed_pin`; the acyclic check, `cyclic_sink`. A maker's pragma removed fails
-## `makers_are_checked`.
+## submit count, `closure_submitted`; the pin list, `unnamed_pin`; the acyclic check,
+## `cyclic_sink`. A maker's pragma removed fails `makers_are_checked`.
 ##
 ## `maker_with_ref_is_refused` runs `nim check` on makers the compile check refuses (a
-## `ref` parameter, a `ref` in a field's `Option`, a closure, a `takesRef` maker whose work
-## names the `ref`, a mark on a maker that takes no `ref`, a routine that makes no
-## `JobWork`, an unknown mark) and expects each sentence; makers of values, addresses and
-## the two marks pass. Seen to fail, each removed alone in `core/jobs.nim`: the parameter
-## check ("not said: job maker `refWork` takes ..."), the closure-name check of `takesRef`
-## (`namedWork`), the mark's no-`ref` check (`noRefWork`), the return-type check, the
-## mark-name check.
+## `ref` parameter, a `ref` the closure names only through a local, a `ref` in a field's
+## `Option`, a closure, a `shares` mark on a maker that takes no `ref`, a routine that
+## makes no `JobWork`, an unknown mark) and expects each sentence; makers of values,
+## addresses and the `shares` mark pass. Seen to fail, each removed alone in
+## `core/jobs.nim`: the parameter check ("not said: job maker `refWork` takes ...", and
+## `heldWork`, whose closure does not name the parameter), the mark's no-`ref` check
+## (`noShareWork`), the return-type check, the mark-name check.
 
 import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils, times]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
@@ -77,10 +75,9 @@ proc fieldWork(h: Holder): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard h.name
 proc closureWork(ask: proc (): int {.gcsafe.}): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard ask()
-proc namedWork(into: ref int64): JobWork {.jobMaker: takesRef.} =
-  result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
-proc noRefWork(into: ptr int64): JobWork {.jobMaker: takesRef.} =
-  result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
+proc heldWork(into: ref int64): JobWork {.jobMaker.} =
+  let held = into
+  result = proc (ctx: JobContext) {.gcsafe.} = held[] = 1
 proc noShareWork(n: int): JobWork {.jobMaker: shares.} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard n
 proc count(n: int): int {.jobMaker.} = n
@@ -95,14 +92,13 @@ proc otherWork(n: int): JobWork {.jobMaker: copies.} =
     "job maker `fieldWork` takes `h: Holder`, which holds a `ref` at `h.kept[]`",
     "job maker `closureWork` takes `ask: proc (): int {.gcsafe.}`, which holds a `ref` at " &
       "`ask (a closure's environment)`",
-    "job maker `namedWork` takes `into: ref int64`, which holds a `ref` at `into`",
-    "job maker `noRefWork` is marked `takesRef` but takes no `ref`: drop the mark",
+    "job maker `heldWork` takes `into: ref int64`, which holds a `ref` at `into`",
     "job maker `noShareWork` is marked `shares` but takes no `ref`: drop the mark",
     "`jobMaker` is for a proc that returns a `JobWork`",
-    "`jobMaker` takes one of two marks, `takesRef` or `shares`",
+    "`jobMaker` takes one mark, `shares`",
   ]
 
-  # Makers the compile check lets through: values and addresses, and the two marks.
+  # Makers the compile check lets through: values and addresses, and the shares mark.
   AllowedMakers = """
 import std/[options, tables]
 import viewSEG/core/jobs
@@ -112,9 +108,8 @@ type Facts = object
 proc valueWork(into: ptr int64; facts: Facts; at: ptr Facts; ask: proc (): int {.nimcall.}):
     JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = facts.names.len + at.names.len
-proc addressWork(into: ref int64): JobWork {.jobMaker: takesRef.} =
-  let at = addr into[]
-  result = proc (ctx: JobContext) {.gcsafe.} = at[] = 1
+proc addressWork(into: ptr int64): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
 proc shareWork(into: ref int64): JobWork {.jobMaker: shares.} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
 """
@@ -149,22 +144,6 @@ proc shareWork(into: ref int64): JobWork {.jobMaker: shares.} =
     ("core/outputjobs.nim", "outputWork", "OutputSink"),
     ("core/app/jobcountcommit.nim", "addWork", "CountSink, AddFeed, FileAsk"),
     ("core/app/jobcountcommit.nim", "clearWork", "CountSink, ClearAsk"),
-  ]
-
-  # The makers that take a `ref` and give their work only its address
-  # (`{.jobMaker: takesRef.}`): safe, but the signature still takes the `ref`. Only shrinks.
-  TakesRefMakers = [
-    ("core/shotlogjobs.nim", "importShotLog"),
-    ("core/shotlogjobs.nim", "importShotLog"),
-    ("core/vibfolderjobs.nim", "folderListWork"),
-    ("core/vibfolderjobs.nim", "folderQcWork"),
-    ("core/app/shottable.nim", "sessionTableWork"),
-    ("core/foldjobs.nim", "foldWork"),
-    ("core/qualityjobs.nim", "scanQuality"),
-    ("core/qualityjobs.nim", "fileScan"),
-    ("core/qualityjobs.nim", "folderScan"),
-    ("core/missingjobs.nim", "scanMissing"),
-    ("core/missingjobs.nim", "folderScan"),
   ]
 
   # The files that hand a closure literal straight to `submit`, with how many: its
@@ -325,19 +304,17 @@ func listProblems(what: string; found, listed: openArray[(string, string)]): seq
 
 func makerProblems(files: openArray[(string, string)]): seq[string] =
   ## Every routine returning a `JobWork` carries `{.jobMaker.}` (or is in `NotMakers`), and
-  ## the marked ones equal `SharedRefRows` and `TakesRefMakers`.
-  var shares, takes, bare: seq[(string, string)] = @[]
+  ## the ones marked `shares` equal `SharedRefRows`.
+  var shares, bare: seq[(string, string)] = @[]
   for (file, text) in files:
     for (name, mark) in makers(text):
       case mark
       of "none": bare.add (file, name)
       of "shares": shares.add (file, name)
-      of "takesRef": takes.add (file, name)
       else: discard
   result = listProblems("the routines that return a JobWork without {.jobMaker.} (NotMakers)",
     bare, NotMakers.mapIt((it[0], it[1])))
   result.add listProblems("SharedRefRows", shares, SharedRefRows.mapIt((it[0], it[1])))
-  result.add listProblems("TakesRefMakers", takes, TakesRefMakers)
 
 func submitProblems(files: openArray[(string, string)]): seq[string] =
   ## The closure literals handed to `submit` are as many, file by file, as `ClosureSubmits`.
@@ -470,12 +447,6 @@ proc main*() =
     doAssert shared.anyIt("`bWork` is new on SharedRefRows" in it), $shared
     doAssert makerProblems([]).anyIt("`lookWork` is listed on SharedRefRows: take it off" in it)
 
-  block takes_maker:
-    let takes = makerProblems(@[("core/x.nim",
-      "func cWork(s: S): JobWork {.jobMaker: takesRef.} =\n")])
-    doAssert takes.anyIt("`cWork` is new on TakesRefMakers" in it), $takes
-    doAssert makerProblems([]).anyIt("`foldWork` is listed on TakesRefMakers: take it off" in it)
-
   block closure_submitted:
     let literal = "  id = jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =\n    discard)\n"
     doAssert closureSubmits(literal) == 1
@@ -530,9 +501,9 @@ proc main*() =
     let listed = FolderListSink()
     let judged = FolderQcSink()
     let read = ShotLogSink()
-    let list = folderListWork(choice, listed)
-    let judge = folderQcWork(VibQcAsk(), VibJobWeights(), @[], judged)
-    let imported = importShotLog(Sample, ShotLogMap(), false, read)
+    let list = folderListWork(choice, addr listed[])
+    let judge = folderQcWork(VibQcAsk(), VibJobWeights(), @[], addr judged[])
+    let imported = importShotLog(Sample, ShotLogMap(), false, addr read[])
     doAssert isUniqueRef(listed), "the listing's work holds its sink"
     doAssert isUniqueRef(judged), "the QC run's work holds its sink"
     doAssert isUniqueRef(read), "the import's work holds its sink"
@@ -554,7 +525,7 @@ proc main*() =
     defer: finish(st)
     armHook()
     var sink = FolderListSink()
-    let job = st.jobs.submit(folderListSpec(choice), folderListWork(choice, sink))
+    let job = st.jobs.submit(folderListSpec(choice), folderListWork(choice, addr sink[]))
     st.holdRef(job, sink)
     doAssert waitUntil(seen.load == 1), "the list job did not reach its phase"
     var first = sink

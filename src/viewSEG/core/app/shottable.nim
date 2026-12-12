@@ -356,13 +356,13 @@ proc sessionTable(input: ShotInput; revision: int64; left: var seq[ShotDuplicate
     result.rows.add input.rows[i]
     result.ids.add int64(result.ids.len + 1)
 
-proc sessionTableWork(input: ref ShotInput; revision: int64;
-    sink: ShotTableSink): JobWork {.jobMaker: takesRef.} =
+proc sessionTableWork(input: ptr ShotInput; revision: int64;
+    sink: ptr ShotTableSinkObj): JobWork {.jobMaker.} =
   ## Makes the view of `input` as a table for this run only, into `sink`. Both are
-  ## reached through their addresses: the caller keeps them alive, and `input`
-  ## unchanged, until the work is back. Sends nothing when cancelled before it starts.
-  let rows = addr input[]
-  let into = addr sink[]
+  ## addresses: the caller keeps them alive, and `input` unchanged, until the work
+  ## is back. Sends nothing when cancelled before it starts.
+  let rows = input
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled: return
     var table: ref ShotTableView
@@ -385,7 +385,7 @@ proc holdSessionTable*(t: var ShotTable; jobs: Jobs; input: ref ShotInput;
   let revision = (if t.current == nil: 0'i64 else: t.current.revision) + 1
   t.sink = sink
   t.job = jobs.submit(JobSpec(title: "Show the shot log for this run", lane: jlBackground,
-    auto: true), sessionTableWork(input, revision, t.sink))
+    auto: true), sessionTableWork(addr input[], revision, addr t.sink[]))
   t.job
 
 proc reloadAfter*(t: var ShotTable; job: JobId) =

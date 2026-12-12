@@ -112,7 +112,10 @@ proc main*() =
     doAssert st.loaded(Land & ".s", Land & ".r", Land & ".x")
     let inp = foldInputs(st.survey, NaN, NaN)
     let sink = FoldSink()
-    let id = st.jobs.submit(foldSpec(), foldWork(inp, sink))
+    let id = st.jobs.submit(foldSpec(), foldWork(inp.stations, inp.binAlong, inp.binAcross,
+      inp.maxCells, inp.kind, inp.split, inp.known,
+      (if inp.relations.isNil: nil else: addr inp.relations[]),
+      (if inp.actual.isNil: nil else: addr inp.actual[]), addr sink[]))
     discard st.jobs.cancel(id)
     doAssert waitUntil(st.jobs.active.len == 0)
     doAssert sink.result.counts.len == 0 and not sink.result.ok, "a cancel leaves nothing"

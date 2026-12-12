@@ -157,7 +157,7 @@ proc main*() =
       proc judged(ask: VibQcAsk): array[2, bool] =
         let sink = FolderQcSink()
         let id = jobs.submit(folderQcSpec(files),
-          folderQcWork(ask, VibJobWeights(), files, sink))
+          folderQcWork(ask, VibJobWeights(), files, addr sink[]))
         doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
         for row in sink.result.rows:
           let k = if row.path == a: 0 else: 1
@@ -223,7 +223,7 @@ proc main*() =
       proc run(ask: VibQcAsk): FolderQcSink =
         result = FolderQcSink()
         let id = jobs.submit(folderQcSpec(files),
-          folderQcWork(ask, VibJobWeights(), files, result))
+          folderQcWork(ask, VibJobWeights(), files, addr result[]))
         doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       for row in run(ask).result.rows:
         doAssert row.forceWhy == "", row.path & ": " & row.forceWhy

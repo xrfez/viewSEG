@@ -100,7 +100,7 @@ proc main*() =
         jobs.setItemThreads(4)
         let sink = QualitySink()
         # the cancel is asked from outside before any file is taken
-        let id = jobs.submit(qualitySpec(sc.paths), scanQuality(sc.paths, sc.edits, sink, "",
+        let id = jobs.submit(qualitySpec(sc.paths), scanQuality(sc.paths, sc.edits, addr sink[], "",
           NoiseSettings(), sc.forced, sc.untold, sc.folderRun))
         discard jobs.cancel(id)
         doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
@@ -118,7 +118,7 @@ proc main*() =
       let jobs = initJobs()
       jobs.setItemThreads(4)
       let sink = QualitySink()
-      let id = jobs.submit(qualitySpec(sc.paths), scanQuality(sc.paths, sc.edits, sink, "",
+      let id = jobs.submit(qualitySpec(sc.paths), scanQuality(sc.paths, sc.edits, addr sink[], "",
         NoiseSettings(), sc.forced, sc.untold, sc.folderRun))
       sleep 120
       discard jobs.cancel(id)

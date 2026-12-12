@@ -73,7 +73,7 @@ proc runJob(files: seq[FolderListed]; ask: VibQcAsk; weights = VibJobWeights();
   let jobs = initJobs()
   let sink = FolderQcSink()
   let id = jobs.submit(folderQcSpec(files, reference.path),
-    folderQcWork(ask, weights, files, sink, reference = reference))
+    folderQcWork(ask, weights, files, addr sink[], reference = reference))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the folder job did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
@@ -553,7 +553,8 @@ proc main*() =
     setJobHook(stopAtSecond)
     let sink = FolderQcSink()
     let files = @[listed(plain), listed(other), listed(rev)]
-    let id = lane.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, sink))
+    let id = lane.submit(folderQcSpec(files),
+      folderQcWork(ask, VibJobWeights(), files, addr sink[]))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the cancelled job did not finish"
     setJobHook(nil)
@@ -575,7 +576,7 @@ proc main*() =
     proc names(c: FolderChoice): seq[string] =
       let jobs = initJobs()
       let sink = FolderListSink()
-      let id = jobs.submit(folderListSpec(c), folderListWork(c, sink))
+      let id = jobs.submit(folderListSpec(c), folderListWork(c, addr sink[]))
       doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
         "the list job did not finish"
       doAssert jobs.state(id) == jsDone, jobs.info(id).get.error
@@ -595,7 +596,7 @@ proc main*() =
     let sink = FolderListSink()
     let jobs = initJobs()
     let gone = FolderChoice(folder: tree / "missing")
-    let id = jobs.submit(folderListSpec(gone), folderListWork(gone, sink))
+    let id = jobs.submit(folderListSpec(gone), folderListWork(gone, addr sink[]))
     doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled})
     doAssert jobs.state(id) == jsFailed and
       jobs.info(id).get.error == CannotListFolder, "a missing folder: " & $jobs.state(id)
@@ -605,7 +606,7 @@ proc main*() =
         ("notes.txt", "notes.txt is not a signature file.")]:
       let sink2 = FolderListSink()
       let pick = FolderChoice(files: @[tree / name])
-      let id2 = jobs.submit(folderListSpec(pick), folderListWork(pick, sink2))
+      let id2 = jobs.submit(folderListSpec(pick), folderListWork(pick, addr sink2[]))
       doAssert waitUntil(jobs.state(id2) in {jsDone, jsFailed, jsCancelled})
       doAssert jobs.state(id2) == jsDone and sink2.files.len == 1, name
       doAssert sink2.files[0].info.problem == why, sink2.files[0].info.problem

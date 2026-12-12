@@ -123,7 +123,7 @@ proc mapSets(path: string; killed: seq[int]): MapSets =
 proc scanAll(paths: seq[string]; edits: Table[string, FileEdits]): QualityJobResult =
   let jobs = initJobs()
   let sink = QualitySink()
-  let id = jobs.submit(qualitySpec(paths), scanQuality(paths, edits, sink, ""))
+  let id = jobs.submit(qualitySpec(paths), scanQuality(paths, edits, addr sink[], ""))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
     "the scan did not finish"
   doAssert sink.result.ok, sink.result.reason
@@ -270,7 +270,7 @@ proc main*() =
       let jobs = initJobs()
       let sink = QualitySink()
       let id = jobs.submit(qualitySpec(@[path]), scanQuality(@[path], initTable[string,
-        FileEdits](), sink, ""))
+        FileEdits](), addr sink[], ""))
       # the one file is the whole job: while its traces are measured the bar is neither at 0 nor
       # at its end
       var inside = 0

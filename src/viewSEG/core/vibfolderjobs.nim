@@ -104,14 +104,14 @@ proc folderListSpec*(c: FolderChoice): JobSpec =
   ## the chosen folder and files.
   JobSpec(title: "List vibrator files", lane: jlBackground, reads: choicePaths(c))
 
-proc folderListWork*(c: FolderChoice; sink: FolderListSink): JobWork {.jobMaker: takesRef.} =
+proc folderListWork*(c: FolderChoice; sink: ptr FolderListSinkObj): JobWork {.jobMaker.} =
   ## Lists the signature files `c` names, each with the header facts read
   ## (never a sample), in natural order of file name. `c.subfolders` is
-  ## honoured and nothing outside the choice is looked at. The sink is written
-  ## through its address and set before the job returns: the work holds no `ref`
+  ## honoured and nothing outside the choice is looked at. `sink` is that
+  ## address, written and set before the job returns: the work holds no `ref`
   ## of it, and the submitter keeps it alive until the work is back. A folder
   ## that cannot be read fails the job.
-  let into = if sink.isNil: nil else: addr sink[]
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     ctx.setPhase(ListingPhase)
@@ -663,8 +663,8 @@ proc runFolder(ctx: JobContext; ask: VibQcAsk; weights: VibJobWeights;
   finish(target, table)
 
 proc folderQcWork*(ask: VibQcAsk; weights: VibJobWeights; files: seq[FolderListed];
-    sink: FolderQcSink; choice = SignatureChoice();
-    reference = FolderReference(); choices: seq[SignatureChoice] = @[]): JobWork {.jobMaker: takesRef.} =
+    sink: ptr FolderQcSinkObj; choice = SignatureChoice();
+    reference = FolderReference(); choices: seq[SignatureChoice] = @[]): JobWork {.jobMaker.} =
   ## Judges each of `files` in order, on a job thread (`folderQcSpec`).
   ## `weights` are compared with a `.vib` header and never applied. `choice`
   ## is the open choice; the default is the file's own. `choices`, when given, are each
@@ -674,10 +674,10 @@ proc folderQcWork*(ask: VibQcAsk; weights: VibJobWeights; files: seq[FolderListe
   ## samples, is a problem on every row and no file is judged. Up to the item
   ## pool's threads of files are open at once, and the rows are taken in file
   ## order; the files in hand hold at most 256 MiB together (a file
-  ## larger than that runs alone). The sink is written through its address and
-  ## set before this returns: the work holds no `ref` of it, and the submitter
+  ## larger than that runs alone). `sink` is that address, written and set
+  ## before this returns: the work holds no `ref` of it, and the submitter
   ## keeps it alive until the work is back.
-  let into = if sink.isNil: nil else: addr sink[]
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       runFolder(ctx, ask, weights, files, into, choice, choices, reference)

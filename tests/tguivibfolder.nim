@@ -132,7 +132,7 @@ proc rowWord(row: FolderRow): string =
 proc listedOf(c: FolderChoice): seq[FolderListed] =
   let jobs = initJobs()
   let sink = FolderListSink()
-  let id = jobs.submit(folderListSpec(c), folderListWork(c, sink))
+  let id = jobs.submit(folderListSpec(c), folderListWork(c, addr sink[]))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
     "the independent list did not finish"
   result = sink.files
@@ -197,7 +197,7 @@ proc main*() =
       let jobs = initJobs()
       let sink = FolderQcSink()
       let id = jobs.submit(folderQcSpec(files),
-        folderQcWork(config.ask, config.weights, files, sink))
+        folderQcWork(config.ask, config.weights, files, addr sink[]))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
         "the independent run did not finish"
       let info = jobs.info(id).get

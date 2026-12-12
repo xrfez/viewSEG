@@ -95,7 +95,7 @@ proc run(st: AppState; files: seq[FolderListed]): FolderTable =
   let jobs = initJobs()
   let sink = FolderQcSink()
   let id = jobs.submit(folderQcSpec(files, config.reference.path),
-    folderQcWork(config.ask, config.weights, files, sink, reference = config.reference,
+    folderQcWork(config.ask, config.weights, files, addr sink[], reference = config.reference,
     choices = folderChoices(st, files)))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
   doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error

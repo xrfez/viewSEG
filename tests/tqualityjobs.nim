@@ -53,7 +53,7 @@ proc run(paths: seq[string]; edits: Table[string, FileEdits]; cacheDir = "";
   let forced = if forced.len == 0 and kind.isSome: paths.forcing(kind.get) else: forced
   let jobs = initJobs()
   let sink = QualitySink()
-  let work = scanQuality(paths, edits, sink, cacheDir, NoiseSettings(), forced, untold,
+  let work = scanQuality(paths, edits, addr sink[], cacheDir, NoiseSettings(), forced, untold,
     folderRun)
   let id = jobs.submit(qualitySpec(paths), work)
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
@@ -173,8 +173,9 @@ proc runFolder(folder: string; subfolders: bool; cacheDir = ""):
     tuple[st: JobState; sink: QualitySink; error: string] =
   let jobs = initJobs()
   let sink = QualitySink()
+  let note = QualityNote()
   let id = jobs.submit(qualitySpec(@[folder]), folderScan(folder, subfolders, cacheDir,
-    EditsSnapshot(), sink, QualityNote(), NoiseSettings()))
+    EditsSnapshot(), addr sink[], addr note[], NoiseSettings()))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the folder scan did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
@@ -364,7 +365,7 @@ proc main*() =
     let sink = QualitySink()
     let one = dir / "one.sgd"
     let two = dir / "two.sgd"
-    let id = lane.submit(qualitySpec(@[one, two]), scanQuality(@[one, two], none, sink))
+    let id = lane.submit(qualitySpec(@[one, two]), scanQuality(@[one, two], none, addr sink[]))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the scan did not finish"
     doAssert lane.state(id) == jsCancelled, $lane.state(id) & " " & lane.info(id).get.error
@@ -378,7 +379,7 @@ proc main*() =
     defer: setJobHook(nil)
     let sink = QualitySink()
     let one = dir / "one.sgd"
-    let id = lane.submit(qualitySpec(@[one]), scanQuality(@[one], none, sink))
+    let id = lane.submit(qualitySpec(@[one]), scanQuality(@[one], none, addr sink[]))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled})
     doAssert lane.state(id) == jsCancelled, $lane.state(id) & " " & lane.info(id).get.error
     doAssert sink.result.receivers.totals.traces == 0
@@ -400,7 +401,7 @@ proc main*() =
       setJobHook(nil)
       setFsHook(nil)
     let sink = QualitySink()
-    let id = lane.submit(qualitySpec(@[wide]), scanQuality(@[wide], none, sink))
+    let id = lane.submit(qualitySpec(@[wide]), scanQuality(@[wide], none, addr sink[]))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled})
     doAssert lane.state(id) == jsCancelled, $lane.state(id) & " " & lane.info(id).get.error
     doAssert sink.result.receivers.totals.traces == 0

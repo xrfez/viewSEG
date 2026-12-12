@@ -950,12 +950,12 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
   except CatchableError as e:
     fail(into, if e.msg.len > 0: e.msg else: $e.name, st.unread)
 
-proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: QualitySink;
+proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr QualitySinkObj;
     cacheDir = ""; noise = NoiseSettings();
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     folderRun = false; relations: ptr SurveyGeometry = nil;
     receivers: ptr SurveyGeometry = nil; traceMatch = tmAuto; join = QualityJoin();
-    amplitude = AmplitudeParams(); jobCounts = JobCountScan()): JobWork {.jobMaker: takesRef.} =
+    amplitude = AmplitudeParams(); jobCounts = JobCountScan()): JobWork {.jobMaker.} =
   ## The work of a job that scans `paths` and fills `sink` (`qualitySpec`
   ## is the spec to submit it with). Worker-only. `edits` is keyed by the
   ## path strings in `paths`. A cancel raises `JobCancelledError` and leaves
@@ -989,7 +989,7 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: Qua
   ## `holdRef`). With `jobCounts.inputs`, the same pass reduces the files to the job's
   ## subtotal (`QualityJobResult.jobCounts.traces`). Rows, fold, issues and a spill file
   ## are dropped when the scan finishes; Add counts each file afresh and does not read them.
-  let into = sink.addrOf
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     scanInto(ctx, paths, edits, into, cacheDir, noise, forced, untold, folderRun, relations,
       receivers, traceMatch, join, amplitude, jobCounts)
@@ -1011,11 +1011,11 @@ proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, File
     if key.len > 0 and key in snap.byKey:
       result[path] = snap.byKey[key]
 
-proc fileScan*(path, cacheDir: string; snap: EditsSnapshot; sink: QualitySink;
+proc fileScan*(path, cacheDir: string; snap: EditsSnapshot; sink: ptr QualitySinkObj;
     noise: NoiseSettings; forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
     traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
-    jobCounts = JobCountScan()): JobWork {.jobMaker: takesRef.} =
+    jobCounts = JobCountScan()): JobWork {.jobMaker.} =
   ## The work of a job that scans the one file `path`, with the edits `snap` holds for it.
   ## `sink`, `relations`, `receivers`, `join` and `jobCounts` as `scanQuality` reads them.
   scanQuality(@[path], editsFor([path], snap), sink, cacheDir, noise, forced, untold,
@@ -1023,18 +1023,18 @@ proc fileScan*(path, cacheDir: string; snap: EditsSnapshot; sink: QualitySink;
     amplitude = amplitude, jobCounts = jobCounts)
 
 proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: EditsSnapshot;
-    sink: QualitySink; note: QualityNote; noise: NoiseSettings;
+    sink: ptr QualitySinkObj; note: ptr QualityNoteObj; noise: NoiseSettings;
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
     traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
-    jobCounts = JobCountScan()): JobWork {.jobMaker: takesRef.} =
+    jobCounts = JobCountScan()): JobWork {.jobMaker.} =
   ## The work of a job that lists the seismic files of `folder`, its subfolders only
   ## when `subfolders`, and scans them as `scanQuality` does (`sink`, `relations`, `receivers`,
   ## `join` and `jobCounts` reached in place as it reaches them). `note.capped` says the list
   ## stopped at the file limit: it is set through its address too, and the caller keeps it
   ## alive until the work is back.
-  let into = sink.addrOf
-  let noted = note.addrOf
+  let into = sink
+  let noted = note
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     ctx.setPhase Listing
@@ -1243,12 +1243,12 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
     receiversDerived: st.survey.listedLayer(rdReceiver) < 0)
   let (xAt, oAt) = ((if x.isNil: nil else: addr x[]), (if o.isNil: nil else: addr o[]))
   let work = if folder.len > 0:
-      folderScan(folder, subfolders, st.indexCache, st.editsSnapshot, sink, note,
+      folderScan(folder, subfolders, st.indexCache, st.editsSnapshot, addr sink[], addr note[],
         st.noiseInEffect, st.forcedKinds, choice, relations = xAt,
         receivers = oAt, traceMatch = st.settings.join.traceMatch, join = join,
         amplitude = st.amplitudeInEffect, jobCounts = jobCounts)
     else:
-      scanQuality(paths, editsFor(paths, st.editsSnapshot), sink, st.indexCache,
+      scanQuality(paths, editsFor(paths, st.editsSnapshot), addr sink[], st.indexCache,
         st.noiseInEffect, st.forcedKinds, choice, relations = xAt,
         receivers = oAt, traceMatch = st.settings.join.traceMatch, join = join,
         amplitude = st.amplitudeInEffect, jobCounts = jobCounts)
