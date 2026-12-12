@@ -23,8 +23,10 @@
 ##   module too.
 ## - Catches a `WriterCalls` call, an assignment to `state` and a `ChangeCalls` call. A `var`
 ##   parameter a routine fills is the caller's, and the routine is a read only when every
-##   caller passes a local. A tripwire beside reading each body, not a proof. It cannot see
-##   the callers of an out-parameter, a
+##   caller passes a local: a routine of `core/reads/` with a `var` parameter (a wrapped
+##   signature too) must be named in `VarReads` with that reason (D555), and a line whose
+##   routine is gone fails. A tripwire beside reading each body, not a proof. It cannot see
+##   the callers of an out-parameter (the list is made by hand from them), a
 ##   write made by a callee, an alias, a state parameter under another name, a one-line proc,
 ##   or a writer called without parentheses (`x.holdRef y`).
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
@@ -67,7 +69,7 @@
 ## (`importsPointDown`). An export rule that held the three modules by a fixed list let
 ## through `export later` of a read module imported later (`exportCheckerCatchesViolations`).
 
-import std/[algorithm, os, sequtils, strutils, tables]
+import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
 const
   srcRoot = currentSourcePath().parentDir.parentDir / "src"
@@ -83,6 +85,23 @@ const
   # Calls that change their first argument, or the receiver of a dotted call.
   ChangeCalls = ["add", "incl", "excl", "del", "delete", "insert", "inc", "dec", "setLen",
     "clear", "reset", "swap", "pop"]
+  # Routines of core/reads/ with a `var` parameter: (module, routine, why every caller passes
+  # a local). A read fills only the caller's own local; one that is handed a state field or
+  # anything behind a ref writes, and does not belong in a read. A line whose routine is gone
+  # fails, as does a routine with a `var` parameter that no line names.
+  VarReads = [
+    ("core/reads/project.nim", "readRow",
+      "core/state.nim:5036, 5128, 5162 pass `problems`, a local `var seq[string]`"),
+    ("core/reads/spectra.nim", "spread",
+      "core/state.nim:3725 passes `traces` and reads/spectra.nim:145 `list`, both locals"),
+    ("core/reads/panels.nim", "pointerQuery",
+      "core/state.nim:1518 passes `q`, the local `ShotQuery()` of the follow answer"),
+    ("core/reads/panels.nim", "signatureQueryOf",
+      "core/state.nim:1519 passes the same local `q`"),
+    ("core/reads/panels.nim", "fileQueryOf",
+      "core/state.nim:1520 passes the same local `q`"),
+    ("core/reads/survey.nim", "copyKept",
+      "core/state.nim:8998 passes `r`, a local moved out of the underlay list")]
   Question = "Could this live in the feature's module under core/app/?"
   # (importer, imported) let through the import rule. A pair that is gone fails.
   AllowedImports = [
@@ -644,7 +663,7 @@ func writeProblems(file, text: string): seq[string] =
   ## changes nothing that outlives the call: it calls none of `WriterCalls`, assigns to no
   ## part of `state` and changes none with a `ChangeCalls` call. A `var` parameter it fills
   ## is the caller's to give, a read only when every caller passes a local (this scan cannot
-  ## see callers: a routine that fills a `var` of the state's own list is a writer). Read from each line's code, a statement after a `:` on the
+  ## see callers: `varReadProblems` makes each such routine be listed in `VarReads`). Read from each line's code, a statement after a `:` on the
   ## same line too.
   result = @[]
   if not file.startsWith("core/reads/"): return
@@ -680,6 +699,51 @@ func writeProblems(file, text: string): seq[string] =
         inc i
 
 const RoutineWords = ["proc", "func", "template", "iterator", "method", "converter", "macro"]
+
+func varRoutines(text: string): seq[string] =
+  ## The names of the routines of `text` that take a `var` parameter, whether the signature
+  ## is on one line or wrapped over several: the code from a routine word to the `)` that
+  ## closes its parameters (to the `=` of a routine with none) is searched for `: var `.
+  result = @[]
+  let lines = text.splitLines.mapIt(codeOnly(it))
+  var n = 0
+  while n < lines.len:
+    let words = lines[n].strip.split({' ', '('})
+    if words.len > 1 and words[0] in RoutineWords:
+      var header = lines[n]
+      var depth = header.count({'(', '['}) - header.count({')', ']'})
+      while n + 1 < lines.len and
+          (depth > 0 or (not header.contains('(') and not header.contains('='))):
+        inc n
+        header.add " " & lines[n]
+        depth = header.count({'(', '['}) - header.count({')', ']'})
+      let at = header.find(words[0]) + words[0].len
+      var e = at + header.skipWhitespace(at)
+      let start = e
+      while e < header.len and header[e] in IdentChars: inc e
+      if ": var " in header or "; var " in header:
+        result.add header.substr(start, e - 1)
+    inc n
+
+func varReadProblems(sources: openArray[tuple[file, text: string]];
+    listed: openArray[(string, string, string)]): seq[string] =
+  ## A routine of `core/reads/` with a `var` parameter must be named, with the reason every
+  ## caller passes a local, in `listed` (module, routine, reason); a line naming no such
+  ## routine, or with no reason, is a problem too.
+  result = @[]
+  var found: seq[(string, string)] = @[]
+  for (file, text) in sources:
+    if file.startsWith("core/reads/"):
+      for name in varRoutines(text):
+        found.add (file, name)
+        if not listed.anyIt(it[0] == file and it[1] == name):
+          result.add file & ": " & name & " takes a `var` parameter: list it in VarReads with" &
+            " the reason every caller passes a local, or it is a writer, not a read."
+  for (file, name, why) in listed:
+    if (file, name) notin found:
+      result.add "VarReads names " & file & " " & name & ", which has no `var` parameter now."
+    elif why.len == 0:
+      result.add "VarReads names " & name & " with no reason."
 
 type RoutineFrame = object
   isWhen: bool
@@ -1022,6 +1086,10 @@ proc main*() =
       problems.add writeProblems(file, text)
     doAssert problems.len == 0, "\n  " & problems.join("\n  ")
 
+  block readsTakeVarOnlyListed:
+    let problems = varReadProblems(sources, VarReads)
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
   block readsAndFlowsStaySmall:
     var problems: seq[string] = @[]
     for (file, text) in sources:
@@ -1324,6 +1392,26 @@ proc p*(x: int) = discard
     doAssert found("  var k = state.loads\n  q = traceQuery(s.file, 0)\n") == 0
     doAssert found("  ## state.x = 1 and holdRef(job) in a comment\nlet s = \"send(\"\n") == 0
     doAssert writeProblems("core/state.nim", "  state.survey.keepJoin(joined)\n").len == 0
+
+  block varCheckerCatchesViolations:
+    proc found(file, text: string; listed: openArray[(string, string, string)] = []): int =
+      varReadProblems([(file: file, text: text)], listed).len
+    const reads = "core/reads/x.nim"
+    const writer = "proc showTreat*(state: AppState; e: var FileEntry) =\n  discard\n"
+    const wrapped = "proc fill*(state: AppState;\n    more: seq[int];\n" &
+      "    e: var FileEntry): bool =\n  discard\n"
+    const own = [("core/reads/x.nim", "showTreat", "every caller passes a local")]
+    doAssert found(reads, writer) == 1, "a writer of the showTreat shape passes"
+    doAssert found(reads, wrapped) == 1, "a wrapped signature passes"
+    doAssert found(reads, "func f(a: int; b: var seq[int]) = discard\n") == 1
+    doAssert found(reads, writer, own) == 0, "a listed routine fails"
+    doAssert found(reads, "proc quiet(state: AppState) =\n  var x = 1\n", own) == 1,
+      "a list line whose routine is gone passes"
+    doAssert found(reads, "proc showTreat*(state: AppState) =\n  discard\n", own) == 1
+    doAssert found(reads, writer, [("core/reads/x.nim", "showTreat", "")]) == 1, "no reason"
+    doAssert found("core/state.nim", writer) == 0, "only core/reads/ is scanned"
+    doAssert found(reads, "proc a(x: int) =\n  var y: int\n  discard\n" &
+      "# proc b(x: var int)\nlet s = \"proc c(x: var int)\"\n") == 0
 
   block sizeCheckerCatchesViolations:
     let most = "x\n".repeat(MaxFileLines)
