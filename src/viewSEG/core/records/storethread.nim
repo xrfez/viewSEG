@@ -58,6 +58,10 @@
 ## earlier build of the same step made it) is closed and renamed aside the same way
 ## after the open. A read-only open is not renamed. A `StoreBusy` while
 ## creating a new file (two programs making it at once) is tried again a few times.
+## A creation another open commits while this one reads the schema is not refused
+## as older: `open` reads the version and the table count in one transaction, and
+## when that snapshot does not include the creation yet the write that follows
+## waits as for a busy file.
 ##
 ## **Links.** A `StoreLink` (`link`) is a copyable handle a job's closure carries to
 ## `send` and `ask` from its thread: a count on the shared object keeps it alive

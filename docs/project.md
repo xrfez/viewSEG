@@ -32,7 +32,10 @@ database is not used. A file this process already holds is not judged again. A h
 cannot be read is not called older; the open says why the file could not be used. A file
 with the program's id and no schema yet (version 0, no table ever made: another open is
 making it, or one stopped before its schema was written) is new, not older: it is opened
-and given the schema, not set aside. A project
+and given the schema, not set aside. Two opens of a new records database at the same
+moment do not refuse each other: the version and the table count are read together, so
+a creation in flight is taken whole or not at all, and the one that does not see it yet
+waits and then opens it. A project
 with no id keeps the user's database, and that file is set aside when it is older.
 Opening, closing, quitting and jobs do
 not write a records file in the project folder. Project > Database > Backup, when the user

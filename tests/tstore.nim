@@ -58,7 +58,10 @@
 ## with the link of the file itself not resolved, "network: the folder a link leads
 ## to is not checked"; with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
 ## partly filled reads removed from the readers, "threads: no read overlapped"; with
-## `dataVersion` reading `user_version`, "data_version: another connection's commit not seen".
+## `dataVersion` reading `user_version`, "data_version: another connection's commit not seen";
+## with `BEGIN`/`COMMIT` taken out of `readVersionAndTables`, a creation committed
+## between the two reads is refused, "creation_between_reads: ... older than the program
+## (schema 0, needs 2); it is left as it is".
 
 import std/[algorithm, atomics, macros, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
@@ -213,6 +216,13 @@ proc count(d: Database; table: string): int =
   let st = d.prepare("SELECT count(*) FROM " & table)
   doAssert st.step()
   result = int(st.columnInt(0))
+
+var racePath {.threadvar.}: string
+
+proc commitCreation() {.gcsafe.} =
+  ## The second connection: commits the schema while the first open is between
+  ## its version read and its table count.
+  discard open(racePath, AppId, Steps, busyMs = 2000)
 
 # ---------------------------------------------------------- threads ---
 
@@ -499,6 +509,27 @@ proc main*() =
       d.transaction:
         doAssert d.inTransaction, "inTransaction: false inside a transaction"
       doAssert not d.inTransaction, "inTransaction: true after the commit"
+
+    block creation_between_reads:
+      # a second connection commits the new file's schema between this open's
+      # version read and its table count. Those two reads share one snapshot, so
+      # the creation is seen whole or not at all, and this open does not refuse
+      # the file as older.
+      let path = dir / "between.db"
+      block:
+        let claimed = open(path, AppId, []) # id and the write-ahead log, version 0, no tables
+        let mode = claimed.prepare("PRAGMA journal_mode")
+        doAssert mode.step() and mode.columnText(0) == "wal"
+        let ver = claimed.prepare("PRAGMA user_version")
+        doAssert ver.step() and ver.columnInt(0) == 0
+      racePath = path
+      betweenSchemaReads = commitCreation
+      let e = raisesStore(proc () = discard open(path, AppId, Steps, busyMs = 2000))
+      betweenSchemaReads = nil
+      doAssert e == nil, "creation_between_reads: " &
+        (if e == nil: "opened" else: e.msg)
+      let d = open(path, AppId, Steps)
+      doAssert d.count("t") == 0 and d.count("u") == 0
 
     block migrate_from_older:
       let path = dir / "m1.db"

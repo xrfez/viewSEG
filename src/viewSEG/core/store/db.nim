@@ -756,6 +756,40 @@ proc fileUri(path: string): string =
     else: result.add c
   result.add "?immutable=1"
 
+var betweenSchemaReads* {.threadvar.}: proc () {.nimcall, gcsafe.}
+  ## Called from a read-write `open` after the schema version is read and before
+  ## the table count, inside that read transaction (a test's hook). Nil unless set
+  ## on this thread. Cleared before the call, so it is not re-entered.
+
+proc readVersionAndTables(db: Database; appId: int32; newest: int):
+    tuple[version, tables: int] =
+  ## The schema version and the table count in one deferred read transaction
+  ## (`BEGIN`, not `BEGIN IMMEDIATE`: a write lock is not taken just to look).
+  ## A creation's schema steps commit only after `settle` has set
+  ## `journal_mode=WAL`. In that mode a read transaction sees one snapshot from
+  ## its first read until it ends: another connection's commit in between is not
+  ## visible (SQLite, "Isolation In SQLite"; WAL, "Concurrency"). Two autocommit
+  ## statements can straddle that commit (version 0, then tables already there)
+  ## and refuse a new file as older. A retry of that refusal is not used: the
+  ## same sentence refuses a file that is older, and this read does not produce
+  ## the false pair. Seen not at all, the caller takes the write lock, which
+  ## waits as for a busy database, and reads the version again.
+  db.exec "BEGIN"
+  var done = false
+  try:
+    result.version = db.read(appId, newest)
+    if betweenSchemaReads != nil:
+      let hook = betweenSchemaReads
+      betweenSchemaReads = nil
+      hook()
+    result.tables = int(db.queryInt(
+      "SELECT count(*) FROM sqlite_schema WHERE type = 'table'"))
+    db.exec "COMMIT"
+    done = true
+  finally:
+    if not done:
+      db.rollbackQuietly()
+
 proc open*(path: string; appId: int32; migrations: openArray[string];
     mode = dmReadWrite; busyMs = 30_000; immutable = false): Database =
   ## Opens (read-write: creates) the database file `path`.
@@ -766,6 +800,11 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## no tables), in one transaction. An existing file whose version is older is
   ## refused untouched: it is not converted in place. A file whose version is newer
   ## than `migrations` holds is refused untouched.
+  ## A read-write open reads the version and the table count in one deferred read
+  ## transaction, so a creation another connection commits in that window is seen
+  ## whole or not at all. Seen not at all, this open waits for that connection's
+  ## lock as it does for a busy database, then reads the version again under its
+  ## own write lock, instead of refusing the file as older.
   ## A file that is not ours is refused from its size and first bytes, read through
   ## SQLite's handle before any statement runs: a foreign file's hot journal or WAL
   ## is not recovered, checkpointed or given a `-shm` (an empty or missing file is
@@ -839,8 +878,8 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     # SQLite opens a write-protected file read-only without a word
     raise storeError(StoreReadonly, "open " & path & ": the file is write-protected")
   try:
-    let version = result.read(appId, migrations.len)
     if mode == dmReadOnly:
+      let version = result.read(appId, migrations.len)
       if version < migrations.len:
         raise storeError(0, "this database is older than the program (schema " &
           $version & ", needs " & $migrations.len & ") and is open read-only")
@@ -848,8 +887,11 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     else:
       # an existing older file is never converted in place. Only a new file
       # (version 0, no tables) gets its schema created. The refusal is before any write.
-      let tables = result.queryInt(
-        "SELECT count(*) FROM sqlite_schema WHERE type = 'table'")
+      # version and tables come from one read transaction: a creation committed
+      # between the two reads is seen whole or not at all.
+      let looked = result.readVersionAndTables(appId, migrations.len)
+      let version = looked.version
+      let tables = looked.tables
       if version < migrations.len and (version > 0 or tables > 0):
         raise storeError(0, "this database is older than the program (schema " &
           $version & ", needs " & $migrations.len & "); it is left as it is")
