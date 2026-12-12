@@ -256,13 +256,8 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/app/shotimport.nim", "askWork", "input sink"),
     ("core/shotselectjobs.nim", "traceMapWork", "index sink"),
     ("core/app/jobcountcommit.nim", "clearWork", "sink"),
-    ("ui/imgui/outputwindow.nim", "listWork", "note"),
-    ("ui/imgui/outputwindow.nim", "refuseWork", "note"),
-    ("ui/imgui/outputwindow.nim", "importWork", "note"),
     ("core/outputbatch.nim", "outputBatchWork", "sink"),
     ("core/namepreviewjobs.nim", "vendorPreviewWork", "sink"),
-    ("ui/imgui/outputwindow.nim", "valuesWork", "note"),
-    ("ui/imgui/outputwindow.nim", "shownWork", "note"),
     ("core/recordingkind.nim", "recordingFactsWork", "sink"),
     ("core/cutgatherjobs.nim", "cutGatherWork", "sink"),
     ("core/cutgatherjobs.nim", "countHeldWork", "cache"),
@@ -298,6 +293,11 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/qualityjobs.nim", "mine", "JobCountInputs"),
     ("core/qualityjobs.nim", "joined", "JoinedSurvey"),
     ("ui/imgui/vibfolderwindow.nim", "ui.listSink", "FolderListSink"),
+    ("ui/imgui/outputwindow.nim", "ui.listNote", "ListNote"),
+    ("ui/imgui/outputwindow.nim", "ui.refuseNote", "RefuseNote"),
+    ("ui/imgui/outputwindow.nim", "ui.importNote", "ImportNote"),
+    ("ui/imgui/outputwindow.nim", "ui.valuesNote", "ValuesNote"),
+    ("ui/imgui/outputwindow.nim", "ui.binNote", "ShownNote"),
   ]
 
   # The pinned types a job writes into, with the file that declares them: each is
@@ -310,6 +310,11 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/qualityjobs.nim", "QualitySink"),
     ("core/qualityjobs.nim", "QualityNote"),
     ("core/ofile.nim", "AutoOSink"),
+    ("ui/imgui/outputwindow.nim", "ListNote"),
+    ("ui/imgui/outputwindow.nim", "RefuseNote"),
+    ("ui/imgui/outputwindow.nim", "ImportNote"),
+    ("ui/imgui/outputwindow.nim", "ValuesNote"),
+    ("ui/imgui/outputwindow.nim", "ShownNote"),
   ]
 
   # Of `PinnedSinks`, the ones not `{.acyclic.}` yet. Only shrinks.

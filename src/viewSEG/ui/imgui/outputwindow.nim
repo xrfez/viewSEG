@@ -30,34 +30,43 @@ type
     size: int64
     kind: FileKind
 
-  ListNote = ref object
+  # Each note is filled on the job thread through its address: the window pins it
+  # (`holdRef`) until that job's work is back, and the work holds no `ref` of it. A note
+  # holds no `ref`, so it is `{.acyclic.}`: ORC never walks one while a job writes it.
+
+  ListNoteObj {.acyclic.} = object of RootObj
     files: seq[ListedFile]
     capped: bool
     gen: int
+  ListNote = ref ListNoteObj
 
-  RefuseNote = ref object
+  RefuseNoteObj {.acyclic.} = object of RootObj
     sentence: string
     gen: int
+  RefuseNote = ref RefuseNoteObj
 
-  ValuesNote = ref object
+  ValuesNoteObj {.acyclic.} = object of RootObj
     ## What the job that reads the shown file's values for the preview left.
     ok: bool
     values: TextValues
     why: string
     gen: int
+  ValuesNote = ref ValuesNoteObj
 
-  ImportNote = ref object
+  ImportNoteObj {.acyclic.} = object of RootObj
     ## What the job that reads a header file for the text editor left.
     bytes: string ## at most `ImportLimit` + 1 bytes from the start
     size: int64
     why: string
     gen: int
+  ImportNote = ref ImportNoteObj
 
-  ShownNote = ref object
+  ShownNoteObj {.acyclic.} = object of RootObj
     ## What the job that reads the shown file's binary header values left.
     ok: bool
     values: seq[string]
     gen: int
+  ShownNote = ref ShownNoteObj
 
   Node = ref object
     name: string
@@ -308,7 +317,7 @@ proc visible(ui: OutputUi; n: Node; filt: string): bool =
   for k in n.kids:
     if ui.visible(k, filt): return true
 
-proc listWork(folder: string; note: ListNote; gen: int): JobWork {.jobMaker: shares(note).} =
+proc listWork(folder: string; note: ptr ListNoteObj; gen: int): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     ctx.setPhase Listing
@@ -337,8 +346,8 @@ proc listWork(folder: string; note: ListNote; gen: int): JobWork {.jobMaker: sha
     note.capped = capped
     note.gen = gen
 
-proc refuseWork(source, dest: string; note: RefuseNote; gen: int): JobWork
-    {.jobMaker: shares(note).} =
+proc refuseWork(source, dest: string; note: ptr RefuseNoteObj; gen: int): JobWork
+    {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase Checking
     note.sentence = refuseOutputRoot(source, dest)
@@ -353,7 +362,7 @@ proc setBuf(buf: var openArray[char]; text: string) =
   if n > 0: copyMem(addr buf[0], unsafeAddr text[0], n)
   for i in n ..< buf.len: buf[i] = '\0'
 
-proc importWork(path: string; note: ImportNote; gen: int): JobWork {.jobMaker: shares(note).} =
+proc importWork(path: string; note: ptr ImportNoteObj; gen: int): JobWork {.jobMaker.} =
   ## Reads the start of the file, at most `ImportLimit` + 1 bytes. The file is only
   ## opened to be read.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -419,10 +428,10 @@ proc startList(ui: var OutputUi; st: AppState) =
   ui.listing = true
   ui.status = Listing
   let folder = ui.source
-  let note = ui.listNote
   let gen = ui.listGen
   ui.listJob = st.jobs.submit(JobSpec(title: ListTitle, lane: jlBackground, reads: @[folder]),
-    listWork(folder, note, gen))
+    listWork(folder, addr ui.listNote[], gen))
+  st.holdRef(ui.listJob, ui.listNote)
 
 proc startRefuse(ui: var OutputUi; st: AppState) =
   cancelJob(st, ui.refuseJob)
@@ -435,10 +444,10 @@ proc startRefuse(ui: var OutputUi; st: AppState) =
   ui.checking = true
   let source = ui.source
   let dest = ui.dest
-  let note = ui.refuseNote
   let gen = ui.refuseGen
   ui.refuseJob = st.jobs.submit(JobSpec(title: CheckTitle, lane: jlBackground),
-    refuseWork(source, dest, note, gen))
+    refuseWork(source, dest, addr ui.refuseNote[], gen))
+  st.holdRef(ui.refuseJob, ui.refuseNote)
 
 proc startExport(ui: var OutputUi; st: AppState) =
   ## A failure is a job that failed, which Messages says with its reason.
@@ -460,7 +469,8 @@ proc startImport(ui: var OutputUi; st: AppState) =
   let path = ui.importPath
   ui.importJobGen = ui.importGen
   ui.importJob = st.jobs.submit(JobSpec(title: ImportTitle, lane: jlBackground,
-    reads: @[path]), importWork(path, ui.importNote, ui.importGen))
+    reads: @[path]), importWork(path, addr ui.importNote[], ui.importGen))
+  st.holdRef(ui.importJob, ui.importNote)
 
 proc applyImport(ui: var OutputUi) =
   ## The file's bytes are in: the lines replace the editor's text, which
@@ -1545,7 +1555,7 @@ proc drawTextRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Out
   if why.len > 0: marks.mark("output.text.dim " & why)
 
 proc valuesWork(fp: ptr SeismicFile; path: string; facts: SignatureFacts; edits: FileEdits;
-    e: TextEdit; note: ValuesNote; gen: int): JobWork {.jobMaker: shares(note).} =
+    e: TextEdit; note: ptr ValuesNoteObj; gen: int): JobWork {.jobMaker.} =
   ## Reads the shown file's keys on a job, never on the UI thread.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
@@ -1584,7 +1594,8 @@ proc refreshPreview(ui: var OutputUi; st: AppState) =
   ui.textWhy = PreviewReading
   ui.valuesJob = st.jobs.submit(JobSpec(title: PreviewTitle, lane: jlBackground,
     reads: @[path]), valuesWork(fp, path, st.sessions[i].signature, st.editsAt(path),
-    ui.textEdit, ui.valuesNote, ui.valuesGen))
+    ui.textEdit, addr ui.valuesNote[], ui.valuesGen))
+  st.holdRef(ui.valuesJob, ui.valuesNote)
 
 proc watchCursor(data: ptr ImGuiInputTextCallbackData): cint {.cdecl, raises: [].} =
   ## Keeps where the cursor of the lines box is, for the token that is put in.
@@ -1825,7 +1836,7 @@ proc drawBinaryRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var O
   tip(if why.len > 0: why else: BinaryEditTip)
   if why.len > 0: marks.mark("output.binary.dim " & why)
 
-proc shownWork(fp: ptr SeismicFile; note: ShownNote; gen: int): JobWork {.jobMaker: shares(note).} =
+proc shownWork(fp: ptr SeismicFile; note: ptr ShownNoteObj; gen: int): JobWork {.jobMaker.} =
   ## Reads the shown file's binary header values on a job, never on the UI thread.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
@@ -1860,7 +1871,8 @@ proc refreshShown(ui: var OutputUi; st: AppState) =
   ui.binNote = ShownNote(gen: -1)
   ui.binWhy = BinShownReading
   ui.binJob = st.jobs.submit(JobSpec(title: "Read the shown file's binary header",
-    lane: jlBackground, reads: @[path]), shownWork(fp, ui.binNote, ui.binGen))
+    lane: jlBackground, reads: @[path]), shownWork(fp, addr ui.binNote[], ui.binGen))
+  st.holdRef(ui.binJob, ui.binNote)
 
 proc drawBinaryEditor(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks;
     outp: var OutputOutput) =

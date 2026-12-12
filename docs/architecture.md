@@ -140,8 +140,9 @@ imports no other read. Its templates `change` and
 to `core/state`. `report` is called by
 window and agent code (`ui/imgui/app`, `ui/imgui/lookstate`, `ui/imgui/crschooser`,
 `remote/control`) and by `core/agentask`. `holdGeometry` is called by `core/qualityjobs`
-and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow`, and
-through `core/state` by `core/qualityjobs`, `core/reportrun` and tests.
+and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow` and
+`ui/imgui/outputwindow`, and through `core/state` by `core/qualityjobs`, `core/reportrun` and
+tests.
 `core/flows/survey.nim` holds the survey's load side, above `base`, which it imports (the
 one pair of flows the guard lets through): a survey file loaded on a job and its layer taken
 in (`loadSurvey`, `takeSurvey`, `loaded`), with the window book's size and tick for it; an
