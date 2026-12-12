@@ -63,9 +63,14 @@ so neither a type that was private nor `appstate.X` can be named through it.
 build with a sentence, because a walk reads every private field with no access line; the parts
 are read through their named reads. The state types are one list in that module: `AppState` and
 each type declared in `appstate.nim` or under `core/app/` that `AppState` holds in a field,
-directly or behind a reference (for a `ref object` part the walk of `x[]` is refused).
+directly or behind a reference (for a `ref object` part the walk of `x[]` is refused), and not
+a tuple, which the check skips on purpose because its fields are public. A generic object of
+that set (`Overlay[T]`) is one mark for every instantiation, the same four walks. The check
+also skips, on purpose, a distinct, an enum, a plain value, and a seq or Table of a part (the
+documented miss).
 `tests/tstatewalk.nim` has the compiler read `AppState`'s fields and fails for a part of that set
-nobody marked. Five things are not caught: a type the state holds in a list or a table; a general
+nobody marked, and names it, a generic part included. Five things are not caught: a type the
+state holds in a list or a table; a general
 core type a read hands out (the survey, the log, the jobs, the selection); anything a step
 further down, such as the type of a part's own field; a walk spelled `system.fieldPairs` on
 purpose; and a generic helper (`==`, `$`, a converter) that the core already instantiated for

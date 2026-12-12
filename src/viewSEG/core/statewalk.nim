@@ -3,8 +3,10 @@
 ## state's parts are read through their named reads. `core/state` passes this module on.
 ##
 ## The set is the list below: `AppState` and each type declared in `appstate.nim` or under
-## `app/` that `AppState` holds in a field, directly or behind a reference. A type held in a
-## list or a table, a type of another core module and a type a step further down are not in it.
+## `app/` that `AppState` holds in a field, directly or behind a reference, including a
+## generic object (`Overlay[T]`, one mark for every instantiation). A tuple is not in it:
+## its fields are public. A type held in a list or a table, a type of another core module
+## and a type a step further down are not in it.
 
 import appstate
 import app/[browsedrop, comparestate, crsstate, defaultproject, gatheredits, gathersources,
@@ -62,6 +64,7 @@ refuseWalk(ReportRuns)
 refuseWalk(ShotImport)
 refuseWalk(ShotTable)
 refuseWalk(SurveyState)
+refuseWalk(Overlay)
 refuseDeref(CorrelateHold)
 refuseDeref(MapCounts)
 refuseDeref(MapFold)
