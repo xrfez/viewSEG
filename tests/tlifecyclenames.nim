@@ -1,15 +1,21 @@
 ## An importer of relaunch, leaveask, defaultproject and surveywork, and of
 ## core/state, names what it named before the decisions moved, and not the
 ## module they moved to. It checks a fixed list of names through each old
-## module and through core/state, not every identifier of src/.
+## module and through core/state, not every identifier of src/. The project
+## open cycle is the same: the three names a window already had, not the flow
+## and not the routines that stayed private to it.
 ##
 ## Seen to fail: with `export lifecycle` in place of the named exports,
 ## `declared(lifecycle)` was true ("the lifecycle module is named"). With one
 ## exported name dropped, that name was not declared ("a name an importer had
+## is gone"). With `openDefault` passed on, `declared(openDefault)` was true
+## ("a project-flow helper is named"). With `askBeforeLeaving` left off the
+## export, that name was not declared ("a project-flow name an importer had
 ## is gone").
 
 import std/assertions
-import utils/[defaultnames, leaveasknames, relaunchnames, statelifenames, surveyleavenames]
+import utils/[defaultnames, leaveasknames, projectflownames, relaunchnames, statelifenames,
+  surveyleavenames]
 
 proc main*() =
   doAssert relaunchModuleHidden(), "the lifecycle module is named"
@@ -24,6 +30,9 @@ proc main*() =
   doAssert surveyLeaveNamesKept(), "a name an importer had is gone"
   doAssert stateLifecycleHidden(), "the lifecycle module is named"
   doAssert stateLifecycleKept(), "a name an importer had is gone"
+  doAssert projectFlowHidden(), "the project flow is named"
+  doAssert projectFlowHelpersHidden(), "a project-flow helper is named"
+  doAssert projectFlowNamesKept(), "a project-flow name an importer had is gone"
 
 when isMainModule:
   main()
