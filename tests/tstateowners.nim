@@ -144,7 +144,7 @@ const
     ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
     ("carryOver", 70), ("startCorrelate", 63), ("adoptOpened", 142),
-    ("startJoin", 99), ("endJoin", 82), ("takeOpened", 232),
+    ("takeOpened", 232),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("refreshAround", 67), ("followFirstBreaks", 86), ("onFinished", 194),
     ("showPath", 65), ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
@@ -164,7 +164,9 @@ const
     ("core/flows/base.nim", "newSource", 64),
     ("core/flows/base.nim", "show", 79),
     ("core/flows/survey.nim", "takeSurvey", 137),
-    ("core/flows/survey.nim", "finishImport", 76)]
+    ("core/flows/survey.nim", "finishImport", 76),
+    ("core/flows/survey.nim", "startJoin", 102),
+    ("core/flows/survey.nim", "endJoin", 82)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",

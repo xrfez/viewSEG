@@ -4,6 +4,7 @@
 
 import std/[options, os, strutils]
 import viewSEG/core/state {.all.}
+from viewSEG/core/flows/survey import endJoin
 import utils/[fixtures, waiting]
 
 proc main*() =

@@ -251,6 +251,12 @@ proc moveBasesOf*(state: AppState; id: SessionId): seq[ReceiverBase] =
   for b in state.moveBases:
     if b.session == id: return b.bases
 
+func stationMoves*(state: AppState): StationMoves =
+  ## The station moves in effect: the session overlay when one is set, else
+  ## the document. A copy: a conditional `lent` would borrow a temporary.
+  if state.moveOverlay.on: state.moveOverlay.value
+  else: state.project.doc.stationMoves
+
 
 func leaveAsking*(state: AppState): bool {.inline.} =
   ## Whether a project change waits for the user's answer.

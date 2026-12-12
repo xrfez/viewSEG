@@ -7,9 +7,12 @@
 ## panel pointed at a gather of an open file (`show`), its reader told what to read now
 ## (`newSource`; the reader, a thread, started when first needed by `reader`), the Aux
 ## window's panel following the Seismic window's record (`followAux`), and whether a panel
-## waits for the template check before it is read (`templatePending`). They change the state
-## only through `var AppState` or the survey's pins; no routine here starts a job or reads a
-## file.
+## waits for the template check before it is read (`templatePending`). And three writers the
+## survey's join shares with the code above it: the map's limits following what is drawn
+## (`followMap`), an open file queued to take the project's station moves (`enqueueMoves`),
+## and the receiver fields a station move replaced, remembered for an open file
+## (`putMoveBases`). They change the state only through `var AppState` or the survey's pins;
+## no routine here starts a job or reads a file.
 ##
 ## `change` and `commitKept` are templates: they expand in the module that calls them, which
 ## needs `privateAccess(AppState)` of its own.
@@ -17,7 +20,9 @@
 import std/[importutils, monotimes, options, os, sequtils, sets, tables, times]
 from parseSEG/survey/join import SurveyGeometry
 import ../[agentlevels, appstate, closer, command, diskio, edits, filelist, filememory, identity,
-  inbox, jobs, log, panels, pathlist, persist, reader, selection, session, settings, settingsnif]
+  inbox, jobs, log, mapstate, panels, pathlist, persist, reader, selection, session, settings,
+  settingsnif]
+from ../stationmoves import ReceiverBase
 from ../vibjudge import RecordedRefWords
 import ../records/[storeprotocol, storethread]
 from ../records/queries import ContentId, ContentRow, apartKey, okApart, readLists, recordKey,
@@ -25,7 +30,7 @@ from ../records/queries import ContentId, ContentRow, apartKey, okApart, readLis
 import ../app/[jobcountsstate, surveystate]
 from ../reads/files import editsAt, hiddenOf, seismicAt, storeFor, templateTraces
 from ../reads/panels import auxIndex, fileHasAuxiliary
-from ../reads/survey import templateAvailable
+from ../reads/survey import shownUnderlayBounds, templateAvailable
 from ../reads/settings import keeps, needsKeepWords, stores
 
 privateAccess(AppState)
@@ -561,3 +566,22 @@ proc show*(state: var AppState; panel: PanelId; file: SessionId; gather: int) =
   inc state.selection.revision # asks whether the record's template is known)
   state.newSource(k)
   if panel == MainPanel: state.followAux()
+
+proc putMoveBases*(state: var AppState; id: SessionId; bases: seq[ReceiverBase]) =
+  ## Remembers `bases` for open file `id`. Empty forgets them.
+  var i = 0
+  while i < state.moveBases.len:
+    if state.moveBases[i].session == id:
+      if bases.len == 0: state.moveBases.delete(i)
+      else: state.moveBases[i].bases = bases
+      return
+    inc i
+  if bases.len > 0: state.moveBases.add (session: id, bases: bases)
+
+proc enqueueMoves*(state: var AppState; id: SessionId) =
+  ## Has open file `id` take the project's station moves, once no join runs.
+  if id notin state.moveQueue: state.moveQueue.add id
+
+proc followMap*(state: var AppState) =
+  ## The map's limits follow the survey and the underlays that are drawn.
+  state.map.followed(state.survey.layers, state.shownUnderlayBounds)
