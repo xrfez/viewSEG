@@ -54,6 +54,23 @@
 ## name the parameter, and `grownWork`, whose extra `ref` is unnamed, and `varRefWork`,
 ## whose `var` parameter used to crash with `node lacks field: strVal`), the mark's
 ## no-`ref` check (`noShareWork`), the return-type check, the mark-name check.
+##
+## The check reads a type as the compiler finally has it: a generic instance by its own
+## fields, never by the generic type's source. Refused so: a `ref` under a `when` of a
+## generic object (`whenWork`), in a field typed `typeof(mk(T))` (`typeofWork`), written in
+## a generic body (`linkedWork`, `treeWork`, `boxWork`, and in a seq of an object,
+## `shelfWork`), as a `var`, a `sink` and an `openArray` parameter and through a generic
+## maker (`anyWork`); the other branch of that `when` passes (`plainWhenWork`), a `shares`
+## mark on such a parameter is taken (`sharedBoxWork`), and a `cdecl` proc, which has no
+## environment, passes. A shape of type the check does not know stops the build with a
+## sentence that says so (`oddWork`, a field of the type of `nil`). Seen to fail, each
+## alone in `core/jobs.nim`: with `refAt` as it was (a generic instance read by its
+## arguments and the generic body, an unknown shape taken for no `ref`), none of the eleven
+## sentences is said (the first assertion to fail is "not said: job maker `fieldWork` ...
+## at `h.kept.val`", the path of the instance's own field); with the last `else` of `refAt`
+## a `discard`, "not said: `jobMaker` cannot tell whether `nil`"; with `NoEnvironment`
+## naming `nimcall` alone, the allowed makers fail (`fine == 0`: `valueWork` is refused at
+## `facts.done`).
 
 import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils, times]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
@@ -69,12 +86,29 @@ const
 
   # A maker of each kind the compile check refuses.
   RefusedMakers = """
-import std/options
+import std/[critbits, lists, options]
 import viewSEG/core/jobs
 type
   Holder = object
     name: string
     kept: Option[ref int]
+  Made[T] = object
+    val: ref T
+proc mk(T: typedesc): Made[T] = Made[T]()
+type
+  WhenGen[T] = object
+    when T is int:
+      held: ref int
+    else:
+      plain: int
+  TypeofGen[T] = object
+    made: typeof(mk(T))
+  Box[T] = object
+    p: ref T
+  Shelf = object
+    boxes: seq[Box[int]]
+  Odd = object
+    spare: typeof(nil)
 proc refWork(into: ref int64): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
 proc fieldWork(h: Holder): JobWork {.jobMaker.} =
@@ -95,31 +129,75 @@ proc openShare(n: int): JobWork {.jobMaker: shares.} =
 proc count(n: int): int {.jobMaker.} = n
 proc otherWork(n: int): JobWork {.jobMaker: copies.} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard n
+proc whenWork(g: WhenGen[int]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc typeofWork(g: TypeofGen[int]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc linkedWork(l: SinglyLinkedList[int]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc treeWork(t: CritBitTree[int]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc boxWork(b: Box[int]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc shelfWork(s: Shelf): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc varBoxWork(b: var Box[int]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc sinkBoxWork(b: sink Box[int]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc openBoxWork(b: openArray[Box[int]]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+proc anyWork[T](x: T): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+discard anyWork(Box[int]())
+proc oddWork(o: Odd): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
 """
 
   # What `nim check` says of `RefusedMakers`, one line each.
   RefusedSaying = [
     "job maker `refWork` takes `into: ref int64`, which holds a `ref` at `into`: a job is " &
       "given addresses and values, never a `ref` the UI thread also holds. Take a `ptr`",
-    "job maker `fieldWork` takes `h: Holder`, which holds a `ref` at `h.kept[]`",
+    "job maker `fieldWork` takes `h: Holder`, which holds a `ref` at `h.kept.val`",
     "job maker `closureWork` takes `ask: proc (): int {.gcsafe.}`, which holds a `ref` at " &
       "`ask (a closure's environment)`",
     "job maker `heldWork` takes `into: ref int64`, which holds a `ref` at `into`",
     "job maker `noShareWork` marks `n` on `shares` but it holds no `ref`: drop the name",
     "job maker `grownWork` takes `also: ref int`",
-    "job maker `varRefWork` takes `h: var Holder`, which holds a `ref` at `h.kept[]`",
+    "job maker `varRefWork` takes `h: var Holder`, which holds a `ref` at `h.kept.val`",
     "`shares` names the parameters that still hold a `ref`",
     "`jobMaker` is for a proc that returns a `JobWork`",
     "`jobMaker` takes one mark, `shares`, naming the ref parameters it still takes",
+    "job maker `whenWork` takes `g: WhenGen[int]`, which holds a `ref` at `g.held`",
+    "job maker `typeofWork` takes `g: TypeofGen[int]`, which holds a `ref` at `g.made.val`",
+    "job maker `linkedWork` takes `l: SinglyLinkedList[int]`, which holds a `ref` at `l.head`",
+    "job maker `treeWork` takes `t: CritBitTree[int]`, which holds a `ref` at `t.root`",
+    "job maker `boxWork` takes `b: Box[int]`, which holds a `ref` at `b.p`",
+    "job maker `shelfWork` takes `s: Shelf`, which holds a `ref` at `s.boxes[].p`",
+    "job maker `varBoxWork` takes `b: var Box[int]`, which holds a `ref` at `b.p`",
+    "job maker `sinkBoxWork` takes `b: sink[Box[int]]`, which holds a `ref` at `b[].p`",
+    "job maker `openBoxWork` takes `b: openArray[Box[int]]`, which holds a `ref` at `b[].p`",
+    "job maker `anyWork` takes `x: Box[int]`, which holds a `ref` at `x.p`",
+    "`jobMaker` cannot tell whether `nil` (at `o.spare`, nnkSym) holds a `ref`: it does not " &
+      "know this shape of type, and a shape it does not know stops the build.",
   ]
 
   # Makers the compile check lets through: values and addresses, and the shares mark.
   AllowedMakers = """
 import std/[options, tables]
 import viewSEG/core/jobs
-type Facts = object
-  names: seq[string]
-  sizes: Table[string, Option[int64]]
+type
+  Facts = object
+    names: seq[string]
+    sizes: Table[string, Option[int64]]
+    done: proc (code: cint) {.cdecl.}
+  WhenGen[T] = object
+    when T is int:
+      held: ref int
+    else:
+      plain: int
+  Box[T] = object
+    p: ref T
 proc valueWork(into: ptr int64; facts: Facts; at: ptr Facts; ask: proc (): int {.nimcall.}):
     JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = facts.names.len + at.names.len
@@ -129,6 +207,10 @@ proc shareWork(into: ref int64): JobWork {.jobMaker: shares(into).} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
 proc varWork(n: var int): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard n
+proc plainWhenWork(g: WhenGen[string]): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard g.plain
+proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
 """
 
   # Routines under `src/` that return a `JobWork` but make none, each with why.

@@ -236,53 +236,93 @@ type
 func `==`*(a, b: JobId): bool {.borrow.}
 func `$`*(id: JobId): string = "job " & $int(id)
 
-proc refAt(t: NimNode; at: string; seen: var seq[string]): string =
+const
+  ElementTypes = ["seq", "array", "openArray", "varargs", "UncheckedArray", "var", "sink", "lent"]
+    ## built-in types that hold what their last argument is
+  FreeTypes = ["range", "set", "typeDesc"]
+    ## built-in types that never hold a `ref`
+  FreeKinds = {ntyBool, ntyChar, ntyInt..ntyUInt64, ntyString, ntyCString, ntyPointer}
+    ## the built-in named types that never hold a `ref`
+  NoEnvironment = ["nimcall", "cdecl", "stdcall", "safecall", "syscall", "fastcall", "thiscall",
+    "noconv", "inline"]
+    ## a proc type of these calling conventions is an address alone
+
+type RefWalk = object
+  ## One walk of a job maker's parameter type (`refAt`).
+  param: NimNode    ## the parameter: where a shape the walk does not know is reported
+  seen: seq[string] ## the named types entered so far, by `typeKey`: each is read once
+
+proc unknownShape(t: NimNode; at: string; walk: RefWalk) {.noreturn.} =
+  error("`jobMaker` cannot tell whether `" & t.repr & "` (at `" & at & "`, " & $t.kind &
+    ") holds a `ref`: it does not know this shape of type, and a shape it does not know " &
+    "stops the build. Name it in `refAt` (core/jobs.nim), as free of a `ref` or as walked.",
+    walk.param)
+
+proc typeKey(t: NimNode): string =
+  ## What tells one instantiated type from another: two types of one name, from two
+  ## modules, differ by their symbols' hashes.
+  if t.kind == nnkSym: result = t.strVal & "/" & t.signatureHash
+  elif t.len == 0: result = t.repr
+  else:
+    result = $t.kind & "("
+    for part in t: result.add typeKey(part) & ","
+    result.add ")"
+
+proc refAt(t: NimNode; at: string; walk: var RefWalk): string =
   ## Where a value of type `t`, reached as `at`, holds a `ref` or a closure ("" for none).
-  ## Walked: object fields (inherited and in every case branch), tuple fields, the elements
-  ## of seqs, arrays and sets, a generic instance's arguments and body (`Option`, `Table`),
-  ## a distinct type's base. Let through: a `ptr` or `pointer` (an address: the submitter
-  ## keeps what it points to alive, `holdRef`), a `nimcall` proc (no environment), and every
-  ## value. The hand-over types pass by their own fields, with no list: `Poster` and
-  ## `RecordsAccess` hold a `ptr` whose count is atomic (`core/inbox`, `StoreLink`).
+  ## Only INSTANTIATED types are read: a named type or a generic instance (`Box[int]`) is
+  ## asked for its implementation (`getTypeImpl`), where every field has its final type,
+  ## never for a generic type's body, which is source (`when`, `typeof(...)`, type
+  ## parameters). Walked: object fields (inherited and in every case branch), tuple fields,
+  ## the elements of `ElementTypes`, a distinct type's base. Free of a `ref`, by name:
+  ## `FreeKinds`, `FreeTypes`, an enum, a `ptr` (an address is not followed: the submitter
+  ## keeps what it points to alive, `holdRef`) and a proc type of a `NoEnvironment`
+  ## convention. The hand-over types pass by their own fields, with no list: `Poster` and
+  ## `RecordsAccess` hold a `ptr` whose count is atomic (`core/inbox`, `StoreLink`). Any
+  ## other shape stops the build (`unknownShape`): none is taken for "no ref".
   result = ""
-  let key = if t.kind == nnkSym: t.signatureHash else: t.repr
-  if key notin seen:
-    seen.add key
-    case t.kind
-    of nnkRefTy: result = at
-    of nnkProcTy:
-      if not t[1].anyIt(it.eqIdent"nimcall"): result = at & " (a closure's environment)"
-    of nnkBracketExpr:
-      if t[0].kind == nnkSym and t[0].strVal in ["seq", "array", "set", "openArray",
-          "varargs", "UncheckedArray", "var", "sink", "lent"]:
-        result = refAt(t[^1], at & "[]", seen)
-      else: # a generic instance: its arguments, then its body
-        for arg in t[1..^1]:
-          if result.len == 0: result = refAt(arg, at & "[]", seen)
-        if result.len == 0: result = refAt(t[0], at, seen)
-    of nnkSym:
-      if t.symKind != nskGenericParam:
-        case t.typeKind
-        of ntyRef: result = at
-        of ntyObject, ntyTuple, ntyDistinct, ntyProc, ntyGenericInst, ntySequence, ntyArray,
-            ntySet, ntyOpenArray, ntyVarargs, ntyUncheckedArray, ntyAlias, ntyVar:
-          result = refAt(t.getTypeImpl, at, seen)
-        else: discard
-    of nnkDistinctTy, nnkOfInherit, nnkVarTy: result = refAt(t[0], at, seen)
-    of nnkObjectTy, nnkTupleTy, nnkTupleConstr, nnkRecList, nnkRecCase, nnkOfBranch, nnkElse:
+  let named = t.kind in {nnkSym, nnkBracketExpr}
+  let impl = if named: t.getTypeImpl else: t
+  if named and (impl.kind != t.kind or impl.repr != t.repr):
+    # a named type or a generic instance: read once (only these can hold themselves)
+    let key = typeKey(t)
+    if key notin walk.seen:
+      walk.seen.add key
+      result = refAt(impl, at, walk)
+  else: # a shape that is its own implementation: a built-in type, or a part of one read above
+    let head = if t.kind == nnkBracketExpr and t[0].kind == nnkSym: t[0].strVal else: ""
+    let builtin = if t.kind == nnkSym: t.typeKind else: ntyNone
+    if t.kind == nnkRefTy: result = at
+    elif t.kind == nnkProcTy:
+      var plain = false # a calling convention that carries no environment
+      for pragma in t[1]:
+        if NoEnvironment.anyIt(pragma.eqIdent(it)): plain = true
+      if not plain: result = at & " (a closure's environment)"
+    elif t.kind in {nnkPtrTy, nnkEnumTy, nnkNilLit} or builtin in FreeKinds or
+        head in FreeTypes:
+      discard # an address, an enum, an empty case branch, a value
+    elif head in ElementTypes: result = refAt(t[^1], at & "[]", walk)
+    elif t.kind in {nnkDistinctTy, nnkOfInherit, nnkVarTy}: result = refAt(t[0], at, walk)
+    elif t.kind in {nnkOfBranch, nnkElse}:
+      result = refAt(t[^1], at, walk) # the fields, not the branch's values
+    elif t.kind == nnkObjectTy: # its pragmas, its base, its fields
+      for part in [t[1], t[2]]:
+        if result.len == 0 and part.kind != nnkEmpty: result = refAt(part, at, walk)
+    elif t.kind in {nnkRecList, nnkRecCase, nnkTupleTy, nnkTupleConstr}:
       for part in t:
-        if result.len == 0:
-          result =
-            if part.kind == nnkIdentDefs: refAt(part[^2], at & "." & part[0].strVal, seen)
-            elif part.kind == nnkSym and t.kind == nnkOfBranch: "" # a branch's value
-            else: refAt(part, at, seen)
-    else: discard
+        if result.len == 0: result = refAt(part, at, walk)
+    elif t.kind == nnkIdentDefs:
+      var name = t[0]
+      if name.kind == nnkPragmaExpr: name = name[0]
+      if name.kind == nnkPostfix: name = name[1]
+      result = refAt(t[^2], at & "." & name.strVal, walk)
+    else: unknownShape(t, at, walk)
 
 proc refIn(param: NimNode; name: string): string =
   ## Where `param`'s type holds a `ref`. `name` is the definition's, not the typed node's:
   ## a `var` parameter arrives as a hidden deref, which has no `strVal`.
-  var seen: seq[string] = @[]
-  refAt(param.getTypeInst, name, seen)
+  var walk = RefWalk(param: param, seen: @[])
+  refAt(param.getTypeInst, name, walk)
 
 macro checkJobParam(maker, name: static string; param: typed) =
   let at = refIn(param, name)
