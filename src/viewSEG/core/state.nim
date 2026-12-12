@@ -7121,7 +7121,6 @@ proc loadProjectUnderlays(state: var AppState) =
   ## The open project's underlays become the map's: what was there is dropped, and each kept
   ## picture is opened on a job (off this thread).
   state.dropUnderlays()
-  if not state.inProject: return
   for e in state.project.doc.underlays:
     inc state.underlayNext
     state.underlays.add UnderlayRow(id: state.underlayNext, entry: e, kept: e)
