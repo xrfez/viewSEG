@@ -31,6 +31,9 @@
 ## With the waiting-row check removed, waiting removal erased the finished New Project.
 ## With New Project offered removal in the window, its waiting row showed a trash button.
 ## Without the queue's waiting removal check, New Project did not stay queued.
+## With Update applied after the reopen's restore had posted the survey and before that job
+## ended, the command was refused ("Survey work is running: try again when it ends") and
+## "the update did not come: 3".
 ## With the kill sent while the shown file is still being checked, it is ignored once ("its edits
 ## wait") and "the kill is not back".
 ## With Open requesting a restart before inspecting the folder, "empty: Open asked to restart".
@@ -72,11 +75,12 @@
 ## Adding an empty cleanup clause misreports a refused creation that cleaned up completely.
 ## Folder names differ by more than case: on Windows, New's retry in "Empty" made the project
 ## that Open's "empty" case then found ("empty: no reason logged", seen under wine).
-import std/[algorithm, atomics, options, os, sequtils, strutils, times]
+import std/[algorithm, atomics, locks, monotimes, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
-import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
+import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif]
+import viewSEG/core/state {.all.}
 import viewSEG/view/joblist
 from viewSEG/core/vendormaps import VendorFolderName, VendorReadmeName
 import utils/[faultyfs, fixtures, waiting]
@@ -94,6 +98,43 @@ proc countOpens(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
     (discard st.drainInbox(); st.persist(); cond))
+
+var
+  restoreHold: Atomic[bool]
+  restoreLock: Lock
+  restoreSeen: seq[JobId]
+  restoreLockReady = false
+
+proc holdRestoreEnd(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  ## Holds the reopen's restore after it has posted and before it ends, so Update is asked
+  ## while that job is still survey work.
+  {.cast(gcsafe).}:
+    acquire restoreLock
+    if phase == "making the survey kept in the project": restoreSeen.add id
+    var mine = false
+    if back:
+      for seen in restoreSeen:
+        if seen == id: mine = true
+    if mine and restoreHold.load:
+      let deadline = getMonoTime() + initDuration(seconds = 30)
+      while restoreHold.load and getMonoTime() < deadline:
+        release restoreLock
+        sleep 1
+        acquire restoreLock
+    release restoreLock
+
+proc armRestoreHold() =
+  if not restoreLockReady:
+    initLock restoreLock
+    restoreLockReady = true
+  withLock restoreLock:
+    restoreSeen.setLen 0
+  restoreHold.store(true)
+  setJobHook(holdRestoreEnd)
+
+proc dropRestoreHold() =
+  restoreHold.store(false)
+  setJobHook(nil)
 
 template settleRefusal(st: var AppState; before: int; afterDrain: untyped = (discard)): bool =
   # An inspection can finish while its result is still in the inbox. A drop can also
@@ -813,6 +854,8 @@ proc main*() =
       sf.order.setLen 0
       sleep 20 # a later modification time
       doAssert writeSps(sf, survey.s).len == 0
+      armRestoreHold()
+      defer: dropRestoreHold()
       var st = start(config)
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject and st.project.survey == srLoaded)
@@ -820,8 +863,18 @@ proc main*() =
         $st.project.originals
       let sources = st.project.doc.store.sources
       doAssert sources == Shots, "the change was taken without asking"
+      doAssert st.surveyBusy, "the restore ended before Update was asked"
+      let refusedAt = st.log.len
       st.apply Command(kind: ckUpdateSurvey)
-      doAssert st.settle(st.project.survey == srLoaded and st.project.doc.store.sources == Shots + 1),
+      doAssert st.log.since(refusedAt).toSeq.anyIt(
+        "Survey work is running: try again when it ends" in it.text),
+        "Update was not refused while the restore had not ended: " & st.seen(refusedAt)
+      doAssert st.project.doc.store.sources == Shots, "a refused update changed the store"
+      dropRestoreHold()
+      doAssert st.settle(not st.surveyBusy), "survey work did not end: " & st.seen(refusedAt)
+      st.apply Command(kind: ckUpdateSurvey)
+      doAssert st.settle(st.project.survey == srLoaded and
+        st.project.doc.store.sources == Shots + 1),
         "the update did not come: " & $st.project.doc.store.sources
       doAssert st.settle(st.project.originals[0].state == osAsCopied and not st.project.offer)
       # an original gone: the copy stands for it, nothing to update
