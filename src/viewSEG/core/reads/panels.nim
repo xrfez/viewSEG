@@ -1,7 +1,9 @@
 ## The accessors a window reads the application state through: panels, sessions,
 ## the project, the shot table and the survey geometry, which gather a trace is
 ## in, whether a plot keeps the record's template, and the length and offset
-## units a survey layer, a break and a station move are shown in. Writers stay
+## units a survey layer, a break and a station move are shown in. Which
+## first-break result a record panel shows, whether that panel's drive is slow,
+## and the break view those picks are shown as, are read here too. Writers stay
 ## in `core/state`.
 
 import std/importutils
@@ -10,9 +12,10 @@ import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 from ../shotfollow import ShotQuery
 import ../[compare, coordreport, filelist, firstbreaks, inspector, jobs, join, log, mapstate,
-  panels, pathlist, project, qclimits, recordqc, selection, session, settings,
+  pathlist, project, qclimits, recordqc, selection, session, settings,
   shotfollowtarget, shotlayout, shotlog, shots, spectra, spectrumreader, spread, stationmoves,
   survey, tracerules, watch]
+import ../panels
 import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
   surveystate]
 from ../shotselect import ShotRows, rowsAtPoint
@@ -24,7 +27,9 @@ import ../geometryqc
 import ../noisearea
 import ../filekinds
 import ../surveyunit
+from ../viewport import SlowPer64
 privateAccess(AppState)
+privateAccess(BreakView)
 privateAccess(ProjectState)
 privateAccess(VendorState)
 privateAccess(Pending)
@@ -696,3 +701,35 @@ func headerUnitsProblem*(state: AppState; trace: int): string =
     "the file's positions are in " & $file & " and the survey's in " & $survey &
       ": type the position instead"
   else: ""
+
+func breaksIndex*(state: AppState; k: int): int =
+  ## The index in `firstBreaks` of the result the record panel `panels[k]` shows; -1 when it
+  ## has none (neither the overlay nor the scope "each trace, around the first break" asked
+  ## for one, or no record is shown). That of its own guide when it is
+  ## done; while that is being made, or when it failed, a done one of another guide, if any
+  ## (`shownBreaks` says so: `FirstBreaks.guided`).
+  let (exact, other) = state.guidedIndex(k)
+  if exact >= 0 and (state.breaks[exact].state == bkDone or other < 0): exact
+  else: other
+
+func slowDrive*(state: AppState; panel: PanelId): bool =
+  ## Whether `panel`'s reads wait long for the drive (`SlowPer64`): it then
+  ## reads further ahead, in larger reads.
+  for s in state.speeds:
+    if s.panel == panel: return s.ms >= SlowPer64
+  false
+
+func viewOfPanel*(state: AppState; k: int): tuple[bi: int; view: BreakView] =
+  ## What `shownBreaks` shows for record panel `panels[k]`, without its lists: the result
+  ## `bi`, the model, and whether the picks are the model's own.
+  let exact = state.guidedIndex(k).exact
+  let bi = state.breaksIndex(k)
+  result.bi = bi
+  if bi < 0: return
+  let b = state.breaks[bi]
+  result.view = BreakView(key: b.key, revision: b.revision,
+    model: state.panels[k].layers[0].display.breakModel, guided: gdOwn)
+  if bi != exact:
+    result.view.guided = if exact >= 0 and state.breaks[exact].state == bkFailed: gdFailed
+                         else: gdMaking
+    if result.view.guided == gdFailed: result.view.why = state.breaks[exact].why

@@ -64,12 +64,16 @@ const
     ## the values (64 MiB) a request's read-ahead may bring its tile to; the
     ## view itself is always read whole
   SlowReadAhead* = 3.0
-    ## `ReadAhead` on a slow drive (`core/state`'s read timing): fewer,
+    ## `ReadAhead` on a slow drive (`reads/panels.slowDrive`): fewer,
     ## larger reads, so the view stays on hand between them
   SlowKeepAhead* = 2.0 ## `KeepAhead` on a slow drive
   SlowMaxAheadValues* = 32.0 * 1024 * 1024
     ## `MaxAheadValues` on a slow drive (128 MiB: a panel's tiles stay within
     ## its 192 MiB)
+  SlowPer64* = 30.0
+    ## ms a read waits for 64 traces' samples, at least, on a slow drive: the
+    ## panel then reads further ahead (`SlowReadAhead`), in larger reads
+  SlowChunkTraces* = 256 ## traces per read from a slow drive (else the reader's 64)
   MinTracePixels* = 1.0
     ## the narrowest trace spacing, in pixels, of a view in a wiggle mode:
     ## zoomed out as far as it goes, every trace in view has a pixel of its

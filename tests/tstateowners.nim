@@ -151,7 +151,9 @@ const
     # the survey's load side calls the shared writers (ignore, offer, the pins) below it
     ("core/flows/survey", "core/flows/base"),
     # the open cycle calls the shared writers (ignore, the log) below it
-    ("core/flows/project", "core/flows/base")]
+    ("core/flows/project", "core/flows/base"),
+    # shownBreaks names viewOfPanel, which reads the break result a record panel shows
+    ("core/reads/survey", "core/reads/panels")]
   AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [

@@ -1,8 +1,9 @@
 ## What the survey, its joins and the map show of the open project: derived
 ## receivers, relations, spreads, copies and places, vendor folders, the leave
 ## ask, first-break filters, the keys an open file holds, whether a survey
-## import is under way, and the coordinate system the map is in. Writers stay
-## in `core/state`.
+## import is under way, and the coordinate system the map is in. The
+## first-break result a record panel's overlay shows is read here too. Writers
+## stay in `core/state`.
 
 import std/importutils
 import ../appstate
@@ -50,6 +51,8 @@ import parseSEG/model/keytypes
 import ../underlays
 import ../underlaystate
 import ../vendormaps
+# shownBreaks names viewOfPanel. That read lives with the panel's break result.
+from ./panels import viewOfPanel
 privateAccess(AppState)
 privateAccess(DerivedReceivers)
 privateAccess(DerivedEntry)
@@ -746,3 +749,15 @@ func pilotShownKey*(state: AppState): string =
   ## dialog's pilot preview must follow.
   let (i, g) = state.shownRecord
   if i < 0: "" else: state.sessions[i].path & "#" & $g
+
+func shownBreaks*(state: AppState; k: int): FirstBreaks =
+  ## The first-break result of record panel `panels[k]` as its overlay shows it: with the
+  ## model it was given, when the panel's display gives one (`withModel`); an empty
+  ## result (`bkComputing`) when it has none. While the picks guided by the panel's model are
+  ## being made, or when they could not be, another guide's picks are shown and `guided` says
+  ## so. Made once for each result and model (`breakViews`), not on every frame.
+  let (bi, v) = state.viewOfPanel(k)
+  if bi < 0: return FirstBreaks()
+  for c in state.breakViews:
+    if c.sameView(v): return c.shown
+  state.madeView(bi, v)

@@ -5,6 +5,7 @@
 ## takes from a record, and the edits of the file at a path. And what a panel's gather
 ## leaves out and why: the trace rules in effect, the traces a panel shows, the effective
 ## edits kept for it, the killed traces and those the record's template does not list.
+## Also whether a trace is killed or reversed by the file's own edit or by a rule.
 ## Writers stay in `core/state` and `core/flows/`.
 
 import std/importutils
@@ -624,3 +625,15 @@ func hiddenOf*(state: AppState; k: int; path: string; traces: Slice[int]): seq[i
         result.add unlisted
         result.sort()
         result = result.deduplicate(isSorted = true)
+
+func traceKilled*(state: AppState; i, t: int): bool =
+  ## Whether trace `t` of `sessions[i]` is killed by the file's own edit or by a rule.
+  let s = state.sessions[i]
+  state.editsAt(s.path).has(teKilled, t) or
+    (s.filePtr != nil and state.traceRules.ruleHolds(s.filePtr[], t, rkKilled))
+
+func reversedOwnOrRule*(state: AppState; s: Session; t: int): bool =
+  ## Whether trace `t` of `s` is reversed by the file's own edit or by a project rule (not
+  ## counting reverse-all): the pilot's own reversal a correlation applies.
+  state.editsAt(s.path).has(teReversed, t) or
+    (s.filePtr != nil and state.traceRules.ruleHolds(s.filePtr[], t, rkReversed))

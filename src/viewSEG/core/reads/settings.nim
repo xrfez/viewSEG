@@ -2,7 +2,8 @@
 ## application state, and whether a command keeps or stores what is saved.
 ## What an agent below keep is told is read here too, as is which survey layer
 ## holds O records, which copy the program made, and the made-survey folder.
-## The routines that write those stay in `core/state`.
+## Whether a vibrator QC profile is in effect, and which profile that is, is
+## read here too. The routines that write those stay in `core/state`.
 
 import std/importutils
 import std/[math, monotimes, os, sequtils, strutils, times]
@@ -16,7 +17,9 @@ import ../survey
 import ../ofile
 import ../join
 import ../app/joinreports
+import ../vibprofile
 privateAccess(AppState)
+privateAccess(Overlay)
 privateAccess(ProjectState)
 privateAccess(SaveTrack)
 privateAccess(AutoOPlan)
@@ -240,3 +243,12 @@ proc planO*(state: AppState; j: Joining): AutoOPlan =
     if l.holdsO and result.previous.len == 0 and not j.files.anyIt(it.path == l.path):
       result.previous = l.name
 
+func hasVibProfileInEffect*(state: AppState): bool =
+  ## Whether a vibrator QC profile is in effect: a session overlay, or the document's.
+  state.vibProfileOverlay.on or (state.inProject and state.project.doc.hasVibProfile)
+
+func vibProfileInEffect*(state: AppState): VibQcProfile =
+  ## The vibrator QC profile in effect. A copy.
+  if state.vibProfileOverlay.on: state.vibProfileOverlay.value
+  elif state.inProject: state.project.doc.vibProfile
+  else: VibQcProfile()

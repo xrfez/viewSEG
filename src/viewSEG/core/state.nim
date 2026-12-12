@@ -171,14 +171,15 @@ from reads/helpers import onTheMap, plural, usable
 from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, canonical,
   checkingWords, copyAt, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
   gatherEditsWait, nextRefView, pendingShotEdit, recordsWanted, seismicAt,
-  shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf
+  shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf,
+  reversedOwnOrRule, traceKilled
 from reads/settings import holdsO, isMadeCopy, isMadeO, isMadePath, keepsX, madeIn, keeps,
   planO, stores,
-  xIdentity
+  xIdentity, hasVibProfileInEffect, vibProfileInEffect
 from reads/panels import breakOffsetUnit, breakUnitFromSurvey, fileHasAuxiliary,
   fileTrace, gatherKind, headerMoveOffered, headerUnitsProblem, joinedRelations,
   moveDistanceWords, shotTraceKey, shownGather, stationMoveUnit,
-  surveyMatchable, wantsTemplate
+  surveyMatchable, wantsTemplate, breaksIndex, slowDrive, viewOfPanel
 from reads/linking import noPointNote, pointsOfTrace, stepsText
 from reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, pilotKeyOf,
   sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces, spread,
@@ -195,7 +196,9 @@ from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilte
   sameView, sensorUnitOf, shownDomain, shownDtMs, shownIntervalMs, shownLengthMs, shownPlace,
   shownRecord, shownSpread, spreadAt, stationMoves, stationWords, stillHangs,
   storesKept,
-  surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads
+  surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads,
+  shownBreaks
+from viewport import SlowPer64, SlowChunkTraces
 from reads/project import agentMayChange, catalogHold, checkedOpen,
   defaultProjectDir, headerNamesOf, headerTooLong, lastFolderAfterRemove, lastFolderStart,
   lastFolderText, leaveRefusal, liveBinaries, livePatterns, liveTexts, memoryList, namePatternCap,
@@ -276,11 +279,14 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.projectOpening, readPanels.joins, readPanels.joinedOf, readPanels.geometryUnitsOf,
   readPanels.offsetUnitInForce, readPanels.spreads, readPanels.shots, readPanels.recordQc,
   readPanels.firstBreaks, readPanels.breaksOn
+export readPanels.breaksIndex, readPanels.slowDrive
 export readFiles.canonical, readFiles.treatOf, readFiles.treatPendingOf, readFiles.samePath
 # The trace rules in effect and a panel's kept effective edits, read by window and agent code
 # (ui/imgui/ruleswindow, tracepanel, remote/stateparts, agenttables among them).
 export readFiles.traceRules, readFiles.cachedEffective
+export readFiles.reversedOwnOrRule
 export readSettings.keeps, readSettings.stores
+export readSettings.hasVibProfileInEffect, readSettings.vibProfileInEffect
 export readPanels.auxEmptyText, readFiles.gatherOf, readFiles.auxPositionOf,
   readPanels.shotRowsChosen, readPanels.shotIndexOf, readPanels.hoveredShotRows
 export spectrumAsked, shownKinds, filterReach
@@ -295,6 +301,8 @@ export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, cle
 # outputwindow and remote/agenttables read it). Qualified: the bare name is also that of the
 # module `stationmoves`, which `export` would pass on whole.
 export readSurvey.stationMoves
+export readSurvey.shownBreaks
+export SlowPer64, SlowChunkTraces
 export checkedOpen, defaultProjectDir, leaveRefusal, memoryList, namePatternCap, noNamePattern,
   noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf, ownPositionReads,
   ownPositionState, relaunchBy, relaunchPreparation,
@@ -349,9 +357,9 @@ privateAccess(CatalogHold)
 privateAccess(KeptStep)
 
 const
-  MaxTiles* = 4          ## tiles kept per panel, newest last
-  FloatValues* = 32_768  ## values in view the Float gain takes its level from, at most
-  MaxNotices* = 20       ## notices kept
+  MaxTiles* = 4         ## tiles kept per panel, newest last
+  FloatValues* = 32_768 ## values in view the Float gain takes its level from, at most
+  MaxNotices* = 20      ## notices kept
   MaxOwnPositions = 32
     ## traces whose own header position is kept (`askOwnPosition`), at most
   MaxOwnHeaderBytes* = 16 * 1024 * 1024
@@ -361,10 +369,6 @@ const
   MaxPanelValues* = 48 * 1024 * 1024
     ## the values (192 MiB, and as much on the GPU) a panel's tiles hold at
     ## most: the oldest are dropped first, the newest is always kept
-  SlowPer64* = 30.0
-    ## ms a read waits for 64 traces' samples, at least, on a slow drive: the
-    ## panel then reads further ahead (`SlowReadAhead`), in larger reads
-  SlowChunkTraces* = 256 ## traces per read from a slow drive (else the reader's 64)
   MaxPrepareBytes* = 2'i64 * 1024 * 1024 * 1024
     ## a file larger than this (2 GiB) is not prepared: its index and keys
     ## would hold too much memory beside the file shown
@@ -1509,15 +1513,6 @@ proc keepOwnHeaders(state: var AppState; session: SessionId; traces: Slice[int];
     total -= bytesOf(state.ownHeaders[0].own)
     state.ownHeaders.delete(0)
 
-func breaksIndex*(state: AppState; k: int): int =
-  ## The index in `firstBreaks` of the result the record panel `panels[k]` shows; -1 when it
-  ## has none (neither the overlay nor the scope "each trace, around the first break" asked
-  ## for one, or no record is shown). That of its own guide when it is
-  ## done; while that is being made, or when it failed, a done one of another guide, if any
-  ## (`shownBreaks` says so: `FirstBreaks.guided`).
-  let (exact, other) = state.guidedIndex(k)
-  if exact >= 0 and (state.breaks[exact].state == bkDone or other < 0): exact
-  else: other
 
 func surveyHead*(state: AppState; path: string): int {.inline.} =
   ## The index in `heads` of what survey file `path`'s headers say (as `ckSurveyUnits` named
@@ -1713,15 +1708,7 @@ func outputBinaryInEffect*(state: AppState): string =
   if state.binaryOverlay.on: state.binaryOverlay.value.chosen
   else: state.project.doc.outputBinary
 
-func hasVibProfileInEffect*(state: AppState): bool =
-  ## Whether a vibrator QC profile is in effect: a session overlay, or the document's.
-  state.vibProfileOverlay.on or (state.inProject and state.project.doc.hasVibProfile)
 
-func vibProfileInEffect*(state: AppState): VibQcProfile =
-  ## The vibrator QC profile in effect. A copy.
-  if state.vibProfileOverlay.on: state.vibProfileOverlay.value
-  elif state.inProject: state.project.doc.vibProfile
-  else: VibQcProfile()
 
 func vibWeightsInEffect*(state: AppState): VibJobWeights =
   ## The vibrator weights in effect. A copy.
@@ -2222,17 +2209,7 @@ proc mailbox(state: AppState): Poster =
 proc dropMoveBases(state: var AppState; id: SessionId)
 
 
-func traceKilled(state: AppState; i, t: int): bool =
-  ## Whether trace `t` of `sessions[i]` is killed by the file's own edit or by a rule.
-  let s = state.sessions[i]
-  state.editsAt(s.path).has(teKilled, t) or
-    (s.filePtr != nil and state.traceRules.ruleHolds(s.filePtr[], t, rkKilled))
 
-func reversedOwnOrRule*(state: AppState; s: Session; t: int): bool =
-  ## Whether trace `t` of `s` is reversed by the file's own edit or by a project rule (not
-  ## counting reverse-all): the pilot's own reversal a correlation applies.
-  state.editsAt(s.path).has(teReversed, t) or
-    (s.filePtr != nil and state.traceRules.ruleHolds(s.filePtr[], t, rkReversed))
 
 func traceReversed(state: AppState; s: Session; t: int): bool =
   ## Whether trace `t` of `s` is reversed as the plot shows it: `reversedOwnOrRule`
@@ -2254,12 +2231,6 @@ proc followHidden(state: var AppState) =
       let want = state.hiddenOf(k, state.sessions[i].path, traces)
       if want != state.panels[k].hidden: state.newSource(k)
 
-func slowDrive*(state: AppState; panel: PanelId): bool =
-  ## Whether `panel`'s reads wait long for the drive (`SlowPer64`): it then
-  ## reads further ahead, in larger reads.
-  for s in state.speeds:
-    if s.panel == panel: return s.ms >= SlowPer64
-  false
 
 proc timeRead(state: var AppState; t: Tile) =
   ## Takes in how long tile `t`'s read waited for the drive.
@@ -7573,20 +7544,6 @@ proc shotCallSource(state: AppState): ShotCallSource =
   ShotCallSource(x: state.qcRelations(rdSource)[0], o: state.qcRelations(rdReceiver)[0],
     join: state.qualityJoin)
 
-func viewOfPanel(state: AppState; k: int): tuple[bi: int; view: BreakView] =
-  ## What `shownBreaks` shows for record panel `panels[k]`, without its lists: the result
-  ## `bi`, the model, and whether the picks are the model's own.
-  let exact = state.guidedIndex(k).exact
-  let bi = state.breaksIndex(k)
-  result.bi = bi
-  if bi < 0: return
-  let b = state.breaks[bi]
-  result.view = BreakView(key: b.key, revision: b.revision,
-    model: state.panels[k].layers[0].display.breakModel, guided: gdOwn)
-  if bi != exact:
-    result.view.guided = if exact >= 0 and state.breaks[exact].state == bkFailed: gdFailed
-                         else: gdMaking
-    if result.view.guided == gdFailed: result.view.why = state.breaks[exact].why
 
 func shownBreaksKept*(state: AppState; k: int): bool =
   ## Whether what `shownBreaks` gives record panel `panels[k]` is kept made (`breakViews`), so
@@ -7621,17 +7578,6 @@ func templateView*(state: AppState; k: int): TemplateView =
   result.waiting = result.on and not known and
     (state.recordQc.job != NoJob or state.panels[k].templateWait)
 
-func shownBreaks*(state: AppState; k: int): FirstBreaks =
-  ## The first-break result of record panel `panels[k]` as its overlay shows it: with the
-  ## model it was given, when the panel's display gives one (`withModel`); an empty
-  ## result (`bkComputing`) when it has none. While the picks guided by the panel's model are
-  ## being made, or when they could not be, another guide's picks are shown and `guided` says
-  ## so. Made once for each result and model (`breakViews`), not on every frame.
-  let (bi, v) = state.viewOfPanel(k)
-  if bi < 0: return FirstBreaks()
-  for c in state.breakViews:
-    if c.sameView(v): return c.shown
-  state.madeView(bi, v)
 
 func breakOffsetUnit*(state: AppState; k: int): SurveyUnit =
   ## `breakOffsetUnit` of the result the panel shows now.
