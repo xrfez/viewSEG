@@ -302,8 +302,8 @@ export isMadePath
 # The shared writers of the flows. Passed on, by name, are `report` (called by window and
 # agent code and core/agentask, among them ui/imgui/app, lookstate, crschooser and
 # remote/control), `holdGeometry` (core/qualityjobs and the tests that hold a survey for a
-# job) and `holdRef` (ui/imgui/vibfolderwindow, core/qualityjobs, core/reportrun and the
-# tests that pin a job's sink). `export base` would pass the whole module on too. The show
+# job) and `holdRef` (ui/imgui/vibfolderwindow, ui/imgui/outputwindow, core/qualityjobs,
+# core/reportrun and the tests that pin a job's sink). `export base` would pass the whole module on too. The show
 # group (show, newSource, followAux, reader, templatePending) is not passed on: each was
 # private to this module.
 import flows/base
