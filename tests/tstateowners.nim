@@ -17,10 +17,10 @@
 ##   `appstate`, reads, flows nor another `core/app` module; `appstate` no reads or flows;
 ##   reads no other read and no flows; a flow no other flow. `AllowedImports` names the
 ##   pairs let through. No file under `ui/`, `remote/` or `view/` imports `core/appstate`
-##   or a module of `core/reads/`, and `core/state` passes on `appstate`'s names, and a read
-##   module's, by a list of them, never by `export appstate` or `export reads/<x>` (whole or
-##   with `except`, or by the name its import gives it, alias or own), which would export the
-##   module too.
+##   or a module of `core/reads/` or `core/flows/`, and `core/state` passes on `appstate`'s
+##   names, and a read or flow module's, by a list of them, never by `export appstate`,
+##   `export reads/<x>` or `export flows/<x>` (whole or with `except`, or by the name its
+##   import gives it, alias or own), which would export the module too.
 ## - Catches a `WriterCalls` call, an assignment to `state` and a `ChangeCalls` call. A `var`
 ##   parameter a routine fills is the caller's, and the routine is a read only when every
 ##   caller passes a local: a routine of `core/reads/` with a `var` parameter (a wrapped
@@ -34,8 +34,8 @@
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
 ## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
-##   `state.nim`, with the file. One that is new, longer, shorter or gone fails, so a change
-##   in length shows in the diff.
+##   `state.nim`, with the file, and `FlowLong` for every module of `core/flows/`. One that
+##   is new, longer, shorter or gone fails, so a change in length shows in the diff.
 ##
 ## A routine is a line that starts with `proc`, `func`, `template`, `iterator`, `method`,
 ## `converter` or `macro`, in column 0, or further in only because it stands under a
@@ -75,6 +75,13 @@
 ## shares a line with the return type) as a `var` parameter (`varCheckerCatchesViolations`).
 ## Reading a name as identifier characters only left a backtick routine unlistable by
 ## `=wasMoved`, and listing an empty name cleared every such routine in the file.
+## With `core/flows/` out of the door rule, `import ../../core/flows/base` in a window module
+## passed (`importCheckerCatchesViolations`: "a window module imported a flow"). With `flows/`
+## out of the export rule's held names, `export base` and `export flowSurvey except x` passed
+## (`exportCheckerCatchesViolations`: "a flow module was exported"), and out of its paths,
+## `export flows/base except ignore` ("a flow module's path was exported"). With the modules of
+## `core/flows/` not measured, a routine of `MaxLines` lines there was listed nowhere
+## (`flowCheckerCatchesViolations`: "a flow's long routine was not measured").
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -150,6 +157,8 @@ const
     ("core/stateplots.nim", "openPlot", 120),
     ("core/stateplots.nim", "showPlot", 185),
     ("core/stateplots.nim", "repick", 88)]
+  ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
+  FlowLong: seq[(string, string, int)] = @[]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",
@@ -572,29 +581,32 @@ func importProblems(file, text: string; modules: openArray[string];
 
 func doorProblems(file, text: string): seq[string] =
   ## `file` is a module path below src/viewSEG, without `.nim`. A file under ui/, remote/
-  ## or view/ imports core/state, not core/appstate nor a module of core/reads/.
+  ## or view/ imports core/state, not core/appstate nor a module of core/reads/ or
+  ## core/flows/.
   result = @[]
   if file.split('/')[0] notin ["ui", "remote", "view"]: return
   for (module, _) in importedModules(file, text):
-    if module == "core/appstate" or module.startsWith("core/reads/"):
+    if module == "core/appstate" or module.startsWith("core/reads/") or
+        module.startsWith("core/flows/"):
       result.add file & " imports " & module & ": ui/, remote/ and view/ import core/state."
 
 func exportProblems(file, text: string): seq[string] =
   ## `file` is a module path below src/viewSEG, without `.nim`. core/state passes on
-  ## appstate's names, and a read module's, by a list of them: `export appstate` or
-  ## `export reads/x`, whole or with `except`, exports the module symbol too, and
-  ## `appstate.X` then reaches every name it holds back. Held: `appstate`, every `reads/`
-  ## path, and the name each import of a read module gives it (its alias, else its own).
+  ## appstate's names, and a read or flow module's, by a list of them: `export appstate`,
+  ## `export reads/x` or `export flows/x`, whole or with `except`, exports the module symbol
+  ## too, and `appstate.X` then reaches every name it holds back. Held: `appstate`, every
+  ## `reads/` and `flows/` path, and the name each import of a read or flow module gives it
+  ## (its alias, else its own).
   result = @[]
   if file != "core/state": return
   var held = @["appstate"]
   for statement in importStatements(text, ["import"]):
     for (module, alias) in importedAs(statement.split(" except ")[0]):
-      if "reads/" in module:
+      if "reads/" in module or "flows/" in module:
         held.add(if alias.len > 0: alias else: module.splitPath.tail)
   for statement in importStatements(text, ["export"]):
     for name in expanded(statement.split(" except ")[0]):
-      if name in held or name.startsWith("reads/"):
+      if name in held or name.startsWith("reads/") or name.startsWith("flows/"):
         result.add file & " exports the module " & name & ": list the names it passes on" &
           " (`export AppState, Notice, ...`), or `" & name & ".X` reaches the ones held back."
 
@@ -1031,6 +1043,15 @@ func staleProblems(found, allowed: openArray[(string, string)];
     if (file, other) notin found:
       result.add file & " no longer has " & other & ": drop the pair from " & listName & "."
 
+func flowRoutines(sources: openArray[tuple[file, text: string]]): seq[(string, string, int)] =
+  ## (file, name, length) of every routine of the modules of core/flows/ among `sources`
+  ## (each a source's path below src/viewSEG, with `.nim`, and its text).
+  result = @[]
+  for (file, text) in sources:
+    if file.startsWith("core/flows/"):
+      for (name, length) in routineLengths(text):
+        result.add (file, name, length)
+
 func sizeProblems(file, text: string): seq[string] =
   ## `file` is a source below src/viewSEG; only reads and flows are held to a length.
   result = @[]
@@ -1186,6 +1207,8 @@ proc main*() =
     for problem in longRoutineProblems(stateFound, stateListed, MaxLines, "LongRoutines"):
       problems.add problem
     for problem in longRoutineProblems(otherFound, IncludedLong, MaxLines, "IncludedLong"):
+      problems.add problem
+    for problem in longRoutineProblems(flowRoutines(sources), FlowLong, MaxLines, "FlowLong"):
       problems.add problem
     doAssert problems.len == 0, "\n  " & problems.join("\n  ")
 
@@ -1373,6 +1396,11 @@ proc p*(x: int) = discard
     doAssert doorProblems("remote/prompts", "import ../core/reads/files\n").len == 1
     doAssert doorProblems("ui/imgui/x", "import viewSEG/core/reads/[panels, settings]\n").len == 2
     doAssert doorProblems("view/x", "from ../core/reads/later import y\n").len == 1
+    doAssert doorProblems("ui/imgui/x", "import ../../core/flows/base\n").len == 1,
+      "a window module imported a flow"
+    doAssert doorProblems("remote/x", "import viewSEG/core/flows/[base, survey]\n").len == 2
+    doAssert doorProblems("view/x", "from ../core/flows/later import y\n").len == 1
+    doAssert doorProblems("core/state", "import flows/survey as flowSurvey\n").len == 0
     doAssert doorProblems("core/state", "import reads/files as readFiles\n").len == 0
     doAssert doorProblems("core/state", "import appstate\n").len == 0
 
@@ -1401,6 +1429,20 @@ proc p*(x: int) = discard
       "import reads/[later as readLater, more]\nexport more, readLater\n").len == 2
     doAssert exportProblems("core/state", "import reads/settings as readSettings\n" &
       "import settings\nexport settings\n").len == 0, "the aliased read is not `settings`"
+    # a flow module, by its path, its own name or the alias its import gives
+    doAssert exportProblems("core/state", "import flows/base\nexport base\n").len == 1,
+      "a flow module was exported"
+    doAssert exportProblems("core/state", "export flows/base except ignore\n").len == 1,
+      "a flow module's path was exported"
+    doAssert exportProblems("core/state",
+      "import flows/survey as flowSurvey\nexport flowSurvey except x\n").len == 1,
+      "a flow module was exported"
+    doAssert exportProblems("core/state",
+      "import flows/[base, survey as flowSurvey]\nexport flowSurvey, base\n").len == 2
+    doAssert exportProblems("core/state",
+      "import flows/base\nexport base.report, base.holdRef\n").len == 0
+    doAssert exportProblems("core/state", "import flows/survey as flowSurvey\n" &
+      "import survey\nexport survey\n").len == 0, "the aliased flow is not `survey`"
 
   block writeCheckerCatchesViolations:
     proc found(text: string): int = writeProblems("core/reads/x.nim", text).len
@@ -1474,6 +1516,18 @@ proc p*(x: int) = discard
       doAssert sizeProblems(file, most).len == 0, file
       doAssert sizeProblems(file, most & "x").len == 1, file
     doAssert sizeProblems("core/state.nim", most & "x\n").len == 0
+
+  block flowCheckerCatchesViolations:
+    let long = "proc takeAll(state: var AppState) =\n" & "  x\n".repeat(MaxLines - 1)
+    let found = flowRoutines([("core/flows/x.nim", long), ("core/reads/x.nim", long),
+      ("core/state.nim", long), ("core/flowsx.nim", long)])
+    doAssert found == @[("core/flows/x.nim", "takeAll", MaxLines)],
+      "a flow's long routine was not measured: " & $found
+    let unlisted = longRoutineProblems(found, [], MaxLines, "FlowLong")
+    doAssert unlisted.len == 1 and "`takeAll` of core/flows/x.nim" in unlisted[0] and
+      "FlowLong says nothing" in unlisted[0], $unlisted
+    doAssert longRoutineProblems(found, [("core/flows/x.nim", "takeAll", MaxLines)], MaxLines,
+      "FlowLong").len == 0
 
   block routineCheckerCatchesViolations:
     const text = "proc a*(x: int) =\n  discard\n\n  discard\n# note\n  discard\n\n# after\n" &

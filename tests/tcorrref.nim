@@ -24,7 +24,8 @@
 ## choose one". With `carryOver` asking a frozen correlation again, "a frozen
 ## correlation was asked again". With the literal "the pilot is gone" in
 ## `core/reads/files.nim` and that folder not walked, the scan stays quiet;
-## walking `core/reads/` names the file.
+## walking `core/reads/` names the file. The same with the literal in
+## `core/flows/base.nim`: only walking `core/flows/` names it.
 
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
@@ -510,7 +511,7 @@ proc main*() =
     # own stored keys "pilot" and "pilotAux" (a stored file's keys are not renamed) and the
     # format word of a SEG-D header (core/headers.nim, not scanned). Seen to fail with the
     # word back in `NoFilePilot` ("the pilot is taken from the record"), and with the literal
-    # "the pilot is gone" in `core/reads/files.nim`.
+    # "the pilot is gone" in `core/reads/files.nim` or `core/flows/base.nim`.
     for k in CommandKind:
       doAssert "pilot" notin ($k).toLowerAscii, "a command kind says pilot: " & $k
     let root = currentSourcePath().parentDir.parentDir
@@ -527,10 +528,10 @@ proc main*() =
       "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
       "ui/imgui/plotwindows.nim", "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim",
       "ui/imgui/menus.nim"]
-    let readsDir = root / "src/viewSEG" / "core" / "reads"
-    for path in walkDirRec(readsDir):
-      if path.endsWith(".nim"):
-        files.add path.relativePath(root / "src/viewSEG").replace('\\', '/')
+    for folder in ["reads", "flows"]:
+      for path in walkDirRec(root / "src/viewSEG" / "core" / folder):
+        if path.endsWith(".nim"):
+          files.add path.relativePath(root / "src/viewSEG").replace('\\', '/')
     for file in files:
       for text in stringLiterals(root / "src/viewSEG" / file):
         if text.toLowerAscii.contains("pilot") and text notin ["pilot", "pilotAux"]:

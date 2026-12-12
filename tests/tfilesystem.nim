@@ -18,7 +18,8 @@
 ## `remote/tools`, before it read them on a job). With `textHeader(1)`
 ## appended to `core/reads/files.nim` and `core/reads/` left off `UiThread`,
 ## the scan stays quiet; with the folder on the list it names that line
-## (reads a file's map on the UI thread). The scan is written by
+## (reads a file's map on the UI thread); the same with `textHeader(1)` appended
+## to `core/flows/base.nim` and `core/flows/` left off. The scan is written by
 ## hand, not with `std/re` (which needs libpcre at run time); with its look
 ## back for a qualifier left out, `theScanSeesEveryForm` says "not seen: if
 ## p.fileExists". With every `flock` failure returned not locked and
@@ -91,9 +92,9 @@ const
     ## every call past the seam the program makes, and why it may: each on
     ## the program's own folders, or on a thread of its own
   UiThread = ["core/state.nim", "core/appstate.nim", "core/app/", "core/reads/",
-    "remote/", "view/", "ui/"]
-    ## modules (or folders) whose code runs on the UI thread; `core/reads/` is
-    ## the folder, so a module added there is scanned
+    "core/flows/", "remote/", "view/", "ui/"]
+    ## modules (or folders) whose code runs on the UI thread; `core/reads/` and
+    ## `core/flows/` are folders, so a module added there is scanned
 
 proc code(line: string): string =
   ## `line` without its comment and its string literals.
