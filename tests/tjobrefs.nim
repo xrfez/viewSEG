@@ -289,7 +289,7 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/state.nim", "sink", "ShotLogSink"),
     ("core/state.nim", "w.sink", "ShotLogSink"),
     ("core/state.nim", "table", "ShotTableSink"),
-    ("core/state.nim", "preplot", "SurveyPreplot"),
+    ("core/flows/survey.nim", "preplot", "SurveyPreplot"),
     ("core/flows/survey.nim", "state.autoSink", "AutoOSink"),
     ("core/reportrun.nim", "sink", "FolderQcSink"),
     ("core/reportrun.nim", "listSink", "FolderListSink"),
