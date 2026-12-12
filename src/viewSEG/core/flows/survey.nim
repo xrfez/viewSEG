@@ -1,0 +1,812 @@
+## The survey's load side: a survey file loaded on a job and its layer taken in, with the
+## window book's size and tick for it; an open file's positions read; the O records derived
+## from X records and an open file's records checked against the survey; an import's end;
+## the survey copied into the project, kept in its document and restored from it; the
+## survey's rows in the project's records database; and the commands that update, unload and
+## read the units of the survey. `projectChanged`, which marks the project's document
+## changed, is here because it drops the survey copies no layer uses and keeps the rest
+## (`keepSurvey`). The join itself (`startJoin`, `endJoin`) and `clearSurvey` stay in
+## `core/state`, which calls in here.
+
+import std/[importutils, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
+import parseSEG
+import ../[command, coordreport, crsdef, filelist, inbox, jobs, join, jobsurvey, log, mapstate,
+  ofile, panels, project, projectjobs, records, session, settings, spread, survey, surveycrs,
+  surveyjobs, windowbook]
+import ../records/[jobqueries, storeprotocol, storethread, travelnames]
+import ../app/[crsstate, joinreports, surveycount, surveygrids, surveystate, surveywork]
+import ../appstate
+from ../reads/files import copyAt, readAs, readOnlyProject, recordsAccess, recordsOn,
+  recordsWanted
+from ../reads/helpers import onTheMap, plural
+from ../reads/panels import joinedRelations, surveyLoading
+from ../reads/project import contentsListed
+from ../reads/settings import isMadeCopy, isMadeO, keeps, keepsX, madeIn, mapFileToken, planO
+from ../reads/survey import earlierCopy, fileNames, gridFolders, importing, mapCrs, orphanText,
+  placedAs, surveyXSource, wanted
+import base
+
+privateAccess(AppState)
+privateAccess(ProjectState)
+privateAccess(DerivedReceivers)
+privateAccess(DerivedEntry)
+privateAccess(AutoOPlan)
+
+proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId)
+proc projectChanged*(state: var AppState)
+
+proc adoptMapFile*(state: var AppState; origin: LayerOrigin; path: string;
+    resetMissing = false) =
+  ## The book's size and tick for `path`, onto the loaded layer, without a layout save.
+  ## A file outside the project is left as it is. With `resetMissing`, a layer the book
+  ## does not name is shown at scale 1: the live map and the book agree.
+  let token = mapFileToken(state.project.dir, path)
+  if token.len == 0: return
+  let kind = case origin
+    of loSurveyFile: mbkSurvey
+    of loTraces: mbkTraces
+    of loShotLog: mbkShotLog
+  let layerKind = case origin
+    of loSurveyFile: mlSurveyFile
+    of loTraces: mlTraces
+    of loShotLog: mlShotLog
+  for role in PointRole:
+    let bookRole = if role == prReceiver: mbrReceiver else: mbrSource
+    let key = MapLayerKey(kind: layerKind, path: path, role: role)
+    let at = state.windows.mapAt(token, bookRole, kind)
+    if at < 0:
+      if resetMissing:
+        if not state.map.shown(key): state.map.show(key, true)
+        if state.map.scaleOf(key) != 1'f32: state.map.setScale(key, 1)
+    else:
+      let e = state.windows.mapLayers[at]
+      if state.map.shown(key) != e.shown: state.map.show(key, e.shown)
+      if state.map.scaleOf(key) != e.scaleOf: state.map.setScale(key, e.scaleOf)
+
+proc readPositions*(state: var AppState; s: Session) =
+  ## Reads the source and receiver positions of open file `s` on a job: its
+  ## layer of the survey. A derived view has no layer of its own: the file
+  ## on disk was read when it was opened.
+  if s.derived: return
+  let job = state.jobs.submit(JobSpec(title: "Read the positions in " & s.name,
+    lane: jlInteractive, reads: @[s.path]), positionsWork(s.filePtr, s.path,
+    fileKind(s.file.kind), s.id, s.base, state.inbox.poster))
+  state.survey.loading.add Loading(job: job, path: s.path, session: s.id)
+
+proc resetDerived*(state: var AppState) =
+  ## The derived O records dropped and their jobs cancelled (the survey went); the count
+  ## of runs stays.
+  for e in state.derived.entries:
+    if e.job != NoJob: discard state.jobs.cancel(e.job)
+  state.derived.entries.setLen 0
+
+proc pruneDerived*(state: var AppState) =
+  ## Drops the derivations no longer wanted, cancelling their jobs: the survey's when its
+  ## X file was unloaded (or another is now first) or an O file loaded, a join's when its
+  ## geometry is gone. Nothing of a removed layer stays held.
+  template d: untyped = state.derived
+  var k = 0
+  while k < d.entries.len:
+    if not state.wanted(d.entries[k]):
+      if d.entries[k].job != NoJob: discard state.jobs.cancel(d.entries[k].job)
+      d.entries.delete k
+    else: inc k
+
+proc derivedFor*(state: var AppState; source: ref SurveyGeometry; ready: var bool;
+    retry = false): ref SurveyGeometry =
+  ## The O records derived from the X records of `source` (the survey's X file,
+  ## `surveyXSource`, or a join's own geometry), made on a job once for it
+  ## (`state.derived`, found by the identity of `source`; one no longer wanted is
+  ## dropped); nil for no `source`. `ready` false while the job runs: the check waits
+  ## for it (`takeDerived`). A job that ended without them (cancelled, failed) is not
+  ## started again but with `retry` (the user asking: a file opened, Retry); `ready` is
+  ## false then too, and the cells keep the note why.
+  ready = true
+  if source.isNil: return nil
+  template d: untyped = state.derived
+  state.pruneDerived()
+  var at = -1
+  for i in 0 ..< d.entries.len:
+    if d.entries[i].source == source: at = i
+  if at < 0:
+    d.entries.add DerivedEntry(source: source)
+    at = d.entries.high
+  if not d.entries[at].relations.isNil: return d.entries[at].relations
+  ready = false
+  if retry: d.entries[at].failed = ""
+  if d.entries[at].job != NoJob or d.entries[at].failed.len > 0: return nil
+  inc d.runs
+  d.entries[at].job = state.jobs.submit(JobSpec(title: "Derive the receivers' shots from " &
+    "the X records", lane: jlBackground, auto: true), deriveReceiversWork(addr source[],
+    state.inbox.poster))
+  state.survey.checking.add (d.entries[at].job, source)
+
+proc surveyReceivers(state: var AppState; ready: var bool; retry = false): ref SurveyGeometry =
+  ## The O records the survey's receiver gathers are checked against: the first loaded
+  ## file's with O records, else those derived from its X file (`derivedFor`; `ready`
+  ## false while they are made); nil for none.
+  ready = true
+  let o = state.survey.layers.listedLayer(rdReceiver)
+  if o >= 0: state.survey.layers.layers[o].relations
+  else: state.derivedFor(state.surveyXSource, ready, retry)
+
+proc checkRecords*(state: var AppState; s: Session; retry = false) =
+  ## Checks the records of open file `s` on a job (the Records window's
+  ## planned and missing stations): against the survey it was joined with
+  ## when that has relation records, else against the loaded relation file;
+  ## or clears the check when there is neither. `retry`: the user asks, and O records
+  ## whose derivation ended without them are derived again (`derivedFor`).
+  if s.noSeismic:
+    s.setChecks("", [], []) # nothing of it is on a survey's stations
+    return
+  var gathers = newSeq[Slice[int]](s.gathers.len)
+  var kinds = newSeq[GatherKind](s.gathers.len)
+  for i, g in s.gathers: (gathers[i], kinds[i]) = (g.traces, g.kind)
+  let j = state.joinedRelations(s.id)
+  let opts = state.settings.join
+  var wantsReceivers = false
+  for r in s.records:
+    if r.side == sdReceiver: wantsReceivers = true
+  if j >= 0:
+    template x: untyped = state.survey.joins[j]
+    let g = if x.relations.isNil: x.geometry else: x.relations
+    var ready = true
+    var orel: ref SurveyGeometry = nil
+    if wantsReceivers and g[].relationCount(rdReceiver) == 0:
+      # a loaded survey file's X records are the survey's: its O records, or the ones derived
+      # from its X file; a join's own geometry is derived from itself alone
+      orel = if state.survey.isSurveyFile(g): state.surveyReceivers(ready, retry)
+             else: state.derivedFor(g, ready, retry)
+    if not ready: return
+    let job = state.jobs.submit(JobSpec(title: "Check the records of " & s.name &
+      " against the survey imported", lane: jlBackground, auto: true, reads: @[s.path]), checkWork(
+      s.filePtr,
+      s.id, gathers, addr g[], fileNames(x.files), NoSurveyLayer, state.inbox.poster,
+      x.options.traceMatch, kinds, (if orel.isNil: nil else: addr orel[])))
+    state.survey.checking.add (job, g)
+    if not orel.isNil: state.survey.checking.add (job, orel)
+    return
+  let r = state.survey.checkLayer
+  if r < 0:
+    s.setChecks("", [], [])
+    return
+  template l: untyped = state.survey.layers.layers[r]
+  # The O records of a loaded file of their own serve the receiver gathers, else the ones
+  # derived from the X file (the one derivation the record shown and the box read too).
+  var ready = true
+  var orel: ref SurveyGeometry = nil
+  if l.relations[].relationCount(rdReceiver) == 0 and
+      (wantsReceivers or state.survey.layers.listedLayer(rdReceiver) >= 0):
+    orel = state.surveyReceivers(ready, retry)
+  if not ready: return
+  # The job reads the layer's relations where they are (a copy of a large X
+  # file's took a frame per file opened); they are kept until it ends, also
+  # when the layer is unloaded meanwhile.
+  let job = state.jobs.submit(JobSpec(title: "Check the records of " & s.name & " against " &
+    l.name, lane: jlBackground, auto: true, reads: @[s.path]), checkWork(s.filePtr, s.id, gathers,
+    addr l.relations[], l.name, l.id, state.inbox.poster, opts.traceMatch, kinds,
+    (if orel.isNil: nil else: addr orel[])))
+  state.survey.checking.add (job, l.relations)
+  if not orel.isNil: state.survey.checking.add (job, orel)
+
+proc retryDerived*(state: var AppState) =
+  ## The user asks again (Retry): O records whose derivation ended without them are
+  ## derived again, and the records waiting for them checked.
+  var failed = false
+  for e in state.derived.entries:
+    if e.failed.len > 0: failed = true
+  if failed:
+    for s in state.sessions: state.checkRecords(s, retry = true)
+
+proc takeDerived*(state: var AppState; m: sink Msg) =
+  ## The O records derived for the check: kept for their source, and every open file's
+  ## records checked again with them; the survey's are the map's planned spreads too.
+  if m.derived.isNil: return
+  var at = -1
+  for i in 0 ..< state.derived.entries.len:
+    if state.derived.entries[i].job == m.job: at = i
+  if at < 0: return
+  state.derived.entries[at].relations = move m.derived
+  if state.derived.entries[at].source == state.surveyXSource: inc state.spreads.revision
+  for s in state.sessions: state.checkRecords(s)
+
+proc takeChecked*(state: var AppState; m: sink Msg) =
+  ## An open file's records checked against the survey it was joined with,
+  ## or against a relation file that is still the one loaded, with the
+  ## file's keys as they were.
+  let i = state.findSession(m.checkedSession)
+  if i < 0 or state.sessions[i].keysRevision != m.keysRevision: return
+  let joined = state.joinedRelations(m.checkedSession) >= 0
+  let r = state.survey.checkLayer
+  if (m.againstLayer == NoSurveyLayer and joined) or (not joined and r >= 0 and
+      state.survey.layers.layers[r].id == m.againstLayer):
+    state.sessions[i].setChecks(m.against, m.planned, m.plannedMissing, m.unlisted,
+      m.duplicates)
+
+func importRefusal(state: AppState; path: string): string =
+  ## Why survey file `path` is not loaded now: an import is under way that reads a file of
+  ## its kind (or the file's kind is not known before it is read); "" when it may be.
+  if not state.importing or state.survey.joining.auto: return "" # (the project's own match is none)
+  let name = path.extractFilename
+  let kinds = state.contentsListed(path)
+  let orCancel = if state.inProject and not state.survey.joining.carried: "" else: " or cancel it"
+  var first = ""
+  for f in state.survey.joining.files:
+    if f.kind == jkCsv: continue
+    let theirs = state.contentsListed(f.path)
+    if first.len == 0: first = f.path.extractFilename
+    if f.path == path or kinds == {} or theirs == {} or kinds * theirs != {}:
+      return f.path.extractFilename & " is being imported: wait for the import" & orCancel &
+        ", then load " & name & "."
+  if kinds == {}:
+    return "A survey import is under way: wait for it" & orCancel & ", then load " & name & "."
+
+proc placeOfSurvey*(state: AppState; path: string): FilePlace =
+  ## Uses the source chosen for the copy or original, or the system kept on the copy.
+  ## The job reads the file's headers and checks the grid paths.
+  result = state.crs.placeOf(path, state.mapCrs, state.gridFolders)
+  let i = state.copyAt(path)
+  if i < 0: return
+  template c: untyped = state.project.doc.survey[i]
+  if result.source.isNone and c.original.absolute.len > 0 and c.original.absolute != path:
+    let alt = state.crs.placeOf(c.original.absolute, state.mapCrs)
+    if alt.source.isSome: result.source = alt.source
+  if result.source.isNone and c.crs.isSome: result.source = c.crs
+
+proc putUserCrs(c: var SurveyCopy; chosen: SourceCrs): bool =
+  ## Stores `chosen` on `c` when it is not there already. The result says it changed.
+  ## What the headers say is not stored.
+  let next = some(chosen)
+  if c.crs == next: return false
+  c.crs = next
+  c.crsLater = @[]
+  result = true
+
+proc stampChosenCopies*(state: var AppState; before: seq[SurveyCopy]) =
+  ## A system chosen for a file just copied, and allowed to be stored when it was chosen,
+  ## is kept on that new copy. A file the project already kept keeps the choice it had: a
+  ## later keep does not write a session choice over it. What the headers say is not stored.
+  if not state.inProject: return
+  template p: untyped = state.project
+  for i in 0 ..< p.doc.survey.len:
+    template c: untyped = p.doc.survey[i]
+    let old = earlierCopy(before, c)
+    if old >= 0:
+      c.crs = before[old].crs
+      c.crsLater = before[old].crsLater
+    else:
+      var chosen = state.crs.storableChose(c.original.absolute)
+      if chosen.isNone: chosen = state.crs.storableChose(p.dir.partOf(c.copy))
+      if chosen.isSome: discard putUserCrs(c, chosen.get)
+
+proc keepChosenOnCopy*(state: var AppState; path: string; def: CrsDef) =
+  ## The choice just applied for `path` is kept on that file's survey copy, when the
+  ## project holds one and can be written.
+  if not state.inProject or state.project.readOnly or path.len == 0: return
+  let next = SourceCrs(def: def, origin: coUser)
+  template p: untyped = state.project
+  var changed = false
+  for i in 0 ..< p.doc.survey.len:
+    template c: untyped = p.doc.survey[i]
+    if c.original.absolute == path or p.dir.partOf(c.copy) == path:
+      if putUserCrs(c, next): changed = true
+  if changed: state.projectChanged()
+
+proc dropChosenOnCopy*(state: var AppState; path: string) =
+  ## The choice for `path` was taken back: that copy keeps none, so the next open reads
+  ## what the file says.
+  if not state.inProject or state.project.readOnly or path.len == 0: return
+  template p: untyped = state.project
+  var changed = false
+  for i in 0 ..< p.doc.survey.len:
+    template c: untyped = p.doc.survey[i]
+    if (c.original.absolute == path or p.dir.partOf(c.copy) == path) and
+        c.crs.isSome and c.crs.get.origin == coUser:
+      c.crs = none(SourceCrs)
+      c.crsLater = @[]
+      changed = true
+  if changed: state.projectChanged()
+
+proc loadSurvey*(state: var AppState; path: string; quiet = false;
+    lines = state.settings.join; ordered = false; userWrite = false) =
+  ## Loads survey file `path` (canonical) on a job, its text line names made
+  ## numbers as the import's options `lines` say, unless it is being loaded
+  ## already, or is loaded as the file list says it is now with those
+  ## options; `quiet` says nothing then. A file the project keeps is placed from
+  ## the system kept on its copy, as a restore is.
+  let name = path.extractFilename
+  let i = state.survey.layers.findFile(path)
+  let e = state.files.find(path)
+  let refusal = state.importRefusal(path)
+  if state.surveyLoading(path):
+    if not quiet: state.log.add(sevInfo, name, name & " is already being loaded.")
+  elif refusal.len > 0:
+    state.log.add(sevWarning, name, refusal)
+  elif i >= 0 and e >= 0 and state.files.entries[e].size == state.survey.layers.layers[i].size and
+      state.files.entries[e].modified == state.survey.layers.layers[i].modified and
+      state.survey.layers.layers[i].readAs(lines) and
+      state.survey.layers.layers[i].placedAs(state.placeOfSurvey(path)):
+    if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
+  else:
+    let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
+      reads: @[path], ordered: ordered, cancellable: not state.inProject,
+      userWrite: userWrite), surveyWork(path, state.inbox.poster, lines, state.placeOfSurvey(path)))
+    inc state.survey.loadSerial
+    state.survey.loading.add Loading(job: job, path: path, order: state.survey.loadSerial)
+
+proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
+  ## A layer a job made: an open file's positions, kept while the file is
+  ## open and its keys are as they were read; or a survey file, in place of
+  ## its layer from before.
+  inc state.survey.loadSerial
+  layer.order = state.survey.loadSerial # (a layer no ask made: now)
+  for k in 0 ..< state.survey.joining.orders.len: # an import's read: when it was asked
+    if job != NoJob and job == state.survey.joining.job and state.survey.joining.orders[k].path == layer.path:
+      layer.order = state.survey.joining.orders[k].order
+  for i, x in state.survey.loading:
+    if x.job == job:
+      layer.order = x.order
+      state.survey.loading.delete(i)
+      break
+  let (name, path) = (layer.name, layer.path)
+  let origin = layer.origin
+  let problems = layer.problems
+  case layer.origin
+  of loTraces:
+    let i = state.findSession(layer.session)
+    if i < 0 or state.sessions[i].keysRevision != layer.keysRevision: return
+    let placed = layer.points[prSource].len + layer.points[prReceiver].len
+    let stations = layer.stationCount(prSource) + layer.stationCount(prReceiver)
+    let located = layer.auxLocated
+    discard state.survey.layers.add(layer)
+    state.adoptMapFile(origin, path)
+    if placed == 0:
+      # Field records often carry stations only: said once a folder, and not
+      # once survey files are loaded.
+      let folder = (if located > 0: "only auxiliary coordinates: " else: "no coordinates: ") &
+        path.parentDir
+      var surveyFiles = false # by index: `anyIt` would copy every layer
+      for i in 0 ..< state.survey.layers.layers.len:
+        if state.survey.layers.layers[i].origin == loSurveyFile: surveyFiles = true
+      if folder notin state.survey.saidPositions and (located > 0 or not surveyFiles):
+        state.survey.saidPositions.incl folder
+        if located > 0:
+          # the headers do give coordinates, on traces that are not seismic
+          state.log.add(sevInfo, name, "Only auxiliary traces of " & name & " carry " &
+            "coordinates (" & plural(located, "trace") & "), and auxiliary traces " &
+            "are not placed on the map.")
+        else:
+          state.log.add(sevInfo, name, name & " carries no source or receiver coordinates" &
+            (if stations > 0: " (its traces name their stations): load its survey files " &
+              "(SPS, P1) to place it on the map." else: "."))
+    elif problems.len > 0:
+      # the same words for the same folder once: a folder of files of one kind does not
+      # say them again at every file
+      let said = "unplaced: " & path.parentDir & ": " & problems.join("; ")
+      if said notin state.survey.saidPositions:
+        state.survey.saidPositions.incl said
+        state.log.add(sevInfo, name, name & ": " & problems.join("; ") & ". They are left " &
+          "off the map.")
+  of loShotLog: discard # made with its log's job (`setShotLayer`), never posted as a layer
+  of loSurveyFile:
+    let dropped = state.survey.droppedLoads.find(job)
+    if dropped >= 0: # a cancelled import's: the map stays as it was
+      state.survey.droppedLoads.delete(dropped)
+      return
+    state.crs.unwait(path)
+    let failed = state.files.failed.find(path)
+    if failed >= 0:
+      state.files.failed.delete(failed)
+      inc state.files.revision
+    let later = state.survey.layers.supersededBy(layer)
+    if later >= 0:
+      # a file of its kind asked after it is loaded already: the later of the two stays
+      let winner = state.survey.layers.layers[later].id
+      let other = state.survey.layers.layers[later].name
+      let lost = layer.contents - state.survey.layers.layers[later].contents
+      let kinds = kindsText(layer.contents * state.survey.layers.layers[later].contents)
+      var said = name & " is not kept: " & other & ", asked after it, holds its " & kinds &
+        " records, and one file of each kind is loaded at a time."
+      let orphans = layer.contents - state.survey.layers.held
+      if orphans != {}: said.add " " & orphanText(name, layer.contents, orphans, "was not kept")
+      state.log.add(sevWarning, name, said)
+      template j: untyped = state.survey.joining
+      # (reached only with two interactive jobs running at once, which that lane does not
+      # do now)
+      if winner in j.added: # the import's: taken off at a cancel, this file is wanted then
+        var at = -1
+        for k in 0 ..< j.replaced.len:
+          if j.replaced[k].by == winner: at = k
+        if at < 0:
+          j.replaced.add (winner, newSeq[SurveyLayer]())
+          at = j.replaced.high
+        # of the layers that hold a kind, the newest ask is the one put back at a cancel
+        var newest = true
+        var k = 0
+        while k < j.replaced[at].layers.len:
+          if j.replaced[at].layers[k].clashes(layer):
+            if j.replaced[at].layers[k].order > layer.order: newest = false
+            else:
+              j.replaced[at].layers.delete k
+              continue
+          inc k
+        if newest: j.replaced[at].layers.add move(layer)
+      state.loaded(job, NoSurveyLayer)
+      return
+    let again = state.survey.layers.findFile(path) >= 0
+    let placedWords = coordWords(layer.placed, name, mapLoad = true)
+    var text = "Loaded " & name & " (" & $layer.kind & ")" & (if again: " again" else: "") &
+      ": " & layer.summary & "." & (if problems.len > 0: " " & problems.join("; ") & "." else: "")
+    var lost = 0
+    for c in layer.counts: lost += c.missing + c.zero + c.moved
+    let wasKey = state.survey.checkKey
+    # An import's layer in place of the same file's keeps the one it
+    # replaces until the import ends: a cancel or a failure puts it back.
+    template j: untyped = state.survey.joining
+    let ours = j.loads.find(job) >= 0 or (job != NoJob and job == j.job)
+    var replaced: seq[SurveyLayer] = @[]
+    let nowHolds = layer.contents
+    let id = state.survey.layers.add(layer, replaced)
+    state.adoptMapFile(origin, path)
+    var orphaned = false
+    let heldNow = state.survey.layers.held
+    for k in 0 ..< replaced.len: # by index: a layer is large
+      template r: untyped = replaced[k]
+      if r.path != path:
+        text.add " It replaces " & r.name & ": one " & kindsText(r.contents * nowHolds) &
+          " file is loaded at a time."
+        let orphans = (r.contents - nowHolds) - heldNow
+        if orphans != {}:
+          orphaned = true
+          text.add " " & orphanText(r.name, r.contents, orphans, "went with it")
+    if ours and replaced.len > 0: j.replaced.add (id, move replaced)
+    state.pruneDerived() # (an O file loaded: the survey's derivation serves no more)
+    state.log.add(if lost > 0 or orphaned: sevWarning else: sevInfo, name, text)
+    # An import's own read logs its placing lines once, when the import ends.
+    if job == NoJob or job != state.survey.joining.job:
+      for (severity, words) in placedWords: state.log.add(severity, name, words)
+    if state.survey.checkLayer >= 0 and state.survey.checkKey != wasKey:
+      for s in state.sessions: # against the relation file now loaded
+        if state.survey.joining.job != NoJob and state.survey.joining.session == s.id:
+          state.survey.joining.checkLater = true # its import checks it once, at its end
+        elif state.joinedRelations(s.id) < 0: state.checkRecords(s)
+    state.loaded(job, id)
+
+proc keepImport(state: var AppState)
+proc makeO*(state: var AppState; plan: AutoOPlan)
+
+proc finishImport*(state: var AppState) =
+  ## The import ends once its match is over and its files are on the map:
+  ## what it did, the points on the map and the traces matched, is said in
+  ## the log and kept for the dialog. The user's import while a project is
+  ## open is kept in the project (`keepImport`).
+  template j: untyped = state.survey.joining
+  let plan = state.planO(j)
+  if not (j.auto or j.carried): state.keepImport()
+  var words = j.words
+  var flaggedStationRanges: seq[FlaggedStationRange] = @[]
+  if j.outcome != joCancelled and j.outcome != joFailed and not j.auto:
+    words.insert(state.onTheMap(j.files), 0)
+  let i = state.findSession(j.session)
+  let unmatched = if j.outcome == joJoined: j.plan.unmatched.len else: 0
+  case j.outcome
+  of joJoined, joNothing:
+    # A carried rematch that matched nothing is the drop line below, once:
+    # not this line as well.
+    if i >= 0 and not (j.carried and j.outcome == joNothing):
+      let s = state.sessions[i]
+      state.log.add(if j.outcome == joNothing: sevWarning else: sevInfo, s.name,
+        (if j.outcome == joNothing: "The survey matches none of the traces of " & s.name
+          elif j.auto: "Matched " & s.name & " to the project's survey, without reading a " &
+            "survey file"
+          else: "Survey imported for " & s.name) & " (" & fileNames(j.files) & "): " &
+        words.join(" "))
+  of joMapOnly:
+    state.log.add(sevInfo, "survey", "Survey imported (" & fileNames(j.files) & "): " &
+      words.join(" "))
+  of joCancelled:
+    if not j.carried and words.len > 0: state.log.add(sevInfo, j.name, words[0])
+  of joFailed:
+    if not j.carried and words.len > 0: state.log.add(sevError, j.name, words[0])
+  of joNone: discard
+  if j.carried:
+    case j.outcome
+    of joJoined:
+      state.log.add(sevInfo, j.name, j.name & " kept the survey join.")
+    of joNothing:
+      state.log.add(sevWarning, j.name, j.name & " dropped the survey join: the survey " &
+        "matches none of its traces.")
+      words.setLen 0 # the plan's "keys changed" was not applied; the line says it
+    of joFailed, joCancelled:
+      # One sentence, not the words again (they would say the same thing).
+      let why = if j.outcome == joCancelled: "the match was cancelled."
+                elif words.len > 0: "the match failed: " & words[0] & "."
+                else: "the match failed."
+      state.log.add(sevWarning, j.name, j.name & " dropped the survey join: " & why)
+      words.setLen 0
+    of joMapOnly, joNone: discard
+  # Placing lines, once a file, after the summary so it does not say them twice.
+  if j.outcome in {joJoined, joNothing} and not j.carried:
+    for c in j.survey.coords:
+      let name = c.path.extractFilename
+      for (severity, text) in coordWords(c.report, name):
+        state.log.add(severity, name, text)
+        words.add text
+    for c in j.survey.coords.mitems:
+      let first = words.len
+      words.moveFlaggedStationWords(c.report)
+      flaggedStationRanges.add FlaggedStationRange(path: c.path,
+        rows: first + 2 ..< words.len)
+  elif j.outcome == joMapOnly:
+    for f in j.files:
+      let layer = state.survey.layers.findFile(f.path)
+      if layer >= 0:
+        let summary = mapImportFlagWords(state.survey.layers.layers[layer].placed,
+            f.path.extractFilename)
+        if summary.len > 0: words.add summary
+  state.survey.joinReports.publish(JoinReport(session: j.session, name: j.name, outcome: j.outcome,
+    words: words, flaggedStationRanges: flaggedStationRanges, unmatched: unmatched,
+    heldAtJoin: j.held), replacesImport = not (j.auto or j.carried))
+  var made = plan
+  made.options = j.options
+  state.survey.joining = Joining()
+  if made.sources.len > 0: state.makeO(made)
+
+proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId) =
+  ## A load the import under way started is over (`layer` its layer;
+  ## `NoSurveyLayer` when it failed): the import ends when it was the last.
+  template j: untyped = state.survey.joining
+  let at = j.loads.find(job)
+  if at >= 0:
+    j.loads.delete(at)
+    if layer != NoSurveyLayer: j.added.add layer
+    if j.loads.len == 0 and j.waits: state.finishImport()
+  elif job != NoJob and job == j.job and layer != NoSurveyLayer:
+    j.added.add layer # a layer the import's read made (taken out again at a cancel)
+
+proc keepSurvey*(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
+  before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false;
+  grids = none(SurveyGrids))
+
+proc projectChanged*(state: var AppState) =
+  ## The project's document changed: written `SaveDelay` later. A survey file the project
+  ## named that no layer uses (another of its kind was loaded in its place) is dropped from
+  ## it now.
+  template p: untyped = state.project
+  if p.unused.len > 0 and not p.readOnly:
+    let before = p.doc.survey
+    var kept: seq[SurveyCopy] = @[]
+    var looks: seq[OriginalLook] = @[]
+    for n, c in p.doc.survey:
+      if c.copy notin p.unused:
+        kept.add c
+        if n < p.originals.len: looks.add p.originals[n]
+    p.doc.survey = kept
+    p.originals = looks
+    p.unused.setLen 0
+    # the survey store is written again from the copies that stay
+    var files: seq[JoinFile] = @[]
+    for c in kept: files.add JoinFile(path: p.dir.partOf(c.copy), kind: c.kind, role: c.role)
+    if files.len > 0 and p.survey == srLoaded:
+      state.keepSurvey(files, before = before, mapOnly = true)
+  inc state.project.docRev
+  inc state.project.revision
+  state.project.changedAt = getMonoTime()
+
+proc submitSurveyFill*(state: var AppState; geo: ref SurveyGeometry;
+    identity: string; preplot: ref SurveyPreplot) =
+  ## Queues the retained survey's stations and counts in order on its store.
+  if not state.inProject or state.readOnlyProject: return
+  if not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  if state.recordsPath != wanted: return
+  let access = state.recordsAccess
+  if access.isNone or access.store != state.recordsStore: return
+  let keep = state.survey.surveyCount.sameWritten(identity)
+  let old = state.survey.surveyCount.writtenGeometry
+  let job = state.jobs.submit(fillSurveySpec(state.recordsPath), fillSurveyWork(access,
+    addr geo[], keep, state.inbox.poster, addr preplot[], if old.isNil: nil else: addr old[]))
+  state.holdGeometry(job, old)
+  state.holdRef(job, preplot)
+  state.holdGeometry(job, geo)
+  state.survey.surveyDbJobs.add job
+  state.survey.surveyCount.noteWritten(identity, geo)
+
+proc submitSurveyClear*(state: var AppState) =
+  ## One background clear of the survey's job rows. Nothing is submitted when the
+  ## project database is not the one open, or when the project is not a writable
+  ## one with an id.
+  if not state.inProject or state.readOnlyProject: return
+  if not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  if state.recordsPath != wanted: return
+  let access = state.recordsAccess
+  if access.isNone or access.store != state.recordsStore: return
+  let id = state.jobs.submit(surveyClearSpec(state.recordsPath),
+    surveyClearWork(access, state.inbox.poster))
+  state.survey.surveyDbJobs.add id
+
+proc surveyPlaces(state: AppState): seq[FilePlace] =
+  ## One `FilePlace` a kept survey file, for `restoreWork`: the map's system, and a source
+  ## the user chose for the copy or its original, else the system kept on the copy. The job
+  ## fills a missing source from the header text the store kept. No file is read.
+  template p: untyped = state.project
+  for c in p.doc.survey:
+    result.add state.placeOfSurvey(p.dir.partOf(c.copy))
+
+proc restoreSurvey*(state: var AppState; layers: bool; relationsOnly = false;
+    stationCopies: seq[string] = @[]; collectRows = false) =
+  ## Restores kept geometry, and optionally placed map layers and import rows.
+  template p: untyped = state.project
+  p.survey = srLoading
+  p.surveyJob = state.jobs.submit(JobSpec(title: "Load the project's survey",
+    lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)], ordered: true),
+    restoreWork(p.dir, p.doc, layers, state.surveyPlaces, state.inbox.poster, relationsOnly,
+        stationCopies, collectRows))
+  state.survey.surveyDbJobs.add p.surveyJob
+  inc p.revision
+
+proc markImporting*(state: var AppState; files: seq[JoinFile])
+proc dropMadeLayers*(state: var AppState)
+
+proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
+  template p: untyped = state.project
+  var files = request.files
+  var pendingO: seq[string] = @[]
+  if state.autoPlan.staging.len > 0: pendingO.add state.autoPlan.staging
+  if state.autoAwaits.len > 0: pendingO.add state.autoAwaits
+  let made = request.madePath.len > 0
+  if made:
+    if not request.sources.allIt(p.keepsX(it)):
+      state.dropMadeLayers()
+      state.log.add(sevWarning, "O file", request.madePath.extractFilename &
+        " is not kept in the project: the survey's X file is not the one it was made from any more.")
+      return
+    for c in p.doc.survey:
+      if not c.isMadeCopy and c.copy notin p.unused:
+        files.add JoinFile(path: p.dir.partOf(c.copy), kind: c.kind, role: c.role)
+    files.add JoinFile(path: request.madePath, kind: jkSps)
+  p.survey = srKeeping
+  if request.importData.isSome:
+    let data = request.importData.get
+    p.doc.options = data.options
+    p.doc.units = data.units
+    p.doc.notes = data.notes
+    p.doc.imported = getTime()
+    state.markImporting(request.files)
+    state.projectChanged()
+  let resource = @[p.dir.partOf(SurveyFolder)]
+  if request.update:
+    p.offer = false
+    p.surveyJob = state.jobs.submit(JobSpec(title: "Update the project's survey",
+      lane: jlBackground, exclusive: resource, ordered: true, cancellable: false,
+      userWrite: true),
+      updateSurveyWork(p.dir, p.doc.survey, p.originals, state.inbox.poster, pendingO))
+  else:
+    let found = p.folders.filterIt(it.state == psFound).mapIt(it.path)
+    p.surveyJob = state.jobs.submit(JobSpec(title: "Keep the survey in the project",
+      lane: jlBackground, exclusive: resource, ordered: true, cancellable: false,
+      userWrite: not request.mapOnly),
+      keepSurveyWork(p.dir, files, (if request.before.len > 0: request.before else: p.doc.survey),
+        state.inbox.poster, request.resume, found, relationsOnly = made,
+        mergeKinds = request.importData.isSome or request.resume.len > 0, pendingO = pendingO,
+        mapOnly = request.mapOnly, grids = request.grids))
+  inc p.revision
+
+proc keepSurvey*(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
+    before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false;
+    grids = none(SurveyGrids)) =
+  state.startSurveyCopy SurveyKeep(files: files, resume: resume, before: before,
+    importData: importData, mapOnly: mapOnly, grids: grids)
+
+proc markImporting*(state: var AppState; files: seq[JoinFile]) =
+  ## Writes the import to the project document at once (its files, as
+  ## their originals, with the options and units): a close or a quit before
+  ## the copy is whole leaves it there, and the next open copies it.
+  template p: untyped = state.project
+  p.doc.importing.setLen 0
+  for f in files:
+    if p.doc.importing.len < 4096:
+      p.doc.importing.add ImportFile(kind: f.kind, role: f.role, original: placeOf(p.dir, f.path))
+
+proc dropMadeLayers*(state: var AppState) =
+  ## The O file made before is taken off the map: its X file is not the survey's any more.
+  var ids: seq[SurveyLayerId] = @[]
+  for i in 0 ..< state.survey.layers.layers.len:
+    if state.isMadeO(state.survey.layers.layers[i]): ids.add state.survey.layers.layers[i].id
+  for id in ids: discard state.survey.layers.remove(id)
+  if ids.len > 0: state.pruneDerived()
+
+proc makeO*(state: var AppState; plan: AutoOPlan) =
+  ## Starts the job that makes the O file of `plan` (`autoOWork`); its end loads the file and
+  ## the project keeps it (`finishAutoO`). The O file made before is off the map at once, also
+  ## when none is made (no project to keep it in, read-only, an agent's import).
+  state.dropMadeLayers()
+  if plan.staging.len == 0:
+    let said = "No O file is made (" & plan.why & "): receiver gathers and the receiver-side " &
+      "reports take the receivers' shots from the X records."
+    state.oOutcome = said
+    state.oPath = ""
+    state.log.add(sevInfo, "O file", said)
+    return
+  state.autoSink = AutoOSink(sources: plan.sources, targets: @[plan.staging])
+  state.autoPlan = plan
+  state.oOutcome = ""
+  state.oPath = ""
+  state.log.add(sevInfo, "O file", "The import brought X records and no O records: making " &
+    "the O file from the X records of " & plan.names.join(", ") & " into the project.")
+  var addresses: seq[ptr SurveyGeometry]
+  for g in plan.geometries: addresses.add addr g[]
+  state.autoJob = state.jobs.submit(autoOSpec(plan.names[0],
+    @[plan.projectDir.partOf(SurveyFolder)], userWrite = not plan.mapOnly), autoOWork(addresses,
+        addr state.autoSink[]))
+  for g in plan.geometries: state.holdGeometry(state.autoJob, g)
+  state.holdRef(state.autoJob, state.autoSink)
+
+proc keepMadeO*(state: var AppState; path: string; sources: seq[string]; mapOnly: bool) =
+  ## Keep the generated O in survey order, after checking that its X is still accepted.
+  template p: untyped = state.project
+  if p.dir.len == 0 or p.readOnly or not path.startsWith(p.dir.madeIn & DirSep): return
+  state.startSurveyCopy SurveyKeep(madePath: path, sources: sources, mapOnly: mapOnly)
+
+proc keepImport(state: var AppState) =
+  ## The import ending now, the user's, kept in the project open: its files
+  ## copied in, its options and units; its geometry joins the files opened
+  ## next.
+  template j: untyped = state.survey.joining
+  template p: untyped = state.project
+  if p.dir.len == 0 or p.readOnly or not keeps(j.by) or
+      j.outcome notin {joJoined, joNothing, joMapOnly}:
+    return
+  # what the project keeps is what the map holds: a file whose kind another file took is
+  # left out
+  var kept: seq[JoinFile] = @[]
+  for f in j.files:
+    if f.kind == jkCsv or state.survey.layers.findFile(f.path) >= 0: kept.add f
+    else:
+      state.log.add(sevWarning, "project", f.path.extractFilename & " is not kept in the " &
+        "project: it is not loaded" &
+        (if state.contentsListed(f.path) * state.survey.layers.held != {}: ", another file holds " &
+          "its kind of record." else: "."))
+  if kept.len == 0: return
+  j.files = kept
+  var grids = SurveyGrids()
+  if j.outcome == joMapOnly:
+    grids.replaceFrom(state.survey.layers, j.files.mapIt(it.path))
+  else:
+    grids.replaceFrom(j.survey, j.files.mapIt(it.path))
+  state.keepSurvey(j.files, importData = some(SurveyImport(options: j.options,
+    units: j.units, notes: j.survey.notes)), grids = some(move grids))
+  state.log.add(sevInfo, "project", "The survey (" & fileNames(j.files) & ") is being copied " &
+    "into the project " & p.doc.name & ".")
+
+proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
+  if state.busyJobCounts(cmd): return
+  template p: untyped = state.project
+  if not state.inProject: state.ignore(cmd, "no project is open")
+  elif p.readOnly: state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
+  elif not p.originals.anyIt(it.state == osChanged):
+    state.ignore(cmd, "no survey file of the project changed since it was copied in")
+  else: state.startSurveyCopy SurveyKeep(update: true)
+
+proc applyCmdSurveyUnits*(state: var AppState; cmd: Command) =
+  state.crs.applyCmdSurveyUnits(cmd, state.jobs, state.inbox, state.log)
+
+proc applyCmdUnloadSurvey*(state: var AppState; cmd: Command) =
+  let i = state.survey.layers.find(cmd.layer)
+  if i < 0: state.ignore(cmd, $cmd.layer & " is not loaded")
+  elif state.survey.layers.layers[i].origin != loSurveyFile:
+    state.ignore(cmd, $cmd.layer & " holds an open file's positions: they go when it is closed")
+  else:
+    let name = state.survey.layers.layers[i].name
+    let wasKey = state.survey.checkKey
+    discard state.survey.layers.remove(cmd.layer)
+    state.pruneDerived()
+    state.log.add(sevInfo, name, name & " was taken out of the survey.")
+    if state.survey.checkKey != wasKey: # the records were checked against it
+      for s in state.sessions:
+        if state.joinedRelations(s.id) < 0: state.checkRecords(s)

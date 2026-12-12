@@ -8,18 +8,20 @@
 ## `change` and `commitKept` are templates: they expand in the module that calls them, which
 ## needs `privateAccess(AppState)` of its own.
 
-import std/[importutils, monotimes, tables]
+import std/[importutils, monotimes, options, os, sets, tables, times]
 from parseSEG/survey/join import SurveyGeometry
-import ../[agentlevels, appstate, closer, command, diskio, filelist, inbox, jobs, log, persist,
-  session, settings, settingsnif]
+import ../[agentlevels, appstate, closer, command, diskio, edits, filelist, filememory, identity,
+  inbox, jobs, log, pathlist, persist, session, settings, settingsnif]
 import ../records/[storeprotocol, storethread]
-from ../records/queries import ContentId
+from ../records/queries import ContentId, ContentRow, apartKey, okApart, readLists, recordKey,
+  timeOfNs, toEditLists
 import ../app/[jobcountsstate, surveystate]
-from ../reads/files import seismicAt, storeFor
+from ../reads/files import editsAt, seismicAt, storeFor
 from ../reads/settings import keeps, needsKeepWords, stores
 
 privateAccess(AppState)
 privateAccess(RecWrite)
+privateAccess(Remembered)
 
 type
   KeptFit* = enum
@@ -247,3 +249,78 @@ proc busyJobCounts*(state: var AppState; cmd: Command): bool =
   if not state.jobCounts.writing: return false
   state.ignore(cmd, "job counts are being committed")
   true
+
+proc sayEarlier(state: var AppState; path: string; c: FileRecord) =
+  ## An earlier output of `path`'s name, whose edits are not this file's:
+  ## listed with the file, and said once.
+  let name = path.extractFilename
+  var list = state.earlier.getOrDefault(path)
+  var known = false
+  for x in list:
+    if x.doc == c.doc: known = true
+  if not known:
+    list.add c
+    state.earlier[path] = list
+  if c.doc notin state.earlierSaid and not c.edits.isEmpty:
+    state.earlierSaid.incl c.doc
+    state.log.add(sevWarning, name, name & " is not the file your edits were made on " &
+      "(output again since " & (if c.opened != Time(): c.opened.local.format(
+      "yyyy-MM-dd HH:mm") else: "it was last opened") & ": other contents): its " &
+      keptWords(c.edits) & " are not applied. They are kept as an earlier output of " & name &
+      ", to look at, apply or forget (Project > Project...).")
+
+proc sayUnconfirmed(state: var AppState; i: int; c: FileRecord) =
+  ## Edits that may be `remembered[i]`'s file's but that nothing proves were made on its
+  ## content (set apart, or of a content of its size and ends that no hash tells from it):
+  ## nothing of them is applied. They are listed with the earlier outputs, to apply or to
+  ## forget, and said once. Edits that are the file's own already are not offered again.
+  template r: untyped = state.remembered[i]
+  let name = r.path.extractFilename
+  if c.edits == state.editsAt(r.path).kept: return
+  var list = state.earlier.getOrDefault(r.path)
+  for x in list:
+    if x.doc == c.doc: return
+  list.add c
+  state.earlier[r.path] = list
+  state.log.add(sevWarning, name, name & ": the edits made on " &
+    (if c.opened != Time(): c.opened.local.format("yyyy-MM-dd HH:mm") else: "an earlier day") &
+    " (" & keptWords(c.edits) & ") are not confirmed as made on this file's content: " &
+    "they are kept apart (Project window: Apply or Forget).")
+
+proc sayEarlierNew(state: var AppState; path: string; c: FileRecord; own: EditLists) =
+  ## `sayEarlier`, unless the edits of `c` are on the file already (`own`:
+  ## applied with "Apply them to this file", or the same made again): those
+  ## are no earlier output's to say.
+  if c.edits.isEmpty or not c.edits.minus(own).isEmpty: state.sayEarlier(path, c)
+
+proc offer*(state: var AppState; i: int; unconfirmed: seq[ContentRow] = @[]) =
+  ## Says and lists, once what is remembered of `remembered[i]`'s file is decided, the edits
+  ## that may be its own but that nothing proves are: other contents with edits seen at its
+  ## path (earlier outputs of its name), edit sets set apart there, and the contents of its
+  ## size and ends that no hash tells (`unconfirmed`). None is applied but by the user
+  ## (Project window: Apply or Forget, `earlierOf`).
+  template r: untyped = state.remembered[i]
+  var list: seq[FileRecord] = @[]
+  for o in r.offers:
+    var problems: seq[string] = @[]
+    var outside = 0
+    let l = readLists(o.lists, problems, high(int), outside)
+    if not l.isEmpty:
+      list.add FileRecord(doc: (if o.kind == okApart: apartKey(o.apartId)
+        else: recordKey(o.contentId)), name: o.name, path: r.path,
+        opened: timeOfNs(o.madeAt), modified: timeOfNs(o.modified), edits: l,
+        traces: int(o.traces), unconfirmed: o.kind == okApart,
+        identity: FileIdentity(size: o.size, quick: o.quick.get(0)))
+  for c in unconfirmed:
+    if c.edits.isSome:
+      var problems: seq[string] = @[]
+      var outside = 0
+      let l = c.edits.get.toEditLists(problems, high(int), outside)
+      if not l.isEmpty:
+        list.add FileRecord(doc: recordKey(c.id), path: r.path, edits: l,
+          opened: timeOfNs(c.edits.get.changedAt), traces: int(c.traces), unconfirmed: true,
+          identity: FileIdentity(size: c.size, quick: c.quick))
+  r.offers.setLen 0
+  for c in list:
+    if c.unconfirmed: state.sayUnconfirmed(i, c)
+    else: state.sayEarlierNew(r.path, c, state.editsAt(r.path).kept)

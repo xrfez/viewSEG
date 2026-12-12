@@ -730,8 +730,6 @@ proc codeRoles*(state: AppState; w: int): VibRoles =
   let (found, r) = s.codeRolesIn(local, result, state.plots[w].params.accelSet)
   if found: result = r
 
-proc projectChanged(state: var AppState)
-
 func holdsChoice(choices: seq[string]; layout: string): bool =
   var places: array[4, int]
   choices.choiceFor(layout, places)

@@ -18,6 +18,7 @@ when defined(posix):
   import std/posix
 import viewSEG/core/[inbox, layouts, nif, project, settings]
 import viewSEG/core/state {.all.}
+from viewSEG/core/flows/survey import projectChanged
 import utils/[faultyfs, fixtures, steps, waiting]
 
 proc said(st: AppState; words: string): int =

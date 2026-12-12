@@ -83,6 +83,7 @@ from viewSEG/core/records/storethread import ask, jobAskMs, pauseGate, pauseHits
   pauseRelease, send
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
+from viewSEG/core/flows/survey import submitSurveyFill
 from viewSEG/remote/tools import Frontend, runCommand
 import utils/[faultyfs, records, steps, waiting]
 
