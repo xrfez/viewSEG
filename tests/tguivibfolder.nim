@@ -10,7 +10,8 @@
 ## FFID and the source point of the sweeps it has, and the others stay empty;
 ## a sort, a filter, an untick and a CSV export are what the window shows. A run
 ## started by a command is followed in the open window: a file unticked while it
-## judges stays unticked at its end, and the user's Run after it keeps the list. The
+## judges stays unticked at its end, also when the run's record reads judging for some
+## frames after its job ended, and the user's Run after it keeps the list. The
 ## window closes from the Window menu and comes back from it.
 ##
 ## Seen to fail: with the Window menu's close left out of the app (the close
@@ -25,12 +26,15 @@
 ## and source point did not happen". With the window's own look at a judging job it follows
 ## not noted (`poll`), or made after the look at the run's record (`consider`), "the run's
 ## end ticked the file again: 3 of 3". With Run not ending the following (`submitQc`), "Run
-## after a command's run keeps the list and its ticks did not happen".
+## after a command's run keeps the list and its ticks did not happen". With `consider` moving on
+## any stage unlike the shown one (not only a later one), the step holding the run's record
+## behind its job's end fails with "a stale record ticked the file again: 3 of 3" on every run.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[math, monotimes, options, os, strutils]
 import parseSSDAT
+import viewSEG/core/app/reportruns
 import viewSEG/core/[analysis, filesystem, geometry, jobs, project, settings, sigdat,
   sigjudge, sigtypes, state, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge,
   vibprofile, watchdog]
@@ -89,6 +93,11 @@ proc syntheticRows(n: int): seq[FolderRow] =
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc record(f: FrameInfo): var ReportRuns =
+  ## The frame's run records, to set the stage of one the way its job's mail does. The frame
+  ## hands the state out read-only: the test is the one that writes here, between frames.
+  cast[ptr AppState](addr f.core)[].reportRunsOf
 
 proc click(f: FrameInfo; at: Vec2) =
   f.moveMouse(at)
@@ -702,6 +711,42 @@ proc main*() =
         result = true
     step("a file unticked while a command's run judges stays unticked at its end",
       commandRuns, untickKept)
+
+    # The run's record held behind its job's end: the window has shown the end (from the
+    # job), the record still reads running for some frames, then moves. The user's untick
+    # stays, as it does when the record is quick.
+    var holdPhase = 0
+    var holdFrames = 0
+    var heldRun = FolderRun()
+    proc holdRecord(f: FrameInfo) =
+      holdPhase = 0
+      holdFrames = 0
+      heldRun = f.core.folderRun(frVibrator)
+    proc recordHeld(f: FrameInfo): bool =
+      inc holdFrames
+      case holdPhase
+      of 0:
+        f.record.judging(frVibrator, heldRun.job, heldRun.sink)
+        doAssert f.core.folderRun(frVibrator).stage == rsRunning
+        holdFrames = 0
+        inc holdPhase
+      of 1:
+        if holdFrames >= 6:
+          doAssert f.markOf("vibfolder.untick good.dat").size.x > 0 and
+            f.markOf("vibfolder.ticked 2 of 3").size.x > 0,
+            "a stale record ticked the file again: " & $f.markNames("vibfolder.ticked ")
+          doAssert f.record.ended(f.core.jobs.info(heldRun.job).get) == false
+          doAssert f.core.folderRun(frVibrator).stage == rsDone
+          holdFrames = 0
+          inc holdPhase
+      else:
+        if holdFrames >= 4:
+          doAssert f.markOf("vibfolder.untick good.dat").size.x > 0 and
+            f.markOf("vibfolder.ticked 2 of 3").size.x > 0,
+            "the record's end ticked the file again: " & $f.markNames("vibfolder.ticked ")
+          result = true
+    step("a run's record behind its job's end leaves the unticked file unticked",
+      holdRecord, recordHeld)
 
     var ownPhase = 0
     var ownSerial = 0

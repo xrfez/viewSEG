@@ -303,13 +303,15 @@ proc consider(ui: var VibFolderUi; st: AppState) =
   ## A frame's look at the jobs and at the run's record. The window's own jobs first, so the
   ## end of a judging job it follows is shown once (`poll`). Then the record: a new run is
   ## shown whatever the window holds; the run already shown is shown again only while the
-  ## window follows it and its stage moved (listing to judging, or to its end).
+  ## window follows it and its stage moved forward (listing to judging, or to its end). A
+  ## record that still reads judging after the window took the end from the job is behind,
+  ## not moved: the same run is not shown a second time, so the user's ticks stay.
   if ui.dropJobs:
     ui.stopJobs(st)
     ui.dropJobs = false
   ui.poll(st)
   let run = st.folderRun(frVibrator)
-  let moved = run.serial != ui.seenRun or (ui.follows and run.stage != ui.shownStage)
+  let moved = run.serial != ui.seenRun or (ui.follows and run.stage > ui.shownStage)
   if run.serial != 0 and moved and st.settled(run): ui.adopt(st, run)
   if ui.wantList and ui.choice.hasChoice:
     ui.wantList = false
