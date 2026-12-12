@@ -31,9 +31,16 @@ privateAccess(ProjectState)
 privateAccess(DerivedReceivers)
 privateAccess(DerivedEntry)
 privateAccess(AutoOPlan)
+privateAccess(SurveyState)
 
 proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId)
+  ## A load the import under way started is over (`layer` its layer;
+  ## `NoSurveyLayer` when it failed): the import ends when it was the last.
+
 proc projectChanged*(state: var AppState)
+  ## The project's document changed: written `SaveDelay` later. A survey file the project
+  ## named that no layer uses (another of its kind was loaded in its place) is dropped from
+  ## it now.
 
 proc adoptMapFile*(state: var AppState; origin: LayerOrigin; path: string;
     resetMissing = false) =
@@ -474,6 +481,9 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
 
 proc keepImport(state: var AppState)
 proc makeO*(state: var AppState; plan: AutoOPlan)
+  ## Starts the job that makes the O file of `plan` (`autoOWork`); its end loads the file and
+  ## the project keeps it (`finishAutoO`). The O file made before is off the map at once, also
+  ## when none is made (no project to keep it in, read-only, an agent's import).
 
 proc finishImport*(state: var AppState) =
   ## The import ends once its match is over and its files are on the map:
@@ -567,6 +577,10 @@ proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId) =
 proc keepSurvey*(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
   before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false;
   grids = none(SurveyGrids))
+  ## Copies `files` into the project and keeps them in its document, on a background job
+  ## (`startSurveyCopy`). With `importData`, the import's options, units and notes are
+  ## written to the document at once; `resume`, `before`, `mapOnly` and `grids` go to the
+  ## job as they are.
 
 proc projectChanged*(state: var AppState) =
   ## The project's document changed: written `SaveDelay` later. A survey file the project
@@ -640,7 +654,8 @@ proc surveyPlaces(state: AppState): seq[FilePlace] =
 
 proc restoreSurvey*(state: var AppState; layers: bool; relationsOnly = false;
     stationCopies: seq[string] = @[]; collectRows = false) =
-  ## Restores kept geometry, and optionally placed map layers and import rows.
+  ## Restores kept geometry, and optionally placed map layers and import rows, on a
+  ## background job (`restoreWork`); the project's survey is loading until it ends.
   template p: untyped = state.project
   p.survey = srLoading
   p.surveyJob = state.jobs.submit(JobSpec(title: "Load the project's survey",
@@ -651,7 +666,11 @@ proc restoreSurvey*(state: var AppState; layers: bool; relationsOnly = false;
   inc p.revision
 
 proc markImporting*(state: var AppState; files: seq[JoinFile])
+  ## Writes the import to the project document at once (its files, as
+  ## their originals, with the options and units): a close or a quit before
+  ## the copy is whole leaves it there, and the next open copies it.
 proc dropMadeLayers*(state: var AppState)
+  ## The O file made before is taken off the map: its X file is not the survey's any more.
 
 proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
   template p: untyped = state.project
@@ -785,6 +804,9 @@ proc keepImport(state: var AppState) =
     "into the project " & p.doc.name & ".")
 
 proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
+  ## `ckUpdateSurvey`: the project's survey copies are updated, on a background job, from the
+  ## originals that changed since they were copied in. Ignored, with its line in the log,
+  ## while a job-count commit runs, with no project, a read-only one, or no original changed.
   if state.busyJobCounts(cmd): return
   template p: untyped = state.project
   if not state.inProject: state.ignore(cmd, "no project is open")
@@ -794,9 +816,15 @@ proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
   else: state.startSurveyCopy SurveyKeep(update: true)
 
 proc applyCmdSurveyUnits*(state: var AppState; cmd: Command) =
+  ## `ckSurveyUnits`: the units named in the headers of each survey file `cmd` names are
+  ## read, one short job a file (`crsstate.applyCmdSurveyUnits`).
   state.crs.applyCmdSurveyUnits(cmd, state.jobs, state.inbox, state.log)
 
 proc applyCmdUnloadSurvey*(state: var AppState; cmd: Command) =
+  ## `ckUnloadSurvey`: survey file layer `cmd.layer` is taken out of the survey, the
+  ## derivations no longer wanted are dropped, and when the records were checked against it
+  ## every open file's records are checked again. A layer that holds an open file's
+  ## positions, or none loaded, is ignored with its line in the log.
   let i = state.survey.layers.find(cmd.layer)
   if i < 0: state.ignore(cmd, $cmd.layer & " is not loaded")
   elif state.survey.layers.layers[i].origin != loSurveyFile:

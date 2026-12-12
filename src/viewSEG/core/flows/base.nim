@@ -2,8 +2,9 @@
 ## started when first needed, a write handed to the records store, the log line of a refused
 ## command, the settings in effect and those kept, an edit made on what is in effect and on
 ## what a save writes, a path of the file list that could not be shown, and the pins that
-## keep what a job was given alive. They change the state only through `var AppState` or
-## the survey's pins; no routine here starts a job or reads a file.
+## keep what a job was given alive; and the edits a remembered file may have that nothing
+## proves are its own, said in the log and listed once (`offer`). They change the state only
+## through `var AppState` or the survey's pins; no routine here starts a job or reads a file.
 ##
 ## `change` and `commitKept` are templates: they expand in the module that calls them, which
 ## needs `privateAccess(AppState)` of its own.

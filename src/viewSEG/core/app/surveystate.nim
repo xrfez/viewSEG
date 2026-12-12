@@ -142,7 +142,7 @@ type
       ## the files the listing was asked for: loaded when it finds them survey files, unless
       ## survey work is refused then or was when they were named (`surveyBusy`); `chosen`:
       ## the one file named, when only a file was named
-    saidPositions*: HashSet[string]
+    saidPositions: HashSet[string]
       ## what was said of open files' positions, once a folder: that its files carry no
       ## coordinates (or auxiliary ones only), and each list of position problems
     surveyLeave*: SurveyLeave ## a project close or open held until the survey work ends

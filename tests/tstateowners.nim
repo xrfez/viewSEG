@@ -254,7 +254,7 @@ const
       "session files options units plan survey words geometry relations"),
     ("surveystate.SurveyState",
       "layers loading droppedLoads loadSerial checking leftChecks joining joins joinReports " &
-      "batchSurvey qcHeld loadNamed saidPositions surveyLeave surveyDbJobs surveyCount"),
+      "batchSurvey qcHeld loadNamed surveyLeave surveyDbJobs surveyCount"),
     ("surveywork.SurveyImport",
       "options units notes"),
     ("surveywork.SurveyKeep",
