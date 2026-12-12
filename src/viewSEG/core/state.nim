@@ -303,6 +303,8 @@ export isMadePath
 # tests that pin a job's sink). `export base` would pass the whole module on too.
 import flows/base
 export base.report, base.holdGeometry, base.holdRef
+# The survey's load side, by an alias: `survey` and `reads/survey` have its name. No name of
+# it is passed on: each was private to this module, so no window, agent or view code named one.
 import flows/survey as flowSurvey
 import std/importutils
 
