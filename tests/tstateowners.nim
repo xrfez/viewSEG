@@ -24,9 +24,11 @@
 ## - Catches a `WriterCalls` call, an assignment to `state` and a `ChangeCalls` call. A `var`
 ##   parameter a routine fills is the caller's, and the routine is a read only when every
 ##   caller passes a local: a routine of `core/reads/` with a `var` parameter (a wrapped
-##   signature too) must be named in `VarReads` with that reason (D555), and a line whose
-##   routine is gone fails. A tripwire beside reading each body, not a proof. It cannot see
-##   the callers of an out-parameter (the list is made by hand from them), a
+##   signature too; only the text inside the parameter parentheses, so a `var` return type
+##   is not one) must be named in `VarReads` with that reason (D555), and a line whose
+##   routine is gone fails. A name in backticks is the text between them. A tripwire beside
+##   reading each body, not a proof. It cannot see the callers of an out-parameter (the list
+##   is made by hand from them), a
 ##   write made by a callee, an alias, a state parameter under another name, a one-line proc,
 ##   or a writer called without parentheses (`x.holdRef y`).
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
@@ -68,6 +70,11 @@
 ## to `remote/prompts.nim`, the door rule let it through until it held `core/reads/`
 ## (`importsPointDown`). An export rule that held the three modules by a fixed list let
 ## through `export later` of a read module imported later (`exportCheckerCatchesViolations`).
+## Searching the whole signature, past the parameter parentheses, took `context(): var
+## ProjContext` and `foo(x: int): var int` (one line, and a wrapped signature whose `)`
+## shares a line with the return type) as a `var` parameter (`varCheckerCatchesViolations`).
+## Reading a name as identifier characters only left a backtick routine unlistable by
+## `=wasMoved`, and listing an empty name cleared every such routine in the file.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -700,10 +707,39 @@ func writeProblems(file, text: string): seq[string] =
 
 const RoutineWords = ["proc", "func", "template", "iterator", "method", "converter", "macro"]
 
+func parameterText(header: string): string =
+  ## The text inside the first parentheses of `header` (nested parentheses included), and
+  ## nothing after the `)` that closes them. "" when the routine has no parameter list.
+  ## A `var` return type sits outside those parentheses, on one line or wrapped alike.
+  let open = header.find('(')
+  if open < 0: return
+  var
+    depth = 0
+    e = open
+  while e < header.len:
+    if header[e] == '(': inc depth
+    elif header[e] == ')':
+      dec depth
+      if depth == 0: return header.substr(open + 1, e - 1)
+    inc e
+
+func routineWordName(header, word: string): string =
+  ## The name after `word`: the text between backticks, else the identifier characters.
+  ## An empty name is not a backtick routine's name, so listing `""` clears nothing.
+  let at = header.find(word) + word.len
+  var e = at + header.skipWhitespace(at)
+  if e < header.len and header[e] == '`':
+    let close = header.find('`', e + 1)
+    if close > e: return header.substr(e + 1, close - 1)
+    return ""
+  let start = e
+  while e < header.len and header[e] in IdentChars: inc e
+  header.substr(start, e - 1)
+
 func varRoutines(text: string): seq[string] =
   ## The names of the routines of `text` that take a `var` parameter, whether the signature
-  ## is on one line or wrapped over several: the code from a routine word to the `)` that
-  ## closes its parameters (to the `=` of a routine with none) is searched for `: var `.
+  ## is on one line or wrapped over several. Only `parameterText` is searched for `: var `
+  ## or `; var `. A name in backticks is read by `routineWordName`.
   result = @[]
   let lines = text.splitLines.mapIt(codeOnly(it))
   var n = 0
@@ -717,12 +753,10 @@ func varRoutines(text: string): seq[string] =
         inc n
         header.add " " & lines[n]
         depth = header.count({'(', '['}) - header.count({')', ']'})
-      let at = header.find(words[0]) + words[0].len
-      var e = at + header.skipWhitespace(at)
-      let start = e
-      while e < header.len and header[e] in IdentChars: inc e
-      if ": var " in header or "; var " in header:
-        result.add header.substr(start, e - 1)
+      let name = routineWordName(header, words[0])
+      let params = parameterText(header)
+      if ": var " in params or "; var " in params:
+        result.add name
     inc n
 
 func varReadProblems(sources: openArray[tuple[file, text: string]];
@@ -1412,6 +1446,27 @@ proc p*(x: int) = discard
     doAssert found("core/state.nim", writer) == 0, "only core/reads/ is scanned"
     doAssert found(reads, "proc a(x: int) =\n  var y: int\n  discard\n" &
       "# proc b(x: var int)\nlet s = \"proc c(x: var int)\"\n") == 0
+    # a `var` return is outside the parameter parentheses, one line or wrapped
+    doAssert found(reads, "proc context(): var ProjContext =\n  discard\n") == 0,
+      "a var return type fails"
+    doAssert found(reads, "proc foo(x: int): var int =\n  discard\n") == 0,
+      "a var return beside parameters fails"
+    doAssert found(reads, "proc fill*(state: AppState;\n    x: int): var bool =\n" &
+      "  discard\n") == 0, "a wrapped var return fails"
+    doAssert found(reads, "proc foo(x: var int): var int =\n  discard\n") == 1,
+      "a var parameter beside a var return passes"
+    # a backtick name is the text between the backticks; "" clears none of them
+    const moved = "proc `=wasMoved`*(x: var int) =\n  discard\n"
+    const both = moved & "proc `=destroy`*(x: var int) =\n  discard\n"
+    let named = varReadProblems([(file: reads, text: moved)], [])
+    doAssert named.len == 1 and "=wasMoved" in named[0], "a backtick name is read empty"
+    doAssert found(reads, moved, [("core/reads/x.nim", "=wasMoved",
+      "every caller passes a local")]) == 0,
+      "a backtick name listed by its real name fails"
+    let cleared = varReadProblems([(file: reads, text: both)],
+      [("core/reads/x.nim", "", "a local")])
+    doAssert "=wasMoved" in cleared.join("\n") and "=destroy" in cleared.join("\n"),
+      "an empty name clears a backtick routine"
 
   block sizeCheckerCatchesViolations:
     let most = "x\n".repeat(MaxFileLines)
