@@ -53,7 +53,7 @@ from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
 import ../../core/app/relaunch
 from ../../core/app/shotimport import importQuestion
-import ../../platform/[diskspace, newcopy, paths, trayguard, trayhost]
+import ../../platform/[diskspace, newcopy, paths, trayguard]
 import ../../remote/control
 import curveplot as curveplotui
 import ../../view/[breakbars, breakpaint, editwait, jobstatus, missingwords, outputwords, plotink,
@@ -75,7 +75,7 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   placement, references,
   recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
-import layoutflow, lookstate, mainwindow, siminput, startup
+import layoutflow, lookstate, mainwindow, siminput, startup, trayflow
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
@@ -179,12 +179,8 @@ type
     agentSocket: string ## where it listens; "" until first needed
     version: string ## the program's version, for agents
     dialogs: DialogHook ## `RunOptions.dialogs`
-    trayAllowed: bool ## `RunOptions.tray`
-    trayProblem: string ## why the tray icon could not be shown; "" for none
-    trayTried: bool ## the icon was asked for since the setting last changed
-    trayAsked: bool ## the session bus was asked about a tray since then
-    inTray: bool ## the main window is hidden in the tray
-    trayHides: int ## times it was hidden there (tests)
+    tray: TrayFlow
+      ## the tray icon and the main window hidden in it, kept by `trayflow`
     sim: SimInput ## test input waiting for a frame (`moveMouse`, `typeText` and the others)
 
   FrameInfo* = object
@@ -495,11 +491,11 @@ proc sayMinimized*(frame: FrameInfo) =
 
 proc inTray*(frame: FrameInfo): bool =
   ## The main window is hidden in the tray (Window > Minimize to the tray).
-  frame.ui.inTray
+  frame.ui.tray.inTray
 
 proc trayHides*(frame: FrameInfo): int =
   ## How many times the main window was hidden in the tray since the start.
-  frame.ui.trayHides
+  frame.ui.tray.hides
 
 proc mainWindowHidden*(frame: FrameInfo): bool =
   ## SDL says the main window is hidden.
@@ -507,7 +503,7 @@ proc mainWindowHidden*(frame: FrameInfo): bool =
 
 proc trayProblem*(frame: FrameInfo): string =
   ## Why the tray icon could not be shown; "" when it could or was not asked.
-  frame.ui.trayProblem
+  frame.ui.tray.problem
 
 proc moveMouse*(frame: FrameInfo; at: Vec2) =
   ## Moves the mouse pointer to `at` (framebuffer pixels from the window's
@@ -695,26 +691,7 @@ proc askOpenFile(ui: Ui) =
   ui.ask(dkOpenFile, if recent.len > 0: recent[0] & DirSep else: "")
 
 proc showMain(ui: var Ui) =
-  ## The main window shown, restored and in front: out of the tray, or from
-  ## the taskbar, or from behind other windows.
-  if ui.inTray:
-    discard SDL_ShowWindow(ui.window) # its SDL children (viewports) come back with it
-    ui.inTray = false
-  if (SDL_GetWindowFlags(ui.window) and SDL_WINDOW_MINIMIZED) != 0:
-    discard SDL_RestoreWindow(ui.window)
-  discard SDL_RaiseWindow(ui.window)
-
-proc hideInTray(ui: var Ui) =
-  ## Minimizing with Window > Minimize to the tray on: the main window and its
-  ## children hidden, off the taskbar, while the tray icon is there and seen.
-  ## On Linux the session bus is asked again first (a few milliseconds; the
-  ## bar may have gone): a window is never hidden with no icon to bring it
-  ## back.
-  if ui.core.settings.tray.minimize and trayShown() and not ui.inTray and
-      probeTrayHost(timeoutMs = 300) == thPresent:
-    discard SDL_HideWindow(ui.window)
-    ui.inTray = true
-    if (SDL_GetWindowFlags(ui.window) and SDL_WINDOW_HIDDEN) != 0: inc ui.trayHides
+  ui.tray.showMain(ui.window)
 
 proc requestQuit(ui: var Ui) =
   ## A quit the user asked for (window close, Quit, Ctrl+Q, the tray's Quit,
@@ -740,39 +717,6 @@ proc drawQuestion(ui: var Ui) =
     stopAsked.store(false) # a later Ctrl+C asks again
     ui.quitAsking = false
     ui.core.answerLeave(false)
-
-proc followTray(ui: var Ui) =
-  ## The tray icon shown or taken away as the settings say. First the
-  ## session bus is asked whether anything shows tray icons here (off this
-  ## thread); with nothing, no tray is made (no GTK loaded either), Messages
-  ## says so once, and Window > Minimize to the tray stays off, until the
-  ## setting changes.
-  let want = ui.trayAllowed and ui.core.settings.tray.icon
-  if want and not trayShown() and not ui.trayTried:
-    let answer = if ui.trayAsked: trayHostAnswer() else: none(TrayHost)
-    if not ui.trayAsked:
-      forgetTrayHost() # an answer from before (another run, the setting on before) is old
-      askTrayHost()
-      ui.trayAsked = true
-    elif answer.isSome:
-      ui.trayTried = true
-      if answer.get != thPresent:
-        ui.trayProblem = $answer.get
-        ui.core.report(sevInfo, "tray", "No icon in the system tray: " & ui.trayProblem &
-          ". Window > Minimize to the tray is off while there is none.")
-      else:
-        ui.trayProblem = showTray()
-        if ui.trayProblem.len > 0:
-          ui.core.report(sevWarning, "tray", "The icon cannot be put in the system tray: " &
-            ui.trayProblem & (when defined(linux): " (a tray in Linux needs " &
-              "libayatana-appindicator3)" else: ""))
-  elif not want:
-    ui.trayAsked = false
-    ui.trayTried = false
-    ui.trayProblem = ""
-    if trayShown():
-      if ui.inTray: ui.showMain() # never hidden with no way back
-      hideTray()
 
 # ------------------------------------------------------------------ events --
 
@@ -1229,7 +1173,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     clearJobsWhy: clearRefusal(ui.core.jobCounts.writing, ui.core.inProject,
       ui.core.readOnlyWhy),
     trayIcon: ui.core.settings.tray.icon, trayMinimize: ui.core.settings.tray.minimize,
-    trayProblem: ui.trayProblem, trayAvailable: trayShown(),
+    trayProblem: ui.tray.problem, trayAvailable: trayShown(),
     canPlot: ui.core.plotsCanOpen(MainPanel), plotTraces: ui.core.selectedIn(shownAt),
         recentProjects: ui.core.settings.recentProjects,
     projectName: (if ui.core.inProject: ui.core.project.doc.name else: ""),
@@ -1852,7 +1796,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     look: initLook(choice, systemTheme(), selected, userThemes, assets, windowScale(window)),
     core: initAppState(indexCache = indexCache), pick: noPick(), dog: initFrameWatchdog(),
     slow: initSlowFrameDigest(), echoing: isatty(stdout), running: true,
-    agentSocket: opts.agentSocket, dialogs: opts.dialogs, trayAllowed: opts.tray,
+    agentSocket: opts.agentSocket, dialogs: opts.dialogs, tray: initTrayFlow(opts.tray),
     version: if opts.version.len > 0: opts.version else: "unknown")
   if opts.version.len > 0:
     result.say("viewSEG " & opts.version)
@@ -2077,7 +2021,7 @@ proc run*(opts = RunOptions()): int =
         followFocus(event.window.windowID.uint32,
           event.type_field == SDL_EVENT_WINDOW_FOCUS_GAINED.uint32)
       elif mainWindowEvent and event.type_field == SDL_EVENT_WINDOW_MINIMIZED.uint32:
-        ui.hideInTray()
+        ui.tray.hideInTray(ui.window, ui.core)
       elif mainWindowEvent and event.type_field in [SDL_EVENT_WINDOW_MOVED.uint32,
           SDL_EVENT_WINDOW_RESIZED.uint32, SDL_EVENT_WINDOW_MAXIMIZED.uint32,
           SDL_EVENT_WINDOW_RESTORED.uint32]:
@@ -2116,7 +2060,7 @@ proc run*(opts = RunOptions()): int =
     for ev in pollShellEvents():
       ui.onShellEvent(ev)
     if stopAsked.load and not ui.quitAsking: ui.requestQuit()
-    if frame > 0: ui.followTray() # after the first picture: GTK's start takes a moment on Linux
+    if frame > 0: ui.tray.followTray(ui.window, ui.core) # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
     discard ui.core.drainInbox()
     ui.project.pollGridFolders(ui.core)
