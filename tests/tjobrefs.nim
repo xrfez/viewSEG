@@ -41,8 +41,17 @@
 ## `takesRef` list, `takes_maker`; the submit count, `closure_submitted`; the pin list,
 ## `unnamed_pin`; the acyclic check, `cyclic_sink`. A maker's pragma removed fails
 ## `makers_are_checked`.
+##
+## `maker_with_ref_is_refused` runs `nim check` on makers the compile check refuses (a
+## `ref` parameter, a `ref` in a field's `Option`, a closure, a `takesRef` maker whose work
+## names the `ref`, a mark on a maker that takes no `ref`, a routine that makes no
+## `JobWork`, an unknown mark) and expects each sentence; makers of values, addresses and
+## the two marks pass. Seen to fail, each removed alone in `core/jobs.nim`: the parameter
+## check ("not said: job maker `refWork` takes ..."), the closure-name check of `takesRef`
+## (`namedWork`), the mark's no-`ref` check (`noRefWork`), the return-type check, the
+## mark-name check.
 
-import std/[atomics, importutils, monotimes, os, sequtils, strutils, times]
+import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils, times]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
   vibfolderjobs, vibfolderqc, vibprofile]
 import viewSEG/core/app/[reportruns, shottable]
@@ -53,6 +62,62 @@ const Sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "s
 
 const
   SrcRoot = currentSourcePath().parentDir.parentDir / "src" / "viewSEG"
+
+  # A maker of each kind the compile check refuses.
+  RefusedMakers = """
+import std/options
+import viewSEG/core/jobs
+type
+  Holder = object
+    name: string
+    kept: Option[ref int]
+proc refWork(into: ref int64): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
+proc fieldWork(h: Holder): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard h.name
+proc closureWork(ask: proc (): int {.gcsafe.}): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard ask()
+proc namedWork(into: ref int64): JobWork {.jobMaker: takesRef.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
+proc noRefWork(into: ptr int64): JobWork {.jobMaker: takesRef.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
+proc noShareWork(n: int): JobWork {.jobMaker: shares.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard n
+proc count(n: int): int {.jobMaker.} = n
+proc otherWork(n: int): JobWork {.jobMaker: copies.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard n
+"""
+
+  # What `nim check` says of `RefusedMakers`, one line each.
+  RefusedSaying = [
+    "job maker `refWork` takes `into: ref int64`, which holds a `ref` at `into`: a job is " &
+      "given addresses and values, never a `ref` the UI thread also holds. Take a `ptr`",
+    "job maker `fieldWork` takes `h: Holder`, which holds a `ref` at `h.kept[]`",
+    "job maker `closureWork` takes `ask: proc (): int {.gcsafe.}`, which holds a `ref` at " &
+      "`ask (a closure's environment)`",
+    "job maker `namedWork` takes `into: ref int64`, which holds a `ref` at `into`",
+    "job maker `noRefWork` is marked `takesRef` but takes no `ref`: drop the mark",
+    "job maker `noShareWork` is marked `shares` but takes no `ref`: drop the mark",
+    "`jobMaker` is for a proc that returns a `JobWork`",
+    "`jobMaker` takes one of two marks, `takesRef` or `shares`",
+  ]
+
+  # Makers the compile check lets through: values and addresses, and the two marks.
+  AllowedMakers = """
+import std/[options, tables]
+import viewSEG/core/jobs
+type Facts = object
+  names: seq[string]
+  sizes: Table[string, Option[int64]]
+proc valueWork(into: ptr int64; facts: Facts; at: ptr Facts; ask: proc (): int {.nimcall.}):
+    JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = into[] = facts.names.len + at.names.len
+proc addressWork(into: ref int64): JobWork {.jobMaker: takesRef.} =
+  let at = addr into[]
+  result = proc (ctx: JobContext) {.gcsafe.} = at[] = 1
+proc shareWork(into: ref int64): JobWork {.jobMaker: shares.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
+"""
 
   # Routines under `src/` that return a `JobWork` but make none, each with why.
   NotMakers = [
@@ -227,6 +292,21 @@ func acyclicIn(text, name: string): bool =
         if target.startsWith("ref ") and not target.startsWith("ref object"):
           let obj = target["ref ".len .. ^1].strip
           if obj != name: return acyclicIn(text, obj)
+
+proc checked(dir, name, text: string): (string, int) =
+  ## What `nim check` says of `text`, written to `dir`, with the program's sources and the
+  ## libraries of the project's `nim.cfg` on its path.
+  let file = dir / name
+  writeFile(file, text)
+  let root = SrcRoot.parentDir.parentDir
+  var args = @[getCurrentCompilerExe(), "check", "--hints:off", "--warnings:off",
+    "--errorMax:50", "--noNimblePath", "--nimcache:" & dir / "cache",
+    "--path:" & SrcRoot.parentDir]
+  for line in lines(root / "nim.cfg"):
+    if line.startsWith("--path:"):
+      args.add "--path:" & root / line["--path:".len .. ^1].strip(chars = {'"'})
+  args.add file
+  execCmdEx(quoteShellCommand(args))
 
 proc sources(): seq[(string, string)] =
   ## Each `.nim` file under `src/viewSEG`, as its path below it and its text.
@@ -421,6 +501,19 @@ proc main*() =
         f[1] = f[1].replace("FolderQcSinkObj* {.acyclic.} =", "FolderQcSinkObj* =")
     let cyclic = pinProblems(files)
     doAssert cyclic.anyIt("`FolderQcSink`, a pinned sink, is not `{.acyclic.}`" in it), $cyclic
+
+  block maker_with_ref_is_refused:
+    let dir = getTempDir() / ("viewseg-jobmaker-" & $getCurrentProcessId())
+    createDir(dir)
+    defer: removeDir(dir)
+    let (refused, code) = checked(dir, "refused.nim", RefusedMakers)
+    doAssert code != 0, "a maker that takes a `ref` compiled"
+    let said = refused.splitLines.filterIt("Error:" in it)
+    for want in RefusedSaying:
+      doAssert said.anyIt(want in it), "not said: " & want & "\n" & refused
+    doAssert said.len == RefusedSaying.len, refused
+    let (allowed, fine) = checked(dir, "allowed.nim", AllowedMakers)
+    doAssert fine == 0, allowed
 
   privateAccess(AppState)
   let root = getTempDir() / ("viewseg-jobrefs-" & $getCurrentProcessId())
