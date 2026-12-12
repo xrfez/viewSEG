@@ -226,10 +226,12 @@ proc workerHold() =
     flag.n.store(true)
     (true, "")
   holdStep(FileSentPhase)
+  let feedPin = AddFeedPin(call: feedOf(@[stepOf("a.sgy", jgkShot, 0, files = 2),
+    stepOf("b.sgy", jgkShot, 1, files = 2)]))
+  let askPin = FileAskPin(call: ask)
   let id = jobs.submit(JobSpec(title: AddJobCountsTitle, lane: jlBackground,
     userWrite: true, auto: true),
-    addWork("shot", 0, 0, false, feedOf(@[stepOf("a.sgy", jgkShot, 0, files = 2),
-      stepOf("b.sgy", jgkShot, 1, files = 2)]), ask, addr sink[]))
+    addWork("shot", 0, 0, false, addr feedPin[], addr askPin[], addr sink[]))
   doAssert waitUntil(flag.n.load), "the ask was not handed"
   doAssert waitUntil(inStep(FileSentPhase).len == 1), "the add was not held after its ask"
   var named = false

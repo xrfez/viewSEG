@@ -60,8 +60,10 @@ type
     hasStation: bool
     hasTime: bool
 
-  ShotIndex* = object
-    ## One `ShotView` arranged for `match`. Built once, off the UI thread.
+  ShotIndex* {.acyclic.} = object of RootObj
+    ## One `ShotView` arranged for `match`. Built once, off the UI thread, and not
+    ## changed after. A job given its address reads it; the submitter keeps that
+    ## ref until the work is back (`holdRef`).
     byTime: seq[Timed]
     byFile: Table[int64, seq[int]]
     byStation: Table[(int64, int64), seq[int]]

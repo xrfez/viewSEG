@@ -3358,8 +3358,9 @@ proc shotTracesFor(state: var AppState; k: int; rows: seq[int]; found: var seq[i
       state.stKey = key
       state.stSink = ShotTraceSink()
       state.stJob = state.jobs.submit(traceMapSpec(s.name, s.diskPath),
-        traceMapWork(s.filePtr, index, nRows, addr state.stSink[]))
+        traceMapWork(s.filePtr, addr index[], nRows, addr state.stSink[]))
       state.holdRef(state.stJob, state.stSink)
+      state.holdRef(state.stJob, index)
     state.stWant = state.shotRows.revision
 
 proc applyShotTraces(state: var AppState) =

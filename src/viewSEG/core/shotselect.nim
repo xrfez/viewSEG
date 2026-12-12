@@ -79,11 +79,11 @@ func pointsOfRows*(l: SurveyLayer; rows: openArray[int]): seq[int] =
     if p >= 0 and not seen.containsOrIncl(p): result.add p
   result.sort()
 
-proc buildTraceMap*(f: ptr SeismicFile; index: ref ShotIndex; rows: int;
+proc buildTraceMap*(f: ptr SeismicFile; index: ptr ShotIndex; rows: int;
     stop: proc () {.gcsafe.}): ShotTraceMap =
   ## The map of file `f` against `index`, a log of `rows` rows. Reads the keys a chunk at a time
   ## and no file; `stop` is called between chunks (it may raise to leave). A SEG-Y opened
-  ## without keys is not read (`unreadable`).
+  ## without keys is not read (`unreadable`). `index` is an address: the caller keeps it.
   result = ShotTraceMap(start: newSeq[int32](rows + 1), traces: f[].len)
   if index == nil or rows == 0 or result.traces == 0: return
   if f[].kind == skSegy and not f[].hasKeys:
@@ -101,7 +101,7 @@ proc buildTraceMap*(f: ptr SeismicFile; index: ref ShotIndex; rows: int;
     for t in a .. b:
       rowOf[t] = -1
       if ok:
-        let m = matched(index, queryOfTrace(f[], t, keys[t - a]))
+        let m = match(index[], queryOfTrace(f[], t, keys[t - a]))
         if m.row in 0 ..< rows: rowOf[t] = int32(m.row)
     a = b + 1
   for r in rowOf:

@@ -1160,10 +1160,13 @@ type
     firstUs, lastUs: int64
     dtMs: float64
 
-  HeldCache* = ref object
+  HeldCacheObj* {.acyclic.} = object of RootObj
     ## Streams of one recording, kept so a later count does not read the file again.
+    ## A count given its address reads it and does not change it; the submitter keeps
+    ## it until the work is back (`holdRef`).
     key*: string
     span: SliceSpan
+  HeldCache* = ref HeldCacheObj
 
   HeldCount* = object
     ## What a count of the shots a slice would write found. `reason` is why it could not;
@@ -1262,7 +1265,12 @@ proc countFrom(ctx: JobContext; span: SliceSpan; shots: CutShots; opts: CutOptio
   result.outside = kept.outside
 
 proc countHeldWork(file: ptr SeismicFile; source: string; shots: CutShots; opts: CutOptions;
-    cache: HeldCache; cacheKey: string; into: ptr HeldCount): JobWork {.jobMaker: shares(cache).} =
+    cache: ptr HeldCacheObj; cacheKey: string; into: ptr HeldCount): JobWork {.jobMaker.} =
+  ## Counts the shots whose record starts inside `source`, into `into` (not nil). `cache`
+  ## (nil, or the streams of this file) is that address: the work reads it and does not
+  ## change it. The caller keeps it until the work is back (`holdRef`).
+  let kept = cache
+  let box = into
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       var made: HeldCache = nil
@@ -1270,8 +1278,8 @@ proc countHeldWork(file: ptr SeismicFile; source: string; shots: CutShots; opts:
       try:
         ctx.checkCancelled()
         var span: SliceSpan = nil
-        if cache != nil and cache.span != nil and cache.key == cacheKey:
-          span = cache.span
+        if kept != nil and kept.span != nil and kept.key == cacheKey:
+          span = kept.span
         else:
           let read = readSpan(ctx, file, source, opts)
           span = read.span
@@ -1291,7 +1299,7 @@ proc countHeldWork(file: ptr SeismicFile; source: string; shots: CutShots; opts:
       except CatchableError as e:
         counted.reason = if e.msg.len > 0: firstLine(e.msg) else: $e.name
         counted.cache = made
-      into[] = counted
+      box[] = counted
 
 proc countHeldSpec(source: string; readFile: bool): JobSpec =
   JobSpec(title: "Count shots in " & extractFilename(source), lane: jlBackground,
@@ -1300,13 +1308,16 @@ proc countHeldSpec(source: string; readFile: bool): JobSpec =
 proc startHeldCount*(jobs: Jobs; file: ptr SeismicFile; source: string; shots: CutShots;
     opts: CutOptions; cache: HeldCache; cacheKey: string): HeldFlight =
   ## Submits the count of the shots of `shots` whose record starts inside `source`. `cache` is
-  ## reused when its key is `cacheKey`, and then the file is not read. Keep the flight until it
-  ## is `over`, then `take` it, or `retire` it to give the job up.
+  ## reused when its key is `cacheKey`, and then the file is not read: the work is given that
+  ## address, so keep the ref until the work is back (`holdRef`). Keep the flight until it is
+  ## `over`, then `take` it, or `retire` it to give the job up.
   let reuse = cache != nil and cache.span != nil and cache.key == cacheKey
-  result = HeldFlight(output: new HeldCount, lent: if reuse: cache else: nil)
+  let used = if reuse: cache else: nil
+  let cachePtr = if used == nil: nil else: addr used[]
+  result = HeldFlight(output: new HeldCount, lent: used)
   result.job = jobs.submit(countHeldSpec(source, not reuse),
     countHeldWork(if reuse: nil else: file, source, shots, opts,
-      if reuse: cache else: nil, cacheKey, addr result.output[]))
+      cachePtr, cacheKey, addr result.output[]))
 
 proc ended*(f: HeldFlight; jobs: Jobs): bool =
   ## Whether the job is listed as over (or is gone). Its work may still run (`over` tells).

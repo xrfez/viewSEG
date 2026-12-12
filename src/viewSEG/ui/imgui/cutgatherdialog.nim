@@ -491,6 +491,7 @@ proc considerHeld(ui: var CutUi; st: AppState; opts: CutOptions; facts: Recordin
   var jobOpts = opts
   if facts.forced: jobOpts.treatKind = some(facts.kind)
   ui.heldFlight = st.jobs.startHeldCount(s.filePtr, s.diskPath, ui.shots, jobOpts, ui.cache, span)
+  if ui.cache != nil: st.holdRef(ui.heldFlight.job, ui.cache)
   want
 
 proc considerFolder(ui: var CutUi; st: AppState; opts: CutOptions) =

@@ -64,10 +64,12 @@ type
       ## one per cell when the writer stored a key; empty, or shorter than `cells`,
       ## means those cells have no key and are read again with the map in force
 
-  ShotInput* = object
+  ShotInput* {.acyclic.} = object of RootObj
     ## A staged shot-log file: the typed fields and the columns of cells it supplies,
     ## and its rows in file order. A field or column it does not supply keeps its
-    ## stored value on a time it holds again.
+    ## stored value on a time it holds again. A job given its address reads it and
+    ## does not change it; the submitter keeps that ref until the work is back
+    ## (`holdRef`).
     fields*: set[ShotField]
     columns*: seq[ShotColumn]
     rows*: seq[ShotRow]

@@ -118,16 +118,17 @@ proc importSummary*(name: string; m: ShotMerge): string =
       " skipped: the time could not be read."
   if m.duplicates.len > 0: result.add " " & leftOutWords(m.duplicates)
 
-proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: ShotMergePlan;
-    merge: bool; sink: ptr StoreSinkObj; src: ShotCallReader): JobWork
-    {.jobMaker: shares(input).} =
+proc askWork(access: RecordsAccess; input: ptr ShotInput; remove: bool; plan: ShotMergePlan;
+    merge: bool; sink: ptr StoreSinkObj; src: ShotCallReader): JobWork {.jobMaker.} =
   ## The plan, or the merge with the answer `remove` to `plan`, asked of `access.store`,
-  ## into `sink` (not nil). The caller keeps `sink` alive until the work is back
+  ## into `sink` (not nil). `input` (not nil) is that address: the work reads it and
+  ## does not change it. The caller keeps both alive until the work is back
   ## (`holdRef`). The input is copied here, on the worker. A cancel before the ask
   ## sends nothing. The step is named so the Jobs window shows which ask is in hand.
   ## A merge that moves measured shots' counts is asked again with their calls, found
   ## here in `src` and placed on the stored grid by its survey join (`callsWithFold`).
   let into = sink
+  let rows = input
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled: return
     ctx.setPhase(if merge: "merging the shot log into the shot table"
@@ -138,8 +139,8 @@ proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: Sh
     while asking:
       inc rounds
       let payload =
-        if merge: mergeShotsPayload(input[], answerShotPlan(plan, remove), calls)
-        else: planShotsPayload(input[])
+        if merge: mergeShotsPayload(rows[], answerShotPlan(plan, remove), calls)
+        else: planShotsPayload(rows[])
       let a = access.link.ask(jobRequest(access.store, payload), jobAskMs)
       if ctx.cancelled: return
       into.ok = a.kind == akOk
@@ -159,9 +160,10 @@ proc submit(s: var Staged; jobs: var Jobs; pins: var seq[JobHeld]; merge: bool; 
   let title = if merge: "the import of " & s.name
               else: "Compare " & s.name & " with the shot table"
   s.job = jobs.submit(JobSpec(title: title, lane: jlBackground, exclusive: @[s.held],
-    auto: true, userWrite: merge), askWork(s.access, s.read.staged, remove, s.plan,
+    auto: true, userWrite: merge), askWork(s.access, addr s.read.staged[], remove, s.plan,
     merge, addr s.sink[], s.calls.reader))
   pins.add JobHeld(job: s.job, pin: s.sink)
+  pins.add JobHeld(job: s.job, pin: s.read.staged)
 
 proc startFirst(imp: var ShotImport; jobs: var Jobs; pins: var seq[JobHeld]) =
   if imp.staged.len > 0 and imp.staged[0].job == NoJob and imp.staged[0].step == isPlan:

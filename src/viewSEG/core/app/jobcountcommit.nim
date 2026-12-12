@@ -40,6 +40,21 @@ type
   FileAsk* = proc (file: JobFileCommit): tuple[applied: bool, why: string] {.gcsafe.}
   ClearAsk* = proc (clear: JobCountClear): tuple[applied: bool,
     generation: int64, kind, why: string] {.gcsafe.}
+  AddFeedObj* {.acyclic.} = object of RootObj
+    ## An add's feed, given to the job by address. The submitter keeps it until the
+    ## work is back; the work calls it and does not change it.
+    call*: AddFeed
+  AddFeedPin* = ref AddFeedObj
+  FileAskObj* {.acyclic.} = object of RootObj
+    ## An add's ask, given to the job by address. The submitter keeps it until the
+    ## work is back; the work calls it and does not change it.
+    call*: FileAsk
+  FileAskPin* = ref FileAskObj
+  ClearAskObj* {.acyclic.} = object of RootObj
+    ## A clear's ask, given to the job by address. The submitter keeps it until the
+    ## work is back; the work calls it and does not change it.
+    call*: ClearAsk
+  ClearAskPin* = ref ClearAskObj
   StopAsk* = proc (): bool {.gcsafe.}
   SentNote* = proc () {.gcsafe.}
 
@@ -236,12 +251,13 @@ proc clearOnWorker(ctx: JobContext; clear: JobCountClear;
   except CatchableError as e:
     if not result.applied and result.why.len == 0: result.why = e.msg
 
-proc addWork*(kind: string; generation, shotRevision: int64; mixed: bool; feed: AddFeed;
-    ask: FileAsk; sink: ptr CountSinkObj): JobWork {.jobMaker: shares(feed, ask).} =
-  ## The job that runs `runAdd` against a test ask, into `sink` (not nil). The
-  ## caller keeps `sink` alive until the work is back (`holdRef`). The sink is
-  ## filled before the job ends. Locals, not the parameters: a closure that names
-  ## a parameter sees it cleared once this proc returns.
+proc addWork*(kind: string; generation, shotRevision: int64; mixed: bool;
+    feed: ptr AddFeedObj; ask: ptr FileAskObj; sink: ptr CountSinkObj): JobWork {.jobMaker.} =
+  ## The job that runs `runAdd` against a test ask, into `sink` (not nil). `feed` and
+  ## `ask` (not nil) are addresses: the work calls them and does not change them. The
+  ## caller keeps all three until the work is back (`holdRef` for what it may drop).
+  ## The sink is filled before the job ends. Locals, not the parameters: a closure
+  ## that names a parameter sees it cleared once this proc returns.
   let keptKind = kind
   let keptGen = generation
   let keptRev = shotRevision
@@ -252,28 +268,34 @@ proc addWork*(kind: string; generation, shotRevision: int64; mixed: bool; feed: 
   result = proc (ctx: JobContext) {.gcsafe.} =
     proc stopped(): bool {.gcsafe.} = ctx.cancelled
     proc sentNote() {.gcsafe.} = ctx.setPhase(FileSentPhase)
+    proc next(): tuple[step: AddStep, done: bool] {.gcsafe.} = feeding.call()
+    proc one(file: JobFileCommit): tuple[applied: bool, why: string] {.gcsafe.} =
+      asking.call(file)
     var run = JobCountRun()
     try:
       ctx.setPhase(CommitPhase)
-      run = runAdd(keptKind, keptGen, keptRev, keptMixed, feeding, asking, stopped,
+      run = runAdd(keptKind, keptGen, keptRev, keptMixed, next, one, stopped,
         sentNote)
     except CatchableError as e:
       if not run.applied and run.why.len == 0: run.why = e.msg
     box.run = run
 
-proc clearWork*(clear: JobCountClear; ask: ClearAsk;
-    sink: ptr CountSinkObj): JobWork {.jobMaker: shares(ask).} =
-  ## The job that runs `runClear` against a test ask, into `sink` (not nil). The
-  ## caller keeps `sink` alive until the work is back (`holdRef`).
+proc clearWork*(clear: JobCountClear; ask: ptr ClearAskObj;
+    sink: ptr CountSinkObj): JobWork {.jobMaker.} =
+  ## The job that runs `runClear` against a test ask, into `sink` (not nil). `ask`
+  ## (not nil) is that address: the work calls it and does not change it. The caller
+  ## keeps both until the work is back (`holdRef` for what it may drop).
   let clearing = clear
   let asking = ask
   let box = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     proc stopped(): bool {.gcsafe.} = ctx.cancelled
+    proc one(clear: JobCountClear): tuple[applied: bool, generation: int64,
+        kind, why: string] {.gcsafe.} = asking.call(clear)
     var run = JobCountRun()
     try:
       ctx.setPhase(ClearPhase)
-      run = runClear(clearing, asking, stopped)
+      run = runClear(clearing, one, stopped)
     except CatchableError as e:
       if not run.applied and run.why.len == 0: run.why = e.msg
     box.run = run
