@@ -30,7 +30,8 @@
 ## With the X record at a shared source picked by the record number,
 ## `several_x_records_at_one_source` rejected found 0 missing 4 at record number 2. With the
 ## `holdGeometry` call left out of `the_survey_is_held_*`, the records were freed under the job
-## and another geometry took their place: it found 9 stations missing where 1 was. With the
+## and another geometry took their place: it found 9 stations missing where 1 was. The call
+## is `holdGeometry` of `core/flows/base` (not a name `core/state` passes on). With the
 ## sink and the note captured by the works as `ref`s (as before), `the_work_holds_no_ref_*`
 ## saw them shared; with `holdRef` left out, the state did not hold them for the job.
 ## With the derived O records made of the spread of each source's lowest record number
@@ -42,6 +43,7 @@ when defined(release):
 import parseSEG
 import viewSEG/core/[filesystem, jobs, missingjobs, missingreport, recordingkind, reportside,
   state]
+from viewSEG/core/flows/base import holdGeometry
 import utils/[faultyfs, kindfiles, waiting]
 
 proc put(line: var string; at: int; text: string) =

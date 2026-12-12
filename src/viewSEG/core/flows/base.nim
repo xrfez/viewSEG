@@ -219,12 +219,14 @@ proc pushKept*(state: var AppState; step: KeptStep) =
   if state.keptUndo.len > KeptUndoCap: state.keptUndo.delete 0
 
 template change*(state: var AppState; by: CommandOrigin; s, edit: untyped) =
-  ## Changes the settings by `edit`, made on `s`: those in effect, and,
-  ## when `keeps(by)`, those kept for the next run the same way. Every
-  ## change of the settings goes through here. `edit` runs on each copy in
-  ## turn, with the state as it was before, so it says what changes (a file
-  ## put first among the recent ones, the fields a window changed: `carried`
-  ## from `state.settings`), not what the settings become.
+  ## Applies `edit` to the settings in effect, and, when `keeps(by)`, to those
+  ## kept for the next run the same way. Not every settings change:
+  ## `takeSettings` installs a whole value (a project opened or left, a role
+  ## list outside a project, an undone role list, a reference chosen with no
+  ## project). `edit` runs on each copy in turn, with the state as it was
+  ## before, so it says what changes (a file put first among the recent ones,
+  ## the fields a window changed: `carried` from `state.settings`), not what
+  ## the settings become.
   if keeps(by):
     var s = state.kept
     edit

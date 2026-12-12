@@ -295,10 +295,11 @@ export checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
 export breakOffsetUnit, breakUnitFromSurvey, headerMoveOffered, headerUnitsProblem,
   moveDistanceWords, stationMoveUnit
 export isMadePath
-# The shared writers of the flows. Passed on, by name, are only the three that modules
-# above this one call (`export base` would pass the module on too).
+# The shared writers of the flows. Passed on, by name, are `report` and `holdRef`
+# (`export base` would pass the module on too). `holdGeometry` is not passed on:
+# no ui/, remote/ or view/ file names it; core/qualityjobs imports flows/base.
 import flows/base
-export base.report, base.holdGeometry, base.holdRef
+export base.report, base.holdRef
 import std/importutils
 
 privateAccess(AppState)

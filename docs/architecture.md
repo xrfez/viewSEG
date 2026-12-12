@@ -109,9 +109,12 @@ the level a command needs, a write over a seismic file, a job-count commit that 
 a list of problems logged; the settings in effect and those kept; an edit made on what is in
 effect and on what a save writes, with the step kept for undo; a path of the file list that
 could not be shown; and the pins that keep a job's survey and refs alive. Its templates
-`change` and `commitKept` expand in `core/state`. `core/state` passes on `report`,
-`holdGeometry` and `holdRef` by name, which modules above it call, and no other name of the
-module.
+`change` and `commitKept` expand in `core/state`. `core/state` passes on `report` and
+`holdRef` only. `report` is called by `ui/imgui/app`, `ui/imgui/crschooser`,
+`remote/control` and `core/agentask`. `holdRef` is called by `ui/imgui/vibfolderwindow`,
+and through `core/state` by `core/qualityjobs` and `core/reportrun`. `holdGeometry` is
+not passed on: no file under `ui/`, `remote/` or `view/` names it; `core/qualityjobs`
+imports `core/flows/base` for it.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
@@ -1326,11 +1329,14 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   User changes and admitted `ckMapFilters`, `ckReportOptions`, `ckNoiseOptions`,
   `ckHeadersOptions` and `ckShotLogOptions` commands are saved for the next run.
   `AppState` holds the settings twice: those in effect (`settings`, what the windows
-  read) and those kept (`keptSettings`, what is saved and exported). Every change of the settings goes through one template
-  (`change`), which makes it on those in effect, and on those kept when `keeps` says so;
-  it is written as what changes (a file put first among the recent ones), so it can be
-  made on each. A window's `ckSettings` and `ckDisplay` send whole values built on what
-  is in effect, which holds what an agent changed: only what the command changed is
+  read) and those kept (`keptSettings`, what is saved and exported). A command's edit of
+  the settings goes through `change`, which makes it on those in effect, and on those kept
+  when `keeps` says so; it is written as what changes (a file put first among the recent
+  ones), so it can be made on each. Opening or leaving a project, a role list outside a
+  project, an undone role list and a reference chosen with no project install a whole
+  value through `takeSettings` instead. A window's `ckSettings` and `ckDisplay` send whole
+  values built on what is in effect, which holds what an agent changed: only what the
+  command changed is
   kept (`settings.carried`: a new plot's display field by field, every other setting
   whole), so a new display mode chosen after an agent's gain keeps the user's gain.
   What a command starts carries its origin to its end: an open's (`Pending.by`) to the
