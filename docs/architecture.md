@@ -77,8 +77,9 @@ purpose; and a generic helper (`==`, `$`, a converter) that the core already ins
 that type, because the instance is reused.
 `core/app/lifecycle.nim` decides a project's life: a project change as a new start
 (`Relaunch`, the command line the new copy is given), the question asked while ordered
-writing work runs (`LeaveAsk`), the default project and the commands that wait while a
-project is opening (`ProjectGap`), and a survey close or open held until survey work ends
+writing work runs (`LeaveAsk`), the default project and what waits while a
+project is opening (`ProjectGap`; `apply` is the door), and a survey close or
+open held until survey work ends
 (`SurveyLeave`). It imports no other `core/app` module. `core/app/relaunch`,
 `core/app/leaveask` and `core/app/defaultproject` pass on the names they did, by name;
 `core/app/surveywork` passes on the survey leave and keeps the survey copy inputs.
@@ -154,7 +155,7 @@ window and agent code (`ui/imgui/app`, `ui/imgui/lookstate`, `ui/imgui/crschoose
 and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow` and
 `ui/imgui/outputwindow`, and through `core/state` by `core/qualityjobs`, `core/reportrun` and tests.
 `core/flows/survey.nim` holds the survey's load side and its join, above `base`, which it
-imports (the one pair of flows the guard lets through). The load side: a survey file loaded
+imports (one pair of flows the guard lets through). The load side: a survey file loaded
 on a job and its layer taken
 in (`loadSurvey`, `takeSurvey`, `loaded`), with the window book's size and tick for it; an
 open file's positions read; the O records derived from X records and an open file's records
@@ -182,6 +183,16 @@ the project's own geometry and is started when the project is followed); the mat
 again when a file is opened again (`carryOver`, which calls `startJoin`); and the call of
 `endJoin` when a join's job ends (`onFinished`). The station-move job, with the readers it
 pauses and resumes, is not the join's and stays there as well.
+`core/flows/project.nim` holds the project open cycle, above `base`, which it imports.
+It opens or makes a project (`openProject`, `newProject`), opens or makes the default
+(`openDefault`), says why an open failed (`openFailed`), and starts the project a run
+opens (`openStartupProject`). It asks whether to keep the default (`keepDefaultProjectIn`)
+and whether a leave must be asked (`askBeforeLeaving`, `holdsLeave`). `core/state` imports
+it as `flowProject` and passes on only `askBeforeLeaving`, `keepDefaultProjectIn` and
+`openStartupProject`, which a window already named. While no project is open and one is
+being opened, `apply` waits for every command. A window command waits and runs once that
+open is answered; an agent is answered "the project is opening" and is not queued. A
+cancel or a remove still runs, so the open can be stopped.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it

@@ -69,8 +69,9 @@ any lock it acquired. The error names any files or folders that could not be rem
 If the requested project cannot open at startup, viewSEG shows the reason and opens **default**.
 It creates the default project in your settings folder if needed. Data files passed or
 dropped at startup are listed in the project that opens, and viewSEG shows the first file.
-A file you open, or an underlay you add, while that project is still opening waits and is
-carried out in it once it is open.
+Anything you do while that project is still opening waits and is carried out in it once
+it is open. Stopping that open still runs. An agent command sent then is told the project
+is opening and is not carried out.
 If the default cannot open either, viewSEG shows the reasons in a message box and quits
 before showing the main window.
 
