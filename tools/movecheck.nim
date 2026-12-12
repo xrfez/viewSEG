@@ -22,7 +22,9 @@
 ## whole, with its file and line), silenced drift and failures, then a summary
 ## of moved, stayed-changed, added, removed-unmatched and keyword-changed.
 ## An added item does not fail the check: a move may add imports, exports,
-## forwarders and a module header, and the reviewer reads them. A run that
+## forwarders and a module header, and the reviewer reads them. Several
+## `file` lines that name the same source are one removal list, matched
+## against every destination those lines name. A run that
 ## has anything to read is never empty. Exit 1 when a removed item, an
 ## overload drift, or a `const`, `let` or `var` keyword change fails.
 ##
@@ -997,7 +999,11 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   var forwarders: HashSet[string]
   for name in parsed.forwarders:
     forwarders.incl normIdent(name)
+  var seenOld: HashSet[string]
   for pair in parsed.files:
+    if pair.oldPath in seenOld:
+      continue
+    seenOld.incl pair.oldPath
     let (_, found) = readAt(repo, baseRev, pair.oldPath)
     if not found:
       userError("no " & pair.oldPath & " at revision " & baseRev)
