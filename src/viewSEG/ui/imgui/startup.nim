@@ -30,8 +30,8 @@ type
 
   FailureHook* = proc (failure: StartupFailure) {.closure.}
 
-func hint*(step: StartupStep): string =
-  ## The advice a failed `step` adds to its message; "" when there is none.
+func hint(step: StartupStep): string =
+  # The advice a failed step adds to its message; "" when there is none.
   case step
   of ssVideo:
     "No display was found, or SDL has no video driver for it."

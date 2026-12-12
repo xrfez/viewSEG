@@ -12,10 +12,27 @@ const
 type
   MainPlace* = object
     ## Where the main window was opened, and what was corrected.
-    window*: ptr SDL_Window ## nil when SDL made none
-    moved*: bool            ## not where the settings say: to be saved as it is now
-    note*: string           ## what was corrected, for the log; "" for nothing
-    severity*: Severity
+    window: ptr SDL_Window
+    moved: bool
+    note: string
+    severity: Severity
+
+func window*(place: MainPlace): ptr SDL_Window {.inline.} =
+  ## The window SDL made, or nil when it made none.
+  place.window
+
+func moved*(place: MainPlace): bool {.inline.} =
+  ## Not where the settings say: to be saved as it is now.
+  place.moved
+
+func note*(place: MainPlace): lent string {.inline.} =
+  ## What was corrected, for the log; "" for nothing.
+  place.note
+
+func severity*(place: MainPlace): Severity {.inline.} =
+  ## The level of `note` for the log: a warning when the saved place or size
+  ## could not be kept.
+  place.severity
 
 proc screenCorner*(window: ptr SDL_Window): (int, int) =
   ## The top-left corner of the screen `window` is on.

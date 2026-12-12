@@ -75,7 +75,11 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   comparewindow
 import mainwindow, startup
 
-export startup except hint, writeFailureLog, toStderr, wrapStartupDialog
+# What an importer of app named before, by name: `export startup` would pass the
+# module on too, and `startup.writeFailureLog` would reach a name that was private.
+export failureLogName, StartupStep, StartupFailure, FailureHook, failureText,
+  InstanceLockName, AlreadyRunningText, InstanceClaim, claimInstance, releaseInstance,
+  sayAlreadyRunning
 export ThemeChoice, theme, messages, ImguiCheck, tracepanel, mapwindow, AppWindow, DialogKind,
   SpectraUi, readoutOf
 
