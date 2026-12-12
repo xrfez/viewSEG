@@ -69,7 +69,7 @@ that set (`Overlay[T]`) is one mark for every instantiation, the same four walks
 also skips, on purpose, a distinct, an enum, a plain value, and a seq or Table of a part (the
 documented miss).
 `tests/tstatewalk.nim` has the compiler read `AppState`'s fields and fails for a part of that set
-nobody marked, and names it, a generic part included. Five things are not caught: a type the
+nobody marked, and names it, a generic part included (one held through a generic alias is not seen). Five things are not caught: a type the
 state holds in a list or a table; a general
 core type a read hands out (the survey, the log, the jobs, the selection); anything a step
 further down, such as the type of a part's own field; a walk spelled `system.fieldPairs` on
