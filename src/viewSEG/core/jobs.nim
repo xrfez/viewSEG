@@ -251,8 +251,8 @@ proc refAt(t: NimNode; at: string; seen: var seq[string]): string =
     of nnkProcTy:
       if not t[1].anyIt(it.eqIdent"nimcall"): result = at & " (a closure's environment)"
     of nnkBracketExpr:
-      if t[0].kind == nnkSym and t[0].strVal in
-          ["seq", "array", "set", "openArray", "varargs", "UncheckedArray", "sink", "lent"]:
+      if t[0].kind == nnkSym and t[0].strVal in ["seq", "array", "set", "openArray",
+          "varargs", "UncheckedArray", "var", "sink", "lent"]:
         result = refAt(t[^1], at & "[]", seen)
       else: # a generic instance: its arguments, then its body
         for arg in t[1..^1]:
@@ -263,7 +263,7 @@ proc refAt(t: NimNode; at: string; seen: var seq[string]): string =
         case t.typeKind
         of ntyRef: result = at
         of ntyObject, ntyTuple, ntyDistinct, ntyProc, ntyGenericInst, ntySequence, ntyArray,
-            ntySet, ntyOpenArray, ntyVarargs, ntyUncheckedArray, ntyAlias:
+            ntySet, ntyOpenArray, ntyVarargs, ntyUncheckedArray, ntyAlias, ntyVar:
           result = refAt(t.getTypeImpl, at, seen)
         else: discard
     of nnkDistinctTy, nnkOfInherit, nnkVarTy: result = refAt(t[0], at, seen)
@@ -276,33 +276,40 @@ proc refAt(t: NimNode; at: string; seen: var seq[string]): string =
             else: refAt(part, at, seen)
     else: discard
 
-proc refIn(param: NimNode): string =
+proc refIn(param: NimNode; name: string): string =
+  ## Where `param`'s type holds a `ref`. `name` is the definition's, not the typed node's:
+  ## a `var` parameter arrives as a hidden deref, which has no `strVal`.
   var seen: seq[string] = @[]
-  refAt(param.getTypeInst, param.strVal, seen)
+  refAt(param.getTypeInst, name, seen)
 
-macro checkJobParam(maker: static string; param: typed) =
-  let at = param.refIn
+macro checkJobParam(maker, name: static string; param: typed) =
+  let at = refIn(param, name)
   if at.len > 0:
-    error("job maker `" & maker & "` takes `" & param.strVal & ": " & param.getTypeInst.repr &
+    let shown = if param.kind == nnkHiddenDeref: "var " & param.getTypeInst.repr
+      else: param.getTypeInst.repr
+    error("job maker `" & maker & "` takes `" & name & ": " & shown &
       "`, which holds a `ref` at `" & at & "`: a job is given addresses and values, never " &
       "a `ref` the UI thread also holds. Take a `ptr` (`addr x[]`) and pin `x` with " &
       "`holdRef` until the job's work is back.", param)
 
-macro checkJobShares(maker, allowed: static string; params: varargs[typed]) =
+macro checkJobShares(maker, allowed, declared: static string; params: varargs[typed]) =
   ## Each name of `allowed` is a parameter, and that parameter holds a `ref`.
+  ## `declared` is every parameter's name, from the definition: a `var` parameter's
+  ## typed node has no `strVal`.
   var want: seq[string] = @[]
   for part in allowed.split(' '):
     if part.len > 0: want.add part
+  let names = declared.split(' ')
   var seen: seq[string] = @[]
-  for p in params:
-    let n = p.strVal.nimIdentNormalize
+  for i, p in params:
+    let n = names[i]
     var named = false
     for w in want:
-      if w.nimIdentNormalize == n: named = true
+      if w.nimIdentNormalize == n.nimIdentNormalize: named = true
     if named:
-      seen.add n
-      if p.refIn.len == 0:
-        error("job maker `" & maker & "` marks `" & p.strVal &
+      seen.add n.nimIdentNormalize
+      if refIn(p, n).len == 0:
+        error("job maker `" & maker & "` marks `" & n &
           "` on `shares` but it holds no `ref`: drop the name", p)
   for w in want:
     if w.nimIdentNormalize notin seen:
@@ -317,16 +324,19 @@ proc jobMakerChecks(def: NimNode; allowed: seq[string]): NimNode =
   let maker = $def.name
   let checks = newStmtList()
   var params: seq[NimNode] = @[]
+  var declared: seq[string] = @[]
   var permitted: seq[string] = @[]
   for a in allowed: permitted.add a.nimIdentNormalize
   for defs in def.params[1..^1]:
     for name in defs[0..^3]:
       params.add copyNimTree(name)
+      declared.add name.strVal
       if name.strVal.nimIdentNormalize notin permitted:
-        checks.add newCall(bindSym"checkJobParam", newLit(maker), copyNimTree(name))
+        checks.add newCall(bindSym"checkJobParam", newLit(maker), newLit(name.strVal),
+          copyNimTree(name))
   if allowed.len > 0:
-    checks.add newCall(bindSym"checkJobShares", newLit(maker),
-      newLit(allowed.join(" "))).add(params)
+    checks.add newCall(bindSym"checkJobShares", newLit(maker), newLit(allowed.join(" ")),
+      newLit(declared.join(" "))).add(params)
   if def.body.kind != nnkEmpty and checks.len > 0:
     var body = def.body
     if body.kind != nnkStmtList: body = newStmtList(body)

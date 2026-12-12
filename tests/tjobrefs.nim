@@ -45,11 +45,13 @@
 ## `ref` parameter, a `ref` the closure names only through a local, a `ref` in a field's
 ## `Option`, a closure, a `shares` name that holds no `ref`, a `ref` parameter `shares`
 ## does not name, a `shares` mark that names none, a routine that makes no `JobWork`, an
-## unknown mark) and expects each sentence; makers of values, addresses and a `shares`
-## mark that names its `ref` pass. Seen to fail, each removed alone in `core/jobs.nim`:
-## the parameter check ("not said: job maker `refWork` takes ...", and `heldWork`, whose
-## closure does not name the parameter, and `grownWork`, whose extra `ref` is unnamed),
-## the mark's no-`ref` check (`noShareWork`), the return-type check, the mark-name check.
+## unknown mark, a `var` parameter whose type holds a `ref`) and expects each sentence;
+## makers of values, addresses, a `var` of a value, and a `shares` mark that names its
+## `ref` pass. Seen to fail, each removed alone in `core/jobs.nim`: the parameter check
+## ("not said: job maker `refWork` takes ...", and `heldWork`, whose closure does not
+## name the parameter, and `grownWork`, whose extra `ref` is unnamed, and `varRefWork`,
+## whose `var` parameter used to crash with `node lacks field: strVal`), the mark's
+## no-`ref` check (`noShareWork`), the return-type check, the mark-name check.
 
 import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils, times]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
@@ -84,6 +86,8 @@ proc noShareWork(n: int): JobWork {.jobMaker: shares(n).} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard n
 proc grownWork(into: ref int64; also: ref int): JobWork {.jobMaker: shares(into).} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard also[]
+proc varRefWork(h: var Holder): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard h.kept
 proc openShare(n: int): JobWork {.jobMaker: shares.} =
   result = proc (ctx: JobContext) {.gcsafe.} = discard n
 proc count(n: int): int {.jobMaker.} = n
@@ -101,6 +105,7 @@ proc otherWork(n: int): JobWork {.jobMaker: copies.} =
     "job maker `heldWork` takes `into: ref int64`, which holds a `ref` at `into`",
     "job maker `noShareWork` marks `n` on `shares` but it holds no `ref`: drop the name",
     "job maker `grownWork` takes `also: ref int`",
+    "job maker `varRefWork` takes `h: var Holder`, which holds a `ref` at `h.kept[]`",
     "`shares` names the parameters that still hold a `ref`",
     "`jobMaker` is for a proc that returns a `JobWork`",
     "`jobMaker` takes one mark, `shares`, naming the ref parameters it still takes",
@@ -120,6 +125,8 @@ proc addressWork(into: ptr int64): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
 proc shareWork(into: ref int64): JobWork {.jobMaker: shares(into).} =
   result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1
+proc varWork(n: var int): JobWork {.jobMaker.} =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard n
 """
 
   # Routines under `src/` that return a `JobWork` but make none, each with why.
