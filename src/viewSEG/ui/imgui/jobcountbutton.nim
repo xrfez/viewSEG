@@ -21,14 +21,11 @@ proc tip(text: string) =
 proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab: bool;
     fileConsumer, folderConsumer: JobCountConsumer; commands: var seq[Command]) =
   ## The button for the tab on screen. `prefix` is the window's mark (`missing`, `quality`).
-  ## Disabled when no project is open, the project is read-only, an add or a clear is
+  ## Disabled when no project is open, an add or a clear is
   ## running, or this tab's preview is not ready. Yes is the only press that adds.
   let consumer = if folderTab: folderConsumer else: fileConsumer
   let ready = st.jobCounts.previewStatus(consumer) == psReady
-  let readOnly = if st.inProject and st.project.readOnly:
-      if st.project.whyReadOnly.len > 0: st.project.whyReadOnly else: "it is read-only"
-    else: ""
-  let why = addJobCountsWhy(st.inProject, readOnly, st.jobCounts.writing, ready)
+  let why = addJobCountsWhy(st.inProject, st.jobCounts.writing, ready)
   let id = "Add the job counts?###" & prefix & ".addjob.ask"
   igBeginDisabled(why.len > 0)
   if igButton("Add job counts".cstring, ImVec2_c(x: 0, y: 0)) and why.len == 0:

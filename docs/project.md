@@ -984,8 +984,7 @@ each opened file queued to be matched (`followProject`).
 
 ## Agent control
 
-- **`state` part `project`:** `open`; the project's path and name, `readOnly` (always false
-  for an open project) and `whyReadOnly` (empty), its data folders (each `found`, `missing`, `looking` or `notAnswering`, and where it was
+- **`state` part `project`:** `open`; the project's path and name, its data folders (each `found`, `missing`, `looking` or `notAnswering`, and where it was
   found), its survey (the copies with their originals' state: `asCopied`, `changed`,
   `notFound`; the state: `none`, `loading`, `loaded`, `keeping`, `failed`; the options and
   units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s

@@ -79,7 +79,7 @@ proc drawMoves(st: AppState; marks: var Marks; commands: var seq[Command]; focus
   marks.mark("rules.moves")
   let moves = st.stationMoves
   let unkept = st.listSync.unkept(lpMoves)
-  let notice = noIdNotice(st.project.doc.id, st.inProject and not st.project.readOnly)
+  let notice = noIdNotice(st.project.doc.id, st.inProject)
   if unkept.len > 0:
     igTextUnformatted(cstring("These moves were not kept in the project (" & unkept &
       "): they hold for this run, and the next change tries again."), nil)
@@ -127,7 +127,7 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     ui.focus.watch()
     marks.markWindow("rules")
     let unkept = st.listSync.unkept(lpRules)
-    let notice = noIdNotice(st.project.doc.id, st.inProject and not st.project.readOnly)
+    let notice = noIdNotice(st.project.doc.id, st.inProject)
     if ui.rows.len == 0:
       if unkept.len > 0:
         igTextUnformatted(cstring("These rules were not kept in the project (" & unkept &

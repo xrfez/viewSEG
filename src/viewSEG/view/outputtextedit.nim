@@ -44,7 +44,6 @@ const
   DeleteTip* = "Remove the template of this name from the project."
   CancelTip* = "Close without changing the project. Esc does the same."
   TextNeedProject* = "Open or make a writable project to keep text header templates."
-  TextReadOnly* = "The project is open read-only: text header templates cannot be kept."
   NameTaken* = "A template of this name is kept already; Save replaces it."
   NothingToDelete* = "No template of this name is kept."
   PreviewLimit* = 200_000 ## traces of a shown file read to fill the preview in

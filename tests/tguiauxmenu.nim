@@ -266,7 +266,7 @@ proc main*() =
         if wait == 1:
           f.apply Command(kind: ckNewProject, projectPath: fx.dir / "job",
             dataFolders: @[folder])
-        if f.core.project.dir == fx.dir / "job" and not f.core.project.readOnly:
+        if f.core.project.dir == fx.dir / "job":
           (stage, wait, since) = (18, 0, getMonoTime())
         elif wait > 600: failed = "the project did not open"
       of 12:

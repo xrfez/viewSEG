@@ -39,7 +39,6 @@ const
   BinDeleteTip* = "Remove the set of this name from the project."
   BinCancelTip* = "Close without changing the project. Esc does the same."
   BinaryNeedProject* = "Open or make a writable project to keep binary header sets."
-  BinaryReadOnly* = "The project is open read-only: binary header sets cannot be kept."
   BinNameTaken* = "A set of this name is kept already; Save replaces it."
   BinNothingToDelete* = "No set of this name is kept."
   BinNoFieldsShown* = "No field matches."

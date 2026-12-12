@@ -104,13 +104,12 @@ proc drawAuxGroup*(ui: var AuxMarkUi; st: AppState; under, position: int; mouse:
     tip(if wait.len > 0: wait
         else: "Correlate this auxiliary trace in this file. It is kept with the file's " &
           "edits and Undo takes it back.")
-    let writable = st.inProject and not st.project.readOnly
+    let writable = st.inProject
     if igMenuItem_Bool("In the project (every file)", nil, inProject.marked, writable):
       if inProject.marked: cmds.add projectCommand(position, amForget, 0.0)
       else: cmds.add projectCommand(position, amMarked, if now.marked: now.ms else: 0.0)
     marks.mark("plot.menu.aux.project")
     tip(if not st.inProject: NeedProject
-        elif st.project.readOnly: "The project is open read-only."
         else: "Correlate this auxiliary position in every file of the project. A file's own " &
           "mark wins over it.")
     let shiftWait = if now.byFile: wait else: ""

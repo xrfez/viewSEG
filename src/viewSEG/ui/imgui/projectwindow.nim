@@ -336,13 +336,12 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
 proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   ## The coordinate system: the project's (the run's with no project open), with Change and
-  ## Clear. Every change is a command; a read-only project, or one with a survey, shows it dimmed and says why.
+  ## Clear. Every change is a command; a project with a survey shows it dimmed and says why.
   let open = igCollapsingHeader_TreeNodeFlags("Coordinate system##crs", 0)
   marks.mark("project.crs")
   if not open: return
-  let readOnly = st.inProject and st.project.readOnly
   let locked = st.inProject and st.project.doc.hasSurvey
-  let frozen = readOnly or locked
+  let frozen = locked
   let crs = st.mapCrs
   if not st.inProject:
     t.dim("No project is open: the system chosen holds for this run only.")
@@ -358,8 +357,7 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igTextWrapped("%s", "Not set: survey coordinates are drawn as the files give them, and a " &
       "survey in another system cannot be transformed. Choose the system the data are in.")
     marks.mark("project.crs.text")
-  let why = if readOnly: "The project is read-only: its coordinate system is not changed."
-            else: CrsLockedWords
+  let why = CrsLockedWords
   if button((if crs.isSome: "Change..." else: "Choose...") & "##crs", "project.crs.change",
       (if frozen: why else: "Choose the system from the list of systems the coordinate " &
         "library holds"), not frozen, marks):
@@ -411,43 +409,36 @@ func originWords(own: bool): string =
   if own: "this project's" else: "the program's"
 
 proc usePrograms(ui: var ProjectUi; res: var ProjectOutput; marks: var Marks;
-    part: string; readOnly: bool; cmd: Command) =
+    part: string; cmd: Command) =
   ## The button that gives one QC group back to the program. The caller draws it
-  ## only when that group is the project's. Disabled when the project is read-only.
+  ## only when that group is the project's.
   igSameLine(0, -1)
   let mark = "project.qc.useprogram." & part
   if button("Use the program's##" & part, mark,
       "Give this group back to the program. The project no longer keeps it, and a " &
-      "later change of the program's value is followed.", not readOnly, marks):
+      "later change of the program's value is followed.", true, marks):
     ui.qcSend(res, cmd)
-  if readOnly: marks.mark(mark & ".disabled")
 
 proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   ## The QC limits in effect, with the source of each group or individual noise field.
-  ## Every change is a `ckQcLimits` command; a read-only project shows them dimmed.
+  ## Every change is a `ckQcLimits` command.
   ## A group this project keeps has "Use the program's", which gives that group back.
   let open = igCollapsingHeader_TreeNodeFlags("QC limits##qclimits", 0)
   marks.mark("project.qclimits")
   if not open: return
-  let readOnly = st.project.readOnly
   let own = st.project.doc.qcLimits
-  if readOnly:
-    igTextColored(vec4(t.roles[rlWarning]), "%s", ("The project is read-only: its QC " &
-      "limits are not changed.").cstring)
-    marks.mark("project.qc.readonly")
   t.dim("A limit set here is this project's: every count and report made from now on uses " &
     "it. Noise fields and other groups left unset use the program's values.")
   marks.mark("project.qc.note")
   t.dim(LimitsKeepCounts)
   marks.mark("project.qc.counts:" & LimitsKeepCounts)
-  igBeginDisabled(readOnly)
   var typed = 0.0
   let a = st.amplitudeInEffect
   igTextUnformatted(("Amplitude: " & originWords(own.hasAmplitude)).cstring, nil)
   marks.mark("project.qc.amplitude " & (if own.hasAmplitude: "project" else: "program"))
   if own.hasAmplitude:
-    ui.usePrograms(res, marks, "amplitude", readOnly,
+    ui.usePrograms(res, marks, "amplitude",
       Command(kind: ckQcLimits, qcClearAmplitude: true))
   var next = a
   var done = false
@@ -486,7 +477,7 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
 
   igTextUnformatted("Noisy-trace area", nil)
   if own.hasNoise:
-    ui.usePrograms(res, marks, "noise", readOnly,
+    ui.usePrograms(res, marks, "noise",
       Command(kind: ckQcLimits, qcClearNoise: true))
   let source = noiseOverrideWords(own.noiseSet)
   igTextWrapped(source.cstring)
@@ -546,7 +537,7 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     originWords(own.hasPositionTolerance)).cstring, nil)
   marks.mark("project.qc.tolerance " & (if own.hasPositionTolerance: "project" else: "program"))
   if own.hasPositionTolerance:
-    ui.usePrograms(res, marks, "tolerance", readOnly,
+    ui.usePrograms(res, marks, "tolerance",
       Command(kind: ckQcLimits, qcClearTolerance: true))
   if ui.qcNumber(30, "Tolerance", "project.qc.toleranceValue", "%.6g",
       "How far a trace's own header position may be from its station's position in force " &
@@ -554,7 +545,6 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
       "default. The map's position filter shows and sets the same value.",
       st.positionToleranceSetting, marks, typed, 12):
     ui.qcSend(res, Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: typed))
-  igEndDisabled()
   if ui.qcRefusal.len > 0:
     igTextColored(vec4(t.roles[rlWarning]), "%s", ("Not kept: " & ui.qcRefusal & ".").cstring)
     marks.mark("project.qc.refused")
@@ -563,7 +553,7 @@ proc removeFolderButton(ui: ProjectUi; i: int; path: string; marks: var Marks;
     res: var ProjectOutput) =
   ## The Remove button of data folder row `i`, the first thing in the row: takes the folder
   ## off the project's list, with no confirmation (adding it again is one click) and nothing
-  ## on disk touched. A read-only project refuses the command, and the log says why.
+  ## on disk touched.
   if button("Remove", "project.folder.remove." & $i, "Remove this folder from the project's " &
       "data folders. Nothing on disk is touched.", true, marks) and ui.focusProject.acts:
     res.commands.add Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: path)
@@ -589,9 +579,6 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       igTextUnformatted((IconFolder & "  " & p.doc.name).cstring, nil)
       t.dim(p.dir)
       t.dim(st.databaseBackupLine)
-      if p.readOnly:
-        igTextColored(vec4(t.roles[rlWarning]), "%s", ("Read-only: " & p.whyReadOnly &
-          ". Nothing you do is written into it.").cstring)
       if p.offer:
         igSeparator()
         igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  A survey file changed " &
@@ -615,7 +602,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
         igSameLine(0, -1)
         if look.state == psMissing:
           if button("Locate...", "project.locate." & $i, "Say where this folder is now; the " &
-              "folders that were beside it are looked for beside it there", not p.readOnly,
+              "folders that were beside it are looked for beside it there", true,
               marks):
             ui.locating = if d.absolute.len > 0: d.absolute else: d.path
             res.ask = paLocate
@@ -633,7 +620,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
           marks.mark("project.folder." & $i)
         igPopID()
       if button(IconOpenFolder & "  Add a data folder...", "project.adddata",
-          "Another folder of the job's seismic files", not p.readOnly, marks):
+          "Another folder of the job's seismic files", true, marks):
         res.ask = paData
         res.askAt = p.dir.parentDir
       let surveyOpen = igCollapsingHeader_TreeNodeFlags("Survey##survey", 0)
@@ -664,8 +651,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
             else: igTextUnformatted(line.cstring, nil)
             tip("Copied from " & c.original.absolute)
           if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
-              (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
-              else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
+              ClearSurveyHelp, true, marks) and ui.focusProject.acts:
             res.clearSurvey = true
       let underlaysOpen = igCollapsingHeader_TreeNodeFlags("Underlays##underlays", 0)
       marks.mark("project.underlays.header")

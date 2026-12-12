@@ -149,8 +149,8 @@ proc policy() =
   doAssert refuseAdd("neither", false, 1) ==
     "the project counts neither shot nor receiver files"
   doAssert refuseAdd("shot", false, 0) == "no file is staged"
-  doAssert addJobCountsWhy(true, "", true, true) == "job counts are being committed"
-  doAssert addJobCountsWhy(true, "", false, false) == "the preview is not ready"
+  doAssert addJobCountsWhy(true, true, true) == "job counts are being committed"
+  doAssert addJobCountsWhy(true, false, false) == "the preview is not ready"
   var calls = Count()
   let otherGen = runAdd("shot", 0, 0, false, feedOf(@[stepOf("a.sgy", jgkShot, 0,
     generation = 4)]), counting(calls), neverStop)
@@ -478,7 +478,7 @@ proc kindChangeEnds() =
     var j = JobCountsState()
     doAssert j.chooseSwitches(true, "overwrite", "") == ""
     let why = j.commitClear(jobs, RecordsAccess(link: th.link, store: store), path, false, true,
-      0, true, "", true, "receiver")
+      0, true, true, "receiver")
     doAssert why == "", why
     doAssert j.switchChoice.receivers == some(jswOverwrite),
       "a kind change took the choice before it took effect"
@@ -565,7 +565,7 @@ proc windowed() =
     let runAt = st.log.nextSerial
     st.apply Command(kind: ckAddJobCounts, jobConfirmed: true)
     doAssert st.settled(st.jobCounts.writing), "the confirmed add did not start"
-    doAssert addJobCountsWhy(true, "", st.jobCounts.writing, true) ==
+    doAssert addJobCountsWhy(true, st.jobCounts.writing, true) ==
       "job counts are being committed", "Add was not dimmed while writing"
     doAssert st.jobCounts.previewStatus(jcMissing) == psNone, "the preview was not retired"
     var named = false

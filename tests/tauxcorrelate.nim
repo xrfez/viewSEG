@@ -540,8 +540,7 @@ proc main*() =
     let field = fy.dir / "field"
     createDir(field)
     st.apply Command(kind: ckNewProject, projectPath: fy.dir / "job", dataFolders: @[field])
-    doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
-      not st.project.readOnly), "the project was not made"
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
     let opened = st.project.revision
     st.apply Command(kind: ckProjectAuxMark, auxPosition: 2, auxMarked: amMarked,
       auxShiftMs: 40.0)

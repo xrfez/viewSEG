@@ -56,7 +56,7 @@ proc main*() =
     var st = initAppState()
     st.rememberFilesIn(fx.dir / "config")
     st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-    doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly),
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0),
       "the project was not made"
     let openRev = st.project.revision
 
@@ -173,7 +173,7 @@ proc main*() =
     var again = initAppState()
     again.rememberFilesIn(fx.dir / "config")
     again.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert again.settle(again.inProject and not again.project.readOnly),
+    doAssert again.settle(again.inProject),
       "the project did not open again"
     var ix = -1
     for i, p in again.project.doc.outputPatterns:

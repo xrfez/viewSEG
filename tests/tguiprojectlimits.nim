@@ -191,7 +191,7 @@ proc main*() =
       f.core.project.dir == f.core.defaultProjectDir)
     proc openJob(f: FrameInfo) = f.apply Command(kind: ckOpenProject, projectPath: job)
     step("and opened again", openJob, proc (f: FrameInfo): bool =
-      f.core.inProject and not f.core.project.readOnly and
+      f.core.inProject and
         f.core.project.doc.qcLimits.hasAmplitude)
     step("25 is still there", noop, proc (f: FrameInfo): bool =
       doAssert f.core.project.doc.qcLimits.amplitude.spikeFactor == 25.0
@@ -222,7 +222,7 @@ proc main*() =
     step("close the project after the station count edit", closeJob,
       proc (f: FrameInfo): bool = f.core.project.dir == f.core.defaultProjectDir)
     step("reopen the project with just its noise choice", openJob, proc (f: FrameInfo): bool =
-      result = f.core.project.dir == job and f.core.inProject and not f.core.project.readOnly
+      result = f.core.project.dir == job and f.core.inProject
       if result:
         doAssert f.core.project.doc.qcLimits.noiseSet == {NoiseKept.Area}
         doAssert f.core.noiseInEffect.choice == ncSteps and f.core.noiseInEffect.edgeMs == 0.0001)

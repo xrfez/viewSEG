@@ -192,7 +192,7 @@ proc drawStar(f: FileList; st: AppState; t: Theme; side: float32; marks: var Mar
     res: var FileListOutput) =
   ## The star: adds the folder listed to the project's data folders; filled when it is one
   ## already, and then a click removes it again (nothing on disk is touched); dimmed with
-  ## why when the add would be refused. A read-only project refuses the removal in core.
+  ## why when the add would be refused.
   let isData = f.folder.len > 0 and st.project.doc.isDataFolder(st.project.folders, f.folder)
   let why =
     if f.folder.len == 0:

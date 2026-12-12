@@ -529,8 +529,7 @@ proc main*() =
       let job = fx.dir / "job"
       createDir(field)
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
-        not st.project.readOnly), "the project was not made"
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
       let rev = st.project.revision
       st.apply sensorCmd(2, 2.032, "V/(in/s)")
       doAssert st.project.revision > rev and st.said("in the project")

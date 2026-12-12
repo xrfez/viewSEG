@@ -12,10 +12,10 @@
 ## project" refusal read "". With files named among the folders, "the folders: @[\"a.sgy\",
 ## ...]"; with the folders' `OSError` not caught, "the files were lost with the folders".
 ## With any one refusal of `dataRefusal` or `addFolderRefusal` taken out (no project,
-## read-only, no folder, already one, the limit) or the found places not looked at, the
+## no folder, already one, the limit) or the found places not looked at, the
 ## assertion of its words failed.
 
-import std/[importutils, options, os, sequtils, strutils]
+import std/[os, sequtils, strutils]
 import viewSEG/core/[filelist, foldactual, project, state]
 import viewSEG/view/filetable
 import utils/[faultyfs, fixtures, vibfiles, waiting]
@@ -118,12 +118,6 @@ proc main*() =
       for i in 1 .. MaxProjectData: full.data.add ProjectPath(absolute: fx.dir / $i)
       doAssert full.dataRefusal(job, [], other) ==
         "a project has at most " & $MaxProjectData & " data folders"
-      privateAccess(AppState)
-      st.project.readOnly = true
-      st.project.whyReadOnly = "held elsewhere"
-      doAssert st.addFolderRefusal(other) == "the project is open read-only (held elsewhere)",
-        "read-only: " & st.addFolderRefusal(other)
-      st.project.readOnly = false
       st.agentLevel = alChange
       st.apply Command(kind: ckProjectFolder, folderAction: faAdd, folderPath: other,
         origin: coAgent)

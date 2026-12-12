@@ -186,8 +186,7 @@ proc projectsHome(): string =
 
 proc followTitle*(ui: var Ui) =
   ## The main window's title names the project open.
-  let title = if ui.core.inProject: "viewSEG - " & ui.core.project.doc.name &
-      (if ui.core.project.readOnly: " (read-only)" else: "") else: "viewSEG"
+  let title = if ui.core.inProject: "viewSEG - " & ui.core.project.doc.name else: "viewSEG"
   if title != ui.titled:
     ui.titled = title
     discard SDL_SetWindowTitle(ui.window, title.cstring)

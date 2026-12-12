@@ -12,7 +12,7 @@
 ## The same folder opens writable once the cause is gone. A new project whose
 ## lock cannot be opened does not take the session's survey.
 ##
-## Seen to fail: with the open still adopted read-only, the held-lock case
+## Seen to fail: with a held lock still opening the project, the held-lock case
 ## left the previous project ("the previous project was left: Held job").
 ## With `takeOpened` still adopting a posted open whose lock was not taken,
 ## "a posted open was adopted: Slipped". With the Open of a new start
@@ -24,7 +24,6 @@
 ## this run only (Q157 a). With the project's database not open the import's rows are the table's view (in time order, a repeated time once),
 ## Messages says the log is not kept, the database holds no shot, the SPS export writes the
 ## table, a cell edit, undo and redo are refused, and closing the project takes the table.
-## (A read-only project takes the same path, but the program does not open one: see above.)
 ## Seen to fail: with the import loaded as before instead of held (`holdSessionTable` not
 ## called), "the import did not fill the table for this run"; with the session check left
 ## out of `editShotTable`, "a cell edit of the session table was not refused"; with the
@@ -144,8 +143,7 @@ proc main*() =
       doAssert st.openRefusal == said, st.openRefusal
       fs.unlock(ours)
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.project.doc.name == "Held job" and
-        not st.project.readOnly), "the folder did not open once the lock was free"
+      doAssert st.settle(st.inProject and st.project.doc.name == "Held job"), "the folder did not open once the lock was free"
       doAssert st.openRefusal.len == 0, st.openRefusal
       quiet(st)
       st.shutdown()
@@ -178,8 +176,7 @@ proc main*() =
       doAssert st.openRefusal == said, st.openRefusal
       fault(job / LockName, fkNone)
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.project.doc.name == "Locked out" and
-        not st.project.readOnly), "the folder did not open once the lock file could"
+      doAssert st.settle(st.inProject and st.project.doc.name == "Locked out"), "the folder did not open once the lock file could"
       quiet(st)
       st.shutdown()
 
@@ -213,7 +210,7 @@ proc main*() =
         doAssert s2.openRefusal == said, s2.openRefusal
         setFilePermissions(lock, {fpUserRead, fpUserWrite})
         s2.apply Command(kind: ckOpenProject, projectPath: job)
-        doAssert s2.settle(s2.inProject and not s2.project.readOnly)
+        doAssert s2.settle(s2.inProject)
         s2.shutdown()
 
     block newer:
@@ -248,8 +245,7 @@ proc main*() =
       fs.unlock(probe)
       writeFile(doc, readFile(doc).replace("(version 2)", "(version 1)"))
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.project.doc.name == "Newer job" and
-        not st.project.readOnly), "the folder did not open once the version was known"
+      doAssert st.settle(st.inProject and st.project.doc.name == "Newer job"), "the folder did not open once the version was known"
       doAssert st.openRefusal.len == 0, st.openRefusal
       quiet(st)
       st.shutdown()
@@ -342,7 +338,6 @@ proc main*() =
             doAssert said.startsWith("The project " & dir.extractFilename & " (") and
               why in said and said.endsWith("it was not opened.") and '\n' notin said,
               "not the one sentence (relaunch " & $relaunch & "): " & st.openRefusal
-            doAssert not st.project.readOnly, said
             doAssert st.openRefusal == said, st.openRefusal
             if first[i].len == 0: first[i] = said
             doAssert said == first[i], "other words than " & first[i] & ": " & said
@@ -374,7 +369,6 @@ proc main*() =
         doAssert st.settle(st.inProject and st.jobs.active.len == 0),
           name & " at start did not open the default"
         doAssert st.project.dir == st.defaultProjectDir, st.project.dir
-        doAssert not st.project.readOnly, name
         doAssert st.openRefusal.startsWith("The project " & name & " (") and
           why in st.openRefusal and st.openRefusal.endsWith("it was not opened.") and
           '\n' notin st.openRefusal, "not the one sentence at start: " & st.openRefusal
@@ -413,7 +407,6 @@ proc main*() =
       quiet(st)
       doAssert st.project.doc.name == "Posted keep",
         "a posted open was adopted: " & st.project.doc.name
-      doAssert not st.project.readOnly, st.project.whyReadOnly
       doAssert st.recordsFile == records, st.recordsFile
       let said = st.refusalOf
       doAssert "Slipped" in said and "a newer viewSEG made it" in said and
@@ -448,7 +441,6 @@ proc main*() =
       doAssert st.project.doc.name == "Posted keep",
         "a posted open was adopted: " & st.project.doc.name
       doAssert "has it open" in busy and busy.endsWith("it was not opened."), busy
-      doAssert not st.project.readOnly
       st.shutdown()
 
   echo "tprojectreadonly: done"

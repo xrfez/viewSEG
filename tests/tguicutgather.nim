@@ -577,8 +577,7 @@ proc main*() =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job",
         dataFolders: @[fx.dir / "in"])),
       proc (f: FrameInfo): bool =
-      f.core.project.dir == fx.dir / "job" and f.core.projectOpening.len == 0 and
-        not f.core.project.readOnly)
+      f.core.project.dir == fx.dir / "job" and f.core.projectOpening.len == 0)
     # the project brings its own choices: the new project starts with SEG-D, SEG-Y is chosen in it
     step("a template and a set chosen", proc (f: FrameInfo) =
       f.apply Command(kind: ckWindows, window: widSlice,

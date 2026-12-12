@@ -1,14 +1,13 @@
 ## A project closed and opened again at once is not found held by the close that has not been
 ## carried out yet: the lock is let go on a job (a close on a share may wait), so a program that
 ## opens the project lets a release still waiting go itself. Without that, the second open is
-## read-only ("another program has it open", its own owner's note) and what is typed in it is
-## not written.
+## refused ("another program has it open", its own owner's note).
 ##
 ## The first program's lane is held by a job that waits for a gate, so its release of the lock
 ## is queued and cannot run; a second program (its own jobs) opens the project then.
 ##
 ## Seen to fail: with the open not letting a staged release go (`letGo` in `openProjectWork`
-## left out), the second program's project was read-only.
+## left out), the second program's open is refused.
 ##
 ## Quick; headless.
 
@@ -35,7 +34,6 @@ proc main*() =
     first.apply Command(kind: ckNewProject, projectPath: job)
     doAssert first.settle(first.inProject)
     discard first.settle(first.jobs.active.len == 0)
-    doAssert not first.project.readOnly
     # the lane is busy: the release the close queues cannot run
     gate.close()
     discard first.jobs.submit(JobSpec(title: "Hold the lane", lane: jlInteractive,
@@ -46,8 +44,6 @@ proc main*() =
     var second = start(other)
     second.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert second.settle(second.inProject), "the project did not open"
-    doAssert not second.project.readOnly, "the project opened read-only: " &
-      second.project.whyReadOnly
     gate.open()
     second.apply Command(kind: ckCloseProject)
     discard second.settle(not second.inProject and second.jobs.active.len == 0)

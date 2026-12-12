@@ -774,8 +774,7 @@ proc main*() =
           doAssert not overdue(wait, 2000, since), "the window was not shown"
         of 1:
           if f.core.project.dir == job and f.core.projectOpening.len == 0 and
-              not f.core.project.readOnly and f.core.recordsReady and
-              f.core.recordsFile != userDb and wait > 2:
+              f.core.recordsReady and f.core.recordsFile != userDb and wait > 2:
             next 2
           doAssert not overdue(wait, 4000, since), "the project records were not ready"
         of 2:

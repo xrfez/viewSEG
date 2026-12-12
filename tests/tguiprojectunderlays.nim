@@ -99,7 +99,7 @@ proc main*() =
     proc makeJob(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
     step("the writable project is made", makeJob, proc (f: FrameInfo): bool =
-      f.core.inProject and f.core.project.dir == job and not f.core.project.readOnly)
+      f.core.inProject and f.core.project.dir == job)
     proc menuOpen(f: FrameInfo) = f.click(f.markOf("menu.Project").centre)
     step("Project > Project...", menuOpen, proc (f: FrameInfo): bool =
       let it = f.markOf("menu.Project...")

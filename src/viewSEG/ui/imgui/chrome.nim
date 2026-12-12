@@ -229,9 +229,8 @@ type
   ProjectBar* = object
     ## The project the toolbar's right end shows. None while `open` is false.
     open*: bool
-    name*: string   ## the project's name
-    path*: string   ## its folder
-    readOnly*: bool ## the window title's "(read-only)"
+    name*: string ## the project's name
+    path*: string ## its folder
     dataFolders*: int
     surveyFiles*: int
 
@@ -298,12 +297,10 @@ func folderName(path: string): string =
   if at >= 0: s[at + 1 .. ^1] else: s
 
 func shownName(p: ProjectBar): string =
-  ## The name on the button: the project's, or its folder's, and the window
-  ## title's read-only mark. There is no unsaved mark: a project is written
-  ## as it changes, and neither the title nor the menus mark that.
+  ## The name on the button: the project's, or its folder's. There is no unsaved
+  ## mark: a project is written as it changes, and neither the title nor the menus mark that.
   if not p.open: return ""
   result = if p.name.len > 0: p.name else: folderName(p.path)
-  if p.readOnly: result.add " (read-only)"
 
 func holdings(p: ProjectBar): string =
   ## What the project holds, in one line, from counts the state already has.

@@ -122,8 +122,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     shown: {AppWindow.low .. AppWindow.high} - ui.windows.hidden,
     seismicName: ui.core.windowTitle(MainPanel), joinShown: ui.join.shown,
     surveyImported: ui.core.surveyInEffect,
-    clearJobsWhy: clearRefusal(ui.core.jobCounts.writing, ui.core.inProject,
-      ui.core.readOnlyWhy),
+    clearJobsWhy: clearRefusal(ui.core.jobCounts.writing, ui.core.inProject),
     trayIcon: ui.core.settings.tray.icon, trayMinimize: ui.core.settings.tray.minimize,
     trayProblem: ui.tray.problem, trayAvailable: trayShown(),
     canPlot: ui.core.plotsCanOpen(MainPanel), plotTraces: ui.core.selectedIn(shownAt),
@@ -140,8 +139,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     outputWhy: if ui.core.fileList.folder.len > 0: "" else: OutputNeedFolder,
     cutWhy: ui.core.cutMenuProblem(), shotLogsLoaded: ui.core.shotTableListed,
         shotTableSession: ui.core.shotTableState.session, shotLogFocused: ui.shotLog.takesUndo,
-    projectReadOnly: ui.core.inProject and ui.core.project.readOnly,
-    whyReadOnly: ui.core.project.whyReadOnly, backupBusy: ui.core.backupRunning,
+    backupBusy: ui.core.backupRunning,
     importBusy: ui.core.importRunning,
     folderCopyWhy: ui.core.folderCopyWhy)
   let menu = drawMainMenu(menuInput, ui.marks)
@@ -184,7 +182,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     ui.core.apply Command(kind: ckSettings, settings: s)
   let p = ui.core.project
   let bar = drawToolbar(ui.look.theme, ui.marks, menuInput, ProjectBar(
-    open: ui.core.inProject, name: p.doc.name, path: p.dir, readOnly: p.readOnly,
+    open: ui.core.inProject, name: p.doc.name, path: p.dir,
     dataFolders: p.doc.data.len, surveyFiles: p.doc.survey.len))
   result.incl bar.actions
   if bar.openProject.len > 0:

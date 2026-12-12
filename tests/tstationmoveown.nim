@@ -218,8 +218,7 @@ proc main*() =
       let job = fx.dir / "job"
       createDir(field)
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
-        not st.project.readOnly), "the project was not made"
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
       # (`settle` waits for the new database's open-read too: it is empty and comes after)
       doAssert not st.listSync.opening, "the new database's lists were not read"
       doAssert st.project.doc.stationMoves.len == 2, "the moves did not come along"

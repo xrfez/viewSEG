@@ -1144,7 +1144,6 @@ func previewValues(): NameValues =
 
 proc editorWhy(ui: OutputUi; st: AppState): string =
   if not st.inProject: return NeedProjectPatterns
-  if st.project.readOnly: return ReadOnlyPatterns
   patternProblem(ui.draft)
 
 proc closeKind(ui: var OutputUi) =
@@ -1485,7 +1484,6 @@ proc drawRevision(ui: var OutputUi; st: AppState; marks: var Marks;
 func textWhy(st: AppState): string =
   ## Why templates cannot be kept now; "" when they can.
   if not st.inProject: TextNeedProject
-  elif st.project.readOnly: TextReadOnly
   else: ""
 
 proc chosenTextOf(st: AppState): Option[OutputText] =
@@ -1775,7 +1773,6 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
 func binaryWhy(st: AppState): string =
   ## Why binary header sets cannot be kept now; "" when they can.
   if not st.inProject: BinaryNeedProject
-  elif st.project.readOnly: BinaryReadOnly
   else: ""
 
 proc chosenBinaryOf(st: AppState): Option[OutputBinary] =

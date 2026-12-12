@@ -1085,9 +1085,6 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         line.add " · "
         line.add SessionTableNote
         marks.mark("shotlog.session")
-      elif st.inProject and st.project.readOnly:
-        line.add " · "
-        line.add ReadOnlyShotLog
       igAlignTextToFramePadding()
       if ui.allowEditing:
         igBeginDisabled(gridUndo(st) == 0)

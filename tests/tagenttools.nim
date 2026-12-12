@@ -480,16 +480,8 @@ proc agentJobCounts() =
     doAssert jobCountQuestion(false, choice = st.jobCounts.switchChoice).endsWith(
       "? Receivers: append with shot gathers, overwrite with receiver gathers. Sources: append."),
       "the add's question does not name the switches it will use"
-    privateAccess(AppState)
-    st.project.readOnly = true
-    st.project.whyReadOnly = "held elsewhere"
-    let asks = st.openAsks.len
-    let locked = st.run(%*{"kind": "clear job counts"})
-    doAssert locked.isError and "the project is open read-only (held elsewhere)" in locked and
-      st.openAsks.len == asks, "a read-only project's clear was asked: " & locked
-    st.project.readOnly = false
-    doAssert clearRefusal(true, true, "") == "job counts are being committed"
-    doAssert clearRefusal(false, false, "") == "no project is open"
+    doAssert clearRefusal(true, true) == "job counts are being committed"
+    doAssert clearRefusal(false, false) == "no project is open"
 
 proc agentLimits() =
   ## The agent's `qc limits` reply says that stored counts stay, only when the project's
@@ -1206,7 +1198,7 @@ proc main*() =
         "settings file accepted nonpositive noise values"
 
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       let projectNoise = NoiseSettings(choice: ncTime, edgeMs: 125)
       st.apply Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: projectNoise)
       let projectLimits = st.project.doc.qcLimits

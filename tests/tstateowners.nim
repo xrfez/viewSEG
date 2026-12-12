@@ -159,12 +159,12 @@ const
     ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
     ("carryOver", 70), ("startCorrelate", 63), ("adoptOpened", 142),
-    ("takeOpened", 232),
+    ("takeOpened", 213),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("refreshAround", 67), ("followFirstBreaks", 86), ("onFinished", 194),
     ("showPath", 65), ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
-    ("namePattern", 84), ("outputText", 81), ("sensorCommand", 69), ("stationMove", 77),
-    ("traceRuleCommand", 77), ("outputBinary", 81), ("stepTrace", 61),
+    ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
+    ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
     ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 296),
     ("drainInbox", 252)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
@@ -187,7 +187,7 @@ const
     ("appstate.Notice",
       "severity text serial"),
     ("appstate.ProjectState",
-      "dir doc readOnly whyReadOnly owner folders originals offer survey surveyNote restoreMs " &
+      "dir doc owner folders originals offer survey surveyNote restoreMs " &
       "revision"),
     ("appstate.MemoryList",
       "records problems listing listed revision"),

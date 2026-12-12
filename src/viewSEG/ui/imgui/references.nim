@@ -912,7 +912,6 @@ proc actionsOf(st: AppState; id: string; inMain: bool): ActState =
   ## What the row `id` (of the main archive's table when `inMain`) allows.
   const none = "Select a reference in the list first"
   for a in ArchiveAct: result[a] = (false, none)
-  let writable = not (st.inProject and st.project.readOnly)
   let index = if inMain: st.mainReferences else: st.references
   if id == NoneRow:
     const notOne = "None is not a reference"
@@ -922,14 +921,13 @@ proc actionsOf(st: AppState; id: string; inMain: bool): ActState =
     let e = index.entries[index.findId(id)]
     let used = e.id == st.chosenReference and not inMain
     let unusable = e.missing or e.blocked
-    result[aaUse] = (writable and not inMain and not used,
-      if inMain: "Copy it into the project first" elif not writable: "The project is read only"
+    result[aaUse] = (not inMain and not used,
+      if inMain: "Copy it into the project first"
       else: "The plots already use this reference")
     result[aaView] = (not unusable and st.referencesHome.len > 0 and not inMain,
       if inMain: "Copy it into the project first" else: "Its file is not there")
-    result[aaRename] = (writable and not inMain, if inMain: "The main archive is not changed " &
-      "from here" else: "The project is read only")
-    result[aaDelete] = (writable and not inMain, result[aaRename].why)
+    result[aaRename] = (not inMain, "The main archive is not changed from here")
+    result[aaDelete] = (not inMain, result[aaRename].why)
     let noCompare = if e.isPilot: "A trace of each record is not one waveform: view it, and " &
         "store it as a fixed reference first" else: "Its file is not there"
     result[aaCompareA] = (not unusable and not e.isPilot, noCompare)
@@ -979,7 +977,7 @@ proc drawRows(ui: var ReferencesUi; index: ReferenceIndex; inMain: bool; st: App
   ## names): a click anywhere on it selects it, a double click views it. The radio in the
   ## first column is the reference in use.
   let order = orderOf(index, ui.sort, ui.descending)
-  let writable = not (st.inProject and st.project.readOnly) and not inMain
+  let writable = not inMain
   let chosen = st.chosenReference
   let rows = (if inMain: @[] else: @[-1]) & order
   for n, i in rows:

@@ -201,7 +201,7 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       ui.rowsRev = list.revision
     template rows: untyped = ui.rows
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-    let project = if st.inProject and not st.project.readOnly: st.project.doc.name else: ""
+    let project = if st.inProject: st.project.doc.name else: ""
     igTextWrapped("%s", aboutWords(st.recordsFile, project).cstring)
     igPopStyleColor(1)
     marks.mark("memory.about")

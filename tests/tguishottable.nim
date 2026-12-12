@@ -340,7 +340,7 @@ proc main*() =
       f.apply(Command(kind: ckNewProject, projectPath: job, projectName: "reopen")),
       proc (f: FrameInfo): bool =
         f.core.project.dir == job and f.core.projectOpening.len == 0 and
-          f.core.recordsReady and not f.core.project.readOnly)
+          f.core.recordsReady)
     step("Project again", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
     step("import the table", proc (f: FrameInfo) =

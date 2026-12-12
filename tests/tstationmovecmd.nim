@@ -66,8 +66,7 @@ proc main*() =
       let job = fx.dir / "job"
       createDir(field)
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
-        not st.project.readOnly), "the project was not made"
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
       let rev = st.project.revision
       st.apply moveCmd(101, 7000, 1)
       doAssert st.project.revision > rev, "the project was not marked changed"

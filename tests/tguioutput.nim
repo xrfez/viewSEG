@@ -549,7 +549,7 @@ proc namePatterns() =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
       true
     proc made(f: FrameInfo): bool =
-      f.core.inProject and f.core.projectOpening.len == 0 and not f.core.project.readOnly
+      f.core.inProject and f.core.projectOpening.len == 0
     # the start's project (the default) is being opened: a project made meanwhile is refused
     step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("a project is open", makeProject, made)

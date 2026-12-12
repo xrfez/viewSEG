@@ -7,7 +7,7 @@
 ## - a write queued before the switch lands in the database that was open;
 ## - a failed open switches nothing;
 ## - a quit during a switch loses nothing already handed to the old database;
-## - a project with no id, and one open read-only, keep the user's database.
+## - a project with no id keeps the user's database.
 ## - a kill made with no project is not copied into a new project: the plot shows none, the
 ##   project's database has no row, a reopen still has none, and closing the project shows
 ##   the kill again from the user's database. `bringMemory` brings nothing, true or false.

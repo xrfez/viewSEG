@@ -911,8 +911,8 @@ proc projectJson(state: AppState; limit: int): JsonNode =
     let o = if i < p.originals.len: p.originals[i] else: OriginalLook()
     files.add %*{"copy": c.copy, "kind": $c.kind, "original": c.original.absolute,
       "state": $o.state, "foundAt": o.path, "size": c.size}
-  result = %*{"open": true, "path": p.dir, "name": p.doc.name, "readOnly": p.readOnly,
-    "whyReadOnly": p.whyReadOnly, "version": p.doc.version, "dataFolders": folders,
+  result = %*{"open": true, "path": p.dir, "name": p.doc.name,
+    "version": p.doc.version, "dataFolders": folders,
     "survey": {"files": files, "state": $p.survey, "note": p.surveyNote,
       "updateOffered": p.offer, "options": toJson(p.doc.options), "units": toJson(p.doc.units),
       "sources": p.doc.store.sources, "receivers": p.doc.store.receivers,

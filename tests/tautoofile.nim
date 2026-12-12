@@ -2,7 +2,7 @@
 ## The O file an import makes from X records alone (`state.planO`, `ofile.autoOWork`), in
 ## `core` without a window, on the synthetic SPS survey (S, R, X) and generated files:
 ##
-## - no project open, a read-only project, an agent's import: no job, no file anywhere (the
+## - no project open, an agent's import: no job, no file anywhere (the
 ##   survey files' folder has the same names and bytes), one plain line in Messages;
 ## - a project open: the O file is made into the project (never beside the X file), loaded as
 ##   one more layer and kept among its survey files (4 copies), with one import (one "Importing"
@@ -20,7 +20,7 @@
 ## - another import while the O job runs: the project keeps the new import and the O file
 ##   for its X records; a made O file loaded while the survey is read from
 ##   `survey.bin` waits for that read (never cancels it); a new X takes the old O file off the
-##   map at once, also when none is made (a read-only project, an agent's import);
+##   map at once, also when none is made (an agent's import);
 ## - an O file that cannot be made is said once an import (not again at a keep or an open in
 ##   the same run); a made file whose load fails does not stop the next one;
 ## - a close, or another project opened, while the job writes or waits: nothing is written
@@ -33,7 +33,7 @@
 ## project"; with the link check of the sweep left out, "the user's files behind the link
 ## changed"; with the keep of the made O not waiting, "the read was cancelled"; with the old
 ## O left on the map,
-## "the O file of one.x is still on the map" (on the read-only map, when none is made); with
+## "the O file of one.x is still on the map" (when none is made); with
 ## the failure not remembered, "said 2 times"; with the failed load not let go of, "the O file
 ## is not made again".
 

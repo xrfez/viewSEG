@@ -78,7 +78,7 @@ proc drawJobSection*(st: AppState; t: Theme; marks: var Marks): JobSectionOutput
   else:
     let why = if view.why.len > 0: view.why else: "reading..."
     igTextWrapped("%s", ("Counts: " & why).cstring)
-  let why = clearRefusal(st.jobCounts.writing, true, st.readOnlyWhy)
+  let why = clearRefusal(st.jobCounts.writing, true)
   igBeginDisabled(why.len > 0 or not view.have)
   igTextUnformatted("Gathers counted:", nil)
   for (word, label) in [("shot", "Shot gathers"), ("receiver", "Receiver gathers")]:

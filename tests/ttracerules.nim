@@ -234,7 +234,7 @@ proc main*() =
       let job = fx.dir / "job"
       createDir(fx.dir / "field")
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       st.apply ruleCmd(rkKilled, Second)
       doAssert st.project.doc.traceRules.len == 1, "not stored: " & $st.log.mapIt(it.text)
       let db = st.recordsFile
@@ -463,7 +463,7 @@ proc main*() =
       doAssert st.killedNow == @[96]
       var rev = st.rulesRevision
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       st.showSecond()
       doAssert st.rulesRevision > rev and st.project.doc.traceRules.len == 1 and
         st.killedNow == @[96], "the made project's rules"

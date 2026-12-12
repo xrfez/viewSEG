@@ -638,7 +638,6 @@ proc main*() =
       doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
       doAssert fileExists(job / "project.nif") and st.project.doc.data.len == 1
       doAssert st.project.doc.data[0].path == "../field", $st.project.doc.data
-      doAssert not st.project.readOnly, st.project.whyReadOnly
       doAssert st.sessions.len == 1, "New project keeps the files open"
       doAssert st.settle(not st.editsChecking(record)), "the file stayed being checked"
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,

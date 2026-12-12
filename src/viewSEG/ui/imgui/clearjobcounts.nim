@@ -52,7 +52,7 @@ proc drawClearJobCounts*(ui: var ClearJobCountsUi; st: AppState; marks: var Mark
       let question = jobCountQuestion(true, st.project.doc.name, ui.kind)
       igTextWrapped("%s", question.cstring)
       marks.mark("jobcounts.clear.question:" & question)
-      let why = clearRefusal(st.jobCounts.writing, true, st.readOnlyWhy)
+      let why = clearRefusal(st.jobCounts.writing, true)
       if why.len > 0: igTextWrapped("%s", ("Not now: " & why & ".").cstring)
       igSeparator()
       let words = if ui.kind.len == 0: ClearJobCountsWords else: "Change and clear"

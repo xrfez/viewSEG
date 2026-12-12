@@ -64,8 +64,8 @@ const
       ## and close a project. Making one writes a new folder and is refused until
       ## the step that asks before a write exists. An agent's
       ## trace edits and survey imports are not written into the project open, but a station move
-    ## (`ckStationMove`) IS: it is kept in the project open (for the run only with none, or a
-    ## read-only one), and takes effect on the map, the checks and the written positions;
+    ## (`ckStationMove`) IS: it is kept in the project open (for the run only with none),
+    ## and takes effect on the map, the checks and the written positions;
     ## so is a trace rule (`ckTraceRule`: a receiver's component reversed, killed, excluded or
     ## filtered from a record on), which takes effect on the plots and what leaves killed
     ## traces out;

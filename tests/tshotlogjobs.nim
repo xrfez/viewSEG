@@ -656,7 +656,7 @@ proc main*() =
     doAssert st.timesSaid(ShotLogNotKept) == 1, "no warning that the shot log is not kept"
     for e in st.log:
       if ShotLogNotKept in e.text: doAssert e.severity == sevWarning, $e.severity
-    doAssert not st.said(ShotLogNotStored) and not st.said(ReadOnlyImport)
+    doAssert not st.said(ShotLogNotStored)
     doAssert readFile(config / "records" / "projects") == before
     doAssert not dirExists(job / "shotlogs"), "a copy of the log was written"
     doAssert readFile(Sample) == original

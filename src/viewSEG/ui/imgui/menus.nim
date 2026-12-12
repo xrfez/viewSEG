@@ -79,26 +79,26 @@ type
 
   MenuInput* = object
     ## What the menus show besides their fixed items.
-    themes*: seq[ThemeFile]        ## listed under View > Theme
-    theme*: string                 ## the one checked; "" for following the system
-    follows*: string               ## the theme file "Follow system" uses now
-    recent*: seq[string]           ## File > Open recent, newest first
-    recentFolders*: seq[string]    ## the folders there, newest first
-    canClose*: bool                ## a file is shown, so File > Close closes it
-    canReopen*: bool               ## the shown file is on disk (a receiver gather is not)
-    signature*: string             ## the shown file is a vibrator signature file: "dat" or "vib"
-    pairName*: string              ## its other file's name when known; "" when not
-    layouts*: seq[SavedLayout]     ## Window: the presets, and the user's under Layouts > Load
-    keepsLayouts*: bool            ## layouts can be saved by name (the program keeps its settings)
-    followLatest*: bool            ## File > Follow the latest file is checked
-    agentOn*: bool                 ## Tools > Agent control is checked
-    agentSocket*: string           ## where agents connect; "" while not known yet
-    prepareNext*: bool             ## File > Prepare the next file is checked
-    shown*: set[AppWindow]         ## the windows ticked under View
-    seismicName*: string           ## what the Seismic window is called now (`windowTitle`)
-    joinShown*: bool               ## the "Import survey" window is open
-    surveyImported*: bool          ## a survey is in effect (Project > Clear survey)
-    clearJobsWhy*: string          ## why Project > Clear job counts is off; "": it is on
+    themes*: seq[ThemeFile]      ## listed under View > Theme
+    theme*: string               ## the one checked; "" for following the system
+    follows*: string             ## the theme file "Follow system" uses now
+    recent*: seq[string]         ## File > Open recent, newest first
+    recentFolders*: seq[string]  ## the folders there, newest first
+    canClose*: bool              ## a file is shown, so File > Close closes it
+    canReopen*: bool             ## the shown file is on disk (a receiver gather is not)
+    signature*: string           ## the shown file is a vibrator signature file: "dat" or "vib"
+    pairName*: string            ## its other file's name when known; "" when not
+    layouts*: seq[SavedLayout]   ## Window: the presets, and the user's under Layouts > Load
+    keepsLayouts*: bool          ## layouts can be saved by name (the program keeps its settings)
+    followLatest*: bool          ## File > Follow the latest file is checked
+    agentOn*: bool               ## Tools > Agent control is checked
+    agentSocket*: string         ## where agents connect; "" while not known yet
+    prepareNext*: bool           ## File > Prepare the next file is checked
+    shown*: set[AppWindow]       ## the windows ticked under View
+    seismicName*: string         ## what the Seismic window is called now (`windowTitle`)
+    joinShown*: bool             ## the "Import survey" window is open
+    surveyImported*: bool        ## a survey is in effect (Project > Clear survey)
+    clearJobsWhy*: string        ## why Project > Clear job counts is off; "": it is on
     undo*, redo*: string
       ## Edit > Undo and Redo: the step each makes, in words ("trace 21
       ## killed"); "" when there is none
@@ -137,12 +137,10 @@ type
       ## way); "" when it can: the file is chosen in the window
     shotLogsLoaded*: bool ## the shot table has shots for Clear shot log to take away
     shotTableSession*: bool
-      ## the table Clear shot log would take is for this run only (a read-only project, or
-      ## its database not open): the tip says the stored shot log is not changed
+      ## the table Clear shot log would take is for this run only (its database not open):
+      ## the tip says the stored shot log is not changed
     shotLogFocused*: bool
       ## the Shot log window takes Ctrl+Z and Ctrl+Y for its cell edits
-    projectReadOnly*: bool = false ## the project open cannot be written
-    whyReadOnly*: string = "" ## why, when `projectReadOnly`
     backupBusy*: bool = false ## a records-database backup is already running
     importBusy*: bool = false ## a records-database import is already running
     folderCopyWhy*: string = ""
@@ -384,7 +382,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   if marked != nil: marked[].mark("menu.Database")
   if databases:
     if marked != nil: marked[].mark("menu.project.database")
-    let backupOff = noProject or input.projectReadOnly or input.backupBusy or
+    let backupOff = noProject or input.backupBusy or
       input.importBusy
     igBeginDisabled(backupOff)
     if igMenuItem_Bool("Backup", nil, false, true):
@@ -392,7 +390,6 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
     igEndDisabled()
     if marked != nil: marked[].mark("menu.project.database.backup")
     tip(if noProject: "No project is open"
-      elif input.projectReadOnly: input.whyReadOnly
       elif input.backupBusy: "A backup is already running"
       elif input.importBusy: "An import is already running"
       else: "Copy the open project's records database into the project folder as records.vsdb")
@@ -403,7 +400,6 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
     igEndDisabled()
     if marked != nil: marked[].mark("menu.project.database.import")
     tip(if noProject: "No project is open"
-      elif input.projectReadOnly: input.whyReadOnly
       elif input.backupBusy: "A backup is already running"
       elif input.importBusy: "An import is already running"
       elif input.folderCopyWhy.len > 0: input.folderCopyWhy

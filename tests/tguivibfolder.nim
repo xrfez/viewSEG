@@ -301,7 +301,7 @@ proc main*() =
     proc makeProject(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: proj, dataFolders: @[folder])
     proc projectOpen(f: FrameInfo): bool =
-      f.core.project.dir == proj and not f.core.project.readOnly
+      f.core.project.dir == proj
     # the start's project (the default) is being opened: a project made meanwhile is refused
     step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("a project is open beside the data", makeProject, projectOpen)

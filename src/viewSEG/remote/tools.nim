@@ -470,7 +470,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     var question = jobCountQuestion(false, choice = state.jobCounts.switchChoice)
     if kind == ckClearJobCounts:
       # what the window's button is greyed for is refused before the user is asked
-      let why = clearRefusal(state.jobCounts.writing, true, state.readOnlyWhy, c.jobSetKind,
+      let why = clearRefusal(state.jobCounts.writing, true, c.jobSetKind,
         c.jobKind)
       if why.len > 0: return refused([why])
       question = jobCountQuestion(true, state.project.doc.name,

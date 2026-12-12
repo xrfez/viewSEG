@@ -409,7 +409,7 @@ proc main*() =
       st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: loose)
       doAssert said(st, "No project is open: the QC limits were not stored.")
       st.apply Command(kind: ckNewProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       let before = st.project.doc.qcLimits
       # stored job counts and their errors, to be found as they were after the changes
       doAssert st.settle(st.recordsStatus.state == ssReady and st.jobs.active.len == 0)
@@ -455,7 +455,7 @@ proc main*() =
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and not st.project.readOnly)
+      doAssert st.settle(st.inProject)
       doAssert st.project.doc.qcLimits.hasAmplitude and
         st.project.doc.qcLimits.amplitude.spikeFactor == 10
       doAssert st.project.doc.qcLimits.hasNoise and st.project.doc.qcLimits.noise.edgeMs == 250
@@ -475,7 +475,7 @@ proc main*() =
       let text = readFile(plain / ProjectFileName)
       doAssert "(qcLimits" notin text
       bare.apply Command(kind: ckOpenProject, projectPath: plain)
-      doAssert bare.settle(bare.inProject and not bare.project.readOnly)
+      doAssert bare.settle(bare.inProject)
       bare.apply Command(kind: ckCloseProject)
       doAssert bare.settle(not bare.inProject and bare.jobs.active.len == 0)
       bare.flushFiles()
@@ -502,7 +502,7 @@ proc main*() =
       st.apply Command(kind: ckQcLimits, qcClearAmplitude: true)
       doAssert said(st, "No project is open: the QC limits were not stored.")
       st.apply Command(kind: ckNewProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       var globals = st.settings
       globals.noise.edgeMs = 40
       globals.noise.radius = 12

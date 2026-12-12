@@ -175,7 +175,7 @@ proc listPart(state: AppState; part: ListPart; total: int; changed: bool; page: 
   var kept = "session only"
   var notes: seq[string] = @[]
   let unkept = state.listSync.unkept(part)
-  let noId = noIdNotice(state.project.doc.id, state.inProject and not state.project.readOnly)
+  let noId = noIdNotice(state.project.doc.id, state.inProject)
   if unkept.len > 0:
     kept = "not kept"
     notes.add "these " & $part & " were not kept in the project (" & unkept &

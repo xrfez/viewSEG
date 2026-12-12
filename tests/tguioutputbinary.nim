@@ -84,8 +84,7 @@ proc main*() =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
       true
     proc made(f: FrameInfo): bool =
-      f.core.project.dir == job and f.core.projectOpening.len == 0 and
-        not f.core.project.readOnly
+      f.core.project.dir == job and f.core.projectOpening.len == 0
     step("a project is made", makeProject, made)
 
     proc browse(f: FrameInfo): bool =

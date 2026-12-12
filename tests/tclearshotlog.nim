@@ -13,7 +13,7 @@
 ## - a table for this run only (the project's database cannot be opened) makes the dialog and
 ##   the Clear tip say this run's table is cleared and the stored shot log is not changed;
 ##   a writable project says what it says today. The Import tip names a project whose database
-##   cannot be opened, and no read-only project.
+##   cannot be opened.
 ##
 ## Seen to fail: with the table's clear left out, "Clear left the shot table"; with the jobs
 ## under way not cancelled, "a log arrived after Clear"; with the map's layers kept, "the map
