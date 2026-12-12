@@ -186,8 +186,8 @@ pauses and resumes, is not the join's and stays there as well.
 `core/flows/project.nim` holds the project open cycle, above `base`, which it imports.
 It opens or makes a project (`openProject`, `newProject`), opens or makes the default
 (`openDefault`), says why an open failed (`openFailed`), and starts the project a run
-opens (`openStartupProject`). It asks whether to keep the default (`keepDefaultProjectIn`)
-and whether a leave must be asked (`askBeforeLeaving`, `holdsLeave`). `core/state` imports
+opens (`openStartupProject`). It sets the folder the default lives in (`keepDefaultProjectIn`)
+and says whether a leave must be asked (`askBeforeLeaving`, `holdsLeave`). `core/state` imports
 it as `flowProject` and passes on only `askBeforeLeaving`, `keepDefaultProjectIn` and
 `openStartupProject`, which a window already named. While no project is open and one is
 being opened, `apply` waits for every command. A window command waits and runs once that

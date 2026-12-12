@@ -80,8 +80,8 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
   if relaunch and make: state.relaunch.makeFor(p.job, state.log)
 
 func defaultProjectOptions*(state: AppState): NewProject =
-  ## The options a default project is made with: `DefaultProjectName`, the kept
-  ## display presets, and the processing in effect, which is taken.
+  ## The options a default project is made with: `DefaultProjectName` and the
+  ## processing in effect, which is taken; the display presets are not taken.
   NewProject(name: DefaultProjectName, presets: state.kept.displayPresets,
     processing: state.settings.plot.processing, takeProcessing: true)
 
