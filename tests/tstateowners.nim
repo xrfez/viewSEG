@@ -670,8 +670,8 @@ func writeProblems(file, text: string): seq[string] =
   ## changes nothing that outlives the call: it calls none of `WriterCalls`, assigns to no
   ## part of `state` and changes none with a `ChangeCalls` call. A `var` parameter it fills
   ## is the caller's to give, a read only when every caller passes a local (this scan cannot
-  ## see callers: `varReadProblems` makes each such routine be listed in `VarReads`). Read from each line's code, a statement after a `:` on the
-  ## same line too.
+  ## see callers: `varReadProblems` makes each such routine be listed in `VarReads`). Read
+  ## from each line's code, a statement after a `:` on the same line too.
   result = @[]
   if not file.startsWith("core/reads/"): return
   for n, raw in text.splitLines.toSeq:
