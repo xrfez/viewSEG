@@ -16,29 +16,46 @@ import aboutbox, chrome, clearjobcounts, clearshotlog, clearsurvey, dropzone, fi
 
 const
   glslVersion* = "#version 330"
+    ## the GLSL version the OpenGL renderer is started with
   plotId* = "plot" ## the main plot window's ImGui ID: "###plot"
   mapId* = "map"   ## the map window's ImGui ID: "###map"
   headersTitle* = IconTable & "  Headers###headers"
+    ## the Headers window's title
   messagesTitle* = IconLog & "  Messages###Messages"
+    ## the Messages window's title
   filesTitle* = IconList & "  Files###files"
+    ## the Files window's title
   jobsTitle* = IconTasks & "  Jobs###jobs"
+    ## the Jobs window's title
   recordsTitle* = IconRecords & "  Records###records"
+    ## the Records window's title
   missingTitle* = IconTable & "  Missing traces###missing"
+    ## the Missing traces window's title
   qualityTitle* = IconTable & "  Trace quality###quality"
+    ## the Trace quality window's title
   vibfolderTitle* = IconTable & "  Vibrator QC###vibfolder"
+    ## the Vibrator QC window's title
   outputTitle* = IconLog & "  Output###output"
+    ## the Output window's title
   joinTitle* = IconSurvey & "  Import survey###join"
+    ## the Import survey window's title
   shotLogTitle* = IconTable & "  Shot log###shotlog"
+    ## the Shot log window's title
   rulesTitle* = IconTable & "  Trace rules###rules"
+    ## the Trace rules window's title
   memoryTitle* = IconMemory & "  File memory###memory"
+    ## the File memory window's title
   projectDbsTitle* = IconRecords & "  Project databases###projectdbs"
+    ## the Project databases window's title
   projectTitle* = IconProject & "  Project###project"
+    ## the Project window's title
   newProjectTitle* = IconProject & "  New project###newproject"
+    ## the New project window's title
 
 type
   Ui* = object
     ## The frontend's own state between frames.
-    window*: ptr SDL_Window
+    window*: ptr SDL_Window           ## the program's main SDL window
     core*: AppState                   ## the application state
     trace*: TracePanelUi              ## the main panel's plot window
     auxTrace*: TracePanelUi           ## the Aux window's plot (its own panel)
