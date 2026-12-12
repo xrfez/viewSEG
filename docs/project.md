@@ -868,7 +868,8 @@ every quit the user asks for, first asks once, naming the work: stop it and go o
 (a quit from outside, such as a SIGTERM at a logout, does not ask: it stops the work and
 saves). Staying changes
 nothing; for New, no folder is made. A job says that it is such work (`JobSpec.userWrite`,
-read by `core/app/leaveask`); the program's own reading and scanning does not. An agent's
+read by `core/app/lifecycle`, passed on by `core/app/leaveask`); the program's own
+reading and scanning does not. An agent's
 `open project`, `new project` and `close project` are not asked about: they are refused,
 naming the work, until it has ended or been stopped; `new project` is refused before the
 user is asked to approve it.

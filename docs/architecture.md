@@ -75,6 +75,13 @@ core type a read hands out (the survey, the log, the jobs, the selection); anyth
 further down, such as the type of a part's own field; a walk spelled `system.fieldPairs` on
 purpose; and a generic helper (`==`, `$`, a converter) that the core already instantiated for
 that type, because the instance is reused.
+`core/app/lifecycle.nim` decides a project's life: a project change as a new start
+(`Relaunch`, the command line the new copy is given), the question asked while ordered
+writing work runs (`LeaveAsk`), the default project and the commands that wait while a
+project is opening (`ProjectGap`), and a survey close or open held until survey work ends
+(`SurveyLeave`). It imports no other `core/app` module. `core/app/relaunch`,
+`core/app/leaveask` and `core/app/defaultproject` pass on the names they did, by name;
+`core/app/surveywork` passes on the survey leave and keeps the survey copy inputs.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
 nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
@@ -1639,7 +1646,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
    arrangement and the windows' job settings); closing it
   (`leaveProject`) brings back the user's own. In the program a project change, with a
   project open, is not made here: the frontend turns `relaunchOnProjectChange` on, the
-  command records the project the new start opens (`core/app/relaunch`). An Open job
+  command records the project the new start opens (`core/app/lifecycle`, passed on by
+  `core/app/relaunch`). An Open job
   checks the destination first and a New job makes it first. The frontend quits as for Quit and
   starts the program again with `--project=<folder>` and, when agent control is on, its
   socket and level, and `--project-by-agent` when an agent asked (the new start opens the
@@ -2215,8 +2223,9 @@ type
     shotTable: ShotTable     # core/app/shottable: the shot table's view, its load and edit history
     crs: CrsState            # core/app/crsstate: survey header units, the library's
                              # list, the run's system and the choices still waiting
-    relaunch: Relaunch       # core/app/relaunch: a project change as a new start, once
-                             # asked for: the project, the make job it waits for
+    relaunch: Relaunch       # core/app/lifecycle: a project change as a new start, once
+                             # asked for: the project, the make job it waits for,
+                             # passed on by core/app/relaunch
     refIndexAsk: RefIndexAsk # core/app/refindexask: a window's reference stores and
                              # generates in flight, the last one whose archive index
                              # could not be read (the window's "Overwrite index")

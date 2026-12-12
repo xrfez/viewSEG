@@ -135,6 +135,14 @@ const
     ("core/app/surveystate", "core/app/surveycount"),
     ("core/app/surveystate", "core/app/surveywork"),
     ("core/app/surveywork", "core/app/surveygrids"),
+    # passes on the new-start request; the decision lives in lifecycle
+    ("core/app/relaunch", "core/app/lifecycle"),
+    # passes on the leave question; the decision lives in lifecycle
+    ("core/app/leaveask", "core/app/lifecycle"),
+    # passes on the default project and what waits for an open; the decision lives in lifecycle
+    ("core/app/defaultproject", "core/app/lifecycle"),
+    # passes on a survey leave held until survey work ends; the decision lives in lifecycle
+    ("core/app/surveywork", "core/app/lifecycle"),
     # the survey's load side calls the shared writers (ignore, offer, the pins) below it
     ("core/flows/survey", "core/flows/base")]
   AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
@@ -216,13 +224,13 @@ const
       "found measured value samples shots tip"),
     ("recordspage.OpenContent",
       "content candidates"),
-    ("relaunch.StartRequest",
+    ("lifecycle.StartRequest",
       "project by reopenLast lastProject defaultProject recentFolder"),
-    ("relaunch.StartPath",
+    ("lifecycle.StartPath",
       "path project"),
-    ("relaunch.StartChoice",
+    ("lifecycle.StartChoice",
       "dir by makeDefault files quiet"),
-    ("relaunch.CarriedOn",
+    ("lifecycle.CarriedOn",
       "agent socket level levelGiven fullscreen"),
     ("reportruns.FolderRun",
       "serial job listJob stage folder subfolders sink listSink why"),
