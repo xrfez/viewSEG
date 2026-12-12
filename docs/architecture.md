@@ -59,12 +59,17 @@ the fields it already exported. The tuple `Linked` and the five enums are whole.
 `Notice`, `ProjectState`, `VendorState`, `MemoryList`, the enums `SurveyRestore` and
 `RecordState` with their values, and the five lookups. It does not export the module itself,
 so neither a type that was private nor `appstate.X` can be named through it.
-`core/state` also passes on `core/statewalk`: `fields` and `fieldPairs` of `AppState` and of each
-plain object type its fields have (declared in `appstate.nim` or under `core/app/`) stop the build
-with a sentence, because a walk reads every private field with no access line; the parts are read
-through their named reads. A walk written `system.fieldPairs` on purpose, or of a type nobody
-marked, is not caught: `tests/tstateowners.nim` fails for the latter, and `tests/tstatewalk.nim`
-checks that the compiler refuses.
+`core/state` also passes on `core/statewalk`: `fields` and `fieldPairs` of a state type stop the
+build with a sentence, because a walk reads every private field with no access line; the parts
+are read through their named reads. The state types are one list in that module: `AppState` and
+each type declared in `appstate.nim` or under `core/app/` that `AppState` holds in a field,
+directly or behind a reference (for a `ref object` part the walk of `x[]` is refused).
+`tests/tstatewalk.nim` has the compiler read `AppState`'s fields and fails for a part of that set
+nobody marked. Five things are not caught: a type the state holds in a list or a table; a general
+core type a read hands out (the survey, the log, the jobs, the selection); anything a step
+further down, such as the type of a part's own field; a walk spelled `system.fieldPairs` on
+purpose; and a generic helper (`==`, `$`, a converter) that the core already instantiated for
+that type, because the instance is reused.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
 nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
