@@ -296,11 +296,6 @@ proc answer*(ask: var LeaveAsk; goOn: bool): Option[Command] =
 const
   DefaultProjectName* = "default"
     ## The default project's name, and its folder's in the settings folder.
-  WaitKinds* = {ckOpen, ckBrowse, ckShowFile, ckShowTrace, ckOpenPair, ckLoadSurvey,
-      ckImportShotLog, ckUnderlay}
-    ## The commands that open or list files (seismic, survey, shot log files), and
-    ## every underlay action: with no project open and one being opened, they wait
-    ## for its open to be answered.
 
 type
   ProjectGap* = object

@@ -9615,13 +9615,19 @@ proc retryListing(state: var AppState) =
 
 proc apply*(state: var AppState; cmd: Command) =
   ## Carries out `cmd`. Anything slow it starts runs as a job; `drainInbox`
-  ## takes in the result. While no project is open and one is being opened, a file to
-  ## open or list, or an underlay action, waits until that open is answered (`WaitKinds`).
+  ## takes in the result. While no project is open and one is being opened, every
+  ## command waits until that open is answered. A window command waits; an agent is
+  ## answered "the project is opening" and is not queued. A cancel or remove still
+  ## runs, so the open can be stopped.
   assertUiThread()
   if cmd.kind in {ckJoin, ckUpdateSurvey, ckClearSurvey, ckLoadSurvey} and state.refuseSurveyWork():
     return
-  if cmd.kind in WaitKinds and not state.inProject and state.project.job != NoJob:
-    state.projectGap.waitFor([cmd])
+  if not state.inProject and state.project.job != NoJob and
+      cmd.kind notin {ckCancelJob, ckRemoveJob}:
+    if cmd.origin == coAgent:
+      state.ignore(cmd, "the project is opening")
+    else:
+      state.projectGap.waitFor([cmd])
     return
   state.notKept = false
   state.applyCommand(cmd)

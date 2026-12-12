@@ -10,17 +10,16 @@
 ##   that it stays open;
 ## - if startup cannot make or open the default project, it keeps the reason and discards
 ##   the commands that were waiting for the project;
-## - a file opened or listed while the start's project is being opened, from the window or an
-##   agent, waits and is opened in that project once it is open, also when the project of the
-##   last run is missing and the default is opened instead; a shot log imported then is the
-##   project's;
-## - an underlay added or changed while that open is held, from the window or an agent, waits
-##   and is kept in the project, also after a reopen; the agent's answer reads as for any
-##   command that waits (no message, not ignored);
+## - a file opened or listed while the start's project is being opened waits and is opened in
+##   that project once it is open, also when the project of the last run is missing and the
+##   default is opened instead; a shot log imported then is the project's; an agent's command
+##   sent then is answered "the project is opening" and is not queued;
+## - an underlay added or changed while that open is held waits and is kept in the project,
+##   also after a reopen; an agent's underlay is not queued;
 ## - a project open that is cancelled while its drive does not answer falls back to the
 ##   default and opens the waiting file in it;
-## - another project asked for while one is being opened is not opened, and the refusal says
-##   to ask again once the other is open.
+## - another project asked for while one is being opened waits, and opens once that open is
+##   answered; an agent's ask is answered "the project is opening" and is not opened.
 ##
 ## A cancelled open used to leave the refusal sentence empty.
 ## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
@@ -29,10 +28,12 @@
 ## with the close arm not opening the default, "Close did not land in the default"; with
 ## `takeOpened` keeping the default as a recent project and the one to reopen, `lastProject`
 ## held its folder. With the default's failure said as any other project's, "Cannot make the
-## default project" was not in the log. With `apply` not holding the commands of
-## `WaitKinds` while a project is being opened, "the file opened in the gap was closed"; with
-## `ckImportShotLog` left out of them, "the shot log imported in the gap was dropped". With
-## `ckUnderlay` left out of them, "the underlay added in the gap was dropped". With
+## default project" was not in the log. With `apply` not holding a command while a project is
+## being opened, "the file opened in the gap was closed" and "the folder added in the gap was
+## dropped". With the door still waiting only for the old set, a project-folder command was
+## ignored as "no project is open" and the agent's answer did not say "the project is
+## opening". With `ckImportShotLog` not held, "the shot log imported in the gap was dropped".
+## With `ckUnderlay` not held, "the underlay added in the gap was dropped". With
 ## `endProjectWork` only forgetting the open, "a cancelled open did not end in the default".
 ## With the refusal saying the project waits, the log did not hold "is not opened: ask again".
 ## With startup answering the queue instead of abandoning it when no project could open,
@@ -239,31 +240,37 @@ proc main*() =
         "Close in the default changed it"
       doAssert st.said("The default project stays open") == 2
       st.finish()
-    block secondOpenRefused:
-      # another project asked for while the default is being opened is not opened, and the
-      # refusal says so
+    block secondOpenWaits:
+      # another project asked for while the default is being opened waits, and opens once
+      # that open is answered. An agent's ask is not queued.
       var st = start(config)
+      st.agentLevel = alKeep
       st.openDefaultProject()
+      st.apply Command(kind: ckOpenProject, projectPath: job, origin: coAgent)
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.said("Job is not opened: ask again once default is open") == 1,
-        $st.log.mapIt(it.text)
+      doAssert st.said("the project is opening") == 1, $st.log.mapIt(it.text)
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
-      doAssert st.project.dir == home, st.project.dir
+      doAssert st.project.dir == canonical(job), st.project.dir
       st.finish()
     block startGapWaits:
-      # A file opened or listed while the start's project open is under way, from the
-      # window or an agent, is opened in the project once its open is answered.
+      # A file opened or listed while the start's project open is under way is opened in the
+      # project once its open is answered. An agent's command is answered "the project is
+      # opening" and is not queued.
       let segy = canonical(fx.oneTraceSegy())
       let listed = fx.dir / "listed"
+      let agentListed = fx.dir / "agent-listed"
       createDir(listed)
+      createDir(agentListed)
       var st = start(config)
       st.openDefaultProject()
       st.apply Command(kind: ckOpen, paths: @[segy])
-      st.apply Command(kind: ckBrowse, paths: @[listed], origin: coAgent)
+      st.apply Command(kind: ckBrowse, paths: @[listed])
+      st.apply Command(kind: ckBrowse, paths: @[agentListed], origin: coAgent)
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
       doAssert st.project.dir == home
       doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
       doAssert st.fileList.folder == canonical(listed), st.fileList.folder
+      doAssert st.said("the project is opening") == 1, $st.log.mapIt(it.text)
       st.finish()
     block removedQueuedProjectOpenReleasesBrowseAndOpen:
       let segy = canonical(fx.oneTraceSegy())
@@ -291,7 +298,7 @@ proc main*() =
       discard st.drainInbox()
       doAssert st.said("the open was cancelled") == refusals + 1,
         "the project open did not take its cancelled ending"
-      st.apply Command(kind: ckBrowse, paths: @[listed], origin: coAgent)
+      st.apply Command(kind: ckBrowse, paths: @[listed])
       st.apply Command(kind: ckOpen, paths: @[segy])
       gate.open()
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
@@ -315,8 +322,8 @@ proc main*() =
       doAssert st.shotTableListed, "the shot log imported in the gap was dropped"
       st.finish()
     block startGapWaitsForAnUnderlay:
-      # An underlay asked while the start's project open is held, from the window or an
-      # agent, waits: it is kept in that project, also after a reopen.
+      # An underlay asked while the start's project open is held waits: it is kept in that
+      # project, also after a reopen. An agent's underlay is not queued.
       let other = fx.dir / "config6"
       let job = canonical(fx.dir / "Underlaid")
       createDir(job)
@@ -342,23 +349,62 @@ proc main*() =
       let answer = parseJson(st.runCommand(Frontend(), $ %*{"kind": "underlay",
         "underlayDo": "add", "underlayFile": theirs}, applied))
       let reply = parseJson(answer["content"][0]["text"].getStr)
-      doAssert applied and not answer{"isError"}.getBool and
-        reply == %*{"command": "underlay", "ignored": false, "messages": []},
-        "the agent's answer for a waiting underlay: " & $answer
+      doAssert applied and answer{"isError"}.getBool and reply{"ignored"}.getBool,
+        "the agent's answer while a project opens: " & $answer
+      doAssert reply{"messages"}.len > 0 and
+        "the project is opening" in reply{"messages"}[0]{"text"}.getStr,
+        "the agent was not told the project is opening: " & $answer
       gate.open()
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
       doAssert st.project.dir == job, st.project.dir
-      doAssert st.project.doc.underlays.mapIt(it.key).sorted == @[mine, theirs],
+      doAssert st.project.doc.underlays.mapIt(it.key).sorted == @[mine],
         "the underlay added in the gap was dropped: " & $st.project.doc.underlays.mapIt(it.key)
       st.finish()
       var again = start(other)
       again.openStartupProject(some(job), coWindow, @[])
       doAssert again.settled(again.inProject and again.jobs.active.len == 0)
-      doAssert again.underlays.len == 2 and again.underlays.find(mine) >= 0 and
-        again.underlays.find(theirs) >= 0, "the underlays did not stay with the project"
+      doAssert again.underlays.len == 1 and again.underlays.find(mine) >= 0,
+        "the underlay did not stay with the project"
       doAssert again.underlays[again.underlays.find(mine)].entry.opacity == 0.4,
         "the opacity asked in the gap was not kept"
       again.finish()
+    block startGapHoldsEveryCommand:
+      # A command the old door did not wait for, sent while the start's project opens, waits
+      # and runs once that open is answered. An agent command sent then is answered "the
+      # project is opening" and is not queued.
+      let other = fx.dir / "config7"
+      let data = canonical(fx.dir / "gap-folder")
+      let agentData = canonical(fx.dir / "agent-folder")
+      createDir(data)
+      createDir(agentData)
+      var gate: Gate
+      gate.close()
+      defer: gate.open()
+      var st = start(other)
+      st.agentLevel = alKeep
+      let blocker = st.jobs.submit(JobSpec(title: "Hold the lane", lane: jlInteractive,
+        cancellable: false), proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}: gate.waitAt(ctx))
+      doAssert waitUntil(st.jobs.info(blocker).get.state == jsRunning), "the lane was not held"
+      doAssert not declared(WaitKinds), "the old waiting set is still named"
+      st.openDefaultProject()
+      st.apply Command(kind: ckProjectFolder, folderAction: faAdd, folderPath: data)
+      var applied = false
+      let answer = parseJson(st.runCommand(Frontend(), $ %*{"kind": "project folder",
+        "folderAction": "add", "folderPath": agentData}, applied))
+      let reply = parseJson(answer["content"][0]["text"].getStr)
+      doAssert applied and answer{"isError"}.getBool and reply{"ignored"}.getBool,
+        "the agent's answer while a project opens: " & $answer
+      doAssert reply{"messages"}.len > 0 and
+        "the project is opening" in reply{"messages"}[0]{"text"}.getStr,
+        "the agent was not told the project is opening: " & $answer
+      gate.open()
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      doAssert st.project.doc.isDataFolder(st.project.folders, data),
+        "the folder added in the gap was dropped"
+      doAssert not st.project.doc.isDataFolder(st.project.folders, agentData),
+        "the agent's folder was applied"
+      st.finish()
     block startGapWaitsThroughAMissingProject:
       # The project of the last run is missing: the file waits for the default project.
       let segy = canonical(fx.oneTraceSegy())

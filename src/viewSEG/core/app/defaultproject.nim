@@ -6,5 +6,5 @@
 
 import lifecycle
 
-export DefaultProjectName, WaitKinds, ProjectGap, keepIn, dir, isDefault, failureWords,
+export DefaultProjectName, ProjectGap, keepIn, dir, isDefault, failureWords,
   browseFirst, waitFor, answered, abandonOpen, takeReady

@@ -8,7 +8,7 @@ proc defaultModuleHidden*(): bool =
 
 proc defaultNamesKept*(): bool =
   ## The names an importer of the default project already had.
-  declared(DefaultProjectName) and declared(WaitKinds) and declared(ProjectGap) and
+  declared(DefaultProjectName) and declared(ProjectGap) and
     declared(keepIn) and declared(dir) and declared(isDefault) and declared(failureWords) and
     declared(browseFirst) and declared(waitFor) and declared(answered) and declared(abandonOpen) and
     declared(takeReady)
