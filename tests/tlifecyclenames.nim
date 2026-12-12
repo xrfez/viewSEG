@@ -24,3 +24,6 @@ proc main*() =
   doAssert surveyLeaveNamesKept(), "a name an importer had is gone"
   doAssert stateLifecycleHidden(), "the lifecycle module is named"
   doAssert stateLifecycleKept(), "a name an importer had is gone"
+
+when isMainModule:
+  main()
