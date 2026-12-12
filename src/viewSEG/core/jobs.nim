@@ -68,8 +68,10 @@
 ## closure is moved to that thread and destroyed there, so it must not share
 ## a `ref` with the UI thread: it is given values and addresses, and the procs
 ## that make it carry `jobMaker`, which refuses a parameter whose type holds a
-## `ref`. A maker that still shares one names it on `{.jobMaker: shares(name).}`,
-## and those names are the one list in `tests/tjobrefs.nim` that only shrinks.
+## `ref` or a closure, a `var` parameter included. A maker that still shares
+## one names that parameter on `{.jobMaker: shares(name).}`; a parameter not
+## named there is refused, and so is a name that holds no `ref`. Those names
+## are the one list in `tests/tjobrefs.nim` that only shrinks.
 ## Work that hands
 ## objects to the UI thread calls `clearCycleRoots` before it posts them; the
 ## runner calls it after every job (`core/threads`, "Handing objects to
@@ -349,8 +351,9 @@ macro jobMaker*(def: untyped): untyped =
   ## Marks a proc that makes a job's work (returns a `JobWork`) and refuses, at compile
   ## time, a parameter whose type holds a `ref` or a closure anywhere: itself, an object's
   ## or a tuple's field, a seq's, an array's or an `Option`'s element, a distinct type's
-  ## base. The work runs on another thread and is dropped there, so a `ref` that it and the
-  ## UI thread both hold is counted on two threads at once. A job is given values and
+  ## base, a `var` parameter included. The work runs on another thread and is dropped there,
+  ## so a `ref` that it and the UI thread both hold is counted on two threads at once. A job
+  ## is given values and
   ## addresses: the maker takes a `ptr` (`addr x[]`) and the submitter pins `x` (`holdRef`)
   ## until the work is back. A `ptr` is not walked. The error names the parameter and where
   ## in its type the `ref` is. Every maker under `src/` carries it (`tests/tjobrefs.nim`).
