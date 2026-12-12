@@ -967,9 +967,8 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
   ## The match ends: the panels it paused read their file again, and what it
   ## did, or why it did nothing, is kept for the import's end (once its files
   ## are on the map: `finishImport`). A file joined keeps what it was joined
-  ## with (its records are checked against that survey); its positions are
-  ## read again from its keys when the join changed some trace's keys or
-  ## applied station moves. A cancelled or failed import takes
+  ## with (its records are checked against that survey); its positions are read
+  ## again if the join changed keys or moved stations. A cancelled or failed import takes
   ## off the map what it put there, and stops the loads it started.
   template j: untyped = state.survey.joining
   state.resumeReaders()
@@ -1048,12 +1047,9 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
   if j.loads.len == 0: state.finishImport()
 
 proc takeJoinPlan*(state: var AppState; m: sink Msg) =
-  ## The survey files read and what joining them does: when it changes some
-  ## trace's keys, or station moves or moved bases wait for the file, the
-  ## readers of the file let go of it and the join's second job
-  ## (`joinApplyWork`, the file to itself) does it; else it ends here. A
-  ## carried rematch that matches no trace ends here too, and the moves that
-  ## wait are queued on their own.
+  ## The survey files read and what joining them does: when it changes keys or
+  ## station moves wait, the readers let go of the file and `joinApplyWork` does
+  ## it; else (or a carried rematch matching no trace) it ends here.
   template j: untyped = state.survey.joining
   if m.job != j.job or j.step != jpReading: return # (a join no longer wanted)
   let i = state.findSession(m.planSession)
