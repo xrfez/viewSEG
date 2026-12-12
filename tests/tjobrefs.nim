@@ -174,7 +174,7 @@ proc varWork(n: var int): JobWork {.jobMaker.} =
   # Every `holdRef` call under `src/`: its file, what it pins, and that object's types
   # (read by hand: a new pin names its types here).
   PinnedRefs = [
-    ("core/state.nim", "pin", ""), # the forwarder to the survey's `holdRef`
+    ("core/flows/base.nim", "pin", ""), # the forwarder to the survey's `holdRef`
     ("core/state.nim", "calls.join", "JoinedSurvey"),
     ("core/state.nim", "sink", "ShotLogSink"),
     ("core/state.nim", "w.sink", "ShotLogSink"),
