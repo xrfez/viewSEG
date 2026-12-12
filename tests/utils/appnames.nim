@@ -1,7 +1,9 @@
-## What an importer of the window frontend can name of the start-up module.
+## What an importer of the window frontend can name of the start-up module and
+## of the test input.
 ## A separate module so its scope is that import alone.
 
 import viewSEG/ui/imgui/app
+from viewSEG/core/geometry import vec2
 
 proc startupModuleHidden*(): bool =
   ## The module name is not passed on (`startup.writeFailureLog` must not compile).
@@ -30,3 +32,27 @@ proc startupNamesKept*(): bool =
       discard f.reason
       discard f.text
       discard f.logFile)
+
+proc simModuleHidden*(): bool =
+  ## The test-input module and what it keeps from the frontend's importers stay
+  ## unnamed: its part object, its queue routine and the module itself.
+  not declared(siminput) and not declared(SimInput) and not declared(deliverInput) and
+    not compiles(siminput.deliverInput)
+
+proc simNamesKept*(): bool =
+  ## The keys and modifiers a test presses, and the six procs that queue test
+  ## input on a frame, as an importer of the frontend named them.
+  declared(SimKey) and declared(skEquals) and declared(skF2) and declared(SimMod) and
+    declared(smCtrl) and declared(smShift) and declared(smAlt) and
+    compiles(block:
+      let f = FrameInfo()
+      f.moveMouse(vec2(1, 2))
+      f.pressMouse(vec2(1, 2), true)
+      f.pressMouse(vec2(1, 2), false, 3)
+      f.scrollWheel(vec2(1, 2), 1)
+      f.scrollWheel(vec2(1, 2), 1, -1)
+      f.pressKey(skEnter, true)
+      f.pressKey(skZ, true, {smCtrl, smShift})
+      f.typeText("t")
+      f.dropPaths(["p"])
+      f.dropPaths(@["p"], vec2(1, 2)))

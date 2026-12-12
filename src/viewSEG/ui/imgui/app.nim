@@ -73,13 +73,14 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   placement, references,
   recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
-import lookstate, mainwindow, startup
+import lookstate, mainwindow, siminput, startup
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
 export failureLogName, StartupStep, StartupFailure, FailureHook, failureText,
   InstanceLockName, AlreadyRunningText, InstanceClaim, claimInstance, releaseInstance,
   sayAlreadyRunning
+export SimKey, SimMod
 export ThemeChoice, theme, messages, ImguiCheck, tracepanel, mapwindow, AppWindow, DialogKind,
   SpectraUi, readoutOf
 
@@ -109,12 +110,6 @@ const
 var stopAsked: Atomic[bool] ## Ctrl+C was pressed in the console (`RunOptions.tray`)
 
 type
-  QueuedInput = object
-    ## A test event waiting for a frame. `owned` is an index into `Ui.typed`
-    ## when the event's text points there; -1 otherwise. The pointer is filled
-    ## in at delivery, so a later `typed.add` cannot dangle it.
-    ev: SDL_Event
-    owned: int
   Ui = object
     ## The frontend's own state between frames.
     window: ptr SDL_Window
@@ -166,7 +161,6 @@ type
     noticed: int                               ## the core's notices taken so far (serials)
     shownNotices: seq[(Notice, float64)]       ## notices on screen, and since when
     pick: Pick                                 ## under the mouse in the plot last frame: the readout
-    typed: seq[string]                         ## text events pushed by `typeText`, kept until the end
     logView: LogView
     askSeen: string                            ## the newest ask the Messages window was shown for
     echoed: int                                ## the core log's entries echoed to stdout so far
@@ -197,13 +191,7 @@ type
     trayAsked: bool ## the session bus was asked about a tray since then
     inTray: bool ## the main window is hidden in the tray
     trayHides: int ## times it was hidden there (tests)
-    pendingInput: seq[QueuedInput]
-      ## test input left this frame (`moveMouse`, `pressMouse`, `scrollWheel`,
-      ## `pressKey`, `typeText`, `dropPaths`). Delivered through one button
-      ## change a frame, so a press and a release left together are each seen,
-      ## and a key released after the click is not seen before it
-    pressHeld: bool ## a test press waits for the window under the pointer (`deliverInput`)
-    pressHeldSince: MonoTime
+    sim: SimInput ## test input waiting for a frame (`moveMouse`, `typeText` and the others)
 
   FrameInfo* = object
     ## What a frame hook sees. The hook runs after the main window is drawn and
@@ -219,16 +207,6 @@ type
   DialogHook* = proc (kind: DialogKind; location: string): seq[string] {.closure.}
     ## Stands for the system's file dialogs (tests): given the dialog asked
     ## for and where it starts, the paths chosen; none for a cancel.
-
-  SimKey* = enum
-    ## Keys a test can press (`pressKey`).
-    skEquals, skMinus, skKeypadPlus, skKeypadMinus, skLeft, skRight, skUp, skDown,
-    skBackspace, skZero, skEscape, skEnter, skCtrl, skShift, skAlt, skTab, skHome, skEnd,
-    skPageUp, skPageDown, skW, skG, skR, skK, skZ, skLeftBracket, skRightBracket, skM, skY, skP, skF,
-    skF1, skE, skQ, skF2
-
-  SimMod* = enum
-    smCtrl, smShift, smAlt
 
   RunOptions* = object
     maxFrames*: int            ## stop after this many frames; 0 runs until the window closes
@@ -537,133 +515,29 @@ proc trayProblem*(frame: FrameInfo): string =
   ## Why the tray icon could not be shown; "" when it could or was not asked.
   frame.ui.trayProblem
 
-const PressHoldLimit = initDuration(milliseconds = 500)
-  ## The longest a test press waits for the window under the pointer.
-
-func holds(v: ptr ImGuiViewport; p: ImVec2_c): bool =
-  p.x >= v.Pos.x and p.y >= v.Pos.y and p.x < v.Pos.x + v.Size.x and p.y < v.Pos.y + v.Size.y
-
-proc viewportUnder(p: ImVec2_c): ptr ImGuiViewport =
-  ## The viewport that takes input at `p` (desktop coordinates): the last made of those that
-  ## hold it, as a popup's own window lies over the one it opened from; the main one otherwise.
-  result = igGetMainViewport()
-  let all = igGetPlatformIO_Nil().Viewports
-  for i in 0 ..< all.Size.int:
-    let v = cast[ptr UncheckedArray[ptr ImGuiViewport]](all.Data)[i]
-    if (v.Flags and ImGui_ViewportFlags_NoInputs.cint) == 0 and v.holds(p): result = v
-
-proc pointerSettled(ev: SDL_Event): bool =
-  ## The window Dear ImGui takes for the one under the pointer is the one under the press
-  ## `ev`. With viewports the SDL backend learns that window from the system's enter event,
-  ## which a warped pointer gets a frame or more after a test's own events: a press sent before
-  ## it lands in the window the pointer left, outside every item there, and closes the open
-  ## popups (a submenu in a window of its own, say). A real pointer enters a window before it
-  ## can press in it.
-  let io = igGetIO_Nil()
-  if (io.ConfigFlags and ImGui_ConfigFlags_ViewportsEnable.cint) == 0 or
-      (io.BackendFlags and ImGui_BackendFlags_HasMouseHoveredViewport.cint) == 0:
-    return true
-  let main = igGetMainViewport()
-  let reported = igFindViewportByID(io.MouseHoveredViewport)
-  if reported != nil and (reported.Flags and ImGui_ViewportFlags_NoInputs.cint) != 0:
-    return true # ignored by Dear ImGui, which then finds the window itself
-  reported == viewportUnder(ImVec2_c(x: main.Pos.x + ev.button.x, y: main.Pos.y + ev.button.y))
-
-proc deliverInput(ui: var Ui) =
-  ## Hands the window the input a test queued, through one button change.
-  ## A press and a release left in the same frame are each seen by a frame:
-  ## together, the release cancels the press and the click is lost. Nothing
-  ## after that button is handed over this frame, so a key released after the
-  ## click is still held when the click is taken. A press waits (at most
-  ## `PressHoldLimit`) until the window under the pointer is known (`pointerSettled`).
-  var n = 0
-  var sent = false
-  while n < ui.pendingInput.len:
-    if sent: break
-    if ui.pendingInput[n].ev.type_field == SDL_EVENT_MOUSE_BUTTON_DOWN.uint32 and
-        not pointerSettled(ui.pendingInput[n].ev):
-      let now = getMonoTime()
-      if not ui.pressHeld:
-        ui.pressHeld = true
-        ui.pressHeldSince = now
-      if now - ui.pressHeldSince < PressHoldLimit: break
-    var ev = ui.pendingInput[n].ev
-    let owned = ui.pendingInput[n].owned
-    if owned >= 0:
-      let s = ui.typed[owned].cstring
-      if ev.type_field == SDL_EVENT_TEXT_INPUT.uint32: ev.text.text = s
-      elif ev.type_field == SDL_EVENT_DROP_FILE.uint32: ev.drop.data = s
-    discard SDL_PushEvent(addr ev)
-    let kind = ev.type_field
-    inc n
-    if kind == SDL_EVENT_MOUSE_BUTTON_DOWN.uint32: ui.pressHeld = false
-    if kind == SDL_EVENT_MOUSE_BUTTON_DOWN.uint32 or
-        kind == SDL_EVENT_MOUSE_BUTTON_UP.uint32:
-      sent = true
-  if n > 0: ui.pendingInput.delete(0 ..< n)
-
 proc moveMouse*(frame: FrameInfo; at: Vec2) =
   ## Moves the mouse pointer to `at` (framebuffer pixels from the window's
   ## top-left corner), as the user would; the UI sees it from the next frame.
   ## For tests: press with `pressMouse` a frame or two later.
-  let w = frame.ui.window
-  let density = SDL_GetWindowPixelDensity(w)
-  let (x, y) = (at.x / density, at.y / density)
-  SDL_WarpMouseInWindow(w, x, y) # gives the window the mouse focus
-  var ev: SDL_Event
-  ev.motion = SDL_MouseMotionEvent(type_field: SDL_EVENT_MOUSE_MOTION,
-    windowID: SDL_GetWindowID(w), x: x, y: y)
-  frame.ui.pendingInput.add QueuedInput(ev: ev, owned: -1)
+  frame.ui.sim.moveMouse(frame.ui.window, at)
 
 proc pressMouse*(frame: FrameInfo; at: Vec2; down: bool; button = 1) =
   ## Presses (`down`) or releases a mouse button (1 left, 2 middle, 3 right)
   ## at `at`, where `moveMouse` put the pointer. For tests. A press and a
   ## release left in one frame are delivered on two frames (`deliverInput`).
-  let w = frame.ui.window
-  let density = SDL_GetWindowPixelDensity(w)
-  let (x, y) = (at.x / density, at.y / density)
-  var ev: SDL_Event
-  ev.button = SDL_MouseButtonEvent(type_field: (if down: SDL_EVENT_MOUSE_BUTTON_DOWN
-    else: SDL_EVENT_MOUSE_BUTTON_UP), windowID: SDL_GetWindowID(w), button: uint8(button),
-    down: down, clicks: 1, x: x, y: y)
-  frame.ui.pendingInput.add QueuedInput(ev: ev, owned: -1)
+  frame.ui.sim.pressMouse(frame.ui.window, at, down, button)
 
 proc scrollWheel*(frame: FrameInfo; at: Vec2; notches: float32; sideways = 0'f32) =
   ## Turns the mouse wheel by `notches` (up is positive) and sideways
   ## (right is positive) with the pointer at `at`. For tests; modifiers come
   ## from the last `pressKey`.
-  let w = frame.ui.window
-  let density = SDL_GetWindowPixelDensity(w)
-  var ev: SDL_Event
-  ev.wheel = SDL_MouseWheelEvent(type_field: SDL_EVENT_MOUSE_WHEEL, windowID: SDL_GetWindowID(w),
-    x: sideways, y: notches, direction: SDL_MOUSEWHEEL_NORMAL, mouse_x: at.x / density,
-    mouse_y: at.y / density, integer_x: int32(sideways), integer_y: int32(notches))
-  frame.ui.pendingInput.add QueuedInput(ev: ev, owned: -1)
+  frame.ui.sim.scrollWheel(frame.ui.window, at, notches, sideways)
 
 proc pressKey*(frame: FrameInfo; key: SimKey; down: bool; mods: set[SimMod] = {}) =
   ## Presses (`down`) or releases `key` with `mods` held, as the keyboard
   ## would. For tests. Queued with the pointer, so a key released after a
   ## click is still held when the click is taken.
-  const scancodes: array[SimKey, SDL_Scancode] = [SDL_SCANCODE_EQUALS, SDL_SCANCODE_MINUS,
-    SDL_SCANCODE_KP_PLUS, SDL_SCANCODE_KP_MINUS, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
-    SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_0,
-    SDL_SCANCODE_ESCAPE, SDL_SCANCODE_RETURN, SDL_SCANCODE_LCTRL, SDL_SCANCODE_LSHIFT,
-    SDL_SCANCODE_LALT, SDL_SCANCODE_TAB, SDL_SCANCODE_HOME, SDL_SCANCODE_END,
-    SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN, SDL_SCANCODE_W, SDL_SCANCODE_G, SDL_SCANCODE_R,
-    SDL_SCANCODE_K, SDL_SCANCODE_Z, SDL_SCANCODE_LEFTBRACKET, SDL_SCANCODE_RIGHTBRACKET,
-    SDL_SCANCODE_M, SDL_SCANCODE_Y, SDL_SCANCODE_P, SDL_SCANCODE_F, SDL_SCANCODE_F1,
-    SDL_SCANCODE_E, SDL_SCANCODE_Q, SDL_SCANCODE_F2]
-  var m = 0'u16
-  if smCtrl in mods: m = m or uint16(SDL_KMOD_LCTRL)
-  if smShift in mods: m = m or uint16(SDL_KMOD_LSHIFT)
-  if smAlt in mods: m = m or uint16(SDL_KMOD_LALT)
-  let w = frame.ui.window
-  var ev: SDL_Event
-  ev.key = SDL_KeyboardEvent(type_field: (if down: SDL_EVENT_KEY_DOWN else: SDL_EVENT_KEY_UP),
-    windowID: SDL_GetWindowID(w), scancode: scancodes[key],
-    key: SDL_GetKeyFromScancode(scancodes[key], SDL_Keymod(m), true), mod_field: SDL_Keymod(m),
-    down: down)
-  frame.ui.pendingInput.add QueuedInput(ev: ev, owned: -1)
+  frame.ui.sim.pressKey(frame.ui.window, key, down, mods)
 
 proc resizeWindow*(frame: FrameInfo; width, height: int) =
   ## Gives the main window a new size in window coordinates, as the user
@@ -679,29 +553,13 @@ proc windowSize*(frame: FrameInfo): (int, int) =
 proc typeText*(frame: FrameInfo; text: string) =
   ## Types `text` into the item that has the keyboard, as text input
   ## would. For tests.
-  let w = frame.ui.window
-  frame.ui.typed.add text # the event points at it, filled in at delivery
-  var ev: SDL_Event
-  ev.text = SDL_TextInputEvent(type_field: SDL_EVENT_TEXT_INPUT, windowID: SDL_GetWindowID(w))
-  frame.ui.pendingInput.add QueuedInput(ev: ev, owned: frame.ui.typed.high)
+  frame.ui.sim.typeText(frame.ui.window, text)
 
 proc dropPaths*(frame: FrameInfo; paths: openArray[string]; at = vec2(-1, -1)) =
   ## Drops `paths` (files or folders) on the main window, as a file manager
   ## would, with the pointer at `at` (framebuffer pixels from the window's top-left
   ## corner, as `moveMouse` takes them; the default is nowhere on the window). For tests.
-  let w = frame.ui.window
-  let density = SDL_GetWindowPixelDensity(w)
-  let (x, y) = (at.x / density, at.y / density)
-  var ev: SDL_Event
-  ev.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_BEGIN, windowID: SDL_GetWindowID(w))
-  frame.ui.pendingInput.add QueuedInput(ev: ev, owned: -1)
-  for p in paths:
-    frame.ui.typed.add p # the event points at it, filled in at delivery
-    ev.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_FILE, windowID: SDL_GetWindowID(w),
-      x: x, y: y)
-    frame.ui.pendingInput.add QueuedInput(ev: ev, owned: frame.ui.typed.high)
-  ev.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_COMPLETE, windowID: SDL_GetWindowID(w))
-  frame.ui.pendingInput.add QueuedInput(ev: ev, owned: -1)
+  frame.ui.sim.dropPaths(frame.ui.window, paths, at)
 
 proc typing*(frame: FrameInfo): bool =
   ## Whether a text box has the keyboard (for tests).
@@ -2423,7 +2281,7 @@ proc run*(opts = RunOptions()): int =
     n
   while ui.running:
     if frameSleep > 0: sleep frameSleep
-    ui.deliverInput()
+    ui.sim.deliverInput()
     when FrameWatchdogOn:
       ui.dog.beginFrame()
     ui.mark "events"
