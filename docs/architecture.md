@@ -157,8 +157,8 @@ there too: it drops the survey copies no layer uses and keeps the rest (`keepSur
 none of its names: each was private to `core/state`, so no window, agent or view code named
 one. Of the survey, `core/state` still holds the join (`startJoin`, `endJoin`,
 `takeJoinPlan`, `takeJoined`, the join command, and the readers a join pauses and resumes)
-and `clearSurvey` with `dropKeys`: a join's end shows files again through `base` but follows
-the map (`followMap`) and queues an open file's station moves (`enqueueMoves`), its start
+and `clearSurvey` with `dropKeys`: a join calls code still in `core/state`, which follows the
+map (`followMap`) and queues an open file's station moves (`enqueueMoves`), its start
 asks whether a survey file names no datum (`knownDatumless`), and a cleared survey reopens the
 open files without their keys; those are still in `core/state`.
 
