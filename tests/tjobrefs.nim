@@ -31,11 +31,13 @@
 ## - every routine under `src/` that returns a `JobWork` carries `{.jobMaker.}`, but for
 ##   `NotMakers`; the ones marked `shares(name)` name the same parameters as
 ##   `SharedRefRows`, a list that only shrinks;
-## - no closure literal is handed to `submit` but as `ClosureSubmits` counts, file by file;
+## - no closure is handed to `submit` (a literal, or a name bound to one) but as
+##   `ClosureSubmits` counts, file by file;
 ## - every `holdRef` call is in `PinnedRefs` with the types it pins, and each pinned sink
 ##   (`PinnedSinks`) is `{.acyclic.}` on its object type, or is in `CyclicSinks`.
 ## It cannot see a routine whose head does not say `): JobWork` (a type alias), a closure
-## stored first and submitted after, or a pin's types other than as `PinnedRefs` names them.
+## stored in a field or a seq, passed through another proc, or renamed by anything but a
+## bare name (`let v = w`), or a pin's types other than as `PinnedRefs` names them.
 ## Seen to fail, each removed alone: the unmarked makers' list, `bare_maker` ("`aWork` is
 ## new on the routines that return a JobWork"); the `shares` list, `shared_maker`; the
 ## submit count, `closure_submitted`; the pin list, `unnamed_pin`; the acyclic check,
@@ -268,12 +270,70 @@ func callArgs(text: string; at: int): string =
       if depth == 0: return text[at + 1 ..< i]
   ""
 
+func identBefore(text: string; at: int): string =
+  ## The identifier ending just before `at`, whitespace skipped, or "".
+  var i = at - 1
+  while i >= 0 and text[i] in {' ', '\t', '\n', '\r'}: dec i
+  var start = i
+  while start >= 0 and (text[start].isAlphaNumeric or text[start] == '_'): dec start
+  if start == i: "" else: text[start + 1 .. i]
+
+func isWord(text, word: string; at: int): bool =
+  let before = at == 0 or not (text[at - 1].isAlphaNumeric or text[at - 1] == '_')
+  let after = at + word.len
+  before and (after >= text.len or not (text[after].isAlphaNumeric or text[after] == '_'))
+
+func hasWord(text, word: string): bool =
+  var at = text.find(word)
+  while at >= 0:
+    if isWord(text, word, at): return true
+    at = text.find(word, at + 1)
+
+func closureNames(text: string): seq[string] =
+  ## Names bound to a closure literal (`let w = proc (`), and bare renames of those
+  ## (`let v = w`). Not a field, a seq, another proc, or `let v = if c: w else: nil`.
+  var at = 0
+  while at < text.len:
+    var hit = text.find("proc(", at)
+    let spaced = text.find("proc (", at)
+    if spaced >= 0 and (hit < 0 or spaced < hit): hit = spaced
+    if hit < 0: break
+    var i = hit - 1
+    while i >= 0 and text[i] in {' ', '\t', '\n', '\r'}: dec i
+    if i >= 0 and text[i] == '=':
+      let name = identBefore(text, i)
+      if name.len > 0 and name != "result" and name notin result: result.add name
+    at = hit + 4
+  var grew = true
+  while grew:
+    grew = false
+    for line in text.splitLines:
+      var s = line.codeOf.strip
+      for word in ["let ", "var ", "const "]:
+        if s.startsWith(word): s = s[word.len .. ^1].strip
+      let eq = s.find('=')
+      if eq < 1: continue
+      let left = s[0 ..< eq].strip
+      let right = s[eq + 1 .. ^1].strip
+      if left.len == 0 or left in result or right notin result: continue
+      if not left.allIt(it.isAlphaNumeric or it == '_') : continue
+      if not right.allIt(it.isAlphaNumeric or it == '_') : continue
+      result.add left
+      grew = true
+
 func closureSubmits(text: string): int =
-  ## How many calls of `submit` in `text` are handed a closure literal (`proc (`).
+  ## How many calls of `submit` in `text` are handed a closure: a literal (`proc (`)
+  ## or a name `closureNames` bound. A closure in a field, a seq, or another proc,
+  ## or renamed by anything but a bare name, is not seen.
+  let bound = closureNames(text)
   var at = text.find("submit(")
   while at >= 0:
     let args = callArgs(text, at + "submit".len)
-    if "proc (" in args or "proc(" in args: inc result
+    var handed = "proc (" in args or "proc(" in args
+    if not handed:
+      for n in bound:
+        if args.hasWord(n): handed = true
+    if handed: inc result
     at = text.find("submit(", at + 1)
 
 func pins(text: string): seq[string] =
@@ -367,7 +427,7 @@ func submitProblems(files: openArray[(string, string)]): seq[string] =
     for (f, count) in ClosureSubmits:
       if f == file: listed = count
     if n != listed:
-      result.add file & ": hands " & $n & " closure literal(s) to `submit`, " & $listed &
+      result.add file & ": hands " & $n & " closure(s) to `submit`, " & $listed &
         " listed in ClosureSubmits (which only shrinks: make the work in a maker)"
 
 func pinProblems(files: openArray[(string, string)]): seq[string] =
@@ -502,8 +562,19 @@ proc main*() =
     let literal = "  id = jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =\n    discard)\n"
     doAssert closureSubmits(literal) == 1
     doAssert closureSubmits("  id = jobs.submit(spec, aWork(x))\n") == 0
+    let bound = "  let w = proc (ctx: JobContext) {.gcsafe.} =\n    discard\n" &
+      "  id = jobs.submit(spec, w)\n"
+    doAssert closureSubmits(bound) == 1
+    let renamed = "  let w = proc (ctx: JobContext) {.gcsafe.} =\n    discard\n" &
+      "  let v = w\n  id = jobs.submit(spec, v)\n"
+    doAssert closureSubmits(renamed) == 1
+    let hidden = "  let w = proc (ctx: JobContext) {.gcsafe.} =\n    discard\n" &
+      "  let v = if true: w else: nil\n  id = jobs.submit(spec, v)\n"
+    doAssert closureSubmits(hidden) == 0
     let found = submitProblems([("ui/x.nim", literal)])
-    doAssert found.anyIt("ui/x.nim: hands 1 closure literal(s)" in it), $found
+    doAssert found.anyIt("ui/x.nim: hands 1 closure(s)" in it), $found
+    let held = submitProblems([("ui/y.nim", bound)])
+    doAssert held.anyIt("ui/y.nim: hands 1 closure(s)" in it), $held
 
   block unnamed_pin:
     doAssert pins("  st.holdRef(id, fresh)\n  for p in [a, b]: st.holdRef(job, p)\n") ==
