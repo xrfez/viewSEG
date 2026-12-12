@@ -11,7 +11,9 @@
 ## `ui/imgui/app.nim`, `uievents.nim` and `uicontent.nim`, and by nothing under tests/,
 ## tools/ or remote/. Seen to fail: with `import ../../ui/imgui/uistate` planted in
 ## `src/viewSEG/ui/imgui/x.nim` or `import viewSEG/ui/imgui/uistate` in a test,
-## `uistateOnlyFromWiring` names it.
+## `uistateOnlyFromWiring` names it. A `{.pragma.}` after the module name is not part of
+## the name: with `import uistate {.all.}` planted in `ui/imgui/lookstate.nim` (the scanner
+## used to keep the pragma, so that plant passed), `uistateOnlyFromWiring` names it.
 ##
 ## And no file under src/, tests/ or tools/ imports `std/re`, `std/nre` or
 ## `std/pcre`: they load libpcre (PCRE1) at run time, which newer Linux
@@ -42,7 +44,8 @@ const
 
 proc imports(text: string): seq[string] =
   ## The module paths named by the import/from/include statements in `text`,
-  ## including bracketed and multi-line lists.
+  ## including bracketed and multi-line lists. A `{.pragma.}` after a module name
+  ## is not part of the path.
   var inList = false
   for raw in text.splitLines:
     let line = raw.split('#')[0].strip
@@ -59,8 +62,12 @@ proc imports(text: string): seq[string] =
       inList = false
       continue
     for part in body.multiReplace(("[", ","), ("]", ","), ("\"", "")).split(','):
-      # `x as y`, `x except y`, `x / y` and `pkg/x` name the same module as `x`
-      var name = part.split(" as ")[0].split(" except ")[0].replace(" ", "")
+      # `x as y`, `x except y`, `x / y` and `pkg/x` name the same module as `x`.
+      # `{.pragma.}` after a name (`import uistate {.all.}`) is not part of the name.
+      var name = part.split(" as ")[0].split(" except ")[0]
+      let brace = name.find('{')
+      if brace >= 0: name.setLen(brace)
+      name = name.replace(" ", "")
       if name.startsWith("pkg/"): name = name[4..^1]
       if name.len > 0: result.add name
     inList = line.endsWith(",") or ('[' in line and ']' notin line)
@@ -208,6 +215,10 @@ proc main*() =
         "import std/os, ../ui/imgui/[a, uistate]\n").len == 1
     doAssert uistateUsers("tools/x.nim", "from viewSEG/ui/imgui/uistate import Ui\n").len == 1
     doAssert uistateUsers("src/viewSEG/ui/imgui/lookstate.nim", "import uistate\n").len == 1
+    doAssert uistateUsers("src/viewSEG/ui/imgui/lookstate.nim", "import uistate {.all.}\n").len == 1
+    doAssert uistateUsers("src/viewSEG/ui/imgui/x.nim", "import ./uistate {.all.}\n").len == 1
+    doAssert uistateUsers("src/viewSEG/ui/imgui/x.nim", "import a, uistate {.all.}\n").len == 1
+    doAssert uistateUsers(app, "import uistate {.all.}\n").len == 0
     doAssert uistateUsers(app, "import uistate, uievents\n").len == 0
     doAssert uistateUsers("src/viewSEG/ui/imgui/uievents.nim", "import uistate\n").len == 0
     doAssert uistateUsers("src/viewSEG/ui/imgui/uicontent.nim", "import uistate\n").len == 0
