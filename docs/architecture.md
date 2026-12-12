@@ -91,7 +91,9 @@ list sync, the reference archive, correlation and the reference index ask, the o
 remembered files, treats and their pending parts, the folder copy's words, and a path made
 canonical, including whether it names a seismic file already open or listed. It also reads
 which gather a trace is in, the record a trace belongs to, the pilot a rule takes from a
-record, and the edits of the file at a path.
+record, and the edits of the file at a path; and what a panel's gather leaves out: the trace
+rules in effect, the traces a panel shows, the effective edits kept for it, the killed traces
+and those the record's template does not list (`hiddenOf`).
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow
@@ -126,9 +128,16 @@ a list of problems logged; the settings in effect and those kept; an edit made o
 effect and on what a save writes, with the step kept for undo; a path of the file list that
 could not be shown; the pins that keep a job's survey and refs alive; and the edits a
 remembered file may have that nothing proves are its own, said and listed once (`offer`,
-which the file memory and the survey flow both call). Its templates `change` and
+which the file memory and the survey flow both call). It also holds a record shown: `show`
+points a panel at a gather of an open file, `newSource` tells the panel's reader what to read
+now (`reader` starts it when first needed), `followAux` keeps the Aux window's panel on the
+Seismic window's record, and `templatePending` says whether a panel waits for the template
+check before it is read. That one is a read, here because it reads both the template's
+traces (`core/reads/files`) and whether a template is there (`core/reads/survey`), and a read
+imports no other read. Its templates `change` and
 `commitKept` expand in `core/state`. `core/state` passes on `report`,
-`holdGeometry` and `holdRef`, and no other name of the module. `report` is called by
+`holdGeometry` and `holdRef`, and no other name of the module: the show group was private
+to `core/state`. `report` is called by
 window and agent code (`ui/imgui/app`, `ui/imgui/lookstate`, `ui/imgui/crschooser`,
 `remote/control`) and by `core/agentask`. `holdGeometry` is called by `core/qualityjobs`
 and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow`, and
@@ -148,9 +157,10 @@ there too: it drops the survey copies no layer uses and keeps the rest (`keepSur
 none of its names: each was private to `core/state`, so no window, agent or view code named
 one. Of the survey, `core/state` still holds the join (`startJoin`, `endJoin`,
 `takeJoinPlan`, `takeJoined`, the join command, and the readers a join pauses and resumes)
-and `clearSurvey` with `dropKeys`: a join's end shows files again and follows the map, and a
-cleared survey reopens the open files without their keys, and the writers of the files and
-the map are still in `core/state`.
+and `clearSurvey` with `dropKeys`: a join's end shows files again through `base` but follows
+the map (`followMap`) and queues an open file's station moves (`enqueueMoves`), its start
+asks whether a survey file names no datum (`knownDatumless`), and a cleared survey reopens the
+open files without their keys; those are still in `core/state`.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
