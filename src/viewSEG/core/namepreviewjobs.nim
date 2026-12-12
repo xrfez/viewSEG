@@ -35,7 +35,7 @@ func vendorPreviewSpec*(name, path: string): JobSpec =
 proc vendorPreviewWork*(file: ptr SeismicFile; facts: SignatureFacts;
     edits: FileEdits; dropKilled: bool; fields: seq[string];
         vendors: VendorRegistry; key: string;
-    sink: VendorPreview; rules = TraceRules()): JobWork =
+    sink: VendorPreview; rules = TraceRules()): JobWork {.jobMaker: shares.} =
   ## Reads `fields` of `file` (which stays open until the job ends) as the output run does,
   ## on a job thread. `sink` is set when it finishes; a cancel leaves it unset, and so
   ## does a file of more than `PreviewTraceLimit` traces (the example keeps its sample values).

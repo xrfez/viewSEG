@@ -11,7 +11,7 @@ const
   ExportChanged* = "The job counts changed while they were being written. Export again."
   ExportNoCounts* = "No job counts yet: nothing was written."
 
-proc jobCountsCsv*(dbPath, dest, head: string; ask: CountAsk): JobWork =
+proc jobCountsCsv*(dbPath, dest, head: string; ask: CountAsk): JobWork {.jobMaker.} =
   ## The work of a job that writes `head` (comment lines), `csvHeader` and a `csvLine` for
   ## every row of `ask`'s side, rows, sort and component to `dest`. It fails, leaving `dest`
   ## as it was, when there are no counts or the revision changes between two pages.

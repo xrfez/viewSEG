@@ -182,7 +182,7 @@ proc openCached(path: string; ctx: JobContext; to: Poster; cache: string; budget
       ctx.checkCancelled()
 
 proc openWork*(path: string; to: Poster; cache = "";
-    cacheBudget = DefaultIndexCacheBudget; whole = false; choice = OpenChoice()): JobWork =
+    cacheBudget = DefaultIndexCacheBudget; whole = false; choice = OpenChoice()): JobWork {.jobMaker.} =
   ## The work of a job that opens `path` and posts its session (`mkOpened`).
   ## With a `cache` file (`indexCacheFile`), a current cache is read instead
   ## of walking the file, and a file that had none gets one. A cancel asked
@@ -200,7 +200,7 @@ proc openWork*(path: string; to: Poster; cache = "";
 const WarmChunk = 256 ## traces per read when a prepared file's first view is read
 
 proc prepareWork*(path: string; to: Poster; cache: string; positions: Slice[int];
-    stride: int; samples: Slice[int]; cacheBudget = DefaultIndexCacheBudget): JobWork =
+    stride: int; samples: Slice[int]; cacheBudget = DefaultIndexCacheBudget): JobWork {.jobMaker.} =
   ## The work of a background job that prepares `path`, the file the user
   ## is likely to step to next: opens it (through the index cache, which a
   ## walk fills), then reads the samples of its first view, as the plot
@@ -241,7 +241,7 @@ proc prepareWork*(path: string; to: Poster; cache: string; positions: Slice[int]
     to.post Msg(job: ctx.id, kind: mkOpened, session: move s)
 
 proc traceHeadersWork*(file: ptr SeismicFile; path: string; size: int64; index: int;
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that reads trace `index` of open file `file` (at
   ## `path`, `size` bytes when it was opened): its keys and the fields of its
   ## headers, read from the file's map (`mkTraceRead`). A drive that does
@@ -331,7 +331,7 @@ proc ownRowsOf*(file: ptr SeismicFile; path: string; traces: Slice[int]; how: Ow
     rows[i] = OwnHeader(rcvX: k.rcvX, rcvY: k.rcvY, srcX: k.srcX, srcY: k.srcY)
 
 proc ownPositionWork*(file: ptr SeismicFile; path: string; session: SessionId; index: int;
-    choice: OpenChoice; cache: string; to: Poster; limit = OwnReadLimit): JobWork =
+    choice: OpenChoice; cache: string; to: Poster; limit = OwnReadLimit): JobWork {.jobMaker.} =
   ## The work of a job that reads the receiver position trace `index` of open file `file` (at
   ## `path`) has in its own headers, from the file on disk and not from the keys in memory,
   ## which a survey join or a station move may have replaced (`mkOwnPosition`). parseSEG gives
@@ -365,7 +365,7 @@ proc ownPositionWork*(file: ptr SeismicFile; path: string; session: SessionId; i
     to.post Msg(job: ctx.id, kind: mkOwnPosition, ownSession: session, ownIndex: index,
       ownKeys: own[0], ownWhy: why)
 
-proc closeWork*(): JobWork =
+proc closeWork*(): JobWork {.jobMaker.} =
   ## The work of a close job: none. Submitted with the file in `exclusive`,
   ## the job starts only once no job reads it, and when it has finished
   ## the UI thread closes the file.
@@ -479,7 +479,8 @@ func treeFolder(roots: openArray[string]; path: string): string =
 
 const ListPause = initDuration(milliseconds = 100) ## a scan posts at least this often
 
-proc scanWork*(gen: uint64; paths: seq[string]; to: Poster; recursive = false): JobWork =
+proc scanWork*(gen: uint64; paths: seq[string]; to: Poster;
+    recursive = false): JobWork {.jobMaker.} =
   ## The work of a job that lists the seismic and survey files `paths` name
   ## (folders and files, absolute) and posts them as `mkListed` messages for listing
   ## `gen`, in batches, the last one with `listDone`. One file alone stands
@@ -558,7 +559,7 @@ const
 
 proc kindsWork*(gen: uint64; vendorGen: int; asks: seq[WatchedFile]; vendors: VendorRegistry;
     access: RecordsAccess; known: seq[tuple[path: string; id: FileIdentity]];
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that reads the kind of recording of the files of `asks` (path, size and
   ## time as listed) from the file (`kindOfFile`), a file at a time, and posts the answers as
   ## one `mkKinds` message for listing `gen` and the vendor maps' load `vendorGen`. It reads

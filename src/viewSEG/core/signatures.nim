@@ -169,7 +169,7 @@ proc openSignature*(path: string; choice = SignatureChoice();
   result = decodeToSession(bytes, path, modified, choice, log, pair)
 
 proc openSignatureWork*(path: string; to: Poster; choice = SignatureChoice();
-    pair = SignaturePair()): JobWork =
+    pair = SignaturePair()): JobWork {.jobMaker.} =
   ## The work of a job that opens the signature file at `path` and posts its session
   ## (`mkOpened`). It raises nothing but `SignatureError`, `IOError`, `OSError` and
   ## `JobCancelledError`. The file is read once and nothing is written.

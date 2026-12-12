@@ -305,7 +305,7 @@ proc compareWithTemplate(g: SurveyGeometry; differing: var seq[tuple[record: int
     formatFloat(below, ffDecimal, 2) & "; the median " & formatFloat(median, ffDecimal, 2) & ")."
 
 proc spreadWork*(paths: seq[string]; places: seq[FilePlace]; spec: TemplateSpec;
-    needs: set[SpreadNeed]; to: Poster): JobWork =
+    needs: set[SpreadNeed]; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that makes the relation records the map's planned
   ## spreads need (`needs`) from the survey files `paths` (read again,
   ## quietly, and placed through `places`, one `FilePlace` a file): X records

@@ -117,7 +117,7 @@ proc importSummary*(name: string; m: ShotMerge): string =
   if m.duplicates.len > 0: result.add " " & leftOutWords(m.duplicates)
 
 proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: ShotMergePlan;
-    merge: bool; sink: StoreSink; src: ShotCallReader): JobWork =
+    merge: bool; sink: StoreSink; src: ShotCallReader): JobWork {.jobMaker: shares.} =
   ## The plan, or the merge with the answer `remove` to `plan`, asked of `access.store`.
   ## The input is copied here, on the worker. A cancel before the ask sends nothing.
   ## The step is named so the Jobs window shows which ask is in hand. A merge that

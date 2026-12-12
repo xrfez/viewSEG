@@ -599,7 +599,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.setRule()
 
 proc firstBreaksWork*(file: ptr SeismicFile; path: string; key: BreakKey;
-    traces: Slice[int]; to: Poster; gather = false; unitOff: seq[int] = @[]): JobWork =
+    traces: Slice[int]; to: Poster; gather = false; unitOff: seq[int] = @[]): JobWork {.jobMaker.} =
   ## The work of a job that finds the first breaks of record `key.gather`
   ## (`traces`) of open file `key.file` (`file`, at `path`) and posts them
   ## (`mkFirstBreaks`). Submitted with the file in `reads`.

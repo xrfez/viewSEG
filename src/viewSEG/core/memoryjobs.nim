@@ -30,7 +30,8 @@ import filememory, filesystem, identity, inbox, jobs, nif, threads, treatas
 import app/gathersources
 import records/[queries, storeprotocol, storethread]
 
-proc identifyWork*(path: string; access: RecordsAccess; to: Poster; lookUp = true): JobWork =
+proc identifyWork*(path: string; access: RecordsAccess; to: Poster;
+    lookUp = true): JobWork {.jobMaker.} =
   ## Posts `mkIdentified`: the quick identity and modification time of the file at `path`,
   ## and, with `lookUp`, the records database's lookup of that stamp (`lookup`; without it
   ## `identAnswer` is empty and the database is not waited for). Raises `IOError` or
@@ -72,7 +73,8 @@ proc lookUpSources*(looks: var seq[SourceLook]; access: RecordsAccess) =
       else: (if found.why.len > 0: found.why else: "the records database cannot be reached")
     for i in at: looks[i].why = why
 
-proc fullHashWork*(path: string; id: FileIdentity; modified: Time; to: Poster): JobWork =
+proc fullHashWork*(path: string; id: FileIdentity; modified: Time;
+    to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkHashed`: `id` (the quick identity of the file at `path`, read when its
   ## modification time was `modified`) with the hash of every byte; or, when the file is not
   ## as it was identified, before or after the read (another size, other ends or another
@@ -98,7 +100,7 @@ proc fullHashWork*(path: string; id: FileIdentity; modified: Time; to: Poster): 
 
 const MaxListed* = 100_000 ## the most contents File memory lists
 
-proc listMemoryWork*(access: RecordsAccess; to: Poster): JobWork =
+proc listMemoryWork*(access: RecordsAccess; to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkMemoryList`: the contents the records database keeps edits or a choice for, the
   ## most recently seen first, each with where it was seen last (`FileRecord.doc` is its key,
   ## `recordKey`).
@@ -148,7 +150,7 @@ type
     folder: string
     files: seq[tuple[doc, path: string; size: int64]]
 
-proc lookWork*(folders: seq[LookFolder]; to: Poster): JobWork =
+proc lookWork*(folders: seq[LookFolder]; to: Poster): JobWork {.jobMaker.} =
   ## Posts an `mkMemoryLooked` for each of `folders` in turn: whether each
   ## file remembered there is where it was last seen (`placeOf`). Before
   ## each folder it reports its place in `folders` as its progress (done of
@@ -163,7 +165,8 @@ proc lookWork*(folders: seq[LookFolder]; to: Poster): JobWork =
         msg.looked.add (x.doc, gone, unreached)
       to.post move msg
 
-proc exportEditsWork*(file: ptr SeismicFile; r: FileRecord; dest: string; to: Poster): JobWork =
+proc exportEditsWork*(file: ptr SeismicFile; r: FileRecord; dest: string;
+    to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkEditsList`: `r`'s edits as the text of `dest` (CSV when its
   ## name ends in `.csv`, else NIF), with each edited trace's field record
   ## number and channel from `file`'s keys (in memory). Submitted with the
@@ -191,7 +194,7 @@ proc exportEditsWork*(file: ptr SeismicFile; r: FileRecord; dest: string; to: Po
     to.post Msg(job: ctx.id, kind: mkEditsList, listText: move text, listDest: dest,
       listName: r.name)
 
-proc importEditsWork*(path: string; traces: int; to: Poster): JobWork =
+proc importEditsWork*(path: string; traces: int; to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkEditsRead`: the edits of the list at `path` (a NIF document
   ## when its name ends in `.nif`, else a CSV table: `readEdits`) on the
   ## first `traces` traces (`importOutside` counts those past them, left
@@ -283,7 +286,8 @@ proc findContent*(ctx: JobContext; access: RecordsAccess; path: string;
       content = some(w.results[0].id)
   result.content = content
 
-proc treatWork*(path: string; access: RecordsAccess; hashing: bool; to: Poster): JobWork =
+proc treatWork*(path: string; access: RecordsAccess; hashing: bool;
+    to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkTreated`: the content of the records database that keeps what the user forces
   ## for the file at `path` (`findContent`): the one its stamp confirms, else the one its hash
   ## of every byte is, else a new one, seen at `path` (made here). The hash is taken only with

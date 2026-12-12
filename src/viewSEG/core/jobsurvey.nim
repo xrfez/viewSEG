@@ -263,7 +263,7 @@ proc positionsOf(preplot: ptr SurveyPreplot):
   for row in preplot.stations[ppReceiver]: result.receivers.putStation(row)
 
 proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
-    to: Poster; preplot: ptr SurveyPreplot = nil; old: ptr SurveyGeometry = nil): JobWork =
+    to: Poster; preplot: ptr SurveyPreplot = nil; old: ptr SurveyGeometry = nil): JobWork {.jobMaker.} =
   ## Builds the rows and counts from the retained `geo` in one request.
   ## With `keep`, a surviving station keeps a stored count when the fill supplies
   ## no O records. O records replace the counts, including zeros. Sends nothing
@@ -301,7 +301,7 @@ proc surveyClearSpec*(held: string): JobSpec =
   JobSpec(title: "Clear survey tables", lane: jlBackground, exclusive: @[held],
     auto: true, ordered: true, cancellable: false, userWrite: true)
 
-proc surveyClearWork*(access: RecordsAccess; to: Poster): JobWork =
+proc surveyClearWork*(access: RecordsAccess; to: Poster): JobWork {.jobMaker.} =
   ## Asks one `clearSurveyRows` of `access.store`. Sends nothing when cancelled
   ## before the ask. A refusal is logged once and not asked again. Does not
   ## read a file, and does not delete a shot-log row.

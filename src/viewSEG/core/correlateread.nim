@@ -439,7 +439,7 @@ proc readListenChunk*(view: CorrelateView; file: ptr SeismicFile; part: Slice[in
       raiseAssert e.msg # a tensor of rows
 
 proc correlateOrView*(ask: sink CorrelateAsk; load: CorrelateLoad; limit: int64;
-    slot: ptr CorrelateResult): JobWork =
+    slot: ptr CorrelateResult): JobWork {.jobMaker.} =
   ## `correlateLoaded`, unless the correlated copy would be more than `limit` bytes
   ## (`fitsInMemory`): then no copy is made and `slot` gets the prepared `view`
   ## (`onDemand`, `opened` nil) with the same report lines, or the refusal the job gives.

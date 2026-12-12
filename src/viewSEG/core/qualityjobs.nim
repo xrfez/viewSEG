@@ -955,7 +955,7 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: Qua
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     folderRun = false; relations: ptr SurveyGeometry = nil;
     receivers: ptr SurveyGeometry = nil; traceMatch = tmAuto; join = QualityJoin();
-    amplitude = AmplitudeParams(); jobCounts = JobCountScan()): JobWork =
+    amplitude = AmplitudeParams(); jobCounts = JobCountScan()): JobWork {.jobMaker: takesRef.} =
   ## The work of a job that scans `paths` and fills `sink` (`qualitySpec`
   ## is the spec to submit it with). Worker-only. `edits` is keyed by the
   ## path strings in `paths`. A cancel raises `JobCancelledError` and leaves
@@ -1015,7 +1015,7 @@ proc fileScan*(path, cacheDir: string; snap: EditsSnapshot; sink: QualitySink;
     noise: NoiseSettings; forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
     traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
-    jobCounts = JobCountScan()): JobWork =
+    jobCounts = JobCountScan()): JobWork {.jobMaker: takesRef.} =
   ## The work of a job that scans the one file `path`, with the edits `snap` holds for it.
   ## `sink`, `relations`, `receivers`, `join` and `jobCounts` as `scanQuality` reads them.
   scanQuality(@[path], editsFor([path], snap), sink, cacheDir, noise, forced, untold,
@@ -1027,7 +1027,7 @@ proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: Edits
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
     traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
-    jobCounts = JobCountScan()): JobWork =
+    jobCounts = JobCountScan()): JobWork {.jobMaker: takesRef.} =
   ## The work of a job that lists the seismic files of `folder`, its subfolders only
   ## when `subfolders`, and scans them as `scanQuality` does (`sink`, `relations`, `receivers`,
   ## `join` and `jobCounts` reached in place as it reaches them). `note.capped` says the list

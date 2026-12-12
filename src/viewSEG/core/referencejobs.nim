@@ -19,7 +19,7 @@ proc failed(to: Poster; job: JobId; home, msg: string; main = false; broken = fa
     discard
   post(to, job, news)
 
-proc listWork*(folder: string; main: bool; to: Poster): JobWork =
+proc listWork*(folder: string; main: bool; to: Poster): JobWork {.jobMaker.} =
   ## Reads the archive in `folder`.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading the reference archive"
@@ -36,7 +36,7 @@ proc listWork*(folder: string; main: bool; to: Poster): JobWork =
 proc storeWork*(file: ptr SeismicFile; path: string; size: int64; trace: int;
     fromMs, toMs, intervalUs, record: float64; fileName, name, folder: string;
     traceShown: int; flip: bool; shiftMs, phaseDeg: float64; repair: IndexRepair;
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## Reads trace `trace` of the open file as recorded, turns it over when `flip` (the
   ## trace's own reversal), then moves it by `shiftMs` (`applyStoredShift`, positive
   ## later): no filter of any kind, nothing of the plot's. Cuts it to `fromMs` .. `toMs`
@@ -81,7 +81,7 @@ proc storeWork*(file: ptr SeismicFile; path: string; size: int64; trace: int;
       failed(to, ctx.id, folder, e.msg)
 
 proc generateWork*(g: GeneratedReference; folder: string; repair: IndexRepair;
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## Makes the sweep `g` names and stores it, the index handled as `repair`
   ## says (`storeWork`). A sweep too long for processSEG is refused before any
   ## sample is made.
@@ -108,7 +108,7 @@ proc generateWork*(g: GeneratedReference; folder: string; repair: IndexRepair;
     except CatchableError as e:
       failed(to, ctx.id, folder, e.msg)
 
-proc renameWork*(folder, id, name: string; to: Poster): JobWork =
+proc renameWork*(folder, id, name: string; to: Poster): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "renaming the reference"
     try:
@@ -119,7 +119,7 @@ proc renameWork*(folder, id, name: string; to: Poster): JobWork =
     except CatchableError as e:
       failed(to, ctx.id, folder, e.msg)
 
-proc deleteWork*(folder, id: string; to: Poster): JobWork =
+proc deleteWork*(folder, id: string; to: Poster): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "deleting the reference"
     try:
@@ -131,7 +131,7 @@ proc deleteWork*(folder, id: string; to: Poster): JobWork =
       failed(to, ctx.id, folder, e.msg)
 
 proc viewWork*(folder, file, id, name: string; window: int; fromMs: float64;
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## Reads one reference and its amplitude spectrum, for its window.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading the reference"
@@ -154,7 +154,7 @@ proc viewWork*(folder, file, id, name: string; window: int; fromMs: float64;
         window: window, failure: e.msg, pilotTrace: -1)
       post(to, ctx.id, news)
 
-proc copyWork*(fromFolder, toFolder, id: string; to: Poster): JobWork =
+proc copyWork*(fromFolder, toFolder, id: string; to: Poster): JobWork {.jobMaker.} =
   ## Copies a reference of the main archive into the project's.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "copying the reference"
@@ -169,7 +169,7 @@ proc copyWork*(fromFolder, toFolder, id: string; to: Poster): JobWork =
     except CatchableError as e:
       failed(to, ctx.id, toFolder, e.msg)
 
-proc pilotRuleWork*(rule: PilotRule; folder: string; to: Poster): JobWork =
+proc pilotRuleWork*(rule: PilotRule; folder: string; to: Poster): JobWork {.jobMaker.} =
   ## Stores the rule `rule` names (no sample is read).
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "storing a trace of each record"
@@ -184,7 +184,7 @@ proc pilotRuleWork*(rule: PilotRule; folder: string; to: Poster): JobWork =
 
 proc pilotWork*(file: ptr SeismicFile; path: string; size: int64; trace: int;
     rule: PilotRule; flip: bool; shiftMs: float64; record: string; surveyTrace, window: int;
-    key, name, folder: string; to: Poster): JobWork =
+    key, name, folder: string; to: Poster): JobWork {.jobMaker.} =
   ## Reads trace `trace` of the open file as recorded, turns it over when `flip` (the
   ## trace's own reversal), then moves it by `shiftMs` (`applyStoredShift`, positive
   ## later): no filter, nothing of the plot's (no plot filter, no reverse-all, no gain).

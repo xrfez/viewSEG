@@ -302,7 +302,7 @@ proc loadShotTableSpec*(): JobSpec =
   ## A read of the whole shot table; it holds no file.
   JobSpec(title: "Read the shot table", lane: jlBackground, auto: true)
 
-proc loadShotTableWork*(access: RecordsAccess; sink: ShotTableSink): JobWork =
+proc loadShotTableWork*(access: RecordsAccess; sink: ShotTableSink): JobWork {.jobMaker: shares.} =
   ## Asks `access.store` for its shot table and makes the view of it. Sends nothing
   ## when cancelled before the ask. A refusal leaves `sink.table` nil and the
   ## store's words in `sink.why`.
@@ -356,7 +356,8 @@ proc sessionTable(input: ShotInput; revision: int64; left: var seq[ShotDuplicate
     result.rows.add input.rows[i]
     result.ids.add int64(result.ids.len + 1)
 
-proc sessionTableWork(input: ref ShotInput; revision: int64; sink: ShotTableSink): JobWork =
+proc sessionTableWork(input: ref ShotInput; revision: int64;
+    sink: ShotTableSink): JobWork {.jobMaker: takesRef.} =
   ## Makes the view of `input` as a table for this run only, into `sink`. Both are
   ## reached through their addresses: the caller keeps them alive, and `input`
   ## unchanged, until the work is back. Sends nothing when cancelled before it starts.
@@ -632,7 +633,7 @@ proc editShotSpec*(): JobSpec =
   JobSpec(title: "Edit the shot table", lane: jlInteractive, auto: true)
 
 proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ShotEditSink;
-    src = ShotCallReader()): JobWork =
+    src = ShotCallReader()): JobWork {.jobMaker: shares.} =
   ## Asks `access.store` to write `edit`. Sends nothing when cancelled before the ask.
   ## A status edit that moves a measured shot's counts is asked again with the shot's
   ## calls, found here in `src` and placed on the stored grid by its survey join

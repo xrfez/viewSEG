@@ -753,7 +753,7 @@ proc geometryOf(rel: ptr SurveyGeometry; stations: array[PointRole, GatherStatio
         stations[r].ys[k])
       else: result.addReceiver(st.line, st.point, st.index, stations[r].xs[k], stations[r].ys[k])
 
-proc gatherWork*(ask: sink GatherAsk; to: Poster): JobWork =
+proc gatherWork*(ask: sink GatherAsk; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that collects the traces at `ask`'s station from `ask`'s files and
   ## posts the gather (`mkGathered`), or only the sentence when there is none. A cancel raises
   ## `JobCancelledError` and posts nothing. Nothing is written, and no source file is opened

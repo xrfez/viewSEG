@@ -1512,7 +1512,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
 
 proc outputWork*(file: ptr SeismicFile; source, dest: string; opts: OutputOptions;
     edits: FileEdits; openPaths: seq[string]; sink: OutputSink;
-    signature = SignatureFacts()): JobWork =
+    signature = SignatureFacts()): JobWork {.jobMaker: shares.} =
   ## Writes `file` to `dest` on a job thread. `file` stays open until the
   ## job ends (submit it with `outputSpec`). `sink.result` is set before the
   ## job returns, fails or is cancelled. A cancel is looked for at each

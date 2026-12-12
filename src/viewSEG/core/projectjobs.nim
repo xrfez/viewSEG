@@ -338,7 +338,7 @@ proc dropSnap(path: string) =
   except CatchableError: discard
 
 proc backupDatabaseWork*(folder, local, projectId: string; access: RecordsAccess; disk: ptr DiskIo;
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## Copies the open project's records database into `folder` as `records.vsdb`.
   ## The snapshot is made in `local` and placed only into `folder`, the folder captured
   ## when the backup was asked. A second start is the caller's to refuse. A cancel
@@ -412,7 +412,7 @@ proc backupDatabaseWork*(folder, local, projectId: string; access: RecordsAccess
         if ownSnap: dropSnap(snap)
 
 proc importDatabaseWork*(folder, recordsPath, projectId: string; access: RecordsAccess;
-    disk: ptr DiskIo; to: Poster): JobWork =
+    disk: ptr DiskIo; to: Poster): JobWork {.jobMaker.} =
   ## Replaces the local records file `recordsPath` with the copy in `folder`. The copy
   ## is read into a local temporary, checked on the store thread, and placed only after
   ## that store is closed without a write-back. Nothing in `folder` is written or
@@ -672,7 +672,7 @@ proc postResult(to: Poster; ctx: JobContext; news: sink ProjectNews; failure: st
     raise newException(ReportedJobError, failure)
 
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
-    writes: ptr DiskIo = nil; orMake = false): JobWork =
+    writes: ptr DiskIo = nil; orMake = false): JobWork {.jobMaker.} =
   ## Opens a project on a job and posts its document and lock. With `make` it locks the
   ## destination and makes the project if the folder is empty. With `orMake` it makes
   ## the project only if there is no project document.
@@ -693,7 +693,7 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
 func requestedProjectFailure(dir, reason: string): string =
   reason & "\nCannot open the project " & dir & "."
 
-proc inspectProjectWork*(dir: string; to: Poster): JobWork =
+proc inspectProjectWork*(dir: string; to: Poster): JobWork {.jobMaker.} =
   ## Checks whether `dir` can open, including a temporary write in its folder.
   ## Posts `pnInspected` with the problem, or an empty one: a project that cannot be
   ## written gets the one sentence of an open in this program ("The project <name>
@@ -716,7 +716,7 @@ proc isStartupProject(path, dir, defaultDir: string): bool =
     result = true # Opening the project reports the document error.
 
 proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGap;
-    np: NewProject; keepRefusal: string; to: Poster): JobWork =
+    np: NewProject; keepRefusal: string; to: Poster): JobWork {.jobMaker.} =
   ## Classifies startup paths and opens the chosen project on the same job.
   ## On refusal, opens the default and returns the first reason with the result: a
   ## requested project that cannot be written gets the one sentence of an open in this
@@ -766,7 +766,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
       useOrigin: choice.by != coWindow, refusal: move refusal))
     to.postResult(ctx, news, failure)
 
-proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork =
+proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that looks at the data folders of the project in
   ## `dir` again (`pnLooked`).
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -776,7 +776,7 @@ proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork =
     news.originals.setLen 0
     to.post(ctx.id, news)
 
-proc originalsWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork =
+proc originalsWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job (the lane of hashes) that looks at the survey
   ## originals of the project in `dir` (`pnOriginals`): their size and ends,
   ## and, when their time moved, every byte against the copy's, with
@@ -795,7 +795,7 @@ proc originalsWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork =
     discard ctx.progress(doc.survey.len, doc.survey.len)
     to.post(ctx.id, news)
 
-proc unlockWork*(id: int): JobWork =
+proc unlockWork*(id: int): JobWork {.jobMaker.} =
   ## The work of a job that lets a project's lock go (a close on a share
   ## may take a moment); nothing when the program that opens the project has done it.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -923,7 +923,7 @@ proc sweepTemporaries(dir: string; recorded: openArray[SurveyCopy]; problems: va
     problems.add "The leftover survey folder " & survey & " could not be checked (" &
       e.msg.splitLines()[0] & ")."
 
-proc clearSurveyWork*(dir: string): JobWork =
+proc clearSurveyWork*(dir: string): JobWork {.jobMaker.} =
   ## The work of a job that removes the survey folder of the project in `dir`
   ## (its copies of the survey files, `survey.bin`, a copy's temporaries):
   ## Clear survey. The survey files the copies were made from are not touched.
@@ -1029,7 +1029,7 @@ proc acceptedKinds(ctx: JobContext; copy: SurveyCopy; path: string): set[SurveyC
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
     to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
     relationsOnly = false; mergeKinds = false; pendingO: seq[string] = @[];
-    mapOnly = false; grids = none(SurveyGrids)): JobWork =
+    mapOnly = false; grids = none(SurveyGrids)): JobWork {.jobMaker.} =
   ## The work of a job that copies survey files `files` into the project in
   ## `dir` (a file already a copy of it is kept as it is), writes
   ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
@@ -1169,7 +1169,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
     to.post(ctx.id, news)
 
 proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[OriginalLook];
-    to: Poster; pendingO: seq[string] = @[]): JobWork =
+    to: Poster; pendingO: seq[string] = @[]): JobWork {.jobMaker.} =
   ## The work of a job that copies the originals that changed (`osChanged`
   ## in `originals`) for their copies in the project in `dir`, writes
   ## `survey.bin` again from them and only then puts them over the copies,
@@ -1266,7 +1266,7 @@ func p1Number(lineName: string): float64 =
 
 proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePlace];
     to: Poster; relationsOnly = false; stationCopies: seq[string] = @[];
-    collectRows = false): JobWork =
+    collectRows = false): JobWork {.jobMaker.} =
   ## The work of a job that makes the survey of the project in `dir` from
   ## its `survey.bin`: with `layers`, the map's layer of each SPS and P1
   ## file (`mkSurvey`, as a survey file loaded is) and their missing grids, then the joins' geometry
@@ -1531,7 +1531,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
     to.postResult(ctx, move news, failures.join("\n"))
 
 proc planWork*(file: ptr SeismicFile; session: SessionId; g: ptr SurveyGeometry;
-    names, notes: seq[string]; opts: JoinOptions; to: Poster): JobWork =
+    names, notes: seq[string]; opts: JoinOptions; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that works out what joining the project's survey `g`
   ## (already made) to open file `session` does (`planJoin`), and posts it
   ## as the import's first job does (`mkJoining`, its geometry nil: the

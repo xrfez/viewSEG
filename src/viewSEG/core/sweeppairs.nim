@@ -137,7 +137,7 @@ proc searchFolders(path: string): seq[string] =
             discard
       level = next
 
-proc findPairWork*(path: string; to: Poster): JobWork =
+proc findPairWork*(path: string; to: Poster): JobWork {.jobMaker.} =
   ## The work of a background job that looks for the partner of the signature file at `path`
   ## (opened alone) and posts what it finds (`mkPaired`). Reads through `fs` only; stops at
   ## `MaxPairFiles` files and at a cancel.

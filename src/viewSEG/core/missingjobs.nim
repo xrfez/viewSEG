@@ -840,7 +840,7 @@ proc missingInto(ctx: JobContext; folder: string; paths: seq[string];
 proc scanMissing*(folder: string; paths: seq[string]; relations: ptr SurveyGeometry;
     target: MissingSink; cacheDir = ""; forced = initTable[string, RecordingKind]();
     receivers: ptr SurveyGeometry = nil; receiversDerived = false;
-    untold = ukNotChecked; folderRun = false): JobWork =
+    untold = ukNotChecked; folderRun = false): JobWork {.jobMaker: takesRef.} =
   ## The work of a job that scans `paths` (relative to `folder` in messages)
   ## against `relations` and fills `target` (`missingSpec` is the spec to
   ## submit it with). Worker-only. A cancel raises `JobCancelledError` and
@@ -868,7 +868,7 @@ proc scanMissing*(folder: string; paths: seq[string]; relations: ptr SurveyGeome
 proc folderScan*(folder: string; subfolders: bool; cacheDir: string;
     relations: ptr SurveyGeometry; sink: MissingSink; note: ScanNote = nil;
     forced = initTable[string, RecordingKind](); receivers: ptr SurveyGeometry = nil;
-    receiversDerived = false; untold = ukNotChecked): JobWork =
+    receiversDerived = false; untold = ukNotChecked): JobWork {.jobMaker: takesRef.} =
   ## The work of a job that lists the seismic files of `folder`, its
   ## subfolders only when `subfolders`, and scans them as `scanMissing` does (`relations`
   ## and `receivers` read in place as it reads them).

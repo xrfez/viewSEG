@@ -497,7 +497,7 @@ proc restrictPlan(m: var FoldMap; split: FoldSplit): seq[int32] =
     cast[ptr UncheckedArray[int32]](cells.unsafe_raw_offset(aligned = false)))
   copyMem(dest, addr src[k * result.len], result.len * sizeof(int32))
 
-proc foldWork*(inp: FoldInputs; sink: FoldSink): JobWork =
+proc foldWork*(inp: FoldInputs; sink: FoldSink): JobWork {.jobMaker: takesRef.} =
   ## The work of a job that counts the fold of `inp` into `sink`
   ## (`foldSpec` is the spec to submit it with). Worker-only. The work holds `sink`, the
   ## relations and the parts of `inp.known` by their addresses: the caller keeps them until

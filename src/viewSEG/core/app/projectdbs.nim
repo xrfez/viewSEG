@@ -63,7 +63,8 @@ func openKeyOf*(recordsPath: string): string =
   if dir.parentDir.lastPathPart == ProjectsFolder and isProjectKey(dir.lastPathPart):
     result = dir.lastPathPart
 
-proc listWork(config: string; open: OpenProject; recent: seq[string]; to: Poster): JobWork =
+proc listWork(config: string; open: OpenProject; recent: seq[string];
+    to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkProjectDbs`: the list, read again.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading the project databases"
@@ -96,7 +97,7 @@ func whyNotRemove*(p: ProjectDbs; key: string): string =
   elif p.list.dbs[i].place == dpThis: "it is the open project's database"
   else: ""
 
-proc removeWork(config, key: string; to: Poster): JobWork =
+proc removeWork(config, key: string; to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkProjectDbs`: what the removal did.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "deleting"

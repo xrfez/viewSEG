@@ -576,7 +576,7 @@ proc readSurveyFile*(path: string; ctx: JobContext; to: Poster;
   p.finish()
 
 proc surveyWork*(path: string; to: Poster; lines = JoinOptions();
-    place = FilePlace()): JobWork =
+    place = FilePlace()): JobWork {.jobMaker.} =
   ## The work of a job that loads survey file `path` (`readSurveyFile`, its
   ## line names as `lines` says, its points placed as `place` says) and posts its
   ## layer (`mkSurvey`).
@@ -589,7 +589,7 @@ proc surveyWork*(path: string; to: Poster; lines = JoinOptions();
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkSurvey, layer: move layer)
 
-proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork =
+proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that reads what survey file `file`'s headers say of
   ## its coordinates' unit, from its first `HeadBytes` only (`headUnitOf`),
   ## and posts it (`mkSurveyHead`): an SPS or SEG P1 file told from those
@@ -621,7 +621,7 @@ proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork =
 
 proc openFileWork*(path: string; to: Poster; cache = "";
     cacheBudget = DefaultIndexCacheBudget; whole = false;
-    choice = OpenChoice(); pair = SignaturePair()): JobWork =
+    choice = OpenChoice(); pair = SignaturePair()): JobWork {.jobMaker.} =
   ## The work of a job that opens what the user named: a survey file is
   ## handed back to the UI for admission (`mkOpenSurvey`), a
   ## vibrator controller's signature file decoded in memory (`signatures`:
@@ -647,7 +647,7 @@ proc openFileWork*(path: string; to: Poster; cache = "";
 proc checkWork*(file: ptr SeismicFile; session: SessionId; gathers: seq[Slice[int]];
     relations: ptr SurveyGeometry; against: string; layer: SurveyLayerId;
     to: Poster; traceMatch = tmAuto; kinds: seq[GatherKind] = @[];
-    receivers: ptr SurveyGeometry = nil): JobWork =
+    receivers: ptr SurveyGeometry = nil): JobWork {.jobMaker.} =
   ## The work of a job that checks each of `gathers` of open file `session`
   ## (`file`) against the relation records of a loaded relation file, or of the
   ## survey files it was joined with (`relations`, of layer `layer`,
@@ -713,7 +713,7 @@ proc derivedReceiverRecords*(relations: SurveyGeometry): SurveyGeometry =
   result = initSurveyGeometry()
   result.addSps(SpsFile(relations: relations.receiverRelationsBySource()), rdReceiver)
 
-proc deriveReceiversWork*(relations: ptr SurveyGeometry; to: Poster): JobWork =
+proc deriveReceiversWork*(relations: ptr SurveyGeometry; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that derives the O records (a receiver's shots) from the X
   ## records of `relations` once, for every check of a receiver gather against
   ## them (`checkWork`'s `receivers`), and posts them (`mkDerived`). `relations` is
@@ -729,7 +729,7 @@ proc deriveReceiversWork*(relations: ptr SurveyGeometry; to: Poster): JobWork =
     to.post Msg(job: ctx.id, kind: mkDerived, derived: made)
 
 proc positionsWork*(file: ptr SeismicFile; path: string; kind: FileKind; session: SessionId;
-    base: int; to: Poster): JobWork =
+    base: int; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that reads the source and receiver positions of open
   ## file `session` (`file`, at `path`) from its keys and posts its traces
   ## layer (`mkSurvey`). Submitted with the file in `reads`, so the file
@@ -867,7 +867,7 @@ proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
 proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFile];
     opts: JoinOptions; to: Poster; layers: seq[bool] = @[];
     reuse: seq[ptr SurveyGeometry] = @[]; places: seq[FilePlace] = @[];
-    reportFlags = true): JobWork =
+    reportFlags = true): JobWork {.jobMaker.} =
   ## The work of the first job of a join: reads `files` (SPS with parseSEG's
   ## `addSps` a chunk at a time, SEG P1 with `addP1`, CSV tables with
   ## `addCsv`) into one geometry with `opts`' line names, trailing digits and
@@ -1184,7 +1184,7 @@ proc joinOwnFile*(file: ptr SeismicFile; g: ptr SurveyGeometry; opts: JoinOption
 proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     g: ptr SurveyGeometry; replace, tableOnly: bool; holds: HoldRelease; to: Poster;
     relations: ptr SurveyGeometry = nil; moves: StationMoves = StationMoves();
-    bases: seq[ReceiverBase] = @[]): JobWork =
+    bases: seq[ReceiverBase] = @[]): JobWork {.jobMaker.} =
   ## The work of the second job of a join: joins `g` (its relation records
   ## those of `relations` when given: `SharedRelations`) to open file
   ## `session` (`file`, at `path`) in memory (parseSEG's `applySurvey`, or
@@ -1224,7 +1224,7 @@ proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
 
 proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     moves: StationMoves; bases: seq[ReceiverBase]; holds: HoldRelease; to: Poster;
-    offsetScale: seq[float64] = @[]): JobWork =
+    offsetScale: seq[float64] = @[]): JobWork {.jobMaker.} =
   ## Applies `moves` to open file `session` (`file`, at `path`) in memory and
   ## posts what changed (`mkMoves`). `bases` are the receiver fields a
   ## previous apply replaced; they are put back first, so a move taken out of

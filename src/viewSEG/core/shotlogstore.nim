@@ -101,7 +101,7 @@ proc templateTotalsSpec*(held: string): JobSpec =
     exclusive: @[held], auto: true)
 
 proc templateTotalsWork*(geo: ptr SurveyGeometry; access: RecordsAccess;
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## Asks `access.store` to set every shot's template total from the X records of
   ## `geo`, which the caller keeps alive until the job ends. Sends nothing when `geo`
   ## is nil or the job is cancelled before the ask. A refusal is logged once and not
@@ -120,7 +120,7 @@ proc clearShotTableSpec*(held: string): JobSpec =
   ## `held` (the records database) to itself, so a hold on that file keeps it queued.
   JobSpec(title: "Clear the shot table", lane: jlBackground, exclusive: @[held], auto: true)
 
-proc clearShotTableWork*(access: RecordsAccess; to: Poster): JobWork =
+proc clearShotTableWork*(access: RecordsAccess; to: Poster): JobWork {.jobMaker.} =
   ## Asks one clear of `access.store`'s shot table. Sends nothing when cancelled
   ## before the ask. A refusal is logged once and not asked again. Does not read a
   ## file.

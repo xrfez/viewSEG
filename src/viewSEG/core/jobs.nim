@@ -71,7 +71,7 @@
 ## runner calls it after every job (`core/threads`, "Handing objects to
 ## another thread").
 
-import std/[atomics, locks, monotimes, options, os, sequtils, strutils, times]
+import std/[atomics, locks, macros, monotimes, options, os, sequtils, strutils, times]
 import filesystem, itempool, threads
 
 export monotimes, options
@@ -229,6 +229,131 @@ type
 
 func `==`*(a, b: JobId): bool {.borrow.}
 func `$`*(id: JobId): string = "job " & $int(id)
+
+proc refAt(t: NimNode; at: string; seen: var seq[string]): string =
+  ## Where a value of type `t`, reached as `at`, holds a `ref` or a closure ("" for none).
+  ## Walked: object fields (inherited and in every case branch), tuple fields, the elements
+  ## of seqs, arrays and sets, a generic instance's arguments and body (`Option`, `Table`),
+  ## a distinct type's base. Let through: a `ptr` or `pointer` (an address: the submitter
+  ## keeps what it points to alive, `holdRef`), a `nimcall` proc (no environment), and every
+  ## value. The hand-over types pass by their own fields, with no list: `Poster` and
+  ## `RecordsAccess` hold a `ptr` whose count is atomic (`core/inbox`, `StoreLink`).
+  result = ""
+  let key = if t.kind == nnkSym: t.signatureHash else: t.repr
+  if key notin seen:
+    seen.add key
+    case t.kind
+    of nnkRefTy: result = at
+    of nnkProcTy:
+      if not t[1].anyIt(it.eqIdent"nimcall"): result = at & " (a closure's environment)"
+    of nnkBracketExpr:
+      if t[0].kind == nnkSym and t[0].strVal in
+          ["seq", "array", "set", "openArray", "varargs", "UncheckedArray", "sink", "lent"]:
+        result = refAt(t[^1], at & "[]", seen)
+      else: # a generic instance: its arguments, then its body
+        for arg in t[1..^1]:
+          if result.len == 0: result = refAt(arg, at & "[]", seen)
+        if result.len == 0: result = refAt(t[0], at, seen)
+    of nnkSym:
+      if t.symKind != nskGenericParam:
+        case t.typeKind
+        of ntyRef: result = at
+        of ntyObject, ntyTuple, ntyDistinct, ntyProc, ntyGenericInst, ntySequence, ntyArray,
+            ntySet, ntyOpenArray, ntyVarargs, ntyUncheckedArray, ntyAlias:
+          result = refAt(t.getTypeImpl, at, seen)
+        else: discard
+    of nnkDistinctTy, nnkOfInherit, nnkVarTy: result = refAt(t[0], at, seen)
+    of nnkObjectTy, nnkTupleTy, nnkTupleConstr, nnkRecList, nnkRecCase, nnkOfBranch, nnkElse:
+      for part in t:
+        if result.len == 0:
+          result =
+            if part.kind == nnkIdentDefs: refAt(part[^2], at & "." & part[0].strVal, seen)
+            elif part.kind == nnkSym and t.kind == nnkOfBranch: "" # a branch's value
+            else: refAt(part, at, seen)
+    else: discard
+
+proc refIn(param: NimNode): string =
+  var seen: seq[string] = @[]
+  refAt(param.getTypeInst, param.strVal, seen)
+
+macro checkJobParam(maker: static string; named: static bool; param: typed) =
+  # `named`: a closure literal of the maker's body names the parameter
+  let at = param.refIn
+  if at.len > 0 and named:
+    error("job maker `" & maker & "` takes `" & param.strVal & ": " & param.getTypeInst.repr &
+      "`, which holds a `ref` at `" & at & "`: a job is given addresses and values, never " &
+      "a `ref` the UI thread also holds. Take a `ptr` (`addr x[]`) and pin `x` with " &
+      "`holdRef` until the job's work is back.", param)
+
+macro checkJobMark(maker, mark: static string; params: varargs[typed]) =
+  if not params.anyIt(it.refIn.len > 0):
+    error("job maker `" & maker & "` is marked `" & mark & "` but takes no `ref`: drop " &
+      "the mark, and its row of the list in tests/tjobrefs.nim", params)
+
+proc addNames(n: NimNode; into: var seq[string]) =
+  if n.kind == nnkIdent: into.add n.strVal.nimIdentNormalize
+  for child in n: addNames(child, into)
+
+proc closureNames(n: NimNode; into: var seq[string]) =
+  ## The names the closure literals within `n` use.
+  if n.kind == nnkLambda: addNames(n, into)
+  else:
+    for child in n: closureNames(child, into)
+
+proc jobMakerChecks(def: NimNode; mark: string): NimNode =
+  def.expectKind {nnkProcDef, nnkFuncDef}
+  if not def.params[0].eqIdent"JobWork":
+    error("`jobMaker` is for a proc that returns a `JobWork`", def.params[0])
+  result = def
+  let maker = $def.name
+  var named: seq[string] = @[]
+  closureNames(def.body, named)
+  let checks = newStmtList()
+  var params: seq[NimNode] = @[]
+  for defs in def.params[1..^1]:
+    for name in defs[0..^3]:
+      params.add copyNimTree(name)
+      if mark != "shares":
+        let inWork = mark.len == 0 or name.strVal.nimIdentNormalize in named
+        checks.add newCall(bindSym"checkJobParam", newLit(maker), newLit(inWork),
+          copyNimTree(name))
+  if mark.len > 0: checks.add newCall(bindSym"checkJobMark", newLit(maker), newLit(mark)).add(params)
+  if def.body.kind != nnkEmpty and checks.len > 0:
+    var body = def.body
+    if body.kind != nnkStmtList: body = newStmtList(body)
+    var at = 0 # after the doc comment, which `nim doc` reads first
+    while at < body.len and body[at].kind == nnkCommentStmt: inc at
+    body.insert(at, checks)
+    def.body = body
+
+macro jobMaker*(def: untyped): untyped =
+  ## Marks a proc that makes a job's work (returns a `JobWork`) and refuses, at compile
+  ## time, a parameter whose type holds a `ref` or a closure anywhere: itself, an object's
+  ## or a tuple's field, a seq's, an array's or an `Option`'s element, a distinct type's
+  ## base. The work runs on another thread and is dropped there, so a `ref` that it and the
+  ## UI thread both hold is counted on two threads at once. A job is given values and
+  ## addresses: the maker takes a `ptr` (`addr x[]`) and the submitter pins `x` (`holdRef`)
+  ## until the work is back. A `ptr` is not walked. The error names the parameter and where
+  ## in its type the `ref` is. Every maker under `src/` carries it (`tests/tjobrefs.nim`).
+  ##
+  ## Two marks let through a maker that takes a `ref` today; each is on a list in
+  ## `tests/tjobrefs.nim` that only shrinks, and is refused once the maker takes no `ref`:
+  ## - `{.jobMaker: takesRef.}`: the maker takes the `ref` but gives its work only the
+  ##   address; refused when a closure literal of its body names such a parameter.
+  ## - `{.jobMaker: shares.}`: the work holds a `ref` the UI thread holds too. Not checked.
+  runnableExamples:
+    proc sizeWork(path: string; into: ptr int64): JobWork {.jobMaker.} =
+      result = proc (ctx: JobContext) {.gcsafe.} = into[] = path.len
+    doAssert not compiles(block:
+      proc bad(into: ref int64): JobWork {.jobMaker.} =
+        result = proc (ctx: JobContext) {.gcsafe.} = into[] = 1)
+  jobMakerChecks(def, "")
+
+macro jobMaker*(mark, def: untyped): untyped =
+  ## `{.jobMaker: takesRef.}` or `{.jobMaker: shares.}`: see the other `jobMaker`.
+  if not (mark.eqIdent"takesRef" or mark.eqIdent"shares"):
+    error("`jobMaker` takes one of two marks, `takesRef` or `shares`", mark)
+  jobMakerChecks(def, if mark.eqIdent"shares": "shares" else: "takesRef")
 
 var jobHook: Atomic[pointer] # a `JobHook`; nil for none (the program)
 

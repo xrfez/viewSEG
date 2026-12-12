@@ -224,7 +224,8 @@ proc runAddJob(bits: AddBits; env: ptr AddEnv; sink: ptr CountSinkObj; counting:
   sink.run = run
 
 proc addJob*(bits: AddBits; env: ptr AddEnv; countOne: CountOne; contentOne: ContentOne;
-    heldOne: HeldOne; arm: ArmShots; prepare: PrepareGrid; sink: ptr CountSinkObj): JobWork =
+    heldOne: HeldOne; arm: ArmShots; prepare: PrepareGrid;
+        sink: ptr CountSinkObj): JobWork {.jobMaker.} =
   ## The job that adds `bits`. `sink` is filled before the job ends. The generation,
   ## shot revision and grid are read before `CommitPhase`, so a cancel held there
   ## sends nothing, and a clear that lands while it is held is still refused.

@@ -175,7 +175,7 @@ proc readShots*(path, cacheDir: string; ctx: JobContext;
       discard # kept another time
 
 proc shotsWork*(gen: uint64; paths: seq[string]; cacheDir: string; to: Poster;
-    choices: seq[OpenChoice] = @[]): JobWork =
+    choices: seq[OpenChoice] = @[]): JobWork {.jobMaker.} =
   ## The work of a background job that reads the shots of seismic files
   ## `paths` of listing `gen` (`readShots`), posting each file as it is done
   ## (`mkShots`), so a file that does not answer holds back only itself; each

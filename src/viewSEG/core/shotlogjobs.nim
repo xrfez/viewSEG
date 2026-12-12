@@ -152,7 +152,7 @@ proc rememberedFits(log: ShotLog; map: ShotLogMap; headers: openArray[string]): 
   true
 
 proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSink;
-    remembered: ShotLogMap; remember: bool; headers: seq[string]): JobWork =
+    remembered: ShotLogMap; remember: bool; headers: seq[string]): JobWork {.jobMaker: takesRef.} =
   ## The work of a job that reads `path` (`importSpec` is the spec to submit
   ## it with). `given`: use `map`. Otherwise, when `remember` is set and
   ## `remembered` fits the file (same column count, and the same header names
@@ -194,11 +194,13 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSin
     ctx.checkCancelled()
     fill(into, log, used, text, staged, found, count, usedLast = usedLast)
 
-proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSink): JobWork =
+proc importShotLog*(path: string; map: ShotLogMap; given: bool;
+    sink: ShotLogSink): JobWork {.jobMaker: takesRef.} =
   ## `importShotLog` that guesses a map when `given` is false.
   importShotLog(path, map, given, sink, ShotLogMap(), false, newSeq[string]())
 
-proc reparseShotLog*(text: string; map: ShotLogMap; sink: ShotLogSink): JobWork =
+proc reparseShotLog*(text: string; map: ShotLogMap;
+    sink: ShotLogSink): JobWork {.jobMaker: shares.} =
   ## Parses `text`, already read, with `map`, and stages the rows for the shot
   ## table. The file is not opened. Worker-only. A cancel leaves `sink` as it was.
   result = proc (ctx: JobContext) {.gcsafe.} =

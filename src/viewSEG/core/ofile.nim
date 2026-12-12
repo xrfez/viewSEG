@@ -311,7 +311,7 @@ proc folderProblem*(folders: openArray[string]): string =
       return folder.extractFilename & " in the project is " &
         (if kind in {pcLinkToDir, pcLinkToFile}: "a link" else: "not a folder")
 
-proc autoOWork*(gs: seq[ptr SurveyGeometry]; sink: ptr AutoOSinkObj): JobWork =
+proc autoOWork*(gs: seq[ptr SurveyGeometry]; sink: ptr AutoOSinkObj): JobWork {.jobMaker.} =
   ## Makes the O file of the X relations `gs` (of the files `sink.sources`) on a job thread
   ## and writes it to the first of `sink.targets` that can be written to, replacing a file
   ## there (`aoReplaced`; `aoMade` when there was none). The job is given the addresses of

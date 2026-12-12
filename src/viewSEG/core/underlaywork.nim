@@ -15,7 +15,7 @@ proc lookedSentence(paths: seq[string]): string =
 
 proc underlayOpenWork*(id: int; paths: seq[string]; identified: bool; size: int64;
     modified: Time; quick: uint64; map: CrsDef; chosen: Option[CrsDef];
-    to: Poster; gridFolders: seq[string]): JobWork =
+    to: Poster; gridFolders: seq[string]): JobWork {.jobMaker.} =
   ## The work of a job that opens the picture for the row `id`. `paths` are where it is
   ## looked for, in order; the first that is there is opened, and a file that is there but
   ## cannot be read is that failure (the next place is not tried). `map` is the map's system

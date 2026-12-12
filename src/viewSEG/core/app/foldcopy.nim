@@ -73,7 +73,7 @@ func differenceWhy*(g: StoredGrid; plan: ref FoldResult; planWhy: string): strin
   ""
 
 proc storedWork(tiles: ptr seq[FoldTile]; grid: StoredGrid; kind: FoldKind; cells: int;
-    plan: ptr FoldResult; into: ptr FoldResult): JobWork =
+    plan: ptr FoldResult; into: ptr FoldResult): JobWork {.jobMaker.} =
   ## The work that lays `tiles` into `grid` as layer `kind` (the recorded fold, or the
   ## difference: `plan`'s counts, on the same grid, less the stored fold) and makes its
   ## levels. It holds `tiles`, `plan` and `into` by address: the caller keeps them until

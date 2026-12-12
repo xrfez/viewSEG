@@ -742,7 +742,7 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
   slot[].opened = made
   slot[].ok = true
 
-proc correlateWork*(ask: sink CorrelateAsk; slot: ptr CorrelateResult): JobWork =
+proc correlateWork*(ask: sink CorrelateAsk; slot: ptr CorrelateResult): JobWork {.jobMaker.} =
   ## The work of one correlation. `ask` is moved in; do not use it again.
   ## `slot` is the caller's, kept alive until the job has finished, and read
   ## only then. A cancel or a failure leaves `opened` nil and no file.
@@ -949,7 +949,7 @@ proc seismicDtMs*(file: ptr SeismicFile): float64 =
   markedDtMs(file)
 
 proc correlateLoaded*(ask: sink CorrelateAsk; load: CorrelateLoad;
-    slot: ptr CorrelateResult): JobWork =
+    slot: ptr CorrelateResult): JobWork {.jobMaker.} =
   ## Loads the reference `load` names, then runs `correlateWork`. `slot` is
   ## the caller's and must stay alive until the job has finished. A reference
   ## that cannot be read fails the job and leaves `opened` nil.

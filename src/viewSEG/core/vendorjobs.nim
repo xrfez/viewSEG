@@ -4,7 +4,8 @@
 
 import inbox, jobs, vendormaps
 
-proc vendorWork*(folders: seq[VendorFolder]; gen: int; to: Poster; prepare = ""): JobWork =
+proc vendorWork*(folders: seq[VendorFolder]; gen: int; to: Poster;
+    prepare = ""): JobWork {.jobMaker.} =
   ## The work of a job that loads the maps of `folders` and posts them as load
   ## number `gen`. If named, prepares the program's folder before reading it.
   result = proc (ctx: JobContext) {.gcsafe.} =

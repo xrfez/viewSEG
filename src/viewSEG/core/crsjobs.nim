@@ -5,7 +5,7 @@
 
 import coords, crsdef, crsrows, gridfolders, inbox, jobs, surveyunit
 
-proc crsCatalogWork*(to: Poster): JobWork =
+proc crsCatalogWork*(to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that reads the coordinate systems (`crsCatalogRows`) and
   ## posts them (`mkCrsCatalog`), or why it cannot (a build with no library);
   ## nothing raises.
@@ -23,7 +23,7 @@ proc crsCatalogWork*(to: Poster): JobWork =
       catalogRetry: HaveCoords)
 
 proc crsCheckWork*(code: string; target: CrsFor; key: string; ask: int; to: Poster;
-    geographic = false): JobWork =
+    geographic = false): JobWork {.jobMaker.} =
   ## The work of a job that looks `code` up in the library (`crsFacts`, `crsWkt`): its
   ## name, unit, the dataset version and the WKT snapshot a project keeps, posted
   ## (`mkCrsChecked`) with `target`, `key` and `ask` as given; or why it cannot be used (an
@@ -53,7 +53,7 @@ proc crsCheckWork*(code: string; target: CrsFor; key: string; ask: int; to: Post
     to.post Msg(job: ctx.id, kind: mkCrsChecked, crsFor: target, crsKey: key, crsAsk: ask,
       crsDef: def, crsProblem: why)
 
-proc gridFoldersWork*(folders: seq[string]; create: string; to: Poster): JobWork =
+proc gridFoldersWork*(folders: seq[string]; create: string; to: Poster): JobWork {.jobMaker.} =
   ## Counts the files in `folders`, posting `mkGridCounts`. When `create` names the
   ## project grids folder, ensures it exists first and posts `mkGridCreated`
   ## before counting. File-system failures are reported in the results.

@@ -9,7 +9,7 @@ import parseSEG
 import inbox, jobs, session, vendorfieldlist
 
 proc vendorFieldsWork*(file: ptr SeismicFile; session: SessionId; vendorGen: int;
-    reg: VendorRegistry; to: Poster): JobWork =
+    reg: VendorRegistry; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that lists the vendor fields `reg` can decode for
   ## `file` (open as `session`, which stays open until the job ends) and
   ## posts them as one `mkVendorFields` message for the maps' load

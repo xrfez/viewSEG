@@ -150,7 +150,7 @@ func resetSentence*(date: LeapDate): string =
     dateText(date) & ")."
 
 proc leapRereadWork*(file: ptr SeismicFile; path: string; session: SessionId;
-    holds: HoldRelease; to: Poster): JobWork =
+    holds: HoldRelease; to: Poster): JobWork {.jobMaker.} =
   ## Reads `file`'s stored keys again (`refreshKeys`) after the leap table
   ## changed, and posts `mkLeap`. Submitted with the file in `exclusive`.
   ## A reader still holding the file fails the job. A cancel before the

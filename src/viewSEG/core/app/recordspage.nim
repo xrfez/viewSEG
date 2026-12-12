@@ -135,7 +135,7 @@ func failure(why: string): string =
   if why.len > 0: why else: "no answer in time"
 
 proc lookWork(access: RecordsAccess; seenBefore: int64; spare: seq[ContentId]; auto: bool;
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkRecordsInfo`: the counts and the plan, read again.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var look = RecordsLook(planBefore: seenBefore, auto: auto)

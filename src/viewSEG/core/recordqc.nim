@@ -436,7 +436,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     samples: bool; own: seq[FilterEntry]; reversed: seq[int]; shifts: seq[ShiftEntry];
     noise: NoiseWork; to: Poster; view: CorrelateView = CorrelateView();
     geometry = GeometryAsk(); ownOpen = OwnOpen(); cachedOwn = OwnHeaders();
-    amplitude = AmplitudeParams()): JobWork =
+    amplitude = AmplitudeParams()): JobWork {.jobMaker.} =
   ## The work of a job that reads gather `gather` (`traces`) of open file
   ## `session` (`file`, at `path`; its trace 0 is survey-wide `base`) and
   ## posts what the filters in `TraceFilters` find in it (`mkRecordQc`):

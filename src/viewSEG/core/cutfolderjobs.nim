@@ -317,7 +317,7 @@ proc sameAsKnown(k: FolderFacts; path: string; info: FileInfo;
       info.lastWriteTime and
     k.forced == forced
 
-proc cutFolderWork(plan: FolderPlan; into: ptr FolderResult): JobWork =
+proc cutFolderWork(plan: FolderPlan; into: ptr FolderResult): JobWork {.jobMaker.} =
   ## The job: see the module's comment. `into[]` is filled as it goes; it and the facts of
   ## `plan.known` stay alive until the work is back (`FolderFlight`).
   result = proc (ctx: JobContext) {.gcsafe.} =

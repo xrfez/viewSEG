@@ -66,7 +66,8 @@ proc applyOwn(samples: var seq[float32]; dtMs: float64; f: OwnFilter) =
   plan.apply(view, meta, ws)
 
 proc compareTraceWork*(file: ptr SeismicFile; path: string; size: int64; trace: int;
-    own: OwnFilter; reversed: bool; shiftMs: float64; gen: uint64; to: Poster): JobWork =
+    own: OwnFilter; reversed: bool; shiftMs: float64; gen: uint64;
+        to: Poster): JobWork {.jobMaker.} =
   ## Reads trace `trace` of the open file. When `reversed` (the trace is
   ## effectively reversed: own reversal or reverse-all, not both), flips
   ## polarity, then applies `shiftMs` (positive later; 0 for none) on a
@@ -113,7 +114,7 @@ proc compareTraceWork*(file: ptr SeismicFile; path: string; size: int64; trace: 
       post(to, ctx.id, news)
 
 proc comparePictureWork*(a, b: CompareSlot; opt: CompareOptions; gen: uint64;
-    to: Poster): JobWork =
+    to: Poster): JobWork {.jobMaker.} =
   ## Works out the picture of slots `a` and `b` under `opt` and posts it.
   ## A cancel asked for before it posts (a newer ask) drops the result.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -125,7 +126,7 @@ proc comparePictureWork*(a, b: CompareSlot; opt: CompareOptions; gen: uint64;
     if ctx.cancelled: return
     postPicture(to, ctx.id, pic, gen)
 
-proc compareRefWork*(path: string; gen: uint64; t0Ms: float64; to: Poster): JobWork =
+proc compareRefWork*(path: string; gen: uint64; t0Ms: float64; to: Poster): JobWork {.jobMaker.} =
   ## Reads a reference's SEG-Y and posts its samples. `t0Ms` is the first
   ## sample's time, as the archive records it.
   result = proc (ctx: JobContext) {.gcsafe.} =

@@ -150,7 +150,7 @@ proc writeCsv(path, text: string) =
     discard fs.tryRemoveFile(tmp)
     raise
 
-proc exportWork(path, text: string): JobWork =
+proc exportWork(path, text: string): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     writeCsv(path, text)
