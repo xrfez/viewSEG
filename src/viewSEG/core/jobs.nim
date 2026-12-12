@@ -77,8 +77,8 @@
 ## of passing for one that holds no `ref`: name it in `refAt`. A maker that
 ## still shares a `ref` names that parameter on `{.jobMaker: shares(name).}`;
 ## a parameter not named there is refused, and so is a name that holds no
-## `ref`. Those names are the one list in `tests/tjobrefs.nim` that only
-## shrinks. Work that hands
+## `ref`. Those names are `SharedRefRows` in `tests/tjobrefs.nim`, a list
+## that only shrinks. Work that hands
 ## objects to the UI thread calls `clearCycleRoots` before it posts them; the
 ## runner calls it after every job (`core/threads`, "Handing objects to
 ## another thread").
