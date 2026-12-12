@@ -134,15 +134,17 @@ const
     ("core/app/surveystate", "core/app/shottable"),
     ("core/app/surveystate", "core/app/surveycount"),
     ("core/app/surveystate", "core/app/surveywork"),
-    ("core/app/surveywork", "core/app/surveygrids")]
+    ("core/app/surveywork", "core/app/surveygrids"),
+    # the survey's load side calls the shared writers (ignore, offer, the pins) below it
+    ("core/flows/survey", "core/flows/base")]
   AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 107), ("newSource", 64), ("show", 79), ("requestView", 102), ("closeSession", 99),
     ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
-    ("takeSurvey", 137), ("carryOver", 70), ("startCorrelate", 63), ("adoptOpened", 142),
-    ("startJoin", 99), ("finishImport", 76), ("endJoin", 82), ("takeOpened", 232),
+    ("carryOver", 70), ("startCorrelate", 63), ("adoptOpened", 142),
+    ("startJoin", 99), ("endJoin", 82), ("takeOpened", 232),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("refreshAround", 67), ("followFirstBreaks", 86), ("onFinished", 194),
     ("showPath", 65), ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
@@ -158,7 +160,9 @@ const
     ("core/stateplots.nim", "showPlot", 185),
     ("core/stateplots.nim", "repick", 88)]
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
-  FlowLong: seq[(string, string, int)] = @[]
+  FlowLong = [
+    ("core/flows/survey.nim", "takeSurvey", 137),
+    ("core/flows/survey.nim", "finishImport", 76)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",
