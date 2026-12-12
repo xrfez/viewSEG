@@ -567,7 +567,11 @@ so the wait the user notices is never behind a long job.
   it holds no `ref` the UI thread also holds: it is given values and addresses, and the
   submitter keeps what it gave by address (`holdRef`) until the work is back. Every proc
   that makes a job's work carries `{.jobMaker.}` (`core/jobs`), which stops the build when
-  a parameter's type holds a `ref` or a closure, a `var` parameter included. A maker whose
+  a parameter's type holds a `ref`, a closure or a closure iterator, a `var` parameter
+  included; it reads each type as the compiler finally has it, a generic instance by its
+  own fields. Two things are by design: an address (`ptr`) is not followed, so what it
+  points to is the submitter's to keep alive; and a shape of type the check does not know
+  stops the build with a sentence that says so, rather than passing. A maker whose
   work still holds a `ref` the UI thread holds is marked `{.jobMaker: shares(name).}`,
   naming each such parameter, and those names are `SharedRefRows` in `tests/tjobrefs.nim`,
   a list that only shrinks. A parameter not named there is refused, and so is a name that

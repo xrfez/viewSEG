@@ -68,11 +68,17 @@
 ## closure is moved to that thread and destroyed there, so it must not share
 ## a `ref` with the UI thread: it is given values and addresses, and the procs
 ## that make it carry `jobMaker`, which refuses a parameter whose type holds a
-## `ref` or a closure, a `var` parameter included. A maker that still shares
-## one names that parameter on `{.jobMaker: shares(name).}`; a parameter not
-## named there is refused, and so is a name that holds no `ref`. Those names
-## are the one list in `tests/tjobrefs.nim` that only shrinks.
-## Work that hands
+## `ref`, a closure or a closure iterator, a `var` parameter included. The
+## check reads each type as the compiler finally has it (a generic instance by
+## its own fields). Two things are by design. An address (`ptr`, `pointer`)
+## is not followed: what it points to may hold a `ref`, and the submitter
+## keeps it alive (`holdRef`) until the work is back. And a shape of type the
+## check does not know stops the build with a sentence that says so, instead
+## of passing for one that holds no `ref`: name it in `refAt`. A maker that
+## still shares a `ref` names that parameter on `{.jobMaker: shares(name).}`;
+## a parameter not named there is refused, and so is a name that holds no
+## `ref`. Those names are the one list in `tests/tjobrefs.nim` that only
+## shrinks. Work that hands
 ## objects to the UI thread calls `clearCycleRoots` before it posts them; the
 ## runner calls it after every job (`core/threads`, "Handing objects to
 ## another thread").
@@ -391,14 +397,18 @@ proc jobMakerChecks(def: NimNode; allowed: seq[string]): NimNode =
 
 macro jobMaker*(def: untyped): untyped =
   ## Marks a proc that makes a job's work (returns a `JobWork`) and refuses, at compile
-  ## time, a parameter whose type holds a `ref` or a closure anywhere: itself, an object's
-  ## or a tuple's field, a seq's, an array's or an `Option`'s element, a distinct type's
-  ## base, a `var` parameter included. The work runs on another thread and is dropped there,
-  ## so a `ref` that it and the UI thread both hold is counted on two threads at once. A job
-  ## is given values and
-  ## addresses: the maker takes a `ptr` (`addr x[]`) and the submitter pins `x` (`holdRef`)
-  ## until the work is back. A `ptr` is not walked. The error names the parameter and where
-  ## in its type the `ref` is. Every maker under `src/` carries it (`tests/tjobrefs.nim`).
+  ## time, a parameter whose type holds a `ref`, a closure or a closure iterator anywhere:
+  ## itself, an object's or a tuple's field, a seq's, an array's or an `Option`'s element,
+  ## a distinct type's base, a generic instance's fields, a `var` parameter included. The
+  ## work runs on another thread and is dropped there, so a `ref` that it and the UI thread
+  ## both hold is counted on two threads at once. A job is given values and addresses: the
+  ## maker takes a `ptr` (`addr x[]`) and the submitter pins `x` (`holdRef`) until the work
+  ## is back. The error names the parameter and where in its type the `ref` is. Every maker
+  ## under `src/` carries it (`tests/tjobrefs.nim`).
+  ##
+  ## By design, an address is not followed: a `ptr` passes whatever it points to. And a
+  ## shape of type the check does not know is a compile error that says so (it is never
+  ## taken for one without a `ref`).
   ##
   ## `{.jobMaker: shares(name).}` lets through the named parameters, whose types still
   ## hold a `ref` the UI thread holds. Those names are `SharedRefRows` in
