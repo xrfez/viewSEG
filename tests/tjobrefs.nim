@@ -31,17 +31,27 @@
 ## - every routine under `src/` that returns a `JobWork` carries `{.jobMaker.}`, but for
 ##   `NotMakers`; the ones marked `shares(name)` name the same parameters as
 ##   `SharedRefRows`, a list that only shrinks;
-## - no closure is handed to `submit` (a literal, or a name bound to one) but as
-##   `ClosureSubmits` counts, file by file;
+## - no closure of a job's work (`proc (ctx: JobContext)`) is written outside a maker's
+##   body but as `ClosureSubmits` counts, file by file: it is counted where it is written,
+##   whatever it is bound to or handed to;
 ## - every `holdRef` call is in `PinnedRefs` with the types it pins, and each pinned sink
 ##   (`PinnedSinks`) is `{.acyclic.}` on its object type, or is in `CyclicSinks`.
 ## It cannot see a routine whose head does not say `): JobWork` (a type alias), a closure
-## stored in a field or a seq, passed through another proc, or renamed by anything but a
-## bare name (`let v = w`), or a pin's types other than as `PinnedRefs` names them.
+## that does not write its parameter as `: JobContext` (a `=>` lambda that leaves the type
+## out, a proc a template writes), or a pin's types other than as `PinnedRefs` names them.
 ## Seen to fail, each removed alone: the unmarked makers' list, `bare_maker` ("`aWork` is
 ## new on the routines that return a JobWork"); the `shares` list, `shared_maker`; the
-## submit count, `closure_submitted`; the pin list, `unnamed_pin`; the acyclic check,
-## `cyclic_sink`. A maker's pragma removed fails `makers_are_checked`.
+## closure count, `closure_written` (and `no_closure_is_written_outside_a_maker`, with a
+## typed `let w: JobWork = proc (ctx: JobContext) ...` added to `core/destwatch.nim`:
+## "writes 1 closure(s) of a job's work outside a maker, 0 listed"); the pin list,
+## `unnamed_pin`; the acyclic check, `cyclic_sink`. A maker's pragma removed fails
+## `makers_are_checked`. In `jobClosures`, each alone: with a named routine inside
+## another not counted, `do` not read, a word's end not checked or a module-qualified
+## `JobContext` not read, `closure_written` fails at that case; with a routine at the left
+## margin counted, the `JobWork` type line counted, any parameter list that names a
+## `JobContext` taken, or a maker's body not left out (`looseClosures`),
+## `no_closure_is_written_outside_a_maker` fails on the sources ("core/jobs.nim: writes 1
+## closure(s) of a job's work outside a maker, 0 listed", or another file).
 ##
 ## `maker_with_ref_is_refused` runs `nim check` on makers the compile check refuses (a
 ## `ref` parameter, a `ref` the closure names only through a local, a `ref` in a field's
@@ -245,8 +255,9 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/app/jobcountcommit.nim", "clearWork", "ask sink"),
   ]
 
-  # The files that hand a closure literal straight to `submit`, with how many: its
-  # captures are no maker's parameters, so the compile check never sees them. Only shrinks.
+  # The files that write a closure of a job's work outside a maker (each hands a literal
+  # straight to `submit`), with how many: its captures are no maker's parameters, so the
+  # compile check never sees them. Only shrinks.
   ClosureSubmits = [
     ("core/app/browsedrop.nim", 1),
     ("ui/imgui/missingwindow.nim", 1),
@@ -315,11 +326,17 @@ func shareOf(head: string): tuple[mark, names: string] =
     return ("shares", names.join(" "))
   (rest.split({'.', '}', ' ', ',', '('})[0], "")
 
-func makers(text: string): seq[tuple[name, mark, names: string]] =
+func indentOf(line: string): int =
+  ## How far `line` is indented.
+  result = 0
+  while result < line.len and line[result] == ' ': inc result
+
+func makers(text: string): seq[tuple[name, mark, names: string; lines: Slice[int]]] =
   ## The routines of `text` that return a `JobWork`, with their `jobMaker` mark: "" for
   ## the plain pragma, "none" for none, and the names a `shares` mark lists. A head runs
   ## from `proc`/`func` and a name to the line that ends in `=` (or a forward
-  ## declaration's last line).
+  ## declaration's last line). `lines` is the routine whole, from 0: its head and its
+  ## body, which ends before the next line of code indented no further than the head.
   let lines = text.splitLines
   for i, line in lines:
     let s = line.strip
@@ -340,7 +357,12 @@ func makers(text: string): seq[tuple[name, mark, names: string]] =
         inc j
       if "): JobWork" in head:
         let (mark, names) = shareOf(head)
-        result.add (name, mark, names)
+        var last = min(j, lines.high)
+        for k in last + 1 .. lines.high:
+          if lines[k].codeOf.strip.len > 0:
+            if indentOf(lines[k]) <= indentOf(line): break
+            last = k
+        result.add (name, mark, names, i .. last)
 
 func callArgs(text: string; at: int): string =
   ## The text between the parenthesis that opens at `at` and the one that closes it.
@@ -352,71 +374,44 @@ func callArgs(text: string; at: int): string =
       if depth == 0: return text[at + 1 ..< i]
   ""
 
-func identBefore(text: string; at: int): string =
-  ## The identifier ending just before `at`, whitespace skipped, or "".
-  var i = at - 1
-  while i >= 0 and text[i] in {' ', '\t', '\n', '\r'}: dec i
-  var start = i
-  while start >= 0 and (text[start].isAlphaNumeric or text[start] == '_'): dec start
-  if start == i: "" else: text[start + 1 .. i]
-
 func isWord(text, word: string; at: int): bool =
   let before = at == 0 or not (text[at - 1].isAlphaNumeric or text[at - 1] == '_')
   let after = at + word.len
   before and (after >= text.len or not (text[after].isAlphaNumeric or text[after] == '_'))
 
-func hasWord(text, word: string): bool =
-  var at = text.find(word)
-  while at >= 0:
-    if isWord(text, word, at): return true
-    at = text.find(word, at + 1)
+func jobClosures(text: string): seq[int] =
+  ## The line (from 0) of each closure of a job's work that `text` writes: a `proc` or a
+  ## `do` whose one parameter is a `JobContext`, without a name, or named inside another
+  ## routine (it captures like a literal). Not one: a routine at the left margin (it
+  ## captures nothing) and the type `JobWork` itself. Read where it is written: what it
+  ## is bound to (a typed `let`, a tuple, a field) or handed to does not matter.
+  var code = ""
+  for line in text.splitLines: code.add line.codeOf & "\n"
+  var line = 0
+  var lineStart = 0
+  for i in 0 ..< code.len:
+    if code[i] == '\n':
+      inc line
+      lineStart = i + 1
+    for word in ["proc", "do"]:
+      if code.continuesWith(word, i) and isWord(code, word, i):
+        var j = i + word.len
+        while j < code.len and code[j] == ' ': inc j
+        let named = j < code.len and code[j] != '('
+        while j < code.len and (code[j].isAlphaNumeric or code[j] in {'_', '*'}): inc j
+        let params = if j < code.len and code[j] == '(': callArgs(code, j).split(':') else: @[]
+        let atMargin = named and lineStart == i
+        let isType = code[lineStart ..< i].strip == "JobWork* ="
+        if params.len == 2 and params[1].strip.split('.')[^1] == "JobContext" and
+            not atMargin and not isType:
+          result.add line
 
-func closureNames(text: string): seq[string] =
-  ## Names bound to a closure literal (`let w = proc (`), and bare renames of those
-  ## (`let v = w`). Not a field, a seq, another proc, or `let v = if c: w else: nil`.
-  var at = 0
-  while at < text.len:
-    var hit = text.find("proc(", at)
-    let spaced = text.find("proc (", at)
-    if spaced >= 0 and (hit < 0 or spaced < hit): hit = spaced
-    if hit < 0: break
-    var i = hit - 1
-    while i >= 0 and text[i] in {' ', '\t', '\n', '\r'}: dec i
-    if i >= 0 and text[i] == '=':
-      let name = identBefore(text, i)
-      if name.len > 0 and name != "result" and name notin result: result.add name
-    at = hit + 4
-  var grew = true
-  while grew:
-    grew = false
-    for line in text.splitLines:
-      var s = line.codeOf.strip
-      for word in ["let ", "var ", "const "]:
-        if s.startsWith(word): s = s[word.len .. ^1].strip
-      let eq = s.find('=')
-      if eq < 1: continue
-      let left = s[0 ..< eq].strip
-      let right = s[eq + 1 .. ^1].strip
-      if left.len == 0 or left in result or right notin result: continue
-      if not left.allIt(it.isAlphaNumeric or it == '_'): continue
-      if not right.allIt(it.isAlphaNumeric or it == '_'): continue
-      result.add left
-      grew = true
-
-func closureSubmits(text: string): int =
-  ## How many calls of `submit` in `text` are handed a closure: a literal (`proc (`)
-  ## or a name `closureNames` bound. A closure in a field, a seq, or another proc,
-  ## or renamed by anything but a bare name, is not seen.
-  let bound = closureNames(text)
-  var at = text.find("submit(")
-  while at >= 0:
-    let args = callArgs(text, at + "submit".len)
-    var handed = "proc (" in args or "proc(" in args
-    if not handed:
-      for n in bound:
-        if args.hasWord(n): handed = true
-    if handed: inc result
-    at = text.find("submit(", at + 1)
+func looseClosures(text: string): int =
+  ## How many closures of a job's work `text` writes outside the body of a routine that
+  ## carries `{.jobMaker.}`: no compile check sees what such a closure captures.
+  let found = makers(text)
+  for line in jobClosures(text):
+    if not found.anyIt(it.mark != "none" and line in it.lines): inc result
 
 func pins(text: string): seq[string] =
   ## What each `holdRef` call of `text` pins (its last argument), its declaration left out.
@@ -492,7 +487,7 @@ func makerProblems(files: openArray[(string, string)]): seq[string] =
   var shares: seq[(string, string, string)] = @[]
   var bare: seq[(string, string)] = @[]
   for (file, text) in files:
-    for (name, mark, names) in makers(text):
+    for (name, mark, names, _) in makers(text):
       case mark
       of "none": bare.add (file, name)
       of "shares": shares.add (file, name, names)
@@ -502,15 +497,16 @@ func makerProblems(files: openArray[(string, string)]): seq[string] =
   result.add shareProblems(shares, SharedRefRows)
 
 func submitProblems(files: openArray[(string, string)]): seq[string] =
-  ## The closure literals handed to `submit` are as many, file by file, as `ClosureSubmits`.
+  ## The closures of a job's work written outside a maker are as many, file by file, as
+  ## `ClosureSubmits`.
   for (file, text) in files:
-    let n = closureSubmits(text)
+    let n = looseClosures(text)
     var listed = 0
     for (f, count) in ClosureSubmits:
       if f == file: listed = count
     if n != listed:
-      result.add file & ": hands " & $n & " closure(s) to `submit`, " & $listed &
-        " listed in ClosureSubmits (which only shrinks: make the work in a maker)"
+      result.add file & ": writes " & $n & " closure(s) of a job's work outside a maker, " &
+        $listed & " listed in ClosureSubmits (which only shrinks: make the work in a maker)"
 
 func pinProblems(files: openArray[(string, string)]): seq[string] =
   ## Each `holdRef` call is in `PinnedRefs`; each type of `PinnedSinks` is pinned and is
@@ -609,7 +605,7 @@ proc main*() =
     let found = makerProblems(sources())
     doAssert found.len == 0, found.join("\n")
 
-  block no_closure_literal_is_submitted:
+  block no_closure_is_written_outside_a_maker:
     let found = submitProblems(sources())
     doAssert found.len == 0, found.join("\n")
 
@@ -640,23 +636,45 @@ proc main*() =
     let grown = makerProblems(files)
     doAssert grown.anyIt("shares `sink extra`" in it), $grown
 
-  block closure_submitted:
-    let literal = "  id = jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =\n    discard)\n"
-    doAssert closureSubmits(literal) == 1
-    doAssert closureSubmits("  id = jobs.submit(spec, aWork(x))\n") == 0
-    let bound = "  let w = proc (ctx: JobContext) {.gcsafe.} =\n    discard\n" &
-      "  id = jobs.submit(spec, w)\n"
-    doAssert closureSubmits(bound) == 1
-    let renamed = "  let w = proc (ctx: JobContext) {.gcsafe.} =\n    discard\n" &
-      "  let v = w\n  id = jobs.submit(spec, v)\n"
-    doAssert closureSubmits(renamed) == 1
-    let hidden = "  let w = proc (ctx: JobContext) {.gcsafe.} =\n    discard\n" &
-      "  let v = if true: w else: nil\n  id = jobs.submit(spec, v)\n"
-    doAssert closureSubmits(hidden) == 0
+  block closure_written:
+    const Work = "proc (ctx: JobContext) {.gcsafe.} =\n    discard\n"
+    let literal = "  id = jobs.submit(spec, " & Work.strip & ")\n"
+    doAssert looseClosures(literal) == 1
+    doAssert looseClosures("  id = jobs.submit(spec, aWork(x))\n") == 0
+    let plain = "  let w = " & Work & "  id = jobs.submit(spec, w)\n"
+    doAssert looseClosures(plain) == 1, "a plain local"
+    let typed = "  let w: JobWork = " & Work & "  id = jobs.submit(spec, w)\n"
+    doAssert looseClosures(typed) == 1, "a typed let"
+    let tupled = "  let (w, n) = (" & Work.strip & ", 1)\n  id = jobs.submit(spec, w)\n"
+    doAssert looseClosures(tupled) == 1, "a tuple unpack"
+    let hidden = "  let w = " & Work & "  let v = if true: w else: nil\n" &
+      "  id = jobs.submit(spec, v)\n"
+    doAssert looseClosures(hidden) == 1, "a closure handed on under another name"
+    doAssert looseClosures("  x.work = proc(c:JobContext) =\n    discard\n") == 1, "a field"
+    doAssert looseClosures("proc start() =\n  proc run(ctx: JobContext) =\n    discard\n" &
+      "  id = jobs.submit(spec, run)\n") == 1, "a named routine inside another"
+    doAssert looseClosures("  id = jobs.submit(spec) do (ctx: JobContext):\n    discard\n") == 1,
+      "a do block"
+    doAssert looseClosures("proc checkCancelled*(ctx: JobContext) =\n  discard\n") == 0,
+      "a routine at the left margin"
+    doAssert looseClosures("  JobWork* = proc (ctx: JobContext) {.closure, gcsafe.}\n") == 0,
+      "the type line"
+    doAssert looseClosures("  One* = proc (env: ptr Env; ctx: JobContext) {.nimcall.}\n") == 0,
+      "a proc type of two parameters"
+    doAssert looseClosures("  # as proc (ctx: JobContext) does\n") == 0, "a comment"
+    doAssert looseClosures("  undo (ctx: JobContext)\n") == 0, "a word that ends in do"
+    doAssert looseClosures("  w = proc (ctx: jobs.JobContext) =\n    discard\n") == 1,
+      "a qualified type"
+    const Maker = "proc aWork(n: int): JobWork {.jobMaker.} =\n  result = " & Work
+    doAssert jobClosures(Maker) == @[1]
+    doAssert looseClosures(Maker) == 0, "a maker's own closure"
+    doAssert looseClosures(Maker & "\nproc other() =\n  let w = " & Work) == 1,
+      "a closure after a maker's body"
+    doAssert looseClosures(Maker.replace(" {.jobMaker.}", "")) == 1, "an unmarked maker's"
     let found = submitProblems([("ui/x.nim", literal)])
-    doAssert found.anyIt("ui/x.nim: hands 1 closure(s)" in it), $found
-    let held = submitProblems([("ui/y.nim", bound)])
-    doAssert held.anyIt("ui/y.nim: hands 1 closure(s)" in it), $held
+    doAssert found.anyIt("ui/x.nim: writes 1 closure(s)" in it), $found
+    let held = submitProblems([("ui/y.nim", typed)])
+    doAssert held.anyIt("ui/y.nim: writes 1 closure(s)" in it), $held
 
   block unnamed_pin:
     doAssert pins("  st.holdRef(id, fresh)\n  for p in [a, b]: st.holdRef(job, p)\n") ==
