@@ -276,6 +276,7 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.offsetUnitInForce, readPanels.spreads, readPanels.shots, readPanels.recordQc,
   readPanels.firstBreaks, readPanels.breaksOn
 export readFiles.canonical, readFiles.treatOf, readFiles.treatPendingOf, readFiles.samePath
+export readFiles.traceRules, readFiles.cachedEffective
 export readSettings.keeps, readSettings.stores
 export readPanels.auxEmptyText, readFiles.gatherOf, readFiles.auxPositionOf,
   readPanels.shotRowsChosen, readPanels.shotIndexOf, readPanels.hoveredShotRows
@@ -493,11 +494,9 @@ proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   state.changedAt = getMonoTime()
   discard state.diskIo
 
-func shownTraces(state: AppState; panelIndex: int): (int, Slice[int])
 proc resample(state: var AppState; k: int; relevel = false; readAhead = true)
 proc queueOpenMoves(state: var AppState)
 func stationMoves*(state: AppState): StationMoves
-func traceRules*(state: AppState): TraceRules
 
 proc dropHeld(state: var AppState; follow = true; roles = false) =
   ## Drops every session overlay. With `follow`, open files take the document
@@ -1674,12 +1673,6 @@ func stationMoves*(state: AppState): StationMoves =
   if state.moveOverlay.on: state.moveOverlay.value
   else: state.project.doc.stationMoves
 
-func traceRules*(state: AppState): TraceRules =
-  ## The trace rules in effect: the session overlay when one is set, else
-  ## the document. A copy: a conditional `lent` would borrow a temporary.
-  if state.ruleOverlay.on: state.ruleOverlay.value
-  else: state.project.doc.traceRules
-
 func sensors*(state: AppState): SensorTable =
   ## The sensors in effect: the session overlay when one is set, else the document.
   if state.sensorOverlay.on: state.sensorOverlay.value
@@ -2099,16 +2092,6 @@ func editsOf*(state: AppState; panelIndex: int): lent FileEdits =
     return state.edits[state.keyOf(state.sessions[i].path)]
   state.noEdits
 
-func shownTraces(state: AppState; panelIndex: int): (int, Slice[int]) =
-  ## The index in `sessions` of the file `panels[panelIndex]` shows, and the
-  ## traces of the gather it shows; -1 for none.
-  result = (-1, 0 .. -1)
-  let i = state.shownFile(panelIndex)
-  if i >= 0:
-    let g = state.panels[panelIndex].layers[0].source.gather
-    if g in 0 ..< state.sessions[i].gathers.len:
-      result = (i, state.sessions[i].gathers[g].traces)
-
 func compareOnGather*(state: AppState; panelIndex: int): bool =
   ## Whether a trace of the gather the panel shows fed a filled slot.
   let (i, traces) = state.shownTraces(panelIndex)
@@ -2117,13 +2100,6 @@ func compareOnGather*(state: AppState; panelIndex: int): bool =
   template hit(slot: CompareSlot): bool =
     slot.filled and slot.path == path and slot.trace >= 1 and (slot.trace - 1) in traces
   hit(state.compare.compareA) or hit(state.compare.compareB)
-
-func effectiveKey(state: AppState; i: int; traces: Slice[int]): array[7, int] =
-  ## What the kept effective edits are made from. `editsMoved` is in it: a path moved onto
-  ## another path's edits (`link`) may stand at the same revision as the ones it had.
-  let s = state.sessions[i]
-  [int(s.id), traces.a, traces.b, s.keysRevision, state.rulesRevision,
-    state.editsAt(s.path).revision, state.editsMoved]
 
 proc keepEffectiveOf(state: var AppState; k, i: int; traces: Slice[int]) =
   ## Makes the effective edits (the file's own with the project's rules) of the gather
@@ -2142,21 +2118,6 @@ proc effectiveFor(state: var AppState; k, i: int; traces: Slice[int]): Effective
   ## A copy of the effective edits of that gather (`keepEffectiveOf`), for a read's request.
   state.keepEffectiveOf(k, i, traces)
   state.effective[int(state.panels[k].id)].data
-
-func effectiveOnHand(state: AppState; k: int): bool =
-  ## Whether what `effectiveFor` last made for `panels[k]` is still what that gather would
-  ## give now.
-  let (i, traces) = state.shownTraces(k)
-  let id = int(state.panels[k].id)
-  i >= 0 and id in state.effective and state.effective[id].valid and
-    state.effective[id].key == state.effectiveKey(i, traces)
-
-func cachedEffective*(state: AppState; k: int): lent EffectiveEdits =
-  ## What `effectiveFor` last made for `panels[k]` when it is still what that gather would
-  ## give now; else none. The screen asks this every frame and makes nothing.
-  if state.effectiveOnHand(k):
-    return state.effective[int(state.panels[k].id)].data
-  state.noEffective
 
 func keptEffectives*(state: AppState): int {.inline.} =
   ## How many panels' effective edits are kept (a test's hook).
@@ -2258,41 +2219,6 @@ proc dropMoveBases(state: var AppState; id: SessionId)
 proc putMoveBases(state: var AppState; id: SessionId; bases: seq[ReceiverBase])
 
 
-func templateTraces(state: AppState; k: int): (bool, seq[int], int) =
-  ## What the template of the record `panels[k]` shows says of its traces, when its check
-  ## (`recordQc`) is of that record as it is now and found the traces' stations: whether it
-  ## is known, the file's traces the template does not list (ascending), and how many seismic
-  ## traces the record holds.
-  let (i, traces) = state.shownTraces(k)
-  if i < 0: return
-  let s = state.sessions[i]
-  let q = state.recordQc
-  if q.job == NoJob and q.key.file == s.id and q.key.keys == s.keysRevision and
-      q.key.gather == state.panels[k].layers[0].source.gather and q.onStations and
-      q.hits[mfUnlisted].state == fsDone:
-    result[0] = true
-    for t in q.hits[mfUnlisted].traces: result[1].add t - s.base
-    result[1].sort()
-    result[2] = traces.len - (if q.hits[mfAuxiliary].state == fsDone: q.hits[mfAuxiliary].traces.len
-      else: 0)
-
-func killedInTraces(state: AppState; i: int; traces: Slice[int]): seq[int] =
-  ## The traces of `traces` (file indices of `sessions[i]`) killed by the file's own edit or
-  ## by a project rule (`tracerules`), ascending: what everything that leaves killed traces
-  ## out asks.
-  let s = state.sessions[i]
-  if s.filePtr == nil: state.editsAt(s.path).listIn(teKilled, traces)
-  else: state.traceRules.killedIn(s.filePtr[], state.editsAt(s.path), traces)
-
-func shownKilled(state: AppState; k, i: int; traces: Slice[int]): seq[int] =
-  ## `killedInTraces` of `traces` of `sessions[i]`, taken from the effective edits `panels[k]`
-  ## keeps when it shows that gather and they are on hand (no walk of the keys every frame);
-  ## else, or with no panel (`k` -1), made.
-  if k >= 0 and state.traceRules.len > 0 and state.shownTraces(k) == (i, traces) and
-      state.effectiveOnHand(k):
-    return state.cachedEffective(k).killed
-  state.killedInTraces(i, traces)
-
 func traceKilled(state: AppState; i, t: int): bool =
   ## Whether trace `t` of `sessions[i]` is killed by the file's own edit or by a rule.
   let s = state.sessions[i]
@@ -2310,116 +2236,6 @@ func traceReversed(state: AppState; s: Session; t: int): bool =
   ## against reverse-all (`effectivelyReversed`'s rule).
   state.reversedOwnOrRule(s, t) != state.editsAt(s.path).allReversed
 
-func hiddenOf(state: AppState; k: int; path: string; traces: Slice[int]): seq[int] =
-  ## The traces of `traces` (the gather `panels[k]` shows, of the file at `path`) its reader
-  ## leaves out, ascending: the killed ones when they are hidden (a setting), and, with the
-  ## filter's `templateOnly` and a template known for the record, those the template does
-  ## not list.
-  if state.settings.hideKilled:
-    let i = state.shownTraces(k)[0]
-    result = if i >= 0: state.shownKilled(k, i, traces)
-             else: state.editsAt(path).listIn(teKilled, traces)
-  if state.panels[k].layers.len > 0 and state.panels[k].layers[0].filter.templateOnly:
-    let (known, unlisted, _) = state.templateTraces(k)
-    if known:
-      if result.len == 0: result = unlisted
-      else:
-        result.add unlisted
-        result.sort()
-        result = result.deduplicate(isSorted = true)
-
-func templatePending(state: AppState; k: int): bool =
-  ## Whether `panels[k]` asks for the template's traces only, for the record the check
-  ## (`recordQc`) is to look at, and the check has not answered yet: the plot is read once it
-  ## has, with the traces the template lists. An answer that finds no template, a failed or a
-  ## stopped check end the wait. Nothing is asked while the option is off.
-  if k < 0 or k >= state.panels.len or state.panels[k].layers.len == 0: return false
-  template layer: untyped = state.panels[k].layers[0]
-  if not layer.filter.templateOnly or layer.source.kind != lsRecord: return false
-  let g = state.selection.activeGather
-  if g.file != layer.source.file or g.gather != layer.source.gather: return false
-  let i = state.findSession(g.file)
-  if i < 0 or g.gather notin 0 ..< state.sessions[i].gathers.len: return false
-  if state.templateTraces(k)[0] or not state.templateAvailable(k): return false
-  let q = state.recordQc
-  # (the answer of this record as it is now, found or not)
-  let answered = q.job == NoJob and q.key.file == state.sessions[i].id and
-    q.key.keys == state.sessions[i].keysRevision and q.key.gather == g.gather and
-    q.hits[mfUnlisted].state != fsComputing
-  not answered
-
-proc reader(state: var AppState; k: int): lent PanelReader =
-  ## The reader of `panels[k]`, started when first needed.
-  if state.readers[k].isNil:
-    state.readers[k] = newPanelReader(state.panels[k].id, state.inbox.poster,
-      state.jobs.holdRelease)
-  state.readers[k]
-
-proc newSource(state: var AppState; k: int) =
-  ## Forgets what `panels[k]` knew about its traces: its layer 0 now shows
-  ## something else, or nothing. Tells its reader.
-  template p: untyped = state.panels[k]
-  # The next gather or file is shown at the same scales (`carried`); a panel
-  # that showed nothing yet, or shows nothing now, fits the new one.
-  if p.layers.len == 0:
-    p.carry = Viewport()
-  elif p.laidOut and p.layout.traces > 0 and p.view.traces.width > 0:
-    p.carry = p.view
-    p.carryLayout = p.layout
-  inc p.requestGen
-  p.sourceGen = p.requestGen
-  p.layout = PanelLayout()
-  p.shown.setLen 0
-  p.known = {}
-  p.kind = gkUnknown
-  p.pending = ReadRequest()
-  p.level = Level()
-  p.viewLevel = Level()
-  p.relevel = true # the new record's
-  p.levelSince = p.requestGen
-  p.levelAsked = false
-  p.basis = ReadRequest()
-  p.back.setLen 0
-  inc p.revision
-  state.tiles[k].setLen 0
-  state.unread.keepItIf(it.panel != p.id)
-  # A reader stuck in a drive that does not answer would never take the new
-  # source: it is left to end on its own, and a new one takes it.
-  if not state.readers[k].isNil and state.readers[k].silentFor >= StallAfter:
-    state.readers[k].abandon()
-  var src = ReaderSource(gen: p.sourceGen)
-  var busy = false
-  p.templateWait = false
-  if p.layers.len > 0 and p.layers[0].source.kind == lsRecord:
-    let i = state.findSession(p.layers[0].source.file)
-    let g = p.layers[0].source.gather
-    if i >= 0 and g in 0 ..< state.sessions[i].gathers.len:
-      let s = state.sessions[i]
-      p.kind = s.gathers[g].kind
-      p.hidden = state.hiddenOf(k, s.path, s.gathers[g].traces)
-      if state.templatePending(k):
-        # which traces the template lists is not known: read once it is, not twice
-        p.templateWait = true
-        busy = true
-      elif state.jobs.hold(s.path):
-        src = ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id, path: s.path,
-          size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames)
-        state.heldBack.keepItIf(it != p.id)
-      elif s.path == state.survey.joining.path and state.survey.joining.step == jpJoining:
-        busy = true # shown once the join is done
-        if p.id notin state.survey.joining.paused: state.survey.joining.paused.add p.id
-      else:
-        busy = true
-        if p.id notin state.heldBack: state.heldBack.add p.id
-        state.log.add(sevWarning, s.name, s.name & " is busy (a job needs it to itself), " &
-          "so it is not shown.")
-  # Nothing to read (no file, or a file with no traces): the reader posts no
-  # layout, so the empty one stands, and the panel says so instead of waiting.
-  p.laidOut = src.file.isNil and not busy
-  if not src.file.isNil or not state.readers[k].isNil:
-    state.reader(k).show(src)
-
 proc followHidden(state: var AppState) =
   ## After every change: a panel whose gather's killed traces, hidden (a
   ## setting), are not those its reader leaves out (a kill, a restore, an
@@ -2434,144 +2250,6 @@ proc followHidden(state: var AppState) =
       if state.templatePending(k): continue # the check is made again: the plot stays as it is
       let want = state.hiddenOf(k, state.sessions[i].path, traces)
       if want != state.panels[k].hidden: state.newSource(k)
-
-
-proc applyRememberedTraces(state: AppState; file: SessionId; filter: var TraceFilter) =
-  ## The Seismic / Aux choice a plot of `file` shows. A file with auxiliary
-  ## traces takes the choice a new plot starts with. A file with none shows
-  ## its seismic traces; the remembered choice is not written here.
-  if state.fileHasAuxiliary(file):
-    filter.seismic = state.settings.plot.seismic
-    filter.auxiliary = state.settings.plot.auxiliary
-  else:
-    filter.seismic = true
-    filter.auxiliary = false
-  filter.templateOnly = state.settings.plot.templateOnly
-
-const SignatureOverlap = 0.45
-
-const SignatureHeader = HeaderChoice(auto: false, fields: @[hfTraceId, hfTrace])
-  ## a signature file's display header: the trace's name from its layout, then its number
-
-proc followAux(state: var AppState) =
-  ## The Aux window's panel shows the auxiliary traces of the record the Seismic window
-  ## shows, and nothing while the window is closed or the Seismic window shows no file. Called
-  ## when the Seismic window's source changes and after every command: it starts no read
-  ## while it already shows that record, and none while closed. It sets neither the
-  ## selection's active record nor anything a record-level job keys on.
-  let a = state.auxIndex
-  if a < 0: return
-  let m = state.findPanel(MainPanel)
-  let on = state.auxOpen and m >= 0 and state.shownFile(m) >= 0
-  if not on:
-    if state.panels[a].layers.len > 0:
-      state.panels[a].layers.setLen 0
-      state.newSource(a)
-    return
-  let src = state.panels[m].layers[0].source
-  let i = state.findSession(src.file)
-  let reversed = state.editsAt(state.sessions[i].path).allReversed
-  if state.panels[a].layers.len == 0:
-    var layer = recordLayer(src.file, src.gather)
-    layer.display = state.settings.aux.display
-    layer.filter = auxFilter()
-    layer.reversed = reversed
-    state.panels[a].layers.add layer
-    state.panels[a].header = state.settings.aux.header
-    state.newSource(a)
-  else:
-    template layer: untyped = state.panels[a].layers[0]
-    if layer.source.kind != lsRecord or layer.source.file != src.file or
-        layer.source.gather != src.gather:
-      if layer.source.kind != lsRecord or layer.source.file != src.file:
-        layer.filter.components = {}
-        state.panels[a].componentCodes.setLen 0
-        state.panels[a].componentCounts.setLen 0
-        state.panels[a].componentSensors.setLen 0
-      layer.source = LayerSource(kind: lsRecord, file: src.file, gather: src.gather)
-      layer.reversed = reversed
-      state.newSource(a)
-
-proc show(state: var AppState; panel: PanelId; file: SessionId; gather: int) =
-  ## Points layer 0 of `panel` at `gather` of `file`. A later record of the
-  ## same file keeps the filter, including which components are off. Another
-  ## file, or a new plot, takes the Seismic / Aux choice a new plot starts
-  ## with (a file with no auxiliary traces shows its seismic traces, and that
-  ## does not change the choice) and starts its component buttons all on. A
-  ## new plot also takes the display, order and filters chosen last.
-  let k = state.findPanel(panel)
-  if k < 0: return
-  if state.panels[k].layers.len == 0: # a new plot: as the user last had one
-    var layer = recordLayer(file, gather)
-    layer.display = state.settings.plot.display
-    layer.processing = state.settings.plot.processing
-    layer.order = state.settings.plot.order
-    state.applyRememberedTraces(file, layer.filter)
-    state.panels[k].layers.add layer
-    state.panels[k].header = state.settings.plot.header
-  else:
-    # Another file: the component buttons start all on, and the Seismic / Aux
-    # choice is the one remembered. A later record of this file keeps both.
-    var otherFile = true
-    if state.panels[k].layers[0].source.kind == lsRecord:
-      otherFile = state.panels[k].layers[0].source.file != file
-    if otherFile:
-      state.panels[k].layers[0].filter.components = {}
-      state.panels[k].componentCodes.setLen 0
-      state.panels[k].componentCounts.setLen 0
-      state.panels[k].componentSensors.setLen 0
-      state.applyRememberedTraces(file, state.panels[k].layers[0].filter)
-    state.panels[k].layers[0].source = LayerSource(kind: lsRecord, file: file, gather: gather)
-  # Reversing every trace is an edit of the file: each file shows its own.
-  let i = state.findSession(file)
-  state.panels[k].layers[0].reversed = i >= 0 and
-    state.editsAt(state.sessions[i].path).allReversed
-  # A record whose traces are all auxiliary opens with Aux on, not as an empty panel.
-  if i >= 0 and gather in 0 ..< state.sessions[i].records.len:
-    let r = state.sessions[i].records[gather]
-    if r.seismic == 0 and r.aux > 0 and not state.panels[k].layers[0].filter.auxiliary:
-      state.panels[k].layers[0].filter.auxiliary = true
-      let s = state.sessions[i]
-      if state.auxOnNoted.len == 0: # once a session: the next file says the same
-        state.auxOnNoted.add s.diskPath
-        state.log.add(sevInfo, s.name, "Every trace of " & s.name & "'s record is " &
-          (if s.isSignature: "a vibrator channel, including " & RecordedRefWords
-            else: "an auxiliary trace") &
-          ", so Aux is switched on: there are no seismic traces to show.")
-  # A signature file's traces differ in scale by orders of magnitude (counts, forces, a
-  # per-cycle value near 1e9): each is scaled on its own at first, and the display header names
-  # the trace. A choice already made (any other gain; another header) wins; nothing but the
-  # display changes, no sample.
-  if i >= 0 and (state.panels[k].layers.len > 0):
-    template layer: untyped = state.panels[k].layers[0]
-    if state.sessions[i].isSignature:
-      if layer.display.gain == dgAuto:
-        layer.display.gain = dgNormalized
-        state.panels[k].look = {lfGain}
-        if layer.display.fills == {wfPositive}:
-          layer.display.fills = {}
-          state.panels[k].look.incl lfFills
-        if layer.display.overlap == 1.0: # (bands that do not touch)
-          layer.display.overlap = SignatureOverlap
-          state.panels[k].look.incl lfOverlap
-      if state.panels[k].header.auto: state.panels[k].header = SignatureHeader
-    else:
-      # (left a signature file: what its first look set goes back to the user's)
-      if state.panels[k].header == SignatureHeader:
-        state.panels[k].header = state.settings.plot.header
-      let d = state.settings.plot.display
-      if lfGain in state.panels[k].look and layer.display.gain == dgNormalized:
-        layer.display.gain = d.gain
-      if lfOverlap in state.panels[k].look and layer.display.overlap == SignatureOverlap:
-        layer.display.overlap = d.overlap
-      if lfFills in state.panels[k].look and layer.display.fills == {}:
-        layer.display.fills = d.fills
-      state.panels[k].look = {}
-  state.selection.activeGather = GatherRef(file: file, gather: gather) # (before the read: it
-  inc state.selection.revision # asks whether the record's template is known)
-  state.newSource(k)
-  if panel == MainPanel: state.followAux()
-
 
 func slowDrive*(state: AppState; panel: PanelId): bool =
   ## Whether `panel`'s reads wait long for the drive (`SlowPer64`): it then

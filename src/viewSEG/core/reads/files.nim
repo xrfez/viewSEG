@@ -6,7 +6,7 @@
 ## `core/state`.
 
 import std/importutils
-import std/[hashes, math, options, os, sequtils, tables]
+import std/[algorithm, hashes, math, options, os, sequtils, tables]
 when defined(windows):
   import std/strutils
 import parseSEG
@@ -30,7 +30,9 @@ from ../correlatejobs import pilotInSpan
 from ../edits import FileEdits
 from ../references import PilotRule
 import ../tracerules
+from ../mapkinds import mfAuxiliary, mfUnlisted, fsDone
 privateAccess(AppState)
+privateAccess(Overlay)
 privateAccess(Pending)
 privateAccess(CorrelateHold)
 privateAccess(Remembered)
@@ -536,3 +538,93 @@ proc pilotOfRecord*(s: Session; g: int; rule: PilotRule; e: FileEdits;
   result.trace = picked.trace
   result.problem = picked.problem
 
+func traceRules*(state: AppState): TraceRules =
+  ## The trace rules in effect: the session overlay when one is set, else
+  ## the document. A copy: a conditional `lent` would borrow a temporary.
+  if state.ruleOverlay.on: state.ruleOverlay.value
+  else: state.project.doc.traceRules
+
+func shownTraces*(state: AppState; panelIndex: int): (int, Slice[int]) =
+  ## The index in `sessions` of the file `panels[panelIndex]` shows, and the
+  ## traces of the gather it shows; -1 for none.
+  result = (-1, 0 .. -1)
+  let i = state.shownFile(panelIndex)
+  if i >= 0:
+    let g = state.panels[panelIndex].layers[0].source.gather
+    if g in 0 ..< state.sessions[i].gathers.len:
+      result = (i, state.sessions[i].gathers[g].traces)
+
+func effectiveKey*(state: AppState; i: int; traces: Slice[int]): array[7, int] =
+  ## What the kept effective edits are made from. `editsMoved` is in it: a path moved onto
+  ## another path's edits (`link`) may stand at the same revision as the ones it had.
+  let s = state.sessions[i]
+  [int(s.id), traces.a, traces.b, s.keysRevision, state.rulesRevision,
+    state.editsAt(s.path).revision, state.editsMoved]
+
+func effectiveOnHand(state: AppState; k: int): bool =
+  ## Whether what `effectiveFor` last made for `panels[k]` is still what that gather would
+  ## give now.
+  let (i, traces) = state.shownTraces(k)
+  let id = int(state.panels[k].id)
+  i >= 0 and id in state.effective and state.effective[id].valid and
+    state.effective[id].key == state.effectiveKey(i, traces)
+
+func cachedEffective*(state: AppState; k: int): lent EffectiveEdits =
+  ## What `effectiveFor` last made for `panels[k]` when it is still what that gather would
+  ## give now; else none. The screen asks this every frame and makes nothing.
+  if state.effectiveOnHand(k):
+    return state.effective[int(state.panels[k].id)].data
+  state.noEffective
+
+func templateTraces*(state: AppState; k: int): (bool, seq[int], int) =
+  ## What the template of the record `panels[k]` shows says of its traces, when its check
+  ## (`recordQc`) is of that record as it is now and found the traces' stations: whether it
+  ## is known, the file's traces the template does not list (ascending), and how many seismic
+  ## traces the record holds.
+  let (i, traces) = state.shownTraces(k)
+  if i < 0: return
+  let s = state.sessions[i]
+  let q = state.recordQc
+  if q.job == NoJob and q.key.file == s.id and q.key.keys == s.keysRevision and
+      q.key.gather == state.panels[k].layers[0].source.gather and q.onStations and
+      q.hits[mfUnlisted].state == fsDone:
+    result[0] = true
+    for t in q.hits[mfUnlisted].traces: result[1].add t - s.base
+    result[1].sort()
+    result[2] = traces.len - (if q.hits[mfAuxiliary].state == fsDone: q.hits[mfAuxiliary].traces.len
+      else: 0)
+
+func killedInTraces*(state: AppState; i: int; traces: Slice[int]): seq[int] =
+  ## The traces of `traces` (file indices of `sessions[i]`) killed by the file's own edit or
+  ## by a project rule (`tracerules`), ascending: what everything that leaves killed traces
+  ## out asks.
+  let s = state.sessions[i]
+  if s.filePtr == nil: state.editsAt(s.path).listIn(teKilled, traces)
+  else: state.traceRules.killedIn(s.filePtr[], state.editsAt(s.path), traces)
+
+func shownKilled*(state: AppState; k, i: int; traces: Slice[int]): seq[int] =
+  ## `killedInTraces` of `traces` of `sessions[i]`, taken from the effective edits `panels[k]`
+  ## keeps when it shows that gather and they are on hand (no walk of the keys every frame);
+  ## else, or with no panel (`k` -1), made.
+  if k >= 0 and state.traceRules.len > 0 and state.shownTraces(k) == (i, traces) and
+      state.effectiveOnHand(k):
+    return state.cachedEffective(k).killed
+  state.killedInTraces(i, traces)
+
+func hiddenOf*(state: AppState; k: int; path: string; traces: Slice[int]): seq[int] =
+  ## The traces of `traces` (the gather `panels[k]` shows, of the file at `path`) its reader
+  ## leaves out, ascending: the killed ones when they are hidden (a setting), and, with the
+  ## filter's `templateOnly` and a template known for the record, those the template does
+  ## not list.
+  if state.settings.hideKilled:
+    let i = state.shownTraces(k)[0]
+    result = if i >= 0: state.shownKilled(k, i, traces)
+             else: state.editsAt(path).listIn(teKilled, traces)
+  if state.panels[k].layers.len > 0 and state.panels[k].layers[0].filter.templateOnly:
+    let (known, unlisted, _) = state.templateTraces(k)
+    if known:
+      if result.len == 0: result = unlisted
+      else:
+        result.add unlisted
+        result.sort()
+        result = result.deduplicate(isSorted = true)
