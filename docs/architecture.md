@@ -134,17 +134,21 @@ now (`reader` starts it when first needed), `followAux` keeps the Aux window's p
 Seismic window's record, and `templatePending` says whether a panel waits for the template
 check before it is read. That one is a read, here because it reads both the template's
 traces (`core/reads/files`) and whether a template is there (`core/reads/survey`), and a read
-imports no other read. Its templates `change` and
+imports no other read. Three writers the survey's join shares with code that stays in
+`core/state` are in `base` too: `followMap` (the map's limits follow the survey and the
+underlays that are drawn), `enqueueMoves` (an open file queued to take the project's station
+moves) and `putMoveBases` (the receiver fields a station move replaced, remembered for an
+open file). Its templates `change` and
 `commitKept` expand in `core/state`. `core/state` passes on `report`,
-`holdGeometry` and `holdRef`, and no other name of the module: the show group was private
-to `core/state`. `report` is called by
+`holdGeometry` and `holdRef`, and no other name of the module: the show group and those
+three writers were private to `core/state`. `report` is called by
 window and agent code (`ui/imgui/app`, `ui/imgui/lookstate`, `ui/imgui/crschooser`,
 `remote/control`) and by `core/agentask`. `holdGeometry` is called by `core/qualityjobs`
 and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow` and
-`ui/imgui/outputwindow`, and through `core/state` by `core/qualityjobs`, `core/reportrun` and
-tests.
-`core/flows/survey.nim` holds the survey's load side, above `base`, which it imports (the
-one pair of flows the guard lets through): a survey file loaded on a job and its layer taken
+`ui/imgui/outputwindow`, and through `core/state` by `core/qualityjobs`, `core/reportrun` and tests.
+`core/flows/survey.nim` holds the survey's load side and its join, above `base`, which it
+imports (the one pair of flows the guard lets through). The load side: a survey file loaded
+on a job and its layer taken
 in (`loadSurvey`, `takeSurvey`, `loaded`), with the window book's size and tick for it; an
 open file's positions read; the O records derived from X records and an open file's records
 checked against the survey (`derivedFor`, `checkRecords`); an import's end (`finishImport`)
@@ -153,15 +157,24 @@ document and restored from it (`keepSurvey`, `restoreSurvey`), with the coordina
 chosen for a copy kept on it; the survey's rows in the records database; and the update,
 unload and units commands. `projectChanged`, which marks the project's document changed, is
 there too: it drops the survey copies no layer uses and keeps the rest (`keepSurvey`).
+The join: `startJoin` (and the join command, `applyCmdJoin`) starts an import for an open
+file, or for the map alone when none is open, and refuses a survey file known to give
+latitude and longitude and to name no datum; `takeJoinPlan` takes its plan and, when a trace's keys or a station move change the
+file, pauses the readers of the panels that show it and starts the job that has the file to
+itself; `takeJoined` takes that job's result; `endJoin` ends it: the readers resume, and a
+cancelled or failed import takes its layers off the map again. The station moves in effect,
+which the plan reads, are a read of `core/reads/survey` (`stationMoves`) that `core/state`
+passes on as before.
 `core/state` imports the module as
 `flowSurvey`, since `core/survey` and `core/reads/survey` have the same name, and passes on
 none of its names: each was private to `core/state`, so no window, agent or view code named
-one. Of the survey, `core/state` still holds the join (`startJoin`, `endJoin`,
-`takeJoinPlan`, `takeJoined`, the join command, and the readers a join pauses and resumes)
-and `clearSurvey` with `dropKeys`: a join calls code still in `core/state`, which follows the
-map (`followMap`) and queues an open file's station moves (`enqueueMoves`), its start
-asks whether a survey file names no datum (`knownDatumless`), and a cleared survey reopens the
-open files without their keys; those are still in `core/state`.
+one. Of the survey, `core/state` still holds `clearSurvey` with `dropKeys` (a cleared survey
+reopens the open files without their keys, so both go with the code that opens files); the
+match of a file opened in a project to the project's survey (`startAutoJoin`, which reads
+the project's own geometry and is started when the project is followed); the match made
+again when a file is opened again (`carryOver`, which calls `startJoin`); and the call of
+`endJoin` when a join's job ends (`onFinished`). The station-move job, with the readers it
+pauses and resumes, is not the join's and stays there as well.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
