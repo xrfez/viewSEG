@@ -25,8 +25,24 @@
 ## taken off the queue, write nothing.
 ## The window's own listing (`submitList`) needs a display; `list_replaced` runs the same
 ## submit and pin.
+##
+## The guard, from source text alone (`core/jobs.nim`'s `{.jobMaker.}` refuses a maker's
+## `ref` parameter at compile time; this keeps every maker under it):
+## - every routine under `src/` that returns a `JobWork` carries `{.jobMaker.}`, but for
+##   `NotMakers`; the ones marked `shares` equal `SharedRefRows` and the ones marked
+##   `takesRef` equal `TakesRefMakers`, two lists that only shrink;
+## - no closure literal is handed to `submit` but as `ClosureSubmits` counts, file by file;
+## - every `holdRef` call is in `PinnedRefs` with the types it pins, and each pinned sink
+##   (`PinnedSinks`) is `{.acyclic.}` on its object type, or is in `CyclicSinks`.
+## It cannot see a routine whose head does not say `): JobWork` (a type alias), a closure
+## stored first and submitted after, or a pin's types other than as `PinnedRefs` names them.
+## Seen to fail, each removed alone: the unmarked makers' list, `bare_maker` ("`aWork` is
+## new on the routines that return a JobWork"); the `shares` list, `shared_maker`; the
+## `takesRef` list, `takes_maker`; the submit count, `closure_submitted`; the pin list,
+## `unnamed_pin`; the acyclic check, `cyclic_sink`. A maker's pragma removed fails
+## `makers_are_checked`.
 
-import std/[atomics, importutils, monotimes, os, times]
+import std/[atomics, importutils, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[command, jobs, project, reportrun, shotlog, shotlogjobs, state, vibfolderconf,
   vibfolderjobs, vibfolderqc, vibprofile]
 import viewSEG/core/app/[reportruns, shottable]
@@ -34,6 +50,248 @@ import viewSEG/core/records/jobqueries
 import utils/waiting
 
 const Sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+
+const
+  SrcRoot = currentSourcePath().parentDir.parentDir / "src" / "viewSEG"
+
+  # Routines under `src/` that return a `JobWork` but make none, each with why.
+  NotMakers = [
+    ("core/jobs.nim", "cancelQueued", "takes a queued job's work off its queue to drop it"),
+  ]
+
+  # The makers whose work holds a `ref` the UI thread holds too (`{.jobMaker: shares.}`),
+  # with the inventory's row, or what the work holds when the inventory missed it (it
+  # was found by the compile check). Only shrinks: a maker leaves it when its work is
+  # given an address instead.
+  SharedRefRows = [
+    ("core/destwatch.nim", "lookWork", "1"),
+    ("core/app/shottable.nim", "loadShotTableWork", "5"),
+    ("core/app/shottable.nim", "editShotWork", "7"),
+    ("core/shotlogjobs.nim", "reparseShotLog", "9"),
+    ("core/app/shotimport.nim", "askWork", "10"),
+    ("core/shotselectjobs.nim", "traceMapWork", "11"),
+    ("core/app/jobcountcommit.nim", "clearWork", "12 (the records database's)"),
+    ("ui/imgui/outputwindow.nim", "listWork", "13"),
+    ("ui/imgui/outputwindow.nim", "refuseWork", "14"),
+    ("ui/imgui/outputwindow.nim", "importWork", "15"),
+    ("core/outputbatch.nim", "outputBatchWork", "16"),
+    ("core/namepreviewjobs.nim", "vendorPreviewWork", "17"),
+    ("ui/imgui/outputwindow.nim", "valuesWork", "18"),
+    ("ui/imgui/outputwindow.nim", "shownWork", "19"),
+    ("core/recordingkind.nim", "recordingFactsWork", "the state's recording sink"),
+    ("core/cutgatherjobs.nim", "cutGatherWork", "the state's slice sink"),
+    ("core/cutgatherjobs.nim", "countHeldWork", "the held count's cache"),
+    ("core/shotspsjobs.nim", "spsExportWork", "the state's SPS sink"),
+    ("core/outputjobs.nim", "outputWork", "submitted by tests only"),
+    ("core/app/jobcountcommit.nim", "addWork", "tests' asks: sink and closures"),
+    ("core/app/jobcountcommit.nim", "clearWork", "tests' asks: sink and closure"),
+  ]
+
+  # The makers that take a `ref` and give their work only its address
+  # (`{.jobMaker: takesRef.}`): safe, but the signature still takes the `ref`. Only shrinks.
+  TakesRefMakers = [
+    ("core/shotlogjobs.nim", "importShotLog"),
+    ("core/shotlogjobs.nim", "importShotLog"),
+    ("core/vibfolderjobs.nim", "folderListWork"),
+    ("core/vibfolderjobs.nim", "folderQcWork"),
+    ("core/app/shottable.nim", "sessionTableWork"),
+    ("core/foldjobs.nim", "foldWork"),
+    ("core/qualityjobs.nim", "scanQuality"),
+    ("core/qualityjobs.nim", "fileScan"),
+    ("core/qualityjobs.nim", "folderScan"),
+    ("core/missingjobs.nim", "scanMissing"),
+    ("core/missingjobs.nim", "folderScan"),
+  ]
+
+  # The files that hand a closure literal straight to `submit`, with how many: its
+  # captures are no maker's parameters, so the compile check never sees them. Only shrinks.
+  ClosureSubmits = [
+    ("core/app/browsedrop.nim", 1),
+    ("ui/imgui/missingwindow.nim", 1),
+    ("ui/imgui/qualitywindow.nim", 1),
+  ]
+
+  # Every `holdRef` call under `src/`: its file, what it pins, and that object's types
+  # (read by hand: a new pin names its types here).
+  PinnedRefs = [
+    ("core/state.nim", "pin", ""), # the forwarder to the survey's `holdRef`
+    ("core/state.nim", "calls.join", "JoinedSurvey"),
+    ("core/state.nim", "sink", "ShotLogSink"),
+    ("core/state.nim", "w.sink", "ShotLogSink"),
+    ("core/state.nim", "table", "ShotTableSink"),
+    ("core/state.nim", "preplot", "SurveyPreplot"),
+    ("core/state.nim", "state.autoSink", "AutoOSink"),
+    ("core/reportrun.nim", "sink", "FolderQcSink"),
+    ("core/reportrun.nim", "listSink", "FolderListSink"),
+    ("core/qualityjobs.nim", "pin", "QualitySink QualityNote JoinedSurvey JobCountInputs"),
+    ("core/qualityjobs.nim", "scan", "AddScan"),
+    ("core/qualityjobs.nim", "mine", "JobCountInputs"),
+    ("core/qualityjobs.nim", "joined", "JoinedSurvey"),
+    ("ui/imgui/vibfolderwindow.nim", "ui.listSink", "FolderListSink"),
+  ]
+
+  # The pinned types a job writes into, with the file that declares them: each is
+  # `{.acyclic.}` on its object type, so ORC never walks one while the job writes it.
+  PinnedSinks = [
+    ("core/vibfolderjobs.nim", "FolderListSink"),
+    ("core/vibfolderjobs.nim", "FolderQcSink"),
+    ("core/shotlogjobs.nim", "ShotLogSink"),
+    ("core/app/shottable.nim", "ShotTableSink"),
+    ("core/qualityjobs.nim", "QualitySink"),
+    ("core/qualityjobs.nim", "QualityNote"),
+    ("core/ofile.nim", "AutoOSink"),
+  ]
+
+  # Of `PinnedSinks`, the ones not `{.acyclic.}` yet. Only shrinks.
+  CyclicSinks = [
+    "QualitySink", "QualityNote", "AutoOSink",
+  ]
+
+func codeOf(line: string): string =
+  ## `line` up to a comment (a `#` outside a string).
+  var quoted = false
+  result = line
+  for i, c in line:
+    if c == '"': quoted = not quoted
+    elif c == '#' and not quoted: return line[0 ..< i]
+
+func makers(text: string): seq[tuple[name, mark: string]] =
+  ## The routines of `text` that return a `JobWork`, with their `jobMaker` mark: "" for
+  ## the plain pragma, "none" for none. A head runs from `proc`/`func` and a name to the
+  ## line that ends in `=` (or a forward declaration's last line).
+  let lines = text.splitLines
+  for i, line in lines:
+    let s = line.strip
+    var name = ""
+    for word in ["proc ", "func "]:
+      if s.startsWith(word):
+        let rest = s[word.len .. ^1]
+        var n = 0
+        while n < rest.len and (rest[n].isAlphaNumeric or rest[n] == '_'): inc n
+        name = rest[0 ..< n]
+    if name.len > 0:
+      var head = ""
+      var j = i
+      while j < lines.len and j < i + 12:
+        let code = lines[j].codeOf.strip
+        head.add " " & code
+        if code.endsWith("=") or (j > i and code.len == 0): break
+        inc j
+      if "): JobWork" in head:
+        let at = head.find("{.jobMaker")
+        let mark =
+          if at < 0: "none"
+          elif head[at + "{.jobMaker".len] == ':':
+            head[at + "{.jobMaker:".len .. ^1].strip.split({'.', '}', ' ', ','})[0]
+          else: ""
+        result.add (name, mark)
+
+func callArgs(text: string; at: int): string =
+  ## The text between the parenthesis that opens at `at` and the one that closes it.
+  var depth = 0
+  for i in at ..< text.len:
+    if text[i] == '(': inc depth
+    elif text[i] == ')':
+      dec depth
+      if depth == 0: return text[at + 1 ..< i]
+  ""
+
+func closureSubmits(text: string): int =
+  ## How many calls of `submit` in `text` are handed a closure literal (`proc (`).
+  var at = text.find("submit(")
+  while at >= 0:
+    let args = callArgs(text, at + "submit".len)
+    if "proc (" in args or "proc(" in args: inc result
+    at = text.find("submit(", at + 1)
+
+func pins(text: string): seq[string] =
+  ## What each `holdRef` call of `text` pins (its last argument), its declaration left out.
+  var at = text.find("holdRef(")
+  while at >= 0:
+    if not text[max(0, at - 5) ..< at].endsWith("proc "):
+      let args = callArgs(text, at + "holdRef".len).split(',')
+      result.add args[^1].strip
+    at = text.find("holdRef(", at + 1)
+
+func acyclicIn(text, name: string): bool =
+  ## Whether type `name`, declared in `text`, is `{.acyclic.}` on its object type: itself
+  ## when it is `ref object`, else the object it is a `ref` of, declared in `text` too.
+  result = false
+  for line in text.splitLines:
+    let s = line.codeOf.strip
+    if s.startsWith(name & "*") or s.startsWith(name & " ") or s.startsWith(name & "="):
+      let parts = s.split('=', 1)
+      if parts.len == 2:
+        let target = parts[1].strip
+        if "acyclic" in parts[0]: return true
+        if target.startsWith("ref ") and not target.startsWith("ref object"):
+          let obj = target["ref ".len .. ^1].strip
+          if obj != name: return acyclicIn(text, obj)
+
+proc sources(): seq[(string, string)] =
+  ## Each `.nim` file under `src/viewSEG`, as its path below it and its text.
+  for path in walkDirRec(SrcRoot):
+    if path.endsWith(".nim"):
+      result.add (path.relativePath(SrcRoot).replace('\\', '/'), readFile(path))
+
+func listProblems(what: string; found, listed: openArray[(string, string)]): seq[string] =
+  ## `found` against `listed`, as multisets: one more found fails (the list only shrinks),
+  ## one listed and gone fails (take it off).
+  var rest = @listed
+  for f in found:
+    let i = rest.find(f)
+    if i >= 0: rest.delete(i)
+    else: result.add f[0] & ": `" & f[1] & "` is new on " & what & ", which only shrinks"
+  for r in rest: result.add r[0] & ": `" & r[1] & "` is listed on " & what & ": take it off"
+
+func makerProblems(files: openArray[(string, string)]): seq[string] =
+  ## Every routine returning a `JobWork` carries `{.jobMaker.}` (or is in `NotMakers`), and
+  ## the marked ones equal `SharedRefRows` and `TakesRefMakers`.
+  var shares, takes, bare: seq[(string, string)] = @[]
+  for (file, text) in files:
+    for (name, mark) in makers(text):
+      case mark
+      of "none": bare.add (file, name)
+      of "shares": shares.add (file, name)
+      of "takesRef": takes.add (file, name)
+      else: discard
+  result = listProblems("the routines that return a JobWork without {.jobMaker.} (NotMakers)",
+    bare, NotMakers.mapIt((it[0], it[1])))
+  result.add listProblems("SharedRefRows", shares, SharedRefRows.mapIt((it[0], it[1])))
+  result.add listProblems("TakesRefMakers", takes, TakesRefMakers)
+
+func submitProblems(files: openArray[(string, string)]): seq[string] =
+  ## The closure literals handed to `submit` are as many, file by file, as `ClosureSubmits`.
+  for (file, text) in files:
+    let n = closureSubmits(text)
+    var listed = 0
+    for (f, count) in ClosureSubmits:
+      if f == file: listed = count
+    if n != listed:
+      result.add file & ": hands " & $n & " closure literal(s) to `submit`, " & $listed &
+        " listed in ClosureSubmits (which only shrinks: make the work in a maker)"
+
+func pinProblems(files: openArray[(string, string)]): seq[string] =
+  ## Each `holdRef` call is in `PinnedRefs`; each type of `PinnedSinks` is pinned and is
+  ## `{.acyclic.}`, or is in `CyclicSinks`, which only shrinks.
+  var found: seq[(string, string)] = @[]
+  for (file, text) in files:
+    for pin in pins(text): found.add (file, pin)
+  var listed: seq[(string, string)] = @[]
+  for (file, pin, _) in PinnedRefs: listed.add (file, pin)
+  result = listProblems("PinnedRefs (name the types it pins)", found, listed)
+  for (file, name) in PinnedSinks:
+    if not PinnedRefs.anyIt(name in it[2].splitWhitespace):
+      result.add file & ": `" & name & "` is pinned by no `holdRef`: take it off PinnedSinks"
+    var text = ""
+    for (f, t) in files:
+      if f == file: text = t
+    let acyclic = acyclicIn(text, name)
+    if acyclic and name in CyclicSinks:
+      result.add file & ": `" & name & "` is `{.acyclic.}` now: take it off CyclicSinks"
+    elif not acyclic and name notin CyclicSinks:
+      result.add file & ": `" & name & "`, a pinned sink, is not `{.acyclic.}` on its " &
+        "object type (`XObj {.acyclic.} = object`)"
 
 var
   gate: Gate
@@ -106,6 +364,64 @@ proc stageSession(st: var AppState; staged: var ShotLogSink; table: var ShotTabl
     "no table for this run only waits behind the held lane"
 
 proc main*() =
+  block makers_are_checked:
+    let found = makerProblems(sources())
+    doAssert found.len == 0, found.join("\n")
+
+  block no_closure_literal_is_submitted:
+    let found = submitProblems(sources())
+    doAssert found.len == 0, found.join("\n")
+
+  block pinned_sinks_are_acyclic:
+    let found = pinProblems(sources())
+    doAssert found.len == 0, found.join("\n")
+
+  block bare_maker:
+    let bare = makerProblems(@[("core/x.nim",
+      "proc aWork(p: int;\n    q: string): JobWork =\n  nil\n")])
+    doAssert bare.anyIt("`aWork` is new on the routines that return a JobWork" in it), $bare
+    let checked = makerProblems(@[("core/x.nim",
+      "proc aWork(p: int;\n    q: string): JobWork {.jobMaker.} =\n  nil\n")])
+    doAssert not checked.anyIt("aWork" in it), $checked
+    doAssert makerProblems([]).anyIt("`cancelQueued` is listed on the routines" in it)
+
+  block shared_maker:
+    let shared = makerProblems(@[("core/x.nim",
+      "proc bWork(s: S): JobWork {.jobMaker: shares.} =\n")])
+    doAssert shared.anyIt("`bWork` is new on SharedRefRows" in it), $shared
+    doAssert makerProblems([]).anyIt("`lookWork` is listed on SharedRefRows: take it off" in it)
+
+  block takes_maker:
+    let takes = makerProblems(@[("core/x.nim",
+      "func cWork(s: S): JobWork {.jobMaker: takesRef.} =\n")])
+    doAssert takes.anyIt("`cWork` is new on TakesRefMakers" in it), $takes
+    doAssert makerProblems([]).anyIt("`foldWork` is listed on TakesRefMakers: take it off" in it)
+
+  block closure_submitted:
+    let literal = "  id = jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =\n    discard)\n"
+    doAssert closureSubmits(literal) == 1
+    doAssert closureSubmits("  id = jobs.submit(spec, aWork(x))\n") == 0
+    let found = submitProblems([("ui/x.nim", literal)])
+    doAssert found.anyIt("ui/x.nim: hands 1 closure literal(s)" in it), $found
+
+  block unnamed_pin:
+    doAssert pins("  st.holdRef(id, fresh)\n  for p in [a, b]: st.holdRef(job, p)\n") ==
+      @["fresh", "p"]
+    let unnamed = pinProblems([("core/x.nim", "  st.holdRef(id, fresh)\n")])
+    doAssert unnamed.anyIt("`fresh` is new on PinnedRefs" in it), $unnamed
+
+  block cyclic_sink:
+    doAssert acyclicIn("  AObj* {.acyclic.} = object of RootObj\n  A* = ref AObj\n", "A")
+    doAssert acyclicIn("  A {.acyclic.} = ref object\n", "A")
+    doAssert not acyclicIn("  AObj* = object of RootObj\n  A* = ref AObj\n", "A")
+    doAssert not acyclicIn("  A* = ref object\n  AObj* {.acyclic.} = object\n", "A")
+    var files = sources()
+    for f in files.mitems:
+      if f[0] == "core/vibfolderjobs.nim":
+        f[1] = f[1].replace("FolderQcSinkObj* {.acyclic.} =", "FolderQcSinkObj* =")
+    let cyclic = pinProblems(files)
+    doAssert cyclic.anyIt("`FolderQcSink`, a pinned sink, is not `{.acyclic.}`" in it), $cyclic
+
   privateAccess(AppState)
   let root = getTempDir() / ("viewseg-jobrefs-" & $getCurrentProcessId())
   createDir(root)
