@@ -92,7 +92,7 @@ the shot table's sort step write, so they stay in `core/state`.
 book, the arrangement, the item threads, and whether each saved document is due or saving.
 It also reads whether a command keeps or stores what is saved, what an agent below keep
 is told, which survey layer holds O records, which copy the program made, and the made-survey
-folder.
+folder, and whether a vibrator QC profile is in effect, and which profile that is.
 `core/reads/files.nim` reads file memory as the windows show it: the records database (its
 status, path and access, whether an import or a backup runs, what is not written yet), the
 list sync, the reference archive, correlation and the reference index ask, the open refusals,
@@ -101,13 +101,16 @@ canonical, including whether it names a seismic file already open or listed. It 
 which gather a trace is in, the record a trace belongs to, the pilot a rule takes from a
 record, and the edits of the file at a path; and what a panel's gather leaves out: the trace
 rules in effect, the traces a panel shows, the effective edits kept for it, the killed traces
-and those the record's template does not list (`hiddenOf`).
+and those the record's template does not list (`hiddenOf`), and whether a trace is killed
+or reversed by the file's own edit or by a rule.
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow
 queries, joins and their units, own headers, spreads, shots, record QC and first breaks,
 whether a plot keeps the record's template, and the length and
-offset units a survey layer, a break and a station move are shown in.
+offset units a survey layer, a break and a station move are shown in. It also reads which
+first-break result a record panel shows, whether that panel's drive is slow, and the break
+view those picks are shown as.
 `core/reads/helpers.nim` turns a count into words, says whether a number is finite and
 above zero, and says what of the survey files named to a join is on the map.
 `core/reads/linking.nim` reads a trace's survey keys and station words, why a hovered point
@@ -117,8 +120,8 @@ following spectrum is of and how they are spread over it, and the edit keys a sp
 asked again for.
 `core/reads/survey.nim` reads what the survey, its joins and the map show: derived receivers,
 relations, spreads, copies and places, vendor folders, the leave ask, first-break filters,
-the keys an open file holds, whether a survey import is under way, and the coordinate system
-the map is in.
+the keys an open file holds, whether a survey import is under way, the coordinate system
+the map is in, and the first-break result a record panel's overlay shows.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written.
@@ -848,8 +851,9 @@ for, let the user go on, and quit.
   first breaks name the file and show or pick nothing from the zero tail.
 - **Slow drives.** Each tile says how long its reader waited for the samples
   (`Tile.readTime`, on `fs.now`); a panel whose reads wait 30 ms or more for 64 traces
-  (`SlowPer64`, smoothed) reads `SlowReadAhead` (3) views ahead, keeps `SlowKeepAhead`
-  (2), in reads of `SlowChunkTraces` (256) traces, its read-ahead within
+  (`SlowPer64` in `core/viewport.nim`, read by `slowDrive` in `core/reads/panels.nim`,
+  smoothed) reads `SlowReadAhead` (3) views ahead, keeps `SlowKeepAhead`
+  (2), in reads of `SlowChunkTraces` (256, also in `core/viewport.nim`) traces, its read-ahead within
   `SlowMaxAheadValues` (128 MiB; the panel's tiles stay within 192 MiB). A request the
   view has left is given up between chunks (a newer note). With **Prepare the next file**
   (`Settings.files.prepareNext`, on by default) the Files window names the file a step
