@@ -72,6 +72,22 @@ proc trayPartsHidden*(): bool =
     not declared(dropzone) and not declared(DropZone) and not declared(beginDrop) and
     not declared(drawDropHint) and not declared(openOnMap)
 
+proc uistatePartsHidden*(): bool =
+  ## The `Ui` module, the event module and what they hold stay unnamed through the frontend:
+  ## the state object, its titles and IDs, and the event routines.
+  not declared(uistate) and not declared(uievents) and not declared(Ui) and
+    not declared(onActions) and not declared(onShellEvent) and not declared(requestQuit) and
+    not declared(toggleAgent) and not declared(echoNewLog) and not declared(followTitle) and
+    not declared(openReopen) and not declared(askOpenFile) and not declared(glslVersion) and
+    not declared(plotId) and not declared(mapId) and not declared(headersTitle) and
+    not declared(newProjectTitle)
+
+proc dialogHookKept*(): bool =
+  ## `DialogHook` is still named through the frontend, as `RunOptions.dialogs` has it.
+  declared(DialogHook) and compiles(block:
+    let o = RunOptions(dialogs: proc (kind: DialogKind; location: string): seq[string] = @[])
+    discard o)
+
 proc trayFrameProcsKept*(): bool =
   ## The frame procs a GUI test reads the tray with, and drops files with.
   compiles(block:

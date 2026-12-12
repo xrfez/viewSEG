@@ -7,6 +7,12 @@
 ## Seen to fail: with `import parseSSDAT` planted in `src/viewSEG/view/x.nim`,
 ## `ssdatOnlyFromCore` names it; likewise `ssvibOnlyFromCore` for `import parseSSVIB`.
 ##
+## `ui/imgui/uistate.nim` (the frontend's `Ui`, its fields public) is imported only by
+## `ui/imgui/app.nim`, `uievents.nim` and `uicontent.nim`, and by nothing under tests/,
+## tools/ or remote/. Seen to fail: with `import ../../ui/imgui/uistate` planted in
+## `src/viewSEG/ui/imgui/x.nim` or `import viewSEG/ui/imgui/uistate` in a test,
+## `uistateOnlyFromWiring` names it.
+##
 ## And no file under src/, tests/ or tools/ imports `std/re`, `std/nre` or
 ## `std/pcre`: they load libpcre (PCRE1) at run time, which newer Linux
 ## releases no longer ship. Seen to fail: with tests/tfilesystem.nim importing
@@ -86,6 +92,17 @@ proc libraryUsers(lib, only, file, text: string): seq[string] =
     for imp in imports(text):
       let name = imp.replace('\\', '/')
       if name == lib or name.startsWith(lib & "/"):
+        result.add file & " imports " & imp
+
+const uistateWiring = ["src/viewSEG/ui/imgui/app.nim", "src/viewSEG/ui/imgui/uievents.nim",
+  "src/viewSEG/ui/imgui/uicontent.nim"]
+
+proc uistateUsers(file, text: string): seq[string] =
+  ## Each import of `uistate` in `text`, when `file` (relative to the repository root) is not
+  ## one of the modules that wire the frame together.
+  if file.replace('\\', '/') notin uistateWiring:
+    for imp in imports(text):
+      if imp.replace('\\', '/').split('/')[^1] == "uistate":
         result.add file & " imports " & imp
 
 proc ssdatUsers(file, text: string): seq[string] =
@@ -173,6 +190,28 @@ proc main*() =
         problems.add ssdatUsers(file.relativePath(srcDir), readFile(file))
     doAssert problems.len == 0,
       "only core/sigdat.nim may import parseSSDAT:\n  " & problems.join("\n  ")
+
+  block uistateOnlyFromWiring:
+    var problems: seq[string]
+    for dir in ["src", "tests", "tools"]:
+      for file in walkDirRec(rootDir / dir):
+        if file.endsWith(".nim"):
+          problems.add uistateUsers(file.relativePath(rootDir), readFile(file))
+    doAssert problems.len == 0,
+      "only app, uievents and uicontent may import uistate:\n  " & problems.join("\n  ")
+
+  block uistateCheckerCatchesViolations:
+    const app = "src/viewSEG/ui/imgui/app.nim"
+    doAssert uistateUsers("src/viewSEG/ui/imgui/x.nim", "import ../../ui/imgui/uistate\n").len == 1
+    doAssert uistateUsers("tests/tx.nim", "import viewSEG/ui/imgui/uistate\n").len == 1
+    doAssert uistateUsers("src/viewSEG/remote/x.nim",
+        "import std/os, ../ui/imgui/[a, uistate]\n").len == 1
+    doAssert uistateUsers("tools/x.nim", "from viewSEG/ui/imgui/uistate import Ui\n").len == 1
+    doAssert uistateUsers("src/viewSEG/ui/imgui/lookstate.nim", "import uistate\n").len == 1
+    doAssert uistateUsers(app, "import uistate, uievents\n").len == 0
+    doAssert uistateUsers("src/viewSEG/ui/imgui/uievents.nim", "import uistate\n").len == 0
+    doAssert uistateUsers("src/viewSEG/ui/imgui/uicontent.nim", "import uistate\n").len == 0
+    doAssert uistateUsers("tests/tx.nim", "import utils/uistatelike\nimport lookstate\n").len == 0
 
   block ssvibOnlyFromCore:
     var problems: seq[string]

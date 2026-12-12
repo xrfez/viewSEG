@@ -26,6 +26,11 @@
 ## tray field is named outside its module"); likewise `Notices.shown` and
 ## `DropZone.paths`.
 ##
+## Likewise `Ui`: its module, the event module and their names are not named through the
+## frontend, and `DialogHook` still is. With `export uistate` (or `uievents`) in the frontend,
+## `declared(uistate)` was true ("the Ui or event module is named"); with `DialogHook` gone from
+## the frontend's export line, `declared(DialogHook)` was false ("DialogHook is gone").
+##
 ## Needs a display: it imports the window code (it does not open a window).
 
 import utils/[appnames, layoutnames, placenames, simnames, traynames]
@@ -48,6 +53,8 @@ proc main*() =
   doAssert layoutFieldsPrivate(), "a layout field is named outside its module"
   doAssert trayPartsHidden(), "a tray, notices or drop-zone name is passed on"
   doAssert trayFrameProcsKept(), "a tray or drop proc a test used is gone"
+  doAssert uistatePartsHidden(), "the Ui or event module is named"
+  doAssert dialogHookKept(), "DialogHook is gone"
   doAssert trayFieldsPrivate(), "a tray field is named outside its module"
   doAssert noticeFieldsPrivate(), "a notices field is named outside its module"
   doAssert dropFieldsPrivate(), "a drop-zone field is named outside its module"
