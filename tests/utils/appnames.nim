@@ -62,3 +62,22 @@ proc simNamesKept*(): bool =
       f.typeText("t")
       f.dropPaths(["p"])
       f.dropPaths(@["p"], vec2(1, 2)))
+
+proc trayPartsHidden*(): bool =
+  ## The tray, notices and drop-zone modules and their parts stay unnamed through
+  ## the frontend, as do their routines.
+  not declared(trayflow) and not declared(TrayFlow) and not declared(initTrayFlow) and
+    not declared(followTray) and not declared(hideInTray) and
+    not declared(notices) and not declared(Notices) and not declared(drawNotices) and
+    not declared(dropzone) and not declared(DropZone) and not declared(beginDrop) and
+    not declared(drawDropHint) and not declared(openOnMap)
+
+proc trayFrameProcsKept*(): bool =
+  ## The frame procs a GUI test reads the tray with, and drops files with.
+  compiles(block:
+    let f = FrameInfo()
+    discard f.inTray
+    discard f.trayHides
+    discard f.trayProblem
+    discard f.mainWindowHidden
+    f.dropPaths(["p"]))

@@ -5,7 +5,7 @@
 ## the six procs that queue it are named as before, its module and part object
 ## are not, and the part's fields are private. Likewise the docking layout:
 ## its module and part are not named through the frontend, and the part's
-## fields are private.
+## fields are private. Likewise the tray, the notices and the drop zone.
 ##
 ## Seen to fail: with `export startup except ...` again, `declared(startup)` was
 ## true and `startup.writeFailureLog` compiled ("the start-up module is named").
@@ -20,11 +20,15 @@
 ## `export layoutflow` in place of a bare import, `declared(layoutflow)` was
 ## true ("the layout module or its part is named"); with `checkPlaces`
 ## exported, `LayoutFlow().checkPlaces` compiled ("a layout field is named
-## outside its module").
+## outside its module"). With `export trayflow` (or `notices`, or `dropzone`) in
+## the frontend, `declared(trayflow)` was true ("a tray, notices or drop-zone name
+## is passed on"); with `TrayFlow.hidden` public, `TrayFlow().hidden` compiled ("a
+## tray field is named outside its module"); likewise `Notices.shown` and
+## `DropZone.paths`.
 ##
 ## Needs a display: it imports the window code (it does not open a window).
 
-import utils/[appnames, layoutnames, placenames, simnames]
+import utils/[appnames, layoutnames, placenames, simnames, traynames]
 
 proc main*() =
   doAssert startupModuleHidden(), "the start-up module is named"
@@ -42,6 +46,11 @@ proc main*() =
   doAssert simFieldsPrivate(), "a test-input field is named outside its module"
   doAssert layoutModuleHidden(), "the layout module or its part is named"
   doAssert layoutFieldsPrivate(), "a layout field is named outside its module"
+  doAssert trayPartsHidden(), "a tray, notices or drop-zone name is passed on"
+  doAssert trayFrameProcsKept(), "a tray or drop proc a test used is gone"
+  doAssert trayFieldsPrivate(), "a tray field is named outside its module"
+  doAssert noticeFieldsPrivate(), "a notices field is named outside its module"
+  doAssert dropFieldsPrivate(), "a drop-zone field is named outside its module"
 
 when isMainModule:
   main()

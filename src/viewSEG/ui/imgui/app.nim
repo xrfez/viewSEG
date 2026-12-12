@@ -10,7 +10,8 @@
 ## QC window (`vibfolderwindow`), and a status bar with the
 ## running job's progress and its Cancel button, and the readout of what
 ## lies under the mouse in the plot (or its coordinates on the map); files
-## and folders dropped on the window are opened;
+## and folders dropped on the window are opened (`dropzone`), the notices of ended jobs
+## are shown over the status bar (`notices`);
 ## `-d:imguiDemo` adds the Dear ImGui demo window. The look comes from a theme file
 ## (`view/theme`, `style`, `fonts`), kept in `lookstate`; the docking layout,
 ## Save layout and bringing windows back onto a screen are in `layoutflow`;
@@ -22,7 +23,7 @@
 ## settings say so (`Settings.tray.icon`, Window > Icon in the tray), with a
 ## menu: Show viewSEG, Open file..., Quit. With `Settings.tray.minimize` too,
 ## minimizing the main window hides it (and the windows dragged out of it,
-## its SDL children) in the tray; Show viewSEG brings it back as it was.
+## its SDL children) in the tray; Show viewSEG brings it back as it was (`trayflow`).
 ##
 ## The application state (`core/state`) lives here, on the UI thread: each
 ## frame drains its inbox, and the Messages window shows its log, where the
@@ -88,8 +89,8 @@ export ThemeChoice, theme, messages, ImguiCheck, tracepanel, mapwindow, AppWindo
 
 const
   glslVersion = "#version 330"
-  plotId = "plot"     ## the main plot window's ImGui ID: "###plot"
-  mapId = "map"       ## the map window's ImGui ID: "###map"
+  plotId = "plot" ## the main plot window's ImGui ID: "###plot"
+  mapId = "map"   ## the map window's ImGui ID: "###map"
   headersTitle = IconTable & "  Headers###headers"
   messagesTitle = IconLog & "  Messages###Messages"
   filesTitle = IconList & "  Files###files"
@@ -113,51 +114,51 @@ type
   Ui = object
     ## The frontend's own state between frames.
     window: ptr SDL_Window
-    core: AppState                       ## the application state
-    trace: TracePanelUi                  ## the main panel's plot window
-    auxTrace: TracePanelUi               ## the Aux window's plot (its own panel)
-    auxSeen: bool                        ## whether the core had the Aux window open last frame
-    map: MapUi                           ## the map window
-    headers: HeadersUi                   ## the Headers window
-    mapCursor: string                    ## the pointer's coordinates over the map last frame
-    findUnderlay: string                 ## the underlay **Find...** is choosing a file for
-    files: FileListUi                    ## the file list's window
-    records: RecordListUi                ## the record list's window
-    missing: MissingUi                   ## the Missing traces window
-    quality: QualityUi                   ## the Trace quality window
-    vibfolder: VibFolderUi               ## the Vibrator QC window
-    output: OutputUi                     ## the Output window
-    join: JoinUi                         ## the "Import survey" window
-    shotLog: ShotLogUi                   ## the "Shot log" window
-    importMap: ImportMapUi               ## a menu import's column map, before it is written
-    rules: RulesUi                       ## the "Trace rules" window
-    clearSurvey: ClearSurveyUi           ## Clear survey's confirmation
-    clearJobCounts: ClearJobCountsUi     ## Clear job counts' confirmation
-    quitAsking: bool                     ## a quit waits for the answer: work is still writing
-    clearShotLog: ClearShotLogUi         ## Clear shot log's confirmation
-    importDb: ImportDbUi                 ## Import's confirmation
-    memory: MemoryUi                     ## the "File memory" window
-    projectDbs: ProjectDbsUi             ## the "Project databases" window
-    refs: ReferencesUi                   ## the Reference archive window and Generate
-    project: ProjectUi                   ## the "Project" and "New project" windows
-    titled: string                       ## the main window's title, as set last
-    reopen: ReopenUi                     ## the "Reopen with options" dialog
-    about: AboutUi                       ## Help > About viewSEG
-    shortcuts: ShortcutsUi               ## Help > Keyboard shortcuts
-    settingsWin: SettingsUi              ## Project > Settings
-    leap: LeapUi                         ## Tools > Leap seconds
-    cut: CutUi                           ## Project > Slice by shot log
-    spectra: SpectraUi                   ## the spectrum windows: the live panel, the FFT windows
-    compare: CompareUi                   ## the compare window: two traces, A and B
-    plotWins: PlotWindowsUi              ## the analysis windows (New plot)
-    drops: DropZone ## files dropped on the window, kept by `dropzone`
-    windows: WindowsUi                   ## which windows are shown (the Window menu)
-    notices: Notices ## the notices of ended jobs on screen, kept by `notices`
-    pick: Pick                           ## under the mouse in the plot last frame: the readout
+    core: AppState                   ## the application state
+    trace: TracePanelUi              ## the main panel's plot window
+    auxTrace: TracePanelUi           ## the Aux window's plot (its own panel)
+    auxSeen: bool                    ## whether the core had the Aux window open last frame
+    map: MapUi                       ## the map window
+    headers: HeadersUi               ## the Headers window
+    mapCursor: string                ## the pointer's coordinates over the map last frame
+    findUnderlay: string             ## the underlay **Find...** is choosing a file for
+    files: FileListUi                ## the file list's window
+    records: RecordListUi            ## the record list's window
+    missing: MissingUi               ## the Missing traces window
+    quality: QualityUi               ## the Trace quality window
+    vibfolder: VibFolderUi           ## the Vibrator QC window
+    output: OutputUi                 ## the Output window
+    join: JoinUi                     ## the "Import survey" window
+    shotLog: ShotLogUi               ## the "Shot log" window
+    importMap: ImportMapUi           ## a menu import's column map, before it is written
+    rules: RulesUi                   ## the "Trace rules" window
+    clearSurvey: ClearSurveyUi       ## Clear survey's confirmation
+    clearJobCounts: ClearJobCountsUi ## Clear job counts' confirmation
+    quitAsking: bool                 ## a quit waits for the answer: work is still writing
+    clearShotLog: ClearShotLogUi     ## Clear shot log's confirmation
+    importDb: ImportDbUi             ## Import's confirmation
+    memory: MemoryUi                 ## the "File memory" window
+    projectDbs: ProjectDbsUi         ## the "Project databases" window
+    refs: ReferencesUi               ## the Reference archive window and Generate
+    project: ProjectUi               ## the "Project" and "New project" windows
+    titled: string                   ## the main window's title, as set last
+    reopen: ReopenUi                 ## the "Reopen with options" dialog
+    about: AboutUi                   ## Help > About viewSEG
+    shortcuts: ShortcutsUi           ## Help > Keyboard shortcuts
+    settingsWin: SettingsUi          ## Project > Settings
+    leap: LeapUi                     ## Tools > Leap seconds
+    cut: CutUi                       ## Project > Slice by shot log
+    spectra: SpectraUi               ## the spectrum windows: the live panel, the FFT windows
+    compare: CompareUi               ## the compare window: two traces, A and B
+    plotWins: PlotWindowsUi          ## the analysis windows (New plot)
+    drops: DropZone                  ## files dropped on the window, kept by `dropzone`
+    windows: WindowsUi               ## which windows are shown (the Window menu)
+    notices: Notices                 ## the notices of ended jobs on screen, kept by `notices`
+    pick: Pick                       ## under the mouse in the plot last frame: the readout
     logView: LogView
-    askSeen: string                      ## the newest ask the Messages window was shown for
-    echoed: int                          ## the core log's entries echoed to stdout so far
-    echoing: bool                        ## stdout is a terminal
+    askSeen: string                  ## the newest ask the Messages window was shown for
+    echoed: int                      ## the core log's entries echoed to stdout so far
+    echoing: bool                    ## stdout is a terminal
     dog: FrameWatchdog
     slow: SlowFrameDigest
     marks: Marks
