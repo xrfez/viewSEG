@@ -250,7 +250,6 @@ func importRefusal(state: AppState; path: string): string =
 
 proc placeOfSurvey*(state: AppState; path: string): FilePlace =
   ## Uses the source chosen for the copy or original, or the system kept on the copy.
-  ## The job reads the file's headers and checks the grid paths.
   result = state.crs.placeOf(path, state.mapCrs, state.gridFolders)
   let i = state.copyAt(path)
   if i < 0: return

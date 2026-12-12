@@ -142,8 +142,8 @@ and the O file made from it (`makeO`); the survey copied into the project, kept 
 document and restored from it (`keepSurvey`, `restoreSurvey`), with the coordinate system
 chosen for a copy kept on it; the survey's rows in the records database; and the update,
 unload and units commands. `projectChanged`, which marks the project's document changed, is
-there too: it drops the survey copies no layer uses and keeps the rest (`keepSurvey`), which
-calls it back, so that call cycle moved whole. `core/state` imports the module as
+there too: it drops the survey copies no layer uses and keeps the rest (`keepSurvey`).
+`core/state` imports the module as
 `flowSurvey`, since `core/survey` and `core/reads/survey` have the same name, and passes on
 none of its names: each was private to `core/state`, so no window, agent or view code named
 one. Of the survey, `core/state` still holds the join (`startJoin`, `endJoin`,
