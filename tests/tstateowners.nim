@@ -348,6 +348,39 @@ func declaredTypes(text: string): seq[string] =
       elif inSection and indentOf(line) == 2 and line[2] in {'A'..'Z'} and '=' in line:
         result.add identAt(line, 2)
 
+func objectTypes(text: string): seq[string] =
+  ## The names of the plain object types (not `ref`) `text` declares in a top-level `type`
+  ## section, as `  Name* = object`.
+  result = @[]
+  var inSection = false
+  for line in text.splitLines:
+    if line.isCode:
+      if indentOf(line) == 0:
+        inSection = line.strip == "type"
+      elif inSection and indentOf(line) == 2 and line[2] in {'A'..'Z'}:
+        let head = line.split('#')[0].replace("*", "")
+        if " = object" in head and "ref" notin head:
+          result.add identAt(line, 2)
+
+func walkProblems(fields: openArray[tuple[name, kind: string]]; stateTypes: openArray[string];
+    walkText, stateText: string): seq[string] =
+  ## `AppState` and every field type that is a plain object of `core/appstate.nim` or
+  ## `core/app/` (`stateTypes`) is marked by a `refuseWalk(Type)` line in `core/statewalk.nim`
+  ## (`walkText`), and `core/state.nim` (`stateText`) imports that module and exports it.
+  result = @[]
+  var wanted = @["AppState"]
+  for (_, kind) in fields:
+    if kind in stateTypes and kind notin wanted:
+      wanted.add kind
+  for name in wanted:
+    if "\nrefuseWalk(" & name & ")\n" notin walkText:
+      result.add "core/statewalk.nim has no `refuseWalk(" & name & ")`: a walk of " & name &
+        " compiles"
+  if "\nexport statewalk\n" notin "\n" & stateText:
+    result.add "core/state.nim does not `export statewalk`"
+  if not stateText.splitLines.anyIt(it.startsWith("import ") and "statewalk" in it):
+    result.add "core/state.nim does not import statewalk"
+
 func unreadableFieldSplit(text: string): string =
   ## "" when `AppState`'s fields are a flat list this scan can read, else why it cannot: a
   ## `when` or `case` (or an `of`, `elif` or `else` branch of one), or a field line with no
@@ -1079,6 +1112,34 @@ proc main*() =
         featureTypes.add declaredTypes(text)
     let problems = fieldProblems(appStateFields(aggregate), OwnerOf, featureTypes)
     doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block stateWalkIsRefused:
+    let aggregate = readFile(srcDir / "core" / "appstate.nim")
+    var stateTypes = objectTypes(aggregate)
+    for (file, text) in sources:
+      if file.startsWith("core/app/"):
+        stateTypes.add objectTypes(text)
+    let problems = walkProblems(appStateFields(aggregate), stateTypes,
+      readFile(srcDir / "core" / "statewalk.nim"), state)
+    doAssert problems.len == 0, "\n  " & problems.join("\n  ")
+
+  block stateWalkCheckerCatchesViolations:
+    const fields = [(name: "crs", kind: "CrsState"), (name: "job", kind: "JobId"),
+      (name: "plain", kind: "Plain")]
+    const walk = "\nrefuseWalk(AppState)\nrefuseWalk(CrsState)\n"
+    const wired = "import appstate, statewalk\nexport statewalk\n"
+    doAssert walkProblems(fields, ["CrsState", "Plain"], walk & "refuseWalk(Plain)\n", wired).len ==
+      0
+    let unmarked = walkProblems(fields, ["CrsState", "Plain"], walk, wired)
+    doAssert unmarked.len == 1 and "refuseWalk(Plain)" in unmarked[0], $unmarked
+    let noRoot = walkProblems(fields, ["CrsState"], "\nrefuseWalk(CrsState)\n", wired)
+    doAssert noRoot.len == 1 and "refuseWalk(AppState)" in noRoot[0], $noRoot
+    let unexported = walkProblems(fields, ["CrsState"], walk, "import appstate, statewalk\n")
+    doAssert unexported.len == 1 and "export statewalk" in unexported[0], $unexported
+    let unimported = walkProblems(fields, ["CrsState"], walk, "export statewalk\n")
+    doAssert unimported.len == 1 and "import statewalk" in unimported[0], $unimported
+    doAssert objectTypes("type\n  A* = object\n  B* = ref object\n  C = object of RootObj\n" &
+      "  D {.pure.} = enum\n") == @["A", "C"]
 
   block openFieldsAreListed:
     var found: seq[(string, string)] = @[]

@@ -11,7 +11,7 @@
 ## disk thread running stayed at `Database backup: checking` for ever.
 ## A deliberate `fs.fileExists` after `markUiThread` passed without `install` and failed with it.
 
-import std/[os, strutils]
+import std/[importutils, os, strutils]
 import viewSEG/core/state {.all.}
 import viewSEG/core/records/travelnames
 import utils/[faultyfs, fixtures, records, waiting]
@@ -84,9 +84,8 @@ proc main*() =
       st.openProject(job)
       doAssert st.settle(st.databaseBackupLine.dated), st.databaseBackupLine
       st.askFolderCopy()
-      var late = -1
-      for name, value in st.fieldPairs: # the serial is not exported
-        when name == "folderCopySerial": late = value
+      privateAccess(AppState) # the serial is not exported
+      let late = st.folderCopySerial
       doAssert late > 0, "the look's serial was not read"
       st.apply Command(kind: ckCloseProject)
       doAssert st.databaseBackupLine == "", st.databaseBackupLine

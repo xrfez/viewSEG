@@ -59,6 +59,12 @@ the fields it already exported. The tuple `Linked` and the five enums are whole.
 `Notice`, `ProjectState`, `VendorState`, `MemoryList`, the enums `SurveyRestore` and
 `RecordState` with their values, and the five lookups. It does not export the module itself,
 so neither a type that was private nor `appstate.X` can be named through it.
+`core/state` also passes on `core/statewalk`: `fields` and `fieldPairs` of `AppState` and of each
+plain object type its fields have (declared in `appstate.nim` or under `core/app/`) stop the build
+with a sentence, because a walk reads every private field with no access line; the parts are read
+through their named reads. A walk written `system.fieldPairs` on purpose, or of a type nobody
+marked, is not caught: `tests/tstateowners.nim` fails for the latter, and `tests/tstatewalk.nim`
+checks that the compiler refuses.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
 nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
