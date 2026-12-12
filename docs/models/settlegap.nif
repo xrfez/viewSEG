@@ -1,0 +1,64 @@
+(stmts#Hypothesis: settle's two looks both pass while a finish waits. Under load, 7 of 32
+ and then 5 of 24 runs of tshotlogjobs failed at the ColumnsAsLast and lastMap
+ asserts; a later drain then showed the sentence, so it was not lost. A job ends after
+ takeFinished, so it is not active and its end is not taken; the caller's condition
+ (no job active, a table already read) holds, and the second look does the same for
+ the next job of the chain. The map sentence is applied only when the last end is
+ taken, so the waiter reads the state from before.
+ Source: tests/utils/waiting.nim settle (drain, then the condition); src/viewSEG/core/jobs.nim
+ finish (end listed, not active) and takeFinished; src/viewSEG/core/state.nim drainInbox
+ (take, then onFinished, which starts the next import job and applies the sentence).
+ Variables: step 0 read, 1 plan, 2 merge; active 1 while that job runs; pending 1 once
+ it has ended and the end is not taken; applied 1 once the merge end was taken;
+ phase 0 about to drain, 1 between drain and the condition; looks consecutive looks
+ that passed; err 1 when two looks passed before the sentence was applied.
+ Switches: Fix 1 the look also requires no end waiting. Mut 1 drops that check.
+ Witness selects the reachability of two passing looks after the sentence.#
+  (variables :step.0. :active.0. :pending.0. :applied.0. :phase.0. :looks.0. :err.0.)
+  (assign Fix.0. 1)
+  (assign Mut.0. 0)
+  (assign Witness.0. (false))
+
+  (def :Init.0.
+    (and (prime step.0. 0) (prime active.0. 1) (prime pending.0. 0) (prime applied.0. 0)
+      (prime phase.0. 0) (prime looks.0. 0) (prime err.0. 0)))
+
+  (def :End.0.#runner, lock held: the running job ends and is listed for takeFinished.#
+    (and (eq err.0. 0) (eq active.0. 1) (eq pending.0. 0)
+      (prime active.0. 0) (prime pending.0. 1)))
+
+  (def :Drain.0.#UI thread: takeFinished, then onFinished. A taken read or plan starts
+   the next job; a taken merge applies the sentence. No end waiting leaves the chain.#
+    (and (eq err.0. 0) (eq phase.0. 0)
+      (prime phase.0. 1)
+      (if (eq pending.0. 1)
+        (and (prime pending.0. 0)
+          (if (eq step.0. 2)
+            (and (prime applied.0. 1) (prime active.0. 0))
+            (and (prime step.0. (plus step.0. 1)) (prime active.0. 1))))
+        (and (prime pending.0. 0)))))
+
+  (def :Guard.0.#Fix: a look does not pass while an end waits. Mut 1 drops it.#
+    (or (eq pending.0. 0) (eq Fix.0. 0) (eq Mut.0. 1)))
+
+  (def :Cond.0.#UI thread, after the drain: the caller's condition (not active) and the guard.#
+    (and (eq err.0. 0) (eq phase.0. 1) (eq active.0. 0)
+      (prime phase.0. 0)
+      (if Guard.0.
+        (and (prime looks.0. (if (eq looks.0. 2) 2 (plus looks.0. 1)))
+          (if (and (eq looks.0. 1) (eq applied.0. 0))
+            (prime err.0. 1)
+            (prime err.0. err.0.)))
+        (and (prime looks.0. 0) (prime err.0. err.0.)))))
+
+  (def :Next.0. (or End.0. Drain.0. Cond.0.))
+
+  (def :Safe.0.#two looks do not pass before the sentence is applied#
+    (eq err.0. 0))
+
+  (def :Reached.0.#the chain was taken and two looks passed after the sentence#
+    (and (eq applied.0. 1) (eq looks.0. 2) (eq err.0. 0)))
+
+  (spec (always-stutter Init.0. Next.0.
+    (tuple step.0. active.0. pending.0. applied.0. phase.0. looks.0. err.0.)))
+  (check (if Witness.0. (not Reached.0.) Safe.0.)))
