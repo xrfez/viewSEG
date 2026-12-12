@@ -2,8 +2,10 @@
 ## reference archive, treats, the folder copy, and a path made canonical,
 ## including whether it names a seismic file already open or listed. Also which
 ## gather a trace is in, the record a trace belongs to, the pilot a rule
-## takes from a record, and the edits of the file at a path. Writers stay in
-## `core/state`.
+## takes from a record, and the edits of the file at a path. And what a panel's gather
+## leaves out and why: the trace rules in effect, the traces a panel shows, the effective
+## edits kept for it, the killed traces and those the record's template does not list.
+## Writers stay in `core/state` and `core/flows/`.
 
 import std/importutils
 import std/[algorithm, hashes, math, options, os, sequtils, tables]
