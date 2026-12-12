@@ -256,8 +256,6 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/app/shotimport.nim", "askWork", "input sink"),
     ("core/shotselectjobs.nim", "traceMapWork", "index sink"),
     ("core/app/jobcountcommit.nim", "clearWork", "sink"),
-    ("core/outputbatch.nim", "outputBatchWork", "sink"),
-    ("core/namepreviewjobs.nim", "vendorPreviewWork", "sink"),
     ("core/recordingkind.nim", "recordingFactsWork", "sink"),
     ("core/cutgatherjobs.nim", "cutGatherWork", "sink"),
     ("core/cutgatherjobs.nim", "countHeldWork", "cache"),
@@ -296,6 +294,8 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("ui/imgui/outputwindow.nim", "ui.listNote", "ListNote"),
     ("ui/imgui/outputwindow.nim", "ui.refuseNote", "RefuseNote"),
     ("ui/imgui/outputwindow.nim", "ui.importNote", "ImportNote"),
+    ("ui/imgui/outputwindow.nim", "ui.sink", "BatchSink"),
+    ("ui/imgui/outputwindow.nim", "ui.vendor.sink", "VendorPreview"),
     ("ui/imgui/outputwindow.nim", "ui.valuesNote", "ValuesNote"),
     ("ui/imgui/outputwindow.nim", "ui.binNote", "ShownNote"),
   ]
@@ -315,6 +315,8 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("ui/imgui/outputwindow.nim", "ImportNote"),
     ("ui/imgui/outputwindow.nim", "ValuesNote"),
     ("ui/imgui/outputwindow.nim", "ShownNote"),
+    ("core/outputbatch.nim", "BatchSink"),
+    ("core/namepreviewjobs.nim", "VendorPreview"),
   ]
 
   # Of `PinnedSinks`, the ones not `{.acyclic.}` yet. Only shrinks.

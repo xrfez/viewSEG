@@ -85,7 +85,7 @@ proc runBatch(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile]):
     tuple[st: JobState; wrote: BatchResult; error: string] =
   let jobs = initJobs()
   let sink = BatchSink()
-  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, access, openFiles, sink))
+  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, access, openFiles, addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the batch did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get

@@ -920,7 +920,7 @@ proc main*() =
         options: OutputOptions(format: ofSegy))
       let sink = BatchSink()
       let output = st.jobs.submit(outputBatchSpec(ask),
-        outputBatchWork(ask, st.recordsAccess, @[], sink))
+        outputBatchWork(ask, st.recordsAccess, @[], addr sink[]))
       doAssert st.jobs.info(output).get.state == jsQueued, "output write was not waiting"
       st.useLiveAgentLevel(alChange)
       let fe = Frontend()

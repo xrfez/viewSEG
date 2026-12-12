@@ -128,7 +128,7 @@ proc runBatch(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile]):
     tuple[st: JobState; wrote: BatchResult; error: string] =
   let jobs = initJobs()
   let sink = BatchSink()
-  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, access, openFiles, sink))
+  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, access, openFiles, addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the batch did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
@@ -446,7 +446,7 @@ proc main*() =
     let sink = BatchSink()
     setJobHook(stopAtSecond)
     defer: setJobHook(nil)
-    let id = lane.submit(outputBatchSpec(ask), outputBatchWork(ask, access, @[], sink))
+    let id = lane.submit(outputBatchSpec(ask), outputBatchWork(ask, access, @[], addr sink[]))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the cancel did not finish: " & $lane.state(id)
     doAssert lane.state(id) == jsCancelled, "a cancel was not a cancel: " & $lane.state(id) &
@@ -677,7 +677,7 @@ proc main*() =
     let sink = BatchSink()
     let ask = BatchAsk(root: srcRoot, items: items, destRoot: dest, options: opts,
       mirrorFolders: true)
-    let id = lane.submit(outputBatchSpec(ask), outputBatchWork(ask, access, @[], sink))
+    let id = lane.submit(outputBatchSpec(ask), outputBatchWork(ask, access, @[], addr sink[]))
     doAssert waitUntil(hung() >= 1), "the destination was not held before the first file"
     doAssert lane.cancel(id)
     release(dest)

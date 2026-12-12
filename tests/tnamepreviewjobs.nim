@@ -12,6 +12,9 @@
 ## traces with killed traces dropped) or by the session (a file reloaded under the same path),
 ## a cancelled or failed one not asked again, and a job pruned from the history
 ## (`initJobs(historyLimit = 0)`) still answering.
+## The job is given the sink's address; the driver pins each sink as the window's `holdRef`
+## does (`pins`). Without the pin, `key_session`'s block ends while its job still writes
+## through the address: a read of freed memory in `vendorPreviewWork` (valgrind, -d:useMalloc).
 ##
 ## Seen to fail: with `vendorAnswer` not comparing the key, `stale_answer_dropped` found the
 ## old pattern's answer used. With the key lacking the revision, `key_revision` failed; lacking
@@ -46,7 +49,7 @@ proc jobName(jobs: Jobs; f: var SeismicFile; path: string; p: OutputPattern;
   let sink = VendorPreview()
   let id = jobs.submit(vendorPreviewSpec("f", path),
     vendorPreviewWork(addr f, SignatureFacts(), FileEdits(), true, fields, reg,
-        key, sink))
+        key, addr sink[]))
   doAssert waitUntil(vendorAnswer(sink, key).isSome), "the job did not answer"
   doAssert id != NoJob
   let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true, nil, {
@@ -58,6 +61,10 @@ type Driver = object
   submits: int
   gate: ptr bool ## when set, the job waits until it is true
 
+var pins: seq[VendorPreview] = @[]
+  ## The sink of each job a driver submits, kept as the window's `holdRef` keeps it: a block
+  ## may end, and its driver go, while that job still writes through the sink's address.
+
 proc frame(d: var Driver; jobs: Jobs; f: ptr SeismicFile; path: string;
     key: string; reg: VendorRegistry; fields: seq[string];
         fail = false): VendorStep =
@@ -68,7 +75,7 @@ proc frame(d: var Driver; jobs: Jobs; f: ptr SeismicFile; path: string;
     let gate = d.gate
     let real = vendorPreviewWork(f, SignatureFacts(), FileEdits(), true, fields,
         reg, key,
-      d.st.sink)
+      addr d.st.sink[])
     let work = proc (ctx: JobContext) {.gcsafe.} =
       {.cast(gcsafe).}:
         if fail: raise newException(ValueError, "no")
@@ -77,6 +84,7 @@ proc frame(d: var Driver; jobs: Jobs; f: ptr SeismicFile; path: string;
           sleep(1)
       real(ctx)
     d.st.started jobs.submit(vendorPreviewSpec("f", path), work)
+    pins.add d.st.sink
 
 proc settle(d: var Driver; jobs: Jobs; f: ptr SeismicFile; path, key: string;
     reg: VendorRegistry; fields: seq[string]): VendorStep =
@@ -129,7 +137,7 @@ proc main*() =
         let id = jobs.submit(vendorPreviewSpec("f", path),
           vendorPreviewWork(addr f, SignatureFacts(), FileEdits(), true, @[
               "kind"], mapped,
-          old, sink))
+          old, addr sink[]))
         doAssert waitUntil(vendorAnswer(sink, old).isSome)
         doAssert id != NoJob
         let changed = vendorPreviewKey(path, 1, true, 0, ["kind", "other"], 1)

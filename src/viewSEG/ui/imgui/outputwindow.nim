@@ -716,7 +716,8 @@ proc submitRun(ui: var OutputUi; st: AppState) =
   ui.status = Writing
   let opened = liveFiles(st, items)
   ui.runJob = st.jobs.submit(outputBatchSpec(ask),
-    outputBatchWork(ask, st.recordsAccess, opened, ui.sink))
+    outputBatchWork(ask, st.recordsAccess, opened, addr ui.sink[]))
+  st.holdRef(ui.runJob, ui.sink)
   if not ask.project.survey.isNil: st.holdSurvey(ui.runJob) # the job joins from it until it ends
 
 proc tip(text: string) =
@@ -1320,10 +1321,12 @@ proc vendorPreview(ui: var OutputUi; st: AppState): bool =
   of vsSample: return false
   of vsSubmit:
     let path = $(st.sessions[i].path)
-    ui.vendor.started st.jobs.submit(vendorPreviewSpec(extractFilename(path), path),
+    let job = st.jobs.submit(vendorPreviewSpec(extractFilename(path), path),
       vendorPreviewWork(st.sessions[i].filePtr, st.sessions[i].signature, st.editsAt(path),
-      ui.book.dropKilled, fields, currentVendors(), key, ui.vendor.sink,
+      ui.book.dropKilled, fields, currentVendors(), key, addr ui.vendor.sink[],
       st.traceRules))
+    st.holdRef(job, ui.vendor.sink)
+    ui.vendor.started job
     return false
 
 proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var OutputOutput) =

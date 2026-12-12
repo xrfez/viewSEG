@@ -160,9 +160,13 @@ type
     referenceLoads*: int
       ## How many times this batch loaded the reference. One when correlating.
 
-  BatchSink* = ref object
-    ## Filled when the job ends, including when it fails or is cancelled.
+  BatchSinkObj* {.acyclic.} = object of RootObj
+    ## Filled when the job ends, including when it fails or is cancelled, on the job
+    ## thread through its address: the submitter keeps the sink alive until that job's
+    ## work is back (`holdRef`), and the work holds no `ref` of it. It holds no `ref`, so
+    ## it is `{.acyclic.}`: ORC never walks one while the job writes it.
     result*: BatchResult
+  BatchSink* = ref BatchSinkObj
 
   OpenFile* = tuple[path: string; file: ptr SeismicFile; edits: FileEdits;
     signature: SignatureFacts]
@@ -340,13 +344,13 @@ proc refuseOutputRoot*(sourceRoot, destRoot: string): string =
   if pathInside(src, dest):
     return "The source folder is inside the destination folder."
 
-proc failBatch(sink: BatchSink; why: string) =
+proc failBatch(sink: ptr BatchSinkObj; why: string) =
   if sink != nil:
     if sink.result.items.len == 0: sink.result.items = @[]
     sink.result.reason = why
   raise newException(ValueError, why)
 
-proc note(sink: BatchSink; relative, dest: string; outcome: BatchOutcome;
+proc note(sink: ptr BatchSinkObj; relative, dest: string; outcome: BatchOutcome;
     written, dropped: int; lines: seq[string]; why: string) =
   if sink == nil: return
   sink.result.items.add BatchItemResult(relative: relative, destination: dest,
@@ -360,12 +364,12 @@ proc note(sink: BatchSink; relative, dest: string; outcome: BatchOutcome;
   of boSkipped: inc sink.result.skipped
   of boFailed: inc sink.result.failed
 
-proc skipFrom(sink: BatchSink; ask: BatchAsk; plans: seq[Plan]; frm: int) =
+proc skipFrom(sink: ptr BatchSinkObj; ask: BatchAsk; plans: seq[Plan]; frm: int) =
   for j in frm ..< ask.items.len:
     let dest = if j < plans.len: plans[j].dest else: ""
     note(sink, ask.items[j].relative, dest, boSkipped, 0, 0, @[], "Cancelled.")
 
-proc stopBatch(sink: BatchSink; ask: BatchAsk; plans: seq[Plan]; frm: int) =
+proc stopBatch(sink: ptr BatchSinkObj; ask: BatchAsk; plans: seq[Plan]; frm: int) =
   skipFrom(sink, ask, plans, frm)
   if sink != nil: sink.result.cancelled = true
   raise newException(JobCancelledError, "Cancelled.")
@@ -506,7 +510,7 @@ proc dropEmpty(dirs: seq[string]) =
   for i in countdown(dirs.high, 0):
     if fs.dirExists(dirs[i]): discard fs.tryRemoveDir(dirs[i])
 
-proc ensureRoot(sink: BatchSink; destRoot: string) =
+proc ensureRoot(sink: ptr BatchSinkObj; destRoot: string) =
   if fs.fileExists(destRoot) and not fs.dirExists(destRoot):
     failBatch(sink, "The destination is a file.")
   if not fs.dirExists(destRoot):
@@ -717,7 +721,7 @@ func controllerOf(item: BatchItem; scanned: Table[string, SignaturePair]): Signa
   scanned.getOrDefault(item.source)
 
 proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile];
-    sink: BatchSink) =
+    sink: ptr BatchSinkObj) =
   if sink != nil: sink.result = BatchResult(items: @[])
   if ask.correlate.on and sink != nil:
     sink.result.correlatedWith = ask.correlate.name
@@ -893,7 +897,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
     discard ctx.progress(int64(doneFiles) * BatchScale, int64(count) * BatchScale)
 
 proc outputBatchWork*(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile];
-    sink: BatchSink): JobWork {.jobMaker: shares(sink).} =
+    sink: ptr BatchSinkObj): JobWork {.jobMaker.} =
   ## Writes each of `ask.items` in order, on a job thread (`outputBatchSpec`).
   ## A file in `openFiles` whose path is that item's source is written as it
   ## stands, edits included, and is not closed here; every other file is
@@ -906,7 +910,8 @@ proc outputBatchWork*(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenF
   ## and inside a file, and every file not written is listed as skipped. It
   ## removes the current part file, leaves finished files, and says how many
   ## were written. `sink.result` is set before the job returns, fails or is
-  ## cancelled.
+  ## cancelled. `sink` is an address: the work holds no `ref` of it, and the submitter
+  ## keeps it alive until the work is back (`holdRef`).
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       runBatch(ctx, ask, access, openFiles, sink)

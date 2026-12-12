@@ -419,7 +419,7 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
   proc runIt(ask: BatchAsk): BatchResult =
     let jobs = initJobs()
     let sink = BatchSink()
-    let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(), @[], sink))
+    let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(), @[], addr sink[]))
     doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the batch did not finish"
     doAssert jobs.state(id) == jsDone, jobs.info(id).get.error & " / " & sink.result.reason

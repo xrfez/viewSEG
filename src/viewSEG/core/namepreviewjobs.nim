@@ -11,11 +11,16 @@ import edits, jobs, outputnames, outputnamevalues, sigtypes, tracerules, vendorm
 const PreviewTraceLimit* = 200_000
   ## traces of the shown file the example reads vendor values over; a longer file is not read
 
-type VendorPreview* = ref object
-  ## Filled by the job; read once it has ended.
-  key*: string
-  values*: seq[VendorFieldValue]
-  ready*: bool
+type
+  VendorPreviewObj* {.acyclic.} = object of RootObj
+    ## Filled by the job, through its address; read once it has ended. The submitter keeps
+    ## it alive until that job's work is back (`holdRef`), and the work holds no `ref` of
+    ## it. It holds no `ref`, so it is `{.acyclic.}`: ORC never walks one while the job
+    ## writes it.
+    key*: string
+    values*: seq[VendorFieldValue]
+    ready*: bool
+  VendorPreview* = ref VendorPreviewObj
 
 func vendorPreviewKey*(path: string; session: int; dropKilled: bool;
     revision: int; fields: openArray[string]; stamp: int): string =
@@ -35,9 +40,10 @@ func vendorPreviewSpec*(name, path: string): JobSpec =
 proc vendorPreviewWork*(file: ptr SeismicFile; facts: SignatureFacts;
     edits: FileEdits; dropKilled: bool; fields: seq[string];
         vendors: VendorRegistry; key: string;
-    sink: VendorPreview; rules = TraceRules()): JobWork {.jobMaker: shares(sink).} =
+    sink: ptr VendorPreviewObj; rules = TraceRules()): JobWork {.jobMaker.} =
   ## Reads `fields` of `file` (which stays open until the job ends) as the output run does,
-  ## on a job thread. `sink` is set when it finishes; a cancel leaves it unset, and so
+  ## on a job thread. `sink` (an address the submitter keeps alive until the work is back,
+  ## `holdRef`) is set when it finishes; a cancel leaves it unset, and so
   ## does a file of more than `PreviewTraceLimit` traces (the example keeps its sample values).
   ## `rules` (the project's, copied when the job is made) kill traces as the run's do.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -69,7 +75,7 @@ type
   VendorStep* = enum
     vsSample ## show the sample values (nothing to read, or the answer is on its way)
     vsUse    ## use `values`
-    vsSubmit ## ask for the key: submit a job filling `sink`, then call `started`
+    vsSubmit ## ask for the key: submit a job given `addr sink[]`, pin `sink`, call `started`
 
 proc started*(s: var VendorPreviewState; id: JobId) =
   ## Records the job submitted after `vsSubmit`.
