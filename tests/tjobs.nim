@@ -50,6 +50,7 @@ proc reset() =
   for g in gates.mitems: g.close()
   for r in ran.mitems: r.store(0)
   orderLen.store(0)
+  holdFinished(0)
 
 proc fake(slot: int; gate = -1): JobWork =
   ## A job that waits at `gate` (if any), then records that it ran.
@@ -312,6 +313,20 @@ proc main*() =
     let done = jobs.takeFinished()
     doAssert done.len == 2 and a in [done[0].id, done[1].id] and b in [done[0].id, done[1].id]
     doAssert jobs.takeFinished().len == 0
+
+  block heldTakeLeavesTheEnd:
+    reset()
+    let jobs = initJobs()
+    holdFinished(1)
+    let a = jobs.submit(spec("A"), fake(0))
+    doAssert waitUntil(jobs.state(a) == jsDone), "the job did not finish"
+    doAssert jobs.finishPending, "an ended job was not waiting to be taken"
+    doAssert jobs.active.len == 0, "an ended job was still active"
+    doAssert jobs.takeFinished().len == 0, "a held take published the end"
+    doAssert jobs.finishPending, "a held take dropped the end"
+    let done = jobs.takeFinished()
+    doAssert done.len == 1 and done[0].id == a, "the end was not taken once the hold was over"
+    doAssert not jobs.finishPending
 
   block historyLimit:
     reset()

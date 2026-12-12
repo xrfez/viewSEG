@@ -449,6 +449,7 @@ macro jobMaker*(mark, def: untyped): untyped =
   jobMakerChecks(def, shareNames(mark))
 
 var jobHook: Atomic[pointer] # a `JobHook`; nil for none (the program)
+var skipTakes: Atomic[int] # tests: `takeFinished` calls that leave ends listed
 
 proc setJobHook*(h: JobHook) =
   ## Calls `h` at each phase a job's work names, and when its work has
@@ -456,6 +457,12 @@ proc setJobHook*(h: JobHook) =
   ## join's, which reads no file) is held there, so what happens meanwhile
   ## (a cancel, the quit) is tested without a long job.
   jobHook.store(cast[pointer](h))
+
+proc holdFinished*(n: int) =
+  ## Tests: the next `n` calls of `takeFinished` return nothing and leave the
+  ## ends listed. Zero for none. A drain then does not apply what those jobs
+  ## made, while `active` no longer names them.
+  skipTakes.store(n)
 
 template callHook(id: JobId; phase: string; back: bool) =
   let h = cast[JobHook](jobHook.load(moRelaxed))
@@ -1007,8 +1014,19 @@ proc active*(jobs: Jobs): seq[JobInfo] =
     for lane in JobLane:
       for id in q.queue[lane]: result.add q.recs[q.find(id)].info
 
+proc finishPending*(jobs: Jobs): bool =
+  ## A job has ended since the last `takeFinished` and that end has not been
+  ## taken. It is not active. What it made is applied when the end is taken.
+  let q = jobs.obj
+  withLock q.lock:
+    result = q.finished.len > 0
+
 proc takeFinished*(jobs: Jobs): seq[JobInfo] =
   ## The jobs that finished since the last call, in the order they finished.
+  ## A held call (`holdFinished`) returns nothing and leaves them listed.
+  if skipTakes.load > 0:
+    discard skipTakes.fetchSub(1)
+    return
   let q = jobs.obj
   withLock q.lock:
     swap(result, q.finished)
