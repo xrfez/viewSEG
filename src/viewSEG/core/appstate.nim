@@ -112,8 +112,6 @@ type
     ## The project open (`core/project`): none while `dir` is "".
     dir*: string                    ## the project folder
     doc*: ProjectDoc                ## its document as this run has it
-    readOnly*: bool                 ## never set: a project that cannot be written is not opened
-    whyReadOnly*: string
     owner*: Owner                   ## who holds its lock, when this program does not
     folders*: seq[PlaceLook]        ## where each data folder was found
     originals*: seq[OriginalLook]   ## each survey file's original against its copy

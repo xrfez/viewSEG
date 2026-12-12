@@ -200,7 +200,7 @@ from reads/project import agentMayChange, catalogHold, checkedOpen,
   defaultProjectDir, headerNamesOf, headerTooLong, lastFolderAfterRemove, lastFolderStart,
   lastFolderText, leaveRefusal, liveBinaries, livePatterns, liveTexts, memoryList, namePatternCap,
   noNamePattern, noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf,
-  ownPositionReads, ownPositionState, preparedCurrent, readOnlyWhy, readRow,
+  ownPositionReads, ownPositionState, preparedCurrent, readRow,
   relaunchBy, relaunchPreparation, relaunchProject, relaunchWanted,
   settingsGridFolder, spared, vendorChoice, vendorLoad, writingWork
 # Again, after the reads modules: `export panels` would otherwise name
@@ -297,7 +297,7 @@ export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, cle
 export readSurvey.stationMoves
 export checkedOpen, defaultProjectDir, leaveRefusal, memoryList, namePatternCap, noNamePattern,
   noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf, ownPositionReads,
-  ownPositionState, readOnlyWhy, relaunchBy, relaunchPreparation,
+  ownPositionState, relaunchBy, relaunchPreparation,
   relaunchProject, relaunchWanted, settingsGridFolder, vendorChoice, vendorLoad, writingWork
 export checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
   gatherEditsWait, pendingShotEdit, shotTableState
@@ -689,18 +689,16 @@ proc saveArrangement(state: var AppState; first = false) =
   ## still empty, so a window setting is not lost. A file already known to exist
   ## is rewritten even when the book is back at the defaults, so a layer returned
   ## to untouched does not stay in the file. That is remembered from the load and
-  ## from a write handed here, never looked up on this thread. A read-only project
-  ## is not written.
+  ## from a write handed here, never looked up on this thread.
   let book = state.keptWindows
   if state.arrangement.len > 0 or book != WindowBook() or state.layoutOnDisk:
     let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book))
     if state.project.dir.len > 0:
-      if not state.project.readOnly:
-        state.diskIo.replace(state.project.dir / ProjectLayoutName, doc,
-          "the project's window layout", first = first, report = sdLayout,
-          revision = state.layoutRev,
-          serial = state.handing(sdLayout, "the project's window layout"))
-        state.layoutOnDisk = true
+      state.diskIo.replace(state.project.dir / ProjectLayoutName, doc,
+        "the project's window layout", first = first, report = sdLayout,
+        revision = state.layoutRev,
+        serial = state.handing(sdLayout, "the project's window layout"))
+      state.layoutOnDisk = true
     elif state.configDir.len > 0:
       state.disk.replace(state.configDir / LayoutFileName, doc, "the window layout",
         first = first, report = sdLayout, revision = state.layoutRev,
@@ -710,10 +708,9 @@ proc saveArrangement(state: var AppState; first = false) =
 
 proc saveProject(state: var AppState; first = false; again = false) =
   ## Hands the project's document to the disk thread, when it changed (or `again`: its
-  ## last save has not reported yet); `first`: before what waits there. A project opened
-  ## read-only is never written.
+  ## last save has not reported yet); `first`: before what waits there.
   template p: untyped = state.project
-  if p.dir.len > 0 and not p.readOnly and (p.docRev != p.savedRev or again):
+  if p.dir.len > 0 and (p.docRev != p.savedRev or again):
     let (text, why) = projectDocumentChecked(p.doc)
     if why.len > 0:
       if p.refusedRev != p.docRev: state.log.add(sevError, "project", why)
@@ -761,12 +758,11 @@ proc rememberFilesIn*(state: var AppState; dir: string) =
   ## From now on, remembers the trace edits of the files opened (the user's
   ## own: `keeps`) and what the user forces them to be treated as, in a records database
   ## under `dir`/`records` (`core/records`), by each file's content, and brings them
-  ## back when a file of that content is opened again, under any name. With no project, or a
-  ## read-only or id-less one, that is `dir`/`records/records.vsdb`. A writable project with
+  ## back when a file of that content is opened again, under any name. With no project, or an
+  ## id-less one, that is `dir`/`records/records.vsdb`. A project with
   ## an id uses its own database under `dir`/`records/projects`, opened when the project is
   ## (`adoptRecords`). One written by an older version, the user's or a project's, is
-  ## renamed aside beside itself and a new empty one starts. A read-only project's own
-  ## database is not renamed. The database is opened on the store thread, started here; what that
+  ## renamed aside beside itself and a new empty one starts. The database is opened on the store thread, started here; what that
   ## comes to arrives as `mkRecordsState`. Without it nothing is remembered.
   assertUiThread()
   if state.records.isNone: state.records = newStoreThread(state.inbox.poster)
@@ -3524,7 +3520,7 @@ proc editsChanged(state: var AppState; path: string; step = EditStep(kind: skCha
   if any or step.auxOn.len > 0 or step.auxOff.len > 0: state.askCorrelateAgain(path)
 
 proc followRules(state: var AppState; docChanged: bool) =
-  if docChanged and state.project.dir.len > 0 and not state.project.readOnly:
+  if docChanged and state.project.dir.len > 0:
     state.projectChanged()
     state.writeLists({lpRules})
   inc state.rulesRevision
@@ -5597,7 +5593,7 @@ proc startListing(state: var AppState; paths: seq[string]; title, folder: string
 
 proc writeLists(state: var AppState; parts: set[ListPart]) =
   ## The lists, owed when `parts` change. Not on every document write (that races the open-read).
-  if state.project.readOnly or state.project.dir.len == 0: return
+  if state.project.dir.len == 0: return
   let id = state.lists.write(state.records, state.project.doc.stationMoves,
     state.project.doc.traceRules, parts)
   if id != NoRequest: state.recRequests[uint64(id)] = RecWrite(kind: rwLists)
@@ -5616,9 +5612,6 @@ proc forgetFileMemory(state: var AppState) =
   state.parked.clear()
 
 const
-  ReadOnlyShotLog* = "The project is open read-only: the shot log is not saved."
-  ReadOnlyImport* = "The project is open read-only: the shot log is shown for this run " &
-    "only and not kept."
   ShotLogNotStored* = "The shot log is shown for this run only and not kept: no project " &
     "is open."
   ShotLogNotKept* = "The shot log is shown for this run only and not kept: the project's " &
@@ -5713,9 +5706,6 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
   let tabled = state.inProject and shown and not session
   if not reading and not shown:
     state.ignore(cmd, "no shot log is loaded")
-  elif tabled and state.readOnlyProject:
-    state.ignore(cmd, "the project is open read-only (" & state.project.whyReadOnly &
-      "), and it keeps the shot log")
   elif state.refuseBelowKeep(cmd): discard
   else:
     state.dropShotLogs()
@@ -5728,13 +5718,13 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
       ". The files it was read from are not touched.")
 
 proc layOutShotTable(state: var AppState; layout: ShotLayout; storing: bool) =
-  ## Lays the shot table's grid out: kept with a writable project when `storing`, else for
+  ## Lays the shot table's grid out: kept with a project when `storing`, else for
   ## this run only.
   if state.shotTable.layOut(state.project.doc.shotLayout, layout,
-      storing and state.inProject and not state.project.readOnly): state.projectChanged()
+      storing and state.inProject): state.projectChanged()
 
 proc shotLayoutCmd(state: var AppState; cmd: Command) =
-  ## Lays the shot table's grid out: kept with a writable project, else for this run only.
+  ## Lays the shot table's grid out: kept with a project, else for this run only.
   if not state.inProject and state.shotTable.view == nil:
     state.ignore(cmd, NoShotTable)
     return
@@ -5747,7 +5737,7 @@ proc shotLayoutCmd(state: var AppState; cmd: Command) =
   if layout.sort.len > MaxLayoutSort: layout.sort.setLen MaxLayoutSort
   let storing = cmd.origin == coWindow or state.agentLevel >= alKeep
   if not storing: state.log.add(sevInfo, "shot log", "The grid layout is for this run only.")
-  if not storing or not state.inProject or state.project.readOnly: state.notKept = true
+  if not storing or not state.inProject: state.notKept = true
   state.layOutShotTable(layout, storing)
 
 proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
@@ -5782,10 +5772,10 @@ proc redoShotEditCmd(state: var AppState; cmd: Command) =
   else: state.log.add(sevWarning, "shot log", ShotEditNeedsTable)
 
 proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
-  ## Remembers the column map a shot log ended with. A read-only project, or
-  ## none, remembers nothing. A file with a header name longer than a shot
+  ## Remembers the column map a shot log ended with. With no project, nothing
+  ## is remembered. A file with a header name longer than a shot
   ## log's name, after trimming, is not remembered.
-  if not state.inProject or state.readOnlyProject: return
+  if not state.inProject: return
   if log.headerTooLong: return
   var kept = LastShotMap()
   if state.project.doc.lastShotMap.isSome:
@@ -5805,8 +5795,8 @@ proc holdShotWrites(state: AppState) =
 
 proc tookShotImport(state: var AppState; w: ShotLogWork) =
   ## A read import goes to the shot table's merge and its question when the project's
-  ## table can take it (`core/app/shotimport`). In a project that cannot (read-only, or
-  ## its database not open), or with no project, it fills a table for this run only, said
+  ## table can take it (`core/app/shotimport`). In a project whose database is not
+  ## open, or with no project, it fills a table for this run only, said
   ## in Messages; a map with no time is refused, as for the merge.
   state.shotTable.noteRead(w.source)
   let access = state.shotTableAccess
@@ -5816,7 +5806,6 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
       state.log.add(sevError, "shot log", noTime(w.name))
       return
     if not state.inProject: state.log.add(sevInfo, "shot log", ShotLogNotStored)
-    elif state.readOnlyProject: state.log.add(sevWarning, "shot log", ReadOnlyImport)
     else: state.log.add(sevWarning, "shot log", ShotLogNotKept)
     let table = ShotTableSink()
     let shown = state.shotTable.holdSessionTable(state.jobs, r.staged, table)
@@ -6184,7 +6173,7 @@ proc sayOriginals(state: var AppState) =
   var changed: seq[string] = @[]
   for i, o in p.originals:
     if o.state == osChanged and i < p.doc.survey.len: changed.add o.path.extractFilename
-  p.offer = changed.len > 0 and not p.readOnly
+  p.offer = changed.len > 0
   if changed.len > 0:
     state.log.add(sevWarning, "project", (if changed.len == 1: changed[0] & " has" else:
       changed.join(", ") & " have") & " changed since " & (if changed.len == 1: "it was" else:
@@ -6279,10 +6268,6 @@ proc storeVibProfile(state: var AppState; origin: CommandOrigin; p: VibQcProfile
     state.log.add(sevWarning, "vibrator QC",
       "This change is for this run only: the vibrator QC profile was not stored.")
     return
-  if state.project.readOnly:
-    state.log.add(sevWarning, "vibrator QC",
-      "The project is read-only: the vibrator QC profile was not stored.")
-    return
   if state.vibProfileOverlay.on: state.vibProfileOverlay.value = p
   if not state.project.doc.hasVibProfile or state.project.doc.vibProfile != p:
     state.project.doc.vibProfile = p
@@ -6315,10 +6300,6 @@ proc storeVibWeights(state: var AppState; origin: CommandOrigin; w: VibJobWeight
     state.log.add(sevWarning, "vibrator QC",
       "This change is for this run only: the vibrator QC weights were not stored.")
     return
-  if state.project.readOnly:
-    state.log.add(sevWarning, "vibrator QC",
-      "The project is read-only: the vibrator QC weights were not stored.")
-    return
   if state.vibWeightsOverlay.on: state.vibWeightsOverlay.value = w
   if state.project.doc.vibJobWeights != w:
     state.project.doc.vibJobWeights = w
@@ -6329,8 +6310,8 @@ proc storeVibWeights(state: var AppState; origin: CommandOrigin; w: VibJobWeight
 
 proc storeQcLimits(state: var AppState; cmd: Command) =
   ## Keeps the parts `cmd` names in the project, or gives a named group back to
-  ## the program. A part not named stays. No project, an agent below keep, a
-  ## read-only project, or a value out of range stores nothing: the last refuses
+  ## the program. A part not named stays. No project, an agent below keep, or a
+  ## value out of range stores nothing: the last refuses
   ## the whole command. A group both stored and given back refuses the command.
   ## Giving back a group that is not set changes nothing and says nothing.
   ## Unknown children of a cleared group stay, and are written back inside it.
@@ -6339,10 +6320,6 @@ proc storeQcLimits(state: var AppState; cmd: Command) =
       "No project is open: the QC limits were not stored.")
     return
   if state.refuseBelowKeep(cmd): return
-  if state.project.readOnly:
-    state.log.add(sevWarning, "QC limits",
-      "The project is read-only: the QC limits were not stored.")
-    return
   if (cmd.qcSetAmplitude and cmd.qcClearAmplitude) or
       (cmd.qcSetNoise and cmd.qcClearNoise) or
       (cmd.qcSetTolerance and cmd.qcClearTolerance):
@@ -6386,12 +6363,9 @@ proc setVendorChoice(state: var AppState; origin: CommandOrigin; c: VendorChoice
   ## chose it (an agent's is for the session), used from now on by every file.
   if c == state.vendor.choice: return
   state.vendor.choice = c
-  if keeps(origin) and not state.project.readOnly:
+  if keeps(origin):
     state.project.doc.vendorChoice = c
     state.projectChanged()
-  elif keeps(origin):
-    state.log.add(sevWarning, "vendor maps", "The project is read-only: this choice is for " &
-      "this run only.")
   publishVendors(state.vendor.load.registry, c)
   state.refetchVendorLines()
   state.vendor.mismatched.setLen 0
@@ -6495,19 +6469,14 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
   state.adoptRecords()
-  p.whyReadOnly = if not p.lock.locked and p.lock.failure.len > 0:
-                    "the project's lock file cannot be opened (" & p.lock.failure & ")"
-                  elif not p.lock.locked: news.owner.words & " has it open"
-                  elif p.doc.version > ProjectVersion: "a newer viewSEG made it"
-                  else: ""
-  if carried.len > 0 and not p.readOnly:
+  if carried.len > 0:
     p.doc.stationMoves = carried # (the open files already follow them)
     state.projectChanged()
-  if carriedRules.len > 0 and not p.readOnly:
+  if carriedRules.len > 0:
     p.doc.traceRules = carriedRules
     state.projectChanged()
-  if (carried.len > 0 or carriedRules.len > 0) and not p.readOnly: state.writeLists(BothLists)
-  if carriedSensors.len > 0 and not p.readOnly:
+  if (carried.len > 0 or carriedRules.len > 0): state.writeLists(BothLists)
+  if carriedSensors.len > 0:
     p.doc.sensors = carriedSensors
     state.projectChanged()
   inc p.revision
@@ -6537,7 +6506,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       state.arrangement = news.layout
     state.takeWindows(news.windows)
     state.layoutSaved = state.layoutRev
-  elif not p.readOnly and state.arrangement.len > 0:
+  elif state.arrangement.len > 0:
     state.takeWindows(WindowBook())
     inc state.layoutRev # the windows as they are, the project's own from now on
     state.layoutAt = getMonoTime()
@@ -6551,12 +6520,11 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.reloadVendorMaps()
   state.log.add(sevInfo, "project", (if news.created: "Made the project " else:
     "Opened the project ") & p.doc.name & " (" & dir & ")" &
-    (if p.readOnly: ", read-only: " & p.whyReadOnly & "; nothing is written to it" else: "") &
     ".")
   state.askFolderCopy()
   state.log.sayCarried(carried.len, carriedRules.len, droppedMoves, droppedRules,
-    p.doc.fileMoves, p.doc.fileRules, p.readOnly,
-    not p.readOnly and not isProjectId(p.doc.id))
+    p.doc.fileMoves, p.doc.fileRules,
+    not isProjectId(p.doc.id))
   var missing: seq[string] = @[]
   var first = ""
   for i, f in p.folders:
@@ -6577,16 +6545,12 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   if p.doc.hasImport:
     # An import was being copied in when the project was closed or the
     # program quit: copied again from the originals.
-    if p.readOnly:
-      p.survey = srFailed
-      p.surveyNote = "a survey was being copied in, and the project is read-only"
-    else:
-      var files: seq[JoinFile] = @[]
-      for f in p.doc.importing: files.add JoinFile(kind: f.kind, role: f.role)
-      p.layersAfterKeep = true
-      state.log.add(sevInfo, "project", "The survey of the project " & p.doc.name & " was " &
-        "being copied in when it was last open: it is copied again now.")
-      state.keepSurvey(files, p.doc.importing, mapOnly = true)
+    var files: seq[JoinFile] = @[]
+    for f in p.doc.importing: files.add JoinFile(kind: f.kind, role: f.role)
+    p.layersAfterKeep = true
+    state.log.add(sevInfo, "project", "The survey of the project " & p.doc.name & " was " &
+      "being copied in when it was last open: it is copied again now.")
+    state.keepSurvey(files, p.doc.importing, mapOnly = true)
   elif p.doc.hasSurvey:
     if news.storeThere: state.restoreSurvey(layers = true)
     else:
@@ -6594,13 +6558,8 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       var files: seq[JoinFile] = @[]
       for c in p.doc.survey:
         files.add JoinFile(path: dir.partOf(c.copy), kind: c.kind, role: c.role)
-      if p.readOnly:
-        p.survey = srFailed
-        p.surveyNote = "survey.bin is not there, and the project is read-only"
-        state.drainProjectMoves()
-      else:
-        p.layersAfterKeep = true
-        state.keepSurvey(files, mapOnly = true)
+      p.layersAfterKeep = true
+      state.keepSurvey(files, mapOnly = true)
   if news.created and useSurvey:
     var files: seq[JoinFile] = @[]
     for i in 0 ..< state.survey.layers.layers.len:
@@ -6614,15 +6573,11 @@ proc takeOpened(state: var AppState; m: sink Msg) =
         p.doc.units = last.units
         p.doc.notes = last.survey.notes
       p.doc.imported = getTime()
-      if p.readOnly:
-        state.log.add(sevWarning, "project", "The survey is not kept in the project " &
-          p.doc.name & ": it is open read-only (" & p.whyReadOnly & ").")
-      else:
-        var grids = SurveyGrids()
-        grids.replaceFrom(state.survey.layers, files.mapIt(it.path))
-        state.markImporting(files)
-        state.projectChanged()
-        state.keepSurvey(files, mapOnly = true, grids = some(move grids))
+      var grids = SurveyGrids()
+      grids.replaceFrom(state.survey.layers, files.mapIt(it.path))
+      state.markImporting(files)
+      state.projectChanged()
+      state.keepSurvey(files, mapOnly = true, grids = some(move grids))
   if news.created:
     for s in state.sessions:
       if state.surveyMatchable and not s.gathered and state.joinedOf(s.id) < 0:
@@ -6698,7 +6653,7 @@ proc ensureO(state: var AppState; mapOnly: bool) =
   ## Makes the O file for a project with X records and no O file.
   ## An X whose O could not be made this session is left alone.
   template p: untyped = state.project
-  if p.dir.len == 0 or p.readOnly or p.survey != srLoaded or state.autoJob != NoJob or
+  if p.dir.len == 0 or p.survey != srLoaded or state.autoJob != NoJob or
       state.autoAwaits.len > 0 or state.importing or
       p.unused.len > 0:
     return # (a project with files it is to drop at its next save is left as it is)
@@ -6732,7 +6687,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   p.surveyJob = NoJob
   inc p.revision
   if news.surveyFailure.len > 0 or news.geometry.isNil:
-    if p.doc.hasSurvey and not p.readOnly and not p.rebuilding:
+    if p.doc.hasSurvey and not p.rebuilding:
       # survey.bin is rejected (damaged, cut short, of a newer format), but
       # the copies are in the project: it is made again from them.
       p.rebuilding = true
@@ -6809,7 +6764,7 @@ proc takeProject(state: var AppState; m: sink Msg) =
       inc p.revision
   of pnImporting:
     template p: untyped = state.project
-    if m.job == p.surveyJob and m.news.dir == p.dir and p.doc.hasImport and not p.readOnly:
+    if m.job == p.surveyJob and m.news.dir == p.dir and p.doc.hasImport:
       # what the originals were when the copy began: the document keeps it,
       # for an open that finds the copy cut short
       for i, f in m.news.identities:
@@ -6825,7 +6780,7 @@ proc takeProject(state: var AppState; m: sink Msg) =
       # An original whose time moved but whose content is the copy's: the new
       # time is recorded, so that no later open reads it whole again.
       for i, o in p.originals:
-        if i < p.doc.survey.len and not p.readOnly:
+        if i < p.doc.survey.len:
           if o.confirmed and p.doc.survey[i].modified != o.modified:
             p.doc.survey[i].modified = o.modified
             state.projectChanged()
@@ -6909,12 +6864,9 @@ proc queueOpenMoves(state: var AppState) =
       state.enqueueMoves(s.id)
 
 proc followMoves(state: var AppState; docChanged: bool) =
-  if docChanged and state.project.dir.len > 0 and not state.project.readOnly:
+  if docChanged and state.project.dir.len > 0:
     state.projectChanged()
     state.writeLists({lpMoves})
-  elif docChanged and state.project.dir.len > 0 and state.project.readOnly:
-    state.log.add(sevWarning, "project", "The project is read-only: the station moves are for " &
-      "this run only.")
   inc state.project.revision
   state.queueOpenMoves()
 
@@ -7041,9 +6993,6 @@ proc projectFolder(state: var AppState; cmd: Command) =
     state.ignore(cmd, "no project is open")
     return
   if state.refuseBelowKeep(cmd): return
-  if p.readOnly:
-    state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
-    return
   let path = if cmd.folderPath.len > 0: canonical(cmd.folderPath) else: ""
   case cmd.folderAction
   of faAdd:
@@ -7093,8 +7042,6 @@ proc projectFolder(state: var AppState; cmd: Command) =
   state.projectChanged()
   state.lookAgain()
 
-const ReadOnlyCrs = "The project is read-only: its coordinate system is not changed."
-
 proc dropUnderlays(state: var AppState) =
   ## The pictures under the map are taken off, and their open jobs stopped.
   for r in state.underlays.mitems:
@@ -7129,8 +7076,8 @@ proc loadProjectUnderlays(state: var AppState) =
 
 proc writeUnderlays(state: var AppState; next: seq[UnderlayEntry]) =
   ## `next` is what the project keeps, already decided: the kept rows in the order they
-  ## appear. A read-only project, and a run with none, writes nothing.
-  if not state.inProject or state.project.readOnly: return
+  ## appear. A run with no project writes nothing.
+  if not state.inProject: return
   if next == state.project.doc.underlays: return
   state.project.doc.underlays = next
   state.projectChanged()
@@ -7144,12 +7091,12 @@ proc underlayCommand(state: var AppState; cmd: Command) =
   ## cannot), then the ones that need it opened on a job. Below keep an agent cannot change
   ## an underlay the project keeps: the command is refused and nothing changes. An agent's
   ## add below keep is for the session, and so is a change of that row. At keep an agent's
-  ## fade or hide lasts the session; its add, move, remove and Find are kept. A writable
+  ## fade or hide lasts the session; its add, move, remove and Find are kept. The
   ## project's kept list is those rows, in the order they appear (a session-only row sits in
   ## the session list and is not in the kept list). An agent may not choose the system of an
   ## underlay the user added, nor remove, move or find one when no project keeps it.
   let fromAgent = not cmd.origin.keeps
-  let writable = state.inProject and not state.project.readOnly
+  let writable = state.inProject
   let agentKeeps = fromAgent and stores(cmd.origin, knKeep, state.agentLevel) and writable
   let key = cmd.underlayFile
   let at = state.underlays.find(key)
@@ -7342,14 +7289,12 @@ proc underlayJobEnded(state: var AppState; id: JobId; cancelled = true) =
 proc projectCrs(state: var AppState; cmd: Command) =
   ## `ckProjectCrs`: the project's coordinate system (the run's, with no project open) set
   ## from a code (looked up on a job: `crsCheckWork`, taken in by `takeCrs`), or taken away.
-  ## A read-only project is for viewing: nothing is changed. Nor is a project's system while
+  ## Nor is a project's system changed while
   ## the project has a survey (set or taken away alike; the lock starts when the survey is
   ## in, so a system asked for before it is not refused). Taking the system away makes a
   ## look-up still to be answered stale, whether or not a system is set.
   template p: untyped = state.project
-  if state.inProject and p.readOnly:
-    state.log.add(sevWarning, "project", ReadOnlyCrs)
-  elif state.refuseBelowKeep(cmd): discard
+  if state.refuseBelowKeep(cmd): discard
   else:
     let was = state.mapCrs.isSome
     if state.crs.projectCrs(cmd, state.jobs, state.log, state.inbox, state.crsLocked):
@@ -9036,7 +8981,7 @@ proc takeListed(state: var AppState; m: sink Msg) =
     f.folder = m.listFolder
     f.title = m.listFolder
     state.change(state.listedBy, st): st.recentFolders.addRecent(m.listFolder, MaxRecent)
-    if state.project.dir.len > 0 and keeps(state.listedBy) and not state.project.readOnly:
+    if state.project.dir.len > 0 and keeps(state.listedBy):
       let text = state.project.lastFolderText(m.listFolder)
       if text.len > 0 and text != state.project.doc.lastFolder:
         state.project.doc.lastFolder = text # the project opens on it again
@@ -9686,8 +9631,6 @@ proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =
 const
   NeedProjectPatterns* = "Open or make a project to keep name patterns."
     ## said when a name pattern is saved, deleted or chosen with no project open
-  ReadOnlyPatterns* = "The project is open read-only."
-    ## said when the project open cannot be written
 
 proc writePatternHold(doc: var ProjectDoc; hold: CatalogHold[OutputPattern]) =
   doc.outputPatterns = hold.items
@@ -9738,7 +9681,7 @@ proc applyCatalog[T](state: var AppState; origin: CommandOrigin;
     result = state.applyEdit(origin, knKeep, kept, kept, false, edit)
     if result.stored: writeCatalog(state.project.doc, kept)
   if result.fit == kfSame: state.notKept = false
-  elif result.stored and state.project.dir.len > 0 and not state.project.readOnly:
+  elif result.stored and state.project.dir.len > 0:
     state.projectChanged()
 
 proc noteCatalog(state: var AppState; origin: CommandOrigin; what: string; outcome: EditKept) =
@@ -9754,9 +9697,6 @@ proc namePattern(state: var AppState; cmd: Command) =
   ## and the project is not marked changed.
   if not state.inProject:
     state.log.add(sevWarning, "commands", NeedProjectPatterns)
-    return
-  if state.project.readOnly:
-    state.log.add(sevWarning, "commands", ReadOnlyPatterns)
     return
   if state.refuseLook(cmd): return
   template say(sentence: string) =
@@ -9842,9 +9782,6 @@ proc outputText(state: var AppState; cmd: Command) =
   ## At change it is in effect for this run only.
   if not state.inProject:
     state.log.add(sevWarning, "commands", NeedProjectTexts)
-    return
-  if state.project.readOnly:
-    state.log.add(sevWarning, "commands", ReadOnlyPatterns)
     return
   if state.refuseLook(cmd): return
   template say(sentence: string) =
@@ -9962,9 +9899,6 @@ proc projectAuxMark(state: var AppState; cmd: Command) =
   if not state.inProject:
     state.log.add(sevWarning, "commands", NeedProjectAuxMarks)
     return
-  if state.project.readOnly:
-    state.log.add(sevWarning, "commands", ReadOnlyPatterns)
-    return
   if not auxPositionStorable(cmd.auxPosition):
     state.ignore(cmd, "the auxiliary trace position is from 1 to " & $MaxAuxPosition)
     return
@@ -10002,7 +9936,7 @@ proc projectAuxMark(state: var AppState; cmd: Command) =
   if outcome.fit == kfSame:
     state.notKept = false
     return
-  if outcome.stored and not state.project.readOnly: state.projectChanged()
+  if outcome.stored: state.projectChanged()
   let where =
     if outcome.agentEntry: AgentEntryWords
     elif not stores(cmd.origin, knKeep, state.agentLevel): "for this run only"
@@ -10093,14 +10027,11 @@ proc setSensors*(state: var AppState; table: SensorTable; origin = coWindow) =
     state.sensorOverlay.value = table
     state.sensorOverlay.on = false
   inc state.project.revision
-  if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
-  elif state.project.dir.len > 0:
-    state.log.add(sevWarning, "project", "The project is read-only: the sensors are for " &
-      "this run only.")
+  if state.project.dir.len > 0: state.projectChanged()
 
 proc sensorCommand(state: var AppState; cmd: Command) =
   ## `ckSensor`: the sensitivity of one component's sensor is typed, or its row taken away.
-  ## Kept in the project, or for this run when none is open or it is read-only, and said so.
+  ## Kept in the project, or for this run when none is open, and said so.
   if cmd.sensorComponent notin 1 .. 255:
     state.ignore(cmd, "a component is a number from 1 to 255")
     return
@@ -10145,16 +10076,12 @@ proc sensorCommand(state: var AppState; cmd: Command) =
     state.notKept = false
     return
   if outcome.fit == kfApplied: inc state.project.revision
-  if outcome.stored and state.project.dir.len > 0 and not state.project.readOnly:
+  if outcome.stored and state.project.dir.len > 0:
     state.projectChanged()
-  elif outcome.stored and state.project.dir.len > 0:
-    state.log.add(sevWarning, "project", "The project is read-only: the sensors are for " &
-      "this run only.")
   let keptIn =
     if outcome.agentEntry: AgentEntryWords
     elif not stores(cmd.origin, knKeep, state.agentLevel): "for this run only"
     elif not state.inProject: "for this run only (no project is open)"
-    elif state.project.readOnly: "for this run only (the project is read-only)"
     else: "in the project"
   if cmd.sensorForget:
     state.log.add(sevInfo, "project", "The sensor of " & componentName(component) &
@@ -10194,7 +10121,7 @@ proc restoreKept(state: var AppState; step: KeptStep; back: bool) =
       if step.touchedKept:
         let was = state.project.doc.vibRoles
         state.project.doc.vibRoles = kept
-        if was != kept and state.project.dir.len > 0 and not state.project.readOnly:
+        if was != kept and state.project.dir.len > 0:
           state.projectChanged()
     else:
       var shown = state.settings
@@ -10237,8 +10164,8 @@ proc redoKeptEdit*(state: var AppState): bool =
 
 proc stationMove(state: var AppState; cmd: Command) =
   ## `ckStationMove`: a receiver station sits at another position (from a time on), or its
-  ## move is taken away. Kept in the project, or for this run when none is open or it is
-  ## read-only, and said so; the open files take it at once (`setStationMoves`).
+  ## move is taken away. Kept in the project, or for this run when none is open, and said
+  ## so; the open files take it at once (`setStationMoves`).
   func finite(x: float64): bool = x == x and abs(x) < Inf
   if not (finite(cmd.moveLine) and finite(cmd.movePoint)) or cmd.moveIndex notin 0 .. 32767:
     state.ignore(cmd, "a receiver station is a line, a point and an index from 0")
@@ -10316,8 +10243,8 @@ proc stationMove(state: var AppState; cmd: Command) =
 proc traceRuleCommand(state: var AppState; cmd: Command) =
   ## `ckTraceRule`: a receiver's component is reversed, killed, excluded from the plot's
   ## filters or filtered from a time on, or such an entry is taken away. Kept in the project,
-  ## or for this run when none is open or it is read-only, and said so (as a station move
-  ## is); the panels read their records again at once (`setTraceRules`).
+  ## or for this run when none is open, and said so (as a station move is); the panels
+  ## read their records again at once (`setTraceRules`).
   func finite(x: float64): bool = x == x and abs(x) < Inf
   if not (finite(cmd.ruleLine) and finite(cmd.rulePoint)) or cmd.ruleIndex notin 0 .. 32767:
     state.ignore(cmd, "a receiver station is a line, a point and an index from 0")
@@ -10401,9 +10328,6 @@ proc outputBinary(state: var AppState; cmd: Command) =
   if not state.inProject:
     state.log.add(sevWarning, "commands", NeedProjectBinaries)
     return
-  if state.project.readOnly:
-    state.log.add(sevWarning, "commands", ReadOnlyPatterns)
-    return
   if state.refuseLook(cmd): return
   template say(sentence: string) =
     state.log.add(sevWarning, "commands", sentence)
@@ -10486,7 +10410,7 @@ proc displayPreset(state: var AppState; cmd: Command) =
   let inProject = state.inProject
   let by = if inProject: coAgent else: cmd.origin # (in effect only: the project keeps them)
   defer:
-    if inProject and keeps(cmd.origin) and not state.project.readOnly and
+    if inProject and keeps(cmd.origin) and
         state.settings.displayPresets != state.project.doc.displayPresets:
       state.project.doc.displayPresets = state.settings.displayPresets
       state.project.doc.hasPresets = true
@@ -10621,12 +10545,8 @@ proc keepChoice(state: var AppState; origin: CommandOrigin; id: string) =
       state.takeSettings(live)
   do:
     if state.inProject:
-      if not state.project.readOnly:
-        state.project.doc.referenceId = id
-        state.projectChanged()
-      else:
-        state.log.add(sevWarning, "references", "The project is read-only: this choice is " &
-          "for this run only.")
+      state.project.doc.referenceId = id
+      state.projectChanged()
     else:
       var saved = state.kept
       saved.referenceId = id
@@ -11113,7 +11033,7 @@ proc setSubfolders(state: var AppState; cmd: Command) =
     do:
       state.project.doc.includeSubfolders = cmd.subfolders
       state.subfolderOverlay.on = false
-      if not state.project.readOnly: state.projectChanged()
+      state.projectChanged()
   else:
     state.change(cmd.origin, x): x.files.subfolders = cmd.subfolders
   template f: untyped = state.files
@@ -11453,7 +11373,7 @@ proc finishDbImport(state: var AppState; entry: sink LogEntry) =
 proc startAddJobCounts*(state: var AppState; fromAgent, confirmed: bool; askPass: int;
     work: sink JobWork; sink: CountSink): string =
   result = state.jobCounts.startAdd(state.jobs, state.recordsAccess, state.recordsPath,
-    fromAgent, confirmed, askPass, state.inProject, state.readOnlyWhy, work, sink)
+    fromAgent, confirmed, askPass, state.inProject, work, sink)
   if state.jobCounts.writing:
     state.holdRef(state.jobCounts.commitJob, state.jobCounts.commitPin)
 
@@ -11477,7 +11397,7 @@ proc addJobCounts(state: var AppState; cmd: Command) =
 
 proc clearJobCounts(state: var AppState; cmd: Command) =
   let why = state.jobCounts.commitClear(state.jobs, state.recordsAccess, state.recordsPath,
-    cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject, state.readOnlyWhy,
+    cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject,
     cmd.jobSetKind, cmd.jobKind)
   if state.jobCounts.writing:
     state.holdRef(state.jobCounts.commitJob, state.jobCounts.commitPin)
@@ -11496,8 +11416,6 @@ proc importDatabase(state: var AppState; cmd: Command) =
     state.ignore(cmd, "an import is asked first")
   elif not state.inProject:
     state.ignore(cmd, "no project is open")
-  elif state.project.readOnly:
-    state.ignore(cmd, "the project is open read-only (" & state.project.whyReadOnly & ")")
   elif not isProjectId(state.project.doc.id):
     state.ignore(cmd, "the project has no id")
   elif state.backupRunning:
@@ -11523,8 +11441,6 @@ proc backupDatabase(state: var AppState; cmd: Command) =
   ## now; a later close does not retarget the copy.
   if not state.inProject:
     state.ignore(cmd, "no project is open")
-  elif state.project.readOnly:
-    state.ignore(cmd, "the project is open read-only (" & state.project.whyReadOnly & ")")
   elif state.backupRunning:
     state.ignore(cmd, "a backup is already running")
   elif state.importRunning:
@@ -11716,7 +11632,7 @@ proc applyCmdDisplay(state: var AppState; cmd: Command) =
     if modelChanged and state.inProject and not aux:
       # the project's model: kept in it, not in the user's settings
       state.change(coAgent, s): s.plot.display.breakModel = d.breakModel
-      if keeps(cmd.origin) and not state.project.readOnly:
+      if keeps(cmd.origin):
         state.project.doc.breakModel = d.breakModel
         state.project.doc.hasBreakModel = true
         state.projectChanged()
@@ -11837,7 +11753,7 @@ proc applyCmdProcessing(state: var AppState; cmd: Command) =
       inc p.revision
       if state.inProject: # the project's filters: kept in it, not in the settings
         state.change(coAgent, s): s.plot.processing = remembered(pr)
-        if keeps(cmd.origin) and not state.project.readOnly:
+        if keeps(cmd.origin):
           state.project.doc.processing = remembered(pr)
           state.project.doc.hasProcessing = true
           state.projectChanged()
@@ -12066,9 +11982,6 @@ proc applyCmdWindows(state: var AppState; cmd: Command) =
         state.layoutAt = getMonoTime()
     elif cmd.origin != coWindow:
       state.notKept = true
-    if state.project.dir.len > 0 and state.project.readOnly:
-      state.log.add(sevInfo, "layouts", "Window settings are kept for this " &
-        "session: the project is read-only.")
   if nameWhy.len == 0 and cmd.window == widMap:
     state.adoptLoadedMap(resetMissing = true)
     state.agreePatchedMap(cmd.windowPatch.map)

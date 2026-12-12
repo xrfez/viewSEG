@@ -178,11 +178,10 @@ const
 func keptWhere*(state: AppState; origin: CommandOrigin; outcome: EditKept): string =
   ## Where an edit that came to `outcome` is kept, for its log line: in the project, or
   ## for this run only, with why (the entry is an agent's, `origin` may not store at the
-  ## agent level in force, no project is open, or the project is read-only).
+  ## agent level in force, or no project is open).
   if outcome.agentEntry: AgentEntryWords
   elif not stores(origin, knKeep, state.agentLevel): "for this run only"
   elif not state.inProject: "for this run only (no project is open)"
-  elif state.project.readOnly: "for this run only (the project is read-only)"
   else: "in the project"
 
 proc applyEdit*[T](state: var AppState; origin: CommandOrigin; need: KeepNeed;

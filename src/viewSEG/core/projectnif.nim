@@ -64,7 +64,7 @@
 ## default, what cannot be used is said with its line, and what this
 ## version does not know is kept (`ProjectDoc.later`) and written back as it
 ## was. A document of a later version than `ProjectVersion` reads as far as
-## it can; the program then opens the project read-only.
+## it can; the program then refuses to open the project.
 ##
 ## The project keeps no shot log: its shot table is in the project's database. The
 ## `(shotLogs ...)` an earlier version wrote (its logs and their copies under
@@ -2054,7 +2054,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
     result.version = ProjectVersion
   elif result.version > ProjectVersion:
     r.problem(doc[root], "written by a newer viewSEG (project version " & $result.version &
-      "; this one reads " & $ProjectVersion & "): it is opened read-only")
+      "; this one reads " & $ProjectVersion & "): it was not opened")
   problems.add r.problems
 
 proc readProject*(text, name: string; problems: var seq[string]): ProjectDoc =

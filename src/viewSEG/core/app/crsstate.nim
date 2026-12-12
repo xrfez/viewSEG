@@ -284,8 +284,8 @@ proc refuseCrs(log: var MessageLog; code, why: string) =
 
 proc projectCrs*(crs: var CrsState; cmd: Command; jobs: var Jobs; log: var MessageLog;
     inbox: var Inbox; locked: bool): bool =
-  ## The coordinate-system part of `ckProjectCrs` after a read-only project and an agent
-  ## below keep have been refused. Returns whether the caller takes the system away.
+  ## The coordinate-system part of `ckProjectCrs` after an agent below keep has been
+  ## refused. Returns whether the caller takes the system away.
   if locked:
     log.add(sevWarning, "project", CrsLockedWords)
   elif cmd.crsCode.strip.len > 0:

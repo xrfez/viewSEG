@@ -125,10 +125,9 @@ func commitPin*(j: JobCountsState): CountSink {.inline.} =
   ## The sink the commit or clear fills, while one runs; nil otherwise.
   if j.commitOn: j.commitSink else: nil
 
-func addJobCountsWhy*(inProject: bool; readOnlyWhy: string; writing, ready: bool): string =
+func addJobCountsWhy*(inProject: bool; writing, ready: bool): string =
   ## Why Add is dimmed, or "" when a press may ask. The button and a test share it.
   if not inProject: return "no project is open"
-  if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
   if writing: return "job counts are being committed"
   if not ready: return "the preview is not ready"
   ""
@@ -272,7 +271,7 @@ proc start(j: var JobCountsState; jobs: Jobs; held, title: string; work: sink Jo
   ""
 
 proc startAdd*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held: string;
-    fromAgent, confirmed: bool; askPass: int; inProject: bool; readOnlyWhy: string;
+    fromAgent, confirmed: bool; askPass: int; inProject: bool;
     work: sink JobWork; sink: CountSink): string =
   ## Starts `work`, the add built at the press, or says why not. An unconfirmed press
   ## from a window returns "" and starts nothing. An agent's confirmation is ignored.
@@ -281,21 +280,20 @@ proc startAdd*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held: s
   if fromAgent and askPass <= 0: return "an add is asked first"
   if not fromAgent and not confirmed: return ""
   if not inProject: return "no project is open"
-  if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
   if access.isNone: return "the records database is not open"
   if work.isNil: return NothingSelected
   j.start(jobs, held, AddJobCountsTitle, work, sink, clearing = false)
 
 proc commitClear*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held: string;
-    fromAgent, confirmed: bool; askPass: int; inProject: bool; readOnlyWhy: string;
+    fromAgent, confirmed: bool; askPass: int; inProject: bool;
     setKind: bool; kind: string): string =
   ## Starts a clear, or says why not. Unconfirmed from a window returns "" and
   ## starts nothing. An agent's confirmation is ignored. With `setKind` the switches
   ## chosen stay until the change has taken effect (`ended`).
-  if j.commitOn: return clearRefusal(true, inProject, readOnlyWhy)
+  if j.commitOn: return clearRefusal(true, inProject)
   if fromAgent and askPass <= 0: return "a clear is asked first"
   if not fromAgent and not confirmed: return ""
-  let why = clearRefusal(false, inProject, readOnlyWhy)
+  let why = clearRefusal(false, inProject)
   if why.len > 0: return why
   let prepared = preparedClear(setKind, kind)
   if prepared.why.len > 0: return prepared.why

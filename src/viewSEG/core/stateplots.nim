@@ -741,13 +741,7 @@ proc editRoleLists(state: var AppState; origin: CommandOrigin;
   let live0 = state.vibLayouts
   let inProject = state.inProject
   let kept0 = if inProject: state.project.doc.vibRoles else: state.kept.vibRoles
-  if inProject and state.project.readOnly and stores(origin, knChange, state.agentLevel):
-    let fit = edit(state.vibLayouts)
-    result = EditKept(fit: fit, stored: false, agentEntry: false)
-    if fit != kfSame:
-      state.log.add(sevWarning, "vibrator signature", "The project is read-only: the roles " &
-        "chosen are remembered for this run only.")
-  elif inProject:
+  if inProject:
     result = state.applyEdit(origin, knChange, state.vibLayouts, state.project.doc.vibRoles,
       true, edit)
     if result.stored: state.projectChanged()
@@ -1228,7 +1222,7 @@ proc showPlot(state: var AppState; cmd: Command) =
   let madeHad = (pw.params.reactionMassKg, pw.params.baseplateMassKg,
     pw.params.forceHundredWeighted, pw.params.roles.judge)
   if pw.view == avVibrator and params.tops != pw.params.tops and state.inProject and
-      keeps(cmd.origin) and not state.project.readOnly:
+      keeps(cmd.origin):
     # a top frequency typed on the window is kept with its reference in the project
     var kept = topsOf(state.project.doc.vibTops)
     for t in params.tops: kept = kept.withTop(t.reference, t.hz)
@@ -1257,7 +1251,7 @@ proc showPlot(state: var AppState; cmd: Command) =
   let changed = measured != pw.params
   let hundredWas = state.oneHundred
   pw.params = params
-  if signature and state.inProject and keeps(cmd.origin) and not state.project.readOnly:
+  if signature and state.inProject and keeps(cmd.origin):
     # what the user sets on a signature window is the project's vibrator QC profile: one
     # configuration, which a QC run reads (no separate button). Only the settings this
     # change touched are written; the rest of the stored profile stays as it is
@@ -1270,7 +1264,7 @@ proc showPlot(state: var AppState; cmd: Command) =
     if now != profileHad:
       state.sessionHundreds = merged(state.sessionHundreds, profileHad, now)
   elif pw.view == avVibrator and state.inProject and keeps(cmd.origin) and
-      not state.project.readOnly and state.vibConverter(pw):
+      state.vibConverter(pw):
     # a converter's window: the switch, the weights its made ground force is formed with and that
     # signal's own 100 % force are the project's one set (the folder QC's); nothing else of the
     # window is written once the project has a profile

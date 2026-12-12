@@ -5,7 +5,7 @@
 ## that ends after a newer one has been published is dropped. Session only: the table
 ## itself lives in the database.
 ##
-## A project that cannot write its database (read-only, or the database is not open) keeps
+## A project whose database is not open keeps
 ## no table: an import then fills a table for this run only
 ## (`holdSessionTable`), made in memory from the staged file on a worker: the same view
 ## the grid, the map and the SPS export read. The worker reaches that file and the sink it

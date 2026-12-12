@@ -12,7 +12,7 @@
 ##   readable (`unkept`, and per list) until a later write is kept. An older write's kept
 ##   answer leaves a newer write's lists owed. The edit stays in effect for the run.
 ## - At the open, what an older project file held and the database did not take, and what
-##   was made before the project, is said (`sayCarried`). A writable project with no id is
+##   was made before the project, is said (`sayCarried`). A project with no id is
 ##   told its lists are kept for this session only.
 
 import ../log
@@ -127,15 +127,14 @@ proc written*(s: var ListSync; ans: Answer; failed: string; log: var MessageLog)
   if current: s.unkept = failed
 
 proc sayCarried*(log: var MessageLog; carriedMoves, carriedRules, droppedMoves,
-    droppedRules, fileMoves, fileRules: int; readOnly: bool; sessionOnly = false) =
-  ## At an open: the lists made before the project and kept in it (`carried...`, dropped when
-  ## it is `readOnly`), those made with no project open and dropped (`dropped...`), and those
-  ## an older project file holds that its records database does not take (`file...`).
-  ## `sessionOnly`: a writable project with no id, whose lists are kept for this run only.
+    droppedRules, fileMoves, fileRules: int; sessionOnly = false) =
+  ## At an open: the lists made before the project and kept in it (`carried...`), those made
+  ## with no project open and dropped (`dropped...`), and those an older project file holds
+  ## that its records database does not take (`file...`).
+  ## `sessionOnly`: a project with no id, whose lists are kept for this run only.
   if carriedMoves > 0:
     log.add(sevInfo, "project", plural(carriedMoves, "station move") & " made before the " &
-      "project " & (if carriedMoves == 1: "is" else: "are") & (if readOnly: " not kept in " &
-      "it (it is read-only): they hold for this run only" else: " kept in it") & ".")
+      "project " & (if carriedMoves == 1: "is" else: "are") & " kept in it.")
   for (n, what) in [(droppedMoves, "station move"), (droppedRules, "trace rule")]:
     if n > 0:
       log.add(sevWarning, "project", plural(n, what) & " made with no project open " &
@@ -143,8 +142,7 @@ proc sayCarried*(log: var MessageLog; carriedMoves, carriedRules, droppedMoves,
   if carriedRules > 0:
     log.add(sevInfo, "project", plural(carriedRules, "trace rule") & " made before " &
       "the project " & (if carriedRules == 1: "is" else: "are") &
-      (if readOnly: " not kept in it (it is read-only) and " & (if carriedRules == 1:
-        "is" else: "are") & " dropped" else: " kept in it") & ".")
+      " kept in it.")
   if fileMoves > 0 or fileRules > 0:
     let parts =
       if fileMoves > 0 and fileRules > 0:

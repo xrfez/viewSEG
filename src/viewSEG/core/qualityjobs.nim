@@ -1338,10 +1338,6 @@ proc startJobCountAdd(st: var AppState; cmd: Command): string =
   ## its own: the preview's are not written.
   let fromAgent = cmd.origin == coAgent
   if not st.inProject: return "no project is open"
-  let readOnly = if st.inProject and st.project.readOnly:
-      if st.project.whyReadOnly.len > 0: st.project.whyReadOnly else: "it is read-only"
-    else: ""
-  if readOnly.len > 0: return "the project is open read-only (" & readOnly & ")"
   if st.recordsAccess.isNone: return "the records database is not open"
   let sel = st.jobCounts.readySelection(cmd.jobConsumer)
   let shared = if sel.inputs of JobCountInputs: JobCountInputs(sel.inputs) else: nil

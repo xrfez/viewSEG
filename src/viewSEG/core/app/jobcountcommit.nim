@@ -131,13 +131,11 @@ func refuseAdd*(kind: string; mixed: bool; files: int): string =
 
 const NeitherGather = "the gather kind is neither shot nor receiver"
 
-func clearRefusal*(writing, inProject: bool; readOnlyWhy: string; setKind = false;
-    kind = ""): string =
+func clearRefusal*(writing, inProject: bool; setKind = false; kind = ""): string =
   ## Why a clear, or a change of the gathers counted, cannot run; "" when it may. The
   ## window, the menu and an agent are refused in these words.
   if writing: return "job counts are being committed"
   if not inProject: return "no project is open"
-  if readOnlyWhy.len > 0: return "the project is open read-only (" & readOnlyWhy & ")"
   if setKind and kind notin ["shot", "receiver"]: return NeitherGather
   ""
 

@@ -229,12 +229,11 @@ proc planO*(state: AppState; j: Joining): AutoOPlan =
   var name = result.sources[0].splitFile.name & OFileExt
   if name == first: name = result.sources[0].splitFile.name & ".o" & OFileExt
   let p = state.project
-  if p.dir.len > 0 and not p.readOnly and keeps(j.by):
+  if p.dir.len > 0 and keeps(j.by):
     result.staging = p.dir.madeIn / name
     result.projectDir = p.dir
   else:
     result.why = if p.dir.len == 0: "no project is open"
-      elif p.readOnly: "the project is read-only"
       else: "an agent's import writes no file"
   for i in 0 ..< state.survey.layers.layers.len:
     template l: untyped = state.survey.layers.layers[i]

@@ -193,7 +193,7 @@ type
       ## add or remove a data folder of the project open, or say where a missing one is now
     ckProjectCrs = "project crs"
       ## the project's coordinate system, by its code, or taken away (a code of ""): kept in the
-      ## project; for this run only when none is open; a read-only project is not changed. A
+      ## project; for this run only when none is open. A
       ## projected or latitude/longitude system of the Earth only
     ckClearSurvey = "clear survey"
       ## take the imported survey away: the open files' traces have their own

@@ -324,8 +324,3 @@ func noOutputBinary*(name: string): string =
   "no binary header set is named \"" & name & "\""
 
 
-proc readOnlyWhy*(state: AppState): string =
-  ## Why the open project is read-only; "" when it is not, or none is open.
-  if state.inProject and state.project.readOnly:
-    if state.project.whyReadOnly.len > 0: state.project.whyReadOnly else: "it is read-only"
-  else: ""

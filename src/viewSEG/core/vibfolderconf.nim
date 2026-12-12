@@ -13,7 +13,6 @@ const
     "Vibrator, on a signature file."
 
   StillListing* = "The folder is still being listed: run again when the listing is done."
-  ReadOnlyProject* = "The project is read-only: the QC settings cannot be kept in it."
   ReferencesLoading* = "The references are being read."
   ReferenceMissing* = "The project's reference is not in the archive: choose one " &
     "(Analysis > References). To measure against each file's recorded reference, choose " &
@@ -75,9 +74,7 @@ func vibQcConfig*(st: AppState): VibQcConfig =
   ## The configuration in force. The project's chosen reference is used; the
   ## profile's stored one only when none is chosen; either with the top the project keeps
   ## for it now. The force scale is the one set now. Not configured without an open project that holds a profile.
-  if not st.hasVibProfileInEffect:
-    if st.inProject and st.project.readOnly: result.unsetWhy = ReadOnlyProject
-    return
+  if not st.hasVibProfileInEffect: return
   result.configured = true
   result.profile = st.vibProfileInEffect
   let chosen = st.chosenReference

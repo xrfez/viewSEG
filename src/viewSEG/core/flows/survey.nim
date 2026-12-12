@@ -20,7 +20,7 @@ import ../[command, coordreport, crsdef, filelist, inbox, jobs, join, jobsurvey,
 import ../records/[jobqueries, storeprotocol, storethread, travelnames]
 import ../app/[crsstate, joinreports, surveycount, surveygrids, surveystate, surveywork]
 import ../appstate
-from ../reads/files import canonical, copyAt, readAs, readOnlyProject, recordsAccess, recordsOn,
+from ../reads/files import canonical, copyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
 from ../reads/helpers import onTheMap, plural
 from ../reads/panels import joinedOf, joinedRelations, surveyLoading
@@ -294,7 +294,7 @@ proc stampChosenCopies*(state: var AppState; before: seq[SurveyCopy]) =
 proc keepChosenOnCopy*(state: var AppState; path: string; def: CrsDef) =
   ## The choice just applied for `path` is kept on that file's survey copy, when the
   ## project holds one and can be written.
-  if not state.inProject or state.project.readOnly or path.len == 0: return
+  if not state.inProject or path.len == 0: return
   let next = SourceCrs(def: def, origin: coUser)
   template p: untyped = state.project
   var changed = false
@@ -307,7 +307,7 @@ proc keepChosenOnCopy*(state: var AppState; path: string; def: CrsDef) =
 proc dropChosenOnCopy*(state: var AppState; path: string) =
   ## The choice for `path` was taken back: that copy keeps none, so the next open reads
   ## what the file says.
-  if not state.inProject or state.project.readOnly or path.len == 0: return
+  if not state.inProject or path.len == 0: return
   template p: untyped = state.project
   var changed = false
   for i in 0 ..< p.doc.survey.len:
@@ -488,7 +488,7 @@ proc keepImport(state: var AppState)
 proc makeO*(state: var AppState; plan: AutoOPlan)
   ## Starts the job that makes the O file of `plan` (`autoOWork`); its end loads the file and
   ## the project keeps it (`finishAutoO`). The O file made before is off the map at once, also
-  ## when none is made (no project to keep it in, read-only, an agent's import).
+  ## when none is made (no project to keep it in, an agent's import).
 
 proc finishImport*(state: var AppState) =
   ## The import ends once its match is over and its files are on the map:
@@ -592,7 +592,7 @@ proc projectChanged*(state: var AppState) =
   ## named that no layer uses (another of its kind was loaded in its place) is dropped from
   ## it now.
   template p: untyped = state.project
-  if p.unused.len > 0 and not p.readOnly:
+  if p.unused.len > 0:
     let before = p.doc.survey
     var kept: seq[SurveyCopy] = @[]
     var looks: seq[OriginalLook] = @[]
@@ -615,7 +615,7 @@ proc projectChanged*(state: var AppState) =
 proc submitSurveyFill*(state: var AppState; geo: ref SurveyGeometry;
     identity: string; preplot: ref SurveyPreplot) =
   ## Queues the retained survey's stations and counts in order on its store.
-  if not state.inProject or state.readOnlyProject: return
+  if not state.inProject: return
   if not isProjectId(state.project.doc.id): return
   let wanted = recordsWanted(state)
   if wanted.len == 0 or wanted == state.userRecordsPath: return
@@ -635,9 +635,8 @@ proc submitSurveyFill*(state: var AppState; geo: ref SurveyGeometry;
 
 proc submitSurveyClear*(state: var AppState) =
   ## One background clear of the survey's job rows. Nothing is submitted when the
-  ## project database is not the one open, or when the project is not a writable
-  ## one with an id.
-  if not state.inProject or state.readOnlyProject: return
+  ## project database is not the one open, or when the project has no id.
+  if not state.inProject: return
   if not isProjectId(state.project.doc.id): return
   let wanted = recordsWanted(state)
   if wanted.len == 0 or wanted == state.userRecordsPath: return
@@ -748,7 +747,7 @@ proc dropMadeLayers*(state: var AppState) =
 proc makeO*(state: var AppState; plan: AutoOPlan) =
   ## Starts the job that makes the O file of `plan` (`autoOWork`); its end loads the file and
   ## the project keeps it (`finishAutoO`). The O file made before is off the map at once, also
-  ## when none is made (no project to keep it in, read-only, an agent's import).
+  ## when none is made (no project to keep it in, an agent's import).
   state.dropMadeLayers()
   if plan.staging.len == 0:
     let said = "No O file is made (" & plan.why & "): receiver gathers and the receiver-side " &
@@ -774,7 +773,7 @@ proc makeO*(state: var AppState; plan: AutoOPlan) =
 proc keepMadeO*(state: var AppState; path: string; sources: seq[string]; mapOnly: bool) =
   ## Keep the generated O in survey order, after checking that its X is still accepted.
   template p: untyped = state.project
-  if p.dir.len == 0 or p.readOnly or not path.startsWith(p.dir.madeIn & DirSep): return
+  if p.dir.len == 0 or not path.startsWith(p.dir.madeIn & DirSep): return
   state.startSurveyCopy SurveyKeep(madePath: path, sources: sources, mapOnly: mapOnly)
 
 proc keepImport(state: var AppState) =
@@ -783,7 +782,7 @@ proc keepImport(state: var AppState) =
   ## next.
   template j: untyped = state.survey.joining
   template p: untyped = state.project
-  if p.dir.len == 0 or p.readOnly or not keeps(j.by) or
+  if p.dir.len == 0 or not keeps(j.by) or
       j.outcome notin {joJoined, joNothing, joMapOnly}:
     return
   # what the project keeps is what the map holds: a file whose kind another file took is
@@ -1123,11 +1122,10 @@ proc takeJoined*(state: var AppState; m: Msg) =
 proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
   ## `ckUpdateSurvey`: the project's survey copies are updated, on a background job, from the
   ## originals that changed since they were copied in. Ignored, with its line in the log,
-  ## while a job-count commit runs, with no project, a read-only one, or no original changed.
+  ## while a job-count commit runs, with no project, or no original changed.
   if state.busyJobCounts(cmd): return
   template p: untyped = state.project
   if not state.inProject: state.ignore(cmd, "no project is open")
-  elif p.readOnly: state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
   elif not p.originals.anyIt(it.state == osChanged):
     state.ignore(cmd, "no survey file of the project changed since it was copied in")
   else: state.startSurveyCopy SurveyKeep(update: true)

@@ -255,11 +255,6 @@ func knownIdentity*(state: AppState; path: string): FileIdentity =
   if i >= 0 and state.remembered[i].identity.fullKnown: state.remembered[i].identity
   else: FileIdentity()
 
-proc readOnlyProject*(state: AppState): bool =
-  ## A project is open and another program has it: nothing is written into
-  ## its store (what is remembered is kept in memory for the session).
-  state.project.dir.len > 0 and state.project.readOnly
-
 proc boundPath*(state: AppState; c: ContentId): int =
   ## A file open this run that is bound to content `c` (`rsConfirmed`); -1 for none.
   result = -1
@@ -439,9 +434,9 @@ func recordsWanted*(state: AppState): string
 
 proc shotTableAccess*(state: AppState): RecordsAccess =
   ## The way to the project's shot table: none when that database is not the one open,
-  ## or when the project is not a writable one with an id.
+  ## or when the project has no id.
   result = RecordsAccess()
-  if not state.inProject or state.readOnlyProject: return
+  if not state.inProject: return
   if not isProjectId(state.project.doc.id): return
   let wanted = recordsWanted(state)
   if wanted.len == 0 or wanted == state.userRecordsPath: return
@@ -467,11 +462,10 @@ func pendingShotEdit*(state: AppState): tuple[job: JobId; calls: ShotCallSource]
   state.shotTable.pendingEdit
 
 func recordsWanted*(state: AppState): string =
-  ## The records database of now. A writable project with an id has its own, under the
+  ## The records database of now. A project with an id has its own, under the
   ## configuration folder (`<config>/records/projects/<id>-<folder hash>/records.vsdb`),
-  ## created empty when it is not there. No project, a project with no id, and one open
-  ## read-only keep the user's.
-  if state.recordsHome.len > 0 and state.project.dir.len > 0 and not state.project.readOnly and
+  ## created empty when it is not there. No project, and a project with no id, keep the user's.
+  if state.recordsHome.len > 0 and state.project.dir.len > 0 and
       isProjectId(state.project.doc.id):
     let key = projectKey(state.project.doc.id, canonicalFolder(state.project.dir))
     result = localDir(state.recordsHome, key) / WorkingName

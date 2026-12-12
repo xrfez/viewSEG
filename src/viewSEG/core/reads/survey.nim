@@ -295,7 +295,6 @@ func addFolderRefusal*(state: AppState; path: string): string =
   ## Why `ckProjectFolder` `faAdd` of `path` (canonical) is refused, or ""; looks at no disk.
   template p: untyped = state.project
   if p.dir.len == 0: "no project is open"
-  elif p.readOnly: "the project is open read-only (" & p.whyReadOnly & ")"
   else: p.doc.dataRefusal(p.dir, p.folders, path)
 
 
@@ -316,14 +315,12 @@ func importing*(state: AppState): bool {.inline.} =
 
 
 func clearSurveyRefusal*(state: AppState; origin: CommandOrigin): string =
-  ## Why the survey cannot be cleared now; "" when it can. A read-only project that
-  ## keeps the survey cannot. An agent below the level clear needs cannot: keep while
-  ## the project keeps it, otherwise change. A window is not held to a level. `clear
-  ## survey` refuses with these words, and the locked survey-file sentence uses them.
+  ## Why the survey cannot be cleared now; "" when it can. An agent below the level
+  ## clear needs cannot: keep while the project keeps it, otherwise change. A window is
+  ## not held to a level. `clear survey` refuses with these words, and the locked
+  ## survey-file sentence uses them.
   let kept = state.inProject and
     (state.project.doc.hasSurvey or state.project.doc.hasImport)
-  if kept and state.project.readOnly:
-    return "the project is open read-only (" & state.project.whyReadOnly & ")"
   if origin != coWindow:
     let need =
       if kept: alKeep
@@ -700,8 +697,6 @@ func findBinary*(sets: openArray[OutputBinary]; name: string): int =
 proc refsWritable*(state: AppState): string =
   ## Why the archive in force cannot be written; "" when it can.
   if state.refsHome.len == 0: "there is no reference archive in this run"
-  elif state.inProject and state.project.readOnly:
-    "the project is open read-only (" & state.project.whyReadOnly & ")"
   else: ""
 
 
