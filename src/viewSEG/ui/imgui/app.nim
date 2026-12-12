@@ -48,7 +48,7 @@ import asserts # before imguin: Nim keys its cache of imguin's C++ objects on th
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
-import ../../core/[agentask, explain, filesystem, geometry, leapfile, ofile, pickstrip, readout,
+import ../../core/[agentask, explain, filesystem, geometry, leapfile, pickstrip, readout,
   state, watchdog, writeest]
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
@@ -57,15 +57,15 @@ from ../../core/app/shotimport import importQuestion
 import ../../platform/[diskspace, newcopy, paths, trayguard]
 import ../../remote/control
 import curveplot as curveplotui
-import ../../view/[breakbars, breakpaint, editwait, jobstatus, missingwords, outputwords, plotink,
-  qualitywords, vibfolderwords]
+import ../../view/[breakbars, breakpaint, editwait, jobstatus, outputwords, plotink,
+  vibfolderwords]
 import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey, dpi,
     filelist,
     importdb,
     frames,
     genpreview,
   headerswindow, icons, settingswindow, shortcutswindow,
-  jobswindow, joindialog, leapdialog, leavedialog, cutgatherdialog, mapwindow, mapunderlays,
+  jobswindow, joindialog, leapdialog, leavedialog, cutgatherdialog, mapwindow,
       memorywindow, projectdbswindow,
   menus, messages,
   missingwindow,
@@ -77,108 +77,20 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
 import dropzone, layoutflow, lookstate, mainwindow, siminput, notices, startup, trayflow
+import uistate, uievents
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
 export failureLogName, StartupStep, StartupFailure, FailureHook, failureText,
   InstanceLockName, AlreadyRunningText, InstanceClaim, claimInstance, releaseInstance,
   sayAlreadyRunning
-export SimKey, SimMod
+export SimKey, SimMod, DialogHook
 export ThemeChoice, theme, messages, ImguiCheck, tracepanel, mapwindow, AppWindow, DialogKind,
   SpectraUi, readoutOf
-
-const
-  glslVersion = "#version 330"
-  plotId = "plot" ## the main plot window's ImGui ID: "###plot"
-  mapId = "map"   ## the map window's ImGui ID: "###map"
-  headersTitle = IconTable & "  Headers###headers"
-  messagesTitle = IconLog & "  Messages###Messages"
-  filesTitle = IconList & "  Files###files"
-  jobsTitle = IconTasks & "  Jobs###jobs"
-  recordsTitle = IconRecords & "  Records###records"
-  missingTitle = IconTable & "  Missing traces###missing"
-  qualityTitle = IconTable & "  Trace quality###quality"
-  vibfolderTitle = IconTable & "  Vibrator QC###vibfolder"
-  outputTitle = IconLog & "  Output###output"
-  joinTitle = IconSurvey & "  Import survey###join"
-  shotLogTitle = IconTable & "  Shot log###shotlog"
-  rulesTitle = IconTable & "  Trace rules###rules"
-  memoryTitle = IconMemory & "  File memory###memory"
-  projectDbsTitle = IconRecords & "  Project databases###projectdbs"
-  projectTitle = IconProject & "  Project###project"
-  newProjectTitle = IconProject & "  New project###newproject"
 
 var stopAsked: Atomic[bool] ## Ctrl+C was pressed in the console (`RunOptions.tray`)
 
 type
-  Ui = object
-    ## The frontend's own state between frames.
-    window: ptr SDL_Window
-    core: AppState                   ## the application state
-    trace: TracePanelUi              ## the main panel's plot window
-    auxTrace: TracePanelUi           ## the Aux window's plot (its own panel)
-    auxSeen: bool                    ## whether the core had the Aux window open last frame
-    map: MapUi                       ## the map window
-    headers: HeadersUi               ## the Headers window
-    mapCursor: string                ## the pointer's coordinates over the map last frame
-    findUnderlay: string             ## the underlay **Find...** is choosing a file for
-    files: FileListUi                ## the file list's window
-    records: RecordListUi            ## the record list's window
-    missing: MissingUi               ## the Missing traces window
-    quality: QualityUi               ## the Trace quality window
-    vibfolder: VibFolderUi           ## the Vibrator QC window
-    output: OutputUi                 ## the Output window
-    join: JoinUi                     ## the "Import survey" window
-    shotLog: ShotLogUi               ## the "Shot log" window
-    importMap: ImportMapUi           ## a menu import's column map, before it is written
-    rules: RulesUi                   ## the "Trace rules" window
-    clearSurvey: ClearSurveyUi       ## Clear survey's confirmation
-    clearJobCounts: ClearJobCountsUi ## Clear job counts' confirmation
-    quitAsking: bool                 ## a quit waits for the answer: work is still writing
-    clearShotLog: ClearShotLogUi     ## Clear shot log's confirmation
-    importDb: ImportDbUi             ## Import's confirmation
-    memory: MemoryUi                 ## the "File memory" window
-    projectDbs: ProjectDbsUi         ## the "Project databases" window
-    refs: ReferencesUi               ## the Reference archive window and Generate
-    project: ProjectUi               ## the "Project" and "New project" windows
-    titled: string                   ## the main window's title, as set last
-    reopen: ReopenUi                 ## the "Reopen with options" dialog
-    about: AboutUi                   ## Help > About viewSEG
-    shortcuts: ShortcutsUi           ## Help > Keyboard shortcuts
-    settingsWin: SettingsUi          ## Project > Settings
-    leap: LeapUi                     ## Tools > Leap seconds
-    cut: CutUi                       ## Project > Slice by shot log
-    spectra: SpectraUi               ## the spectrum windows: the live panel, the FFT windows
-    compare: CompareUi               ## the compare window: two traces, A and B
-    plotWins: PlotWindowsUi          ## the analysis windows (New plot)
-    drops: DropZone                  ## files dropped on the window, kept by `dropzone`
-    windows: WindowsUi               ## which windows are shown (the Window menu)
-    notices: Notices                 ## the notices of ended jobs on screen, kept by `notices`
-    pick: Pick                       ## under the mouse in the plot last frame: the readout
-    logView: LogView
-    askSeen: string                  ## the newest ask the Messages window was shown for
-    echoed: int                      ## the core log's entries echoed to stdout so far
-    echoing: bool                    ## stdout is a terminal
-    dog: FrameWatchdog
-    slow: SlowFrameDigest
-    marks: Marks
-    look: Look
-      ## the theme drawn with, its fonts and the display scale, kept by
-      ## `lookstate` (View > Theme, a preview, the system's mode)
-    layout: LayoutFlow
-      ## the docking layout, Save layout and whether the main window moved,
-      ## kept by `layoutflow`
-    running: bool
-    agent: AgentControl ## agent control: off until turned on
-    statusJob: JobId = NoJob ## the job the status bar showed last frame (it keeps showing it)
-    refusalClosed: int ## `openRefusals` when the user closed the warning line
-    agentSocket: string ## where it listens; "" until first needed
-    version: string ## the program's version, for agents
-    dialogs: DialogHook ## `RunOptions.dialogs`
-    tray: TrayFlow
-      ## the tray icon and the main window hidden in it, kept by `trayflow`
-    sim: SimInput ## test input waiting for a frame (`moveMouse`, `typeText` and the others)
-
   FrameInfo* = object
     ## What a frame hook sees. The hook runs after the main window is drawn and
     ## before its buffers swap, with its GL context current.
@@ -189,10 +101,6 @@ type
     ui: ptr Ui
 
   FrameHook* = proc (frame: FrameInfo) {.closure.}
-
-  DialogHook* = proc (kind: DialogKind; location: string): seq[string] {.closure.}
-    ## Stands for the system's file dialogs (tests): given the dialog asked
-    ## for and where it starts, the paths chosen; none for a cancel.
 
   RunOptions* = object
     maxFrames*: int            ## stop after this many frames; 0 runs until the window closes
@@ -640,65 +548,15 @@ proc askWrite*(frame: FrameInfo; cmd: Command): bool =
   frame.ui.core.agentLevel = alWrite
   frame.ui.core.considerWrite(cmd).door == wdAsked
 
-proc toggleAgent(ui: var Ui) =
-  ## Turns agent control on or off, as Tools > Agent control does. The
-  ## default socket is found only now: finding it tries the program's folder.
-  if ui.agent.running:
-    ui.agent.stop(ui.core)
-  else:
-    # The default socket is found off this thread: finding it writes a probe
-    # in the program's folder, which may be on a drive that does not answer.
-    # (`currentContext` was made at start, on this thread; it is only read there.)
-    discard ui.agent.start(ui.core, ui.agentSocket, ui.version, encodePng,
-      find = proc (): string {.nimcall, gcsafe.} =
-      {.cast(gcsafe).}: agentSocket())
-    if ui.agent.running: ui.agentSocket = ui.agent.path
 
 proc setAgentControl*(frame: FrameInfo; on: bool) =
   ## Turns agent control on or off, as Tools > Agent control does.
   if on != frame.ui.agent.running: frame.ui[].toggleAgent()
 
-# ------------------------------------------------------------------ themes --
 
-proc say(ui: var Ui; text: string; level = mlInfo) =
-  ## Puts one of the frontend's own messages in the log.
-  ui.core.report(severityOf(level), "", text)
 
-# ------------------------------------------------------------------- tray --
 
-proc ask(ui: Ui; kind: DialogKind; location = ""; explicit = false) =
-  ## Shows the file dialog `kind`; its answer comes as a shell event (from
-  ## `RunOptions.dialogs` when a test gives one). It starts at `location` when
-  ## `explicit` (a folder or file the user is editing) and its folder exists, else where
-  ## this picker was last used, else at `location`. If the check times out,
-  ## the dialog opens at the explicit location or the system default.
-  let at = ui.core.settings.pickerPlaces.startAt(kind.pickerName, location, explicit,
-    kind.isSaveDialog)
-  if ui.dialogs == nil:
-    showDialog(kind, SDL_GetWindowID(ui.window), at)
-  else:
-    let paths = ui.dialogs(kind, at)
-    postShellEvent(if paths.len > 0: ShellEvent(kind: sePathsChosen, dialog: kind,
-      paths: paths) else: ShellEvent(kind: seCancelled, dialog: kind))
 
-proc askOpenFile(ui: Ui) =
-  ## File > Open file: the dialog, in the folder listed last.
-  let recent = ui.core.settings.recentFolders
-  ui.ask(dkOpenFile, if recent.len > 0: recent[0] & DirSep else: "")
-
-proc showMain(ui: var Ui) =
-  ui.tray.showMain(ui.window)
-
-proc requestQuit(ui: var Ui) =
-  ## A quit the user asked for (window close, Quit, Ctrl+Q, the tray's Quit,
-  ## Ctrl+C): at once, unless work they ordered is still writing; then the
-  ## window comes forward and asks first. A quit from outside (SDL_EVENT_QUIT:
-  ## SIGTERM, the system's) does not come here: it quits.
-  if ui.core.writingWork.len == 0:
-    ui.running = false
-  else:
-    ui.quitAsking = true
-    ui.showMain()
 
 proc drawQuestion(ui: var Ui) =
   ## The question of a quit or a project change held for writing work.
@@ -714,113 +572,7 @@ proc drawQuestion(ui: var Ui) =
     ui.quitAsking = false
     ui.core.answerLeave(false)
 
-# ------------------------------------------------------------------ events --
 
-proc onShellEvent(ui: var Ui; ev: ShellEvent) =
-  case ev.kind
-  of sePathsChosen:
-    let where = if ev.dialog.isFolderDialog: ev.paths[0] else: ev.paths[0].parentDir
-    ui.core.apply Command(kind: ckRememberPlace, placeName: ev.dialog.pickerName,
-      placePath: where)
-    case ev.dialog
-    of dkOpenFile, dkOpenFiles:
-      # One file: shown at once, its folder listed beside it; several: listed
-      # together, the first shown.
-      if ev.paths.len == 1:
-        ui.core.apply Command(kind: ckShowFile, panel: MainPanel, path: ev.paths[0],
-          listFolder: true)
-      else:
-        ui.core.apply Command(kind: ckBrowse, paths: ev.paths, showFirst: true)
-    of dkOpenFolder:
-      ui.core.apply Command(kind: ckBrowse, paths: ev.paths, showFirst: true)
-    of dkOpenProject:
-      ui.core.apply Command(kind: ckOpenProject, projectPath: ev.paths[0])
-    of dkProjectPlace: ui.project.place = ev.paths[0]
-    of dkProjectData:
-      if ui.project.making: ui.project.addData(ev.paths[0])
-      else: ui.core.apply Command(kind: ckProjectFolder, folderAction: faAdd,
-        folderPath: ev.paths[0])
-    of dkLocateFolder:
-      ui.core.apply Command(kind: ckProjectFolder, folderAction: faLocate,
-        folderPath: ev.paths[0], folderWas: ui.project.locating)
-    of dkExportSettings:
-      # Not every desktop adds the extension the filter names.
-      let path = if ev.paths[0].splitFile.ext.len == 0: ev.paths[0] & ".nif" else: ev.paths[0]
-      ui.core.apply Command(kind: ckExportSettings, docPath: path)
-    of dkImportSettings:
-      ui.core.apply Command(kind: ckImportSettings, docPath: ev.paths[0])
-    of dkExportLayout:
-      let path = if ev.paths[0].splitFile.ext.len == 0: ev.paths[0] & ".nif" else: ev.paths[0]
-      # The arrangement on screen now, which Dear ImGui may not have said yet.
-      ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
-      ui.core.apply Command(kind: ckExportLayout, docPath: path)
-    of dkImportLayout:
-      ui.core.apply Command(kind: ckImportLayout, docPath: ev.paths[0])
-    of dkExportLog:
-      let path = if ev.paths[0].splitFile.ext.len == 0: ev.paths[0] & ".log" else: ev.paths[0]
-      ui.core.apply Command(kind: ckExportLog, docPath: path)
-    of dkJoinFiles:
-      ui.join.addFiles(ev.paths)
-    of dkExportMissing:
-      ui.missing.startExport(ui.core, ev.paths[0])
-    of dkExportQuality:
-      ui.quality.startExport(ui.core, ev.paths[0])
-    of dkExportVibFolder:
-      ui.vibfolder.startExport(ui.core, ev.paths[0])
-    of dkOutputSource: ui.output.setSource(ev.paths[0])
-    of dkOutputDest: ui.output.setDest(ev.paths[0])
-    of dkOutputText: ui.output.setTextFile(ev.paths[0])
-    of dkOutputLog: ui.output.setLogFile(ev.paths[0])
-    of dkCutDest: ui.cut.setFolder(ev.paths[0])
-    of dkCutSourceFolder: ui.cut.setSourceFolder(ev.paths[0])
-    of dkMissingFolder: ui.missing.setFolder(ev.paths[0])
-    of dkQualityFolder: ui.quality.setFolder(ev.paths[0])
-    of dkVibFolder: ui.vibfolder.setFolder(ev.paths[0])
-    of dkVibFiles: ui.vibfolder.setFiles(ev.paths)
-    of dkAddUnderlay:
-      for p in ev.paths: ui.core.apply addUnderlayCommand(p)
-    of dkFindUnderlay:
-      if ui.findUnderlay.len > 0 and ev.paths.len > 0:
-        ui.core.apply findUnderlayCommand(ui.findUnderlay, ev.paths[0])
-      ui.findUnderlay = ""
-    of dkExportShotSps: ui.shotLog.setSpsDest(ev.paths[0])
-    of dkShotLog:
-      ui.core.apply Command(kind: ckImportShotLog, logPath: ev.paths[0], logShowMap: true)
-      ui.windows.bringForward(awShotLog)
-  of seCancelled:
-    if ev.dialog == dkFindUnderlay: ui.findUnderlay = ""
-  of seDialogFailed:
-    if ev.dialog == dkFindUnderlay: ui.findUnderlay = ""
-    const hint = when defined(linux):
-        " (Linux needs xdg-desktop-portal with a GTK or KDE backend, or zenity.)"
-      else: ""
-    ui.say($ev.dialog & ": the dialog could not be shown: " & ev.error & hint, mlError)
-  of seThemeChanged:
-    ui.say("System theme: " & $ev.theme)
-    ui.look.systemChanged(ui.core, ev.theme)
-  of seTray:
-    case ev.action
-    of taShow:
-      ui.showMain()
-    of taOpenFile:
-      ui.showMain()
-      ui.askOpenFile()
-    of taQuit:
-      ui.requestQuit()
-
-proc resetWindows(ui: var Ui) =
-  ## Window > Reset the windows: the default layout next frame (the windows
-  ## docked as at a first start; one closed until asked stays closed), the
-  ## "Import survey" window at its first place, and the main window brought
-  ## onto a screen when it is off every one.
-  ui.windows.showAll()
-  ui.layout.clearDone()
-  ui.join.placeAgain()
-  ui.memory.placeAgain()
-  ui.projectDbs.placeAgain()
-  ui.refs.placeAgain()
-  discard ui.layout.placeMain(ui.window, wholly = false)
-  ui.say("The windows are back as at a first start.")
 
 proc moveFloatingWindow*(frame: FrameInfo; titlePart: string; x, y: float32): bool =
   ## Puts the floating window whose title holds `titlePart` at (`x`, `y`) on the desktop,
@@ -831,128 +583,8 @@ proc bringAllWindows*(frame: FrameInfo) =
   ## Window > Bring all windows onto this screen. For tests.
   frame.ui.layout.bringWindows(frame.ui.window, frame.ui.core)
 
-proc projectsHome(): string =
-  ## Where New project makes a project by default: a folder the user sees
-  ## and can copy from.
-  when defined(windows): getHomeDir() / "Documents" / "viewSEG projects"
-  else: getHomeDir() / "viewSEG projects"
 
-proc followTitle(ui: var Ui) =
-  ## The main window's title names the project open.
-  let title = if ui.core.inProject: "viewSEG - " & ui.core.project.doc.name &
-      (if ui.core.project.readOnly: " (read-only)" else: "") else: "viewSEG"
-  if title != ui.titled:
-    ui.titled = title
-    discard SDL_SetWindowTitle(ui.window, title.cstring)
-proc openReopen(ui: var Ui) =
-  ## "Reopen with options" for the file the Seismic window shows.
-  let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
-  if i < 0: ui.say("Reopen with options: no file is shown.", mlWarning)
-  elif ui.core.sessions[i].gathered: ui.say("Reopen with options: " & GatherNoReopen, mlWarning)
-  else:
-    let s = ui.core.sessions[i]
-    ui.reopen.open(s.path, ui.core.openChoiceOf(s.path), s.facts.opened, s.signature.kind)
 
-proc onActions(ui: var Ui; actions: set[MenuAction]) =
-  let recent = ui.core.settings.recentFolders
-  let folder = if recent.len > 0: recent[0] & DirSep else: ""
-  for a in actions:
-    case a
-    of maOpenFile: ui.askOpenFile()
-    of maOpenFiles: ui.ask(dkOpenFiles, folder)
-    of maOpenFolder: ui.ask(dkOpenFolder, folder)
-    of maClose:
-      let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
-      if i >= 0: ui.core.apply Command(kind: ckClose, file: ui.core.sessions[i].id)
-    of maImportSurvey: ui.join.open()
-    of maImportShotLog: ui.ask(dkShotLog, folder)
-    of maClearSurvey: ui.clearSurvey.ask()
-    of maClearJobCounts: ui.clearJobCounts.ask(ui.core)
-    of maClearShotLog: ui.clearShotLog.ask()
-    of maReopen: ui.openReopen()
-    of maOpenVib, maOpenDat: ui.core.apply Command(kind: ckOpenPair, panel: MainPanel)
-    of maReloadVendors: ui.core.apply Command(kind: ckReloadVendors)
-    of maLeapSeconds: ui.leap.open()
-    of maCutGather: ui.cut.open(ui.core.settings.cutGather.recordMs,
-      ui.core.settings.cutGather.correlated)
-    of maAbout: ui.about.open()
-    of maShortcuts:
-      ui.shortcuts.open()
-      ui.windows.shortcutsOpen = true
-      igMarkIniSettingsDirty_Nil()
-    of maUndo: ui.core.apply Command(kind: ckUndoEdit, panel: MainPanel)
-    of maRedo: ui.core.apply Command(kind: ckRedoEdit, panel: MainPanel)
-    of maSelectAll: ui.core.apply Command(kind: ckSelect, all: true, mode: smReplace)
-    of maClearEdits: ui.core.apply Command(kind: ckClearEdits, panel: MainPanel)
-    of maFileMemory:
-      if ui.memory.shown: ui.memory.shown = false else: ui.memory.open()
-    of maGenerateReference:
-      ui.refs.openGenerate(ui.core.shownIntervalMs)
-    of maReferenceArchive:
-      if ui.refs.shown: ui.refs.shown = false
-      else:
-        ui.refs.open()
-        ui.core.apply Command(kind: ckListReferences)
-    of maFirstBreaks:
-      let pk = ui.core.findPanel(MainPanel)
-      if pk >= 0 and ui.core.panels[pk].layers.len > 0:
-        var d = ui.core.panels[pk].layers[0].display
-        d.firstBreaks = not d.firstBreaks
-        ui.core.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
-    of maTemplateOnly:
-      let pk = ui.core.findPanel(MainPanel)
-      if pk >= 0 and ui.core.panels[pk].layers.len > 0:
-        var f = ui.core.panels[pk].layers[0].filter
-        f.templateOnly = not f.templateOnly
-        ui.core.apply Command(kind: ckFilter, panel: MainPanel, filter: f)
-    of maCompare:
-      ui.core.apply Command(kind: ckCompareWindow, compareOpen: not ui.core.compareOpen)
-    of maMissingTraces:
-      ui.windows.bringForward(awMissing)
-    of maTraceQuality:
-      ui.windows.bringForward(awQuality)
-    of maVibFolder:
-      ui.windows.bringForward(awVibFolder)
-    of maTraceRules:
-      ui.windows.bringForward(awRules)
-    of maOutput:
-      ui.output.open($(ui.core.fileList.folder))
-      ui.windows.bringForward(awOutput)
-    of maNewProject:
-      ui.project.startNew(projectsHome(), ui.core.fileList.folder)
-    of maOpenProject:
-      let last = ui.core.settings.recentProjects
-      ui.ask(dkOpenProject, if last.len > 0: last[0].parentDir & DirSep else: projectsHome())
-    of maProject:
-      if ui.project.shown: ui.project.shown = false else: ui.project.open()
-    of maCloseProject: ui.core.apply Command(kind: ckCloseProject)
-    of maQuit: ui.requestQuit()
-    of maToggleTheme: ui.look.toggleTheme(ui.core)
-    of maExportSettings:
-      let dir = ui.core.settingsFile.parentDir
-      ui.ask(dkExportSettings,
-        (if dir.len > 0: dir / "viewSEG-settings.nif" else: "viewSEG-settings.nif"))
-    of maImportSettings: ui.ask(dkImportSettings)
-    of maSettings: ui.settingsWin.open()
-    of maResetSettings: ui.core.apply Command(kind: ckResetSettings)
-    of maSaveLayout: ui.layout.askSave()
-    of maResetWindows: ui.resetWindows()
-    of maBringWindows: ui.layout.bringWindows(ui.window, ui.core)
-    of maExportLayout:
-      let dir = ui.core.settingsFile.parentDir
-      ui.ask(dkExportLayout,
-        (if dir.len > 0: dir / "viewSEG-layout.nif" else: "viewSEG-layout.nif"))
-    of maImportLayout: ui.ask(dkImportLayout)
-    of maShowFiles: ui.windows.bringForward(awFiles)
-    of maShowRecords: ui.windows.bringForward(awRecords)
-    of maShowMap: ui.windows.bringForward(awMap)
-    of maShowHeaders: ui.windows.bringForward(awHeaders)
-    of maShowJobs: ui.windows.bringForward(awJobs)
-    of maShowMessages: ui.windows.bringForward(awMessages)
-    of maExportLog:
-      let dir = ui.core.settingsFile.parentDir
-      ui.ask(dkExportLog, (if dir.len > 0: dir / "viewSEG-messages.log"
-        else: "viewSEG-messages.log"))
 
 # ------------------------------------------------------------------- frame --
 
@@ -962,23 +594,6 @@ template mark(ui: var Ui; part: string; idle = false) =
   when FrameWatchdogOn:
     ui.dog.phase(part, waiting = idle)
 
-proc echoNewLog(ui: var Ui) =
-  ## Echoes what was logged since the last call to stdout when it is a
-  ## terminal (the session log file has everything anyway).
-  if not ui.echoing:
-    ui.echoed = ui.core.log.nextSerial
-    return
-  for e in ui.core.log.since(ui.echoed):
-    try:
-      stdout.writeLine (if e.severity == sevInfo: "" else: $levelOf(e.severity) & ": "), line(e)
-    except IOError:
-      discard # no usable stdout (a desktop start on Windows): the window has it all
-  if ui.core.log.nextSerial != ui.echoed:
-    try:
-      stdout.flushFile()
-    except IOError:
-      discard
-  ui.echoed = ui.core.log.nextSerial
 
 func shownSignatureFile(st: AppState): int =
   ## The session of the vibrator signature file the Seismic window shows; -1 for none.
