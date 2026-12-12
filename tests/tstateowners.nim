@@ -251,13 +251,12 @@ const
     ("surveystate.Loading",
       "job path session order"),
     ("surveystate.Joining",
-      "job step session loads added orders replaced checkLater waits outcome words path " &
-      "name files options units geometry relations reused plan survey joined revision " &
-      "movesTouched movesCount held paused auto carried by"),
+      "job step session loads waits outcome words path name files options units geometry " &
+      "relations reused plan survey joined paused auto carried by"),
     ("surveystate.Joined",
       "session files options units plan survey words geometry relations"),
     ("surveystate.SurveyState",
-      "layers loading droppedLoads loadSerial checking leftChecks joining joins joinReports " &
+      "layers loading droppedLoads checking leftChecks joining joins joinReports " &
       "batchSurvey qcHeld loadNamed surveyLeave surveyDbJobs surveyCount"),
     ("surveywork.SurveyImport",
       "options units notes"),

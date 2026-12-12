@@ -51,16 +51,16 @@ type
       ## the file matched to; `NoSession`: the map only
     loads*: seq[JobId]
       ## its files' loads onto the map, until their layers come
-    added*: seq[SurveyLayerId]
+    added: seq[SurveyLayerId]
       ## the layers they and its read gave (taken off again at a cancel or a failure)
-    orders*: seq[tuple[path: string; order: int]]
+    orders: seq[tuple[path: string; order: int]]
       ## when each file its read makes a layer of was asked (`loadSerial`); guards two
       ## interactive jobs running at once (not reachable while that lane runs one at a time)
-    replaced*: seq[tuple[by: SurveyLayerId; layers: seq[SurveyLayer]]]
+    replaced: seq[tuple[by: SurveyLayerId; layers: seq[SurveyLayer]]]
       ## the layers each of `added` (`by`) took the place of or kept off the map: the same
       ## file's from before, and files holding a kind of record it holds (put back at a
       ## cancel or a failure)
-    checkLater*: bool
+    checkLater: bool
       ## a relation file loaded meanwhile: the file's records are checked
       ## once, when the match ends (against the survey imported, or that file)
     waits*: bool
@@ -83,10 +83,10 @@ type
     plan*: JoinPlan ## what joining them does, before the keys are changed
     survey*: JoinSurvey ## what the survey files gave (the project's, for an automatic match)
     joined*: bool ## the join's job said it was done (`mkJoined`)
-    revision*: int ## the file's keys' revision after the join (`mkJoined`)
-    movesTouched*: bool ## the join's moves changed a receiver field
-    movesCount*: int ## traces whose receiver fields those moves changed
-    held*: int = -1 ## the holds on the file its job found: none (-1: it never ran)
+    revision: int ## the file's keys' revision after the join (`mkJoined`)
+    movesTouched: bool ## the join's moves changed a receiver field
+    movesCount: int ## traces whose receiver fields those moves changed
+    held: int = -1 ## the holds on the file its job found: none (-1: it never ran)
     paused*: seq[PanelId] ## the panels whose readers let go of the file for it
     auto*: bool ## a file opened in a project, matched to its survey without the window
     carried*: bool
@@ -116,7 +116,7 @@ type
     droppedLoads*: seq[JobId]
       ## survey file loads cancelled with what wanted them (an import cancelled or failed,
       ## the made O file dropped, the session cleared): a layer one still posts is not taken
-    loadSerial*: int ## the last serial given to an ask or a layer taken (`Loading.order`)
+    loadSerial: int ## the last serial given to an ask or a layer taken (`Loading.order`)
     checking*: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
       ## the relations each record check, and each derivation of the O records from the
       ## X records, reads in place, kept alive until it ends (destroyed after `jobs`,

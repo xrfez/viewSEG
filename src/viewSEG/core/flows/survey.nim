@@ -37,6 +37,7 @@ privateAccess(DerivedReceivers)
 privateAccess(DerivedEntry)
 privateAccess(AutoOPlan)
 privateAccess(SurveyState)
+privateAccess(Joining)
 
 proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId)
   ## A load the import under way started is over (`layer` its layer;
