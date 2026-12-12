@@ -12,7 +12,9 @@
 ##   then ends, so "no job active" can hold while its last message waits in
 ##   the inbox; the second drain takes it. A job can also end after that
 ##   drain's `takeFinished`: it is not active, and what it made is applied
-##   only when the end is taken, so a look also requires no end waiting.
+##   only when the end is taken, so a look with nothing active also requires
+##   no end waiting. An end listed after that take, while a job is still
+##   active, is one this frame cannot take.
 ##   A project just opened has read its station moves and trace rules by then
 ##   (an edit of them is refused before).
 ## - `overdue` is the deadline of a step in a frame hook: past both its
@@ -40,13 +42,18 @@ template settle*(st, cond: untyped): bool =
   ## frame does, until it holds after a drain and again after the next one
   ## (true), or `Patience` passes (false). `cond` may declare names: each
   ## look at it is a scope of its own. An open project's lists are read
-  ## (`listSync.opening`). A look does not pass while a job has ended and
-  ## its end has not been taken (`finishPending`): that drain missed it, and
-  ## the state still is the one from before the job.
+  ## (`listSync.opening`). A job that has ended is not active, and what it
+  ## made is applied only when the end is taken. While nothing is active, a
+  ## look does not pass with that end waiting (`finishPending`): the drain
+  ## missed it, and the state still is the one from before the job. An end
+  ## listed after this drain's `takeFinished`, while a job is still active,
+  ## is one this frame cannot take; waiting for it misses work in progress.
   template look(): bool =
     block:
       discard st.drainInbox()
-      bool(cond) and not st.listSync.opening and not st.jobs.finishPending
+      let shown = bool(cond) and not st.listSync.opening
+      (shown and not st.jobs.finishPending) or
+        (shown and st.jobs.finishPending and st.jobs.active.len > 0)
   waitUntil(look() and look())
 
 proc overdue*(frames, limit: int; since: MonoTime): bool =

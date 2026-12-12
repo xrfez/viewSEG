@@ -14,6 +14,8 @@
 ##
 ## Seen to fail: with `newSource` reading the record at once whatever `templatePending` says
 ## (`if false and`), the plot never waited (`waited`) and laid out all 63 traces first.
+## With `settle` waiting on every untaken end, including ones listed after `takeFinished`
+## while the record check still runs, `stopped` timed out on the wait for `templateWait`.
 
 import std/os
 import parseSEG
