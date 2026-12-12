@@ -222,7 +222,7 @@ template change*(state: var AppState; by: CommandOrigin; s, edit: untyped) =
   ## Applies `edit` to the settings in effect, and, when `keeps(by)`, to those
   ## kept for the next run the same way. Not every settings change:
   ## `takeSettings` installs a whole value (a project opened or left, a role
-  ## list outside a project, an undone role list, a reference chosen with no
+  ## list outside a project, an undone or redone role list, a reference chosen with no
   ## project). `edit` runs on each copy in turn, with the state as it was
   ## before, so it says what changes (a file put first among the recent ones,
   ## the fields a window changed: `carried` from `state.settings`), not what

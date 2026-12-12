@@ -83,7 +83,6 @@ import components, cutfile, edits, filejobs, filesystem, firstbreakjobs, firstbr
       qualitysamples, recordingkind, recordqc,
   relationside, reportside, session, settings, shotfollow, shotfollowtarget, shotlog, state,
   stationmoves, surveyjobs, threads, tracerules
-from flows/base import holdGeometry
 from missingjobs import MissingFile, MissingJobResult, MissingRun, NoSurvey, finishMissingRun,
   initMissingRun, missingOfSession, missingRel, missingUnread, noteMissing
 from missingreport import StationSide

@@ -109,12 +109,12 @@ the level a command needs, a write over a seismic file, a job-count commit that 
 a list of problems logged; the settings in effect and those kept; an edit made on what is in
 effect and on what a save writes, with the step kept for undo; a path of the file list that
 could not be shown; and the pins that keep a job's survey and refs alive. Its templates
-`change` and `commitKept` expand in `core/state`. `core/state` passes on `report` and
-`holdRef` only. `report` is called by `ui/imgui/app`, `ui/imgui/crschooser`,
-`remote/control` and `core/agentask`. `holdRef` is called by `ui/imgui/vibfolderwindow`,
-and through `core/state` by `core/qualityjobs` and `core/reportrun`. `holdGeometry` is
-not passed on: no file under `ui/`, `remote/` or `view/` names it; `core/qualityjobs`
-imports `core/flows/base` for it.
+`change` and `commitKept` expand in `core/state`. `core/state` passes on `report`,
+`holdGeometry` and `holdRef`, and no other name of the module. `report` is called by
+`ui/imgui/app`, `ui/imgui/crschooser`, `remote/control` and `core/agentask`. `holdGeometry`
+is called by `core/qualityjobs` and by two tests, through `core/state`. `holdRef` is called
+by `ui/imgui/vibfolderwindow`, and through `core/state` by `core/qualityjobs` and
+`core/reportrun`.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
@@ -1333,7 +1333,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   the settings goes through `change`, which makes it on those in effect, and on those kept
   when `keeps` says so; it is written as what changes (a file put first among the recent
   ones), so it can be made on each. Opening or leaving a project, a role list outside a
-  project, an undone role list and a reference chosen with no project install a whole
+  project, an undone or redone role list and a reference chosen with no project install a whole
   value through `takeSettings` instead. A window's `ckSettings` and `ckDisplay` send whole
   values built on what is in effect, which holds what an agent changed: only what the
   command changed is

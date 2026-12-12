@@ -20,7 +20,7 @@
 ## `leftOutOfTemplate`), `a_shot_s_unlisted_*` saw 8 traces where 5 were expected. With the
 ## `holdGeometry` call left out of `the_relations_are_held_*`, the records were freed under the
 ## job and another geometry took their place: it left out 0 traces where 3 were expected. The
-## call is `holdGeometry` of `core/flows/base` (not a name `core/state` passes on). With
+## call is `holdGeometry`, which `core/state` passes on from the flows. With
 ## the join left out of `qualityItem`, `a_record_whose_headers_name_no_source_*` measured 8
 ## traces where 5 were expected; with `measuredWhole` never called, it counted no record whole.
 ## With the answer named by the relation records' addresses and Only inside the template alone
@@ -54,7 +54,6 @@ import parseSEG
 from processSEG/qc/record import tmAuto, tmChannel
 import viewSEG/core/[breakmodel, edits, filejobs, filesystem, firstbreaks, foldjobs, inbox, jobs,
   state, noisearea, qualityjobs, qualityreport, recordqc, recordingkind, reportside, session, survey]
-from viewSEG/core/flows/base import holdGeometry
 import viewSEG/view/qualitywords
 import utils/[fixtures, qualityfolders, waiting]
 
