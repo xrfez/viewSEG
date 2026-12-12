@@ -226,10 +226,13 @@ proc drawSaveLayout*(lay: var LayoutFlow; core: var AppState; marks: var Marks;
     let why = layoutNameProblem(name)
     if why.len > 0 and name.len > 0:
       igTextColored(vec4(theme.roles[rlWarning]), "%s", why.cstring)
+      marks.mark("save layout.problem")
     var taken = false
     for e in core.layouts:
       if not e.preset and e.name.toLowerAscii == name.strip.toLowerAscii: taken = true
-    if taken: igTextDisabled("A layout of this name is replaced.")
+    if taken:
+      igTextDisabled("A layout of this name is replaced.")
+      marks.mark("save layout.replaced")
     igBeginDisabled(why.len > 0)
     if (igButton("Save", ImVec2_c(x: 0, y: 0)) or entered) and why.len == 0:
       core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))

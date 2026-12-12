@@ -42,6 +42,12 @@
 ## waiting a frame after an off-screen title (the clamped pointer then rests
 ## on the next menu and takes the open one), the main window stayed at -300.
 ##
+## - Window > Save layout as...: a typed name kept on Enter, the same name replaced
+##   (one kept), an empty and a bad name refused with the dialog open. Seen to fail with
+##   drawSaveLayout's ckSaveLayout line disabled ("layouts" holds no "Mine"), with the
+##   `why.len == 0` guard of Save removed ("Enter with no name closed the dialog"), and
+##   with the "replaced" mark removed ("the same name says it is replaced did not happen").
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
@@ -162,26 +168,32 @@ proc menuShots(dir: string) =
   echo "tguiwindows: saved ", saved.join(", "), " in ", dir
 
 proc saveLayoutShot(dir: string) =
-  ## Window > Save layout as..., then the dialog.
+  ## Window > Save layout as...: the open menu, then the dialog, each saved after
+  ## its marks have been drawn for a few frames (Dear ImGui draws a menu or an
+  ## auto-sized popup from the frame after it opens).
   var stage = 0
   var wait = 0
+  var drawn = 0 # frames the stage's marks have been seen
   var since = getMonoTime()
   var saved: seq[string]
   proc onFrame(f: FrameInfo) =
     inc wait
-    template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
+    template next(n: int) = (stage, wait, drawn, since) = (n, 0, 0, getMonoTime())
     if stage == 0:
       if wait > 8 and f.markOf("menu.Window").size.x > 0:
         f.click(f.markOf("menu.Window").centre)
         next 1
     elif stage == 1:
       let item = f.markOf("menu.Save layout as...")
-      if item.size.x > 0:
+      if item.size.x > 0 and f.markOf("menu.Reset the windows").size.x > 0: inc drawn
+      if drawn >= 5:
         if f.savePng(dir / "save-layout-menu.png"): saved.add "save-layout-menu.png"
         f.click(item.centre)
         next 2
     elif stage == 2:
-      if f.markOf("save layout").size.x > 0:
+      if f.markOf("save layout").size.x > 0 and f.markOf("save layout.name").size.x > 0 and
+          f.markOf("save layout.save").size.x > 0: inc drawn
+      if drawn >= 5:
         if f.savePng(dir / "save-layout.png"): saved.add "save-layout.png"
         f.stop()
     if overdue(wait, 400, since): f.stop()
@@ -195,6 +207,95 @@ proc saveLayoutShot(dir: string) =
       onFrame: onFrame))
     doAssert code == 0 and saved.len == 2, "save layout shots: " & $saved
   echo "tguiwindows: saved ", saved.join(", "), " in ", dir
+
+proc saveLayoutDialog() =
+  ## Window > Save layout as...: the dialog is drawn, a name typed and Enter keeps
+  ## it, the same name again says it is replaced and keeps one, an empty and a bad
+  ## name are refused with the dialog still open (a bad one says why).
+  withFixtures fx:
+    let tmp = fx.dir / "dialog"
+    var steps: seq[Step]
+    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
+      steps.add Step(name: name, act: act, done: done)
+    proc noop(f: FrameInfo) = discard
+    proc open(f: FrameInfo): bool = f.markOf("save layout.name").size.x > 0
+    proc has(f: FrameInfo; mark: string): bool = f.markOf(mark).size.x > 0
+    proc kept(f: FrameInfo; name: string): int =
+      for e in f.core.layouts:
+        if not e.preset and e.name == name: inc result
+    proc press(f: FrameInfo; key: SimKey) =
+      f.pressKey(key, true)
+      f.pressKey(key, false)
+    proc openDialog(name: string) =
+      var clicked = false
+      step(name & ": Window", proc (f: FrameInfo) =
+        clicked = false
+        f.click(f.markOf("menu.Window").centre), proc (f: FrameInfo): bool =
+        let it = f.markOf("menu.Save layout as...")
+        if it.size.x > 0 and not clicked:
+          f.click(it.centre)
+          clicked = true
+        result = clicked)
+      step(name & ": drawn", noop, proc (f: FrameInfo): bool =
+        result = wait > 4 and f.has("save layout") and f.open and f.has("save layout.save"))
+    var before = 0
+    step("the file is shown", noop, proc (f: FrameInfo): bool =
+      result = wait > 8 and f.has("menu.Window")
+      if result: before = f.core.layouts.len)
+    openDialog("first save")
+    step("a name is typed", proc (f: FrameInfo) =
+      doAssert not f.has("save layout.problem") and not f.has("save layout.replaced"),
+        "a fresh dialog warns already"
+      f.typeText("Mine"), proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result: doAssert not f.has("save layout.problem") and not f.has("save layout.replaced"),
+        "the new name \"Mine\" is warned about")
+    step("Enter keeps it", proc (f: FrameInfo) = f.press(skEnter), proc (f: FrameInfo): bool =
+      result = wait > 3 and not f.has("save layout")
+      if result:
+        doAssert f.kept("Mine") == 1, "layouts: " & $f.core.layouts
+        doAssert f.core.layouts.len == before + 1, "layouts: " & $f.core.layouts)
+    openDialog("second save")
+    step("the same name says it is replaced", noop, proc (f: FrameInfo): bool =
+      result = wait > 3 and f.has("save layout.replaced")
+      if result: doAssert not f.has("save layout.problem"))
+    step("Enter replaces it", proc (f: FrameInfo) = f.press(skEnter), proc (f: FrameInfo): bool =
+      result = wait > 3 and not f.has("save layout")
+      if result:
+        doAssert f.kept("Mine") == 1, "layouts: " & $f.core.layouts
+        doAssert f.core.layouts.len == before + 1, "layouts: " & $f.core.layouts)
+    openDialog("empty name")
+    proc erase(f: FrameInfo) =
+      for i in 0 ..< 4: f.press(skBackspace)
+    step("the name is erased", erase, proc (f: FrameInfo): bool =
+      wait > 3 and not f.has("save layout.replaced"))
+    step("Enter is refused", proc (f: FrameInfo) = f.press(skEnter), proc (f: FrameInfo): bool =
+      wait > 3)
+    step("an empty name keeps nothing", noop, proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result:
+        doAssert f.open, "Enter with no name closed the dialog"
+        doAssert f.core.layouts.len == before + 1, "layouts: " & $f.core.layouts)
+    step("a bad name is typed", proc (f: FrameInfo) =
+      f.click(f.markOf("save layout.name").centre) # Enter left the field
+      f.typeText("a/b"),
+      proc (f: FrameInfo): bool =
+      result = wait > 3 and f.has("save layout.problem"))
+    step("Enter refuses a bad name", proc (f: FrameInfo) = f.press(skEnter),
+      proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result:
+        doAssert f.open and f.has("save layout.problem"), "the dialog closed on a bad name"
+        doAssert f.core.layouts.len == before + 1, "layouts: " & $f.core.layouts
+        doAssert f.kept("a/b") == 0, "a bad name was kept")
+    step("Escape closes it", proc (f: FrameInfo) = f.press(skEscape),
+      proc (f: FrameInfo): bool = wait > 3 and not f.has("save layout"))
+    drive(steps, RunOptions(openPaths: @[fx.surveySegy()], windowSize: (1400, 900),
+      theme: forceDark, persist: true, configDir: some(tmp / "config"),
+      logDir: some(tmp / "logs"), indexCacheDir: some(tmp / "cache"),
+      userThemeDir: some(tmp / "no-user-themes"),
+      assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
+  echo "tguiwindows: the Save layout dialog"
 
 proc main*() =
 
@@ -420,6 +521,7 @@ proc main*() =
     drive(next, opts)
     echo "tguiwindows: ", next.len, " steps in the second run"
 
+  saveLayoutDialog()
   if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
     createDir(getEnv("VIEWSEG_SCREENSHOTS"))
     saveLayoutShot(getEnv("VIEWSEG_SCREENSHOTS"))
