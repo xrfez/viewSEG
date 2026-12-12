@@ -32,7 +32,11 @@
 ## fail: the test's pin removed, "the state did not hold the stopped output batch's sink
 ## while it ran" and "... the replaced preview's sink while it waited"; on the makers as they
 ## were (given the sink's `ref`), `work_holds_no_ref`'s "the output batch's work holds its
-## sink" (and the preview's work held its sink too). The window's five notes (the list, the
+## sink" (and the preview's work held its sink too). A file written (`outputWork`) is the
+## same: `write_owner_dropped` holds it at "writing", drops the owner's sink and lets the
+## job end. Seen to fail: the pin removed, "the state did not hold the write's sink while
+## it wrote"; on the maker as it was (given the sink's `ref`), "the write holds its sink".
+## The window's five notes (the list, the
 ## destination check, the import, the values and the shown file's binary values) are private
 ## to the window: their pins are held by the guard below (each `holdRef` removed alone:
 ## "`ui.listNote` is listed on PinnedRefs ...: take it off"; each `{.acyclic.}` removed alone:
@@ -102,7 +106,7 @@
 
 import std/[atomics, importutils, monotimes, os, osproc, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, project, reportrun,
+import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, outputjobs, project, reportrun,
   shotlog, shotlogjobs, sigtypes, state, vendormaps, vibfolderconf, vibfolderjobs, vibfolderqc,
   vibprofile]
 import viewSEG/core/app/[reportruns, shottable]
@@ -959,6 +963,31 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0), "the table job of the session left did not end"
     doAssert pinned, "the state did not hold the table's sink while its job waited"
     doAssert table.unique, "the state still holds the table's sink after its job"
+
+  block write_owner_dropped:
+    # a file written (`outputWork`): the owner drops its sink while the job writes
+    var st = openState(config)
+    defer: finish(st)
+    var f = openSeismic(Shots, keys = true)
+    defer: f.close()
+    let dest = root / "written.sgy"
+    armHook()
+    var sink = OutputSink()
+    let wrote = outputWork(addr f, Shots, dest, OutputOptions(), FileEdits(), @[Shots],
+      addr sink[])
+    doAssert isUniqueRef(sink), "the write holds its sink"
+    let job = st.jobs.submit(outputSpec(Shots, dest), wrote)
+    st.holdRef(job, sink)
+    doAssert waitUntil(seen.load == 1), "the write did not reach writing"
+    doAssert st.jobs.cancel(job), "the running write was not asked to stop"
+    var first = sink
+    sink = OutputSink()
+    let pinned = not first.unique
+    letGo(first)
+    gate.open()
+    doAssert st.settle(st.jobs.ended(job)), "the write did not end"
+    doAssert pinned, "the state did not hold the write's sink while it wrote"
+    doAssert first.unique, "the state still holds the write's sink after it"
 
   block import_fills:
     var st = openState(config)
