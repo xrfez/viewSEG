@@ -60,8 +60,9 @@ the fields it already exported. The tuple `Linked` and the five enums are whole.
 `RecordState` with their values, and the five lookups. It does not export the module itself,
 so neither a type that was private nor `appstate.X` can be named through it.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
-nothing that outlives the call (a `var` parameter they fill is the caller's). The holds on a
-job's survey and refs, the kept join, the map copies kept in step with the records thread and
+nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
+keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
+of them, the kept join, the map copies kept in step with the records thread and
 the shot table's sort step write, so they stay in `core/state`.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
@@ -73,8 +74,8 @@ status, path and access, whether an import or a backup runs, what is not written
 list sync, the reference archive, correlation and the reference index ask, the open refusals,
 remembered files, treats and their pending parts, the folder copy's words, and a path made
 canonical, including whether it names a seismic file already open or listed. It also reads
-which gather a trace is in, the record a trace belongs to, and the pilot a rule takes from a
-record.
+which gather a trace is in, the record a trace belongs to, the pilot a rule takes from a
+record, and the edits of the file at a path.
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow
@@ -90,20 +91,34 @@ following spectrum is of and how they are spread over it, and the edit keys a sp
 asked again for.
 `core/reads/survey.nim` reads what the survey, its joins and the map show: derived receivers,
 relations, spreads, copies and places, vendor folders, the leave ask, first-break filters,
-and the keys an open file holds.
+the keys an open file holds, whether a survey import is under way, and the coordinate system
+the map is in.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written.
 Plot and vibrator reads that call parseSEG's map readers stay in `core/stateplots.nim`:
 `core/reads/` is scanned as UI-thread code, and that scan forbids those calls.
 `core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
+`core/flows/` holds the writers that several parts of `core/state` share or that tie parts of
+the state together. A flow imports `core/appstate`, the reads, `core/app` and the modules
+below them, never `core/state`.
+`core/flows/base.nim` holds the writers every area uses: the disk thread and the closer
+thread, each started when first needed; a write handed to the records store, with what it
+was for; the log line of an ignored command, and the refusals that write it (an agent below
+the level a command needs, a write over a seismic file, a job-count commit that is running);
+a list of problems logged; the settings in effect and those kept; an edit made on what is in
+effect and on what a save writes, with the step kept for undo; a path of the file list that
+could not be shown; and the pins that keep a job's survey and refs alive. Its templates
+`change` and `commitKept` expand in `core/state`. `core/state` passes on `report`,
+`holdGeometry` and `holdRef` by name, which modules above it call, and no other name of the
+module.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
 belongs to, and a new field has such a type. The exported fields of the object types in
 `core/app` and in `core/appstate.nim` are listed. Both lists only shrink. No file under
-`ui/`, `remote/` or `view/` imports `core/appstate` or a module of `core/reads/`, and
-`core/state` exports neither by name, path or alias.
+`ui/`, `remote/` or `view/` imports `core/appstate` or a module of `core/reads/` or
+`core/flows/`, and `core/state` exports none of them by name, path or alias.
 A routine of `core/reads/` changes nothing that outlives the call: no call of a known writer (a
 hold, a kept join, a send, a post, a job, a sort step), no assignment to the state, no changing
 call on it (`add`, `incl`, `del`, `inc` and the like). A tripwire beside reading each body, not a
@@ -117,9 +132,9 @@ not import `core/state`, `ui` or `remote`; a `core/app` module imports no read, 
 `core/appstate.nim` or other `core/app` module, `core/appstate.nim` no read or flow, a read
 no other read and no flow, and a flow no other flow, except for the pairs the test lists.
 No file in
-`core/reads/` or `core/flows/` is over 1,500 lines. Each routine of `core/state.nim`, and of
-a file it includes, of 60 lines or more is listed with its length, so a change of length
-shows in the diff.
+`core/reads/` or `core/flows/` is over 1,500 lines. Each routine of `core/state.nim`, of
+a file it includes, and of a module of `core/flows/`, of 60 lines or more is listed with its
+length, so a change of length shows in the diff.
 
 ## Rules that keep the toolkit replaceable
 

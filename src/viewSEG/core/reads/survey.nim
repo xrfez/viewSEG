@@ -1,7 +1,8 @@
 ## What the survey, its joins and the map show of the open project: derived
 ## receivers, relations, spreads, copies and places, vendor folders, the leave
-## ask, first-break filters, and the keys an open file holds. Writers stay in
-## `core/state`.
+## ask, first-break filters, the keys an open file holds, whether a survey
+## import is under way, and the coordinate system the map is in. Writers stay
+## in `core/state`.
 
 import std/importutils
 import ../appstate

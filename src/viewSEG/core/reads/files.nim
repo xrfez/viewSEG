@@ -1,8 +1,9 @@
 ## What file memory shows of the application state: the records database, the
 ## reference archive, treats, the folder copy, and a path made canonical,
 ## including whether it names a seismic file already open or listed. Also which
-## gather a trace is in, the record a trace belongs to, and the pilot a rule
-## takes from a record. Writers stay in `core/state`.
+## gather a trace is in, the record a trace belongs to, the pilot a rule
+## takes from a record, and the edits of the file at a path. Writers stay in
+## `core/state`.
 
 import std/importutils
 import std/[hashes, math, options, os, sequtils, tables]
