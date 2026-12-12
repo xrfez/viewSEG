@@ -7,10 +7,12 @@ import std/[os, strutils]
 import jobs, shotlog, shotlogsps
 
 type
-  SpsSink* = ref object
-    ## Filled when the job ends. Read it after the job is no longer running.
+  SpsSinkObj* {.acyclic.} = object of RootObj
+    ## Filled when the job ends. Read it after the job is no longer running. The
+    ## submitter keeps it alive until that job's work is back (`holdRef`).
     dest*: string
     result*: ShotSpsResult
+  SpsSink* = ref SpsSinkObj
 
 proc spsExportSpec*(dest: string): JobSpec =
   ## The job that writes `dest`: background, needing `dest` to itself.
@@ -18,17 +20,19 @@ proc spsExportSpec*(dest: string): JobSpec =
     userWrite: true)
 
 proc spsExportWork*(view: ShotView; opts: ShotSpsOptions; dest: string;
-    sink: SpsSink): JobWork {.jobMaker: shares(sink).} =
+    sink: ptr SpsSinkObj): JobWork {.jobMaker.} =
   ## Writes `view` to the new file `dest` on a job thread (submit it with
-  ## `spsExportSpec`). `sink.result` is set before the job returns; its `error`
-  ## is empty when the file was written. `view` is a copy: edits made while the
-  ## job runs are not in the file.
+  ## `spsExportSpec`), into `sink` (not nil). The caller keeps `sink` alive until
+  ## the work is back (`holdRef`). `sink.result` is set before the job returns; its
+  ## `error` is empty when the file was written. `view` is a copy: edits made while
+  ## the job runs are not in the file.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       var r = writeShotSps(view, opts, dest, replace = false)
       r.text = ""
       r.file.points.setLen 0
-      sink.result = r
+      into.result = r
 
 func plural(n: int; one, many: string): string =
   $n & " " & (if n == 1: one else: many)

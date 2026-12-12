@@ -570,7 +570,7 @@ proc main*() =
       defer: src.close()
       let sink = CutSink()
       let id = jobs.submit(cutGatherSpec(path, dest), cutGatherWork(addr src, path, dest, shots,
-        opts, sink))
+        opts, addr sink[]))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       (jobs.info(id).get.state, sink.result)
     let refused = run(initCutOptions(2000, -100), dir / "out" / "auto.sgd")

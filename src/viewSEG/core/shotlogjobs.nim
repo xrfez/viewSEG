@@ -199,15 +199,17 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool;
   importShotLog(path, map, given, sink, ShotLogMap(), false, newSeq[string]())
 
 proc reparseShotLog*(text: string; map: ShotLogMap;
-    sink: ShotLogSink): JobWork {.jobMaker: shares(sink).} =
+    sink: ptr ShotLogSinkObj): JobWork {.jobMaker.} =
   ## Parses `text`, already read, with `map`, and stages the rows for the shot
-  ## table. The file is not opened. Worker-only. A cancel leaves `sink` as it was.
+  ## table, into `sink`. The file is not opened. Worker-only. `sink` is that
+  ## address: the work holds no `ref` of it, and the submitter keeps it alive
+  ## until the work is back (`holdRef`). A cancel leaves `sink` as it was.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     var parsed = text
     let log = parseShotLog(parsed, map)
     ctx.checkCancelled()
-    let into = if sink.isNil: nil else: addr sink[]
     if log == nil: fail(into, "The shot log could not be read.")
     var found: seq[TimedProblem] = @[]
     var count = 0

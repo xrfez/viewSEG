@@ -144,7 +144,7 @@ proc written(file: var SeismicFile; source, dest: string; sweep: seq[float32];
   let opts = OutputOptions(format: format, correlation: some(OutputCorrelation(
     reference: sweep, referenceDtMs: DtMs, projectMarks: projectMarks, pilot: pilot)))
   let id = jobs.submit(outputSpec(source, dest),
-    outputWork(addr file, source, dest, opts, edits, @[source], sink))
+    outputWork(addr file, source, dest, opts, edits, @[source], addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the write did not finish"
   (jobs.state(id) == jsDone, sink.result.reason, sink.result.lines)

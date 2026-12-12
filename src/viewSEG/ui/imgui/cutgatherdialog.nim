@@ -230,7 +230,8 @@ proc checkExists(ui: var CutUi; st: AppState; nameWhy: string) =
   let key = if dest.len > 0:
       dest & '\0' & st.cutOutcome & (if st.cutRunning: "1" else: "0")
     else: ""
-  ui.dest.follow(st.jobs, dest, key)
+  let watched = ui.dest.follow(st.jobs, dest, key)
+  st.holdRef(watched.job, watched.pin)
 
 proc drawLog(ui: var CutUi; st: AppState; marks: var Marks) =
   ## The source of the shots: the shot table, by its stable name.

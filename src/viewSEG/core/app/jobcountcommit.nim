@@ -43,9 +43,10 @@ type
   StopAsk* = proc (): bool {.gcsafe.}
   SentNote* = proc () {.gcsafe.}
 
-  CountSinkObj* = object
+  CountSinkObj* {.acyclic.} = object of RootObj
     ## What the worker fills. The UI thread reads it after the job has ended.
-    ## `usedSpec` is the grid the add binned on, when it had one.
+    ## `usedSpec` is the grid the add binned on, when it had one. The submitter
+    ## keeps it alive until that job's work is back (`holdRef`).
     run*: JobCountRun
     usedSpec*: JobGridSpec
   CountSink* = ref CountSinkObj
@@ -236,10 +237,11 @@ proc clearOnWorker(ctx: JobContext; clear: JobCountClear;
     if not result.applied and result.why.len == 0: result.why = e.msg
 
 proc addWork*(kind: string; generation, shotRevision: int64; mixed: bool; feed: AddFeed;
-    ask: FileAsk; sink: CountSink): JobWork {.jobMaker: shares(feed, ask, sink).} =
-  ## The job that runs `runAdd` against a test ask. The sink is filled before the
-  ## job ends. Locals, not the parameters: a closure that names a parameter sees
-  ## it cleared once this proc returns.
+    ask: FileAsk; sink: ptr CountSinkObj): JobWork {.jobMaker: shares(feed, ask).} =
+  ## The job that runs `runAdd` against a test ask, into `sink` (not nil). The
+  ## caller keeps `sink` alive until the work is back (`holdRef`). The sink is
+  ## filled before the job ends. Locals, not the parameters: a closure that names
+  ## a parameter sees it cleared once this proc returns.
   let keptKind = kind
   let keptGen = generation
   let keptRev = shotRevision
@@ -260,8 +262,9 @@ proc addWork*(kind: string; generation, shotRevision: int64; mixed: bool; feed: 
     box.run = run
 
 proc clearWork*(clear: JobCountClear; ask: ClearAsk;
-    sink: CountSink): JobWork {.jobMaker: shares(ask, sink).} =
-  ## The job that runs `runClear` against a test ask.
+    sink: ptr CountSinkObj): JobWork {.jobMaker: shares(ask).} =
+  ## The job that runs `runClear` against a test ask, into `sink` (not nil). The
+  ## caller keeps `sink` alive until the work is back (`holdRef`).
   let clearing = clear
   let asking = ask
   let box = sink
@@ -276,10 +279,12 @@ proc clearWork*(clear: JobCountClear; ask: ClearAsk;
     box.run = run
 
 proc clearWork*(clear: JobCountClear; access: RecordsAccess;
-    sink: CountSink): JobWork {.jobMaker: shares(sink).} =
-  ## The job that runs `runClear` against the records database.
+    sink: ptr CountSinkObj): JobWork {.jobMaker.} =
+  ## The job that runs `runClear` against the records database, into `sink` (not
+  ## nil). The caller keeps `sink` alive until the work is back (`holdRef`).
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
-    sink.run = clearOnWorker(ctx, clear, access)
+    into.run = clearOnWorker(ctx, clear, access)
 
 func named(o: FileOutcome): string =
   if o.path.len > 0: o.path else: "file " & $o.ordinal

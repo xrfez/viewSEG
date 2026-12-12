@@ -62,7 +62,7 @@ proc written(src, dest: string; rules: TraceRules; own: FileEdits;
   let jobs = initJobs()
   let sink = OutputSink()
   let id = jobs.submit(outputSpec(src, dest), outputWork(addr file, src, dest, opts, own,
-    @[src], sink))
+    @[src], addr sink[]))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
     "the write did not finish"
   doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error & sink.result.reason

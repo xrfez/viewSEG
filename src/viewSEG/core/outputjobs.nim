@@ -228,10 +228,12 @@ type
     reason*: string
     removed*: bool      ## a partial file of ours was removed
 
-  OutputSink* = ref object
+  OutputSinkObj* {.acyclic.} = object of RootObj
     ## Filled when the job ends, including when it fails or is cancelled.
-    ## Read it after the job is no longer running.
+    ## Read it after the job is no longer running. A submitter that hands it to a
+    ## job keeps it alive until that job's work is back (`holdRef`).
     result*: OutputResult
+  OutputSink* = ref OutputSinkObj
 
 const SegdLike = {fkSegd, fkDat, fkVib} ## written to SEG-D with their own revision
 
@@ -611,7 +613,7 @@ proc dropOurs(part: string): bool =
   except OSError:
     discard
 
-proc abort(sink: OutputSink; dest, part: string; claimed: bool; why: string; cancel: bool) =
+proc abort(sink: ptr OutputSinkObj; dest, part: string; claimed: bool; why: string; cancel: bool) =
   ## Ends the job. When `claimed`, removes only `part` (ours); `dest` is never
   ## touched.
   var removed = false
@@ -706,10 +708,12 @@ func recordName(load: CorrelateLoad; at: int): string =
   if load.record.len > 0: load.record else: "record " & $(at + 1)
 
 proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
-    opts: OutputOptions; fileEdits: FileEdits; openPaths: seq[string]; sink: OutputSink;
+    opts: OutputOptions; fileEdits: FileEdits; openPaths: seq[string]; sink: ptr OutputSinkObj;
     report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts();
     ruleKeys: ptr SeismicFile = nil) =
-  ## Writes `file` to `dest` on `ctx`'s thread, as `outputWork` does.
+  ## Writes `file` to `dest` on `ctx`'s thread, as `outputWork` does, into `sink`
+  ## (nil writes nothing into it). A job that keeps `sink` after this returns
+  ## holds it (`holdRef`).
   ## `ruleKeys` is the file whose keys the project's rules (`opts.rules`) are matched on
   ## when they are not `file`'s: a copy of it with the project's survey and moves joined,
   ## as an open file holds them, for a file whose own positions are written. Nil: `file`'s.
@@ -1511,16 +1515,17 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     if openedHeader or ownForText: headerKeys.close()
 
 proc outputWork*(file: ptr SeismicFile; source, dest: string; opts: OutputOptions;
-    edits: FileEdits; openPaths: seq[string]; sink: OutputSink;
-    signature = SignatureFacts()): JobWork {.jobMaker: shares(sink).} =
-  ## Writes `file` to `dest` on a job thread. `file` stays open until the
-  ## job ends (submit it with `outputSpec`). `sink.result` is set before the
-  ## job returns, fails or is cancelled. A cancel is looked for at each
-  ## record and each block of traces, and after a signature file's own bytes
-  ## are written; either that or a failure removes the part file and says so.
-  ## The destination name is never touched.
+    edits: FileEdits; openPaths: seq[string]; sink: ptr OutputSinkObj;
+    signature = SignatureFacts()): JobWork {.jobMaker.} =
+  ## Writes `file` to `dest` on a job thread, into `sink`. `file` stays open until
+  ## the job ends (submit it with `outputSpec`). The caller keeps `sink` alive until
+  ## the work is back (`holdRef`). `sink.result` is set before the job returns, fails
+  ## or is cancelled. A cancel is looked for at each record and each block of traces,
+  ## and after a signature file's own bytes are written; either that or a failure
+  ## removes the part file and says so. The destination name is never touched.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "writing"
     {.cast(gcsafe).}:
-      writeOutput(ctx, file, source, dest, opts, edits, openPaths, sink,
+      writeOutput(ctx, file, source, dest, opts, edits, openPaths, into,
         proc (done, total: int): bool {.gcsafe.} = ctx.progress(done, total), signature)

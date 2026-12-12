@@ -229,7 +229,7 @@ proc workerHold() =
   let id = jobs.submit(JobSpec(title: AddJobCountsTitle, lane: jlBackground,
     userWrite: true, auto: true),
     addWork("shot", 0, 0, false, feedOf(@[stepOf("a.sgy", jgkShot, 0, files = 2),
-      stepOf("b.sgy", jgkShot, 1, files = 2)]), ask, sink))
+      stepOf("b.sgy", jgkShot, 1, files = 2)]), ask, addr sink[]))
   doAssert waitUntil(flag.n.load), "the ask was not handed"
   doAssert waitUntil(inStep(FileSentPhase).len == 1), "the add was not held after its ask"
   var named = false

@@ -67,7 +67,7 @@ proc runJob(file: var SeismicFile; source, dest: string; opts: OutputOptions;
   let jobs = initJobs()
   let sink = OutputSink()
   let id = jobs.submit(outputSpec(source, dest),
-    outputWork(addr file, source, dest, opts, edits, opens, sink))
+    outputWork(addr file, source, dest, opts, edits, opens, addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the write did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
@@ -230,7 +230,7 @@ proc main*() =
     let keys = @[SortKey(field: hfChannel, descending: true)]
     let id = sortLane.submit(outputSpec(segy, dest),
       outputWork(addr src, segy, dest, OutputOptions(format: ofSegy, sortKeys: keys),
-        FileEdits(), @[segy], sink))
+        FileEdits(), @[segy], addr sink[]))
     doAssert waitUntil(sortLane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the sort did not finish: " & $sortLane.state(id)
     doAssert sortLane.state(id) == jsCancelled, "a cancel during the sort was not a cancel: " &
@@ -608,7 +608,8 @@ proc main*() =
     let jobs = initJobs()
     let sink = OutputSink()
     let id = jobs.submit(outputSpec(segy, dest),
-      outputWork(addr src, segy, dest, OutputOptions(format: ofSegy), FileEdits(), @[segy], sink))
+      outputWork(addr src, segy, dest, OutputOptions(format: ofSegy), FileEdits(), @[segy],
+          addr sink[]))
     doAssert waitUntil(hung() > 0), "the write did not reach the file"
     doAssert jobs.cancel(id)
     release(segy)
@@ -639,7 +640,8 @@ proc main*() =
     let jobs = initJobs()
     let sink = OutputSink()
     let id = jobs.submit(outputSpec(segy, dest),
-      outputWork(addr src, segy, dest, OutputOptions(format: ofSegy), FileEdits(), @[segy], sink))
+      outputWork(addr src, segy, dest, OutputOptions(format: ofSegy), FileEdits(), @[segy],
+          addr sink[]))
     doAssert waitUntil(hung() > 0), "the write did not reach the file"
     writeFile(dest, "kept")
     release(segy)
@@ -664,7 +666,8 @@ proc main*() =
     let jobs = initJobs()
     let sink = OutputSink()
     let id = jobs.submit(outputSpec(segy, dest),
-      outputWork(addr src, segy, dest, OutputOptions(format: ofSegy), FileEdits(), @[segy], sink))
+      outputWork(addr src, segy, dest, OutputOptions(format: ofSegy), FileEdits(), @[segy],
+          addr sink[]))
     doAssert waitUntil(hung() > 0), "the write did not reach the file"
     writeFile(dest, "kept")
     doAssert jobs.cancel(id)
@@ -841,7 +844,7 @@ proc main*() =
     defer: setJobHook(nil)
     let id = sigLane.submit(outputSpec(path, dest),
       outputWork(s.filePtr, path, dest, OutputOptions(format: ofSegd), FileEdits(),
-        @[path], sink, s.signature))
+        @[path], addr sink[], s.signature))
     doAssert waitUntil(sigLane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the write did not finish: " & $sigLane.state(id)
     doAssert sigLane.state(id) == jsCancelled, "a cancel during the write was not a cancel: " &

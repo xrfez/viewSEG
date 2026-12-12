@@ -264,20 +264,11 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
   # `{.jobMaker: shares(name).}` names, in parameter order. Only shrinks: a name leaves
   # it when that parameter is given an address instead.
   SharedRefRows = [
-    ("core/destwatch.nim", "lookWork", "sink"),
-    ("core/app/shottable.nim", "loadShotTableWork", "sink"),
-    ("core/app/shottable.nim", "editShotWork", "sink"),
-    ("core/shotlogjobs.nim", "reparseShotLog", "sink"),
-    ("core/app/shotimport.nim", "askWork", "input sink"),
-    ("core/shotselectjobs.nim", "traceMapWork", "index sink"),
-    ("core/app/jobcountcommit.nim", "clearWork", "sink"),
-    ("core/recordingkind.nim", "recordingFactsWork", "sink"),
-    ("core/cutgatherjobs.nim", "cutGatherWork", "sink"),
+    ("core/app/shotimport.nim", "askWork", "input"),
+    ("core/shotselectjobs.nim", "traceMapWork", "index"),
     ("core/cutgatherjobs.nim", "countHeldWork", "cache"),
-    ("core/shotspsjobs.nim", "spsExportWork", "sink"),
-    ("core/outputjobs.nim", "outputWork", "sink"),
-    ("core/app/jobcountcommit.nim", "addWork", "feed ask sink"),
-    ("core/app/jobcountcommit.nim", "clearWork", "ask sink"),
+    ("core/app/jobcountcommit.nim", "addWork", "feed ask"),
+    ("core/app/jobcountcommit.nim", "clearWork", "ask"),
   ]
 
   # The files that write a closure of a job's work outside a maker (each hands a literal
@@ -294,6 +285,13 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
   PinnedRefs = [
     ("core/flows/base.nim", "pin", ""), # the forwarder to the survey's `holdRef`
     ("core/state.nim", "calls.join", "JoinedSurvey"),
+    ("core/state.nim", "held.pin", "ShotTableSink ShotEditSink StoreSink ShotLogSink"),
+    ("core/state.nim", "state.stSink", "ShotTraceSink"),
+    ("core/state.nim", "state.cutSink", "CutSink"),
+    ("core/state.nim", "state.spsSink", "SpsSink"),
+    ("core/state.nim", "state.recSink", "RecordingSink"),
+    ("core/state.nim", "state.jobCounts.commitPin", "CountSink"),
+    ("core/state.nim", "state.jobCounts.commitPin", "CountSink"),
     ("core/state.nim", "sink", "ShotLogSink"),
     ("core/state.nim", "w.sink", "ShotLogSink"),
     ("core/state.nim", "table", "ShotTableSink"),
@@ -305,6 +303,8 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/qualityjobs.nim", "scan", "AddScan"),
     ("core/qualityjobs.nim", "mine", "JobCountInputs"),
     ("core/qualityjobs.nim", "joined", "JoinedSurvey"),
+    ("ui/imgui/cutgatherdialog.nim", "watched.pin", "DestSink"),
+    ("ui/imgui/shotlogwindow.nim", "watched.pin", "DestSink"),
     ("ui/imgui/vibfolderwindow.nim", "ui.listSink", "FolderListSink"),
     ("ui/imgui/outputwindow.nim", "ui.listNote", "ListNote"),
     ("ui/imgui/outputwindow.nim", "ui.refuseNote", "RefuseNote"),
@@ -322,6 +322,14 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/vibfolderjobs.nim", "FolderQcSink"),
     ("core/shotlogjobs.nim", "ShotLogSink"),
     ("core/app/shottable.nim", "ShotTableSink"),
+    ("core/app/shottable.nim", "ShotEditSink"),
+    ("core/app/shotimport.nim", "StoreSink"),
+    ("core/destwatch.nim", "DestSink"),
+    ("core/shotselect.nim", "ShotTraceSink"),
+    ("core/recordingkind.nim", "RecordingSink"),
+    ("core/cutgatherjobs.nim", "CutSink"),
+    ("core/shotspsjobs.nim", "SpsSink"),
+    ("core/app/jobcountcommit.nim", "CountSink"),
     ("core/qualityjobs.nim", "QualitySink"),
     ("core/qualityjobs.nim", "QualityNote"),
     ("core/ofile.nim", "AutoOSink"),
@@ -666,14 +674,14 @@ proc main*() =
       "proc bWork(s: S): JobWork {.jobMaker: shares(s).} =\n")])
     doAssert shared.anyIt("`bWork` shares `s`" in it), $shared
     doAssert makerProblems([]).anyIt(
-      "`lookWork` sharing `sink` is listed on SharedRefRows: take it off" in it)
+      "`countHeldWork` sharing `cache` is listed on SharedRefRows: take it off" in it)
     var files = sources()
     for f in files.mitems:
-      if f[0] == "core/destwatch.nim":
-        f[1] = f[1].replace("{.jobMaker: shares(sink).}",
-          "{.jobMaker: shares(sink, extra).}")
+      if f[0] == "core/cutgatherjobs.nim":
+        f[1] = f[1].replace("{.jobMaker: shares(cache).}",
+          "{.jobMaker: shares(cache, extra).}")
     let grown = makerProblems(files)
-    doAssert grown.anyIt("shares `sink extra`" in it), $grown
+    doAssert grown.anyIt("shares `cache extra`" in it), $grown
 
   block closure_written:
     const Work = "proc (ctx: JobContext) {.gcsafe.} =\n    discard\n"

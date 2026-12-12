@@ -187,8 +187,9 @@ proc countSpsRows(ui: var ShotLogUi; st: AppState) =
   ## a job, again when an export ended.
   if st.spsOutcome != ui.spsSeen:
     ui.spsSeen = st.spsOutcome
-  ui.spsTaken.follow(st.jobs, ui.spsDest,
+  let watched = ui.spsTaken.follow(st.jobs, ui.spsDest,
     if ui.spsDest.len > 0: ui.spsDest & '\0' & ui.spsSeen else: "")
+  st.holdRef(watched.job, watched.pin)
   let table = tableView(st)
   let key = if table == nil: -1'i64 else: table.revision
   if not ui.spsHaveRows or ui.spsKey != key:

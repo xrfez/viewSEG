@@ -9,11 +9,13 @@ proc traceMapSpec*(name, path: string): JobSpec =
   JobSpec(title: "Find the shots of " & name, lane: jlBackground, reads: @[path])
 
 proc traceMapWork*(file: ptr SeismicFile; index: ref ShotIndex; rows: int;
-    sink: ShotTraceSink): JobWork {.jobMaker: shares(index, sink).} =
+    sink: ptr ShotTraceSinkObj): JobWork {.jobMaker: shares(index).} =
   ## Builds the map of `file` (which stays open until the job ends) against `index`, a log of
-  ## `rows` rows, on a job thread. `sink.map` is set when it finishes; a cancel leaves it unset.
+  ## `rows` rows, on a job thread, into `sink` (not nil). The caller keeps `sink` alive until
+  ## the work is back (`holdRef`). `sink.map` is set when it finishes; a cancel leaves it unset.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       let map = buildTraceMap(file, index, rows, proc () {.gcsafe.} = ctx.checkCancelled())
       ctx.checkCancelled()
-      sink.map = map
+      into.map = map

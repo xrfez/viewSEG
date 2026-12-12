@@ -116,7 +116,7 @@ proc runCut(jobs: Jobs; f: var SeismicFile; source, dest: string; shots: CutShot
     opts: CutOptions): Ran =
   let sink = CutSink()
   let id = jobs.submit(cutGatherSpec(source, dest),
-    cutGatherWork(addr f, source, dest, shots, opts, sink))
+    cutGatherWork(addr f, source, dest, shots, opts, addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}), "the cut did not end"
   (jobs.state(id), sink.result, jobs.info(id).get.error)
 
@@ -124,7 +124,7 @@ proc runOutput(jobs: Jobs; f: var SeismicFile; source, dest: string; opts: Outpu
     tuple[st: JobState; wrote: OutputResult; error: string] =
   let sink = OutputSink()
   let id = jobs.submit(outputSpec(source, dest),
-    outputWork(addr f, source, dest, opts, FileEdits(), @[source], sink))
+    outputWork(addr f, source, dest, opts, FileEdits(), @[source], addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the write did not end"
   (jobs.state(id), sink.result, jobs.info(id).get.error)
@@ -315,7 +315,7 @@ proc main*() =
     let opts = options(csSegy, true)
     let id = jobs.submit(cutGatherSpec(recPath, dest), proc (ctx: JobContext) {.gcsafe.} =
       {.cast(gcsafe).}:
-        cutGather(ctx, f, recPath, dest, shots, opts, sink, report =
+        cutGather(ctx, f, recPath, dest, shots, opts, addr sink[], report =
           proc (done, total: int64): bool {.gcsafe.} =
             {.cast(gcsafe).}:
               inc calls

@@ -152,9 +152,11 @@ type
   SourceReadError* = object of CatchableError
     ## the recording could not be read while it was sliced (not a failure to write)
 
-  CutSink* = ref object
-    ## Filled when the job ends. Read it after the job is no longer running.
+  CutSinkObj* {.acyclic.} = object of RootObj
+    ## Filled when the job ends. Read it after the job is no longer running. The
+    ## submitter keeps it alive until that job's work is back (`holdRef`).
     result*: CutResult
+  CutSink* = ref CutSinkObj
 
   FetchState = object
     ## What the buffer's callback keeps between calls.
@@ -229,7 +231,7 @@ func writeFailure*(msg: string): string =
   ## An operating-system error from the output, as a sentence.
   "Writing the file failed: " & msg & (if msg.endsWith('.'): "" else: ".")
 
-proc abort(sink: CutSink; dest, part: string; claimed: bool; why: string; cancel: bool) =
+proc abort(sink: ptr CutSinkObj; dest, part: string; claimed: bool; why: string; cancel: bool) =
   ## Ends the job. When `claimed`, removes only `part` (ours); `dest` is never
   ## touched.
   var removed = false
@@ -609,10 +611,12 @@ proc cutterMain(c: ptr CutterJob) {.thread.} =
     clearCycleRoots()
 
 proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
-    shots: CutShots; opts: CutOptions; sink: CutSink; openPaths: seq[string] = @[];
+    shots: CutShots; opts: CutOptions; sink: ptr CutSinkObj; openPaths: seq[string] = @[];
     report: proc (done, total: int64): bool {.gcsafe.} = nil) =
   ## Cuts `file` (open, with its keys or able to read them) at `shots` into
-  ## `dest` on `ctx`'s thread, as `cutGatherWork` does. `report` is told the
+  ## `dest` on `ctx`'s thread, as `cutGatherWork` does. `sink` is that address;
+  ## nil writes nothing into it, and a job that keeps it after this returns
+  ## holds it (`holdRef`). `report` is told the
   ## bytes written of the expected and false from it cancels; nil asks the
   ## job (`ctx.progress`). `sink.result` is set before this returns, fails or
   ## is cancelled.
@@ -1136,16 +1140,18 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     raise
 
 proc cutGatherWork*(file: ptr SeismicFile; source, dest: string; shots: CutShots;
-    opts: CutOptions; sink: CutSink; openPaths: seq[string] = @[]): JobWork
-    {.jobMaker: shares(sink).} =
+    opts: CutOptions; sink: ptr CutSinkObj; openPaths: seq[string] = @[]): JobWork
+    {.jobMaker.} =
   ## Cuts `file` at `shots` into `dest` on a job thread (submit it with
-  ## `cutGatherSpec`; `file` stays open until the job ends). `sink.result` is
-  ## set before the job returns, fails or is cancelled. A cancel is looked for
+  ## `cutGatherSpec`; `file` stays open until the job ends), into `sink`. The
+  ## caller keeps `sink` alive until the work is back (`holdRef`). `sink.result`
+  ## is set before the job returns, fails or is cancelled. A cancel is looked for
   ## at each shot; either that or a failure removes the part file and says so.
   ## The destination name is never touched.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
-      cutGather(ctx, file, source, dest, shots, opts, sink, openPaths)
+      cutGather(ctx, file, source, dest, shots, opts, into, openPaths)
 
 type
   SliceSpan = ref object

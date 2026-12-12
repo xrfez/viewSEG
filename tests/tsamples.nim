@@ -347,7 +347,7 @@ proc checkSet(ss: SetSpec; scratch: string) =
       var f = openKeys(source)
       let sink = CutSink()
       lane.waitJob lane.submit(cutGatherSpec(source, dest),
-        cutGatherWork(addr f, source, dest, cuts, opts, sink))
+        cutGatherWork(addr f, source, dest, cuts, opts, addr sink[]))
       doAssert sink.result.ok and sink.result.shotsWritten == SetShots,
         sink.result.reason
       doAssert sink.result.recordsFromFileNumbers

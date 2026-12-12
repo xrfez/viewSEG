@@ -3358,7 +3358,8 @@ proc shotTracesFor(state: var AppState; k: int; rows: seq[int]; found: var seq[i
       state.stKey = key
       state.stSink = ShotTraceSink()
       state.stJob = state.jobs.submit(traceMapSpec(s.name, s.diskPath),
-        traceMapWork(s.filePtr, index, nRows, state.stSink))
+        traceMapWork(s.filePtr, index, nRows, addr state.stSink[]))
+      state.holdRef(state.stJob, state.stSink)
     state.stWant = state.shotRows.revision
 
 proc applyShotTraces(state: var AppState) =
@@ -4549,6 +4550,15 @@ proc takeJoinedEdits(state: var AppState; w: RecWrite; ans: Answer; failed: stri
   for i in 0 ..< state.remembered.len:
     if state.remembered[i].content == ContentId(keep): state.linkSame(i)
 
+proc pinHeld(state: var AppState; held: JobHeld) =
+  ## Pins what a job just asked fills (`held.pin`) until that job's work is back.
+  ## `NoJob`, or a nil pin, holds nothing.
+  state.holdRef(held.job, held.pin)
+
+proc pinHeld(state: var AppState; pins: seq[JobHeld]) =
+  ## Pins each job `pins` names, as `pinHeld` of one.
+  for held in pins: state.pinHeld(held)
+
 proc takeRecords(state: var AppState; m: sink Msg) =
   ## What the store thread says: where the records database stands, what a write or a read
   ## came to, and what another program changed.
@@ -4559,7 +4569,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
     if st.store == state.recordsStore and st.store != NoStore:
       (state.recordsState, state.recordsWhy) = (st.state, st.why)
       if st.state in {ssReady, ssReadOnly}:
-        state.shotTable.loadShotTable(state.jobs, state.tableAccess)
+        state.pinHeld(state.shotTable.loadShotTable(state.jobs, state.tableAccess))
         state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
           state.settings.recordsAgeDays, state.spared)
       if state.lists.takeStatus(st):
@@ -5637,12 +5647,17 @@ proc holdShotWrites(state: AppState)
 proc importShotLogCmd(state: var AppState; cmd: Command) =
   if state.busyJobCounts(cmd): return
   if cmd.logDropMap:
-    let why = state.shotImport.cancelMap(cmd.logReview, state.jobs, state.log)
+    var pins: seq[JobHeld] = @[]
+    let why = state.shotImport.cancelMap(cmd.logReview, state.jobs, state.log, pins)
+    state.pinHeld pins
     state.holdShotWrites()
     if why.len > 0: state.ignore(cmd, why)
     return
   if cmd.logAcceptMap:
-    let why = state.shotImport.acceptMap(cmd.logReview, cmd.logMap, state.jobs, state.log)
+    var pins: seq[JobHeld] = @[]
+    let why = state.shotImport.acceptMap(cmd.logReview, cmd.logMap, state.jobs, state.log,
+      pins)
+    state.pinHeld pins
     state.holdShotWrites()
     if why.len > 0: state.ignore(cmd, why)
     return
@@ -5699,7 +5714,7 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
     state.dropShotLogs()
     state.shotTable.noteLeftOut(@[])
     state.shotTable.noteFound(@[], 0)
-    if session: state.shotTable.loadShotTable(state.jobs, state.tableAccess)
+    if session: state.pinHeld(state.shotTable.loadShotTable(state.jobs, state.tableAccess))
     elif state.inProject: state.submitShotTableClear()
     state.log.add(sevInfo, "shot log", "The shot log was cleared" &
       (if tabled: "; the project " & state.project.doc.name & " keeps none now" else: "") &
@@ -5804,8 +5819,10 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     state.settleShotMap(r.log, r.map)
     if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
   else:
+    var pins: seq[JobHeld] = @[]
     state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
-      state.jobs, state.log, w.showMap, w.answer, state.shotCallSource)
+      state.jobs, state.log, pins, w.showMap, w.answer, state.shotCallSource)
+    state.pinHeld pins
     state.holdShotWrites()
 
 proc submitShotTotals(state: var AppState)
@@ -5815,7 +5832,9 @@ proc tookShotMerge(state: var AppState; job: JobInfo): bool =
   ## merge remembers its column map, reads the table again (its edit history no longer
   ## names the table's cells) and asks the template totals of the shots it added.
   var done: seq[ShotImported] = @[]
-  result = state.shotImport.ended(job, state.jobs, state.log, done)
+  var pins: seq[JobHeld] = @[]
+  result = state.shotImport.ended(job, state.jobs, state.log, done, pins)
+  state.pinHeld pins
   state.holdShotWrites()
   for d in done:
     state.shotTable.noteLeftOut(d.left)
@@ -5824,11 +5843,13 @@ proc tookShotMerge(state: var AppState; job: JobInfo): bool =
     if d.read.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
   if done.len > 0:
     state.shotTable.clearShotHistory()
-    state.shotTable.loadShotTable(state.jobs, state.tableAccess)
+    state.pinHeld(state.shotTable.loadShotTable(state.jobs, state.tableAccess))
     state.submitShotTotals()
 
 proc answerShotImportCmd(state: var AppState; cmd: Command) =
-  let why = state.shotImport.answer(cmd.shotAsked, cmd.shotAnswer, state.jobs, state.log)
+  var pins: seq[JobHeld] = @[]
+  let why = state.shotImport.answer(cmd.shotAsked, cmd.shotAnswer, state.jobs, state.log, pins)
+  state.pinHeld pins
   state.holdShotWrites()
   if why.len > 0: state.ignore(cmd, why)
 
@@ -5864,24 +5885,30 @@ proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
     before, after: string): string {.discardable.} =
   ## Writes one cell of the shot table, by the shot's id and the column, through the
   ## store (`editShotTable`); a refusal is logged. Returns why it was refused, or "".
+  var held: JobHeld
   result = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
-    before, after, state.tableMap, state.shotCallSource)
+    before, after, state.tableMap, held, state.shotCallSource)
+  state.pinHeld held
   state.holdShotWrites()
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## Takes the last shot table edit back (`undoShotTable`); a refusal is logged.
   ## Returns why it was refused, or "".
+  var held: JobHeld
   result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap,
-    state.shotCallSource)
+    held, state.shotCallSource)
+  state.pinHeld held
   state.holdShotWrites()
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
   ## Writes the last undone shot table edit again (`redoShotTable`). Returns why it
   ## was refused, or "".
+  var held: JobHeld
   result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap,
-    state.shotCallSource)
+    held, state.shotCallSource)
+  state.pinHeld held
   state.holdShotWrites()
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
@@ -5925,8 +5952,10 @@ proc dropShotTableView(state: var AppState) =
 proc shotTableEnded(state: var AppState; job: JobInfo): bool =
   let before = state.shotTableView
   let access = state.tableAccess
-  result = state.shotTable.tookShotTable(job, state.jobs, access, state.log) or
-    state.shotTable.tookShotEdit(job, state.jobs, access, state.log)
+  var pins: seq[JobHeld] = @[]
+  result = state.shotTable.tookShotTable(job, state.jobs, access, state.log, pins) or
+    state.shotTable.tookShotEdit(job, state.jobs, access, state.log, pins)
+  state.pinHeld pins
   if result and state.shotTableView != before: state.adoptShotTable(before)
 
 proc submitShotTableClear(state: var AppState) =
@@ -11383,7 +11412,8 @@ proc cutGatherCmd(state: var AppState; cmd: Command) =
   opts.treatKind = state.treatInForce(s.path).kind # what the user forced for the file
   opts.logName = ShotTablePath
   state.cutJob = state.jobs.submit(cutGatherSpec(s.diskPath, dest),
-    cutGatherWork(s.filePtr, s.diskPath, dest, shots, opts, state.cutSink, others))
+    cutGatherWork(s.filePtr, s.diskPath, dest, shots, opts, addr state.cutSink[], others))
+  state.holdRef(state.cutJob, state.cutSink)
 
 proc exportShotSpsCmd(state: var AppState; cmd: Command) =
   ## Starts the write of the shot table's source points as an SPS file, its cell edits
@@ -11405,7 +11435,8 @@ proc exportShotSpsCmd(state: var AppState; cmd: Command) =
   state.spsOutcome = ""
   state.spsPath = ""
   state.spsJob = state.jobs.submit(spsExportSpec(dest),
-    spsExportWork(table.view, cmd.spsOptions, dest, state.spsSink))
+    spsExportWork(table.view, cmd.spsOptions, dest, addr state.spsSink[]))
+  state.holdRef(state.spsJob, state.spsSink)
 
 proc watchRecording*(state: var AppState; wanted: bool) =
   ## Keeps a job reading the shown file as a recording (`describeRecording`)
@@ -11446,7 +11477,8 @@ proc watchRecording*(state: var AppState; wanted: bool) =
       state.recSink = RecordingSink()
       state.recJob = state.jobs.submit(JobSpec(title: "Read " & s.name & " as a recording",
         lane: jlBackground, reads: @[s.diskPath]),
-        recordingFactsWork(s.filePtr, s.diskPath, dtMs, currentVendors(), state.recSink))
+        recordingFactsWork(s.filePtr, s.diskPath, dtMs, currentVendors(), addr state.recSink[]))
+      state.holdRef(state.recJob, state.recSink)
 
 proc watchVendorFields*(state: var AppState) =
   ## Keeps the vendor fields of the files the panels show listed, for the display-line menu
@@ -11531,8 +11563,10 @@ proc finishDbImport(state: var AppState; entry: sink LogEntry) =
 
 proc startAddJobCounts*(state: var AppState; fromAgent, confirmed: bool; askPass: int;
     work: sink JobWork; sink: CountSink): string =
-  state.jobCounts.startAdd(state.jobs, state.recordsAccess, state.recordsPath, fromAgent,
-    confirmed, askPass, state.inProject, state.readOnlyWhy, work, sink)
+  result = state.jobCounts.startAdd(state.jobs, state.recordsAccess, state.recordsPath,
+    fromAgent, confirmed, askPass, state.inProject, state.readOnlyWhy, work, sink)
+  if state.jobCounts.writing:
+    state.holdRef(state.jobCounts.commitJob, state.jobCounts.commitPin)
 
 var addJobCountsHook: proc (state: var AppState; cmd: Command): string {.nimcall.}
 
@@ -11556,6 +11590,8 @@ proc clearJobCounts(state: var AppState; cmd: Command) =
   let why = state.jobCounts.commitClear(state.jobs, state.recordsAccess, state.recordsPath,
     cmd.origin == coAgent, cmd.jobConfirmed, state.askPass, state.inProject, state.readOnlyWhy,
     cmd.jobSetKind, cmd.jobKind)
+  if state.jobCounts.writing:
+    state.holdRef(state.jobCounts.commitJob, state.jobCounts.commitPin)
   if why.len > 0: state.ignore(cmd, why)
 
 proc setJobSwitches(state: var AppState; cmd: Command) =

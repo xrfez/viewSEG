@@ -172,7 +172,7 @@ proc main*() =
     let sink = OutputSink()
     let id = jobs.submit(outputSpec(path, dest),
       outputWork(s.filePtr, path, dest, OutputOptions(format: ofSegd), FileEdits(),
-        @[path], sink, s.signature))
+        @[path], addr sink[], s.signature))
     doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
       "the write did not finish"
     let info = jobs.info(id).get
@@ -196,7 +196,7 @@ proc main*() =
       let fitSink = OutputSink()
       let fitId = jobs.submit(outputSpec(path, fitDest),
         outputWork(s.filePtr, path, fitDest, OutputOptions(format: ofSegd), FileEdits(),
-          @[path], fitSink, s.signature))
+          @[path], addr fitSink[], s.signature))
       doAssert waitUntil(jobs.info(fitId).get.state in {jsDone, jsFailed, jsCancelled}),
         "the write did not finish"
       doAssert jobs.info(fitId).get.state == jsDone, fitSink.result.reason
@@ -208,7 +208,7 @@ proc main*() =
       let overSink = OutputSink()
       let overId = jobs.submit(outputSpec(path, overDest),
         outputWork(s.filePtr, path, overDest, OutputOptions(format: ofSegd), FileEdits(),
-          @[path], overSink, s.signature))
+          @[path], addr overSink[], s.signature))
       doAssert waitUntil(jobs.info(overId).get.state in {jsDone, jsFailed, jsCancelled}),
         "the write did not finish"
       doAssert jobs.info(overId).get.state == jsFailed, $jobs.info(overId).get.state
@@ -224,7 +224,7 @@ proc main*() =
       let zeroSink = OutputSink()
       let zeroId = jobs.submit(outputSpec(path, zeroDest),
         outputWork(s.filePtr, path, zeroDest, OutputOptions(format: ofSegd), FileEdits(),
-          @[path], zeroSink, s.signature))
+          @[path], addr zeroSink[], s.signature))
       doAssert waitUntil(jobs.info(zeroId).get.state in {jsDone, jsFailed, jsCancelled}),
         "the write did not finish"
       doAssert jobs.info(zeroId).get.state == jsDone, zeroSink.result.reason

@@ -41,12 +41,14 @@ type
     isMap     ## the column map is shown; nothing is asked of the store
     isReparse ## the held text is parsed again with the accepted map
 
-  StoreSink = ref object
+  StoreSinkObj {.acyclic.} = object of RootObj
     ## What a job's ask brought back; filled on the worker, read after the job ended.
+    ## The submitter keeps it alive until that job's work is back (`holdRef`).
     ok: bool
     why: string
     plan: ShotMergePlan
     merge: ShotMerge
+  StoreSink = ref StoreSinkObj
 
   Staged = object
     read: ShotLogJobResult ## the read, with its staged input; the loaded log at commit
@@ -117,12 +119,15 @@ proc importSummary*(name: string; m: ShotMerge): string =
   if m.duplicates.len > 0: result.add " " & leftOutWords(m.duplicates)
 
 proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: ShotMergePlan;
-    merge: bool; sink: StoreSink; src: ShotCallReader): JobWork {.jobMaker: shares(input, sink).} =
-  ## The plan, or the merge with the answer `remove` to `plan`, asked of `access.store`.
-  ## The input is copied here, on the worker. A cancel before the ask sends nothing.
-  ## The step is named so the Jobs window shows which ask is in hand. A merge that
-  ## moves measured shots' counts is asked again with their calls, found here in `src`
-  ## and placed on the stored grid by its survey join (`callsWithFold`).
+    merge: bool; sink: ptr StoreSinkObj; src: ShotCallReader): JobWork
+    {.jobMaker: shares(input).} =
+  ## The plan, or the merge with the answer `remove` to `plan`, asked of `access.store`,
+  ## into `sink` (not nil). The caller keeps `sink` alive until the work is back
+  ## (`holdRef`). The input is copied here, on the worker. A cancel before the ask
+  ## sends nothing. The step is named so the Jobs window shows which ask is in hand.
+  ## A merge that moves measured shots' counts is asked again with their calls, found
+  ## here in `src` and placed on the stored grid by its survey join (`callsWithFold`).
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled: return
     ctx.setPhase(if merge: "merging the shot log into the shot table"
@@ -137,29 +142,30 @@ proc askWork(access: RecordsAccess; input: ref ShotInput; remove: bool; plan: Sh
         else: planShotsPayload(input[])
       let a = access.link.ask(jobRequest(access.store, payload), jobAskMs)
       if ctx.cancelled: return
-      sink.ok = a.kind == akOk
-      sink.why = a.why
-      if sink.ok:
-        if merge: sink.merge = a.shotMerge
-        else: sink.plan = a.shotPlan
-      asking = sink.ok and merge and sink.merge.needCalls.len > 0 and rounds < CallRounds
-      if asking: calls = callsWithFold(access, src, sink.merge.needCalls, ctx)
+      into.ok = a.kind == akOk
+      into.why = a.why
+      if into.ok:
+        if merge: into.merge = a.shotMerge
+        else: into.plan = a.shotPlan
+      asking = into.ok and merge and into.merge.needCalls.len > 0 and rounds < CallRounds
+      if asking: calls = callsWithFold(access, src, into.merge.needCalls, ctx)
 
-proc submit(s: var Staged; jobs: var Jobs; merge: bool; remove = false) =
+proc submit(s: var Staged; jobs: var Jobs; pins: var seq[JobHeld]; merge: bool; remove = false) =
   ## Asks the plan, or the merge. The merge is the user's ordered write: a project
   ## change or a quit asks while it runs, naming the import of the log. The plan
-  ## writes nothing and is not asked about.
+  ## writes nothing and is not asked about. The job just asked is added to `pins`.
   s.sink = StoreSink()
   s.step = if merge: isMerge else: isPlan
   let title = if merge: "the import of " & s.name
               else: "Compare " & s.name & " with the shot table"
   s.job = jobs.submit(JobSpec(title: title, lane: jlBackground, exclusive: @[s.held],
     auto: true, userWrite: merge), askWork(s.access, s.read.staged, remove, s.plan,
-    merge, s.sink, s.calls.reader))
+    merge, addr s.sink[], s.calls.reader))
+  pins.add JobHeld(job: s.job, pin: s.sink)
 
-proc startFirst(imp: var ShotImport; jobs: var Jobs) =
+proc startFirst(imp: var ShotImport; jobs: var Jobs; pins: var seq[JobHeld]) =
   if imp.staged.len > 0 and imp.staged[0].job == NoJob and imp.staged[0].step == isPlan:
-    imp.staged[0].submit(jobs, merge = false)
+    imp.staged[0].submit(jobs, pins, merge = false)
 
 func noTime*(name: string): string =
   ## The refusal of a log whose map has no time column: the time is a shot's key.
@@ -172,7 +178,8 @@ func mappedTime*(map: ShotLogMap): bool =
 
 proc stage*(imp: var ShotImport; read: sink ShotLogJobResult; name, source: string;
     access: RecordsAccess; held: string; jobs: var Jobs; log: var MessageLog;
-    review = false; answer = none(ShotImportAnswer); calls = ShotCallSource()) =
+    pins: var seq[JobHeld]; review = false; answer = none(ShotImportAnswer);
+    calls = ShotCallSource()) =
   ## Stages an import read with its staged input (`read.staged`, not nil), for the store
   ## `access` names; `held` is that database's file. Its plan is asked at once, or
   ## after the imports staged before it. With `review`, the column map is shown first
@@ -182,7 +189,8 @@ proc stage*(imp: var ShotImport; read: sink ShotLogJobResult; name, source: stri
   ## said in Messages, and nothing is asked. `answer` (remove or keep) is taken at the
   ## question in place of the user's. `calls` is where the merge finds the calls of a
   ## measured shot whose status it changes, with the survey join that places them on the
-  ## stored grid; it is held until the merge's work is back.
+  ## stored grid; it is held until the merge's work is back. `pins` receives each
+  ## job just asked, for the caller to pin (`holdRef`).
   doAssert read.staged != nil, "an import without its staged input"
   doAssert answer != some(siaCancel), "an import's own answer is remove or keep"
   let heldMap = review and not (read.usedLast and mappedTime(read.map))
@@ -196,11 +204,11 @@ proc stage*(imp: var ShotImport; read: sink ShotLogJobResult; name, source: stri
   else:
     imp.staged.add Staged(read: read, name: name, source: source, access: access, held: held,
       answer: answer, calls: calls)
-  imp.startFirst(jobs)
+  imp.startFirst(jobs, pins)
 
-proc next(imp: var ShotImport; jobs: var Jobs) =
+proc next(imp: var ShotImport; jobs: var Jobs; pins: var seq[JobHeld]) =
   imp.staged.delete(0)
-  imp.startFirst(jobs)
+  imp.startFirst(jobs, pins)
 
 func givenAnswer*(name: string; missing: int; a: ShotImportAnswer): string =
   ## What Messages says when an import's own answer takes the question about `missing`
@@ -210,7 +218,8 @@ func givenAnswer*(name: string; missing: int; a: ShotImportAnswer): string =
     (if a == siaRemove: "removed with their results" else: "kept") &
     ", as the import asked."
 
-proc question(imp: var ShotImport; plan: ShotMergePlan; jobs: var Jobs; log: var MessageLog) =
+proc question(imp: var ShotImport; plan: ShotMergePlan; jobs: var Jobs; log: var MessageLog;
+    pins: var seq[JobHeld]) =
   ## Asks the user about `plan`'s missing times, and says so in Messages; an import with
   ## its own answer merges with it at once and says what it did.
   template s: untyped = imp.staged[0]
@@ -218,7 +227,7 @@ proc question(imp: var ShotImport; plan: ShotMergePlan; jobs: var Jobs; log: var
     let a = s.answer.get
     log.add(sevInfo, LogSource, givenAnswer(s.name, plan.missing.len, a))
     s.plan = plan
-    s.submit(jobs, merge = true, remove = a == siaRemove)
+    s.submit(jobs, pins, merge = true, remove = a == siaRemove)
     return
   inc imp.asks
   s.plan = plan
@@ -228,7 +237,8 @@ proc question(imp: var ShotImport; plan: ShotMergePlan; jobs: var Jobs; log: var
   log.add(sevWarning, LogSource, importQuestion(s.name, plan.missing.len) &
     " The import waits for the answer in the program's question.")
 
-proc tookReparse(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageLog) =
+proc tookReparse(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageLog;
+    pins: var seq[JobHeld]) =
   ## The accepted map was parsed. A time then plans; none refuses, and nothing is written.
   template s: untyped = imp.staged[0]
   let parsed = s.parsed
@@ -239,71 +249,73 @@ proc tookReparse(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var Mes
               else: "the shot log could not be read"
     why = why.strip(leading = false, chars = {'.'})
     log.add(sevError, LogSource, s.name & " was not imported: " & why & ".")
-    imp.next(jobs)
+    imp.next(jobs, pins)
     return
   if not mappedTime(parsed.result.map):
     log.add(sevError, LogSource, noTime(s.name))
-    imp.next(jobs)
+    imp.next(jobs, pins)
     return
   s.read = parsed.result
   s.parsed = nil
   s.step = isPlan
-  s.submit(jobs, merge = false)
+  s.submit(jobs, pins, merge = false)
 
 proc ended*(imp: var ShotImport; job: JobInfo; jobs: var Jobs; log: var MessageLog;
-    done: var seq[ShotImported]): bool =
+    done: var seq[ShotImported]; pins: var seq[JobHeld]): bool =
   ## Takes the end of `job` when it is one of the imports' asks; true then. A merge that
   ## committed is added to `done` and said in Messages; a refused or failed ask is said
-  ## and its import dropped.
+  ## and its import dropped. `pins` receives each job just asked, for the caller
+  ## to pin (`holdRef`).
   if imp.staged.len == 0 or imp.staged[0].job != job.id: return false
   result = true
   template s: untyped = imp.staged[0]
   s.job = NoJob
   if job.state == jsCancelled:
-    imp.next(jobs)
+    imp.next(jobs, pins)
   elif s.step == isReparse:
-    imp.tookReparse(job, jobs, log)
+    imp.tookReparse(job, jobs, log, pins)
   elif job.state != jsDone or s.sink == nil or not s.sink.ok:
     let why = if s.sink.why.len > 0: s.sink.why elif job.error.len > 0: job.error
               else: "the shot table could not be read"
     log.add(sevError, LogSource, s.name & " was not imported: " & why.strip(
       leading = false, chars = {'.'}) & ".")
-    imp.next(jobs)
+    imp.next(jobs, pins)
   elif s.step == isPlan:
     if s.sink.plan.missing.len == 0:
       s.plan = s.sink.plan
-      s.submit(jobs, merge = true)
+      s.submit(jobs, pins, merge = true)
     else:
-      imp.question(s.sink.plan, jobs, log)
+      imp.question(s.sink.plan, jobs, log, pins)
   else:
     let m = s.sink.merge
     if m.committed:
       log.add(sevInfo, LogSource, importSummary(s.name, m))
       done.add ShotImported(name: s.name, source: s.source, read: move s.read,
         left: m.duplicates)
-      imp.next(jobs)
+      imp.next(jobs, pins)
     elif m.plan.missing.len == 0:
       s.plan = m.plan
-      s.submit(jobs, merge = true)
+      s.submit(jobs, pins, merge = true)
     else:
       log.add(sevWarning, LogSource, "The shot table changed while " & s.name &
         " was being merged: nothing was written, and the question is asked again.")
-      imp.question(m.plan, jobs, log)
+      imp.question(m.plan, jobs, log, pins)
 
 proc answer*(imp: var ShotImport; asked: int; a: ShotImportAnswer; jobs: var Jobs;
-    log: var MessageLog): string =
+    log: var MessageLog; pins: var seq[JobHeld]): string =
   ## Takes the user's answer to question `asked`: Remove or Keep merges, Cancel drops the
   ## import and writes nothing. "" when taken; otherwise why it was not (no such
-  ## question is open).
+  ## question is open). `pins` receives a merge just asked, for the caller to pin
+  ## (`holdRef`).
   if imp.staged.len == 0 or imp.staged[0].step != isAsk or imp.staged[0].asked != asked:
     return "that shot-log question is not open"
   case a
   of siaCancel:
     log.add(sevInfo, LogSource, "The import of " & imp.staged[0].name &
       " was cancelled: the shot table was not changed.")
-    imp.next(jobs)
+    imp.next(jobs, pins)
   of siaRemove, siaKeep:
-    imp.staged[0].submit(jobs, merge = true, remove = a == siaRemove)
+    imp.staged[0].submit(jobs, pins, merge = true, remove = a == siaRemove)
   ""
 
 func question*(imp: ShotImport): ShotQuestion =
@@ -320,10 +332,11 @@ func mapping*(imp: ShotImport): MapOffer =
       log: s.read.log)
 
 proc acceptMap*(imp: var ShotImport; review: int; map: ShotLogMap; jobs: var Jobs;
-    log: var MessageLog): string =
+    log: var MessageLog; pins: var seq[JobHeld]): string =
   ## Accepts the map of review `review`. The same map, with a time, is planned; without
   ## one it is refused and nothing is written. A different map is parsed from the text
   ## already read, then planned or refused. "" when taken; otherwise why it was not.
+  ## `pins` receives each job just asked, for the caller to pin (`holdRef`).
   if imp.staged.len == 0 or imp.staged[0].step != isMap or imp.staged[0].review != review:
     return "that column map is not open"
   let fault = mapFault(map)
@@ -332,25 +345,28 @@ proc acceptMap*(imp: var ShotImport; review: int; map: ShotLogMap; jobs: var Job
   if map == s.read.map:
     if not mappedTime(map):
       log.add(sevError, LogSource, noTime(s.name))
-      imp.next(jobs)
+      imp.next(jobs, pins)
     else:
       s.step = isPlan
-      s.submit(jobs, merge = false)
+      s.submit(jobs, pins, merge = false)
     return ""
   s.parsed = ShotLogSink()
   s.step = isReparse
   s.job = jobs.submit(JobSpec(title: "Read " & s.name & " again", lane: jlBackground,
-    auto: true), reparseShotLog(s.read.text, map, s.parsed))
+    auto: true), reparseShotLog(s.read.text, map, addr s.parsed[]))
+  pins.add JobHeld(job: s.job, pin: s.parsed)
   ""
 
-proc cancelMap*(imp: var ShotImport; review: int; jobs: var Jobs; log: var MessageLog): string =
+proc cancelMap*(imp: var ShotImport; review: int; jobs: var Jobs; log: var MessageLog;
+    pins: var seq[JobHeld]): string =
   ## Discards the staged import of review `review`. Nothing is written. "" when taken;
-  ## otherwise why it was not (no such map is open).
+  ## otherwise why it was not (no such map is open). `pins` receives a job the next
+  ## import asks, for the caller to pin (`holdRef`).
   if imp.staged.len == 0 or imp.staged[0].step != isMap or imp.staged[0].review != review:
     return "that column map is not open"
   log.add(sevInfo, LogSource, "The import of " & imp.staged[0].name &
     " was cancelled: the shot table was not changed.")
-  imp.next(jobs)
+  imp.next(jobs, pins)
   ""
 
 func busy*(imp: ShotImport): bool {.inline.} =

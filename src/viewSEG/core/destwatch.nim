@@ -11,11 +11,14 @@
 
 import std/[options, os]
 import filesystem, jobs
+export jobs.JobHeld
 
 type
-  DestSink = ref object
-    ## Filled by the job when it ends; read once the job is done.
+  DestSinkObj {.acyclic.} = object of RootObj
+    ## Filled by the job when it ends; read once the job is done. The submitter keeps
+    ## it alive until that job's work is back (`holdRef`).
     taken: bool
+  DestSink = ref DestSinkObj
 
   DestWatch* = object
     key: string
@@ -24,12 +27,15 @@ type
     asked: bool ## a question was put for `key` and its answer is not in yet
     taken: bool
 
-proc lookWork(path: string; sink: DestSink): JobWork {.jobMaker: shares(sink).} =
+proc lookWork(path: string; sink: ptr DestSinkObj): JobWork {.jobMaker.} =
+  ## Whether a file or folder is at `path`, written into `sink` (not nil). The caller
+  ## keeps `sink` alive until the work is back (`holdRef`).
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     let found = fs.fileExists(path) or fs.dirExists(path)
     ctx.checkCancelled()
-    sink.taken = found
+    into.taken = found
 
 proc letGo(w: var DestWatch; jobs: Jobs) =
   ## Forgets the question in flight; its answer, if it ever comes, is dropped.
@@ -47,9 +53,10 @@ func exists*(w: DestWatch): bool {.inline.} =
   ## Whether a file or folder is at the destination: false while `pending`.
   w.taken and not w.asked
 
-proc follow*(w: var DestWatch; jobs: Jobs; dest, key: string) =
+proc follow*(w: var DestWatch; jobs: Jobs; dest, key: string): JobHeld =
   ## Call once per frame. `dest` is the path to look at, "" for none; `key`
-  ## changes whenever the answer must be asked for again.
+  ## changes whenever the answer must be asked for again. Returns the job just
+  ## asked, for the caller to pin (`holdRef`); `NoJob` when nothing was asked.
   if key != w.key:
     w.letGo(jobs)
     w.key = key
@@ -57,8 +64,9 @@ proc follow*(w: var DestWatch; jobs: Jobs; dest, key: string) =
     if dest.len > 0:
       w.sink = DestSink()
       w.job = jobs.submit(JobSpec(title: "Look at " & dest.extractFilename,
-        lane: jlInteractive, auto: true), lookWork(dest, w.sink))
+        lane: jlInteractive, auto: true), lookWork(dest, addr w.sink[]))
       w.asked = true
+      return JobHeld(job: w.job, pin: w.sink)
   elif w.asked:
     let info = jobs.info(w.job)
     if info.isNone:

@@ -140,7 +140,7 @@ proc runCut(jobs: Jobs; f: var SeismicFile; source, dest: string; shots: CutShot
     opts: CutOptions): Ran =
   let sink = CutSink()
   let id = jobs.submit(cutGatherSpec(source, dest),
-    cutGatherWork(addr f, source, dest, shots, opts, sink))
+    cutGatherWork(addr f, source, dest, shots, opts, addr sink[]))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
     "the cut did not finish"
   let info = jobs.info(id).get
@@ -566,7 +566,7 @@ proc main*() =
     let f = addr srcSame
     let id = jobs.submit(cutGatherSpec(same.path, dest), proc (ctx: JobContext) {.gcsafe.} =
       {.cast(gcsafe).}:
-        cutGather(ctx, f, same.path, dest, shots, opts, sink, report =
+        cutGather(ctx, f, same.path, dest, shots, opts, addr sink[], report =
           proc (done, total: int64): bool {.gcsafe.} =
             {.cast(gcsafe).}:
               inc calls
@@ -633,7 +633,7 @@ proc main*() =
       napMs.store 100
       let sink = CutSink()
       let id = jobs.submit(cutGatherSpec(same.path, dest),
-        cutGatherWork(addr srcSame, same.path, dest, shots, opts, sink))
+        cutGatherWork(addr srcSame, same.path, dest, shots, opts, addr sink[]))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}, limit),
         what & ": the job did not end"
       doAssert jobs.info(id).get.state == jsFailed, what & ": " & $jobs.info(id).get.state
@@ -665,7 +665,7 @@ proc main*() =
       let f = addr srcSame
       let id = jobs.submit(cutGatherSpec(same.path, dest), proc (ctx: JobContext) {.gcsafe.} =
         {.cast(gcsafe).}:
-          cutGather(ctx, f, same.path, dest, shots, opts, sink, report =
+          cutGather(ctx, f, same.path, dest, shots, opts, addr sink[], report =
             proc (done, total: int64): bool {.gcsafe.} =
               {.cast(gcsafe).}:
                 inc calls

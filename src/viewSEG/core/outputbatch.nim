@@ -862,7 +862,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
           int64(count) * BatchScale)
       {.cast(gcsafe).}:
         writeOutput(ctx, file, item.source, dest, opts, edits, guard,
-          outSink, report, signature, ruleKeys)
+          addr outSink[], report, signature, ruleKeys)
       var lines = itemLines
       for x in outSink.result.lines: lines.add x
       note(sink, item.relative, dest, boWritten, outSink.result.written,

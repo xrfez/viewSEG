@@ -253,7 +253,7 @@ const
       "table why left"),
     ("shottable.ShotStep",
       "shot column columnId before after beforeSort afterSort"),
-    ("shottable.ShotEditSink",
+    ("shottable.ShotEditSinkObj",
       "edited asked why"),
     ("shottable.CatalogueEdit",
       "why refused shot column before"),

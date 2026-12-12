@@ -58,7 +58,7 @@ proc runCut(jobs: Jobs; f: var SeismicFile; source, dest: string; opts: CutOptio
   let sink = CutSink()
   let sh = shotsInTime(logOf(two).rows)
   let id = jobs.submit(cutGatherSpec(source, dest),
-    cutGatherWork(addr f, source, dest, sh, opts, sink))
+    cutGatherWork(addr f, source, dest, sh, opts, addr sink[]))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
     "the slice did not finish"
   (jobs.info(id).get.state == jsDone, sink.result)

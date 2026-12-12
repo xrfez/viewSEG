@@ -35,7 +35,7 @@ proc runOne(source, dest: string; opts: OutputOptions): OutputResult =
   let jobs = initJobs()
   let sink = OutputSink()
   let id = jobs.submit(outputSpec(source, dest),
-    outputWork(addr file, source, dest, opts, FileEdits(), @[source], sink))
+    outputWork(addr file, source, dest, opts, FileEdits(), @[source], addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}), "the write did not finish"
   doAssert jobs.state(id) == jsDone, jobs.info(id).get.error & " / " & sink.result.reason
   file.close()

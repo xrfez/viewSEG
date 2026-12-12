@@ -193,6 +193,13 @@ type
   JobWork* = proc (ctx: JobContext) {.closure, gcsafe.}
     ## The work of a job, run on its lane's thread.
 
+  JobHeld* = object
+    ## A job just submitted and the object it was given by address. `job` is `NoJob`
+    ## and `pin` nil when nothing was submitted. The caller keeps `pin` alive until
+    ## that job's work is back (`holdRef`); `holdRef` of `NoJob` or nil holds nothing.
+    job*: JobId = NoJob
+    pin*: RootRef
+
   JobHook* = proc (id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].}
     ## Tests (`setJobHook`): called on the job's thread each time its work
     ## names a phase (`setPhase`, after the phase is listed; `back` false),

@@ -121,6 +121,10 @@ func commitJob*(j: JobCountsState): JobId {.inline.} =
   ## The commit or clear while it runs; `NoJob` otherwise.
   if j.commitOn: j.commitJob else: NoJob
 
+func commitPin*(j: JobCountsState): CountSink {.inline.} =
+  ## The sink the commit or clear fills, while one runs; nil otherwise.
+  if j.commitOn: j.commitSink else: nil
+
 func addJobCountsWhy*(inProject: bool; readOnlyWhy: string; writing, ready: bool): string =
   ## Why Add is dimmed, or "" when a press may ask. The button and a test share it.
   if not inProject: return "no project is open"
@@ -297,7 +301,7 @@ proc commitClear*(j: var JobCountsState; jobs: Jobs; access: RecordsAccess; held
   if prepared.why.len > 0: return prepared.why
   if access.isNone: return "the records database is not open"
   let sink = CountSink()
-  j.start(jobs, held, ClearJobCountsTitle, clearWork(prepared.clear, access, sink), sink,
+  j.start(jobs, held, ClearJobCountsTitle, clearWork(prepared.clear, access, addr sink[]), sink,
     clearing = true, setsKind = setKind)
 
 proc ended*(j: var JobCountsState; job: JobInfo; jobs: Jobs): string =

@@ -116,7 +116,7 @@ proc runWrite(file: var SeismicFile; source, dest: string; opts: OutputOptions;
   let jobs = initJobs()
   let sink = OutputSink()
   let id = jobs.submit(outputSpec(source, dest),
-    outputWork(addr file, source, dest, opts, edits, @[source], sink))
+    outputWork(addr file, source, dest, opts, edits, @[source], addr sink[]))
   doAssert waitUntil(state(jobs, id) in {jsDone, jsFailed, jsCancelled}),
     "the write did not finish: " & $state(jobs, id)
   let info = jobs.info(id).get
@@ -269,7 +269,7 @@ proc main*() =
         calls < 2
     let work = proc (ctx: JobContext) {.gcsafe.} =
       {.cast(gcsafe).}:
-        writeOutput(ctx, at, path, dest, opts, FileEdits(), @[path], sink, report)
+        writeOutput(ctx, at, path, dest, opts, FileEdits(), @[path], addr sink[], report)
     let jobs = initJobs()
     let id = jobs.submit(outputSpec(path, dest), work)
     doAssert waitUntil(state(jobs, id) in {jsDone, jsFailed, jsCancelled})

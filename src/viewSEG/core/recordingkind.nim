@@ -153,12 +153,14 @@ type
       ## (`cutcarry.carryHeaderBytes`); 0 when the cut builds its headers from keys
     forced*: bool ## `kind` was set by the user, not told from the file (`treatas.applied`)
 
-  RecordingSink* = ref object
-    ## Filled by `recordingFactsWork`; read it once the job has ended.
+  RecordingSinkObj* {.acyclic.} = object of RootObj
+    ## Filled by `recordingFactsWork`; read it once the job has ended. The submitter
+    ## keeps it alive until that job's work is back (`holdRef`).
     facts*: RecordingFacts
     ownKeys*: bool
       ## the keys the facts were made from are the file's own headers: no survey join or
       ## station move changed them
+  RecordingSink* = ref RecordingSinkObj
 
 proc planRecording*(file: ptr SeismicFile; source: string; dtMs: float64;
     reg: VendorRegistry; check: proc () {.gcsafe.} = nil): RecordingPlan =
@@ -479,14 +481,17 @@ func keysJoined(f: SeismicFile): bool =
     if groups.card > 0: return true
 
 proc recordingFactsWork*(file: ptr SeismicFile; source: string; dtMs: float64;
-    reg: VendorRegistry; sink: RecordingSink): JobWork {.jobMaker: shares(sink).} =
-  ## Describes `file` on a job thread (`file` stays open until the job ends).
-  ## `sink.facts` and `sink.ownKeys` are set when it finishes; a cancel leaves them unset.
+    reg: VendorRegistry; sink: ptr RecordingSinkObj): JobWork {.jobMaker.} =
+  ## Describes `file` on a job thread (`file` stays open until the job ends), into
+  ## `sink` (not nil). The caller keeps `sink` alive until the work is back
+  ## (`holdRef`). `sink.facts` and `sink.ownKeys` are set when it finishes; a cancel
+  ## leaves them unset.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       let plan = planRecording(file, source, dtMs, reg, proc () {.gcsafe.} =
         ctx.checkCancelled())
       ctx.checkCancelled()
-      sink.facts = describeRecording(plan)
-      sink.ownKeys = not keysJoined(file[])
-      sink.facts.carryHeaderBytes = carryHeaderBytes(file[], sink.facts.components)
+      into.facts = describeRecording(plan)
+      into.ownKeys = not keysJoined(file[])
+      into.facts.carryHeaderBytes = carryHeaderBytes(file[], into.facts.components)

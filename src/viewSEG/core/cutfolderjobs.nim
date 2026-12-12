@@ -291,7 +291,7 @@ proc sliceOne(ctx: JobContext; plan: FolderPlan; f: var FolderFile; shots: seq[S
       let report = proc (done, total: int64): bool {.gcsafe.} =
         ctx.progress(Unit * unit + (if total > 0: Unit * min(done, total) div total else: 0'i64),
           Unit * units)
-      cutGather(ctx, s.filePtr, f.path, f.dest, shotsInTime(shots), opts, sink, plan.others,
+      cutGather(ctx, s.filePtr, f.path, f.dest, shotsInTime(shots), opts, addr sink[], plan.others,
         report)
       f.written = true
       f.shotsWritten = sink.result.shotsWritten

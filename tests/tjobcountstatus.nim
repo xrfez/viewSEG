@@ -212,7 +212,7 @@ proc runEdit(path: string; edit: ShotEdit; src: ShotCallSource;
     proc (ctx: JobContext) {.gcsafe.} =
     while not gate[].load: sleep 1)
   let id = jobs.submit(editShotSpec(), editShotWork(RecordsAccess(link: th.link,
-    store: store), edit, result, src.reader))
+    store: store), edit, addr result[], src.reader))
   if meanwhile != nil: meanwhile()
   go.store true
   doAssert waitUntil(jobs.info(ahead).get.state in {jsDone, jsFailed, jsCancelled}) and

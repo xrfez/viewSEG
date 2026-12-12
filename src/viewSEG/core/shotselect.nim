@@ -41,9 +41,11 @@ type
     traces*: int ## the traces of the file
     unreadable*: bool ## the file has no stored keys: nothing was tried
 
-  ShotTraceSink* = ref object
-    ## Filled by the job that builds the map; read once it has ended.
+  ShotTraceSinkObj* {.acyclic.} = object of RootObj
+    ## Filled by the job that builds the map; read once it has ended. The submitter
+    ## keeps it alive until that job's work is back (`holdRef`).
     map*: ShotTraceMap
+  ShotTraceSink* = ref ShotTraceSinkObj
 
 func rowsAtPoint*(l: SurveyLayer; point: int; index: ref ShotIndex): seq[int] =
   ## Every row of the log taken at source point `point` of shot log layer `l`: with a station,

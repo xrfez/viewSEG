@@ -72,11 +72,13 @@ type
       ## how `before` and `after` sorted when the step was asked, so undo and redo
       ## write that key back and do not read the text with a later map
 
-  ShotEditSink* = ref object
-    ## Filled by an edit job; read once it has ended.
+  ShotEditSinkObj* {.acyclic.} = object of RootObj
+    ## Filled by an edit job; read once it has ended. The submitter keeps it alive
+    ## until that job's work is back (`holdRef`).
     edited*: ShotEdited
     asked*: bool ## the store answered
     why*: string ## the store's words when it refused
+  ShotEditSink* = ref ShotEditSinkObj
 
   StepKind = enum
     skEdit, skUndo, skRedo
@@ -302,33 +304,37 @@ proc loadShotTableSpec*(): JobSpec =
   ## A read of the whole shot table; it holds no file.
   JobSpec(title: "Read the shot table", lane: jlBackground, auto: true)
 
-proc loadShotTableWork*(access: RecordsAccess; sink: ShotTableSink): JobWork
-    {.jobMaker: shares(sink).} =
-  ## Asks `access.store` for its shot table and makes the view of it. Sends nothing
-  ## when cancelled before the ask. A refusal leaves `sink.table` nil and the
-  ## store's words in `sink.why`.
+proc loadShotTableWork*(access: RecordsAccess; sink: ptr ShotTableSinkObj): JobWork
+    {.jobMaker.} =
+  ## Asks `access.store` for its shot table and makes the view of it, into `sink`
+  ## (not nil). The caller keeps `sink` alive until the work is back (`holdRef`).
+  ## Sends nothing when cancelled before the ask. A refusal leaves `sink.table` nil
+  ## and the store's words in `sink.why`.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or access.isNone: return
     var answer = access.link.ask(shotsRequest(access.store), jobAskMs)
     if ctx.cancelled: return
     if answer.kind != akOk:
-      sink.why = if answer.why.len > 0: answer.why else: $answer.kind
+      into.why = if answer.why.len > 0: answer.why else: $answer.kind
       return
     var table: ref ShotTableView
     new table
     table[] = toShotTableView(move answer.shotTable)
-    sink.table = table
+    into.table = table
 
-proc loadShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess) =
+proc loadShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess): JobHeld =
   ## Reads the committed table again. While a load runs, one more is made after it
   ## ends, so the last change is always read. A table held for this run only is not
-  ## replaced by a read.
+  ## replaced by a read. Returns the job just asked, for the caller to pin
+  ## (`holdRef`); `NoJob` when nothing was asked.
   if access.isNone or t.session: return
   if t.job != NoJob:
     t.again = true
     return
   t.sink = ShotTableSink()
-  t.job = jobs.submit(loadShotTableSpec(), loadShotTableWork(access, t.sink))
+  t.job = jobs.submit(loadShotTableSpec(), loadShotTableWork(access, addr t.sink[]))
+  JobHeld(job: t.job, pin: t.sink)
 
 proc sessionTable(input: ShotInput; revision: int64; left: var seq[ShotDuplicate]):
     StoredShotTable =
@@ -402,7 +408,7 @@ proc forgetShotTable*(t: var ShotTable; jobs: Jobs) =
   t = ShotTable()
 
 proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsAccess;
-    log: var MessageLog): bool =
+    log: var MessageLog; pins: var seq[JobHeld]): bool =
   ## Whether `job` was the table's load, or a merge or clear given to `reloadAfter`.
   ## A new view replaces the one in force when its revision is not older
   ## (`revision` then tells it changed); a refusal is logged. A merge or clear that
@@ -412,7 +418,7 @@ proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsA
     t.after.delete(at)
     if job.state == jsDone:
       t.clearShotHistory()
-      t.loadShotTable(jobs, access)
+      pins.add t.loadShotTable(jobs, access)
     return true
   if t.job == NoJob or job.id != t.job: return false
   result = true
@@ -430,7 +436,7 @@ proc tookShotTable*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsA
     log.add(sevWarning, "shot log", "The shot table could not be read: " & sink.why & ".")
   if t.again:
     t.again = false
-    t.loadShotTable(jobs, access)
+    pins.add t.loadShotTable(jobs, access)
 
 func roleOf*(column: ShotColumn): ColumnRole =
   result = crText
@@ -633,12 +639,15 @@ proc editShotSpec*(): JobSpec =
   ## One cell edit of the shot table; it holds no file.
   JobSpec(title: "Edit the shot table", lane: jlInteractive, auto: true)
 
-proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ShotEditSink;
-    src = ShotCallReader()): JobWork {.jobMaker: shares(sink).} =
-  ## Asks `access.store` to write `edit`. Sends nothing when cancelled before the ask.
-  ## A status edit that moves a measured shot's counts is asked again with the shot's
-  ## calls, found here in `src` and placed on the stored grid by its survey join
-  ## (`callsWithFold`). The caller keeps what `src` reads alive until the job's work is back.
+proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ptr ShotEditSinkObj;
+    src = ShotCallReader()): JobWork {.jobMaker.} =
+  ## Asks `access.store` to write `edit`, into `sink` (not nil). The caller keeps
+  ## `sink` alive until the work is back (`holdRef`). Sends nothing when cancelled
+  ## before the ask. A status edit that moves a measured shot's counts is asked again
+  ## with the shot's calls, found here in `src` and placed on the stored grid by its
+  ## survey join (`callsWithFold`). The caller keeps what `src` reads alive until the
+  ## job's work is back.
+  let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or access.isNone: return
     var calls = ShotCallSet()
@@ -650,15 +659,15 @@ proc editShotWork*(access: RecordsAccess; edit: ShotEdit; sink: ShotEditSink;
         jobAskMs)
       asking = false
       if answer.kind != akOk:
-        sink.why = if answer.why.len > 0: answer.why else: $answer.kind
+        into.why = if answer.why.len > 0: answer.why else: $answer.kind
       elif answer.shotEdited.needCalls.len == 0:
-        sink.asked = true
-        sink.edited = answer.shotEdited
+        into.asked = true
+        into.edited = answer.shotEdited
       elif rounds < CallRounds and not ctx.cancelled:
         calls = callsWithFold(access, src, answer.shotEdited.needCalls, ctx)
         asking = true
       else:
-        sink.why = KeptChanging
+        into.why = KeptChanging
 
 proc storedSort(v: ShotTableView; shot: int64; column: ShotColumn): CellSort =
   ## The key stored with `column` of `shot`, or unknown when the shot has none.
@@ -673,7 +682,7 @@ proc storedSort(v: ShotTableView; shot: int64; column: ShotColumn): CellSort =
   v.sorts[row][col]
 
 proc submitStep(t: var ShotTable; jobs: Jobs; access: RecordsAccess; step: ShotStep;
-    text: string; kind: StepKind; map: ShotLogMap; calls: ShotCallSource) =
+    text: string; kind: StepKind; map: ShotLogMap; calls: ShotCallSource): JobHeld =
   t.editCalls = calls
   t.asking = step
   t.editKind = kind
@@ -684,11 +693,12 @@ proc submitStep(t: var ShotTable; jobs: Jobs; access: RecordsAccess; step: ShotS
     of skUndo: step.beforeSort
     of skEdit, skRedo: step.afterSort
   if kept.known: edit.sort = kept
-  t.editJob = jobs.submit(editShotSpec(), editShotWork(access, edit, t.editSink,
+  t.editJob = jobs.submit(editShotSpec(), editShotWork(access, edit, addr t.editSink[],
     t.editCalls.reader))
+  JobHeld(job: t.editJob, pin: t.editSink)
 
 proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: int64;
-    column: ShotColumn; before, after: string; map: ShotLogMap;
+    column: ShotColumn; before, after: string; map: ShotLogMap; held: var JobHeld;
     calls = ShotCallSource()): string =
   ## Writes `after` into `column` of `shot` through the store, `before` being the
   ## cell as shown. Returns why it was refused, "" when it was asked: the time's
@@ -696,7 +706,8 @@ proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: i
   ## or no project database. An edit that changes nothing is not written. `calls`
   ## is where the edit's worker finds the shot's calls, and the survey join that
   ## places them on the stored grid, when a status change moves its stored counts; it
-  ## is held here until the edit's work is back.
+  ## is held here until the edit's work is back. `held` is the job just asked, for
+  ## the caller to pin (`holdRef`); `NoJob` when nothing was asked.
   if roleOf(column) in {crTime, crGpsMicros}: return TimeNotEditable
   if '\n' in after or '\r' in after or '\t' in after: return CellBreak
   if t.session: return SessionNotEdited
@@ -705,29 +716,29 @@ proc editShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess; shot: i
   if before == after: return ""
   let beforeSort = if t.current == nil: CellSort() else: t.current[].storedSort(shot, column)
   let afterSort = cellSortKey(after, map.decimalComma, map.sentinels)
-  t.submitStep(jobs, access, ShotStep(shot: shot, column: column, before: before,
+  held = t.submitStep(jobs, access, ShotStep(shot: shot, column: column, before: before,
     after: after, beforeSort: beforeSort, afterSort: afterSort), after, skEdit, map, calls)
 
 proc undoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
-    map: ShotLogMap; calls = ShotCallSource()): string =
+    map: ShotLogMap; held: var JobHeld; calls = ShotCallSource()): string =
   ## Writes the last step's `before` back. Returns why it was refused, "" when it
-  ## was asked or there is nothing to undo. `calls` as `editShotTable`.
+  ## was asked or there is nothing to undo. `calls` and `held` as `editShotTable`.
   if t.session: return SessionNotEdited
   if t.editJob != NoJob: return EditBusy
   if access.isNone: return "The shot table is not open."
   if t.undo.len == 0: return ""
   let step = t.undo[^1]
-  t.submitStep(jobs, access, step, step.before, skUndo, map, calls)
+  held = t.submitStep(jobs, access, step, step.before, skUndo, map, calls)
 
 proc redoShotTable*(t: var ShotTable; jobs: Jobs; access: RecordsAccess;
-    map: ShotLogMap; calls = ShotCallSource()): string =
+    map: ShotLogMap; held: var JobHeld; calls = ShotCallSource()): string =
   ## Writes the last undone step's `after` again. As `undoShotTable`.
   if t.session: return SessionNotEdited
   if t.editJob != NoJob: return EditBusy
   if access.isNone: return "The shot table is not open."
   if t.redo.len == 0: return ""
   let step = t.redo[^1]
-  t.submitStep(jobs, access, step, step.after, skRedo, map, calls)
+  held = t.submitStep(jobs, access, step, step.after, skRedo, map, calls)
 
 proc push(s: var seq[ShotStep]; step: ShotStep) =
   if s.len >= ShotEditCap: s.delete(0)
@@ -748,7 +759,7 @@ proc keepStep(t: var ShotTable; step: ShotStep; columnId: int64) =
     t.undo.push step
 
 proc tookShotEdit*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsAccess;
-    log: var MessageLog): bool =
+    log: var MessageLog; pins: var seq[JobHeld]): bool =
   ## Whether `job` was the table's cell edit. A written step enters the history (an
   ## edit clears redo; undo moves it to redo, redo back) and the table is read
   ## again; a refusal or a shot no longer there is logged and changes no history.
@@ -764,7 +775,7 @@ proc tookShotEdit*(t: var ShotTable; job: JobInfo; jobs: Jobs; access: RecordsAc
     if why.len > 0: log.add(sevWarning, "shot log", "The cell was not changed: " & why & ".")
   elif not sink.edited.done:
     log.add(sevWarning, "shot log", NoShot)
-    t.loadShotTable(jobs, access)
+    pins.add t.loadShotTable(jobs, access)
   else:
     if t.editEra == t.era: t.keepStep(step, sink.edited.columnId)
-    t.loadShotTable(jobs, access)
+    pins.add t.loadShotTable(jobs, access)
