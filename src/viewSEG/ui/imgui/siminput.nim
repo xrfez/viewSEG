@@ -136,8 +136,8 @@ proc scrollWheel*(sim: var SimInput; w: ptr SDL_Window; at: Vec2; notches: float
     sideways = 0'f32) =
   ## Queues a turn of the mouse wheel by `notches` (up is positive) and
   ## sideways (right is positive) with the pointer at `at` (framebuffer pixels
-  ## from `w`'s top-left corner). The event carries no modifiers: SDL's
-  ## keyboard state, from the last `pressKey`, gives them.
+  ## from `w`'s top-left corner). The event carries no modifiers: the frame
+  ## that handles it reads those the last `pressKey` event left with the toolkit.
   let density = SDL_GetWindowPixelDensity(w)
   var ev: SDL_Event
   ev.wheel = SDL_MouseWheelEvent(type_field: SDL_EVENT_MOUSE_WHEEL, windowID: SDL_GetWindowID(w),
