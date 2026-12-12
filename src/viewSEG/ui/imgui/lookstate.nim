@@ -69,7 +69,8 @@ proc initLook*(choice: ThemeChoice; system: SystemTheme; selected, userThemeDir:
     assetDirs: openArray[string]; scale: float32): Look =
   ## The look at start: the theme files of `userThemeDir` (searched first) and
   ## of each asset folder's `themes/`, the fonts of each asset folder's
-  ## `fonts/`. Nothing is loaded until `setTheme`.
+  ## `fonts/`. The theme files are read here for the menu's list; no theme is
+  ## put in use and no font is loaded until `setTheme`.
   result = Look(choice: choice, system: system, selected: selected,
     themes: themeFiles(themeDirs(userThemeDir, assetDirs)), scale: scale)
   for d in assetDirs:
