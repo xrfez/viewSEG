@@ -2081,7 +2081,7 @@ proc run*(opts = RunOptions()): int =
       elif mainWindowEvent and event.type_field in [SDL_EVENT_WINDOW_MOVED.uint32,
           SDL_EVENT_WINDOW_RESIZED.uint32, SDL_EVENT_WINDOW_MAXIMIZED.uint32,
           SDL_EVENT_WINDOW_RESTORED.uint32]:
-        ui.layout.notePlaced()
+        ui.layout.notePlaced(true)
       elif event.type_field == SDL_EVENT_DROP_BEGIN.uint32:
         droppingAtStart = awaitingStart
         ui.dropped.setLen 0
@@ -2180,7 +2180,7 @@ proc run*(opts = RunOptions()): int =
       ui.onActions(actions)
       if ui.layout.placed:
         notePlacement(ui.window, ui.core)
-        ui.layout.clearPlaced()
+        ui.layout.notePlaced(false)
       ui.look.followSettings(ui.core)
       ui.followTitle()
       ui.layout.offScreenCheck(ui.window, ui.core)

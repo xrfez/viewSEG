@@ -47,14 +47,10 @@ func placed*(lay: LayoutFlow): bool {.inline.} =
   ## Whether the main window moved or changed size this frame.
   lay.placed
 
-proc notePlaced*(lay: var LayoutFlow; moved = true) =
-  ## The main window moved or changed size (`moved`), so its place is saved
-  ## after the frame. `moved` false records that it did not.
+proc notePlaced*(lay: var LayoutFlow; moved: bool) =
+  ## Records whether the main window moved or changed size this frame: when it
+  ## did, its place is saved after the frame; false once that is done.
   lay.placed = moved
-
-proc clearPlaced*(lay: var LayoutFlow) =
-  ## The main window's move this frame has been saved.
-  lay.placed = false
 
 proc clearDone*(lay: var LayoutFlow) =
   ## The default docking layout is built next frame, as at a first start.
