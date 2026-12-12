@@ -75,7 +75,7 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   placement, references,
   recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
-import layoutflow, lookstate, mainwindow, siminput, startup, trayflow
+import layoutflow, lookstate, mainwindow, siminput, notices, startup, trayflow
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
@@ -106,7 +106,6 @@ const
   projectDbsTitle = IconRecords & "  Project databases###projectdbs"
   projectTitle = IconProject & "  Project###project"
   newProjectTitle = IconProject & "  New project###newproject"
-  noticeSeconds = 5.0 ## how long a notice stays on screen
 
 var stopAsked: Atomic[bool] ## Ctrl+C was pressed in the console (`RunOptions.tray`)
 
@@ -156,8 +155,7 @@ type
     dropWindow: uint32                   ## the OS window the drag was last seen over
     dropPos: Vec2                        ## where in it, in its coordinates
     windows: WindowsUi                   ## which windows are shown (the Window menu)
-    noticed: int                         ## the core's notices taken so far (serials)
-    shownNotices: seq[(Notice, float64)] ## notices on screen, and since when
+    notices: Notices ## the notices of ended jobs on screen, kept by `notices`
     pick: Pick                           ## under the mouse in the plot last frame: the readout
     logView: LogView
     askSeen: string                      ## the newest ask the Messages window was shown for
@@ -1024,46 +1022,6 @@ proc drawDropHint(ui: Ui) =
     u32(ui.look.theme.roles[rlPopup]), igGetStyle().FrameRounding, 0)
   ImDrawList_AddText_Vec2(dl, at, u32(ui.look.theme.roles[rlText]), text.cstring, nil)
 
-proc drawNotices(ui: var Ui) =
-  ## The notices of background jobs that ended, each for `noticeSeconds`, in
-  ## the main window's bottom-right corner over the status bar; a click
-  ## brings the Jobs window forward.
-  for n in ui.core.notices:
-    if n.serial >= ui.noticed:
-      ui.shownNotices.add (n, igGetTime())
-      ui.noticed = n.serial + 1
-  var kept: seq[(Notice, float64)]
-  for x in ui.shownNotices:
-    if igGetTime() - x[1] < noticeSeconds: kept.add x
-  ui.shownNotices = kept
-  if kept.len == 0: return
-  let vp = igGetMainViewport()
-  let pad = igGetStyle().WindowPadding
-  igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x - pad.x,
-    y: vp.WorkPos.y + vp.WorkSize.y - pad.y), ImGui_Cond_Always.cint, ImVec2_c(x: 1, y: 1))
-  igSetNextWindowViewport(vp.ID)
-  igPushStyleColor_Vec4(ImGui_Col_WindowBg.cint, vec4(ui.look.theme.roles[rlPopup]))
-  const flags = ImGui_WindowFlags_NoDecoration.cint or ImGui_WindowFlags_AlwaysAutoResize.cint or
-    ImGui_WindowFlags_NoSavedSettings.cint or ImGui_WindowFlags_NoFocusOnAppearing.cint or
-    ImGui_WindowFlags_NoNav.cint or ImGui_WindowFlags_NoDocking.cint
-  if igBegin("##notices", nil, flags):
-    ui.marks.markWindow("notice")
-    for (n, _) in kept:
-      let level = levelOf(n.severity)
-      let icon = if level == mlError: IconError else: IconCheck
-      let colour = if level == mlError: ui.look.theme.roles[rlError]
-                   else: ui.look.theme.roles[rlInfo]
-      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(colour))
-      igTextUnformatted(icon.cstring, nil)
-      igPopStyleColor(1)
-      igSameLine(0, -1)
-      igTextUnformatted(n.text.cstring, nil)
-    if igIsWindowHovered(0) and igIsMouseClicked_Bool(ImGui_MouseButton_Left.cint, false):
-      ui.windows.bringForward(awJobs)
-      ui.shownNotices.setLen 0
-  igEnd()
-  igPopStyleColor(1)
-
 func shownSignatureFile(st: AppState): int =
   ## The session of the vibrator signature file the Seismic window shows; -1 for none.
   let i = st.shownFile(st.findPanel(MainPanel))
@@ -1538,7 +1496,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     if log.showPath.len > 0:
       ui.core.apply Command(kind: ckShowTrace, panel: MainPanel, path: log.showPath,
         traceIndex: log.showTrace, recordIndex: log.showRecord)
-  ui.drawNotices()
+  ui.notices.drawNotices(ui.core, ui.look.theme, ui.marks, ui.windows)
   when defined(imguiDemo):
     igShowDemoWindow(nil)
     ImPlot_ShowDemoWindow(nil)
