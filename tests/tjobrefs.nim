@@ -23,10 +23,11 @@
 ## give a heap-use-after-free on the job's thread (`finish` and `sessionTableWork`); the
 ## others end in the same assertion, since a cancelled listing or import, and a table job
 ## taken off the queue, write nothing.
-## A shot import's ask (`submit`) pins the staged file the ask reads. `ask_staged_held`
-## holds that ask at its phase, then Clear shot log drops the owner's staged file and the
-## job is let go. Seen to fail: that pin removed, "the state did not hold the staged file
-## while its ask read it".
+## A shot import's ask (`submit`) pins the staged file the ask reads, and the store sink
+## it fills. `ask_staged_held` holds that ask at its phase, then Clear shot log drops both
+## and the job is let go. Seen to fail: the staged pin removed, "the state did not hold
+## the staged file while its ask read it"; the sink pin removed, "the state did not hold
+## the ask's sink while it ran".
 ## The window's own listing (`submitList`) needs a display; `list_replaced` runs the same
 ## submit and pin.
 ## The Output window's run and name preview fill a sink the same way: `batch_replaced` (a
@@ -969,8 +970,8 @@ proc main*() =
     doAssert table.unique, "the state still holds the table's sink after its job"
 
   block ask_staged_held:
-    # a shot import's ask (`submit`): Clear shot log drops the staged file while the
-    # ask waits at its phase; the pin keeps it for the read that follows
+    # a shot import's ask (`submit`): Clear shot log drops the staged file and the
+    # ask's sink while the ask waits at its phase; the pins keep both
     var st = openState(config)
     defer: finish(st)
     st.apply Command(kind: ckNewProject, projectPath: root / "Ask")
@@ -989,14 +990,20 @@ proc main*() =
     doAssert st.shotImport.staged.len == 1 and st.shotImport.staged[0].read.staged != nil,
       "the ask has no staged file"
     var first = st.shotImport.staged[0].read.staged
+    var sink = st.shotImport.staged[0].sink
+    doAssert sink != nil, "the ask has no sink"
     st.apply Command(kind: ckClearShotLog)
     doAssert st.shotImport.staged.len == 0, "Clear shot log kept the import"
     let pinned = not first.unique
+    let sinkHeld = not sink.unique
     letGo(first)
+    letGo(sink)
     gate.open()
     doAssert st.settle(st.jobs.active.len == 0), "the cleared ask did not end"
     doAssert pinned, "the state did not hold the staged file while its ask read it"
+    doAssert sinkHeld, "the state did not hold the ask's sink while it ran"
     doAssert first.unique, "the state still holds the staged file after its ask"
+    doAssert sink.unique, "the state still holds the ask's sink after it"
 
   block write_owner_dropped:
     # a file written (`outputWork`): the owner drops its sink while the job writes
