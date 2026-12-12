@@ -9,7 +9,7 @@
 
 import imguin/cimgui
 import ../../core/state
-import chrome, focus, icons, marks, placement
+import focus, icons, marks, placement
 
 type
   ClearSurveyUi* = object
