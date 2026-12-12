@@ -50,6 +50,7 @@ import viewSEG/core/records/[schema, storeprotocol, travelnames]
 from viewSEG/core/projectjobs import ClosedMeanwhile, EarlierCloseEnded, importCloseAskMs
 from viewSEG/core/app/surveycount import writtenGeometry
 from viewSEG/core/diskio import statCopies
+from viewSEG/core/flows/base import diskIo
 from viewSEG/core/records/storethread import ask, isNone, jobAskMs, pauseGate, pauseHits,
   pauseRelease, send, walTruncates
 from viewSEG/core/records/storethread {.all.} import Queued, StoreLink, StoreObj

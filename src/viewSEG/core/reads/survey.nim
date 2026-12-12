@@ -34,6 +34,7 @@ import ../filekinds
 import ../sigtypes
 import ../app/gathersources
 import ../app/surveystate
+import ../app/crsstate
 import ../app/leaveask
 import ../app/gatheredits
 import ../records/travelnames
@@ -294,6 +295,17 @@ func addFolderRefusal*(state: AppState; path: string): string =
 func crsLocked*(state: AppState): bool =
   ## Whether the project's coordinate system is locked: a project is open and has a survey.
   state.inProject and state.project.doc.hasSurvey
+
+func mapCrs*(state: AppState): Option[CrsDef] =
+  ## The coordinate system the map is in: the project's when a project is open (none when it
+  ## names none), else the one chosen for this run; none when neither is set.
+  if state.project.dir.len > 0: state.project.doc.crs
+  else: state.crs.runCrs
+
+func importing*(state: AppState): bool {.inline.} =
+  ## Whether a survey import is under way: its match, or the loads of its
+  ## files onto the map.
+  state.survey.importing
 
 
 func clearSurveyRefusal*(state: AppState; origin: CommandOrigin): string =

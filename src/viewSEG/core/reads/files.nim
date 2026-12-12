@@ -141,6 +141,13 @@ func storeFor*(state: AppState; path: string): StoreId =
   ## writable project's own, or the user's).
   state.recordsStore
 
+func editsAt*(state: AppState; path: string): lent FileEdits =
+  ## The edits of the file at `path`; none when it has none. Not a copy
+  ## (`getOrDefault` copies the lists and the whole history).
+  if state.keyOf(path) in state.edits:
+    return state.edits[state.keyOf(path)]
+  state.noEdits
+
 const ImportReplaces* = ## What Import's confirmation says is replaced, after the
                         ## copy's date and size (`importQuestion`).
   "This computer's edits, kills and marks, Treat as choices, shot table, job counts, " &

@@ -169,7 +169,7 @@ import reads/panels as readPanels
 import reads/survey as readSurvey
 from reads/helpers import onTheMap, plural, usable
 from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, canonical,
-  checkingWords, copyAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
+  checkingWords, copyAt, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
   gatherEditsWait, nextRefView, pendingShotEdit, readAs, recordsWanted, seismicAt,
   shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf
 from reads/settings import holdsO, isMadeCopy, isMadeO, isMadePath, keepsX, madeIn, keeps,
@@ -187,9 +187,9 @@ from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilte
   breakFilterWords, chosenSignature, clearSurveyRefusal, copyKept, crsLocked, derivedCount,
   derivedFailed, derivedReceivers, derivedRuns, derivedShown, differingUnits, earlierCopy,
   earlierOf, ended, fileCrsLockedWords, fileNames, findBinary, findPattern, findText, followKey,
-  gatherSourcesOf, gatherSteps, gatherWrites, gathersBound, gridFolders,
+  gatherSourcesOf, gatherSteps, gatherWrites, gathersBound, gridFolders, importing,
   includesSubfolders, joinOptions, keptPatched, keysInMemory,
-  leaveAsking, madeRelations, madeView, madeWith, marksKey, missingMap,
+  leaveAsking, madeRelations, madeView, madeWith, mapCrs, marksKey, missingMap,
   missingWords, moveBasesOf, newerSameController, orphanText, pilotKey, pilotShownKey,
   placedAs, projectAuxMarks, qcRelations, qualityJoinKey, recordPanel, refsWritable, relationLayer,
   sameView, sensorUnitOf, shownDomain, shownDtMs, shownIntervalMs, shownLengthMs, shownPlace,
@@ -281,19 +281,24 @@ export readPanels.auxEmptyText, readFiles.gatherOf, readFiles.auxPositionOf,
 export spectrumAsked, shownKinds, filterReach
 export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, clearSurveyRefusal,
   derivedCount, derivedReceivers, derivedRuns, earlierOf, gatherSourcesOf, gatherSteps,
-  gatherWrites, gathersBound, gridFolders, includesSubfolders, joinOptions, keysInMemory,
-  leaveAsking, madeRelations, pilotShownKey, projectAuxMarks, qcRelations, qualityJoinKey,
+  gatherWrites, gathersBound, gridFolders, importing, includesSubfolders, joinOptions,
+  keysInMemory, leaveAsking, madeRelations, mapCrs, pilotShownKey, projectAuxMarks, qcRelations,
+  qualityJoinKey,
   relationLayer, shownDomain, shownIntervalMs, shownLengthMs, shownPlace, shownSpread, spreadAt,
   stationWords, surveyXSource, vendorGen
 export checkedOpen, defaultProjectDir, leaveRefusal, memoryList, namePatternCap, noNamePattern,
   noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf, ownPositionReads,
   ownPositionState, readOnlyWhy, relaunchBy, relaunchPreparation,
   relaunchProject, relaunchWanted, settingsGridFolder, vendorChoice, vendorLoad, writingWork
-export checkingWords, editsChecking, editsWriteWait, fileIdentifying,
+export checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
   gatherEditsWait, pendingShotEdit, shotTableState
 export breakOffsetUnit, breakUnitFromSurvey, headerMoveOffered, headerUnitsProblem,
   moveDistanceWords, stationMoveUnit
 export isMadePath
+# The shared writers of the flows. Passed on, by name, are only the three that modules
+# above this one call (`export base` would pass the module on too).
+import flows/base
+export base.report, base.holdGeometry, base.holdRef
 import std/importutils
 
 privateAccess(AppState)
@@ -375,22 +380,6 @@ type
     plots, spectra: seq[int] ## the ids of the windows of its traces
 
 
-  KeptFit* = enum
-    ## What one application of an edit did to one copy.
-    kfSame    ## the copy already was so
-    kfApplied ## the copy changed
-    kfAbsent  ## the entry the edit names is not in this copy
-
-  EditKept* = object
-    ## What applying an edit to the copy in effect, and again to the copy a
-    ## save writes, did. The second is never a copy of the first.
-    fit*: KeptFit
-    stored*: bool
-      ## the copy a save writes changed
-    agentEntry*: bool
-      ## that copy was not edited: the entry is only in effect
-
-
 proc addPanel*(state: var AppState; role = prSeismic): PanelId =
   ## Another trace panel, empty until a file is shown in it.
   result = PanelId(state.nextPanel)
@@ -434,18 +423,6 @@ const SaveRetry* = initDuration(seconds = 10)
 
 const SaveDelay* = initDuration(seconds = 1)
   ## settings are saved this long after their last change (and at shutdown)
-
-proc diskIo(state: var AppState): lent DiskIo =
-  ## The disk thread, started when first needed.
-  if state.disk.isNil: state.disk = newDiskIo(state.inbox.poster)
-  state.disk
-
-proc release(state: var AppState; s: sink Session) =
-  ## Lets go of `s`, which nothing reads any more: its file is closed on the
-  ## closer's thread, never on this one (a share may hold a close).
-  if s.isNil: return
-  if state.closer.isNil: state.closer = newCloser()
-  state.closer.drop(s)
 
 proc folderWatch(state: var AppState): lent FolderWatch =
   ## The folder's watch, started when first needed.
@@ -820,8 +797,6 @@ proc setCorrelateLimit*(state: var AppState; bytes: int64) =
   ## shows a view that correlates what is read. Starts at `MaxPrepareBytes`.
   state.correlateLimit = bytes
 
-const NoContent = ContentId(0)
-
 proc askFolderCopy(state: var AppState) =
   ## Asks the disk thread whether the project folder holds a records copy, and the local
   ## file's date. A look already waiting for this folder is replaced.
@@ -974,14 +949,6 @@ proc hashFile(state: var AppState; i: int) =
       lane: jlHashes), fullHashWork(r.path, FileIdentity(size: r.identity.size,
       quick: r.identity.quick), r.modified, state.inbox.poster))
     state.memoryWork.add r.hashJob
-
-proc sendRecords(state: var AppState; ops: seq[WriteOp]; kind: RecWriteKind;
-    content = NoContent; path = ""): RequestId =
-  ## Hands writes to the store thread, for the database of `path`'s records; what they come to
-  ## is taken in `takeRecords`.
-  result = state.records.send(writeRequest(state.storeFor(path), ops))
-  if result != NoRequest:
-    state.recRequests[uint64(result)] = RecWrite(kind: kind, content: content, path: path)
 
 proc makeContent(state: var AppState; i: int) =
   ## Makes the content of `remembered[i]`'s file (no remembered one is its own, `rsNew`) at
@@ -1231,8 +1198,6 @@ var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
 
 proc drainInbox*(state: var AppState): bool
 
-func importing*(state: AppState): bool {.inline.}
-
 const SurveyBusyWords = "Survey work is running: try again when it ends"
 
 func surveyBusy(state: AppState): bool =
@@ -1407,23 +1372,6 @@ const
     "receiver gather again when it is done"
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from"
-
-proc holdGeometry*(state: AppState; job: JobId; geometry: ref SurveyGeometry) =
-  ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
-  ## `ref` meanwhile (a layer unloaded, a survey cleared): a job given its address reads it in
-  ## place, and so shares no `ref` with this thread. Released when the job is seen
-  ## finished or cancelled, and, for one abandoned, when its work is back (`Jobs.workingOn`);
-  ## at the quit, kept to the end of the process. Nil holds nothing.
-  state.survey.holdGeometry(job, geometry)
-
-proc holdRef*(state: AppState; job: JobId; pin: RootRef) =
-  ## Keeps `pin` alive until `job` has ended, as `holdGeometry` keeps a geometry: a job given
-  ## its address (a window's sink, which the job fills, or its note) shares no `ref` with this
-  ## thread, so the window may let go of its own meanwhile (a cancel, a new answer asked for).
-  ## Released when the job is seen finished or cancelled, and, for one abandoned, when its
-  ## work is back (`Jobs.workingOn`); at the quit, kept to the end of the process. Nil holds
-  ## nothing.
-  state.survey.holdRef(job, pin)
 
 proc holdShotCalls(state: AppState; job: JobId; calls: ShotCallSource) =
   ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
@@ -1685,12 +1633,6 @@ proc chooseWaitingCrs*(state: var AppState; code: string) =
   ## `waitingForCrs`, one system for all (D331); they load together once it is looked up.
   state.crs.chooseWaiting(code, state.waitingForCrs, state.jobs, state.log, state.inbox)
 
-func mapCrs*(state: AppState): Option[CrsDef] =
-  ## The coordinate system the map is in: the project's when a project is open (none when it
-  ## names none), else the one chosen for this run; none when neither is set.
-  if state.project.dir.len > 0: state.project.doc.crs
-  else: state.crs.runCrs
-
 func crsSerial(state: AppState): int {.inline.} =
   state.crs.crsSerial
 
@@ -1737,11 +1679,6 @@ func surveyInEffect*(state: AppState): bool =
     return true
   for i in 0 ..< state.survey.layers.layers.len: # by index: `for l in` copies every layer
     if state.survey.layers.layers[i].origin == loSurveyFile: return true
-
-func importing*(state: AppState): bool {.inline.} =
-  ## Whether a survey import is under way: its match, or the loads of its
-  ## files onto the map.
-  state.survey.importing
 
 func indexCache*(state: AppState): lent string {.inline.} =
   ## The folder of parseSEG's index caches; "" for none.
@@ -2076,13 +2013,6 @@ proc editsRevision*(state: AppState): int =
   ## (`FileEdits.revision`), or an entry moved to another path or dropped. The UI thread's.
   state.editsMoved + shownChangesHere()
 
-func editsAt*(state: AppState; path: string): lent FileEdits =
-  ## The edits of the file at `path`; none when it has none. Not a copy
-  ## (`getOrDefault` copies the lists and the whole history).
-  if state.keyOf(path) in state.edits:
-    return state.edits[state.keyOf(path)]
-  state.noEdits
-
 type
   EditsSnapshot* = object
     ## A copy of the per-file edits, for a worker. `byKey` is `edits`;
@@ -2341,164 +2271,12 @@ proc mailbox(state: AppState): Poster =
   ## `{.all.}` to post as a reader would).
   state.inbox.poster
 
-proc report*(state: var AppState; severity: Severity; source, text: string) =
-  ## Adds a message to the log: for what the frontend itself has to say (a
-  ## dialog that could not be shown, a slow frame).
-  state.log.add(severity, source, text)
-
 # ---------------------------------------------------------------- helpers --
 
 
 proc enqueueMoves(state: var AppState; id: SessionId)
 proc dropMoveBases(state: var AppState; id: SessionId)
 proc putMoveBases(state: var AppState; id: SessionId; bases: seq[ReceiverBase])
-
-
-proc ignore(state: var AppState; cmd: Command; why: string) =
-  state.log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
-
-
-proc refuseBelowKeep(state: var AppState; cmd: Command): bool =
-  ## True when an agent below keep is ignored. A window, and an agent at keep
-  ## or write, proceeds. The command is not applied.
-  if cmd.origin == coWindow or state.agentLevel >= alKeep: return false
-  state.ignore(cmd, needsKeepWords(state.agentLevel))
-  true
-
-proc refuseLook(state: var AppState; cmd: Command): bool =
-  ## True when an agent at look is ignored. A window, and an agent at change
-  ## or above, proceeds.
-  if cmd.origin == coWindow or state.agentLevel >= alChange: return false
-  state.ignore(cmd, needsKeepWords(state.agentLevel))
-  true
-
-proc logProblems(state: var AppState; source: string; problems: openArray[string]) =
-  ## Logs `problems` as warnings, the first `MaxProblemLines` one by one and
-  ## a count of the rest (`addProblems`).
-  var notes: seq[Note]
-  notes.addProblems(problems)
-  for (severity, text) in notes: state.log.add(severity, source, text)
-
-
-proc refusedWrite(state: var AppState; cmd: Command; path: string): bool =
-  ## Says why `cmd` (an export) writes nothing to `path`, when it may not:
-  ## no file named, or a seismic file named.
-  result = true
-  if path.len == 0: state.ignore(cmd, "no file was named")
-  elif state.seismicAt(path):
-    state.ignore(cmd, path & " is a seismic file viewSEG has open or lists, and " &
-      "viewSEG never writes over one; choose another name")
-  else: result = false
-
-proc refusedExport(state: var AppState; cmd: Command): bool =
-  ## `refusedWrite` of the document `cmd` names.
-  state.refusedWrite(cmd, cmd.docPath)
-
-
-proc takeSettings(state: var AppState; s: sink Settings) =
-  ## Makes `s` the settings in effect, noting a change when it is one (as
-  ## saved: a value that is not a number equals itself).
-  if settingsDocument(s) != settingsDocument(state.settings):
-    state.settings = s
-    state.jobs.setItemThreads(state.settings.itemThreads)
-    inc state.settingsRev
-
-proc keepSettings(state: var AppState; s: sink Settings) =
-  ## Makes `s` the settings kept for the next run, saved `SaveDelay` later.
-  if settingsDocument(s) != settingsDocument(state.kept):
-    state.kept = s
-    inc state.keptRev
-    state.changedAt = getMonoTime()
-
-
-template commitKept(state: var AppState; origin: CommandOrigin; need: KeepNeed;
-    effect, saved: untyped) =
-  ## Edits what is in effect (`effect`). Edits what a save writes (`saved`)
-  ## only when `stores`. A keep or a write an agent may not store is marked,
-  ## so the command's result can say it was not kept. A picture kept later
-  ## uses the same two blocks.
-  effect
-  if stores(origin, need, state.agentLevel):
-    saved
-  elif origin != coWindow and need != knChange:
-    state.notKept = true
-
-const
-  KeptUndoCap = 32
-  AgentEntryWords = "not kept, because the entry is the agent's for this session"
-    ## said when an edit cannot apply to what a save writes
-
-func keptWhere(state: AppState; origin: CommandOrigin; outcome: EditKept): string =
-  if outcome.agentEntry: AgentEntryWords
-  elif not stores(origin, knKeep, state.agentLevel): "for this run only"
-  elif not state.inProject: "for this run only (no project is open)"
-  elif state.project.readOnly: "for this run only (the project is read-only)"
-  else: "in the project"
-
-proc applyEdit*[T](state: var AppState; origin: CommandOrigin; need: KeepNeed;
-    live: var T; kept: var T; split: bool;
-    edit: proc(value: var T): KeptFit): EditKept =
-  ## Applies `edit` to `live`, and again to `kept` when `stores` and `split`.
-  ## `kept` is never assigned from `live`. When `split` is false the two are
-  ## the same storage and `edit` runs once. A later site passes its own `edit`.
-  let storing = stores(origin, need, state.agentLevel)
-  if not split:
-    let fit = edit(live)
-    if not storing and origin != coWindow and need != knChange:
-      state.notKept = true
-    return EditKept(fit: fit, stored: storing and fit == kfApplied, agentEntry: false)
-  let onLive = edit(live)
-  if not storing:
-    if origin != coWindow and need != knChange:
-      state.notKept = true
-    return EditKept(fit: onLive, stored: false, agentEntry: false)
-  let onKept = edit(kept)
-  if onKept == kfAbsent:
-    if origin != coWindow and need != knChange:
-      state.notKept = true
-    EditKept(fit: kfAbsent, stored: false, agentEntry: true)
-  elif onKept == kfApplied:
-    EditKept(fit: kfApplied, stored: true, agentEntry: false)
-  else:
-    EditKept(fit: onLive, stored: false, agentEntry: false)
-
-proc editOverlay*[T](state: var AppState; origin: CommandOrigin; need: KeepNeed;
-    overlay: var Overlay[T]; document: var T;
-    edit: proc(value: var T): KeptFit): EditKept =
-  ## The edit on an overlay beside `document`. Below keep, only the overlay
-  ## changes. When the origin keeps, `edit` runs on the document too, and an
-  ## entry that is not there is left unwritten.
-  let storing = stores(origin, need, state.agentLevel)
-  if not storing and not overlay.on:
-    overlay = Overlay[T](on: true, value: document)
-  if overlay.on:
-    result = state.applyEdit(origin, need, overlay.value, document, true, edit)
-    if storing and not result.agentEntry and overlay.value == document:
-      overlay.on = false
-  else:
-    result = state.applyEdit(origin, need, document, document, false, edit)
-
-proc pushKept(state: var AppState; step: KeptStep) =
-  ## Remembers a window edit so undo can put both copies back.
-  state.keptRedo.setLen 0
-  state.keptUndo.add step
-  if state.keptUndo.len > KeptUndoCap: state.keptUndo.delete 0
-
-template change(state: var AppState; by: CommandOrigin; s, edit: untyped) =
-  ## Changes the settings by `edit`, made on `s`: those in effect, and,
-  ## when `keeps(by)`, those kept for the next run the same way. Every
-  ## change of the settings goes through here. `edit` runs on each copy in
-  ## turn, with the state as it was before, so it says what changes (a file
-  ## put first among the recent ones, the fields a window changed: `carried`
-  ## from `state.settings`), not what the settings become.
-  if keeps(by):
-    var s = state.kept
-    edit
-    state.keepSettings(s)
-  block:
-    var s = state.settings
-    edit
-    state.takeSettings(s)
 
 
 func templateTraces(state: AppState; k: int): (bool, seq[int], int) =
@@ -3175,12 +2953,6 @@ proc closeSession(state: var AppState; i: int; quiet = false; keepLayers = false
   if not keepLayers and not s.derived: state.openedBy.del s.path
   state.closing.add Pending(job: job, path: s.path, session: s, quiet: quiet)
   state.watchOpen()
-
-proc failed(state: var AppState; path: string) =
-  ## Notes that `path` of the file list could not be shown.
-  if path notin state.files.failed:
-    state.files.failed.add path
-    inc state.files.revision
 
 func plotsUse(state: AppState; file: SessionId): bool
 
@@ -7135,12 +6907,6 @@ proc dropShotLogs(state: var AppState) =
   state.dropShotLayers()
   if state.shotTable.session: state.dropShotTableView()
   inc state.shotLogsRev
-
-proc busyJobCounts(state: var AppState; cmd: Command): bool =
-  ## True when a job-count commit is running: `cmd` is ignored and not applied.
-  if not state.jobCounts.writing: return false
-  state.ignore(cmd, "job counts are being committed")
-  true
 
 proc holdShotWrites(state: AppState)
 
