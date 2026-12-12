@@ -138,7 +138,7 @@
     "content": [
       "# Package",
       "",
-      "version       = \"0.6.1\"",
+      "version       = \"0.6.2\"",
       "author        = \"Joshua Fenner\"",
       "description   = \"High-performance SEG-Y / SEG-D viewer built on parseSEG and processSEG\"",
       "license       = \"MIT\"",
