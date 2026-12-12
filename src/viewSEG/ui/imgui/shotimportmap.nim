@@ -1,4 +1,5 @@
 ## The column map of a menu shot-log import, before anything is written.
+## The question when that import's file lacks shots of the table is drawn here too.
 ##
 ## The Shot log window's Columns dialog is bound to a log already loaded, and its
 ## Apply checks that window's focus, which a modal does not have. This dialog is
@@ -297,3 +298,34 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
   marks.mark("shotlog.guess")
   tip("Fill the map from the header names and the first rows")
   igEndPopup()
+
+const ShotQuestionId = "Import shot log###shotlog.question"
+
+proc drawShotQuestion*(q: ShotQuestion; marks: var Marks): seq[Command] =
+  ## The question of a shot-log import whose file lacks shots of the table, open until
+  ## answered: Remove, Keep, or Cancel (or Escape), as `ckAnswerShotImport`. An import
+  ## an agent started is answered here too.
+  if q.asked == 0: return
+  if not igIsPopupOpen_Str(ShotQuestionId.cstring, 0):
+    igOpenPopup_Str(ShotQuestionId.cstring, 0)
+  centreModal(ShotQuestionId)
+  if igBeginPopupModal(ShotQuestionId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+    marks.markWindow("shotlog.question")
+    igTextWrapped("%s", importQuestion(q.name, q.missing).cstring)
+    igSeparator()
+    var answer = -1
+    if igButton("Remove", ImVec2_c(x: 0, y: 0)): answer = ord(siaRemove)
+    marks.mark("shotlog.question.remove")
+    igSameLine(0, -1)
+    if igButton("Keep", ImVec2_c(x: 0, y: 0)): answer = ord(siaKeep)
+    marks.mark("shotlog.question.keep")
+    igSameLine(0, -1)
+    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
+        false):
+      answer = ord(siaCancel)
+    marks.mark("shotlog.question.cancel")
+    if answer >= 0:
+      result.add Command(kind: ckAnswerShotImport, shotAsked: q.asked,
+        shotAnswer: ShotImportAnswer(answer))
+      igCloseCurrentPopup()
+    igEndPopup()

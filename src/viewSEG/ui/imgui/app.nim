@@ -53,7 +53,6 @@ import ../../core/[agentask, explain, filesystem, geometry, leapfile, pickstrip,
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
 import ../../core/app/relaunch
-from ../../core/app/shotimport import importQuestion
 import ../../platform/[diskspace, newcopy, paths, trayguard]
 import ../../remote/control
 import curveplot as curveplotui
@@ -646,37 +645,6 @@ proc drawAux(ui: var Ui) =
     ui.say(n, mlWarning)
   for c in aux.commands.mitems:
     ui.core.apply move c
-
-const ShotQuestionId = "Import shot log###shotlog.question"
-
-proc drawShotQuestion(q: ShotQuestion; marks: var Marks): seq[Command] =
-  ## The question of a shot-log import whose file lacks shots of the table, open until
-  ## answered: Remove, Keep, or Cancel (or Escape), as `ckAnswerShotImport`. An import
-  ## an agent started is answered here too.
-  if q.asked == 0: return
-  if not igIsPopupOpen_Str(ShotQuestionId.cstring, 0):
-    igOpenPopup_Str(ShotQuestionId.cstring, 0)
-  centreModal(ShotQuestionId)
-  if igBeginPopupModal(ShotQuestionId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
-    marks.markWindow("shotlog.question")
-    igTextWrapped("%s", importQuestion(q.name, q.missing).cstring)
-    igSeparator()
-    var answer = -1
-    if igButton("Remove", ImVec2_c(x: 0, y: 0)): answer = ord(siaRemove)
-    marks.mark("shotlog.question.remove")
-    igSameLine(0, -1)
-    if igButton("Keep", ImVec2_c(x: 0, y: 0)): answer = ord(siaKeep)
-    marks.mark("shotlog.question.keep")
-    igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
-        false):
-      answer = ord(siaCancel)
-    marks.mark("shotlog.question.cancel")
-    if answer >= 0:
-      result.add Command(kind: ckAnswerShotImport, shotAsked: q.asked,
-        shotAnswer: ShotImportAnswer(answer))
-      igCloseCurrentPopup()
-    igEndPopup()
 
 proc drawUi(ui: var Ui): set[MenuAction] =
   ui.marks.setLen 0
