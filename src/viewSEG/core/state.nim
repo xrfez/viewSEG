@@ -276,6 +276,8 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.offsetUnitInForce, readPanels.spreads, readPanels.shots, readPanels.recordQc,
   readPanels.firstBreaks, readPanels.breaksOn
 export readFiles.canonical, readFiles.treatOf, readFiles.treatPendingOf, readFiles.samePath
+# The trace rules in effect and a panel's kept effective edits, read by window and agent code
+# (ui/imgui/ruleswindow, tracepanel, remote/stateparts, agenttables among them).
 export readFiles.traceRules, readFiles.cachedEffective
 export readSettings.keeps, readSettings.stores
 export readPanels.auxEmptyText, readFiles.gatherOf, readFiles.auxPositionOf,
@@ -301,7 +303,9 @@ export isMadePath
 # agent code and core/agentask, among them ui/imgui/app, lookstate, crschooser and
 # remote/control), `holdGeometry` (core/qualityjobs and the tests that hold a survey for a
 # job) and `holdRef` (ui/imgui/vibfolderwindow, core/qualityjobs, core/reportrun and the
-# tests that pin a job's sink). `export base` would pass the whole module on too.
+# tests that pin a job's sink). `export base` would pass the whole module on too. The show
+# group (show, newSource, followAux, reader, templatePending) is not passed on: each was
+# private to this module.
 import flows/base
 export base.report, base.holdGeometry, base.holdRef
 # The survey's load side, by an alias: `survey` and `reads/survey` have its name. No name of
