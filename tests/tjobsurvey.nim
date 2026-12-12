@@ -68,6 +68,8 @@
 ## With a deadline, Quit left a held table clear pending.
 ## Keeping the old generated O across Update left its counts after regeneration stopped.
 ## An idle Jobs list let the test read preplot before a timed-out write committed.
+## Waiting only until Jobs was idle after an empty S import left the previous
+## sources: the fill's ask had timed out and the delete was still queued.
 ## Without filtering Update to changed copies, an S update refilled the empty R table.
 ## Without limiting O runs to their receiver, a shared gather number adds another
 ## receiver's shots to the union of overlapping and disjoint ranges.
@@ -121,6 +123,16 @@ proc cell(path, sql: string): int64 =
     seen = true)
   doAssert seen, sql
   n
+
+proc fenceStore(st: var AppState) =
+  let access = st.recordsAccess
+  let stored = access.link.ask(fenceRequest(access.store), int(Patience.inMilliseconds))
+  doAssert stored.kind == akOk, stored.why
+
+proc waitForQueuedFill(st: var AppState) =
+  if pauseHits.load > pauseRelease.load:
+    pauseRelease.store(pauseHits.load)
+  st.fenceStore()
 
 proc cellNull(path, sql: string): bool =
   var missing = false
@@ -675,6 +687,18 @@ proc main*() =
     doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1, "the new import did not write"
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
+    let savedDeadline = jobAskMs
+    pauseHits.store(0)
+    pauseRelease.store(0)
+    pauseGate = true
+    jobAskMs = 150
+    defer:
+      pauseRelease.store(1)
+      pauseGate = false
+      jobAskMs = savedDeadline
+    let access = st.recordsAccess
+    doAssert access.link.send(bulkWriteRequest(access.store, @[@[pauseOp(1)]])) != NoRequest
+    doAssert waitUntil(pauseHits.load == 1), "the store did not reach the pause"
     let empty = root / "empty.s"
     var headers = ""
     for line in lines(Land & ".s"):
@@ -686,8 +710,12 @@ proc main*() =
     doAssert st.joinReport.outcome == joNothing
     discard st.jobs.release(db)
     doAssert st.settle(st.jobs.active.len == 0)
+    let stale = cell(db, "SELECT count(*) FROM preplot_source")
+    doAssert stale == 1, "idle Jobs already saw the clear (" & $stale & ")"
+    st.waitForQueuedFill()
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96, "queued R import"
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0, "empty S import"
+    let cleared = cell(db, "SELECT count(*) FROM preplot_source")
+    doAssert cleared == 0, "empty S import left " & $cleared & " sources"
     st.flushFiles()
     discard st.shutdown()
     block:
