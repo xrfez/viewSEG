@@ -75,7 +75,7 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearjobcounts, clearshotlog, c
   placement, references,
   recordlist, reopendialog, shell, shotimportmap, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
-import layoutflow, lookstate, mainwindow, siminput, notices, startup, trayflow
+import dropzone, layoutflow, lookstate, mainwindow, siminput, notices, startup, trayflow
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
@@ -150,10 +150,7 @@ type
     spectra: SpectraUi                   ## the spectrum windows: the live panel, the FFT windows
     compare: CompareUi                   ## the compare window: two traces, A and B
     plotWins: PlotWindowsUi              ## the analysis windows (New plot)
-    dropped: seq[string]                 ## paths dropped on the window, until the drop ends
-    dropAt: float64                      ## when a drag was last seen over the window
-    dropWindow: uint32                   ## the OS window the drag was last seen over
-    dropPos: Vec2                        ## where in it, in its coordinates
+    drops: DropZone ## files dropped on the window, kept by `dropzone`
     windows: WindowsUi                   ## which windows are shown (the Window menu)
     notices: Notices ## the notices of ended jobs on screen, kept by `notices`
     pick: Pick                           ## under the mouse in the plot last frame: the readout
@@ -982,46 +979,6 @@ proc echoNewLog(ui: var Ui) =
       discard
   ui.echoed = ui.core.log.nextSerial
 
-proc drop(paths: var seq[string]; core: var AppState) =
-  ## Opens what was dropped on the window: one file is shown with its folder
-  ## listed; a folder, or several files, are listed and the first seismic
-  ## file is shown; survey files dropped are loaded into the survey. A single
-  ## dropped project opens as a project.
-  if paths.len > 0:
-    core.apply Command(kind: ckBrowse, paths: paths, showFirst: true, projectDrop: true)
-    paths.setLen 0
-
-proc dropOnMap(ui: var Ui) =
-  ## A drop that ended over the map window: its GeoTIFF files (`.tif`, `.tiff`) are added as
-  ## underlays and leave the drop; whatever else came is opened as a drop is anywhere else. A
-  ## drop anywhere else is left whole.
-  if ui.map.over(ui.dropWindow, ui.dropPos.x, ui.dropPos.y):
-    var rest: seq[string] = @[]
-    for p in ui.dropped:
-      if p.isGeoTiffName: ui.core.apply addUnderlayCommand(p)
-      else: rest.add p
-    ui.dropped = rest
-
-proc drawDropHint(ui: Ui) =
-  ## While files are dragged over the window: a frame and a line saying
-  ## what dropping them does.
-  if ui.dropAt <= 0 or igGetTime() - ui.dropAt > 0.5: return
-  let vp = igGetMainViewport()
-  let dl = igGetForegroundDrawList_ViewportPtr(vp)
-  let a = vp.WorkPos
-  let b = ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x, y: vp.WorkPos.y + vp.WorkSize.y)
-  ImDrawList_AddRectFilled(dl, a, b, u32(withAlpha(ui.look.theme.roles[rlAccent], 40)), 0, 0)
-  ImDrawList_AddRect(dl, a, b, u32(ui.look.theme.roles[rlAccent]), 0, 4, 0) # 4 pixels thick
-  let text = "Drop to open: a folder lists its files; a seismic file is shown, its folder " &
-    "listed; survey files (SPS, P1) are loaded into the survey"
-  let ts = igCalcTextSize(text.cstring, nil, false, -1)
-  let at = ImVec2_c(x: a.x + (vp.WorkSize.x - ts.x) / 2, y: a.y + (vp.WorkSize.y - ts.y) / 2)
-  let pad = igGetStyle().FramePadding
-  ImDrawList_AddRectFilled(dl, ImVec2_c(x: at.x - 2 * pad.x, y: at.y - 2 * pad.y),
-    ImVec2_c(x: at.x + ts.x + 2 * pad.x, y: at.y + ts.y + 2 * pad.y),
-    u32(ui.look.theme.roles[rlPopup]), igGetStyle().FrameRounding, 0)
-  ImDrawList_AddText_Vec2(dl, at, u32(ui.look.theme.roles[rlText]), text.cstring, nil)
-
 func shownSignatureFile(st: AppState): int =
   ## The session of the vibrator signature file the Seismic window shows; -1 for none.
   let i = st.shownFile(st.findPanel(MainPanel))
@@ -1468,7 +1425,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.windows.shortcutsOpen = ui.shortcuts.shown
     igMarkIniSettingsDirty_Nil()
   ui.layout.drawSaveLayout(ui.core, ui.marks, ui.look.theme)
-  ui.drawDropHint()
+  ui.drops.drawDropHint(ui.look.theme)
   if ui.windows.shows(awJobs):
     ui.windows.beforeDrawing(awJobs)
     var jobs = drawJobs(jobsTitle, ui.core, ui.look.theme, ui.marks)
@@ -1986,26 +1943,20 @@ proc run*(opts = RunOptions()): int =
         ui.layout.notePlaced(true)
       elif event.type_field == SDL_EVENT_DROP_BEGIN.uint32:
         droppingAtStart = awaitingStart
-        ui.dropped.setLen 0
-        ui.dropAt = igGetTime()
-        ui.dropWindow = 0
+        ui.drops.beginDrop()
       elif event.type_field == SDL_EVENT_DROP_POSITION.uint32:
-        ui.dropAt = igGetTime()
-        (ui.dropWindow, ui.dropPos) = (event.drop.windowID.uint32, vec2(event.drop.x,
-          event.drop.y))
+        ui.drops.dragOver(event.drop.windowID.uint32, vec2(event.drop.x, event.drop.y))
       elif event.type_field == SDL_EVENT_DROP_FILE.uint32:
-        if event.drop.data != nil: ui.dropped.add $event.drop.data
-        (ui.dropWindow, ui.dropPos) = (event.drop.windowID.uint32, vec2(event.drop.x,
-          event.drop.y))
+        ui.drops.addPath(event.drop.data, event.drop.windowID.uint32,
+          vec2(event.drop.x, event.drop.y))
       elif event.type_field == SDL_EVENT_DROP_COMPLETE.uint32:
-        ui.dropAt = 0
+        ui.drops.endDrop()
         droppingAtStart = false
         if awaitingStart:
-          startPaths.add ui.dropped
-          ui.dropped.setLen 0
+          startPaths.add ui.drops.takePaths()
         else:
-          ui.dropOnMap()
-          ui.dropped.drop(ui.core)
+          ui.drops.openOnMap(ui.map, ui.core)
+          ui.drops.open(ui.core)
       elif event.type_field == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED.uint32 and
           mainWindowEvent:
         let scale = windowScale(window)
