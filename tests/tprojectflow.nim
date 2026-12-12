@@ -26,6 +26,8 @@
 ## "the file was not matched to the project's survey"; with the survey made
 ## again from the copies instead of `survey.bin` at open, "the survey is not
 ## on the map: 0" (the copies' new store, not their layers).
+## Without the hold on the survey folder while the store's fault is still in place, a rebuild
+## that starts before the release fails, and "the survey was not rebuilt from its copies" fails.
 ## With the waiting-row check removed, waiting removal erased the finished New Project.
 ## With New Project offered removal in the window, its waiting row showed a trash button.
 ## Without the queue's waiting removal check, New Project did not stay queued.
@@ -689,6 +691,11 @@ proc main*() =
       let startup = st.jobs.list.filterIt(it.spec.title == "Open the startup project")[^1]
       releaseAll()
       let store = job / SurveyStoreName
+      # The rebuild writes into the survey folder before it opens the store's temporary
+      # file, so that write hangs until the store's fault is gone: the rebuild cannot
+      # meet the failing store.
+      let surveyDir = job / SurveyFolder
+      fault(surveyDir, fkHang, {foWrite})
       fault(store, fkFail, {foOpen})
       let before = st.log.nextSerial
       st.apply Command(kind: ckOpenProject, projectPath: job)
@@ -697,6 +704,7 @@ proc main*() =
           if "could not be read" in e.text and "made again" in e.text: return true
       doAssert waitUntil((discard st.drainInbox(); st.rebuilding()))
       release(store)
+      release(surveyDir)
       doAssert st.settle(st.inProject and st.project.survey == srLoaded and st.jobs.active.len == 0),
         "the survey was not rebuilt from its copies"
       let restored = st.jobs.list.filterIt(it.spec.title == "Load the project's survey")
