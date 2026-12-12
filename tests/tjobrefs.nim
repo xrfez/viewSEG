@@ -125,31 +125,30 @@ proc shareWork(into: ref int64): JobWork {.jobMaker: shares.} =
   ]
 
   # The makers whose work holds a `ref` the UI thread holds too (`{.jobMaker: shares.}`),
-  # with the inventory's row, or what the work holds when the inventory missed it (it
-  # was found by the compile check). Only shrinks: a maker leaves it when its work is
-  # given an address instead.
+  # with the types it holds. Only shrinks: a maker leaves it when its work is given an
+  # address instead.
   SharedRefRows = [
-    ("core/destwatch.nim", "lookWork", "1"),
-    ("core/app/shottable.nim", "loadShotTableWork", "5"),
-    ("core/app/shottable.nim", "editShotWork", "7"),
-    ("core/shotlogjobs.nim", "reparseShotLog", "9"),
-    ("core/app/shotimport.nim", "askWork", "10"),
-    ("core/shotselectjobs.nim", "traceMapWork", "11"),
-    ("core/app/jobcountcommit.nim", "clearWork", "12 (the records database's)"),
-    ("ui/imgui/outputwindow.nim", "listWork", "13"),
-    ("ui/imgui/outputwindow.nim", "refuseWork", "14"),
-    ("ui/imgui/outputwindow.nim", "importWork", "15"),
-    ("core/outputbatch.nim", "outputBatchWork", "16"),
-    ("core/namepreviewjobs.nim", "vendorPreviewWork", "17"),
-    ("ui/imgui/outputwindow.nim", "valuesWork", "18"),
-    ("ui/imgui/outputwindow.nim", "shownWork", "19"),
-    ("core/recordingkind.nim", "recordingFactsWork", "the state's recording sink"),
-    ("core/cutgatherjobs.nim", "cutGatherWork", "the state's slice sink"),
-    ("core/cutgatherjobs.nim", "countHeldWork", "the held count's cache"),
-    ("core/shotspsjobs.nim", "spsExportWork", "the state's SPS sink"),
-    ("core/outputjobs.nim", "outputWork", "submitted by tests only"),
-    ("core/app/jobcountcommit.nim", "addWork", "tests' asks: sink and closures"),
-    ("core/app/jobcountcommit.nim", "clearWork", "tests' asks: sink and closure"),
+    ("core/destwatch.nim", "lookWork", "DestSink"),
+    ("core/app/shottable.nim", "loadShotTableWork", "ShotTableSink"),
+    ("core/app/shottable.nim", "editShotWork", "ShotEditSink"),
+    ("core/shotlogjobs.nim", "reparseShotLog", "ShotLogSink"),
+    ("core/app/shotimport.nim", "askWork", "ref ShotInput, StoreSink"),
+    ("core/shotselectjobs.nim", "traceMapWork", "ref ShotIndex, ShotTraceSink"),
+    ("core/app/jobcountcommit.nim", "clearWork", "CountSink (the records database's clear)"),
+    ("ui/imgui/outputwindow.nim", "listWork", "ListNote"),
+    ("ui/imgui/outputwindow.nim", "refuseWork", "RefuseNote"),
+    ("ui/imgui/outputwindow.nim", "importWork", "ImportNote"),
+    ("core/outputbatch.nim", "outputBatchWork", "BatchSink"),
+    ("core/namepreviewjobs.nim", "vendorPreviewWork", "VendorPreview"),
+    ("ui/imgui/outputwindow.nim", "valuesWork", "ValuesNote"),
+    ("ui/imgui/outputwindow.nim", "shownWork", "ShownNote"),
+    ("core/recordingkind.nim", "recordingFactsWork", "RecordingSink"),
+    ("core/cutgatherjobs.nim", "cutGatherWork", "CutSink"),
+    ("core/cutgatherjobs.nim", "countHeldWork", "HeldCache"),
+    ("core/shotspsjobs.nim", "spsExportWork", "SpsSink"),
+    ("core/outputjobs.nim", "outputWork", "OutputSink"),
+    ("core/app/jobcountcommit.nim", "addWork", "CountSink, AddFeed, FileAsk"),
+    ("core/app/jobcountcommit.nim", "clearWork", "CountSink, ClearAsk"),
   ]
 
   # The makers that take a `ref` and give their work only its address

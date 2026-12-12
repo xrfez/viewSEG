@@ -563,6 +563,13 @@ so the wait the user notices is never behind a long job.
   `cancellable = false` (such as closing a file) can be reordered while queued if it
   is unordered. Before a job calls `commit`, its owner can still cancel it during
   teardown or replacement.
+- **What a job is given.** A job's work runs on its lane's thread and is dropped there, so
+  it holds no `ref` the UI thread also holds: it is given values and addresses, and the
+  submitter keeps what it gave by address (`holdRef`) until the work is back. Every proc
+  that makes a job's work carries `{.jobMaker.}` (`core/jobs`), which stops the build when
+  a parameter's type holds a `ref` or a closure; `tests/tjobrefs.nim` keeps every maker
+  under it and lists the makers that still take a `ref` (marked `takesRef` or `shares`),
+  lists that only shrink.
 - **Files.** A job does not start while a running job, or a job queued ahead of it in its
   lane, uses one of its files in a conflicting way: reading is shared, exclusive use is
   not. A job that must wait does not hold up the jobs behind it that need not.

@@ -66,7 +66,8 @@
 ## memory stays with it to the end of the process. The work runs on the
 ## lane's thread, which is marked as a worker (`core/threads`). The work
 ## closure is moved to that thread and destroyed there, so it must not share
-## a `ref` with the UI thread: move what it needs into it. Work that hands
+## a `ref` with the UI thread: it is given values and addresses, and the procs
+## that make it carry `jobMaker`, which refuses a `ref` parameter. Work that hands
 ## objects to the UI thread calls `clearCycleRoots` before it posts them; the
 ## runner calls it after every job (`core/threads`, "Handing objects to
 ## another thread").
