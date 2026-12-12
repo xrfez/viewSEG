@@ -1,7 +1,7 @@
 ## What the frontend does with an event: a menu action, a shell event (a file dialog's answer,
-## the system theme, the tray's menu), a quit, agent control turned on or off. Each routine
-## takes the frontend's `Ui` and turns the event into a command, a dialog or a change in one of
-## its window states.
+## the system theme, the tray's menu), a quit, agent control turned on or off. An event
+## routine takes the frontend's `Ui` and turns the event into a command, a dialog or a
+## change in one of its window states.
 
 import std/[math, os]
 import sdl3_nim
@@ -70,8 +70,9 @@ proc requestQuit*(ui: var Ui) =
 
 proc onShellEvent*(ui: var Ui; ev: ShellEvent) =
   ## Handles what the shell reported: the paths a file dialog chose (opened, imported or
-  ## remembered by the dialog's kind), a cancel, the system's theme changing, and the tray's
-  ## menu (show the main window, open a file, quit).
+  ## remembered by the dialog's kind), a cancel, `seDialogFailed` (clears findUnderlay when
+  ## that dialog was finding an underlay, and logs the dialog's error), the system's theme
+  ## changing, and the tray's menu (show the main window, open a file, quit).
   case ev.kind
   of sePathsChosen:
     let where = if ev.dialog.isFolderDialog: ev.paths[0] else: ev.paths[0].parentDir
