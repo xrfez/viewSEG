@@ -12,6 +12,11 @@
 ## swapped, "trace 2: best match 1.00 at +10.0 ms (arrives 10.0 ms after the
 ## reference)" was not in the note.
 ##
+## The words scan walks `core/references/` as well as the facade: with a string literal
+## naming a pilot added to `core/references/refmodel.nim`,
+## `no_pilot_for_a_reference_in_what_is_read` failed with
+## "core/references/refmodel.nim says pilot".
+##
 ## Seen to fail: with no refusal when none is chosen (`correlationBlock`
 ## returned no problem), `askPlot` indexed the archive at -1
 ## ("index -1 not in 0 .. 0"). With `followPlots` discarding a failed
@@ -528,7 +533,7 @@ proc main*() =
       "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
       "ui/imgui/plotwindows.nim", "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim",
       "ui/imgui/menus.nim"]
-    for folder in ["reads", "flows"]:
+    for folder in ["reads", "flows", "references"]:
       for path in walkDirRec(root / "src/viewSEG" / "core" / folder):
         if path.endsWith(".nim"):
           files.add path.relativePath(root / "src/viewSEG").replace('\\', '/')

@@ -128,6 +128,12 @@ position, and whether the project can be written.
 Plot and vibrator reads that call parseSEG's map readers stay in `core/stateplots.nim`:
 `core/reads/` is scanned as UI-thread code, and that scan forbids those calls.
 `core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
+
+`core/references.nim` is the reference archive's file and index code. Its values (the index
+entries, the requests and answers of a window's store, read and generate, and the lookups
+`findId` and `findName`) are in `core/references/refmodel.nim`, which `core/references`
+re-exports by name, so every importer names what it named before.
+
 `core/flows/` holds the writers that several parts of `core/state` share or that tie parts of
 the state together. A flow imports `core/appstate`, the reads, `core/app` and the modules
 below them, never `core/state`.
