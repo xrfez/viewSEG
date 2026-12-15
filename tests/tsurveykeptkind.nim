@@ -62,6 +62,9 @@
 ## Seen to fail with the earlier build that took every unread file's layer off: "the
 ## project's kept copy of it is still shown and used" was not said, and the map lost the
 ## six sources the store kept.
+## A selected source of the layer that leaves the map leaves the selection; seen to fail
+## without `forgetGoneLayers` in `relink`: "the selection kept a point of the layer that
+## went".
 ## With shots.sgy open and EPSG:2278 set, the mapped land.r deleted and imported before a
 ## SEG P1 file whose headers name no datum, land.r's failure is said and its layer goes
 ## (or its kept copy stays), though the placement stops the job before the join is planned.
@@ -714,6 +717,10 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
       else:
         doAssert st.settle(st.jobs.active.len == 0), st.story
       doAssert st.onMap(path).id == id, "the layer was gone before the import: " & st.story
+      st.apply Command(kind: ckSelectPoints, pointMode: smReplace,
+        points: @[PointRef(layer: SurveyLayerId(id), role: prSource, point: 0)])
+      doAssert st.selection.points.len == 1 and st.selection.pointAnchor.layer.int == id,
+        stage & ": the source was not selected"
       var files = @[JoinFile(path: path, kind: jkSps)]
       if beside >= 1: files.add JoinFile(path: other, kind: jkSps)
       if beside >= 2: files.add JoinFile(path: third, kind: jkSps)
@@ -735,6 +742,9 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
                    else: "its earlier points are no longer shown"
       doAssert st.onMap(path).id == 0, stage & ": the failed read left the previous display: " &
         st.story
+      doAssert st.selection.points.len == 0 and st.selection.pointKeys.len == 0 and
+        st.selection.pointAnchor.layer == NoSurveyLayer,
+        stage & ": the selection kept a point of the layer that went"
       doAssert not st.saidSince(logged, "Survey imported (land.s") and
         not st.saidSince(logged, "The survey (land.s"),
         "the unread file was imported or copied: " & st.story

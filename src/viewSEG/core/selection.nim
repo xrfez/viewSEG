@@ -185,6 +185,22 @@ proc clear*(s: var Selection) =
     inc s.revision
     inc s.selectedRevision
 
+proc forgetGoneLayers*(s: var Selection; layers: Survey) =
+  ## Drops the selected points of layers no longer in `layers`, and the point clicked
+  ## last when its layer went.
+  if s.pointAnchor.layer != NoSurveyLayer and layers.find(s.pointAnchor.layer) < 0:
+    s.pointAnchor = PointRef()
+    inc s.revision
+  var kept: seq[PointRef] = @[]
+  for p in s.points:
+    if layers.find(p.layer) >= 0: kept.add p
+  if kept.len < s.points.len:
+    s.pointKeys.clear()
+    for p in kept: s.pointKeys.incl p.key
+    s.points = move kept
+    inc s.revision
+    inc s.selectedRevision
+
 proc forget*(s: var Selection; file: SessionId; traces: Slice[int]) =
   ## Drops every mention of a closed file: its traces, its gather.
   var changed = false

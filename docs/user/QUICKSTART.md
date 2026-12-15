@@ -1940,7 +1940,8 @@ records just read. If a file cannot be read, Messages names it and says why. If 
 project keeps a copy of that file (it was imported before), the copy is still shown and
 used: the report counts its points, and the traces are matched again with them. If not,
 its earlier points are no longer shown. Either way the map then shows what a reopen of
-the project shows. The other readable files are still imported. If none can be read, the import
+the project shows. Points you selected on a layer that leaves the map are no longer
+selected. The other readable files are still imported. If none can be read, the import
 fails.
 A map that showed all it had shows the whole survey then. A map you zoomed in stays
 where it is. Wait for the protected steps of a project import to finish.

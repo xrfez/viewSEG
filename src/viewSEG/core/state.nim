@@ -2213,13 +2213,15 @@ func noTraceNote(state: AppState): string =
 proc relink(state: var AppState) =
   ## After every change: the hover's links found again once the survey has
   ## changed (a layer came or went: a survey file, an open file's
-  ## positions), and the note on them made again when what it says of may
-  ## have changed (the hover, the record shown, the survey).
+  ## positions), and the points selected of a layer that went dropped; the note on
+  ## them made again when what it says of may have changed (the hover, the record
+  ## shown, the survey).
   template sel: untyped = state.selection
   let now: Linked = (state.survey.layers.revision, sel.revision, state.survey.loading.len,
       sel.activeGather)
   if now == state.linked: return
   if state.survey.layers.revision != state.linked.survey:
+    sel.forgetGoneLayers(state.survey.layers)
     sel.setHoverAt(state.pointsOfTrace(sel.hover))
     var points: seq[PointRef]
     var traces: IntSet
