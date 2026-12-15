@@ -68,7 +68,7 @@
 ## `let` or `var` change fails the check. `index` prints an entry's own
 ## first and last line.
 
-import std/[algorithm, os, osproc, parseopt, sets, strutils, tables]
+import std/[algorithm, os, osproc, parseopt, sequtils, sets, strutils, tables]
 
 type
   Item* = object
@@ -660,7 +660,14 @@ type
   Added = object
     path: string
     item: Item
-    used: bool
+    owner: int = -1
+
+  Removal = object
+    path: string
+    item: Item
+    want: string
+    candidates: seq[int]
+    partner: int = -1
 
 proc splitArrow(body: string): tuple[left, right: string, ok: bool] =
   let at = body.find(" -> ")
@@ -985,10 +992,65 @@ proc checkKeywords(report: var CheckResult, repo, baseRev, headRev: string, pars
       keywordsInPlace(report, repo, baseRev, headRev, pair.newPath)
   keywordsMoved(report, repo, baseRev, headRev, parsed)
 
+proc assign(start: int, removals: var seq[Removal], added: var seq[Added]) =
+  # Search alternating edges to a free addition. Only then reassign the
+  # whole path, so a failed search leaves every earlier match intact.
+  var via = newSeqWith(added.len, -1)
+  var queue = @[start]
+  var pos = 0
+  while pos < queue.len:
+    let i = queue[pos]
+    inc pos
+    for j in removals[i].candidates:
+      if via[j] < 0:
+        via[j] = i
+        if added[j].owner < 0:
+          var dest = j
+          while dest >= 0:
+            let source = via[dest]
+            added[dest].owner = source
+            swap(dest, removals[source].partner)
+          return
+        queue.add added[j].owner
+
+proc matchMoves(removals: var seq[Removal], added: var seq[Added],
+    sources: OrderedTable[string, seq[string]], subs: seq[Sub]) =
+  # Reserve exact moves before looking for a changed item by name. A reserved
+  # move may still switch to another exact copy to make room for a match.
+  for exact in [true, false]:
+    for i, r in removals.mpairs:
+      if r.partner < 0:
+        let name = normIdent(applySubs(r.item.name, subs))
+        for j, ad in added:
+          if ad.path in sources[r.path]:
+            if exact:
+              if ad.item.text == r.want:
+                r.candidates.add j
+            elif ad.item.kind == r.item.kind and normIdent(ad.item.name) == name:
+              r.candidates.add j
+        assign(i, removals, added)
+
+proc reportMoves(report: var CheckResult, removals: seq[Removal], added: seq[Added]) =
+  for r in removals:
+    if r.partner < 0:
+      report.removed.add "removed " & r.item.name & " (" & r.path &
+        ") has no added item in a new file"
+    else:
+      let ad = added[r.partner]
+      if ad.item.text == r.want:
+        inc report.nMoved
+      else:
+        let diff = firstDiff(r.want, ad.item.text)
+        report.removed.add "removed " & r.item.name & " (" & r.path &
+          ") differs from " & ad.item.name & " (" & ad.path &
+          ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
+
 proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckResult =
   ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.
   ## `srcDir` (absolute, or relative to `repo`) is where check (d) looks for
   ## operator definitions. A missing revision or a bad map line raises `ValueError`.
+  ## Each removal can use only its source's destinations. Exact matches
+  ## take priority over same-name matches used to explain differences.
   ## Added items that no removed item matched are listed in `added` and do not
   ## fail the check. A `const`, `let` or `var` keyword change does.
   result = CheckResult(removed: @[], stayed: @[], added: @[], drift: @[], silenced: @[],
@@ -997,7 +1059,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
     userError("check needs a base revision")
   ensureRev(repo, baseRev)
   ensureRev(repo, headRev)
-  let parsed = parseMap(mapText)
+  var parsed = parseMap(mapText)
   if parsed.files.len == 0:
     userError("map has no file line")
   var dests: seq[string] = @[]
@@ -1006,6 +1068,12 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
     if pair.newPath notin dests:
       dests.add pair.newPath
     sources.mgetOrPut(pair.oldPath, @[]).add pair.newPath
+  # Canonical tie breaks for splits and shared destinations. Keep the
+  # original reporting order for independent one-to-one moves.
+  if sources.len < parsed.files.len or dests.len < parsed.files.len:
+    parsed.files.sort()
+    dests.sort()
+    sources.sort(proc(a, b: (string, seq[string])): int = cmp(a[0], b[0]))
   var added: seq[Added] = @[]
   for newPath in dests:
     let baseNew = itemsAt(repo, baseRev, newPath)
@@ -1015,14 +1083,14 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   var forwarders: HashSet[string]
   for name in parsed.forwarders:
     forwarders.incl normIdent(name)
-  for oldPath, own in sources:
+  var removals: seq[Removal] = @[]
+  for oldPath in sources.keys:
     let (_, found) = readAt(repo, baseRev, oldPath)
     if not found:
       userError("no " & oldPath & " at revision " & baseRev)
     let baseOld = itemsAt(repo, baseRev, oldPath)
     let headOld = itemsAt(repo, headRev, oldPath)
     let split = classify(baseOld, headOld)
-    var nMoved = 0
     var nStayed = 0
     for stayed in split.stayed:
       if stayed.oldItem.text != stayed.newItem.text:
@@ -1030,39 +1098,15 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
         let label = if normIdent(stayed.oldItem.name) in forwarders: "forwarder " else: "stayed "
         result.stayed.add label & stayed.oldItem.name & " (" & oldPath & ")\n" &
           unified(stayed.oldItem.text, stayed.newItem.text)
-    for removed in split.removed:
-      let want = applySubs(removed.text, parsed.subs)
-      var exact = -1
-      for i, ad in added:
-        if not ad.used and ad.path in own and ad.item.text == want:
-          exact = i
-          break
-      if exact >= 0:
-        added[exact].used = true
-        inc nMoved
-      else:
-        var cand = -1
-        let wantName = normIdent(applySubs(removed.name, parsed.subs))
-        for i, ad in added:
-          if not ad.used and ad.path in own and ad.item.kind == removed.kind and
-              normIdent(ad.item.name) == wantName:
-            cand = i
-            break
-        if cand < 0:
-          result.removed.add "removed " & removed.name & " (" & oldPath &
-            ") has no added item in a new file"
-        else:
-          added[cand].used = true
-          let diff = firstDiff(want, added[cand].item.text)
-          result.removed.add "removed " & removed.name & " (" & oldPath &
-            ") differs from " & added[cand].item.name & " (" & added[cand].path &
-            ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
+    for it in split.removed:
+      removals.add Removal(path: oldPath, item: it, want: applySubs(it.text, parsed.subs))
     for it in split.added:
       result.added.add formatNew(oldPath, it)
-    result.nMoved += nMoved
     result.nStayed += nStayed
+  matchMoves(removals, added, sources, parsed.subs)
+  reportMoves(result, removals, added)
   for ad in added:
-    if not ad.used:
+    if ad.owner < 0:
       result.added.add formatNew(ad.path, ad.item)
   result.nAdded = result.added.len
   result.nRemoved = result.removed.len

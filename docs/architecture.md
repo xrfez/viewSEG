@@ -240,6 +240,12 @@ Give each source and destination its own line, such as `file old.nim -> new.nim`
 Paths are relative to the repository root. The checker normalises them before grouping
 moves, so `new.nim` and `./new.nim` refer to the same file.
 
+Repeat a source to split it across files, or a destination to combine sources.
+Each removed item needs its own matching addition in one of its source's destinations.
+The checker assigns exact matches after applying the map's `sub` rules, then uses
+same-name matches to show what changed. A changed overload cannot claim an unchanged
+overload's place.
+
 ## Rules that keep the toolkit replaceable
 
 1. **No toolkit types outside `ui/`.** `core` and `view` use their own `Vec2`, `Rect`, `Rgba`

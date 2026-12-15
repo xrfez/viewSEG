@@ -45,6 +45,8 @@
 ## b.nim and c.nim, both passed and `removed` was empty.
 ## Without path normalisation, the same a.nim supplied both alphas, and two
 ## spellings of one.nim counted its removals twice.
+## Greedy matching stranded two.nim's alpha when one.nim took a.nim first.
+## Matching by name before reserving exact moves reported both f overloads.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -723,6 +725,14 @@ proc main*() =
     let (output, code) = runCheck(repo, sharedMap)
     doAssert code == 1, $code & "\n" & output
 
+    let reversed = """
+file two.nim -> a.nim
+file one.nim -> b.nim
+file one.nim -> a.nim
+"""
+    let (other, status) = runCheck(repo, reversed)
+    doAssert status == code and other == output, other
+
   block normalised_map_paths:
     let alpha = "proc alpha() = echo 1\n"
     let repo = filesRepo({"one.nim": alpha & "proc beta() = echo 2\n", "two.nim": alpha},
@@ -735,6 +745,35 @@ file one.nim -> b.nim
     doAssert code == 1 and "removed alpha (two.nim)" in output, output
     let (single, status) = runCheck(repo, split & "file ./one.nim -> a.nim\n")
     doAssert status == 0 and "summary: moved 2," in single, single
+
+  block split_overloads_reserve_exact:
+    let unchanged = "proc f(x: string) = echo x\n"
+    let repo = filesRepo({"one.nim": "proc f(x: int) = echo x\n" & unchanged},
+      {"one.nim": "", "a.nim": unchanged, "b.nim": "proc f(x: int) = echo x + 1\n"})
+    let (output, code) = runCheck(repo, """
+file one.nim -> a.nim
+file one.nim -> b.nim
+""")
+    doAssert code == 1 and output.count("removed f (one.nim)") == 1, output
+    doAssert "differs from f (b.nim)" in output and "summary: moved 1," in output, output
+
+  block shared_destination_assignment:
+    let alpha = "proc alpha() = echo 1\n"
+    let repo = filesRepo({"one.nim": alpha, "two.nim": alpha},
+      {"one.nim": "", "two.nim": "", "a.nim": alpha, "b.nim": alpha})
+    let split = """
+file one.nim -> a.nim
+file one.nim -> b.nim
+"""
+    let shared = "file two.nim -> a.nim\n"
+    for mapping in [split & shared, shared & split]:
+      let (output, code) = runCheck(repo, mapping)
+      doAssert code == 0 and "summary: moved 2," in output, output
+
+    writeFile(repo / "a.nim", "proc alpha() = echo 3\n")
+    writeFile(repo / "b.nim", "proc alpha() = echo 4\n")
+    let (changed, failure) = runCheck(repo, split & shared)
+    doAssert failure == 1 and changed.count("differs from alpha") == 2, changed
 
   block match_only_in_own_destinations:
     let repo = filesRepo(
