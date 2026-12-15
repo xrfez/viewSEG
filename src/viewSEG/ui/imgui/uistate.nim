@@ -1,7 +1,8 @@
 ## What the window frontend keeps between frames: `Ui`, one field for each window's own
 ## state and for each shared part, and the titles and IDs the windows are drawn under.
-## The fields are public: this module is imported only by the modules that wire the
-## frame together (`app`, `uievents` and `uicontent`; tests/tlayers.nim checks), and each
+## The fields are public: in the program this module is imported only by the modules that
+## wire the frame together (`app`, `uievents` and `uicontent`; tests/tlayers.nim checks; one
+## test, tests/tuiparts.nim, imports it to check the fields), and each
 ## part keeps its own fields private, so nothing inside a part is opened by it.
 
 import sdl3_nim
