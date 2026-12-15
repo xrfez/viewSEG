@@ -22,7 +22,7 @@ box says what failed, and the same text is saved as `startup-failure.log` in the
 folder (`viewSEG --paths` shows where it is).
 
 If viewSEG closes unexpectedly on Windows, check **Messages** when you reopen it.
-If the runtime saved an error, the warning shows its first line and the path to the
+If the runtime saved an error, the warning shows the line naming it and the path to the
 [crash file](../windows.md#crash-files) in the logs folder.
 
 Starting viewSEG while a copy that uses the same data folder is already running says that

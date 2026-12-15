@@ -6,7 +6,9 @@ import filesystem
 from log import sevWarning
 from persist import Note, SessionLogPrefix, SessionLogSuffix
 
-const KeptCrashes = 5
+const
+  KeptCrashes = 5
+  QuotedBytes = 4096 ## the end of a crash file read for its warning, where the error is
 
 var crashPath {.threadvar.}: string
 
@@ -18,18 +20,34 @@ proc writeDiagnostic*(text: string) {.raises: [].} =
     except IOError:
       discard
 
-proc firstLine(path: string): string =
-  # A release diagnostic fits in a few KiB. Never load an arbitrary file at startup.
+func errorLine(text: string): string =
+  ## The line of a crash file's `text` that names the failure. The runtime
+  ## writes the frames first and the error last: the line starting "Error:",
+  ## else a signal's ("SIGSEGV: ...") or "out of memory", else the last line
+  ## that is not blank.
+  var error, fault, last = ""
+  for line in text.splitLines:
+    if line.startsWith("Error:"):
+      error = line
+    elif line.startsWith("SIG") or line.startsWith("out of memory"):
+      fault = line
+    if not line.isEmptyOrWhitespace:
+      last = line
+  result = if error.len > 0: error elif fault.len > 0: fault else: last
+
+proc lastWords(path: string): string =
+  ## The failure the crash file at `path` names, read from its last
+  ## `QuotedBytes` only: an arbitrary file is never loaded at startup.
   var file: File
   if not fs.open(file, path):
     return "Could not read the crash file."
-  var text = newString(4096)
+  var text = newString(QuotedBytes)
   try:
+    file.setFilePos(max(0, fs.getFileSize(path) - QuotedBytes))
     text.setLen(fs.readBuffer(file, path, addr text[0], text.len))
   finally:
     fs.closeChecked(file, path)
-  for line in text.splitLines:
-    return line
+  errorLine(text)
 
 proc previousRun(dir: string): seq[Note] =
   result = @[]
@@ -56,7 +74,7 @@ proc previousRun(dir: string): seq[Note] =
   # A clean run has only a session log. An early failure can have only stderr.
   if latest in crashes and not latest.endsWith(".seen.crash"):
     let seen = latest.changeFileExt("seen.crash")
-    let line = firstLine(latest)
+    let line = lastWords(latest)
     if fs.moveNoReplace(latest, seen):
       result.add (sevWarning, "The last run ended unexpectedly. " & seen & " — " & line)
 

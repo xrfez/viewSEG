@@ -102,9 +102,11 @@ At startup viewSEG removes empty files left by interrupted runs and keeps the fi
 newest nonempty crash files, ordered by filename.
 
 If the last run left a nonempty crash file, **Messages** says once that the last
-run ended unexpectedly. The warning includes the first line of the error (up to
-4096 bytes) and the path of the file, now ending in `.seen.crash`. Open it for the
-remaining lines. A later clean run prevents an older failure from being reported.
+run ended unexpectedly. The warning quotes the line that names the error, read
+from the last 4096 bytes of the file: the runtime writes the frames first and the
+error last. It is the line starting `Error:`, else the signal line (`SIGSEGV: ...`)
+or `out of memory`, else the last line that is not blank. The warning also gives the
+path of the file, now ending in `.seen.crash`. Open it for the frames. A later clean run prevents an older failure from being reported.
 
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
 Messages entries throughout the run. The disk thread flushes each batch.

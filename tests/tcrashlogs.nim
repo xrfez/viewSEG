@@ -2,6 +2,9 @@
 ## the name filter an unrelated empty file was removed. Without pruning
 ## the sixth nonempty file survived.
 
+## Quoting the file's first line quoted a frame or "Traceback", not the error;
+## reading only its start missed the error of a file over the bound.
+
 ## Without checking the newest run an older crash was reported. Without
 ## remembering a warning, the same crash was reported twice. Ignoring an open
 ## failure lost its explanation. Ignoring a lost rename reported another file.
@@ -10,6 +13,20 @@ import std/[assertions, os, strutils, tempfiles]
 from viewSEG/core/log import sevWarning
 from viewSEG/core/persist import Note
 import viewSEG/core/[crashlogs, filesystem]
+
+const
+  ReleaseException = "app.nim(1160)            runWindow\n" &
+    "Error: unhandled exception: forced frame failure [ValueError]\n"
+    ## A release build: the raising frame, then the error.
+  CheckedException = "Traceback (most recent call last)\r\n" &
+    "viewSEG.nim(312)         viewSEG\r\n" &
+    "app.nim(1160)            runWindow\r\n" &
+    "Error: unhandled exception: index 3 not in 0 .. 2 [IndexDefect]\r\n"
+    ## A checked build (stack and line traces on), as the Windows runtime writes it.
+  CheckedFault = "Traceback (most recent call last)\r\n" &
+    "viewSEG.nim(312)         viewSEG\r\n" &
+    "app.nim                  runWindow\r\n" &
+    "SIGSEGV: Illegal storage access. (Attempt to read from nil?)\r\n"
 
 proc failOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foOpen: raise newException(OSError, "read denied")
@@ -53,15 +70,16 @@ proc main*() =
   block warning:
     let previous = dir / "viewSEG-20261214-100000-13"
     writeFile(previous & ".log", "normal messages")
-    writeFile(previous & ".crash", "a failure here\r\nsecond line\n")
+    writeFile(previous & ".crash", ReleaseException)
     let notes = start(session)
     doAssert notes.len == 1, "missing warning"
     doAssert notes[0].severity == sevWarning
     let text = notes[0].text
     let kept = previous & ".seen.crash"
     doAssert "last run ended unexpectedly" in text and kept in text, text
-    doAssert "a failure here" in text and "second line" notin text and '\r' notin text, text
-    doAssert readFile(kept) == "a failure here\r\nsecond line\n"
+    doAssert text.endsWith(" — Error: unhandled exception: forced frame failure [ValueError]"),
+      "quoted the frame, not the error: " & text
+    doAssert readFile(kept) == ReleaseException
     doAssert start(session).len == 0, "warning repeated"
     writeFile(dir / "viewSEG-20261214-100001-13.crash", "out of memory")
     let early = start(session)
@@ -81,6 +99,31 @@ proc main*() =
     defer: setFsHook(nil)
     doAssert start(session).len == 0, "reported another file"
     doAssert readFile(previous & ".seen.crash") == "already claimed"
+
+  block errorLine:
+    # What the runtime writes: the frames first, the error last.
+    for (name, written, quoted) in [
+        ("100201", CheckedException, "Error: unhandled exception: index 3 not in 0 .. 2 " &
+          "[IndexDefect]"),
+        ("100202", CheckedFault, "SIGSEGV: Illegal storage access. (Attempt to read from nil?)"),
+        ("100203", "app.nim(1160)            runWindow\r\nout of memory\r\n", "out of memory"),
+        ("100204", "app.nim(1160)            runWindow\nlast words\n\n  \n", "last words"),
+        ("100205", repeat("frames.nim(1)            frame\n", 300) & ReleaseException,
+          "Error: unhandled exception: forced frame failure [ValueError]"),
+        ("100206", ReleaseException & "SIGABRT: Abnormal termination.\nviewSEG: late\n",
+          "Error: unhandled exception: forced frame failure [ValueError]"),
+        ("100207", CheckedFault & "viewSEG: late\n",
+          "SIGSEGV: Illegal storage access. (Attempt to read from nil?)")]:
+      writeFile(dir / ("viewSEG-20261214-" & name & "-13.crash"), written)
+      let notes = start(session)
+      doAssert notes.len == 1 and notes[0].text.endsWith(" — " & quoted), name & ": " & $notes
+
+  block longFile:
+    # A file far over the bound is read from its end only, and the quote stays short.
+    writeFile(dir / "viewSEG-20261214-100208-13.crash", ReleaseException & repeat('x', 100_000))
+    let notes = start(session)
+    doAssert notes.len == 1 and notes[0].text.len < 4096 + 200, "unbounded quote"
+    doAssert notes[0].text.endsWith(repeat('x', 64)), notes[0].text[^80..^1]
 
 when isMainModule:
   main()
