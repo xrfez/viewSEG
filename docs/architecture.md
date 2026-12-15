@@ -1000,6 +1000,8 @@ scope. The per-file result contains sparse 64-bit bin counts and diagnostics.
 text of a typed field. `cellnumbers` reads a cell's number with guards (whole numbers, floats,
 seconds as exact microseconds, the missing-value words) and converts GPS to UTC microseconds.
 `fieldscan` bounds the fields of a line (quotes, delimiters) and decodes a field's slice.
+`headers` recognizes a header name's role (aliases, GPS, UTC, feet, split time), makes unique column
+names and fits a header's fields to the data columns.
 `timeguess` infers a time column's form from sampled cells (the date-time pattern they share, and
 whether plain numbers read as GPS or Unix seconds or microseconds).
 `core/shotlog` re-exports every public name of the modules, so importers name what they always did, and
