@@ -8,7 +8,8 @@
 ## Under xvfb there is no window manager, so focus events never come; the test asserts on
 ## what causes them instead: every viewport window created for a menu, popup or tooltip
 ## (Dear ImGui's NoFocusOnAppearing and NoFocusOnClick flags) must carry
-## SDL_WINDOW_NOT_FOCUSABLE and stay undecorated. The main window's focus-lost count is printed but not asserted:
+## SDL_WINDOW_NOT_FOCUSABLE and stay undecorated. The test prints the main window's focus-lost
+## count without asserting it:
 ## the X server of xvfb has no window manager and moves the focus to whichever window the
 ## pointer enters, focusable or not, so it counts a loss that a real desktop does not.
 ##
@@ -17,7 +18,7 @@
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
-import std/[monotimes, options, os, strutils, times]
+import std/[assertions, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, state]
 import viewSEG/view/plotink
 import viewSEG/ui/imgui/app
