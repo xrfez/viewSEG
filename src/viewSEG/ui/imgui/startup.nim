@@ -80,7 +80,7 @@ proc startSession*(persist: bool; logDir: Option[string]; ctx: Option[PathContex
     SessionStart =
   ## For a persistent run, the session log's path in `logDir`, else in the log
   ## folder of `ctx` (the running program's by default). A persistent Windows
-  ## run also reserves an otherwise absent stderr for Nim's fatal diagnostics
+  ## run without stderr also opens a file for Nim's fatal diagnostics
   ## (`startCrashLog`) and notes the previous run's crash. Only `finishCrashLog`,
   ## after a normal return, removes this run's crash file. A temporary run
   ## gets neither and does not look at the log folder.

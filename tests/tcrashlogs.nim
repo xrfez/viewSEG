@@ -9,7 +9,7 @@
 ## remembering a warning, the same crash was reported twice. Ignoring an open
 ## failure lost its explanation. Marking the crash seen by renaming it at start
 ## lost the warning of a start that returned before its window opened.
-## A failed frame capture wrote to stderr directly, into an open crash file.
+## A failed frame capture wrote to stderr directly, bypassing writeDiagnostic.
 
 import std/[assertions, os, strutils, tempfiles]
 from viewSEG/core/log import sevWarning
@@ -35,7 +35,7 @@ proc failOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
 
 proc start(session: string): seq[Note] =
   ## A start that returns before its window opens: it writes no session log.
-  result = startCrashLog(session, proc (path: string): bool {.nimcall.} = false)
+  result = startCrashLog(session, proc (path: string): CloseCrash {.nimcall.} = nil)
   finishCrashLog()
 
 proc opened(session: string): seq[Note] =
@@ -122,7 +122,7 @@ proc main*() =
 
   block oneWriter:
     # The window run's modules write to stderr only through `writeDiagnostic`,
-    # which stays out of an open crash file.
+    # which is silent while the main thread has a crash file open.
     let src = currentSourcePath().parentDir.parentDir / "src" / "viewSEG"
     var direct: seq[string] = @[]
     for part in ["core", "platform", "ui", "view"]:

@@ -1,7 +1,5 @@
-## Crash files beside the session logs. While one is open on stderr, the
-## runtime writes its fatal diagnostics there and `writeDiagnostic` on the main
-## thread writes nothing. The main thread owns the redirect from startup until
-## normal return.
+## Crash files beside the session logs. The main thread owns the platform's
+## fatal error reporting from startup until normal return.
 
 import std/[algorithm, os, strutils]
 import filesystem
@@ -12,13 +10,17 @@ const
   KeptCrashes = 5
   QuotedBytes = 4096 ## the end of a crash file read for its warning, where the error is
 
-var crashPath {.threadvar.}: string
+type CloseCrash* = proc () {.nimcall, raises: [].}
+  ## Restores the runtime hooks and closes this run's crash file.
+
+var
+  crashPath {.threadvar.}: string
+  closeCrash {.threadvar.}: CloseCrash
 
 proc writeDiagnostic*(text: string) {.raises: [].} =
   ## Writes `text` as a line on stderr, after "viewSEG: ", unless this thread
-  ## opened a crash file on stderr (`startCrashLog`): then it writes nothing.
-  ## A call from another thread does not see that file and writes the line
-  ## into it, where it stays if the run then dies. A failed write is ignored.
+  ## opened a crash file (`startCrashLog`). Other threads still try stderr.
+  ## A failed write is ignored. Ordinary diagnostics never use the crash file.
   if crashPath.len == 0:
     try:
       stderr.writeLine "viewSEG: ", text
@@ -84,13 +86,15 @@ proc previousRun(dir: string): seq[Note] =
     result.add (sevWarning, "The last run ended unexpectedly. " & latest & " — " &
       lastWords(latest))
 
-proc startCrashLog*(session: string; redirect: proc (path: string): bool {.nimcall.}): seq[Note] =
+proc startCrashLog*(session: string;
+    redirect: proc (path: string): CloseCrash {.nimcall.}): seq[Note] =
   ## Before starting the window, keep the newest five nonempty crash files and
   ## return a warning when the latest run left one: the newest session log or
   ## crash file in the folder names that run. The warning is said until a
   ## start writes its session log `session`, which it does after reporting it.
   ## Offer this session's crash file to the platform even if a previous file
-  ## could not be read.
+  ## could not be read. `redirect` returns a cleanup procedure on success
+  ## and nil when the platform leaves its error reporting unchanged.
   result = @[]
   let dir = session.parentDir
   try:
@@ -99,12 +103,16 @@ proc startCrashLog*(session: string; redirect: proc (path: string): bool {.nimca
   except OSError, IOError:
     discard
   let path = session.changeFileExt("crash")
-  if redirect(path):
+  let close = redirect(path)
+  if close != nil:
     crashPath = path
+    closeCrash = close
 
 proc finishCrashLog*() =
-  ## Called only after a normal return, never during exception unwinding.
+  ## Restores error reporting and removes the file after a normal return.
+  ## Never call during exception unwinding.
   if crashPath.len > 0:
-    stderr.close()
+    closeCrash()
+    closeCrash = nil
     discard fs.tryRemoveFile(crashPath)
     crashPath = ""
