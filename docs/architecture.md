@@ -248,6 +248,10 @@ overload's place. The checker compares keywords once per matched pair. Moving
 a declaration between `const`, `let` and `var`, or changing `proc` to `func` or vice
 versa, fails the check.
 
+An extra copy of a moved item in any of its mapped destinations fails the check.
+Look for `surplus copy of` followed by the item name, file and line. Other unmatched
+additions are printed under `new` for inspection.
+
 ## Rules that keep the toolkit replaceable
 
 1. **No toolkit types outside `ui/`.** `core` and `view` use their own `Vec2`, `Rect`, `Rgba`

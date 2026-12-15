@@ -52,6 +52,7 @@
 ## A proc moved as a func was shown as missing and new, with no keyword change.
 ## Without binding matching, an inline let changed to var appeared missing.
 ## Without keyword priority, a spare let displaced a reachable const.
+## Treating every unused addition as new let a second identical alpha pass.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -836,6 +837,31 @@ file two.nim -> b.nim
     writeFile(repo / "b.nim", sizeConst)
     let (swapped, status) = runCheck(repo, both)
     doAssert status == 0 and "keyword-changed 0" in swapped, swapped
+
+  block surplus_identical_copy:
+    let alpha = "proc alpha() = echo 1\n"
+    let repo = filesRepo({"one.nim": alpha}, {"one.nim": "", "a.nim": alpha, "b.nim": alpha})
+    let split = """
+file one.nim -> b.nim
+file one.nim -> a.nim
+"""
+    let (output, code) = runCheck(repo, split)
+    doAssert code == 1 and output.count("surplus copy of proc alpha (b.nim) line 1") == 1, output
+    doAssert "summary: moved 1, stayed-changed 0, added 1, removed-unmatched 0" in output, output
+    writeFile(repo / "b.nim", "proc alpha() = echo 2\n")
+    let (changed, status) = runCheck(repo, split)
+    doAssert status == 0 and "new proc alpha (b.nim)" in changed, changed
+
+  block unmapped_copy_is_new:
+    let alpha = "proc alpha() = echo 1\n"
+    let beta = "proc beta() = echo 2\n"
+    let repo = filesRepo({"one.nim": alpha, "two.nim": beta},
+      {"one.nim": "", "two.nim": "", "a.nim": alpha, "b.nim": beta & alpha})
+    let (output, code) = runCheck(repo, """
+file one.nim -> a.nim
+file two.nim -> b.nim
+""")
+    doAssert code == 0 and "new proc alpha (b.nim)" in output, output
 
   block match_only_in_own_destinations:
     let repo = filesRepo(

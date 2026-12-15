@@ -1,11 +1,13 @@
 ## Check that a move of top-level Nim items changed no text except what a map
 ## file allows.
 ##
-## Usage, from the repository root:
+## Usage, from the repository root
 ##
+## ```
 ##   nim r tools/movecheck.nim index <file> [--rev:REV]
 ##   nim r tools/movecheck.nim check --base:REV [--head:REV] [--src:DIR] <mapfile>
 ##   nim r tools/movecheck.nim busy [--against:BRANCH] <mapfile>
+## ```
 ##
 ## A map file, one statement a line (`#` starts a comment):
 ##
@@ -18,22 +20,23 @@
 ## the spelling in the map, not a normalised form.
 ##
 ## `check` compares `--base` with `--head` (empty: the work tree). It prints
-## stayed diffs, every added item that no removed item matched (headed `new`,
-## whole, with its file and line), silenced drift and failures, then a summary
-## of moved, stayed-changed, added, removed-unmatched and keyword-changed.
-## Several `file` lines may name one old file, which then moved into several
-## new files: its items are checked once, and each item removed from it must
-## arrive, after substitutions, exactly once in one of the new files those
-## lines name. An item that arrived in another old file's new file does not
-## count.
-## Several old files may share a new file. A new file's added items are
-## collected once, however many lines name it, and one added item matches
-## one removed item only.
-## An added item does not fail the check: a move may add imports, exports,
-## forwarders and a module header, and the reviewer reads them. A run that
-## has anything to read is never empty. Exit 1 when a removed item, an
-## overload drift, or a change between `const`, `let` and `var` or between
-## `proc` and `func` fails. Each moved pair is checked once.
+## stayed diffs, unmatched additions with their text, file and line, silenced
+## drift and failures, then a summary of moved, stayed-changed, added,
+## removed-unmatched and keyword-changed.
+##
+## Paths are normalised before grouping. Each source and destination is
+## checked once, even when several `file` lines split or combine files.
+## Each removal must match exactly one addition in its source's mapped
+## destinations after substitutions. Each addition can serve only one
+## removal. The checker reserves exact matches before pairing changed
+## items by name. It checks each matched pair's keywords once.
+##
+## An unused addition identical in text and keyword to a removal eligible
+## for that destination is a surplus copy. It is named and fails the check.
+## Other additions, such as imports, exports, forwarders and a module header,
+## are printed under `new` for inspection. Exit 1 for a missing or changed
+## move, a surplus copy, overload drift or a change between `const`, `let`
+## and `var` or between `proc` and `func`.
 ##
 ## `busy` lists local `track-*` branches
 ## not merged into `--against` (default: the current branch). A branch is
@@ -643,12 +646,13 @@ type
     ## What `check` found. `removed` is empty when every removed item was
     ## found, after substitutions, as an added item. `stayed` holds a unified
     ## diff of each item that remained and changed. `added` holds each new
-    ## item that no removed item matched, whole, under a `new` heading.
-    ## Stayed diffs and added items do not fail the check. `keywords` names
+    ## item that no removed item matched, headed `new` or `surplus copy of`.
+    ## Only surplus copies fail among those additions. `keywords` names
     ## each matched declaration whose keyword changed.
     removed*: seq[string]
     stayed*: seq[string]
-    added*: seq[string] ## new items under (c); headed `new`; not a failure
+    added*: seq[string] ## unmatched additions, including any surplus copies
+    hasSurplus*: bool ## an unmatched addition duplicates an eligible move
     drift*: seq[string] ## check (d); empty when every mentioned type is reached
     silenced*: seq[string] ## drift-ok lines; printed, and not a failure
     keywords*: seq[string] ## matched declarations whose keyword changed
@@ -663,6 +667,7 @@ type
     path: string
     item: Item
     owner: int = -1
+    exact: bool
 
   Removal = object
     path: string
@@ -919,8 +924,8 @@ proc classify(baseItems, headItems: seq[Item]): tuple[
 proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: MapFile,
     added: seq[Added])
 
-proc formatNew(path: string, it: Item): string =
-  result = "new " & it.kind & " " & it.name & " (" & path & ") line " & $it.firstLine
+proc formatNew(path: string, it: Item, heading = "new"): string =
+  result = heading & " " & it.kind & " " & it.name & " (" & path & ") line " & $it.firstLine
   result.add '\n'
   result.add it.text
 
@@ -996,11 +1001,12 @@ proc matchMoves(removals: var seq[Removal], added: var seq[Added],
   for r in removals.mitems:
     let name = normIdent(applySubs(r.item.name, subs))
     let own = sources[r.path]
-    for j, ad in added:
+    for j, ad in added.mpairs:
       if ad.path in own:
         let sameKind = ad.item.kind == r.item.kind
         if ad.item.text == r.want:
           if sameKind:
+            ad.exact = true
             r.candidates.add j
           else:
             r.changedKind.add j
@@ -1046,8 +1052,8 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   ## operator definitions. A missing revision or a bad map line raises `ValueError`.
   ## Each removal can use only its source's destinations. Exact matches
   ## take priority over same-name matches used to explain differences.
-  ## Added items that no removed item matched are listed in `added` and do not
-  ## fail the check. A changed binding or routine keyword in a matched pair does.
+  ## Unmatched additions are listed in `added`. A surplus identical copy or
+  ## a changed binding or routine keyword in a matched pair fails the check.
   result = CheckResult(removed: @[], stayed: @[], added: @[], drift: @[], silenced: @[],
     keywords: @[])
   if baseRev.len == 0:
@@ -1103,7 +1109,11 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   reportMoves(result, removals, added)
   for ad in added:
     if ad.owner < 0:
-      result.added.add formatNew(ad.path, ad.item)
+      if ad.exact:
+        result.hasSurplus = true
+        result.added.add formatNew(ad.path, ad.item, "surplus copy of")
+      else:
+        result.added.add formatNew(ad.path, ad.item)
   result.nAdded = result.added.len
   result.nRemoved = result.removed.len
   checkDrift(result, repo, headRev, srcDir, parsed, added)
@@ -1390,7 +1400,7 @@ proc cmdCheck(baseRev, headRev, srcDir, mapPath: string) =
     userError("no file " & mapPath)
   let got = checkMove(repoRoot(), baseRev, headRev, readFile(mapPath), srcDir)
   echo renderCheck(got)
-  if got.removed.len > 0 or got.drift.len > 0 or got.keywordFail:
+  if got.removed.len > 0 or got.drift.len > 0 or got.keywordFail or got.hasSurplus:
     quit 1
 
 proc stripAB(path: string): string =
