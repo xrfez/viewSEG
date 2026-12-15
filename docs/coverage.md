@@ -39,14 +39,14 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.22.2: capabilities | names | processSEG 0.14.2: capabilities | names |
+| Status | parseSEG 0.23.0: capabilities | names | processSEG 0.14.2: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 68 (27 in part) | 239 | 54 (33 in part) | 301 |
 | `internal` | 23 | 71 | 10 | 92 |
 | `planned` | 31 | 207 | 33 | 308 |
-| `to plan` | 2 | 9 | 1 | 5 |
+| `to plan` | 6 | 29 | 1 | 5 |
 | `not applicable` | 22 | 343 | 7 | 71 |
-| all | 146 | 869 | 105 | 777 |
+| all | 150 | 889 | 105 | 777 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -59,6 +59,10 @@ Capabilities are the rows below, each counted by the first part of its status ("
 7. **Multiplexed SEG-D read transparently** (parseSEG, Opening and indexing): the open path takes such a file, and parseSEG's note goes to Messages, but no multiplexed file has been opened in the viewer yet
 8. **Logs as files** (parseSEG, Diagnostics): a file's problems saved as NIF and opened again, attached to the QC report
 9. **Location of each problem** (parseSEG, Diagnostics): a header field
+10. **Choose SPS point and relation columns** (parseSEG, Survey files and geometry): The viewer reads SPS fields in the specification's columns for the revision
+11. **Check SPS column ranges** (parseSEG, Survey files and geometry): The viewer reads the specification's columns
+12. **Read SPS as one record kind** (parseSEG, Survey files and geometry): The viewer reads SPS record kinds by their letter in column 1
+13. **Preview SPS lines and fields** (parseSEG, Survey files and geometry): The viewer reads SPS files in the specification's columns by record letter and reports read problems in Messages
 
 <!-- end of summary -->
 
@@ -162,6 +166,10 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Capability | Library calls | Viewer feature | Status |
 |---|---|---|---|
 | Read SPS 1.0 / 2.1 (S, R, X, O) | `parseSps` (a file a 4 MiB chunk at a time, the revision and layout of the first kept: `SpsOptions`), `detectLayout`, `addSps` (the relations), `relationDomainOf`; `readSps`, `looksLikeSps` not used (the file list tells SPS also from a head of header records only) | File → Open file..., drag and drop, a click in Files: survey files are loaded into the survey on a job, with progress, and listed as SPS S / R / X; drawn on the map, a layer per file's sources or receivers; Project → Import survey… reads them again with `addSps` a chunk at a time, with the join's options | built; planned (`readSps` and `looksLikeSps`, which read with progress and cancel: below) |
+| Choose SPS point and relation columns | `Columns`, `SpsRecordColumns`, `SpsPointColumns`, `SpsRelationColumns`, `specPointColumns`, `specRelationColumns`, `mitems`, `mpairs`, `SpsOptions.pointColumns`, `SpsOptions.relationColumns`; `SpsPointField` (`pfLine`, `pfPoint`, `pfIndex`, `pfCode`, `pfStatic`, `pfDepth`, `pfDatum`, `pfUphole`, `pfWater`, `pfEasting`, `pfNorthing`, `pfElevation`, `pfDay`, `pfTime`); `SpsRelationField` (`rfTape`, `rfRecord`, `rfRecordIncrement`, `rfInstrument`, `rfSrcLine`, `rfSrcPoint`, `rfSrcIndex`, `rfFromChannel`, `rfToChannel`, `rfChannelIncrement`, `rfRcvLine`, `rfFromReceiver`, `rfToReceiver`, `rfRcvIndex`) | The viewer reads SPS fields in the specification's columns for the revision | to plan |
+| Check SPS column ranges | `check`, `ColumnProblem`, `ColumnProblemKind` (`cpOverlap`, `cpMissing`, `cpInverted`, `cpOutside`, `cpWidth`) | The viewer reads the specification's columns | to plan |
+| Read SPS as one record kind | `SpsOptions.readAs`, `SpsOptions.headerLines`, `SpsReadAs` (`sraLetter`, `sraReceivers`, `sraSources`, `sraRelation`) | The viewer reads SPS record kinds by their letter in column 1 | to plan |
+| Preview SPS lines and fields | `previewSps`, `SpsPreview`, `SpsPreviewLine`, `SpsPreviewField`, `SpsLineKind` (`slHeaderLine`, `slHeader`, `slPoint`, `slRelation`, `slComment`, `slOther`), `reads` | The viewer reads SPS files in the specification's columns by record letter and reports read problems in Messages | to plan |
 | Read SEG P1 | `parseP1` (whole, up to 64 MiB), `addP1`, `P1Options` (`angleUnit`) | Loaded into the survey as SPS files are (sources; a reshoot is a station of its own); Project → Import survey joins P1 files (`addP1`, no implied decimals); the implied decimals as an option, to come | built (loading, join); to plan (priority 2: the implied decimals as an option) |
 | Survey files read with progress and cancel | `readSps(..., progress)`, `readP1(..., progress)`, `SpsOptions` (`skipBinary`, `maxJunkBytes`), `looksLikeSps` (a head of header records) | Loading survey files and Project → Import survey: one call with parseSEG's progress and cancel, in place of the viewer's 4 MiB chunks and its own test of a head of header records | planned |
 | Survey-file problems | `SurveyGeometry.log`, `SpsFile.log`, `P1File.log` | Messages: each file's first 20 problems by line, then a count; what was left off the map (no coordinates, at (0, 0)) and stations given twice | built; not applicable (`P1File`: the type `parseP1` gives, never named) |

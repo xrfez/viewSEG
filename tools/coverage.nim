@@ -129,6 +129,7 @@ const
     "readBlock": "the picture reader's own (core/tiffread: one strip or tile of a TIFF), " &
       "not parseSEG's block read",
     "recordIndex": "a field of the viewer's `Command` (the SEG-D record a trace counts in)",
+    "rfRecord": "the viewer's `ReadoutField.rfRecord` for FFID (core/readout)",
     "tracesAt": "the viewer's own `Survey.tracesAt` (core/survey)",
     "SweepSpec": "the viewer's own layer kind (core/panels) and the return type " &
       "of a reference sweep (core/references/waveforms); the constructors are the calls",
