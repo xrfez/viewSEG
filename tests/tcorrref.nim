@@ -535,6 +535,7 @@ proc main*() =
       "core/stateplots.nim", "core/analysisreader.nim", "core/analysis.nim",
       "core/outputjobs.nim", "core/referencejobs.nim", "core/optiondocs.nim",
       "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
+      "ui/imgui/refoutput.nim", "ui/imgui/refstore.nim",
       "ui/imgui/plotwindows.nim", "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim",
       "ui/imgui/menus.nim"]
     for folder in ["reads", "flows", "references", "analysis"]:

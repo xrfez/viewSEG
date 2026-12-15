@@ -499,6 +499,10 @@ scale and gain inputs, sort and Go to record popovers, and layout in private fie
 frames. `tracepanel` passes the current viewport to the controls and receives their commands
 and view requests.
 
+The References window's commands, the shared name buffer and the tooltip live in
+`ui/imgui/refoutput`. Store as reference (`StoreDialog`, `openStore`, `drawStore`) lives in
+`ui/imgui/refstore`. `ui/imgui/references` keeps the window and re-exports those names.
+
 The trace menu, the menus on an edit mark and on the display header, the edit keys, and
 the popovers and dialogs they open (a trace's own filter, its time shift, Store as reference, the
 auxiliary marks, the station move) are `ui/imgui/tracemenus`, with a state of its own
