@@ -32,7 +32,8 @@
 ## An added item does not fail the check: a move may add imports, exports,
 ## forwarders and a module header, and the reviewer reads them. A run that
 ## has anything to read is never empty. Exit 1 when a removed item, an
-## overload drift, or a `const`, `let` or `var` keyword change fails.
+## overload drift, or a change between `const`, `let` and `var` or between
+## `proc` and `func` fails. Each moved pair is checked once.
 ##
 ## `busy` lists local `track-*` branches
 ## not merged into `--against` (default: the current branch). A branch is
@@ -94,7 +95,8 @@ type
 const routineKinds = ["proc", "func", "method", "iterator", "template", "macro",
   "converter"]
 const sectionKinds = ["type", "const", "var", "let"]
-const mutableKinds = ["const", "let", "var"]
+const bindingKinds = ["const", "let", "var"]
+const procKinds = ["proc", "func"]
 
 proc userError(msg: string) {.noreturn.} =
   raise newException(ValueError, msg)
@@ -643,19 +645,19 @@ type
     ## diff of each item that remained and changed. `added` holds each new
     ## item that no removed item matched, whole, under a `new` heading.
     ## Stayed diffs and added items do not fail the check. `keywords` names
-    ## each section entry whose governing keyword changed.
+    ## each matched declaration whose keyword changed.
     removed*: seq[string]
     stayed*: seq[string]
     added*: seq[string] ## new items under (c); headed `new`; not a failure
     drift*: seq[string] ## check (d); empty when every mentioned type is reached
     silenced*: seq[string] ## drift-ok lines; printed, and not a failure
-    keywords*: seq[string] ## section entries whose keyword changed
+    keywords*: seq[string] ## matched declarations whose keyword changed
     nMoved*: int ## removed items found identical in a new file
     nStayed*: int ## stayed items whose text changed
     nAdded*: int ## added items no removed item matched
     nRemoved*: int ## removed items that were not an identical add
     nKeyword*: int ## section entries whose governing keyword changed
-    keywordFail*: bool ## a const, let or var keyword changed
+    keywordFail*: bool ## a binding or routine keyword changed
 
   Added = object
     path: string
@@ -666,7 +668,7 @@ type
     path: string
     item: Item
     want: string
-    candidates: seq[int]
+    candidates, changedKind, byName: seq[int]
     partner: int = -1
 
 proc splitArrow(body: string): tuple[left, right: string, ok: bool] =
@@ -946,7 +948,7 @@ proc noteKeyword(report: var CheckResult, baseIt, headIt: Item, path: string) =
   report.keywords.add headIt.name & " (" & path & ") line " & $headIt.firstLine &
     ": " & baseIt.kind & " -> " & headIt.kind
   inc report.nKeyword
-  if baseIt.kind in mutableKinds or headIt.kind in mutableKinds:
+  if baseIt.kind in bindingKinds or headIt.kind in bindingKinds or baseIt.kind in procKinds:
     report.keywordFail = true
 
 proc keywordsInPlace(report: var CheckResult, repo, baseRev, headRev, path: string) =
@@ -958,30 +960,7 @@ proc keywordsInPlace(report: var CheckResult, repo, baseRev, headRev, path: stri
     if j >= 0:
       noteKeyword(report, baseIt, headItems[j], path)
 
-proc keywordsMoved(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
-  for pair in parsed.files:
-    if pair.oldPath == pair.newPath:
-      discard
-    else:
-      let baseItems = itemsAt(repo, baseRev, pair.oldPath)
-      let headOld = itemsAt(repo, headRev, pair.oldPath)
-      let headNew = itemsAt(repo, headRev, pair.newPath)
-      var stayed = newSeq[bool](headOld.len)
-      var arrived = newSeq[bool](headNew.len)
-      for baseIt in baseItems:
-        if not sectionEntry(baseIt):
-          discard
-        elif takeMatch(headOld, stayed, baseIt, @[]) >= 0:
-          discard
-        else:
-          let j = takeMatch(headNew, arrived, baseIt, parsed.subs)
-          if j >= 0:
-            noteKeyword(report, baseIt, headNew[j], pair.newPath)
-
-proc checkKeywords(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
-  ## Governing keyword of each section entry, in place and after a move: the
-  ## nearest lone section keyword above the entry. A lone keyword line that
-  ## appears or vanishes is not itself a finding.
+proc checkInPlace(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
   var seen: HashSet[string]
   for pair in parsed.files:
     if pair.oldPath notin seen:
@@ -990,7 +969,6 @@ proc checkKeywords(report: var CheckResult, repo, baseRev, headRev: string, pars
     if pair.newPath != pair.oldPath and pair.newPath notin seen:
       seen.incl pair.newPath
       keywordsInPlace(report, repo, baseRev, headRev, pair.newPath)
-  keywordsMoved(report, repo, baseRev, headRev, parsed)
 
 proc assign(start: int, removals: var seq[Removal], added: var seq[Added]) =
   # Search alternating edges to a free addition. Only then reassign the
@@ -1015,20 +993,36 @@ proc assign(start: int, removals: var seq[Removal], added: var seq[Added]) =
 
 proc matchMoves(removals: var seq[Removal], added: var seq[Added],
     sources: OrderedTable[string, seq[string]], subs: seq[Sub]) =
-  # Reserve exact moves before looking for a changed item by name. A reserved
-  # move may still switch to another exact copy to make room for a match.
-  for exact in [true, false]:
-    for i, r in removals.mpairs:
-      if r.partner < 0:
-        let name = normIdent(applySubs(r.item.name, subs))
-        for j, ad in added:
-          if ad.path in sources[r.path]:
-            if exact:
-              if ad.item.text == r.want:
-                r.candidates.add j
-            elif ad.item.kind == r.item.kind and normIdent(ad.item.name) == name:
-              r.candidates.add j
-        assign(i, removals, added)
+  for r in removals.mitems:
+    let name = normIdent(applySubs(r.item.name, subs))
+    let own = sources[r.path]
+    for j, ad in added:
+      if ad.path in own:
+        let sameKind = ad.item.kind == r.item.kind
+        if ad.item.text == r.want:
+          if sameKind:
+            r.candidates.add j
+          else:
+            r.changedKind.add j
+        elif normIdent(ad.item.name) == name and (sameKind or
+            (r.item.kind in procKinds and ad.item.kind in procKinds) or
+            (r.item.kind in bindingKinds and ad.item.kind in bindingKinds)):
+          r.byName.add j
+
+  # A section entry's text omits its keyword. Prefer a complete assignment
+  # preserving the keywords before allowing identical text in other sections.
+  for i in 0..<removals.len:
+    assign(i, removals, added)
+  for r in removals.mitems:
+    r.candidates.add r.changedKind
+  for i, r in removals:
+    if r.partner < 0:
+      assign(i, removals, added)
+  # A reserved move can switch to another exact copy, never to a name match.
+  for i, r in removals.mpairs:
+    if r.partner < 0:
+      r.candidates.add r.byName
+      assign(i, removals, added)
 
 proc reportMoves(report: var CheckResult, removals: seq[Removal], added: seq[Added]) =
   for r in removals:
@@ -1037,9 +1031,10 @@ proc reportMoves(report: var CheckResult, removals: seq[Removal], added: seq[Add
         ") has no added item in a new file"
     else:
       let ad = added[r.partner]
+      noteKeyword(report, r.item, ad.item, ad.path)
       if ad.item.text == r.want:
         inc report.nMoved
-      else:
+      elif ad.item.kind == r.item.kind:
         let diff = firstDiff(r.want, ad.item.text)
         report.removed.add "removed " & r.item.name & " (" & r.path &
           ") differs from " & ad.item.name & " (" & ad.path &
@@ -1052,7 +1047,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   ## Each removal can use only its source's destinations. Exact matches
   ## take priority over same-name matches used to explain differences.
   ## Added items that no removed item matched are listed in `added` and do not
-  ## fail the check. A `const`, `let` or `var` keyword change does.
+  ## fail the check. A changed binding or routine keyword in a matched pair does.
   result = CheckResult(removed: @[], stayed: @[], added: @[], drift: @[], silenced: @[],
     keywords: @[])
   if baseRev.len == 0:
@@ -1104,13 +1099,13 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
       result.added.add formatNew(oldPath, it)
     result.nStayed += nStayed
   matchMoves(removals, added, sources, parsed.subs)
+  checkInPlace(result, repo, baseRev, headRev, parsed)
   reportMoves(result, removals, added)
   for ad in added:
     if ad.owner < 0:
       result.added.add formatNew(ad.path, ad.item)
   result.nAdded = result.added.len
   result.nRemoved = result.removed.len
-  checkKeywords(result, repo, baseRev, headRev, parsed)
   checkDrift(result, repo, headRev, srcDir, parsed, added)
 
 proc renderCheck*(got: CheckResult): string =

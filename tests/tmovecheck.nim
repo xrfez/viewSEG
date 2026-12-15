@@ -47,6 +47,11 @@
 ## spellings of one.nim counted its removals twice.
 ## Greedy matching stranded two.nim's alpha when one.nim took a.nim first.
 ## Matching by name before reserving exact moves reported both f overloads.
+## Checking every map line paired a moved let with another source's const.
+## Two removals sharing one let produced two const -> let messages.
+## A proc moved as a func was shown as missing and new, with no keyword change.
+## Without binding matching, an inline let changed to var appeared missing.
+## Without keyword priority, a spare let displaced a reachable const.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -774,6 +779,63 @@ file one.nim -> b.nim
     writeFile(repo / "b.nim", "proc alpha() = echo 4\n")
     let (changed, failure) = runCheck(repo, split & shared)
     doAssert failure == 1 and changed.count("differs from alpha") == 2, changed
+
+  block prefer_same_section:
+    let size = "const\n  Size = 1\n"
+    let repo = filesRepo({"one.nim": size, "two.nim": size},
+      {"one.nim": "", "two.nim": "", "a.nim": size, "b.nim": size, "c.nim": "let\n  Size = 1\n"})
+    let (output, code) = runCheck(repo, """
+file one.nim -> a.nim
+file one.nim -> b.nim
+file two.nim -> a.nim
+file two.nim -> c.nim
+""")
+    doAssert code == 0 and "keyword-changed 0" in output, output
+
+  block inline_binding_keyword:
+    let repo = filesRepo({"one.nim": "let size = 1\n"},
+      {"one.nim": "", "a.nim": "var size = 1\n"})
+    let (output, code) = runCheck(repo, "file one.nim -> a.nim\n")
+    doAssert code == 1 and output.count("let -> var") == 1, output
+
+  block routine_keyword_reported_once:
+    let repo = filesRepo({"one.nim": "proc size(): int = 1\n"},
+      {"one.nim": "", "a.nim": "func size(): int = 1\n"})
+    let (output, code) = runCheck(repo, """
+file one.nim -> a.nim
+file one.nim -> a.nim
+""")
+    doAssert code == 1 and output.count("proc -> func") == 1, output
+    doAssert "keyword-changed 1" in output and "new func" notin output, output
+
+  block keyword_reported_once:
+    let size = "const\n  Size = 1\n"
+    let repo = filesRepo({"one.nim": size, "two.nim": size},
+      {"one.nim": "", "two.nim": "", "a.nim": "let\n  Size = 1\n"})
+    let (output, code) = runCheck(repo, """
+file one.nim -> a.nim
+file two.nim -> a.nim
+""")
+    doAssert code == 1 and output.count("const -> let") == 1, output
+    doAssert "keyword-changed 1" in output and "removed-unmatched 1" in output, output
+
+  block shared_section_keywords:
+    let sizeConst = "const\n  Size = 1\n"
+    let sizeLet = "let\n  Size = 1\n"
+    let repo = filesRepo({"one.nim": sizeConst, "two.nim": sizeLet},
+      {"one.nim": "", "two.nim": "", "a.nim": sizeConst, "b.nim": sizeLet})
+    let mapping = """
+file one.nim -> a.nim
+file two.nim -> a.nim
+file two.nim -> b.nim
+"""
+    let (output, code) = runCheck(repo, mapping)
+    doAssert code == 0 and "keyword-changed 0" in output, output
+    let both = mapping & "file one.nim -> b.nim\n"
+    writeFile(repo / "a.nim", sizeLet)
+    writeFile(repo / "b.nim", sizeConst)
+    let (swapped, status) = runCheck(repo, both)
+    doAssert status == 0 and "keyword-changed 0" in swapped, swapped
 
   block match_only_in_own_destinations:
     let repo = filesRepo(

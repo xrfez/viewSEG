@@ -244,7 +244,9 @@ Repeat a source to split it across files, or a destination to combine sources.
 Each removed item needs its own matching addition in one of its source's destinations.
 The checker assigns exact matches after applying the map's `sub` rules, then uses
 same-name matches to show what changed. A changed overload cannot claim an unchanged
-overload's place.
+overload's place. The checker compares keywords once per matched pair. Moving
+a declaration between `const`, `let` and `var`, or changing `proc` to `func` or vice
+versa, fails the check.
 
 ## Rules that keep the toolkit replaceable
 
