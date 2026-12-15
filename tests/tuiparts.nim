@@ -62,6 +62,9 @@ macro fieldProblems(root, allowed: typedesc): untyped =
   let fields = root.getTypeImpl[1].getTypeImpl[2]
   let listed = allowed.getTypeImpl[1].getTypeImpl[2].copyNimTree
   var problems: seq[string] = @[]
+  if root.getTypeImpl[1].getTypeImpl[1].kind != nnkEmpty:
+    # The base's fields are not in this list, so an inherited shape is not checked.
+    problems.add "Cannot classify the base of " & root.repr
   for field in fields:
     if field.kind != nnkIdentDefs:
       problems.add "Cannot classify " & field.repr
@@ -125,6 +128,17 @@ proc main*() =
         else: count: int
       Empty = object
     doAssert fieldProblems(Variant, Empty).anyIt("mode" in it), "skipped a case field"
+
+  block baseType:
+    # Breaking the base check fails this block: a base's fields would go unseen.
+    type
+      Base = object of RootObj
+        hidden: bool
+      Probe = object of Base
+        flag: bool
+      Empty = object
+    doAssert fieldProblems(Probe, Empty).anyIt("Cannot classify the base of Probe" in it),
+      "accepted an object with a base"
 
   block localTypeUnderWhen:
     when true:
