@@ -327,8 +327,8 @@ in the background, so the window stays responsive however slow the drive is.
   file reads that one meanwhile.
 - **A drive that goes away** while a file is shown. For reads that can be retried,
   the plot keeps the picture and Messages says once that the drive is not answering.
-  Once the drive is back, **Retry** reads an unmapped file again. On Linux and macOS,
-  Retry reopens a mapped file after a failed read. With **Automatic**, files on network
+  Once the drive is back, **Retry**, or moving the plot, reads an unmapped file again.
+  On Linux and macOS, Retry reopens a mapped file after a failed read. With **Automatic**, files on network
   shares are read unmapped on all platforms. On Windows, Automatic maps only files on
   internal disks that report they cannot be unplugged. Files on USB disks, other
   disks that can be unplugged, or disks that do not report whether they can be
@@ -359,7 +359,7 @@ in the background, so the window stays responsive however slow the drive is.
   the disk goes away, viewSEG closes without a message on the next read. On Linux
   and macOS, a guard catches a failed mapped read so only that read fails. A hung
   read, as on a share that stops answering, holds only the thread that made it.
-- **On Windows, close a mapped file before another program replaces it.** While viewSEG
+- **On Windows, close a file before another program replaces it.** While viewSEG
   shows a mapped file, Windows lets another program add to it or delete it, but not
   overwrite it, cut it or rename another file over it: close it in viewSEG first (or
   reopen it unmapped with **Reopen with options...**, which allows an overwrite but still

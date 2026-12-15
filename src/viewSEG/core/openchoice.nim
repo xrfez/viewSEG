@@ -5,8 +5,9 @@
 ##
 ## The defaults are parseSEG's: the standard detected from the first bytes,
 ## a fixed-length SEG-Y file indexed from a sample of its headers, mantissas
-## as the standards define them, and a file on a network share read unmapped
-## (`faAuto`). A choice that changes how the index is made (a standard
+## as the standards define them, and a file not on a disk known to stay read
+## unmapped (`faAuto`: a network share, or on Windows a disk that can be
+## unplugged or does not say). A choice that changes how the index is made (a standard
 ## named, every header checked, two's-complement mantissas) neither reads
 ## nor writes the index cache: the cache is the default reading's, and a
 ## later open with the defaults must not get this one's.
@@ -24,7 +25,7 @@ type
 
   AccessChoice* = enum
     ## How a file's bytes are reached (parseSEG's `FileAccess`).
-    acAuto = "auto"         ## unmapped on a network share, else mapped (the default)
+    acAuto = "auto"         ## unmapped unless on a disk known to stay (the default)
     acMapped = "mapped"     ## mapped: the fastest on a local disk
     acUnmapped = "unmapped" ## read into parseSEG's own cache: a failed read fails only that read
 
@@ -152,8 +153,10 @@ func accessWords*(a: FileAccess; chosen: AccessChoice): string =
       "fails only that read"
     of faMapped: "mapped: the system pages the file in as it is read"
     of faAuto: "chosen by parseSEG"
+  const unmappedAuto = " (not on a disk known to stay: a network share, " &
+    "or on Windows one that can be unplugged or does not say)"
   result = how & (case chosen
-    of acAuto: (if a == faUnmapped: " (it lies on a network share)" else: " (a local disk)")
+    of acAuto: (if a == faUnmapped: unmappedAuto else: " (a local disk)")
     of acMapped, acUnmapped: " (as chosen)")
 
 proc openFacts*(f: SeismicFile; c: OpenChoice; size: int64): OpenFacts =

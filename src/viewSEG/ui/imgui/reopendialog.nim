@@ -88,12 +88,13 @@ func standardTip(s: StandardChoice): string =
 
 func accessTip(a: AccessChoice): string =
   case a
-  of acAuto: "The default: a file on a network share is read unmapped, and on Windows also " &
-    "one on a USB or other disk that can be unplugged; any other is mapped"
-  of acMapped: "The system pages the file in as it is read: the fastest on a local disk. " &
-    "On Windows, if the drive goes away, viewSEG closes without a message on the next read"
-  of acUnmapped: "Read into viewSEG's own cache: a drive that fails fails only that read, " &
-    "and Retry reads again; slower on a local disk"
+  of acAuto: "The default: a network share is read unmapped; on Windows so is a USB or " &
+    "other disk that can be unplugged or does not say (only an internal disk is mapped)"
+  of acMapped: "The system pages the file in as it is read, the fastest on a local disk; " &
+    "on Windows, if the drive goes away, viewSEG closes without a message on the next read; " &
+    "elsewhere it stays unread until Retry opens it again"
+  of acUnmapped: "Read into viewSEG's own cache: a drive that fails fails only that read; " &
+    "Retry, or moving the plot, reads again; slower on a local disk"
 
 proc drawSignatureOptions(ui: var ReopenUi; t: Theme; marks: var Marks): seq[Command] =
   ## The dialog's body for a vibrator signature file: it is decoded, not read as SEG-Y or SEG-D,
