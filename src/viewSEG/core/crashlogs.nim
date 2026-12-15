@@ -3,7 +3,8 @@
 
 import std/[algorithm, os, strutils]
 import filesystem
-from persist import SessionLogPrefix
+from log import sevWarning
+from persist import Note, SessionLogPrefix, SessionLogSuffix
 
 const KeptCrashes = 5
 
@@ -17,28 +18,62 @@ proc writeDiagnostic*(text: string) {.raises: [].} =
     except IOError:
       discard
 
-proc startCrashLog*(session: string; redirect: proc (path: string): bool {.nimcall.}) =
-  ## Before starting the window, keep the newest five nonempty files and offer this
-  ## session's crash path to the platform. An inaccessible folder is harmless.
-  let dir = session.parentDir
+proc firstLine(path: string): string =
+  # A release diagnostic fits in a few KiB. Never load an arbitrary file at startup.
+  var file: File
+  if not fs.open(file, path):
+    return "Could not read the crash file."
+  var text = newString(4096)
   try:
-    fs.createDir(dir)
-    var crashes: seq[string] = @[]
-    for kind, path in fs.walkDir(dir):
-      let name = path.extractFilename
-      if kind == pcFile and name.startsWith(SessionLogPrefix) and name.endsWith(".crash"):
+    text.setLen(fs.readBuffer(file, path, addr text[0], text.len))
+  finally:
+    fs.closeChecked(file, path)
+  for line in text.splitLines:
+    return line
+
+proc previousRun(dir: string): seq[Note] =
+  result = @[]
+  var crashes: seq[string] = @[]
+  var latest = ""
+  for kind, path in fs.walkDir(dir):
+    let name = path.extractFilename
+    if kind == pcFile and name.startsWith(SessionLogPrefix):
+      case name.splitFile.ext
+      of SessionLogSuffix:
+        latest = max(latest, path.changeFileExt("crash"))
+      of ".crash":
+        latest = max(latest, path)
         if fs.getFileSize(path) == 0:
           discard fs.tryRemoveFile(path)
         else:
           crashes.add path
-    crashes.sort()
-    for i in 0 ..< crashes.len - KeptCrashes:
-      discard fs.tryRemoveFile(crashes[i])
-    let path = session.changeFileExt("crash")
-    if redirect(path):
-      crashPath = path
+      else:
+        discard
+  crashes.sort()
+  for i in 0 ..< crashes.len - KeptCrashes:
+    discard fs.tryRemoveFile(crashes[i])
+
+  # A clean run has only a session log. An early failure can have only stderr.
+  if latest in crashes and not latest.endsWith(".seen.crash"):
+    let seen = latest.changeFileExt("seen.crash")
+    let line = firstLine(latest)
+    if fs.moveNoReplace(latest, seen):
+      result.add (sevWarning, "The last run ended unexpectedly. " & seen & " — " & line)
+
+proc startCrashLog*(session: string; redirect: proc (path: string): bool {.nimcall.}): seq[Note] =
+  ## Before starting the window, keep the newest five nonempty crash files and
+  ## return a warning once for a crash of the latest run. Offer this session's
+  ## path to the platform even if a previous file could not be read.
+  result = @[]
+  let dir = session.parentDir
+  try:
+    fs.createDir(dir)
+    result = previousRun(dir)
   except OSError, IOError:
     discard
+  let path = session.changeFileExt("crash")
+  if redirect(path):
+    crashPath = path
 
 proc finishCrashLog*() =
   ## Called only after a normal return, never during exception unwinding.

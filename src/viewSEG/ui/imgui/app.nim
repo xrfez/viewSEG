@@ -886,7 +886,7 @@ proc startAgain(ui: var Ui; carried: CarriedOn): int =
   startNewCopy(getAppFilename(), relaunchArgs(carried, project, ui.core.relaunchBy), project,
     ui.core.logFile)
 
-proc runWindow(opts: RunOptions; session: string): int =
+proc runWindow(opts: RunOptions; session: string; crashNotes: seq[Note]): int =
   setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
     freeSpace(folder))
   template tried(step: StartupStep; call: untyped): bool =
@@ -971,6 +971,7 @@ proc runWindow(opts: RunOptions; session: string): int =
       LayoutFileName) else: LoadedLayout()
   if ssProject in opts.simulate: return opts.fail(ssProject, "")
   var ui = initUi(window, opts, loaded, configDir, session)
+  for n in crashNotes: ui.core.report(n.severity, "viewSEG", n.text)
   ui.layout.noteStartReset(opts.resetWindows)
   ui.windows.installHandler() # before a layout is read: it says which windows are hidden
   if place.note.len > 0: ui.core.report(place.severity, "window", place.note)
@@ -1202,14 +1203,16 @@ proc run*(opts = RunOptions()): int =
   ## Free space of a write is read on the job, from the number this sets; the
   ## UI thread does not ask the drive.
   ## A persistent Windows run reserves an otherwise absent stderr for Nim's
-  ## fatal diagnostics. Only normal return removes the crash file.
+  ## fatal diagnostics and reports the previous run’s crash once in Messages.
+  ## Only normal return removes the crash file.
+  var crashNotes: seq[Note] = @[]
   var session = ""
   if opts.persist:
     let dir = if opts.logDir.isSome: opts.logDir.get
               else: opts.pathContext.get(currentContext()).logDir
     session = sessionLogPath(dir)
     when defined(windows):
-      startCrashLog(session, redirectCrash)
-  result = runWindow(opts, session)
+      crashNotes = startCrashLog(session, redirectCrash)
+  result = runWindow(opts, session, crashNotes)
   when defined(windows):
     finishCrashLog()

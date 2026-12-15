@@ -13,7 +13,7 @@ proc child(mode, session: string) =
     if mode != "open":
       stderr.close()
       doAssert setStdHandle(STD_ERROR_HANDLE, 0) != 0
-  startCrashLog(session, redirectCrash)
+  discard startCrashLog(session, redirectCrash)
   writeDiagnostic("ordinary diagnostic")
   if mode == "main":
     raise newException(ValueError, "main thread failed")

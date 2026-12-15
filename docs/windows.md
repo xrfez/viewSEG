@@ -102,6 +102,11 @@ fault it catches or a failure to allocate memory. A normal exit removes the file
 At startup viewSEG removes empty files left by interrupted runs and keeps the five
 newest nonempty crash files, ordered by filename.
 
+If the last run left a nonempty crash file, **Messages** says once that the last
+run ended unexpectedly. The warning includes the first line of the error (up to
+4096 bytes) and the path of the file, now ending in `.seen.crash`. Open it for the
+remaining lines. A later clean run prevents an older failure from being reported.
+
 ### The first window
 
 On a screen too small for the default window (1280 x 800 at the screen's
