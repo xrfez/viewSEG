@@ -25,7 +25,7 @@ proc holdPace*(ui: var Ui; window: ptr SDL_Window; driven: bool) =
   let flags = SDL_GetWindowFlags(window)
   let asleep = (flags and (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0
   let live = livePace()
-  let ask = PaceAsk(settingOn: true, driven: driven, asleep: asleep,
+  let ask = PaceAsk(settingOn: ui.core.settings.idleDraw, driven: driven, asleep: asleep,
     event: eventsWaiting(), job: ui.core.jobBusy, mail: ui.core.mailWaiting,
     agent: ui.agent.callsWaiting, popup: live.popup, tooltip: live.tooltip,
     drag: live.drag, textInput: live.textInput, animation: live.animation)

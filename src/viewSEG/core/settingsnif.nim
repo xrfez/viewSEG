@@ -35,6 +35,7 @@
 ##  (customOrder (key offset))
 ##  (messages (autoScroll true) (hide info))
 ##  (cursorLine false)
+##  (idleDraw true)
 ##  (files (followLatest false) (prepareNext true) (listSignatureFiles false))
 ##  (map (info popup) (lengths survey) (hide recorded) (templateBox false) (folderShots true)
 ##   (foldLayer true) (foldAlong 25.0) (foldAcross 25.0) (foldOffsets "0, 1000, 2000")
@@ -488,6 +489,7 @@ proc settingsDocument*(s: Settings): string =
   w.close()
   w.close()
   w.value("cursorLine", s.cursorLine)
+  w.value("idleDraw", s.idleDraw)
   w.open("files")
   w.value("followLatest", s.files.followLatest)
   if s.files.subfolders: w.value("subfolders", true)
@@ -1223,6 +1225,7 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
             result.messages.hidden = hidden
           else: r.unknown(k, "messages")
       of "cursorLine": r.flag(c, result.cursorLine)
+      of "idleDraw": r.flag(c, result.idleDraw)
       of "files":
         for k in c.kids:
           if k.isTree("followLatest"): r.flag(k, result.files.followLatest)

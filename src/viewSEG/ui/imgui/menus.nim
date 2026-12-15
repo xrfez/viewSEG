@@ -129,6 +129,7 @@ type
     compareShown*: bool ## the compare window is open
     firstBreaksOn*: bool ## the Seismic window's first-break overlay is on
     templateOnlyOn*: bool ## the Seismic window shows only the traces its record's template lists
+    idleDraw*: bool ## View > Draw less often when idle is checked
     templateAvailable*: bool ## a relation file is there for that (the item is enabled)
     outputReady*: bool ## File > Output... can run
     outputWhy*: string ## why it cannot; "" when it can
@@ -163,6 +164,7 @@ type
     toggleJoin*: bool         ## the "Import survey" window's entry under View was clicked
     toggleTrayIcon*: bool     ## Window > Icon in the tray was clicked
     toggleTrayMinimize*: bool ## Window > Minimize to the tray was clicked
+    toggleIdleDraw*: bool     ## View > Draw less often when idle was clicked
     newPlot*: bool            ## Analysis > New plot > a view was clicked: `newPlotView`
     newPlotView*: AnalysisView
     openProject*: string      ## a recent project to open; "" for none
@@ -773,6 +775,11 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
       (result.pickedTheme, result.theme) = (result.themeMenu.picked, result.themeMenu.theme)
       item(maToggleTheme, result)
       tip("Switch to the other mode's default theme")
+      if igMenuItem_Bool("Draw less often when idle".cstring, nil, input.idleDraw, true):
+        result.toggleIdleDraw = true
+      marks.mark("menu.Draw less often when idle")
+      tip("When nothing changes for about half a second, the windows are drawn a few " &
+        "times a second instead of every refresh. Off: drawn every refresh, as before")
       igEndMenu()
     let analysis = igBeginMenu("Analysis", true)
     marks.mark("menu.Analysis")

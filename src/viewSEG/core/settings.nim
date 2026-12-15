@@ -301,6 +301,8 @@ type
     customOrder*: seq[SortKey] ## the user's own keys, used last
     messages*: MessagesView ## the Messages window's toggles
     cursorLine*: bool ## the plot's cursor time line is on
+    idleDraw*: bool = true
+      ## draw a few times a second when nothing changes; off draws every refresh
     files*: FilesView ## the Files window's toggles
     map*: MapOptions ## the map's own settings
     join*: JoinOptions ## the geometry join's options, as set last

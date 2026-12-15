@@ -116,6 +116,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckOutputText: nKeep,
     ckOutputBinary: nKeep,
     ckTheme: nChange,
+    ckIdleDraw: nChange,
     ckNewProject: nWrite,
     ckOpenProject: nKeep,
     ckCloseProject: nKeep,

@@ -179,6 +179,9 @@ type
       ## save a SEG-Y binary header set into the project, delete one by its
       ## name, or choose one (an empty name sets no binary header value)
     ckTheme = "theme" ## the theme the program is drawn in, as View > Theme picks it
+    ckIdleDraw = "idle draw"
+      ## draw a few times a second when nothing is changing, or every refresh.
+      ## On by default. For this run only; View > Draw less often when idle keeps it.
     ckNewProject = "new project"
       ## Make a project folder and restart viewSEG in the new project.
     ckOpenProject = "open project"
@@ -477,6 +480,8 @@ type
     of ckTheme: theme*: string
       ## the theme file's name, as View > Theme lists them (`tokyo-night`,
       ## without `.toml`); "" follows the system (Everforest Dark or Light)
+    of ckIdleDraw: idleDraw*: bool
+      ## true draws a few times a second when idle; false draws every refresh
     of ckReopen:
       reopenPath*: string
         ## the file: one open is closed and opened again in the panels that

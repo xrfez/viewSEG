@@ -11653,6 +11653,9 @@ proc applyCmdReopen(state: var AppState; cmd: Command) =
           state.prepared = (NoJob, nil)
       state.reopenWith(path, c, cmd.origin)
 
+proc applyCmdIdleDraw(state: var AppState; cmd: Command) =
+  state.change(cmd.origin, s): s.idleDraw = cmd.idleDraw
+
 proc applyCmdTheme(state: var AppState; cmd: Command) =
   if cmd.theme.len > 64 or not cmd.theme.allCharsInSet({'a'..'z', 'A'..'Z', '0'..'9', '-', '_',
       ' ', '.'}) or ".." in cmd.theme:
@@ -11903,6 +11906,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckOutputBinary: state.outputBinary(cmd)
   of ckReopen: state.applyCmdReopen(cmd)
   of ckTheme: state.applyCmdTheme(cmd)
+  of ckIdleDraw: state.applyCmdIdleDraw(cmd)
   of ckNewProject: state.newProject(cmd)
   of ckOpenProject:
     if cmd.projectPath.len == 0: state.ignore(cmd, "no project was named")

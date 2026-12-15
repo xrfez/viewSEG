@@ -1163,6 +1163,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     for l in aboutLines(): versions[l.name] = %l.version
     r["program"] = %*{"folder": getAppDir(), "workingFolder": working,
       "theme": state.settings.theme,
+      "idleDraw": state.settings.idleDraw,
       "agentLevel": agentLevelWord(state.agentLevel),
       "themes": state.themeNames, "versions": versions,
       "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine}
