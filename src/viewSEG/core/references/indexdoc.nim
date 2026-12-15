@@ -254,8 +254,9 @@ proc readIndexDoc*(text, name: string): ReferenceIndex =
   ## The index `text` holds; `name` is what its messages call the document.
   ## Text that is not a document, or holds no reference index, gives a
   ## `damaged` index with the reason in `problems`. A newer version is read
-  ## and marked `newer`; a field that cannot be read adds a problem, and an
-  ## entry without an id or a name is left out.
+  ## and marked `newer`. An entry without an id or a name is left out, with a
+  ## problem. Not every field that cannot be read adds one: some (a sample
+  ## count that is not a number, for one) read as their default and say nothing.
   var doc: seq[NifNode]
   try:
     doc = parseNif(text, name)
