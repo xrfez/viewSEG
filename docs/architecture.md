@@ -224,6 +224,7 @@ length, so a change of length shows in the diff.
 |---|---|
 | `core/vibanalysis.nim` | Public import path and vibrator signature analysis. |
 | `core/vibanalysis/sweepfacts.nim` | Sweep envelope and phase measurements and sweep-shape tolerances. |
+| `core/vibanalysis/planmatch.nim` | Plan comparison inputs, results and no-match wording. |
 
 ## Rules that keep the toolkit replaceable
 
