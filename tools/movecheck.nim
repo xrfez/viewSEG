@@ -24,6 +24,9 @@
 ## Several `file` lines may name one old file, which then moved into several
 ## new files: its items are checked once, and each item removed from it must
 ## arrive, after substitutions, in one of the new files, exactly once.
+## Several old files may share a new file. A new file's added items are
+## collected once, however many lines name it, and one added item matches
+## one removed item only.
 ## An added item does not fail the check: a move may add imports, exports,
 ## forwarders and a module header, and the reviewer reads them. A run that
 ## has anything to read is never empty. Exit 1 when a removed item, an
@@ -991,12 +994,16 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   let parsed = parseMap(mapText)
   if parsed.files.len == 0:
     userError("map has no file line")
-  var added: seq[Added] = @[]
+  var dests: seq[string] = @[]
   for pair in parsed.files:
-    let baseNew = itemsAt(repo, baseRev, pair.newPath)
-    let headNew = itemsAt(repo, headRev, pair.newPath)
+    if pair.newPath notin dests:
+      dests.add pair.newPath
+  var added: seq[Added] = @[]
+  for newPath in dests:
+    let baseNew = itemsAt(repo, baseRev, newPath)
+    let headNew = itemsAt(repo, headRev, newPath)
     for it in classify(baseNew, headNew).added:
-      added.add Added(path: pair.newPath, item: it)
+      added.add Added(path: newPath, item: it)
   var forwarders: HashSet[string]
   for name in parsed.forwarders:
     forwarders.incl normIdent(name)

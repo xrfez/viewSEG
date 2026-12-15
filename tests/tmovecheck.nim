@@ -37,6 +37,9 @@
 ## With an old file checked once per map line that names it,
 ## `split_into_two_destinations_passes` failed: removed alpha (one.nim) has
 ## no added item in a new file.
+## With a new file's added items collected once per map line that names it,
+## `shared_destination_added_once` failed: two removed alphas matched one
+## added alpha and `removed` was empty.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -698,6 +701,21 @@ proc main*() =
       got.removed[0]
     doAssert got.nMoved == 1, $got.nMoved
     let (output, code) = runCheck(repo, splitMap)
+    doAssert code == 1, $code & "\n" & output
+
+  block shared_destination_added_once:
+    let repo = filesRepo(
+      {"one.nim": "proc alpha() = echo 1\nproc beta() = echo 2\n",
+        "two.nim": "proc alpha() = echo 1\n"},
+      {"one.nim": "", "two.nim": "", "a.nim": "proc alpha() = echo 1\n",
+        "b.nim": "proc beta() = echo 2\n"})
+    let sharedMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\nfile two.nim -> a.nim\n"
+    let got = checkMove(repo, "HEAD", "", sharedMap)
+    doAssert got.removed == @["removed alpha (two.nim) has no added item in a new file"],
+      got.removed.join("\n")
+    doAssert got.nMoved == 2, $got.nMoved
+    doAssert got.added.len == 0, got.added.join("\n")
+    let (output, code) = runCheck(repo, sharedMap)
     doAssert code == 1, $code & "\n" & output
 
 when isMainModule:
