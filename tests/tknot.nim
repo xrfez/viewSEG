@@ -15,8 +15,10 @@
 ## prepared file was not shown".
 ## With the default local mapping on Windows, injecting the failed read
 ## stopped at "the file is not mapped" because the map had no guard slot.
-## Checking only for '/' left "List the files in" and a temporary Windows
-## path in the prepared file's job sequence.
+## A job title holding either path separator is left out (`{DirSep, AltSep}`).
+## Checking only `DirSep` keeps a Windows title that uses '/'. Checking only
+## for '/' left "List the files in" and a temporary Windows path in the
+## prepared file's job sequence.
 ##
 ## The sequences (swap, revive, reopen, changed on disk) compare the chosen file,
 ## `opening`, the jobs that ran and viewSEG's own words, once no job is left. A
@@ -165,7 +167,7 @@ proc scene(st: AppState): string =
     if o.unwanted: result.add "/unwanted"
   result.add "\njobs"
   for j in st.jobs.list:
-    if j.state in {jsDone, jsFailed} and DirSep notin j.spec.title:
+    if j.state in {jsDone, jsFailed} and {DirSep, AltSep} notin j.spec.title:
       result.add "\n  " & j.spec.title
   result.add "\nnotices"
   for n in st.notices:

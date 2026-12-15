@@ -1,6 +1,7 @@
 ## This computer's project databases (`<config>/records/projects/<key>/records.vsdb`):
 ##
-## - listing reads the open database's log and leaves every file and size alone.
+## - listing reads the open database's log. The snapshot compares a content hash and
+##   the handle size of each file except `-shm` (a reader may touch that file).
 ##   Growing the outgoing copy by one byte between snapshots failed the comparison.
 ##
 ## - every open of a project records its name, its folder and the time in its working
@@ -17,13 +18,16 @@
 ## Seen to fail: with the stamp left out of the store thread's open (`stampOpened` not called),
 ## "no name recorded" for the new project; with the length check left out of `stampOpened`, the
 ## long name was written ("expected raising 'StoreError'"), and the same with the negative time's.
+## With `readMeta` opened read-write and stamping `lastOpenedAt + 1`, the listing comparison
+## failed (`after == before`): database hashes changed while the size stayed 188416, and the
+## held log grew 4152 to 8272.
 ## With the open-project refusal left out of `remove` and `whyNotRemove`, the log said the file
 ## "is open" instead of "open project's database". With the "a project is opening" refusal left
 ## out of `remove`, the log did not say "a project is opening" ("a deletion while a project is
 ## opening was not refused"). With the listing refusal left out, the log did not say "the list
 ## is being read". With a held side file removed anyway, "side file held" was not in what was left.
 
-import std/[algorithm, monotimes, os, sequtils, strutils, times]
+import std/[algorithm, monotimes, os, sequtils, sha1, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentlevel, project, projectnif]
 import viewSEG/core/app/defaultproject
@@ -97,8 +101,11 @@ proc lowerSchema(path: string) =
 proc filesUnder(dir: string): seq[string] =
   # On Windows a directory entry can lag behind writes to a still-open file.
   # Read the size from the file handle, as the listing does for the live log.
+  # A `-shm` file is left out: a reader may touch it without writing the database.
   for path in walkDirRec(dir):
-    result.add path.relativePath(dir) & " " & $getFileInfo(path).size
+    if not path.extractFilename.endsWith("-shm"):
+      result.add path.relativePath(dir) & " " & $secureHash(readFile(path)) & " " &
+        $getFileInfo(path).size
   result.sort()
 
 func byKey(list: ProjectDbList; key: string): ProjectDb =
