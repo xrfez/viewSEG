@@ -924,8 +924,11 @@ microseconds.
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
 `gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's
 commands, dialog requests, and shared widgets live in `ui/imgui/mapoutput`. The fold layer
-controls, job followers, and drawing caches live in `ui/imgui/mapfoldui`. A `MapView` is the
-survey point at the plot's centre and the survey units per pixel, the
+controls, job followers, and drawing caches live in `ui/imgui/mapfoldui`. The wrapping strip
+and its Layers and settings popovers live in `ui/imgui/mapstrip`, which keeps the measured
+width of each strip group, the filter labels, and the tolerance input. The strip reports a
+ruler button click to `mapwindow`, which owns the ruler. A `MapView` is the survey point
+at the plot's centre and the survey units per pixel, the
 same across and down, so the map is at equal aspect by construction; `core/mapview` moves
 it (zoom about a point, pan, drag, box zoom, fit, a new plot size) and keeps it within the
 survey: never zoomed out past the whole survey, never past its bounds by more than equal
