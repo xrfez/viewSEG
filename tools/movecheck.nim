@@ -688,8 +688,12 @@ proc parseSub(body: string, lineNo: int): Sub =
         userError("map line " & $lineNo & ": " & left & " is not an identifier")
     result.lhs.add normIdent(bit)
 
+func mapPath(path: string): string =
+  path.normalizedPath.replace(DirSep, '/')
+
 proc parseMap*(text: string): MapFile =
   ## The map file: `file`, `sub`, `forwarder` and `drift-ok` lines.
+  ## Both paths on a `file` line are normalised for Git before grouping.
   ## A bad line raises `ValueError` and names the line number.
   result.files = @[]
   result.subs = @[]
@@ -709,7 +713,7 @@ proc parseMap*(text: string): MapFile =
       let (left, right, ok) = splitArrow(rest)
       if not ok or left.len == 0 or right.len == 0:
         userError("map line " & $lineNo & ": expected 'file <old> -> <new>'")
-      result.files.add (left, right)
+      result.files.add (mapPath(left), mapPath(right))
     of "sub":
       result.subs.add parseSub(rest, lineNo)
     of "forwarder":

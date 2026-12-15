@@ -43,6 +43,8 @@
 ## With a removed item matched in any new file of the map,
 ## `match_only_in_own_destinations` failed: beta and gamma, swapped between
 ## b.nim and c.nim, both passed and `removed` was empty.
+## Without path normalisation, the same a.nim supplied both alphas, and two
+## spellings of one.nim counted its removals twice.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -720,6 +722,19 @@ proc main*() =
     doAssert got.added.len == 0, got.added.join("\n")
     let (output, code) = runCheck(repo, sharedMap)
     doAssert code == 1, $code & "\n" & output
+
+  block normalised_map_paths:
+    let alpha = "proc alpha() = echo 1\n"
+    let repo = filesRepo({"one.nim": alpha & "proc beta() = echo 2\n", "two.nim": alpha},
+      {"one.nim": "", "two.nim": "", "a.nim": alpha, "b.nim": "proc beta() = echo 2\n"})
+    let split = """
+file one.nim -> a.nim
+file one.nim -> b.nim
+"""
+    let (output, code) = runCheck(repo, split & "file two.nim -> ./a.nim\n")
+    doAssert code == 1 and "removed alpha (two.nim)" in output, output
+    let (single, status) = runCheck(repo, split & "file ./one.nim -> a.nim\n")
+    doAssert status == 0 and "summary: moved 2," in single, single
 
   block match_only_in_own_destinations:
     let repo = filesRepo(

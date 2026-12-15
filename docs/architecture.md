@@ -233,6 +233,13 @@ Vibrator analysis lives in these modules.
 | `core/vibanalysis/sweepfacts.nim` | Sweep envelope and phase measurements and sweep-shape tolerances. |
 | `core/vibanalysis/planmatch.nim` | Plan comparison by sample count, rate, alignment and signal difference. |
 
+## Checking code moves
+
+Run `nim r tools/movecheck.nim check --base:REV moves.txt` from the repository root.
+Give each source and destination its own line, such as `file old.nim -> new.nim`.
+Paths are relative to the repository root. The checker normalises them before grouping
+moves, so `new.nim` and `./new.nim` refer to the same file.
+
 ## Rules that keep the toolkit replaceable
 
 1. **No toolkit types outside `ui/`.** `core` and `view` use their own `Vec2`, `Rect`, `Rgba`
