@@ -61,6 +61,10 @@
 ## With the kept copies forgotten before checking for cancellation, the next rematch
 ## lost its source attribution. Without waiting for the project to finish, the load
 ## said the R points went with the old layer even though 96 receivers were restored.
+## A two-kind both.s the project never kept, replaced by other.s, says its R points went
+## with it (map and store lose them); seen to fail with that warning skipped for every
+## project import: "cpNarrow rfMissing not kept beside 1: loaded". With the warning said
+## of a kept both.s too: "loss said of a kept file".
 ## A selected source of the layer that leaves the map leaves the selection; seen to fail
 ## without `forgetGoneLayers` in `relink`: "the selection kept a point of the layer that
 ## went".
@@ -708,7 +712,8 @@ proc checkUnread(st: AppState; path: string; logged: int; stage: string) =
     doAssert named.countIt(it == sentence) == 1, why
     doAssert named.anyIt("Cannot load " & path & ": " in it), why
     for line in named:
-      doAssert "went with it" notin line, "premature loss of receivers"
+      if "went with it" in line:
+        doAssert stored.len == 0, stage & ": loss said of a kept file: " & line
       if "kept copy" in line or "shown" in line:
         doAssert line == sentence or (use.len > 0 and use in line), why
       if "No longer in the survey" in line:
@@ -751,7 +756,7 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
       var st = newProject(config, job, field)
       st.listField(field, path)
       if imported: st.importMapped(path, jkSps, seismic = false)
-      else: st.loadMapped(path, 6, 0, 0)
+      else: st.loadMapped(path, 6, (if companion == cpNarrow: 96 else: 0), 0)
       if seismic: st.openShots()
       let id = st.onMap(path).id
       doAssert id != 0, stage & ": not on the map: " & st.story
@@ -810,7 +815,11 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
       elif companion == cpFail:
         doAssert st.saidSince(logged, "could not be kept") and st.counts.s == 6, st.story
       elif sources:
-        doAssert st.counts.s == 2 and st.counts.r == (if companion == cpNarrow: 96 else: 0)
+        let kept = companion == cpNarrow and imported
+        doAssert st.counts.s == 2 and st.counts.r == (if kept: 96 else: 0)
+        # A kind of a file the project never kept leaves map and store: that is said.
+        doAssert st.saidSince(logged, "went with it") == (companion == cpNarrow and not kept),
+          stage & ": " & st.story
       else:
         doAssert st.counts.r == 96 and "96 receiver points" in report and "land.r" in report,
           stage & ": " & report
@@ -990,6 +999,7 @@ proc main*() =
     for moved in [false, true]: unreadAgain(seismic, moved)
     for companion in [cpSource, cpNarrow, cpFail]:
       leftOut(seismic, true, 1, rfMissing, companion = companion)
+    leftOut(seismic, false, 1, rfMissing, companion = cpNarrow)
     for imported in [true, false]:
       for how in ReadFail:
         leftOut(seismic, imported, beside = 0, how)

@@ -360,10 +360,15 @@ proc loadSurvey*(state: var AppState; path: string; quiet = false;
   else:
     discard state.submitSurveyLoad(path, lines, place, ordered, userWrite)
 
+proc keepsCopy(state: AppState; path: string): bool =
+  ## Whether the open project keeps a copy of the survey file `path` (the keep's rule).
+  template p: untyped = state.project
+  state.inProject and p.doc.survey.anyIt(p.dir.copyOf(it, path))
+
 proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
   ## A layer a job made: an open file's positions, kept while the file is
   ## open and its keys are as they were read; or a survey file, in place of
-  ## its layer from before. A project import can restore kinds the new layer omits.
+  ## its layer from before; the project's kept copy of a replaced file supplies the kinds it lacks.
   inc state.survey.loadSerial
   layer.order = state.survey.loadSerial # (a layer no ask made: now)
   for k in 0 ..< state.survey.joining.orders.len: # an import's read: when it was asked
@@ -482,7 +487,7 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
         text.add " It replaces " & r.name & ": one " & kindsText(r.contents * nowHolds) &
           " file is loaded at a time."
         let orphans = (r.contents - nowHolds) - heldNow
-        if orphans != {} and not (ours and state.inProject):
+        if orphans != {} and not (ours and state.keepsCopy(r.path)):
           orphaned = true
           text.add " " & orphanText(r.name, r.contents, orphans, "went with it")
     if ours and replaced.len > 0: j.replaced.add (id, move replaced)
