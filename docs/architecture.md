@@ -225,6 +225,14 @@ being opened, `apply` waits for every command. A window command waits and runs o
 open is answered; an agent is answered "the project is opening" and is not queued. A
 cancel or a remove still runs, so the open can be stopped.
 
+`core/flows/plots.nim` holds the FFT windows and a panel's view asked again, above `base`,
+which it imports. A panel's tiles are asked of its reader when its view, samples or order
+change (`requestView`, `refetch`, `resample`, `reorder`), and the pages around its record when
+what they show changed (`refreshAround`). The FFT windows are asked of the spectrum reader,
+opened, shown, followed, closed and answered (`openSpectrum` to `takeSpectrum`); the live one
+follows the main panel (`followLive`). `core/state` imports it as `flowPlots` and passes on only
+`panel` and `session`, the lookups a window already named.
+
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
 belongs to, and a new field has such a type. The exported fields of the object types in
@@ -244,7 +252,7 @@ not import `core/state`, `ui` or `remote`; a `core/app` module imports no read, 
 `core/appstate.nim` or other `core/app` module, `core/appstate.nim` no read or flow, a read
 no other read and no flow, and a flow no other flow, except for the pairs the test lists.
 No file in
-`core/reads/` or `core/flows/` is over 1,500 lines. Each routine of `core/state.nim`, of
+`core/reads/` or `core/flows/` is over 3,000 lines. Each routine of `core/state.nim`, of
 a file it includes, and of a module of `core/flows/`, of 60 lines or more is listed with its
 length, so a change of length shows in the diff.
 

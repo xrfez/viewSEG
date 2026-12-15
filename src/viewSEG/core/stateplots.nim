@@ -1611,18 +1611,6 @@ proc releaseFollowed*(state: var AppState; before: seq[SessionId]) =
       let i = state.findSession(id)
       if i >= 0: state.closeSession(i, quiet = true)
 
-proc stampSpectrum(state: var AppState; w, k, i: int) =
-  ## Remembers what chose FFT window `spectra[w]`'s traces, so a later
-  ## change of the selection, the record, the file or the sort asks again.
-  template sw: untyped = state.spectra[w]
-  template p: untyped = state.panels[k]
-  sw.pickSession = int(state.sessions[i].id)
-  sw.pickGather = if p.layers.len > 0: p.layers[0].source.gather else: -1
-  sw.pickSelected = state.selection.selectedRevision
-  sw.pickOrder = p.orderGen
-  sw.pickSource = p.sourceGen
-  sw.pickShown = p.shown.len
-
 func spectrumMoved(state: AppState; w, k, i: int): bool =
   ## Whether the plot's choice of traces moved on since FFT window
   ## `spectra[w]` last followed it.

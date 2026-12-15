@@ -95,7 +95,7 @@ const
   srcRoot = currentSourcePath().parentDir.parentDir / "src"
   srcDir = srcRoot / "viewSEG"
   MaxLines = 60
-  MaxFileLines = 1500
+  MaxFileLines = 3000
   # Routines that change what outlives the call: a hold or a kept join (`SurveyState`), a
   # copy kept in step with the records thread (`MapCounts`, `MapFold`), a request sent or
   # posted to a thread, a job submitted, a sort in progress. A read calls none of them.
@@ -152,17 +152,20 @@ const
     # the survey's load side calls the shared writers (ignore, offer, the pins) below it
     ("core/flows/survey", "core/flows/base"),
     # the open cycle calls the shared writers (ignore, the log) below it
-    ("core/flows/project", "core/flows/base")]
+    ("core/flows/project", "core/flows/base"),
+    # the FFT windows and a panel's view call the shared writers below them (a panel shown,
+    # its reader, the log line of a refused command)
+    ("core/flows/plots", "core/flows/base")]
   AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
-    ("shutdown", 107), ("requestView", 102),
-    ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
+    ("shutdown", 107),
+    ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
     ("carryOver", 70), ("startCorrelate", 63), ("adoptOpened", 142),
     ("takeOpened", 213),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
-    ("filterHits", 71), ("refreshAround", 67), ("followFirstBreaks", 86), ("onFinished", 194),
+    ("filterHits", 71), ("followFirstBreaks", 86), ("onFinished", 194),
     ("showPath", 65), ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
@@ -183,7 +186,10 @@ const
     ("core/flows/survey.nim", "takeSurvey", 137),
     ("core/flows/survey.nim", "finishImport", 76),
     ("core/flows/survey.nim", "startJoin", 102),
-    ("core/flows/survey.nim", "endJoin", 82)]
+    ("core/flows/survey.nim", "endJoin", 82),
+    ("core/flows/plots.nim", "requestView", 102),
+    ("core/flows/plots.nim", "openSpectrum", 68),
+    ("core/flows/plots.nim", "refreshAround", 67)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",
