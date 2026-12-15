@@ -220,6 +220,11 @@ No file in
 a file it includes, and of a module of `core/flows/`, of 60 lines or more is listed with its
 length, so a change of length shows in the diff.
 
+| Vibrator analysis module | Responsibility |
+|---|---|
+| `core/vibanalysis.nim` | Public import path and vibrator signature analysis. |
+| `core/vibanalysis/sweepfacts.nim` | Sweep envelope and phase measurements and sweep-shape tolerances. |
+
 ## Rules that keep the toolkit replaceable
 
 1. **No toolkit types outside `ui/`.** `core` and `view` use their own `Vec2`, `Rect`, `Rgba`
