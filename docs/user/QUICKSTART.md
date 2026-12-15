@@ -325,14 +325,18 @@ in the background, so the window stays responsive however slow the drive is.
   The **Headers** window says it above its tabs ("Reading shot12.sgd for the Headers
   window: not answering for 5 s") and keeps what it showed; pointing at a trace of another
   file reads that one meanwhile.
-- **A drive that goes away** while a file is shown: the plot keeps the picture, and
-  Messages says once that the drive is not answering; Retry reads again once it is back (a
-  file read through a map is opened again by Retry: a read that failed keeps that file
-  unread until it is). A file on a network share is read unmapped, so its failed reads
-  are simply read again. The Headers window says so for a trace or a record it could not
-  read; a file whose own headers could not be read as it was opened is open without
-  them, and its Summary says why. Output of that file stops, says that it cannot be read
-  now because its drive went away or fails, and removes the part it had written.
+- **A drive that goes away** while a file is shown. For reads that can be retried,
+  the plot keeps the picture and Messages says once that the drive is not answering.
+  Once the drive is back, **Retry** reads an unmapped file again. On Linux and macOS,
+  Retry reopens a mapped file after a failed read. With **Automatic**, files on network
+  shares are read unmapped on all platforms. On Windows, Automatic maps only files on
+  internal disks that report they cannot be unplugged. Files on USB disks, other
+  disks that can be unplugged, or disks that do not report whether they can be
+  unplugged are read unmapped. The Headers window identifies any trace or record it
+  could not read. If the file opens without its own headers, the Summary says why.
+  Output of that file stops, says that it
+  cannot be read now because its drive went away or fails, and removes the part it
+  had written.
 - **A file cut short while it is open** (another program truncates it, or writes it
   again): viewSEG goes on. The traces before the cut are drawn as they were; those past
   it are drawn blank, and Messages says once, in words, that the file was cut short and
@@ -351,12 +355,12 @@ in the background, so the window stays responsive however slow the drive is.
   Files larger than 2 GiB are not prepared.
 - **The index cache** stays on your own disk (in the cache folder, `viewSEG --paths`),
   never beside the files, so a second visit to a file reads its index locally.
-- **What can still stop viewSEG:** nothing a file or its drive does while it is open.
-  A file cut short or a drive that fails fails the reads that need what is gone, not the
-  program (parseSEG's guard on its memory maps; on Windows a mapped file cannot be cut).
-  A hung read, as on a share that stops answering, holds only the thread that made it.
-- **On Windows, close a file before another program replaces it.** While viewSEG shows a
-  file on a local disk, Windows lets another program add to it or delete it, but not
+- **On Windows, reopening a file as Mapped on a disk that can be unplugged:** if
+  the disk goes away, viewSEG closes without a message on the next read. On Linux
+  and macOS, a guard catches a failed mapped read so only that read fails. A hung
+  read, as on a share that stops answering, holds only the thread that made it.
+- **On Windows, close a mapped file before another program replaces it.** While viewSEG
+  shows a mapped file, Windows lets another program add to it or delete it, but not
   overwrite it, cut it or rename another file over it: close it in viewSEG first (or
   reopen it unmapped with **Reopen with options...**, which allows an overwrite but still
   not a rename over it).
@@ -2719,10 +2723,11 @@ holds, read-only, in four tabs:
   you confirmed there, and the import: its files, how many traces matched, what it did);
   **How it was opened**: the standard read as (detected, or as you chose, with what
   detection says), whether its index came from the cache, from a sample of 64 headers (a
-  fixed-length SEG-Y file) or from every header, whether it is read mapped or unmapped
-  (a file on a network share is read unmapped, so a drive that fails fails only that
-  read), and the options it was reopened with; a **Precision** line when its samples hold
-  more digits than viewSEG shows; then the record shown (what tells it apart: FFID,
+  fixed-length SEG-Y file) or from every header, whether it is read mapped or unmapped,
+  and the options it was reopened with. **Automatic** reads files on shares unmapped.
+  On Windows it maps only files on internal disks that report they cannot be unplugged.
+  The Summary also shows a **Precision** line when its samples hold more digits than
+  viewSEG shows, then the record shown (what tells it apart: FFID,
   source, receiver) with its counts (traces, seismic, auxiliary, dead, missing: the
   Records window's), and for SEG-D that record's channel sets. A unit you chose by hand
   in Project > Import survey is said as such.
@@ -2804,9 +2809,12 @@ or SEG-2 file whose traces look like noise with spikes), **File > Reopen with op
 opens it again with other options: its **Standard** (Detect, SEG-Y, SEG-D, SEG-2), **Check
 every trace header** (slower; reports headers that disagree with the binary header),
 **Two's-complement mantissas** (SEG-D format 8015, SEG-2 format 3), how it is **Read**
-(Automatic: a network share unmapped; Mapped; Unmapped) and the folder of a multiplexed
-SEG-D file's demultiplexed copy. Point at each for what it does. **Reopen** reads the file
-again in the windows that show it, at the record they show; its kills and polarity
+(**Automatic**, **Mapped** or **Unmapped**) and the folder of a multiplexed SEG-D file's
+demultiplexed copy. **Automatic** reads files on network shares unmapped. On Linux and
+macOS it maps other files. On Windows it maps only files on internal disks that
+report they cannot be unplugged. USB disks and other disks that can be unplugged are
+read unmapped. Point at each option for what it does. **Reopen** reads the file again
+in the windows that show it, at the record they show; its kills and polarity
 reversals stay, and so do the selection, the FFT and plot windows of its traces, and the
 survey join, when the file has as many traces as before (the join is matched again:
 Messages say it was kept once that match succeeds, or that it was dropped and why if it

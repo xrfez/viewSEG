@@ -961,10 +961,11 @@ for, let the user go on, and quit.
   closed only on readers' and jobs' threads (`Prefetcher.close` joins its decoders with no
   bound). A file a thread left may still read is never closed: its hold keeps its close
   job waiting, and at the quit it is kept to the end of the process.
-- **A drive that goes away, or a file cut short.** Nothing is checked before a read:
-  parseSEG's guard on its maps (and its cache, unmapped) turns a read the file or its
-  drive cannot answer into failed rows (`dcTruncated`, `dcIo`) or `SegTruncatedError`,
-  never a fault. The reader asks `cutShort` before a read (one `fstat`), draws the failed
+- **A drive that goes away, or a file cut short.** parseSEG's map guard on Linux and
+  macOS, and its unmapped cache on all platforms, turn a read the file or its drive
+  cannot answer into failed rows (`dcTruncated`, `dcIo`) or `SegTruncatedError`.
+  On Windows, losing a mapped file's drive can end the program on the next read.
+  The reader asks `cutShort` before a read (one `fstat`), draws the failed
   rows blank and says so once in Messages; a failed read of the seam, or a drive that
   fails a mapped file for good (`readFailed`), leaves the plot with its picture and a
   Retry, which opens a mapped file again (`UnreadCause` tells a drive from a cut). The

@@ -20,13 +20,15 @@
 ## Reopen with options... not acted on (`maReopen` doing nothing in
 ## `onActions`), "File > Reopen with options... did not happen". With the
 ## copyright line not drawn, "Help > About viewSEG did not happen".
+## With the old Mapped tip restored, "the Mapped tip must name the Windows risk".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves reopen-*.png and about.png there.
 
-import std/[math, monotimes, options, os, times]
+import std/[assertions, math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, properties, state]
-import viewSEG/ui/imgui/[app, reopendialog]
+import viewSEG/ui/imgui/app
+import viewSEG/ui/imgui/reopendialog {.all.}
 import utils/[fixtures, waiting]
 
 type
@@ -38,6 +40,9 @@ type
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
 proc main*() =
+  block mappedTip:
+    doAssert "On Windows, if the drive goes away, viewSEG closes without a message" in
+      accessTip(acMapped), "the Mapped tip must name the Windows risk"
 
   withFixtures fx:
     let path = fx.surveySegy()
