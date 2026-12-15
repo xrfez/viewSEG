@@ -170,10 +170,7 @@ func rangeWords(ms: float64): string =
   else: plain(whole, 0) & " ms"
 
 func noClearMatchWords*(rangeMs: float64; aux = false): string =
-  ## A delay is said only when it was measured, and always then, including 0. A match under
-  ## `NoClearMatch`, or a peak at
-  ## an end of the lags, is not one: the record fails in this one sentence, and nothing else
-  ## is said against the project's reference.
+  ## The no-clear-match sentence for a search of `rangeMs`; `aux` names the aux reference.
   refWords(aux) & " does not match the project's reference within " &
     rangeWords(rangeMs) & ": the sweep did not start at the planned time, or it is not " &
     "the planned sweep"
@@ -293,8 +290,9 @@ proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
   ## For a clear match, the difference is the RMS of what remains divided by the RMS of the
   ## reference, in percent. The limit is `ask.limitPct` when positive and finite, otherwise
   ## `SweepMatchPct`. Once the sweeps agree within that limit and have the same polarity,
-  ## the result describes the delay. The delay fails above `ask.delayLimitSamples` (0 accepts
-  ## none; `SweepDelaySamples` applies to negative or non-finite limits). A count or a
+  ## the result describes the delay. The delay fails above `ask.delayLimitSamples`, and only
+  ## when the sweeps agree (0 accepts none; `SweepDelaySamples` applies to negative or
+  ## non-finite limits). A count or a
   ## rate that differs is said with both files; a recorded reference that ends before the
   ## project's is a difference, not "not compared".
   let planWhere = whoOf(ask.planWhere, "the project's reference")
