@@ -1740,7 +1740,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `importEditsWork`, one step). No menu sends either and both are refused to an agent; the
   Project window's Apply them to this file sends `ckImportEdits` with an offer's key.
 - **The project** (`project.md`; `core/project`, `core/projectnif`, `core/surveystore`,
-  `core/projectjobs`, `ui/imgui/projectwindow`). A folder for one job, recognised by
+  `core/projectjobs`, `ui/imgui/projectwindow`). `core/projectjobs/jobpost.nim` holds
+  the posting and path helpers the project jobs share (`post`, `writeWhole`, `realPath`,
+  `postResult`). `core/projectjobs` calls them and does not pass their names on.
+  A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
   An explicit project open or a user's project drop runs `inspectProjectWork` on the
   interactive lane before requesting a restart. A single drop is classified on a background

@@ -43,6 +43,7 @@ import coords, diskio, displaypresets, filejobs, filekinds, filesystem, identity
 import app/[defaultproject, relaunch, surveygrids]
 import records/[jobqueries, storeprotocol, storethread, travelnames, travelstore]
 from writeest import sizeWords
+import projectjobs/jobpost
 
 type NewProject* = object
   ## What Project > New project makes.
@@ -52,13 +53,6 @@ type NewProject* = object
   takePresets*: bool
   processing*: Processing
   takeProcessing*: bool
-
-proc post(to: Poster; job: JobId; news: sink ProjectNews) =
-  to.post Msg(job: job, kind: mkProject, news: news)
-
-proc writeWhole(path, text: string) =
-  ## `text` written to `path` atomically (`fs.writeTextAtomic`).
-  fs.writeTextAtomic(path, text)
 
 proc lookPlace*(p: ProjectPath; dir: string): PlaceLook =
   ## Where data folder `p` of the project in `dir` is now.
@@ -108,15 +102,6 @@ proc hostName(): string =
   if result.len == 0:
     try: result = fs.readFile("/etc/hostname").strip
     except IOError, OSError: discard
-
-proc realPath(path: string): string =
-  ## `path` with its links resolved when it exists, as given when it does
-  ## not: a job compares a project's folder with its data folders by these
-  ## (a link to a data folder is that folder). Worker-only: it reads the disk.
-  result = path
-  if fs.dirExists(path) or fs.fileExists(path):
-    try: result = fs.expandFilename(path)
-    except OSError: discard
 
 const IgnoredFolderFiles = [".ds_store", "desktop.ini", "thumbs.db"]
   ## the files a file manager leaves in a folder: a folder holding only these
@@ -664,12 +649,6 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         if left.len > 0: result.failure.add "; could not remove " & left.join(", ")
       else:
         fs.unlock(result.lock)
-
-proc postResult(to: Poster; ctx: JobContext; news: sink ProjectNews; failure: string) =
-  discard ctx.progress(1, 1)
-  to.post(ctx.id, news)
-  if failure.len > 0:
-    raise newException(ReportedJobError, failure)
 
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     writes: ptr DiskIo = nil; orMake = false): JobWork {.jobMaker.} =
