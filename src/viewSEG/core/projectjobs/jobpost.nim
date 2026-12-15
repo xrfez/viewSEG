@@ -17,8 +17,9 @@ proc writeWhole*(path, text: string) =
 
 proc realPath*(path: string): string =
   ## `path` with its links resolved when it exists, as given when it does
-  ## not: a job compares a project's folder with its data folders by these
-  ## (a link to a data folder is that folder). Worker-only: it reads the disk.
+  ## not or when the links cannot be resolved (best effort): a job compares
+  ## a project's folder with its data folders by these (a link to a data
+  ## folder is that folder). Worker-only: it reads the disk.
   result = path
   if fs.dirExists(path) or fs.fileExists(path):
     try: result = fs.expandFilename(path)
