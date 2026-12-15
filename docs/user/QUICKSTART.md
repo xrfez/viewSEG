@@ -2852,8 +2852,8 @@ folder of the settings folder: `assets/themes/README.md` says how, and how viewS
 every theme readable. The seismic colour maps do not change with the theme.
 **View > Draw less often when idle** is on by default. When nothing changes for about half
 a second, the windows are drawn a few times a second instead of every refresh. A key, the
-pointer, a wheel, a window being moved, a job, a message or an open menu brings the full
-rate back at once. Off draws every refresh, as before.
+pointer, a wheel, a window being moved or uncovered, a change of system theme, a job,
+a message or an open menu brings the full rate back at once. Off draws every refresh, as before.
 
 ## What viewSEG remembers
 

@@ -10,9 +10,14 @@
 ## Seen to fail: with the idle wait forced to 0, "idle did not slow"; with
 ## activity ignored, "event did not bring the full rate back".
 ##
+## Taking and requeuing the first event reversed keys and drops and lost the
+## theme and window changes. A timed-out slice also left a poll boundary
+## ahead of the next event, delaying it a frame.
+##
 ## Needs a display: the module sits with the window code.
 
-import std/[monotimes, times]
+import std/[assertions, monotimes, times]
+import sdl3_nim
 import viewSEG/ui/imgui/framepace
 
 proc ask(idleMs: int; on = true): PaceAsk =
@@ -32,7 +37,36 @@ proc busy(name: string): PaceAsk =
   of "animation": result.animation = true
   else: doAssert false, name
 
+proc checkQueue() =
+  doAssert SDL_Init(SDL_INIT_EVENTS)
+  defer: SDL_Quit_proc()
+  var failures: seq[string] = @[]
+  proc check(name: string; kinds: seq[SDL_EventType]) =
+    var probes = 0
+    holdFrame(IdleFrameMs, proc (): bool =
+      inc probes
+      if probes == 2: # a timeout has already pumped the queue
+        for kind in kinds:
+          var event = SDL_Event(type_field: kind.uint32)
+          doAssert SDL_PushEvent(addr event)
+      result = false)
+    var event: SDL_Event
+    var got, expected: seq[uint32] = @[]
+    for kind in kinds: expected.add kind.uint32
+    while SDL_PollEvent(addr event):
+      got.add event.type_field
+    if probes != 2 or got != expected:
+      failures.add name & " got " & $got & " after " & $probes & " probes"
+    while SDL_PollEvent(addr event): discard
+  check("key", @[SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP])
+  check("drop", @[SDL_EVENT_DROP_FILE, SDL_EVENT_DROP_COMPLETE])
+  check("theme", @[SDL_EVENT_SYSTEM_THEME_CHANGED])
+  check("expose", @[SDL_EVENT_WINDOW_EXPOSED])
+  check("move", @[SDL_EVENT_WINDOW_MOVED])
+  doAssert failures.len == 0, $failures
+
 proc main*() =
+  checkQueue()
   block quietWaits:
     doAssert frameWait(ask(IdleBeforeSlow - 1)) == 0, "still inside the half second"
     doAssert frameWait(ask(IdleBeforeSlow)) == IdleFrameMs, "idle did not slow"

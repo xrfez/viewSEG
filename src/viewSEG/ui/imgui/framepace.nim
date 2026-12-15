@@ -2,7 +2,7 @@
 ##
 ## `frameWait` is the decision, and it uses no toolkit: given what is live and
 ## how long it has been quiet, how many milliseconds to wait before the next
-## frame. `holdFrame` does that wait, and an input event ends it at once.
+## frame. `holdFrame` does that wait, and any event ends it at once.
 ## Removing this module and the one call that uses it puts the old loop back.
 
 import std/[monotimes, os, strutils, times]
@@ -20,7 +20,7 @@ type
     settingOn*: bool ## the user has not switched idle drawing off
     driven*: bool    ## a test hook runs the frames
     asleep*: bool    ## minimized, hidden, or the start is still opening
-    event*: bool     ## an input event is waiting
+    event*: bool     ## an SDL event is waiting
     job*: bool       ## a job is running, queued, or has ended and not been taken
     mail*: bool      ## the inbox holds something not yet taken
     agent*: bool     ## an agent command is waiting
@@ -70,45 +70,22 @@ proc paceMs*(clock: var PaceClock; ask: PaceAsk; now: MonoTime): int =
   a.idleMs = clock.quietMs(now)
   frameWait(a)
 
-proc userEvent(kind: uint32): bool =
-  ## Something the user did, or a window change that should redraw at once.
-  ## Exposed and the poll sentinel are not: a wait pumps those itself.
-  kind == uint32(SDL_EVENT_QUIT) or
-    kind in uint32(SDL_EVENT_KEY_DOWN) .. uint32(SDL_EVENT_MOUSE_WHEEL) or
-    kind in uint32(SDL_EVENT_WINDOW_MOVED) .. uint32(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) or
-    kind in uint32(SDL_EVENT_WINDOW_MINIMIZED) .. uint32(SDL_EVENT_WINDOW_CLOSE_REQUESTED) or
-    kind == uint32(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) or
-    kind in uint32(SDL_EVENT_DROP_FILE) .. uint32(SDL_EVENT_DROP_POSITION)
-
 proc eventsWaiting*(): bool =
-  ## A user event is in the queue, not yet taken.
-  SDL_HasEvents(uint32(SDL_EVENT_QUIT), uint32(SDL_EVENT_QUIT)) or
-    SDL_HasEvents(uint32(SDL_EVENT_KEY_DOWN), uint32(SDL_EVENT_MOUSE_WHEEL)) or
-    SDL_HasEvents(uint32(SDL_EVENT_WINDOW_MOVED),
-      uint32(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)) or
-    SDL_HasEvents(uint32(SDL_EVENT_WINDOW_MINIMIZED),
-      uint32(SDL_EVENT_WINDOW_CLOSE_REQUESTED)) or
-    SDL_HasEvents(uint32(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED),
-      uint32(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED)) or
-    SDL_HasEvents(uint32(SDL_EVENT_DROP_FILE), uint32(SDL_EVENT_DROP_POSITION))
+  ## SDL has queued an event for the next poll.
+  SDL_HasEvents(SDL_EVENT_FIRST.uint32, SDL_EVENT_LAST.uint32)
 
 proc holdFrame*(ms: int; wake: proc (): bool) =
-  ## Waits up to `ms` milliseconds. A user event ends the wait at once.
-  ## `wake` is looked at every few milliseconds, so mail and an agent command
-  ## are not held for the whole wait. Never a blind sleep. The event pointer
-  ## must be real: a nil one returns at once.
-  if ms <= 0: return
+  ## Waits up to `ms` milliseconds without taking an event. Checks for other
+  ## work between short waits. Only the frame loop consumes events.
   let start = getMonoTime()
-  while true:
-    let gone = int((getMonoTime() - start).inMilliseconds)
-    if gone >= ms: return
-    if wake(): return
-    var ev: SDL_Event
-    let slice = min(ms - gone, WakeSliceMs)
-    if not SDL_WaitEventTimeout(addr ev, cint(slice)): continue
-    if not userEvent(ev.type_field): continue
-    discard SDL_PushEvent(addr ev)
-    return
+  var left = ms
+  while left > 0 and not wake():
+    if SDL_WaitEventTimeout(nil, cint(min(left, WakeSliceMs))):
+      break
+    left = ms - int((getMonoTime() - start).inMilliseconds)
+  # A timed-out slice can leave SDL's end-of-poll marker ahead of a new
+  # event. Finish that poll cycle without taking the event.
+  discard SDL_PollEvent(nil)
 
 proc frameSleepMs*(): int =
   ## `VIEWSEG_FRAME_SLEEP_MS`: a test slows each frame without loading the

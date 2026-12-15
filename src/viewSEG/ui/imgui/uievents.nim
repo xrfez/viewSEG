@@ -33,7 +33,7 @@ proc holdPace*(ui: var Ui; window: ptr SDL_Window; driven: bool) =
   if ms <= 0: return
   let p = addr ui
   holdFrame(ms, proc (): bool =
-    eventsWaiting() or p[].core.mailWaiting or p[].agent.callsWaiting or p[].core.jobBusy)
+    p[].core.mailWaiting or p[].agent.callsWaiting or p[].core.jobBusy)
 
 proc toggleAgent*(ui: var Ui) =
   ## Turns agent control on or off, as Tools > Agent control does. The
