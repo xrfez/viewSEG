@@ -999,6 +999,9 @@ microseconds.
 `ui/imgui/outputparts`: `OutputOutput` (what drawing the window asks the caller to do), the
 text-buffer helpers `bufText` and `setBuf`, `cancelJob`, `tip` and `wrappedIn`. The window
 re-exports `OutputOutput`, so importers name what they named before.
+The SEG-Y binary header set editor (the row that picks a set, the editor window and the job that
+reads the shown file's values) lives in `ui/imgui/outbinary`; its `BinaryEditorUi` keeps every
+field private and `OutputUi` holds one as its `bin` field.
 
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
 `gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's
