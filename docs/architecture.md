@@ -1018,6 +1018,12 @@ model, two sources of positions, each a `SurveyLayer`:
   one, then a count. A file that is not a survey file, or not a regular file (a named
   pipe is never opened), is refused with a message.
 
+A `SurveyRequest` in `core/app/surveyrequest` lists the files in selection order.
+Each `SurveyFileSpec` describes the path, format, contents, parsing options and chosen
+source coordinate system. SPS reads use standard columns, the record letter in column
+one and no fixed header count. A header probe can retain raw records, a map or join
+can omit numeric names, and a project copy keeps names and skips binary lines.
+
 **Positions are per trace**, so land, marine and transition data all work: each trace's
 source and receiver become points of its file's layer, merged only where they repeat, at
 the same station and the same coordinates (a land receiver recorded in every shot); a
