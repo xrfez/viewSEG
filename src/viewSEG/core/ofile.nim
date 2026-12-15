@@ -26,6 +26,8 @@
 
 import std/[os, sets, strutils]
 import parseSEG
+import app/surveyrequest
+import surveyread
 import filesystem, jobs, relationcheck, shotlogsps
 
 const
@@ -95,7 +97,7 @@ proc readHead*(path: string; limit = MaxHeadBytes): SpsFile {.raises: [IOError].
     let cut = text.rfind('\n')
     if cut >= 0: text.setLen(cut + 1)
   try:
-    result = parseSps(text, path, SpsOptions(keepRaw: false, keepNames: false))
+    result = initLoadSpec(path).readSurvey(text).sps
   except CatchableError as e:
     raise newException(IOError, "cannot read the records of " & path & ": " & e.msg)
 

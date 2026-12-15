@@ -33,6 +33,8 @@
 import std/[cpuinfo, locks, options, os, strutils, tables, times]
 from numbertext import toFloatGuarded
 import parseSEG
+import app/surveyrequest
+import surveyread
 import processSEG/qc/record
 import filejobs, filekinds, filesystem, inbox, jobs, join, log, mapkinds, relationcheck, session,
   signatures, stationmoves, survey, surveycrs, threads
@@ -528,7 +530,7 @@ proc p1Layer(path: string; kind: FileKind; info: FileInfo; file: P1File;
 proc readP1Layer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =
   let (info, text) = readWhole(path, ctx, "SEG P1 files")
-  var file = parseP1(text, path)
+  var file = initLoadSpec(path, kind, place.source).readSurvey(text).p1
   p.take(file.log, 0)
   let fp = resolvedPlace(path, jkP1, place, file.anglesOnly)
   var placing = newPlacing(fp)
@@ -854,7 +856,7 @@ proc readHead(path: string): SpsFile =
   head.setLen got
   if got < info.size: head.setLen cutAt(head, tlLines)
   {.cast(gcsafe).}:
-    result = parseSps(head, path, SpsOptions(keepRaw: false))
+    result = initJoinHeadSpec(path).readSurvey(head).sps
 
 proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
   ## A survey file's layer made by the import, with its map's levels, posted.
@@ -957,7 +959,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           # is chosen for all of them; nothing more is read into the join.
           if kind != jkCsv and sniffed != fkSpsRelation:
             let angles = kind == jkP1 and
-              parseP1(readWhole(jf.path, ctx, "SEG P1 files")[1], jf.path).anglesOnly
+              initLoadSpec(jf.path, fkP1).readSurvey(
+                readWhole(jf.path, ctx, "SEG P1 files")[1]).p1.anglesOnly
             if wantsCrs(jf.path, kind, placeAt(places, i, name), angles): needCrs.add jf.path
         else:
           try:
@@ -1034,9 +1037,9 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
               let (info, text) = readWhole(jf.path, ctx, "SEG P1 files")
               heads.add SurveyHead(file: JoinFile(path: jf.path, kind: jkP1), done: true,
                 head: headUnitOf(text.headOf, jkP1, whole = text.len <= HeadBytes))
-              var pf = parseP1(text, jf.path)
-              p.take(pf.log, 0)
               var fp = placeAt(places, i, name)
+              var pf = initLoadSpec(jf.path, fkP1, fp.source).readSurvey(text).p1
+              p.take(pf.log, 0)
               fp = resolvedPlace(jf.path, jkP1, fp, pf.anglesOnly)
               var placing = newPlacing(fp)
               placing.place(pf)
@@ -1275,7 +1278,7 @@ proc readGeometry*(paths: openArray[string]; places: openArray[FilePlace];
       {.cast(gcsafe).}:
         if kind == fkP1:
           let (_, text) = readWhole(path, ctx, "SEG P1 files")
-          var file = parseP1(text, path)
+          var file = initLoadSpec(path, kind, fp.source).readSurvey(text).p1
           let resolved = resolvedPlace(path, jkP1, fp, file.anglesOnly)
           var placing = newPlacing(resolved)
           placing.place(file)

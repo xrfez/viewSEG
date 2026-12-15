@@ -32,6 +32,8 @@ import std/[atomics, os, sequtils, strutils, times]
 when defined(posix):
   from std/posix import fsync
 import parseSEG
+import app/surveyrequest
+import surveyread
 import filejobs, filekinds, filesystem, identity, jobs, join, project, survey
 
 const
@@ -365,7 +367,7 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
       of jkP1:
         let text = readText(src, 64 * 1024 * 1024)
         done += text.len
-        let pf = parseP1(text, fin)
+        let pf = initCopySpec(fin, fkP1).readSurvey(text).p1
         w.fileBlock(sf, rdSource, sps21)
         w.fileHeadBlock(text)
         for lf in pf.files:

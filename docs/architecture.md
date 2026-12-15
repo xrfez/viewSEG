@@ -1020,8 +1020,10 @@ model, two sources of positions, each a `SurveyLayer`:
 
 A `SurveyRequest` in `core/app/surveyrequest` lists the files in selection order.
 Each `SurveyFileSpec` describes the path, format, contents, parsing options and chosen
-source coordinate system. SPS reads use standard columns, the record letter in column
-one and no fixed header count. A header probe can retain raw records, a map or join
+source coordinate system. `core/surveyread.readSurvey` decodes the text of a header,
+an SPS chunk or a whole SEG P1 file and returns the records with parseSEG's diagnostics.
+SPS reads use standard columns, the record letter in column one and no fixed header count.
+A header probe can retain raw records, a map or join
 can omit numeric names, and a project copy keeps names and skips binary lines.
 
 **Positions are per trace**, so land, marine and transition data all work: each trace's
