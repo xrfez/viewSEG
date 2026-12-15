@@ -1,5 +1,9 @@
 ## The agent's tables of first-break picks and of geometry (`remote/tables`), without a window:
 ##
+## On Windows the reserved name aux.sgy prevented fixture creation. Without
+## shutdown in shotLogTable or projectSettings, the nested query kept the
+## state alive and removing records.vsdb failed with a sharing violation.
+##
 ## - the row builders on a hand-made result: every value is the program's own (`pickOf`,
 ##   `modelOf`, `differenceMs`, the rule's flags), a number the program lacks is `null`, never
 ##   0, with the row saying why; paging (offset, limit, past the end, the hard cap), the `only`
@@ -376,6 +380,7 @@ proc projectSettings() =
     let config = fx.dir / "config"
     createDir(config)
     var st = initAppState()
+    defer: st.shutdown()
     st.rememberFilesIn(config)
     proc project(): JsonNode =
       let answer = st.stateReport(Frontend(), """{"parts":["project"]}""")
@@ -429,6 +434,7 @@ proc shotLogTable() =
     let config = fx.dir / "config"
     createDir(config)
     var st = initAppState()
+    defer: st.shutdown()
     st.rememberFilesIn(config)
     proc ask(arguments: string): JsonNode =
       let answer = st.stateReport(Frontend(), arguments)
@@ -998,7 +1004,7 @@ proc main*() =
     # interval are left out and say why, and every trace is picked, unpicked or skipped
     withFixtures fx:
       var st = initAppState()
-      let path = fx.customShot("aux.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
+      let path = fx.customShot("auxiliary.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
         if i == 7: k.status = tsAuxiliary
         if i == 9: k.intervalUs = 4000.0
         if i == 11: NaN else: arrivalMs(offsetOf(i)))
