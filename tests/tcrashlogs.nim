@@ -4,6 +4,10 @@
 
 ## Quoting the file's first line quoted a frame or "Traceback", not the error;
 ## reading only its start missed the error of a file over the bound.
+## Seen to fail: quoting the runtime's line alone dropped a Windows fault's line
+## written before it, or after 300 frames; quoting the fault's line alone
+## dropped the runtime's; looking for it in the file's start only missed one
+## written after a worker's frames.
 
 ## Without checking the newest run an older crash was reported. Without
 ## remembering a warning, the same crash was reported twice. Ignoring an open
@@ -36,6 +40,9 @@ const
     "viewSEG.nim(312)         viewSEG\r\n" &
     "app.nim                  runWindow\r\n" &
     "SIGSEGV: Illegal storage access. (Attempt to read from nil?)\r\n"
+  FaultLine = "Fault: access violation writing address 0x0000000000000000 (exception " &
+    "0xC0000005) at 0x00007FF6A1B21234, image base 0x00007FF6A1B20000, main thread 4321"
+    ## platform/faultline's line, written first, before the runtime's own
 
 proc failOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foOpen: raise newException(OSError, "read denied")
@@ -194,7 +201,16 @@ proc main*() =
         ("100206", ReleaseException & "SIGABRT: Abnormal termination.\nviewSEG: late\n",
           "Error: unhandled exception: forced frame failure [ValueError]"),
         ("100207", CheckedFault & "viewSEG: late\n",
-          "SIGSEGV: Illegal storage access. (Attempt to read from nil?)")]:
+          "SIGSEGV: Illegal storage access. (Attempt to read from nil?)"),
+        ("100211", FaultLine & "\n", FaultLine),
+        ("100212", FaultLine & "\r\n" & CheckedFault, FaultLine & " — " &
+          "SIGSEGV: Illegal storage access. (Attempt to read from nil?)"),
+        ("100213", FaultLine & "\n" & repeat("frames.nim(1)            frame\n", 300) &
+          ReleaseException, FaultLine & " — " &
+          "Error: unhandled exception: forced frame failure [ValueError]"),
+        ("100214", repeat("frames.nim(1)            frame\n", 30) & ReleaseException &
+          FaultLine & "\n", FaultLine & " — " &
+          "Error: unhandled exception: forced frame failure [ValueError]")]:
       writeFile(dir / ("viewSEG-20261214-" & name & "-13.crash"), written)
       let notes = start(session)
       doAssert notes.len == 1 and notes[0].text.endsWith(" — " & quoted), name & ": " & $notes

@@ -9,9 +9,11 @@ from persist import Note, SessionLogPrefix
 const
   KeptCrashes = 5
   QuotedBytes = 4096 ## the end of a crash file read for its warning, where the error is
+  FaultBytes = 512   ## the start read for a Windows fault's line, which is written first
 
 type CloseCrash* = proc () {.nimcall, raises: [].}
-  ## Restores the runtime hooks and closes this run's crash file.
+  ## Restores the runtime hooks, removes a fault's filter and closes this run's
+  ## crash file (left open while a fault writes its line).
 
 var
   crashPath {.threadvar.}: string
@@ -30,34 +32,53 @@ proc writeDiagnostic*(text: string) {.raises: [].} =
     except IOError:
       discard
 
-func errorLine(text: string): string =
-  ## The line of a crash file's `text` that names the failure. The runtime
-  ## writes the frames first and the error last: the line starting "Error:",
-  ## else a signal's ("SIGSEGV: ...") or "out of memory", else the last line
-  ## that is not blank.
-  var error, fault, last = ""
+func faultIn(text: string): string =
+  ## The first Windows fault's line ("Fault: ...", platform/faultline) in `text`.
+  for line in text.splitLines:
+    if line.startsWith("Fault:"):
+      return line
+  ""
+
+func errorLine(head, text: string): string =
+  ## The failure a crash file names, from its first `FaultBytes` (`head`) and
+  ## its last `QuotedBytes` (`text`). The runtime writes the frames first and
+  ## the error last: the line starting "Error:", else a signal's ("SIGSEGV:
+  ## ...") or "out of memory". A Windows fault's line ("Fault: ...") is written
+  ## before the runtime's own, usually first in the file: it comes first, then
+  ## " — " and the runtime's line when there is one. With neither, the last
+  ## line that is not blank.
+  var error, signal, last = ""
   for line in text.splitLines:
     if line.startsWith("Error:"):
       error = line
     elif line.startsWith("SIG") or line.startsWith("out of memory"):
-      fault = line
+      signal = line
     if not line.isEmptyOrWhitespace:
       last = line
-  result = if error.len > 0: error elif fault.len > 0: fault else: last
+  var fault = faultIn(text)
+  if fault.len == 0: fault = faultIn(head)
+  let runtime = if error.len > 0: error else: signal
+  result =
+    if fault.len == 0: (if runtime.len > 0: runtime else: last)
+    elif runtime.len == 0: fault
+    else: fault & " — " & runtime
 
 proc lastWords(path: string): string =
-  ## The failure the crash file at `path` names, read from its last
-  ## `QuotedBytes` only: an arbitrary file is never loaded at startup.
+  ## The failure the crash file at `path` names, read from its first
+  ## `FaultBytes` and its last `QuotedBytes` only: an arbitrary file is never
+  ## loaded at startup.
   var file: File
   if not fs.open(file, path):
     return "Could not read the crash file."
+  var head = newString(FaultBytes)
   var text = newString(QuotedBytes)
   try:
+    head.setLen(fs.readBuffer(file, path, addr head[0], head.len))
     file.setFilePos(max(0, fs.getFileSize(path) - QuotedBytes))
     text.setLen(fs.readBuffer(file, path, addr text[0], text.len))
   finally:
     fs.closeChecked(file, path)
-  errorLine(text)
+  errorLine(head, text)
 
 proc modified(path: string): Time =
   try:

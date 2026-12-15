@@ -8,6 +8,22 @@
 ## Accepting a failed open installed hooks without a file. Skipping cleanup
 ## left the hooks installed after a normal return. Leaving the runtime's
 ## message writer alone left an empty file after a nil store.
+## The Windows cases below run under wine with a cross-built test (docs/windows.md).
+## Without the fault's line (platform/faultline.nim) a nil store on a worker,
+## a stack overflow on either thread, an in-page error and a fault under the
+## heap or loader lock left an empty file, a console run said nothing of a
+## worker's fault, and a main-thread fault, a raised signal and an abort left
+## only Nim's line ("workerfault: " and the like). Without the claim a second
+## fault wrote a second line ("nested: 2 lines"). With the line's handle closed
+## whatever the claim, the file was removed under a fault in progress
+## ("quitfault: exit 8"). Without the closed state a later filter calling
+## through wrote into a file opened after the close ("latefilter: other file").
+## Without putting back a filter installed over the line's, that filter was
+## dropped ("latefilter: lost"), and the tray's signal handler likewise
+## ("latesignal"). Without the disarm the filter and the signal handlers stayed
+## installed after a normal return (exit 10). Arming with no handle installed
+## them anyway ("failed open changed the runtime hooks"); arming twice was not
+## refused ("armed twice").
 
 import std/[assertions, os, osproc, strutils, tempfiles]
 import viewSEG/core/crashlogs
@@ -15,24 +31,137 @@ import viewSEG/platform/crashfile
 when defined(windows):
   from std/winlean import setStdHandle, STD_ERROR_HANDLE
 
+const NilStore = "Fault: access violation writing address 0x0000000000000000 " &
+  "(exception 0xC0000005) at 0x"
+  ## the start of the line platform/faultline writes for a nil store
+
 when defined(windows) and not defined(console):
   import system {.all.} # call the runtime's failure path without exhausting memory
   from std/winlean import STARTUPINFO, STARTF_USESTDHANDLES, PROCESS_INFORMATION, createProcessW,
-    closeHandle, waitForSingleObject, WAIT_OBJECT_0, getExitCodeProcess, getStdHandle,
-    STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, Handle, setHandleInformation, HANDLE_FLAG_INHERIT
+    closeHandle, waitForSingleObject, WAIT_OBJECT_0, getExitCodeProcess, getStdHandle, writeFile,
+    STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, Handle, setHandleInformation, HANDLE_FLAG_INHERIT,
+    createEvent, setEvent, createFileW, GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS,
+    FILE_ATTRIBUTE_NORMAL, INVALID_HANDLE_VALUE
+  from viewSEG/platform/faultline import armFaultLine, disarmFaultLine
   from viewSEG/platform/trayguard import guardFatalSignals, guardUnhandled
 
+  type
+    Filter = proc (info: pointer): clong {.stdcall, gcsafe, raises: [].}
+    RawStart = proc (arg: pointer): uint32 {.stdcall, gcsafe, raises: [].}
+    SignalHandler = proc (sig: cint) {.noconv, gcsafe, raises: [].}
+
   proc raiseSignal(signal: cint): cint {.cdecl, importc: "raise", header: "<signal.h>".}
-  var SIGSEGV {.importc, header: "<signal.h>".}: cint
+  proc c_signal(sig: cint; handler: SignalHandler): SignalHandler {.importc: "signal",
+    header: "<signal.h>".}
+  proc abort() {.importc, header: "<stdlib.h>".}
+  var
+    SIGSEGV {.importc, header: "<signal.h>".}: cint
+    SIGABRT {.importc, header: "<signal.h>".}: cint
+  proc setUnhandledExceptionFilter(filter: Filter): Filter {.stdcall, dynlib: "kernel32",
+    importc: "SetUnhandledExceptionFilter".}
+  proc rawThread(attributes: pointer; stackSize: uint; start: RawStart; arg: pointer;
+    flags: uint32; id: ptr uint32): Handle {.stdcall, dynlib: "kernel32",
+    importc: "CreateThread".}
+  proc raiseException(code, flags, count: uint32; arguments: ptr uint) {.stdcall,
+    dynlib: "kernel32", importc: "RaiseException".}
+  proc setErrorMode(mode: uint32): uint32 {.stdcall, dynlib: "kernel32",
+    importc: "SetErrorMode".}
+  proc getProcessHeap(): Handle {.stdcall, dynlib: "kernel32", importc: "GetProcessHeap".}
+  proc heapLock(heap: Handle): int32 {.stdcall, dynlib: "kernel32", importc: "HeapLock".}
+  proc ldrLockLoaderLock(flags: uint32; state: pointer; cookie: ptr uint): int32 {.stdcall,
+    dynlib: "ntdll", importc: "LdrLockLoaderLock".}
+  proc sleepFor(ms: int32) {.stdcall, dynlib: "kernel32", importc: "Sleep".}
+
+  const
+    SemNoFaultBox = 0x0002'u32 # SEM_NOGPFAULTERRORBOX: no system dialog to wait on
+    EndsWithin = 5_000'i32     # ms a dying child has to end by itself
+    ByNim = ["main", "worker", "defect", "signal", "fault", "memory", "abort"]
+      ## ended by Nim's own handler, with exit code 1
+
+  var
+    gate, arrived, released: Handle ## events of the multi-thread modes
+    filterCalls = 0                 ## a test filter's calls; the second is thread B's
+    previous: Filter                ## the filter the test filter calls through to
+
+  proc say(text: string) {.nimcall, gcsafe, raises: [].} =
+    var written: int32
+    discard writeFile(getStdHandle(STD_OUTPUT_HANDLE), text.cstring, int32(text.len),
+      addr written, nil)
 
   proc cleanup() {.nimcall, gcsafe, raises: [].} =
-    discard
+    say("tray cleanup\n") # the handler installed after the line's still runs
+
+  proc nilStore() =
+    var target {.volatile.}: ptr int = nil
+    target[] = 1
+
+  proc overflow(depth: int): int {.stackTrace: off.} = # no call depth limit when checked
+    # 16 KiB frames: wine runs the handlers on what the last frame left of the
+    # stack, and with frames of 8 KiB or less it ends the thread without them.
+    var frame {.volatile.}: array[2048, int]
+    frame[depth mod frame.len] = depth
+    result = overflow(depth + 1) + frame[0]
 
   proc failWorker() {.thread.} =
     raise newException(ValueError, "worker failed")
 
+  proc faultWorker() {.thread.} = nilStore()
+
+  proc overflowWorker() {.thread.} = discard overflow(0)
+
+  proc inPageWorker() {.thread.} =
+    # Raised by hand: wine cannot pull a mapped file's drive away.
+    var arguments = [0'u, 0x1000'u, 0xC000000E'u] # a read, its address, the status
+    raiseException(0xC0000006'u32, 0, 3, addr arguments[0])
+
+  proc heapLockedWorker() {.thread.} =
+    discard heapLock(getProcessHeap())
+    nilStore()
+
+  proc loaderLockedWorker() {.thread.} =
+    var cookie = 0'u
+    discard ldrLockLoaderLock(0, nil, addr cookie)
+    nilStore()
+
+  proc gatedWorker() {.thread.} =
+    discard waitForSingleObject(gate, EndsWithin)
+    nilStore()
+
+  proc rawFault(arg: pointer): uint32 {.stdcall.} =
+    nilStore()
+
+  proc secondFault(info: pointer): clong {.stdcall.} =
+    ## Installed before the line's filter: the first fault starts a second one
+    ## on another thread and waits for it to arrive here too.
+    inc filterCalls
+    if filterCalls == 1:
+      var id = 0'u32
+      discard rawThread(nil, 0, rawFault, nil, 0, addr id)
+      discard waitForSingleObject(arrived, EndsWithin)
+    else:
+      discard setEvent(arrived)
+    result = 0 # EXCEPTION_CONTINUE_SEARCH
+
+  proc heldFault(info: pointer): clong {.stdcall.} =
+    ## Installed before the line's filter: the fault stays in the handlers
+    ## while the main thread returns normally.
+    discard setEvent(arrived)
+    discard waitForSingleObject(released, EndsWithin)
+    result = 0
+
+  proc laterFilter(info: pointer): clong {.stdcall.} =
+    ## Installed over the line's filter and calling through to it.
+    say("later filter\n")
+    result = if previous != nil: previous(info) else: 0
+
+  proc run(worker: proc () {.thread, nimcall.}) =
+    var thread: Thread[void]
+    createThread(thread, worker)
+    joinThread(thread)
+
   proc launch(mode, session: string; error: Handle = 0): int32 =
-    # Set all three handles explicitly. Only the file redirection supplies stderr.
+    ## Runs a child with no standard handles (as Explorer does), or with
+    ## `error` as its standard error; it must end by itself in `EndsWithin`.
     var startup = STARTUPINFO(cb: sizeof(STARTUPINFO).int32, dwFlags: STARTF_USESTDHANDLES,
       hStdError: error)
     var process: PROCESS_INFORMATION
@@ -42,7 +171,8 @@ when defined(windows) and not defined(console):
     defer:
       discard closeHandle(process.hThread)
       discard closeHandle(process.hProcess)
-    doAssert waitForSingleObject(process.hProcess, 30_000) == WAIT_OBJECT_0
+    doAssert waitForSingleObject(process.hProcess, EndsWithin) == WAIT_OBJECT_0,
+      mode & " did not end by itself"
     doAssert getExitCodeProcess(process.hProcess, result) != 0
 
   proc checkInherited(dir: string) =
@@ -58,18 +188,91 @@ when defined(windows) and not defined(console):
       let handle = stream.getOsFileHandle
       doAssert setHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) != 0
       doAssert launch("inherited", session, handle) == 1
-    doAssert "main thread failed" in readFile(destination), "lost file output"
+      doAssert launch("inheritedfault", dir / "filefault.log", handle) != 0
+    let written = readFile(destination)
+    doAssert "main thread failed" in written, "lost file output"
+    doAssert NilStore in written and ", worker thread " in written, "fault unsaid: " & written
     doAssert not fileExists(session.changeFileExt("crash")), "redirected file"
+    doAssert not fileExists(dir / "filefault.crash"), "redirected the fault's file"
+    # From a console: the line goes to the inherited stream, where Nim's would.
+    let fault = dir / "inheritedfault.log"
+    let (said, _) = execCmdEx(quoteShellCommand([getAppFilename(), "inheritedfault", fault]))
+    doAssert NilStore in said and ", worker thread " in said, "unsaid fault: " & said
+    doAssert not fileExists(fault.changeFileExt("crash")), "redirected the fault's stream"
+
+  proc lineOf(text: string): string =
+    ## The one fault line of a crash file, checked whole.
+    result = ""
+    for line in text.splitLines:
+      if line.startsWith("Fault: "):
+        doAssert result.len == 0, $text.count("Fault: ") & " lines: " & text
+        result = line
+    doAssert result.len > 0 and " image base 0x" in result and
+      (result.endsWith(" thread " & result.split(' ')[^1])), "no whole line: " & text
 
   proc checkExit(mode, path, expected: string; code: int) =
     if expected.len > 0:
-      doAssert code == 1, "unexpected exit for " & mode & " " & $code
+      if mode.split('-')[^1] in ByNim:
+        doAssert code == 1, "unexpected exit for " & mode & " " & $code
+      else: # ended by the system
+        doAssert code != 0, mode & " exited 0"
       doAssert fileExists(path), "missing crash file for " & mode
       let text = readFile(path)
       doAssert expected in text and "ordinary diagnostic" notin text, mode & ": " & text
+      if text.startsWith("Fault: "):
+        let line = lineOf(text)
+        let worker = mode.split('-')[^1] notin ["fault", "signal", "abort", "overflow"]
+        doAssert (", worker thread " in line) == worker, mode & ": " & line
     else:
       doAssert code == 0, mode & " child failed " & $code
       doAssert not fileExists(path), "crash file after a clean exit"
+
+  proc checkHeld(dir: string) =
+    ## A fault in the handlers while the run returns normally: the file keeps
+    ## its line and the system ends the process.
+    let session = dir / "quitfault.log"
+    let code = launch("quitfault", session)
+    doAssert code notin [0, 7, 8, 9], "quitfault: exit " & $code
+    doAssert NilStore in lineOf(readFile(session.changeFileExt("crash")))
+    let nested = dir / "nested.log"
+    doAssert launch("nested", nested) != 0, "nested exited 0"
+    let text = readFile(nested.changeFileExt("crash"))
+    doAssert text.count("Fault: ") == 1, "nested: " & $text.count("Fault: ") & " lines"
+    doAssert NilStore in lineOf(text) and text.endsWith("\n"), "nested: " & text
+
+  proc checkLate(dir: string) =
+    ## Faults after the crash file was closed: nothing written, the program
+    ## still ends by itself, and a filter installed later keeps calling.
+    let late = dir / "latefault.log"
+    doAssert launch("latefault", late) notin [0, 10], "latefault"
+    doAssert not fileExists(late.changeFileExt("crash")), "crash file after the close"
+    doAssert readFile(late.changeFileExt("other")).len == 0, "latefault: other file"
+    let filtered = dir / "latefilter.log"
+    let (said, code) = execCmdEx(quoteShellCommand([getAppFilename(), "latefilter", filtered]))
+    doAssert code notin [0, 10], "latefilter: exit " & $code
+    doAssert "later filter" in said, "latefilter: lost: " & said
+    doAssert "Fault: " notin said and readFile(filtered.changeFileExt("other")).len == 0,
+      "latefilter: other file"
+    doAssert not fileExists(filtered.changeFileExt("crash")), "crash file after the close"
+    let signal = dir / "latesignal.log"
+    let (late2, code2) = execCmdEx(quoteShellCommand([getAppFilename(), "latesignal", signal]))
+    doAssert code2 == 1 and "tray cleanup" in late2 and "Fault: " notin late2,
+      "latesignal: " & $code2 & " " & late2
+
+  proc noRedirect(path: string): CloseCrash {.nimcall.} = nil
+
+  proc checkWarning(dir: string) =
+    ## The next start quotes the line, alone or before Nim's own.
+    for (mode, after) in [("workerfault", ""),
+        ("fault", " — SIGSEGV: Illegal storage access. (Attempt to read from nil?)")]:
+      let sub = dir / ("next-" & mode)
+      createDir(sub)
+      discard launch(mode, sub / "viewSEG-20261215-000001-1.log")
+      let line = lineOf(readFile(sub / "viewSEG-20261215-000001-1.crash"))
+      let notes = startCrashLog(sub / "viewSEG-20261215-000002-2.log", noRedirect)
+      finishCrashLog()
+      doAssert notes.len == 1 and notes[0].text.endsWith(" — " & line & after),
+        mode & ": " & $notes
 
 proc child(mode, session: string) =
   when defined(windows):
@@ -77,32 +280,70 @@ proc child(mode, session: string) =
       when not defined(console):
         for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]:
           if getStdHandle(stream) != 0: quit(4)
-    elif mode notin ["open", "inherited"]:
+    elif mode notin ["open", "inherited", "inheritedfault"]:
       stderr.close()
       doAssert setStdHandle(STD_ERROR_HANDLE, 0) != 0
     let writer = errorMessageWriter
     let memory = outOfMemHook
+    when not defined(console):
+      discard setErrorMode(SemNoFaultBox)
+      gate = createEvent(nil, 1, 0, nil)
+      arrived = createEvent(nil, 1, 0, nil)
+      released = createEvent(nil, 1, 0, nil)
+      if mode == "nested": discard setUnhandledExceptionFilter(secondFault)
+      if mode == "quitfault": discard setUnhandledExceptionFilter(heldFault)
+      let filter = setUnhandledExceptionFilter(nil)
+      discard setUnhandledExceptionFilter(filter)
+      let segv = c_signal(SIGSEGV, nil)
+      discard c_signal(SIGSEGV, segv)
   discard startCrashLog(session, redirectCrash)
   writeDiagnostic("ordinary diagnostic")
   if mode in ["main", "inherited"]:
     raise newException(ValueError, "main thread failed")
   when defined(windows) and not defined(console):
-    guardFatalSignals(cleanup)
-    guardUnhandled(cleanup)
+    let guarded = mode notin ["clean", "blocked"] # the tray's handlers go over the line's
+    if guarded:
+      guardFatalSignals(cleanup)
+      guardUnhandled(cleanup)
     case mode
-    of "worker":
-      var worker: Thread[void]
-      createThread(worker, failWorker)
-      joinThread(worker)
-    of "defect":
-      raise newException(AssertionDefect, "main thread defect")
-    of "signal":
+    of "worker": run(failWorker)
+    of "defect": raise newException(AssertionDefect, "main thread defect")
+    of "signal": discard raiseSignal(SIGSEGV)
+    of "fault": nilStore()
+    of "memory": raiseOutOfMem()
+    of "abort": abort()
+    of "workerfault", "inheritedfault", "nested": run(faultWorker)
+    of "overflow": discard overflow(0)
+    of "workeroverflow": run(overflowWorker)
+    of "inpage": run(inPageWorker)
+    of "heaplock": run(heapLockedWorker)
+    of "loaderlock": run(loaderLockedWorker)
+    of "together":
+      var threads: array[2, Thread[void]]
+      for t in threads.mitems: createThread(t, gatedWorker)
+      sleepFor(100)
+      discard setEvent(gate)
+      joinThreads(threads)
+    of "quitfault":
+      var thread: Thread[void]
+      createThread(thread, faultWorker)
+      if waitForSingleObject(arrived, EndsWithin) != WAIT_OBJECT_0: quit(7)
+      finishCrashLog()
+      if not fileExists(session.changeFileExt("crash")): quit(8)
+      discard setEvent(released)
+      sleepFor(EndsWithin)
+      quit(9)
+    of "latesignal": # the tray's handler, installed over the line's, stays
+      finishCrashLog()
       discard raiseSignal(SIGSEGV)
-    of "fault":
-      var target {.volatile.}: ptr int = nil
-      target[] = 1
-    of "memory":
-      raiseOutOfMem()
+    of "latefault", "latefilter":
+      if mode == "latefilter": previous = setUnhandledExceptionFilter(laterFilter)
+      finishCrashLog()
+      # Likely to reuse the crash file's handle value.
+      let other = createFileW(newWideCString(session.changeFileExt("other")), GENERIC_WRITE,
+        FILE_SHARE_READ, nil, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
+      run(faultWorker)
+      discard closeHandle(other)
     of "blocked":
       if errorMessageWriter != writer or outOfMemHook != memory: quit(5)
     of "clean":
@@ -114,6 +355,13 @@ proc child(mode, session: string) =
   finishCrashLog()
   when defined(windows):
     if errorMessageWriter != writer or outOfMemHook != memory: quit(6)
+    when not defined(console):
+      if mode != "open": # a console run keeps the line's filter for the process's life
+        let now = setUnhandledExceptionFilter(nil)
+        discard setUnhandledExceptionFilter(now)
+        let nowSegv = c_signal(SIGSEGV, nil)
+        discard c_signal(SIGSEGV, nowSegv)
+        if now != filter or (nowSegv != segv and not guarded): quit(10)
   if mode == "open": writeDiagnostic("still open")
 
 proc main*() =
@@ -124,25 +372,44 @@ proc main*() =
   let dir = createTempDir("crash-", "")
   defer: removeDir(dir)
   when defined(windows) and not defined(console):
+    block arm:
+      doAssert not armFaultLine(0) and not armFaultLine(INVALID_HANDLE_VALUE), "armed nowhere"
+      let file = open(dir / "arm.txt", fmWrite)
+      defer: file.close()
+      doAssert armFaultLine(file.getOsFileHandle)
+      doAssert not armFaultLine(file.getOsFileHandle), "armed twice"
+      doAssert disarmFaultLine()
     checkInherited(dir)
     let blocked = dir / "blocked.log"
     createDir(blocked.changeFileExt("crash"))
     doAssert launch("blocked", blocked) == 0, "failed open changed the runtime hooks"
+    checkHeld(dir)
+    checkLate(dir)
+    checkWarning(dir)
   for (mode, expected) in [("open", ""), ("main", "main thread failed"), ("clean", ""),
-      ("worker", "worker failed"), ("defect", "main thread defect"), ("signal", "SIGSEGV"),
-      ("fault", "SIGSEGV"), ("memory", "out of memory")]:
+      ("worker", "worker failed"), ("defect", "main thread defect"),
+      ("signal", "Fault: signal SIGSEGV raised, image base 0x"),
+      ("fault", NilStore), ("memory", "out of memory"), ("workerfault", NilStore),
+      ("abort", "Fault: abort (signal SIGABRT), image base 0x"),
+      ("overflow", "Fault: stack overflow (exception 0xC00000FD) at 0x"),
+      ("workeroverflow", "Fault: stack overflow (exception 0xC00000FD) at 0x"),
+      ("inpage", "Fault: in-page error (a mapped file could not be read) reading address " &
+        "0x0000000000001000, status 0xC000000E (exception 0xC0000006) at 0x"),
+      ("heaplock", NilStore), ("loaderlock", NilStore), ("together", NilStore)]:
     let session = dir / (mode & ".log")
     let path = session.changeFileExt("crash")
-    let (output, code) = execCmdEx(quoteShellCommand([getAppFilename(), mode, session]))
-    if mode == "open":
-      doAssert "ordinary diagnostic" in output, "lost console output"
-      doAssert "still open" in output, "closed console"
     when defined(windows) and not defined(console):
-      checkExit(mode, path, expected, code)
       if mode != "open":
         let desktop = dir / ("desktop-" & mode & ".log")
         checkExit("desktop-" & mode, desktop.changeFileExt("crash"), expected,
           launch(mode, desktop))
+    let (output, code) = execCmdEx(quoteShellCommand([getAppFilename(), mode, session]))
+    if mode == "open":
+      doAssert "ordinary diagnostic" in output, "lost console output"
+      doAssert "still open" in output, "closed console"
+      doAssert "Fault: " notin output, "a clean run said a fault"
+    when defined(windows) and not defined(console):
+      checkExit(mode, path, expected, code)
     else:
       doAssert not fileExists(path), "redirected outside the Windows GUI"
       when not defined(windows):
