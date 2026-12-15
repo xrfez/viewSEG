@@ -8,9 +8,9 @@
 ## `ssdatOnlyFromCore` names it; likewise `ssvibOnlyFromCore` for `import parseSSVIB`.
 ##
 ## `ui/imgui/uistate.nim` (the frontend's `Ui`, its fields public) is imported only by
-## `ui/imgui/app.nim`, `uievents.nim` and `uicontent.nim`, and by nothing under tests/,
-## tools/ or remote/. Seen to fail: with `import ../../ui/imgui/uistate` planted in
-## `src/viewSEG/ui/imgui/x.nim` or `import viewSEG/ui/imgui/uistate` in a test,
+## `ui/imgui/app.nim`, `uievents.nim` and `uicontent.nim`, and `tests/tuiparts.nim`.
+## Removing the tuiparts exception flagged its import. With `import ../../ui/imgui/uistate` in
+## `src/viewSEG/ui/imgui/x.nim` or `import viewSEG/ui/imgui/uistate` in another test,
 ## `uistateOnlyFromWiring` names it. A `{.pragma.}` after the module name is not part of
 ## the name: with `import uistate {.all.}` planted in `ui/imgui/lookstate.nim` (the scanner
 ## used to keep the pragma, so that plant passed), `uistateOnlyFromWiring` names it.
@@ -110,8 +110,9 @@ const uistateWiring = ["src/viewSEG/ui/imgui/app.nim", "src/viewSEG/ui/imgui/uie
 
 proc uistateUsers(file, text: string): seq[string] =
   ## Each import of `uistate` in `text`, when `file` (relative to the repository root) is not
-  ## one of the modules that wire the frame together.
-  if file.replace('\\', '/') notin uistateWiring:
+  ## one of the wiring modules or the test of Ui fields.
+  let path = file.replace('\\', '/')
+  if path notin uistateWiring and path != "tests/tuiparts.nim":
     for imp in imports(text):
       if imp.replace('\\', '/').split('/')[^1] == "uistate":
         result.add file & " imports " & imp
@@ -274,11 +275,12 @@ proc main*() =
         if file.endsWith(".nim"):
           problems.add uistateUsers(file.relativePath(rootDir), readFile(file))
     doAssert problems.len == 0,
-      "only app, uievents and uicontent may import uistate:\n  " & problems.join("\n  ")
+      "only app, uievents, uicontent and tuiparts may import uistate:\n  " & problems.join("\n  ")
 
   block uistateCheckerCatchesViolations:
     const app = "src/viewSEG/ui/imgui/app.nim"
     doAssert uistateUsers("src/viewSEG/ui/imgui/x.nim", "import ../../ui/imgui/uistate\n").len == 1
+    doAssert uistateUsers("tests/tuiparts.nim", "from viewSEG/ui/imgui/uistate import Ui").len == 0
     doAssert uistateUsers("tests/tx.nim", "import viewSEG/ui/imgui/uistate\n").len == 1
     doAssert uistateUsers("src/viewSEG/remote/x.nim",
         "import std/os, ../ui/imgui/[a, uistate]\n").len == 1
