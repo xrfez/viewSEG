@@ -1001,53 +1001,52 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
     forwarders.incl normIdent(name)
   var seenOld: HashSet[string]
   for pair in parsed.files:
-    if pair.oldPath in seenOld:
-      continue
-    seenOld.incl pair.oldPath
-    let (_, found) = readAt(repo, baseRev, pair.oldPath)
-    if not found:
-      userError("no " & pair.oldPath & " at revision " & baseRev)
-    let baseOld = itemsAt(repo, baseRev, pair.oldPath)
-    let headOld = itemsAt(repo, headRev, pair.oldPath)
-    let split = classify(baseOld, headOld)
-    var nMoved = 0
-    var nStayed = 0
-    for stayed in split.stayed:
-      if stayed.oldItem.text != stayed.newItem.text:
-        inc nStayed
-        let label = if normIdent(stayed.oldItem.name) in forwarders: "forwarder " else: "stayed "
-        result.stayed.add label & stayed.oldItem.name & " (" & pair.oldPath & ")\n" &
-          unified(stayed.oldItem.text, stayed.newItem.text)
-    for removed in split.removed:
-      let want = applySubs(removed.text, parsed.subs)
-      var exact = -1
-      for i, ad in added:
-        if not ad.used and ad.item.text == want:
-          exact = i
-          break
-      if exact >= 0:
-        added[exact].used = true
-        inc nMoved
-      else:
-        var cand = -1
-        let wantName = normIdent(applySubs(removed.name, parsed.subs))
+    if pair.oldPath notin seenOld:
+      seenOld.incl pair.oldPath
+      let (_, found) = readAt(repo, baseRev, pair.oldPath)
+      if not found:
+        userError("no " & pair.oldPath & " at revision " & baseRev)
+      let baseOld = itemsAt(repo, baseRev, pair.oldPath)
+      let headOld = itemsAt(repo, headRev, pair.oldPath)
+      let split = classify(baseOld, headOld)
+      var nMoved = 0
+      var nStayed = 0
+      for stayed in split.stayed:
+        if stayed.oldItem.text != stayed.newItem.text:
+          inc nStayed
+          let label = if normIdent(stayed.oldItem.name) in forwarders: "forwarder " else: "stayed "
+          result.stayed.add label & stayed.oldItem.name & " (" & pair.oldPath & ")\n" &
+            unified(stayed.oldItem.text, stayed.newItem.text)
+      for removed in split.removed:
+        let want = applySubs(removed.text, parsed.subs)
+        var exact = -1
         for i, ad in added:
-          if not ad.used and ad.item.kind == removed.kind and normIdent(ad.item.name) == wantName:
-            cand = i
+          if not ad.used and ad.item.text == want:
+            exact = i
             break
-        if cand < 0:
-          result.removed.add "removed " & removed.name & " (" & pair.oldPath &
-            ") has no added item in a new file"
+        if exact >= 0:
+          added[exact].used = true
+          inc nMoved
         else:
-          added[cand].used = true
-          let diff = firstDiff(want, added[cand].item.text)
-          result.removed.add "removed " & removed.name & " (" & pair.oldPath &
-            ") differs from " & added[cand].item.name & " (" & added[cand].path &
-            ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
-    for it in split.added:
-      result.added.add formatNew(pair.oldPath, it)
-    result.nMoved += nMoved
-    result.nStayed += nStayed
+          var cand = -1
+          let wantName = normIdent(applySubs(removed.name, parsed.subs))
+          for i, ad in added:
+            if not ad.used and ad.item.kind == removed.kind and normIdent(ad.item.name) == wantName:
+              cand = i
+              break
+          if cand < 0:
+            result.removed.add "removed " & removed.name & " (" & pair.oldPath &
+              ") has no added item in a new file"
+          else:
+            added[cand].used = true
+            let diff = firstDiff(want, added[cand].item.text)
+            result.removed.add "removed " & removed.name & " (" & pair.oldPath &
+              ") differs from " & added[cand].item.name & " (" & added[cand].path &
+              ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
+      for it in split.added:
+        result.added.add formatNew(pair.oldPath, it)
+      result.nMoved += nMoved
+      result.nStayed += nStayed
   for ad in added:
     if not ad.used:
       result.added.add formatNew(ad.path, ad.item)

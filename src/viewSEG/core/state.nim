@@ -357,9 +357,9 @@ privateAccess(CatalogHold)
 privateAccess(KeptStep)
 
 const
-  MaxTiles* = 4         ## tiles kept per panel, newest last
-  FloatValues* = 32_768 ## values in view the Float gain takes its level from, at most
-  MaxNotices* = 20      ## notices kept
+  MaxTiles* = 4          ## tiles kept per panel, newest last
+  FloatValues* = 32_768  ## values in view the Float gain takes its level from, at most
+  MaxNotices* = 20       ## notices kept
   MaxOwnPositions = 32
     ## traces whose own header position is kept (`askOwnPosition`), at most
   MaxOwnHeaderBytes* = 16 * 1024 * 1024
@@ -1709,7 +1709,6 @@ func outputBinaryInEffect*(state: AppState): string =
   else: state.project.doc.outputBinary
 
 
-
 func vibWeightsInEffect*(state: AppState): VibJobWeights =
   ## The vibrator weights in effect. A copy.
   if state.vibWeightsOverlay.on: state.vibWeightsOverlay.value
@@ -2207,8 +2206,6 @@ proc mailbox(state: AppState): Poster =
 
 
 proc dropMoveBases(state: var AppState; id: SessionId)
-
-
 
 
 func traceReversed(state: AppState; s: Session; t: int): bool =
