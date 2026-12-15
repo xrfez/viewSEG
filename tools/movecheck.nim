@@ -28,7 +28,9 @@
 ## source's destinations, or is named. For an item without a name, `removed`
 ## shows its first code line, source file and line number.
 ##
-## - An item a destination already had is not compared.
+## - The move comparison looks for arrivals among additions to a destination.
+##   The checker also reports a change to an existing destination entry's
+##   governing section keyword when the entry's text is identical.
 ##   `git diff --numstat BASE -- <destination>` covers that file: a deletion
 ##   count above 0 means its own lines changed.
 ## - A pair whose keyword and body both changed shows the keyword only.
@@ -60,8 +62,8 @@
 ## `exported` or `private`, first line, last line, the word `overload` when
 ## another item of the file has the same name, and, for a routine, the names
 ## of the file's other top-level routines its body mentions. A forward
-## declaration and its single body are not marked `overload`. Names are
-## compared as Nim compares them (case and underscores ignored).
+## declaration and its single body are not marked `overload`. Name comparison
+## ignores underscores and folds ASCII case, including the first letter.
 ##
 ## An item starts at a line whose first character is not a space, not `#` and
 ## not a closing bracket, and which is not inside a string or a `#[ ]#`
@@ -120,7 +122,7 @@ func isIdentChar(c: char): bool =
   c in {'A'..'Z', 'a'..'z', '_', '0'..'9'}
 
 func normIdent*(s: string): string =
-  ## Nim's identifier comparison: case and underscores ignored.
+  ## Remove underscores and lowercase every ASCII letter, including the first.
   result = newStringOfCap(s.len)
   for c in s:
     if c != '_':

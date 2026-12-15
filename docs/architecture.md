@@ -251,7 +251,9 @@ Every item removed from a source has one unchanged arrival among that source's
 destinations, or is named. For an item without a name, `removed` shows its first
 code line, source file and line number.
 
-- An item a destination already had is not compared.
+- The move comparison looks for arrivals among additions to a destination.
+  The checker also reports a change to an existing destination entry's
+  governing section keyword when the entry's text is identical.
   `git diff --numstat BASE -- <destination>` covers that file: a deletion count
   above 0 means its own lines changed.
 - A pair whose keyword and body both changed shows the keyword only.
