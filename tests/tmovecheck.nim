@@ -55,6 +55,9 @@
 ## Treating every unused addition as new let a second identical alpha pass.
 ## With a surplus copy still failing the run, `surplus_identical_copy` failed:
 ## `code == 0` 1, and the output began "surplus copy of proc alpha (b.nim) line 1".
+## With substitutions not applied, `sub_with_split` failed: `code == 0` 1,
+## removed alpha (one.nim) differs from alpha (a.nim) at line 1:
+## proc alpha() = echo b.left / proc alpha() = echo c.left.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -717,6 +720,26 @@ proc main*() =
     doAssert got.nMoved == 1, $got.nMoved
     let (output, code) = runCheck(repo, splitMap)
     doAssert code == 1, $code & "\n" & output
+
+  block sub_with_split:
+    let alpha = "proc alpha() = echo b.left\n"
+    let beta = "proc beta() = echo b.left\n"
+    let repo = filesRepo({"one.nim": alpha & beta},
+      {"one.nim": "", "a.nim": "proc alpha() = echo c.left\n",
+        "b.nim": "proc beta() = echo c.left\n"})
+    let split = "file one.nim -> a.nim\nfile one.nim -> b.nim\nsub b.left -> c.left\n"
+    let (output, code) = runCheck(repo, split)
+    doAssert code == 0, $code & "\n" & output
+    doAssert "summary: moved 2," in output, output
+    writeFile(repo / "a.nim", "proc alpha() = echo c.left + 1\n")
+    let (changed, changedCode) = runCheck(repo, split)
+    doAssert changedCode == 1, changed
+    doAssert changed.count("removed alpha (one.nim)") == 1, changed
+    doAssert "differs from alpha (a.nim)" in changed, changed
+    writeFile(repo / "a.nim", alpha)
+    let (raw, rawCode) = runCheck(repo, split)
+    doAssert rawCode == 1, raw
+    doAssert raw.count("removed alpha (one.nim)") == 1, raw
 
   block shared_destination_added_once:
     let repo = filesRepo(
