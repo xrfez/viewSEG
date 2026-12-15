@@ -5,7 +5,7 @@
 
 import std/[options, os, sequtils, strutils, times]
 import parseSEG
-import ../app/surveygrids
+import ../app/[surveygrids, surveyrequest]
 import ../filekinds
 import ../filesystem
 import ../identity
@@ -226,30 +226,35 @@ proc sweepMade(dir: string; copies: openArray[SurveyCopy]; pending: seq[string])
 func generatedO(c: SurveyCopy): bool =
   c.original.path.startsWith(SurveyFolder & "/made/")
 
-proc surveyCopyKinds(ctx: JobContext; kind: JoinFileKind; path: string): set[SurveyContent] =
+proc surveyCopyKinds(ctx: JobContext; kind: JoinFileKind; input: SurveyFileSpec):
+    set[SurveyContent] =
   # A head can hide a kind that occurs later. Use the same records the store keeps.
   if kind != jkSps: return {}
+  let path = input.path
   let domain = relationDomainOf(path)
   var kinds: set[SurveyContent]
   if fs.fileExists(path):
     var done = 0'i64
-    eachSpsChunk(path, ctx, done, fs.getFileSize(path), proc (part: SpsFile) =
+    eachSpsChunk(input, ctx, done, fs.getFileSize(path), proc (part: SpsFile) =
       for point in part.points:
         kinds.incl point.kind.spsContent
       for relation in part.relations:
         kinds.incl spsContent(relation.recordType, domain))
   result = if kinds == {}: contentsOf(spsByName(path), domain) else: kinds
 
-proc acceptedKinds(ctx: JobContext; copy: SurveyCopy; path: string): set[SurveyContent] =
-  if copy.onlyKinds == {}: ctx.surveyCopyKinds(copy.kind, path) else: copy.onlyKinds
+proc acceptedKinds(ctx: JobContext; copy: SurveyCopy; input: SurveyFileSpec):
+    set[SurveyContent] =
+  if copy.onlyKinds == {}: ctx.surveyCopyKinds(copy.kind, input) else: copy.onlyKinds
 
-proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
-    to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
+proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
+    existing: seq[SurveyCopy]; existingReads: SurveyRequest; to: Poster; resume: seq[
+        ImportFile] = @[]; dataFolders: seq[string] = @[];
     relationsOnly = false; mergeKinds = false; pendingO: seq[string] = @[];
     mapOnly = false; grids = none(SurveyGrids)): JobWork {.jobMaker.} =
   ## The work of a job that copies survey files `files` into the project in
   ## `dir` (a file already a copy of it is kept as it is), writes
-  ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
+  ## `survey.bin` from the copies (each read as its door described it: a file of
+  ## `files` as `request` in the same place, a copy of `existing` as `existingReads`) and posts both (`pnKept`); the copies come
   ## in place after `survey.bin` is written. Cancellation before publication
   ## leaves the previous copies and store in place. With `mergeKinds`, an SPS
   ## or CSV import keeps the omitted kinds, including when one file holds
@@ -267,9 +272,12 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## `mapOnly` marks a copy whose result restores the map without updating the database.
   ## A copy error is posted in `pnKept` and fails the job.
   ## `grids` follows the copy result so a successful copy can publish the import's grid list.
+  assert request.files.len == files.len and existingReads.files.len == existing.len,
+    "a description for each file and each copy"
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly,
       mapOnly: mapOnly, keptGrids: grids)
+    var reads: seq[SurveyFileSpec] = @[] # how each of `news.copies` is read, in its place
     var tmps: seq[(string, string)] = @[]
     {.cast(gcsafe).}:
       try:
@@ -301,7 +309,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
             if jf.kind == jkCsv:
               csvRoles.incl jf.role
             else:
-              let kinds = ctx.surveyCopyKinds(jf.kind, paths[i])
+              let kinds = ctx.surveyCopyKinds(jf.kind, request.files[i].withPath(paths[i]))
               if kinds == {}:
                 partial = false
                 break
@@ -309,15 +317,16 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
         var sources: seq[string] = @[]
         if partial:
           let replaced = supplied + (if scXRecords in supplied: {scORecords} else: {})
-          for c in existing:
+          for j, c in existing:
             let path = dir.partOf(c.copy)
-            let kinds = ctx.acceptedKinds(c, path)
+            let kinds = ctx.acceptedKinds(c, existingReads.files[j].withPath(path))
             let remaining = kinds - replaced
             let replacedCsv = c.kind == jkCsv and c.role in csvRoles
             if (kinds == {} or remaining != {}) and not replacedCsv and path notin paths:
               var kept = c
               if remaining != kinds: kept.onlyKinds = remaining
               news.copies.add kept
+              reads.add existingReads.files[j]
               sources.add ""
               taken.add c.copy.extractFilename
         for path in paths:
@@ -344,6 +353,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
                 var copy = c
                 if partial: copy.onlyKinds = {}
                 news.copies.add copy
+                reads.add request.files[i]
                 sources.add ""
                 taken.add c.copy.extractFilename
                 kept = true
@@ -355,6 +365,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
             taken.add name
             let copy = ctx.copyIn(dir, path, name, tmps)
             sources.add tmps[^1][0]
+            reads.add request.files[i]
             news.copies.add SurveyCopy(kind: jf.kind, role: jf.role, copy: copy,
               original: placeOf(dir, path), size: id.size, modified: t, quick: id.quick,
               full: fullHash(tmps[^1][0], proc (done, total: int64): bool =
@@ -362,7 +373,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
           if partial: news.stationCopies.add news.copies[^1].copy
           if not ctx.progress(i + 1, files.len + 1):
             raise newException(JobCancelledError, "cancelled")
-        news.store = writeStore(dir, news.copies, ctx, sources, commitJob = true)
+        news.store = writeStore(dir, news.copies, reads, ctx, sources, commitJob = true)
         commitCopies(tmps, ctx.id)
         tmps.setLen 0
         for c in existing:
@@ -385,11 +396,11 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
         raise newException(ReportedJobError, failure)
     to.post(ctx.id, news)
 
-proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[OriginalLook];
-    to: Poster; pendingO: seq[string] = @[]): JobWork {.jobMaker.} =
+proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; request: SurveyRequest;
+    originals: seq[OriginalLook]; to: Poster; pendingO: seq[string] = @[]): JobWork {.jobMaker.} =
   ## The work of a job that copies the originals that changed (`osChanged`
   ## in `originals`) for their copies in the project in `dir`, writes
-  ## `survey.bin` again from them and only then puts them over the copies,
+  ## `survey.bin` again from them (each copy read as `request` in its place describes it) and only then puts them over the copies,
   ## and posts it (`pnKept`, `updated`). An update refused (an original written
   ## while it is copied) or cancelled before publication leaves the copies
   ## and store in place. A partially accepted copy is updated for its accepted
@@ -398,8 +409,10 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
   ## identifies the replaced copies whose station tables Update can write.
   ## A copy error is posted in `pnKept` and fails the job.
   ## Abandoned survey backups and temporaries are swept before copying.
+  assert request.files.len == copies.len, "a description for each copy"
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, updated: true, copies: copies)
+    var reads = request.files
     var tmps: seq[(string, string)] = @[]
     {.cast(gcsafe).}:
       try:
@@ -442,15 +455,17 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
             news.copies[i].forgetStatedCrs
             sources[i] = tmps[^1][0]
             news.stationCopies.add c.copy
-            revisedX = revisedX or scXRecords in ctx.acceptedKinds(c, dir.partOf(c.copy))
+            revisedX = revisedX or
+              scXRecords in ctx.acceptedKinds(c, reads[i].withPath(dir.partOf(c.copy)))
         var oldO: seq[SurveyCopy] = @[]
         if revisedX:
           for i in countdown(copies.high, 0):
             if copies[i].generatedO:
               oldO.add copies[i]
               news.copies.delete(i)
+              reads.delete(i)
               sources.delete(i)
-        news.store = writeStore(dir, news.copies, ctx, sources, commitJob = true)
+        news.store = writeStore(dir, news.copies, reads, ctx, sources, commitJob = true)
         commitCopies(tmps, ctx.id)
         tmps.setLen 0
         for c in oldO:

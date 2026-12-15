@@ -451,8 +451,9 @@ proc refuseLoad*(to: Poster; job: JobId; path, error: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(), severity: sevError,
     source: path.extractFilename, text: cannotLoadWords(path, error)))
 
-proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
+proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =
+  let (path, kind) = (spec.path, spec.kind)
   var f: File
   let info = checkedOpen(path, f)
   var b = builderFor(path, kind, info, lines)
@@ -461,7 +462,6 @@ proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems
   let fp = if relations: place else: resolvedPlace(path, jkSps, place, false)
   var placing = if relations: Placing() else: newPlacing(fp)
   try:
-    let spec = initLoadSpec(path, kind, place.source)
     eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
       if not relations: placing.place(part)
       if first:
@@ -526,10 +526,11 @@ proc p1Layer(path: string; kind: FileKind; info: FileInfo; file: P1File;
           b.addPoint(prSource, line, r.point, index, r.easting, r.northing, NaN)
   result = b.finish()
 
-proc readP1Layer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
+proc readP1Layer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =
+  let (path, kind) = (spec.path, spec.kind)
   let (info, text) = readWhole(path, ctx, "SEG P1 files")
-  var file = initLoadSpec(path, kind, place.source).readSurvey(text).p1
+  var file = spec.readSurvey(text).p1
   p.take(file.log, 0)
   let fp = resolvedPlace(path, jkP1, place, file.anglesOnly)
   var placing = newPlacing(fp)
@@ -543,10 +544,10 @@ proc readP1Layer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
   result.placed = placing.finish()
   result.keepHeadCrs fp
 
-proc readSurveyFile*(path: string; ctx: JobContext; to: Poster;
+proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     lines = JoinOptions(); place = FilePlace()): SurveyLayer =
-  ## The layer of survey file `path` (SPS or SEG P1, told from its first
-  ## bytes), read on a job, its text line names made numbers with `lines`'
+  ## The layer of survey file `spec.path` (SPS or SEG P1, told from its first
+  ## bytes), read on a job as its door describes it, its text line names made numbers with `lines`'
   ## line names and trailing digits (as the import's join makes them); its
   ## problems are posted to the log as they come. Raises `IOError` for a
   ## file that is not a survey file or cannot be read, `JobCancelledError`
@@ -559,6 +560,7 @@ proc readSurveyFile*(path: string; ctx: JobContext; to: Poster;
   ## words that say what to choose, when there is a target; with none it is drawn as it is. `SurveyLayer.placed` says what was done. The file is
   ## never written.
   assertWorkerThread()
+  let path = spec.path
   var info: FileInfo
   try: info = fs.getFileInfo(path)
   except OSError: raise newException(IOError, "there is no such file")
@@ -572,17 +574,17 @@ proc readSurveyFile*(path: string; ctx: JobContext; to: Poster;
   {.cast(gcsafe).}:
     var fp = place
     if fp.name.len == 0: fp.name = path.extractFilename
-    result = if kind == fkP1: readP1Layer(path, kind, ctx, p, lines, fp)
-             else: readSpsLayer(path, kind, ctx, p, lines, fp)
+    result = if kind == fkP1: readP1Layer(spec.forMap(kind), ctx, p, lines, fp)
+             else: readSpsLayer(spec.forMap(kind), ctx, p, lines, fp)
   p.finish()
 
-proc surveyWork*(path: string; to: Poster; lines = JoinOptions();
+proc surveyWork*(spec: SurveyFileSpec; to: Poster; lines = JoinOptions();
     place = FilePlace()): JobWork {.jobMaker.} =
-  ## The work of a job that loads survey file `path` (`readSurveyFile`, its
-  ## line names as `lines` says, its points placed as `place` says) and posts its
-  ## layer (`mkSurvey`).
+  ## The work of a job that loads survey file `spec.path` as its door describes it
+  ## (`readSurveyFile`, its line names as `lines` says, its points placed as `place`
+  ## says) and posts its layer (`mkSurvey`).
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var layer = readSurveyFile(path, ctx, to, lines, place)
+    var layer = readSurveyFile(spec, ctx, to, lines, place)
     layer.placed.discardFlaggedInput()
     ctx.setPhase "preparing the map"
     layer.withLevels()
@@ -841,9 +843,10 @@ proc noteHeaders(part: SpsFile; path: string; role: CsvRole; heads: var seq[Surv
       let note = "H" & h.code & " " & h.description.strip & ": " & data
       if note notin notes: notes.add note # (every file of a survey says it)
 
-proc readHead(path: string): SpsFile =
-  ## The records of the first `HeadBytes` of SPS file `path` (its header
+proc readHead(spec: SurveyFileSpec): SpsFile =
+  ## The records of the first `HeadBytes` of SPS file `spec.path` (its header
   ## records), up to its last line end there.
+  let path = spec.path
   var f: File
   let info = checkedOpen(path, f)
   var head = newString(int(min(info.size, HeadBytes)))
@@ -855,7 +858,7 @@ proc readHead(path: string): SpsFile =
   head.setLen got
   if got < info.size: head.setLen cutAt(head, tlLines)
   {.cast(gcsafe).}:
-    result = initJoinHeadSpec(path).readSurvey(head).sps
+    result = spec.forHead.readSurvey(head).sps
 
 proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
   ## A survey file's layer made by the import, with its map's levels, posted.
@@ -866,10 +869,11 @@ proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
   to.post Msg(job: ctx.id, kind: mkSurvey, layer: move l)
 
 proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFile];
-    opts: JoinOptions; to: Poster; layers: seq[bool] = @[];
+    request: SurveyRequest; opts: JoinOptions; to: Poster; layers: seq[bool] = @[];
     reuse: seq[ptr SurveyGeometry] = @[]; places: seq[FilePlace] = @[];
     reportFlags = true): JobWork {.jobMaker.} =
-  ## The work of the first job of a join: reads `files` (SPS with parseSEG's
+  ## The work of the first job of a join: reads `files`, each as `request`'s
+  ## description in the same place says (SPS with parseSEG's
   ## `addSps` a chunk at a time, SEG P1 with `addP1`, CSV tables with
   ## `addCsv`) into one geometry with `opts`' line names, trailing digits and
   ## components, saying each file's problems in the log; then works out what
@@ -900,6 +904,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## with the plan (`mkJoining.relations`, after the layer): one copy in
   ## memory, which the map and the join share. Two relation files are read
   ## once more into one geometry for the join.
+  assert request.files.len == files.len, "a description for each file of the join"
   result = proc (ctx: JobContext) {.gcsafe.} =
     var g = new SurveyGeometry
     var names, unresolved, notes: seq[string] = @[]
@@ -934,6 +939,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           if "has no mapping" notin said[k].msg: told.add said[k]
         p.take(told)
       for i, jf in files:
+        let spec = request.files[i]
         let name = jf.path.extractFilename
         names.add name
         let wantLayer = i < layers.len and layers[i]
@@ -958,7 +964,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           # is chosen for all of them; nothing more is read into the join.
           if kind != jkCsv and sniffed != fkSpsRelation:
             let angles = kind == jkP1 and
-              initLoadSpec(jf.path, fkP1).readSurvey(
+              spec.forMap(fkP1).readSurvey(
                 readWhole(jf.path, ctx, "SEG P1 files")[1]).p1.anglesOnly
             if wantsCrs(jf.path, kind, placeAt(places, i, name), angles): needCrs.add jf.path
         else:
@@ -968,7 +974,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
               if share and i < reuse.len and not reuse[i].isNil:
                 # On the map already, as it is now: its relations are used where
                 # they are, its headers read for their unit.
-                readHead(jf.path).noteHeaders(jf.path, jf.role, heads, notes)
+                readHead(spec).noteHeaders(jf.path, jf.role, heads, notes)
                 sources.add (i, reuse[i], nil, -1)
               else:
                 var fp = placeAt(places, i, name)
@@ -982,8 +988,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 var own: ref SurveyGeometry = nil # the relations read here, with `share`
                 var first = true
                 try:
-                  let spec = initLoadSpec(jf.path, sniffed, fp.source)
-                  eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
+                  eachSpsPart(spec.forMap(sniffed), f, info.size, ctx, p, proc (part: var SpsFile) =
                     if not relations: placing.place(part)
                     if first:
                       first = false
@@ -1038,7 +1043,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
               heads.add SurveyHead(file: JoinFile(path: jf.path, kind: jkP1), done: true,
                 head: headUnitOf(text.headOf, jkP1, whole = text.len <= HeadBytes))
               var fp = placeAt(places, i, name)
-              var pf = initLoadSpec(jf.path, fkP1, fp.source).readSurvey(text).p1
+              var pf = spec.forMap(fkP1).readSurvey(text).p1
               p.take(pf.log, 0)
               fp = resolvedPlace(jf.path, jkP1, fp, pf.anglesOnly)
               var placing = newPlacing(fp)
@@ -1102,7 +1107,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           var quiet = Problems(to: to, job: ctx.id, name: path.extractFilename,
             told: MaxProblems) # (said already)
           try:
-            eachSpsPart(initLoadSpec(path), f, info.size, ctx, quiet, proc (part: var SpsFile) =
+            let spec = request.files[s.file].forMap(fkSps)
+            eachSpsPart(spec, f, info.size, ctx, quiet, proc (part: var SpsFile) =
               rel[].relationsOnly(part, relationDomainOf(path)))
           finally:
             close(f)
@@ -1254,9 +1260,10 @@ proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     to.post Msg(job: ctx.id, kind: mkMoves, movedSession: session, movedCount: changed,
       movedRevision: revision, movedBases: posted)
 
-proc readGeometry*(paths: openArray[string]; places: openArray[FilePlace];
+proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
     ctx: JobContext; to: Poster): SurveyGeometry =
-  ## The survey files `paths` read again into one parseSEG geometry, on a
+  ## The survey files of `request` read again, as their door describes them, into one
+  ## parseSEG geometry, on a
   ## job (SPS a chunk at a time with `addSps`, each file's X records in the
   ## domain its name gives; SEG P1 whole with `addP1`), each placed into the
   ## project's system through `places` (one `FilePlace` a file, as a map load's;
@@ -1267,7 +1274,8 @@ proc readGeometry*(paths: openArray[string]; places: openArray[FilePlace];
   ## `JobCancelledError` at a cancel. Worker-only.
   assertWorkerThread()
   result = initSurveyGeometry()
-  for i, path in paths:
+  for i, input in request.files:
+    let path = input.path
     # Quiet: told as many problems as are told, so none is posted again.
     var p = Problems(to: to, job: ctx.id, name: path.extractFilename, told: MaxProblems)
     ctx.setPhase "reading " & p.name
@@ -1278,7 +1286,7 @@ proc readGeometry*(paths: openArray[string]; places: openArray[FilePlace];
       {.cast(gcsafe).}:
         if kind == fkP1:
           let (_, text) = readWhole(path, ctx, "SEG P1 files")
-          var file = initLoadSpec(path, kind, fp.source).readSurvey(text).p1
+          var file = input.forMap(kind).readSurvey(text).p1
           let resolved = resolvedPlace(path, jkP1, fp, file.anglesOnly)
           var placing = newPlacing(resolved)
           placing.place(file)
@@ -1295,7 +1303,7 @@ proc readGeometry*(paths: openArray[string]; places: openArray[FilePlace];
           let domain = relationDomainOf(path)
           var g = addr result
           let relations = kind == fkSpsRelation
-          let spec = initLoadSpec(path, kind, fp.source)
+          let spec = input.forMap(kind)
           try:
             if relations:
               eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =

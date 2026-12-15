@@ -40,7 +40,6 @@
 import std/[algorithm, math, os, strutils, tables]
 from numbertext import toFloatGuarded
 import parseSEG
-import app/surveyrequest
 import surveyread
 import processSEG/qc/record
 import coordreport, crsnames, session, stationindex, surveyunit, survey
@@ -366,7 +365,7 @@ proc spsHeadUnit(lines: openArray[string]): HeadUnit =
     if line.len > 0 and line[0] in {'S', 'R', 'X', 'O'}: break
     if line.len > 0 and line[0] == 'H': text.add line & "\n"
   var g = GridUnit()
-  try: g = initSurveyFileSpec().readSurvey(text).sps.gridUnit
+  try: g = readHeaderRecords(text).gridUnit
   except CatchableError: discard # (header text never raises; an odd file says nothing)
   headUnitOf(g)
 

@@ -156,7 +156,7 @@ import app/mapcounts
 import app/mapfold
 import app/[gathersources, gatheredits]
 import app/[joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
-  surveywork]
+  surveyrequest, surveywork]
 import app/refindexask
 import app/relaunch
 import app/shotimport
@@ -5913,13 +5913,15 @@ proc followSpreads(state: var AppState) =
       inc sp.revision
   else:
     var paths: seq[string] = @[]
+    var specs: seq[SurveyFileSpec] = @[]
     var places: seq[FilePlace] = @[]
     for f in want.files:
       paths.add f.path
       places.add state.placeOfSurvey(f.path)
+      specs.add initSurveyFileSpec(f.path, fkUnknown, source = places[^1].source)
     sp.job = state.jobs.submit(JobSpec(title: "Plan the spreads for the map",
-      lane: jlBackground, auto: true, reads: paths), spreadWork(paths, places, want.spec, made,
-      state.inbox.poster))
+      lane: jlBackground, auto: true, reads: paths), spreadWork(initSurveyRequest(specs), places,
+      want.spec, made, state.inbox.poster))
 
 proc takeSpreads(state: var AppState; m: sink Msg) =
   ## The relation records the job asked for last made.

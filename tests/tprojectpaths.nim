@@ -16,6 +16,7 @@
 import std/[os, strutils, times]
 import parseSEG
 import viewSEG/core/[inbox, jobs, join, project, projectjobs, projectnif, state, survey]
+import viewSEG/core/app/surveyrequest
 import utils/[fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -66,8 +67,9 @@ proc main*() =
       createDir(job / "survey" / "files")
       let box = initInbox()
       let jobs = initJobs()
-      let work = keepSurveyWork(job, @[], @[SurveyCopy(kind: jkSps, copy: "../victim.sps")],
-        box.poster)
+      let work = keepSurveyWork(job, @[], initSurveyRequest(@[]),
+        @[SurveyCopy(kind: jkSps, copy: "../victim.sps")],
+        initSurveyRequest(@[initSurveyFileSpec(job / "../victim.sps")]), box.poster)
       let id = jobs.submit(JobSpec(title: "t", lane: jlBackground), work)
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       doAssert fileExists(victim), "a copy named outside survey/files was removed"

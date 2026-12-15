@@ -18,7 +18,8 @@ import ../[command, coordreport, crsdef, filelist, inbox, jobs, join, jobsurvey,
   ofile, panels, project, projectjobs, reader, records, session, settings, spread, stationmoves,
   survey, surveycrs, surveyjobs, viewport, windowbook]
 import ../records/[jobqueries, storeprotocol, storethread, travelnames]
-import ../app/[crsstate, joinreports, surveycount, surveygrids, surveystate, surveywork]
+import ../app/[crsstate, joinreports, surveycount, surveygrids, surveyrequest, surveystate,
+  surveywork]
 import ../appstate
 from ../reads/files import canonical, copyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
@@ -340,9 +341,11 @@ proc loadSurvey*(state: var AppState; path: string; quiet = false;
       state.survey.layers.layers[i].placedAs(state.placeOfSurvey(path)):
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
+    let place = state.placeOfSurvey(path)
+    let spec = initSurveyFileSpec(path, fkUnknown, source = place.source)
     let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
       reads: @[path], ordered: ordered, cancellable: not state.inProject,
-      userWrite: userWrite), surveyWork(path, state.inbox.poster, lines, state.placeOfSurvey(path)))
+      userWrite: userWrite), surveyWork(spec, state.inbox.poster, lines, place))
     inc state.survey.loadSerial
     state.survey.loading.add Loading(job: job, path: path, order: state.survey.loadSerial)
 
@@ -676,6 +679,23 @@ proc markImporting*(state: var AppState; files: seq[JoinFile])
 proc dropMadeLayers*(state: var AppState)
   ## The O file made before is taken off the map: its X file is not the survey's any more.
 
+func fileReads(files: openArray[JoinFile]; places: openArray[FilePlace] = []): SurveyRequest =
+  ## How an import's files are read: their kind told from their bytes, the
+  ## specification's columns, by letter, no header rows, in the system of the place
+  ## given for each (none past the end of `places`).
+  var specs: seq[SurveyFileSpec] = @[]
+  for k, f in files:
+    let source = if k < places.len: places[k].source else: none(SourceCrs)
+    specs.add initSurveyFileSpec(f.path, fkUnknown, source = source)
+  initSurveyRequest(specs)
+
+func copyReads(dir: string; copies: openArray[SurveyCopy]): SurveyRequest =
+  ## How the project's copies are read again, as the project remembers them: the
+  ## specification's columns, by letter, no header rows, in the system chosen for each.
+  var specs: seq[SurveyFileSpec] = @[]
+  for c in copies: specs.add initSurveyFileSpec(dir.partOf(c.copy), fkUnknown, source = c.crs)
+  initSurveyRequest(specs)
+
 proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
   template p: untyped = state.project
   var files = request.files
@@ -708,13 +728,15 @@ proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
     p.surveyJob = state.jobs.submit(JobSpec(title: "Update the project's survey",
       lane: jlBackground, exclusive: resource, ordered: true, cancellable: false,
       userWrite: true),
-      updateSurveyWork(p.dir, p.doc.survey, p.originals, state.inbox.poster, pendingO))
+      updateSurveyWork(p.dir, p.doc.survey, copyReads(p.dir, p.doc.survey), p.originals,
+        state.inbox.poster, pendingO))
   else:
     let found = p.folders.filterIt(it.state == psFound).mapIt(it.path)
+    let existing = if request.before.len > 0: request.before else: p.doc.survey
     p.surveyJob = state.jobs.submit(JobSpec(title: "Keep the survey in the project",
       lane: jlBackground, exclusive: resource, ordered: true, cancellable: false,
       userWrite: not request.mapOnly),
-      keepSurveyWork(p.dir, files, (if request.before.len > 0: request.before else: p.doc.survey),
+      keepSurveyWork(p.dir, files, fileReads(files), existing, copyReads(p.dir, existing),
         state.inbox.poster, request.resume, found, relationsOnly = made,
         mergeKinds = request.importData.isSome or request.resume.len > 0, pendingO = pendingO,
         mapOnly = request.mapOnly, grids = request.grids))
@@ -766,7 +788,7 @@ proc makeO*(state: var AppState; plan: AutoOPlan) =
   for g in plan.geometries: addresses.add addr g[]
   state.autoJob = state.jobs.submit(autoOSpec(plan.names[0],
     @[plan.projectDir.partOf(SurveyFolder)], userWrite = not plan.mapOnly), autoOWork(addresses,
-        addr state.autoSink[]))
+        initSurveyFileSpec(plan.sources[0], fkUnknown), addr state.autoSink[]))
   for g in plan.geometries: state.holdGeometry(state.autoJob, g)
   state.holdRef(state.autoJob, state.autoSink)
 
@@ -915,8 +937,8 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, reads: reads, ordered: not carried,
       cancellable: carried or not state.inProject, userWrite: not carried),
-      joinReadWork(s.filePtr, s.id, files, cmd.joinOptions, state.inbox.poster, layers, reuse,
-        places, reportFlags = not carried))
+      joinReadWork(s.filePtr, s.id, files, fileReads(files, places), cmd.joinOptions,
+        state.inbox.poster, layers, reuse, places, reportFlags = not carried))
     state.survey.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
       name: s.name, files: files, options: cmd.joinOptions, units: cmd.joinUnits, loads: loads,
       orders: orders, reused: reused, by: cmd.origin, carried: carried)

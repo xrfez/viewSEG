@@ -40,6 +40,7 @@ when defined(linux):
 import parseSEG
 import viewSEG/core/[jobs, missingjobs, missingreport, ofile, shotlogsps, state]
 from viewSEG/core/surveyjobs import derivedReceiverRecords
+from viewSEG/core/app/surveyrequest import initSurveyFileSpec
 import utils/waiting
 
 const
@@ -84,7 +85,8 @@ proc runOFile(g: ref SurveyGeometry; source, dest: string):
   ## made or written is `sink.summary.error`.
   lane = initJobs()
   let sink = AutoOSink(sources: @[source], targets: @[dest])
-  let id = lane.submit(autoOSpec(dest.extractFilename, @[dest]), autoOWork(@[addr g[]], addr sink[]))
+  let id = lane.submit(autoOSpec(dest.extractFilename, @[dest]), autoOWork(@[addr g[]],
+    initSurveyFileSpec(source), addr sink[]))
   doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the job did not finish: " & $lane.state(id)
   if sink.kind in {aoMemory, aoFailed} and sink.summary.error.len == 0:
@@ -456,7 +458,7 @@ proc main*() =
       days.add g
     let whole = new SurveyGeometry
     whole[] = geometryOf(both, false)
-    let head = readHead(day1)
+    let head = readHead(initSurveyFileSpec(day1))
     let two = deriveOFile(days, head)
     let one = deriveOFile([whole], head)
     doAssert two.summary.pairs == 12 and one.summary.pairs == 12,
@@ -612,14 +614,14 @@ proc main*() =
     body.add text
     for i in 1 .. 60_000: body.add xRec(i, i, 1, 3, 1, 3) & "\n"
     writeFile(hp, body)
-    let head = readHead(hp)
+    let head = readHead(initSurveyFileSpec(hp))
     doAssert head.headers.len == 4001, "H records: " & $head.headers.len
     doAssert head.revision == sps21 and head.relations.len < 20_000,
       "the file was read past its head: " & $head.relations.len
     doAssert headLines(spsText(SpsFile(headers: head.headers)).text).len == 4001
     var asked = ""
     try:
-      discard readHead(hp, limit = 100_000)
+      discard readHead(initSurveyFileSpec(hp), limit = 100_000)
     except IOError as e:
       asked = e.msg
     doAssert "bighead.x" in asked and "run past" in asked, asked
@@ -630,8 +632,8 @@ proc main*() =
       $made.sink.summary
     # A file of records only has no head, and a short one with no end of line is read.
     writeFile(dir / "nohead.x", xRec(1, 1, 1, 3, 1, 3))
-    doAssert readHead(dir / "nohead.x").headers.len == 0
-    doAssert readHead(dir / "nohead.x").relations.len == 1
+    doAssert readHead(initSurveyFileSpec(dir / "nohead.x")).headers.len == 0
+    doAssert readHead(initSurveyFileSpec(dir / "nohead.x")).relations.len == 1
 
   block missing_traces_the_same_from_x_and_from_o:
     # Three shots recorded by three receivers on line 10.

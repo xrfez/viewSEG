@@ -28,7 +28,7 @@ import std/[os, sets, strutils]
 import parseSEG
 import app/surveyrequest
 import surveyread
-import filesystem, jobs, relationcheck, shotlogsps
+import filekinds, filesystem, jobs, relationcheck, shotlogsps
 
 const
   OFileExt* = ".ops"
@@ -64,11 +64,12 @@ func stationWords(line, point: float64; index: int): string =
   result = "line " & num(line) & ", point " & num(point)
   if index > 1: result.add ", index " & $index
 
-proc readHead*(path: string; limit = MaxHeadBytes): SpsFile {.raises: [IOError].} =
-  ## The head of the SPS file `path`, read as a file of its own: its revision, line
-  ## ending and H records. It is read in chunks up to the first record that is not an
+proc readHead*(spec: SurveyFileSpec; limit = MaxHeadBytes): SpsFile {.raises: [IOError].} =
+  ## The head of the SPS file `spec.path`, read as a file of its own as `spec` describes
+  ## it: its revision, line ending and H records. It is read in chunks up to the first record that is not an
   ## H or C record, and a little further (so the revision is known from records when
   ## no H record says), never the whole file. H records past `limit` bytes are an error.
+  let path = spec.path
   var f: File = nil
   if not fs.open(f, path, fmRead):
     raise newException(IOError, "cannot read " & path)
@@ -97,7 +98,7 @@ proc readHead*(path: string; limit = MaxHeadBytes): SpsFile {.raises: [IOError].
     let cut = text.rfind('\n')
     if cut >= 0: text.setLen(cut + 1)
   try:
-    result = initLoadSpec(path).readSurvey(text).sps
+    result = spec.forMap(fkSps).readSurvey(text).sps
   except CatchableError as e:
     raise newException(IOError, "cannot read the records of " & path & ": " & e.msg)
 
@@ -247,12 +248,12 @@ proc renderOFile*(file: SpsFile; s: var OFileSummary): string =
     if first == sps21: break
   ""
 
-proc renderFromX(ctx: JobContext; gs: seq[ptr SurveyGeometry]; first: string):
+proc renderFromX(ctx: JobContext; gs: seq[ptr SurveyGeometry]; first: SurveyFileSpec):
     tuple[text: string; s: OFileSummary] {.raises: [CatchableError].} =
-  ## The text of the O file of the X relations `gs` (the file `first` gives the layout).
-  ## `s.error` is set when there is none.
+  ## The text of the O file of the X relations `gs` (the file `first` describes gives the
+  ## layout). `s.error` is set when there is none.
   ctx.setPhase("Reading the X file's headers")
-  let head = if first.len > 0: readHead(first) else: SpsFile()
+  let head = if first.path.len > 0: readHead(first) else: SpsFile()
   ctx.checkCancelled()
   ctx.setPhase("Deriving the O records")
   let made = deriveOFile(gs, head)
@@ -313,8 +314,10 @@ proc folderProblem*(folders: openArray[string]): string =
       return folder.extractFilename & " in the project is " &
         (if kind in {pcLinkToDir, pcLinkToFile}: "a link" else: "not a folder")
 
-proc autoOWork*(gs: seq[ptr SurveyGeometry]; sink: ptr AutoOSinkObj): JobWork {.jobMaker.} =
-  ## Makes the O file of the X relations `gs` (of the files `sink.sources`) on a job thread
+proc autoOWork*(gs: seq[ptr SurveyGeometry]; first: SurveyFileSpec;
+    sink: ptr AutoOSinkObj): JobWork {.jobMaker.} =
+  ## Makes the O file of the X relations `gs` (of the files `sink.sources`, the first
+  ## described by `first`, whose header gives the O file's layout) on a job thread
   ## and writes it to the first of `sink.targets` that can be written to, replacing a file
   ## there (`aoReplaced`; `aoMade` when there was none). The job is given the addresses of
   ## the geometries and of the sink, so that it shares no `ref` with the UI thread: the caller
@@ -326,7 +329,7 @@ proc autoOWork*(gs: seq[ptr SurveyGeometry]; sink: ptr AutoOSinkObj): JobWork {.
     {.cast(gcsafe).}:
       sink.kind = aoNone
       try:
-        let made = renderFromX(ctx, gs, sink.sources[0])
+        let made = renderFromX(ctx, gs, first)
         sink.summary = made.s
         if made.s.error.len > 0:
           sink.kind = aoFailed

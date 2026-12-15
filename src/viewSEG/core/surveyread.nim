@@ -27,6 +27,11 @@ proc readSurvey*(spec: SurveyFileSpec; text: string): SurveyRead =
   else:
     raise newException(IOError, "it is not an SPS or SEG P1 file")
 
+proc readHeaderRecords*(text: string): SpsFile =
+  ## The SPS H records a caller picked out of a file's head, decoded as the
+  ## specification writes them. No file's column choices apply to H records.
+  initSurveyFileSpec().readSurvey(text).sps
+
 proc surveyProgress*(ctx: JobContext; done, total: int64) =
   ## Report bytes at a chunk boundary. Cancel here, on the job thread, even if
   ## the file grew past its initial size.

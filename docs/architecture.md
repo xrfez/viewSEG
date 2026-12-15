@@ -1018,13 +1018,22 @@ model, two sources of positions, each a `SurveyLayer`:
   one, then a count. A file that is not a survey file, or not a regular file (a named
   pipe is never opened), is refused with a message.
 
-A `SurveyRequest` in `core/app/surveyrequest` lists the files in selection order.
-Each `SurveyFileSpec` describes the path, format, contents, parsing options and chosen
-source coordinate system. `core/surveyread.readSurvey` decodes the text of a header,
-an SPS chunk or a whole SEG P1 file and returns the records with parseSEG's diagnostics.
-SPS reads use standard columns, the record letter in column one and no fixed header count.
-A header probe can retain raw records, a map or join
-can omit numeric names, and a project copy keeps names and skips binary lines.
+A `SurveyFileSpec` in `core/app/surveyrequest` describes how one survey file is read:
+its path, format, contents, parsing options and chosen source coordinate system. Each
+door builds it once and passes it to the job that reads the file: a map load (File >
+Open, a drop, Browse and the Load button, an agent's load), an import (its files as a
+`SurveyRequest`, in selection order), the project's copy, update and resumed copy (its
+files and its copies), the spreads' reread and the O file made from X records. Today
+every door asks for the same reading: the kind told from the file's first bytes,
+standard columns, the record letter in column one and no fixed header count. A job
+names the kind it found and its stage (`forMap`, `forCopy`, `forHead`), which sets only
+what is kept: a map, join or O file header omits raw records and numeric names, a join
+reusing mapped relations reads its header without raw records, and a project copy keeps
+names and skips binary lines. Both chunk readers (the parse threads of a map load or
+import, and the project copy's) take the description and give its header rows to the
+first chunk alone. `core/surveyread.readSurvey` decodes the text of an SPS chunk or a
+whole SEG P1 file and returns the records with parseSEG's diagnostics; the H records a
+header probe picks out of a file's head are decoded by `readHeaderRecords`.
 
 **Positions are per trace**, so land, marine and transition data all work: each trace's
 source and receiver become points of its file's layer, merged only where they repeat, at

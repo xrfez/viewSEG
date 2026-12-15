@@ -36,6 +36,7 @@
 import std/[math, sets, strutils, times]
 import parseSEG
 import processSEG/survey/patch
+import app/surveyrequest
 import inbox, jobs, mapkinds, mapview, survey, surveycrs, surveyjobs, threads
 
 export RelationDomain, StationKey
@@ -304,11 +305,11 @@ proc compareWithTemplate(g: SurveyGeometry; differing: var seq[tuple[record: int
     ") far less than the survey's typically do (a Jaccard index under " &
     formatFloat(below, ffDecimal, 2) & "; the median " & formatFloat(median, ffDecimal, 2) & ")."
 
-proc spreadWork*(paths: seq[string]; places: seq[FilePlace]; spec: TemplateSpec;
+proc spreadWork*(request: SurveyRequest; places: seq[FilePlace]; spec: TemplateSpec;
     needs: set[SpreadNeed]; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that makes the relation records the map's planned
-  ## spreads need (`needs`) from the survey files `paths` (read again,
-  ## quietly, and placed through `places`, one `FilePlace` a file): X records
+  ## spreads need (`needs`) from the survey files of `request` (read again as it
+  ## describes them, quietly, and placed through `places`, one `FilePlace` a file): X records
   ## generated from template `spec` for every source station, and O records made
   ## from them (`snGenerate`); `snReceivers` is not this
   ## job's (the program derives those once). Posts them with what was made
@@ -322,7 +323,7 @@ proc spreadWork*(paths: seq[string]; places: seq[FilePlace]; spec: TemplateSpec;
     var differing: seq[tuple[record: int64; source: StationKey]]
     var compared = 0
     {.cast(gcsafe).}:
-      var g = readGeometry(paths, places, ctx, to)
+      var g = readGeometry(request, places, ctx, to)
       ctx.checkCancelled()
       var m = new SurveyGeometry
       m[] = initSurveyGeometry()

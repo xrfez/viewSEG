@@ -30,21 +30,38 @@ func initSurveyFileSpec*(path = ""; kind = fkSps; options = SpsOptions();
     contents: set[SurveyContent] = {}; source = none(SourceCrs)): SurveyFileSpec {.inline.} =
   ## By default read SPS by letter, detecting revision and layout, with standard columns
   ## and no fixed header rows. Header probes keep raw text and names. P1 uses layout only.
+  ## A door that has not looked at the file yet passes `fkUnknown`: the job that reads
+  ## it tells the kind from its first bytes and names it with a stage below.
   SurveyFileSpec(path: path, kind: kind, contents: contents, options: options, source: source)
 
-func initLoadSpec*(path: string; kind = fkSps; source = none(
-    SourceCrs)): SurveyFileSpec {.inline.} =
+func withPath*(spec: SurveyFileSpec; path: string): SurveyFileSpec {.inline.} =
+  ## The same choices, read from `path`: an import's original found again, a
+  ## project's copy or the temporary that becomes it.
+  result = spec
+  result.path = path
+
+func retained(spec: SurveyFileSpec; kind: FileKind;
+    keepRaw, keepNames, skipBinary: bool): SurveyFileSpec {.inline.} =
+  ## The description with a stage's record retention and binary policy, read as
+  ## `kind`. Columns, header rows, read-as, revision and layout stay the door's.
+  result = spec
+  result.kind = kind
+  result.options.keepRaw = keepRaw
+  result.options.keepNames = keepNames
+  result.options.skipBinary = skipBinary
+
+func forMap*(spec: SurveyFileSpec; kind: FileKind): SurveyFileSpec {.inline.} =
   ## Map loads, joins, geometry rereads and the O file's header omit raw records and
   ## numeric names. The map and join workers blank binary lines before parsing.
-  initSurveyFileSpec(path, kind, SpsOptions(keepRaw: false, keepNames: false), source = source)
+  spec.retained(kind, keepRaw = false, keepNames = false, skipBinary = false)
 
-func initCopySpec*(path: string; kind = fkSps): SurveyFileSpec {.inline.} =
+func forCopy*(spec: SurveyFileSpec; kind: FileKind): SurveyFileSpec {.inline.} =
   ## Project copies and updates keep names and let the parser skip binary lines.
-  initSurveyFileSpec(path, kind, SpsOptions(keepRaw: false, skipBinary: true))
+  spec.retained(kind, keepRaw = false, keepNames = true, skipBinary = true)
 
-func initJoinHeadSpec*(path: string): SurveyFileSpec {.inline.} =
+func forHead*(spec: SurveyFileSpec): SurveyFileSpec {.inline.} =
   ## A join reusing mapped relations reads the header without raw station records.
-  initSurveyFileSpec(path, options = SpsOptions(keepRaw: false))
+  spec.retained(fkSps, keepRaw = false, keepNames = true, skipBinary = false)
 
 func path*(spec: SurveyFileSpec): lent string {.inline.} =
   ## Source name for diagnostics, empty for an anonymous header.

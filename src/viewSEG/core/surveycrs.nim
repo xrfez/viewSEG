@@ -20,7 +20,6 @@
 
 import std/[math, options, strutils]
 import parseSEG
-import app/surveyrequest
 import surveyread
 from parseSEG/survey/cards import col, parseFortranFloat
 import crsnames, join, coords, coordreport
@@ -56,14 +55,14 @@ proc fromSps(lines: openArray[string]; h: var HeadCrs) =
       if line.startsWith("H12") and (line.len == 3 or line[3] notin Digits):
         var n = ""
         try:
-          let datum = initSurveyFileSpec().readSurvey(line & "\n").sps.crs.datum
+          let datum = readHeaderRecords(line & "\n").crs.datum
           n = datum.name.strip(chars = Whitespace + {';'})
         except CatchableError: discard
         if n.len > 0: names.add n
         elif not line[3 .. ^1].isEmptyOrWhitespace: unreadable = true
         inc records
   var c = CoordinateReference()
-  try: c = initSurveyFileSpec().readSurvey(text).sps.crs
+  try: c = readHeaderRecords(text).crs
   except CatchableError: discard # (header text never raises)
   for n in names:
     if plainName(n) != plainName(names[0]): h.datumsDisagree = true

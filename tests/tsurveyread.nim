@@ -1,5 +1,6 @@
 ## Survey text read with the options of each file. Dropping the picked ranges, repeating
-## the header on later chunks, accepting unknown data or ignoring a cancel breaks a check.
+## the header on later chunks, accepting unknown data, a stage that drops a door's
+## choices or ignoring a cancel breaks a check.
 
 import std/[assertions, options]
 import parseSEG
@@ -21,7 +22,7 @@ func relation(): SpsRelation =
 
 proc cancelRead(ctx: JobContext) {.gcsafe.} =
   {.cast(gcsafe).}:
-    let spec = initLoadSpec("shots.s")
+    let spec = initSurveyFileSpec("shots.s", fkUnknown).forMap(fkSps)
     let text = encodeSps(point(pkSource), sps21) & "\n"
     let first = spec.readSurvey(text)
     doAssert first.sps.points.len == 1
@@ -31,17 +32,25 @@ proc cancelRead(ctx: JobContext) {.gcsafe.} =
 
 proc main*() =
   block policies:
-    let request = initSurveyRequest(@[initLoadSpec("map.r"), initCopySpec("copy.x"),
-      initJoinHeadSpec("join.s"), initSurveyFileSpec()])
+    let door = initSurveyFileSpec("map.r", fkUnknown,
+      SpsOptions(headerLines: 3, readAs: sraReceivers), {scReceivers})
+    let request = initSurveyRequest(@[door.forMap(fkSpsReceiver),
+      door.withPath("copy.r").forCopy(fkSps), door.forHead, initSurveyFileSpec()])
     let files = request.files
-    doAssert files[0].path == "map.r" and not files[0].options.keepNames
+    doAssert files[0].path == "map.r" and files[0].kind == fkSpsReceiver
+    doAssert not files[0].options.keepNames and not files[0].options.skipBinary
+    doAssert files[1].path == "copy.r" and files[1].kind == fkSps
     doAssert files[1].options.skipBinary and files[1].options.keepNames
     doAssert not files[2].options.keepRaw and files[2].options.keepNames
     doAssert files[3].options.keepRaw and files[3].options.readAs == sraLetter
+    doAssert files[3].options.headerLines == 0 and files[3].contents == {}
     for spec in files:
       doAssert spec.options.revision == spsAuto and not spec.options.forceLayout
       doAssert spec.options.pointColumns.isNone and spec.options.relationColumns.isNone
-      doAssert spec.options.headerLines == 0 and spec.contents == {}
+    for spec in files[0 .. 2]:
+      doAssert not spec.options.keepRaw
+      doAssert spec.options.headerLines == 3 and spec.options.readAs == sraReceivers and
+        spec.contents == {scReceivers}, "a stage dropped the door's choices"
 
   block standardColumns:
     for rev in [sps10, sps21]:
@@ -97,13 +106,14 @@ proc main*() =
     var r = initP1Record()
     (r.lineName, r.point, r.easting, r.northing) = ("12", 34.0, 450000.0, 5500000.0)
     (r.latitude, r.longitude) = (43.0, -110.0)
-    let f = initLoadSpec("line.p1", fkP1).readSurvey("H0100 P1/90\n" & encodeP1(r) & "\n").p1
+    let f = initSurveyFileSpec("line.p1", fkUnknown).forMap(fkP1).readSurvey("H0100 P1/90\n" &
+        encodeP1(r) & "\n").p1
     doAssert f.files.len == 1 and f.files[0].records.len == 1
     doAssert f.name == "line.p1" and f.files[0].records[0].point == 34
 
   block otherData:
     let text = "ordinary text\n"
-    let spec = initLoadSpec("notes", surveyKind(text, "notes", true))
+    let spec = initSurveyFileSpec("notes", surveyKind(text, "notes", true))
     doAssertRaises(IOError):
       discard spec.readSurvey(text)
 

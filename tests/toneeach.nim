@@ -18,6 +18,7 @@ import std/[atomics, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[projectjobs, vibprofile, filekinds, jobs, project, projectnif, survey,
     surveystore, state]
+import viewSEG/core/app/surveyrequest
 import utils/[fixtures, steps, waiting]
 
 proc header(): SpsHeader =
@@ -356,7 +357,8 @@ proc main*() =
         let jobs = initJobs()
         let id = jobs.submit(JobSpec(title: "store", lane: jlBackground),
           proc (ctx: JobContext) {.gcsafe.} =
-          {.cast(gcsafe).}: at[] = writeStore(job, copies, ctx))
+          {.cast(gcsafe).}: at[] = writeStore(job, copies,
+            copies.mapIt(initSurveyFileSpec(job / it.copy)), ctx))
         doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
         doAssert jobs.info(id).get.state == jsDone, $jobs.info(id)
       doc.store = info

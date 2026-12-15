@@ -57,11 +57,12 @@
 ## of `utf8` was kept; with the text choice not checked, "Nope" stayed chosen.
 ## With the id left out of the writer, the document held no `(id`.
 
-import std/[options, os, strutils, times]
+import std/[options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[jobs, join, nif, outputnames, outputtext, processing, project, projectjobs,
   projectnif, shotlog,
   surveystore]
+import viewSEG/core/app/surveyrequest
 import utils/[fixtures, waiting]
 
 func h(path: string): string =
@@ -414,7 +415,8 @@ proc main*() =
       copies.add SurveyCopy(kind: jkCsv, copy: "survey/files/t.csv")
       var info: StoreInfo
       run(proc (ctx: JobContext) {.gcsafe.} =
-        {.cast(gcsafe).}: info = writeStore(dir, copies, ctx))
+        {.cast(gcsafe).}: info = writeStore(dir, copies,
+          copies.mapIt(initSurveyFileSpec(dir / it.copy)), ctx))
       let path = dir / "survey" / "survey.bin"
       doAssert info.bytes == getFileSize(path) and info.sources == Shots and
         info.receivers == Channels and info.relations == Shots and info.receiverRelations == 0, $info

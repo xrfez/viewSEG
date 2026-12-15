@@ -217,16 +217,18 @@ func cutAt(text: string; layout: TextLayout): int =
   if result < 0: result = text.rfind('\r')
   result = if result < 0: text.len else: result + 1
 
-proc eachSpsChunk*(path: string; ctx: JobContext; done: var int64; total: int64;
+proc eachSpsChunk*(input: SurveyFileSpec; ctx: JobContext; done: var int64; total: int64;
     onPart: proc (part: SpsFile)) =
-  ## Reads the SPS file `path` a chunk at a time with `readSurvey`
-  ## (the first chunk's revision and layout kept for the rest), handing each
-  ## chunk's records to `onPart`; `done` of `total` bytes for the job's
+  ## Reads the SPS file `input.path` a chunk at a time with `readSurvey`, as
+  ## `input` describes it with a copy's retention (`forCopy`; the first chunk's
+  ## revision and layout kept for the rest, its header rows for it alone), handing
+  ## each chunk's records to `onPart`; `done` of `total` bytes for the job's
   ## progress, which can cancel between chunks (`JobCancelledError`).
+  let path = input.path
   var f: File
   if not fs.open(f, path): raise newException(IOError, "cannot open " & path)
   try:
-    var spec = initCopySpec(path)
+    var spec = input.forCopy(fkSps)
     var buf = newString(SpsChunk)
     var carry = ""
     var layout = tlLines
@@ -305,16 +307,18 @@ proc writeSpsRecords(w: var Writer; points: openArray[SpsPoint];
     if spsContent(x.recordType, domain) == scORecords: inc counts.receiverRelations
     else: inc counts.relations
 
-proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
-    sources: seq[string] = @[]; commitJob = false): StoreInfo =
-  ## Reads the copies `files` of the project in `dir` and writes what they
-  ## hold for their accepted kinds to its `survey.bin`. Returns the station
+proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[SurveyFileSpec];
+    ctx: JobContext; sources: seq[string] = @[]; commitJob = false): StoreInfo =
+  ## Reads the copies `files` of the project in `dir`, each as `reads` in the same
+  ## place describes it, and writes what they hold for their accepted kinds to its
+  ## `survey.bin`. Returns the station
   ## and relation counts, size and hash. Raises `IOError`
   ## when a copy cannot be read or the store not written,
   ## `JobCancelledError` at a cancel. Worker-only. A copy is read from
   ## `sources[i]` when that names one (a copy not yet in place), else from
   ## its place in the project. With `commitJob`, a cancel is honored until
   ## the store is ready to be published, then the caller can install the copies.
+  assert reads.len == files.len, "a description for each copy"
   let path = dir.partOf(SurveyStoreName)
   let tmp = path & "." & $int(ctx.id) & ".tmp" # the job's own: no other job's is the same
   fs.createDir(path.parentDir)
@@ -350,7 +354,7 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
         let domain = relationDomainOf(fin)
         var res = addr result
         let selected = c.onlyKinds
-        eachSpsChunk(src, ctx, done, total, proc (part: SpsFile) =
+        eachSpsChunk(reads[i].withPath(src), ctx, done, total, proc (part: SpsFile) =
           if not started:
             started = true
             pw[].fileBlock(sf, domain, part.revision)
@@ -366,7 +370,7 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
       of jkP1:
         let text = readText(src, 64 * 1024 * 1024)
         done += text.len
-        let pf = initCopySpec(fin, fkP1).readSurvey(text).p1
+        let pf = reads[i].withPath(fin).forCopy(fkP1).readSurvey(text).p1
         w.fileBlock(sf, rdSource, sps21)
         w.fileHeadBlock(text)
         for lf in pf.files:
