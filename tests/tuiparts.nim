@@ -20,16 +20,20 @@ const srcDir = currentSourcePath().parentDir.parentDir / "src" / "viewSEG"
 
 type LooseFields = object
   # This list only shrinks.
+  # The SDL handle that the frame's window calls take (move, size, tray, input).
+  # It is a C pointer from sdl3_nim, made at start-up, so no part's module owns it.
   window: ptr SDL_Window
   auxSeen, quitAsking, echoing, running: bool
   mapCursor, findUnderlay, titled, askSeen, agentSocket, version: string
   echoed, refusalClosed: int
   marks: Marks
-  agent: control.AgentControl
+  # Served and switched on by the frame (app.nim). The type is in remote/, which is
+  # not a part, so it stays listed here rather than in a part's module.
+  agent: AgentControl
   statusJob: JobId
   dialogs: DialogHook
 
-type FieldKind = enum fkPart, fkLoose, fkUnknown
+type FieldKind = enum fkPart, fkLoose, fkRemote, fkUnknown
 
 proc fieldKind(t: NimNode): FieldKind {.compileTime.} =
   # The implementation carries the object's declaration site even through generic aliases.
@@ -44,6 +48,8 @@ proc fieldKind(t: NimNode): FieldKind {.compileTime.} =
     const base = srcDir.replace('\\', '/')
     if file.startsWith(base & "/ui/imgui/") or file.startsWith(base & "/core/"):
       result = fkPart
+    elif file.startsWith(base & "/remote/"):
+      result = fkRemote
     else:
       result = fkLoose
   of nnkSym, nnkBracketExpr, nnkEnumTy, nnkDistinctTy, nnkTupleTy, nnkTupleConstr, nnkProcTy:
@@ -72,14 +78,16 @@ macro fieldProblems(root, allowed: typedesc): untyped =
       let name = field[0].strVal
       let t = field[^2]
       let label = name & ": " & t.repr
-      case fieldKind(t)
+      let kind = fieldKind(t)
+      case kind
       of fkPart:
         discard
       of fkUnknown:
         problems.add "Cannot classify " & label
-      of fkLoose:
+      of fkLoose, fkRemote:
         if not listed.takeEntry(name, t):
-          problems.add "Move " & label & " into its part's module"
+          let remote = if kind == fkRemote: " (a remote type)" else: ""
+          problems.add "Move " & label & " into its part's module" & remote
   for entry in listed:
     problems.add "Remove " & entry[0].strVal & " from LooseFields"
   result = newLit(problems)
@@ -111,6 +119,10 @@ proc main*() =
     let problems = fieldProblems(Sample, Listed)
     doAssert problems.anyIt("Move flag: bool" in it), "accepted a loose bool"
     doAssert problems.anyIt("Move collision:" in it), "accepted a remote namesake"
+    doAssert problems.anyIt("Move collision:" in it and "a remote type" in it),
+      "did not name a remote type"
+    doAssert problems.anyIt("Move flag: bool" in it and "a remote type" notin it),
+      "called a loose bool a remote type"
     doAssert problems.anyIt("Move conditional:" in it), "missed a field under when"
     doAssert problems.anyIt("Cannot classify unknown:" in it), "listed an unknown pointer"
     doAssert problems.anyIt("Move changed:" in it), "ignored a changed type"
