@@ -1,5 +1,8 @@
 ## This computer's project databases (`<config>/records/projects/<key>/records.vsdb`):
 ##
+## - listing reads the open database's log and leaves every file and size alone.
+##   Growing the outgoing copy by one byte between snapshots failed the comparison.
+##
 ## - every open of a project records its name, its folder and the time in its working
 ##   database's meta: a new project, one opened from the window, one an agent opens, the
 ##   default project, and the same project opened again (a later time); a name over 65536
@@ -92,8 +95,10 @@ proc lowerSchema(path: string) =
   doAssert sqlite3_exec(h, sql.cstring, nil, nil, addr err) == SQLITE_OK, $err
 
 proc filesUnder(dir: string): seq[string] =
+  # On Windows a directory entry can lag behind writes to a still-open file.
+  # Read the size from the file handle, as the listing does for the live log.
   for path in walkDirRec(dir):
-    result.add path.relativePath(dir) & " " & $getFileSize(path)
+    result.add path.relativePath(dir) & " " & $getFileInfo(path).size
   result.sort()
 
 func byKey(list: ProjectDbList; key: string): ProjectDb =
@@ -178,7 +183,8 @@ proc main*() =
       doAssert list.dbs.len == 8, $list.dbs.mapIt(it.key)
       doAssert list.byKey(logged).name == "Logged", $list.byKey(logged)
       doAssert took < initDuration(milliseconds = 1200), "the slow share was waited for: " & $took
-      doAssert after == before, "the listing changed files: " & $after
+      doAssert after == before, "the listing changed files: before " &
+        $before.filterIt(it notin after) & ", after " & $after.filterIt(it notin before)
       let a = list.byKey(named)
       doAssert a.name == "Alpha" and a.folder == here and a.place == dpPresent and
         a.lastOpened == t1 and not a.fromRecent and a.why == "", $a
