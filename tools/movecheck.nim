@@ -21,6 +21,9 @@
 ## stayed diffs, every added item that no removed item matched (headed `new`,
 ## whole, with its file and line), silenced drift and failures, then a summary
 ## of moved, stayed-changed, added, removed-unmatched and keyword-changed.
+## Several `file` lines may name one old file, which then moved into several
+## new files: its items are checked once, and each item removed from it must
+## arrive, after substitutions, in one of the new files, exactly once.
 ## An added item does not fail the check: a move may add imports, exports,
 ## forwarders and a module header, and the reviewer reads them. A run that
 ## has anything to read is never empty. Exit 1 when a removed item, an
@@ -997,12 +1000,16 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   var forwarders: HashSet[string]
   for name in parsed.forwarders:
     forwarders.incl normIdent(name)
+  var sources: seq[string] = @[]
   for pair in parsed.files:
-    let (_, found) = readAt(repo, baseRev, pair.oldPath)
+    if pair.oldPath notin sources:
+      sources.add pair.oldPath
+  for oldPath in sources:
+    let (_, found) = readAt(repo, baseRev, oldPath)
     if not found:
-      userError("no " & pair.oldPath & " at revision " & baseRev)
-    let baseOld = itemsAt(repo, baseRev, pair.oldPath)
-    let headOld = itemsAt(repo, headRev, pair.oldPath)
+      userError("no " & oldPath & " at revision " & baseRev)
+    let baseOld = itemsAt(repo, baseRev, oldPath)
+    let headOld = itemsAt(repo, headRev, oldPath)
     let split = classify(baseOld, headOld)
     var nMoved = 0
     var nStayed = 0
@@ -1010,7 +1017,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
       if stayed.oldItem.text != stayed.newItem.text:
         inc nStayed
         let label = if normIdent(stayed.oldItem.name) in forwarders: "forwarder " else: "stayed "
-        result.stayed.add label & stayed.oldItem.name & " (" & pair.oldPath & ")\n" &
+        result.stayed.add label & stayed.oldItem.name & " (" & oldPath & ")\n" &
           unified(stayed.oldItem.text, stayed.newItem.text)
     for removed in split.removed:
       let want = applySubs(removed.text, parsed.subs)
@@ -1030,16 +1037,16 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
             cand = i
             break
         if cand < 0:
-          result.removed.add "removed " & removed.name & " (" & pair.oldPath &
+          result.removed.add "removed " & removed.name & " (" & oldPath &
             ") has no added item in a new file"
         else:
           added[cand].used = true
           let diff = firstDiff(want, added[cand].item.text)
-          result.removed.add "removed " & removed.name & " (" & pair.oldPath &
+          result.removed.add "removed " & removed.name & " (" & oldPath &
             ") differs from " & added[cand].item.name & " (" & added[cand].path &
             ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
     for it in split.added:
-      result.added.add formatNew(pair.oldPath, it)
+      result.added.add formatNew(oldPath, it)
     result.nMoved += nMoved
     result.nStayed += nStayed
   for ad in added:

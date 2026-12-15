@@ -34,6 +34,9 @@
 ## With the section keyword taken from the span that started above a missed
 ## `type` line, `nearest_keyword_governs_after_suffix` failed: Alpha was
 ## `const` and the move printed `const -> type`.
+## With an old file checked once per map line that names it,
+## `split_into_two_destinations_passes` failed: removed alpha (one.nim) has
+## no added item in a new file.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -118,6 +121,15 @@ proc busyRepo(): string =
   writeFile(result / "old.nim", "proc stay() = echo 2\n")
   writeFile(result / "new.nim", "proc alpha() = echo 1\n")
   commitAll(result, "move")
+
+proc filesRepo(base, head: openArray[(string, string)]): string =
+  ## A repository whose one commit holds `base`; `head` is written over it.
+  result = newRepo()
+  for (path, text) in base:
+    writeFile(result / path, text)
+  commitAll(result, "base")
+  for (path, text) in head:
+    writeFile(result / path, text)
 
 proc toolExe(): string =
   let dir = getTempDir() / ("mvchkbin" & $getCurrentProcessId())
@@ -659,6 +671,34 @@ proc main*() =
     doAssert got.removed.len == 0, got.removed.join("\n")
     doAssert "c.compareA" in readFile(repo / "new.nim")
     doAssert "comparea" notin readFile(repo / "new.nim")
+
+  block split_into_two_destinations_passes:
+    let repo = filesRepo(
+      {"one.nim": "proc alpha() = echo 1\nproc beta() = echo 2\nproc stay() = echo 0\n"},
+      {"one.nim": "proc stay() = echo 9\n", "a.nim": "proc alpha() = echo 1\n",
+        "b.nim": "proc beta() = echo 2\n"})
+    let splitMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\n"
+    let got = checkMove(repo, "HEAD", "", splitMap)
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.nMoved == 2, $got.nMoved
+    doAssert got.stayed.len == 1, got.stayed.join("\n")
+    let (output, code) = runCheck(repo, splitMap)
+    doAssert code == 0, $code & "\n" & output
+    doAssert "summary: moved 2, stayed-changed 1, added 0, removed-unmatched 0" in output,
+      output
+
+  block split_changed_item_fails_once:
+    let repo = filesRepo(
+      {"one.nim": "proc alpha() = echo 1\nproc beta() = echo 2\n"},
+      {"one.nim": "", "a.nim": "proc alpha() = echo 7\n", "b.nim": "proc beta() = echo 2\n"})
+    let splitMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\n"
+    let got = checkMove(repo, "HEAD", "", splitMap)
+    doAssert got.removed.len == 1, got.removed.join("\n")
+    doAssert "removed alpha (one.nim) differs from alpha (a.nim)" in got.removed[0],
+      got.removed[0]
+    doAssert got.nMoved == 1, $got.nMoved
+    let (output, code) = runCheck(repo, splitMap)
+    doAssert code == 1, $code & "\n" & output
 
 when isMainModule:
   main()
