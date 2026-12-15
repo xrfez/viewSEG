@@ -72,11 +72,11 @@ func heldMouse*(mu: TraceMenusUi): ImVec2_c {.inline.} = mu.menuMouse
 func markAsked*(mu: TraceMenusUi): bool {.inline.} = mu.markAsk
   ## The edit-mark menu is to open this frame (`openMarkMenu` found something to offer).
 
-proc plotMenuOpen*(): bool =
+proc plotMenuOpen*(): bool {.inline.} =
   ## The plot's right-click menu is open.
   igIsPopupOpen_Str(menuId, 0)
 
-proc openHeaderMenu*() =
+proc openHeaderMenu*() {.inline.} =
   ## Opens the display header's menu.
   igOpenPopup_Str(headerMenuId, 0)
 
@@ -420,8 +420,8 @@ func stationCommand(st: AppState; k, under: int): Command =
 
 
 proc editKeys*(st: AppState; k, under: int; res: var PanelOutput) =
-  ## The trace operations' keys, while the plot has the focus, or while the
-  ## pointer is over a trace (a menu click can leave the focus elsewhere):
+  ## The trace operations' keys when a trace is under the pointer (`under >= 0`;
+  ## a menu click can leave the focus elsewhere):
   ## `R` reverses the polarity of the trace under the pointer (or of the
   ## selection that holds it) or puts it back, `K` kills or restores it,
   ## `E` excludes it from the plot's filters or puts it back,
@@ -448,9 +448,10 @@ proc editKeys*(st: AppState; k, under: int; res: var PanelOutput) =
 proc openMarkMenu*(mu: var TraceMenusUi; st: AppState; k, base: int; hit: MarkHit;
     mouse: ImVec2_c) =
   ## Snapshots the menu for `hit` (file indices) of the file panel `k`
-  ## shows, whose first survey-wide id is `base`. Nothing is opened when
-  ## the traces have no edit to take away. The selection is met with the
-  ## file's edit lists, not walked trace by trace.
+  ## shows, whose first survey-wide id is `base`. Nothing opens when there
+  ## are neither edits to remove nor rule marks to explain; a rule-only hit
+  ## opens a disabled explanation row. The selection is met with the file's
+  ## edit lists, not walked trace by trace.
   var rows: seq[TraceEditView]
   var selected: seq[int]
   let i = st.findTrace(base)
@@ -573,7 +574,8 @@ proc openOn*(mu: var TraceMenusUi; st: AppState; k, under: int; pick: Pick;
     commands: var seq[Command]) =
   ## Snapshots what the plot's menu acts on when a right click on the plot of the panel `k`
   ## opens it: `under` is the trace under the pointer (survey-wide; -1 for none), `pick` what
-  ## lay there. Asks the core where the trace's own filter belongs by adding a command.
+  ## lay there. When `under >= 0`, asks the core where the trace's own filter belongs by
+  ## adding a command.
   mu.menuTarget = targetOf(under, pick, st.selection)
   mu.menuUnder = under
   mu.menuAux = if under >= 0: st.auxPositionOf(under) else: 0
