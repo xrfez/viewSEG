@@ -24,19 +24,25 @@
 ## drift and failures, then a summary of moved, stayed-changed, added,
 ## removed-unmatched and keyword-changed.
 ##
+## Every item removed from a source has one unchanged arrival among that
+## source's destinations, or is named.
+##
+## - An item a destination already had is not compared.
+##   `git diff --numstat BASE -- <destination>` covers that file: a deletion
+##   count above 0 means its own lines changed.
+## - A pair whose keyword and body both changed shows the keyword only.
+## - An identical pair with a changed keyword is counted under moved.
+## - A surplus copy is printed only, under `surplus copy of`.
+##
 ## Paths are normalised before grouping. Each source and destination is
 ## checked once, even when several `file` lines split or combine files.
-## Each removal must match exactly one addition in its source's mapped
-## destinations after substitutions. Each addition can serve only one
-## removal. The checker reserves exact matches before pairing changed
-## items by name. It checks each matched pair's keywords once.
-##
-## An unused addition identical in text and keyword to a removal eligible
-## for that destination is a surplus copy. It is named and fails the check.
-## Other additions, such as imports, exports, forwarders and a module header,
-## are printed under `new` for inspection. Exit 1 for a missing or changed
-## move, a surplus copy, overload drift or a change between `const`, `let`
-## and `var` or between `proc` and `func`.
+## Each addition can serve only one removal. The checker reserves exact
+## matches before pairing changed items by name, after substitutions.
+## It checks each matched pair's keywords once. Other additions, such as
+## imports, exports, forwarders and a module header, are printed under
+## `new` for inspection. Exit 1 for a missing or changed move, overload
+## drift, or a change between `const`, `let` and `var` or between `proc`
+## and `func`.
 ##
 ## `busy` lists local `track-*` branches
 ## not merged into `--against` (default: the current branch). A branch is

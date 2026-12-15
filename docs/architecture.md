@@ -241,16 +241,22 @@ Paths are relative to the repository root. The checker normalises them before gr
 moves, so `new.nim` and `./new.nim` refer to the same file.
 
 Repeat a source to split it across files, or a destination to combine sources.
-Each removed item needs its own matching addition in one of its source's destinations.
 The checker assigns exact matches after applying the map's `sub` rules, then uses
 same-name matches to show what changed. A changed overload cannot claim an unchanged
 overload's place. The checker compares keywords once per matched pair. Moving
 a declaration between `const`, `let` and `var`, or changing `proc` to `func` or vice
 versa, fails the check.
 
-An extra copy of a moved item in any of its mapped destinations fails the check.
-Look for `surplus copy of` followed by the item name, file and line. Other unmatched
-additions are printed under `new` for inspection.
+Every item removed from a source has one unchanged arrival among that source's
+destinations, or is named. Limits:
+
+- An item a destination already had is not compared.
+  `git diff --numstat BASE -- <destination>` covers that file: a deletion count
+  above 0 means its own lines changed.
+- A pair whose keyword and body both changed shows the keyword only.
+- An identical pair with a changed keyword is counted under moved.
+- A surplus copy is printed only, under `surplus copy of` followed by the item
+  name, file and line. Other unmatched additions are printed under `new`.
 
 ## Rules that keep the toolkit replaceable
 
