@@ -358,6 +358,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
             for c in existing:
               if dir.partOf(c.copy) == path:
                 var copy = c
+                copy.kind = told[i]
                 if partial: copy.onlyKinds = {}
                 news.copies.add copy
                 reads.add request.files[i]

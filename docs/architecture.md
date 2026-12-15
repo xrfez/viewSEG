@@ -1026,10 +1026,12 @@ Open, a drop, Browse and the Load button, an agent's load), an import (its files
 files and its copies), the spreads' reread and the O file made from X records. Today
 every door asks for the same columns: standard columns, the record letter in column one
 and no fixed header count. The kind differs by stage: a map load and an import's read tell
-it from the file's first bytes; a project's copy (keep, update, the store made again, a
-resumed copy) is read as the kind the import told and recorded (`SurveyCopy.kind`), and
-`writeStore` refuses a copy whose first bytes tell the other kind or that holds no recognised
-survey records. The O file's header and picked H records are read as SPS. A job
+it from the file's first bytes; the keep (an import, a resumed copy, the store made again)
+tells each file's kind from its first bytes when it copies or reuses it and records it
+(`SurveyCopy.kind`); an update reads the copy as that recorded kind, and `writeStore` refuses
+a copy whose first bytes tell the other kind or that holds no recognised survey records. A
+restore refuses a store that records a file as one kind and its bytes as the other (written
+by an older build), so the store is made again from the copies. The O file's header and picked H records are read as SPS. A job
 names the kind and its stage (`forMap`, `forCopy`, `forHead`), which sets only
 what is kept: a map, join or O file header omits raw records and numeric names, a join
 reusing mapped relations reads its header without raw records, and a project copy keeps

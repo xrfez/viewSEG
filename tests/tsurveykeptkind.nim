@@ -8,9 +8,9 @@
 ##   the six again. So does the store made again from the copy when survey.bin is missing,
 ##   an Update from a changed original, an import cut short and taken up at the next open,
 ##   an import with a seismic file open, and a new project that takes the file from the map.
-## - An original that now holds the other kind is refused by Update, which leaves the store
-##   as it was; a copy whose bytes are the other kind is refused when the store is made from
-##   it again, in words that name both kinds, and never shown as an empty layer.
+## - An original that now holds the other kind is refused by Update, in words that name both
+##   kinds, which leaves the store as it was; a copy whose bytes are now the other kind is
+##   read as that kind when the store is made from it again.
 ##
 ## Not on Windows: placing land.p1's latitude and longitude needs nimProjStatic, built for
 ## Windows only with zig.
@@ -26,6 +26,12 @@
 ## import. Seen to fail with the keep taking the kind it is handed (the map layer's, as
 ## before): "the copy survey/files/renamed.s holds SEG P1 records but the project keeps it as
 ## SPS".
+## A project made by an older build that kept the file as its name's kind (project.nif and
+## survey.bin) while survey.bin recorded its bytes as the other is made again from the copy
+## at the reopen, as the kind of its bytes; with the copy gone, the survey is not opened and
+## an error names the file. Seen to fail with the restore's check of the two kinds removed
+## (opened as loaded, nothing made again), and with the rebuild keeping a copy's recorded
+## kind (the survey did not come back).
 ## A SEG P1 file (named `renamed.s` or `land.p1`) imported after or before land's R file
 ## keeps the R copy and its 96 receivers, also after a reopen; of S and P1 the later one
 ## supplies the sources. Seen to fail with the SEG P1 arm of `surveyCopyKinds` removed (a P1
@@ -35,7 +41,7 @@
 
 import std/[algorithm, assertions, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[coords, project, state]
+import viewSEG/core/[coords, identity, project, state, surveystore]
 from viewSEG/core/flows/files import surveyBusy
 import utils/[fixtures, steps, waiting]
 
@@ -239,6 +245,65 @@ proc staleLayer(c: Case; seismic: bool) =
     again.expectSix(c, "reopened after an import over a stale layer")
     again.shutdown()
 
+proc keptAsBefore(job: string; c: Case) =
+  ## Makes the project's record of `c` what a build before the kind fix wrote: kept as the
+  ## kind its name suggests (`c.guess`) in project.nif and survey.bin, while survey.bin's
+  ## kind told from the bytes stays `c.told` (the hash is made again: the store is intact).
+  let store = job / "survey" / "survey.bin"
+  var bytes = readFile(store)
+  # the first block is the file's: kind (1), count (4), size (8), then its copy and name
+  var at = StoreMagic.len + 4 + 13
+  for field in 0 .. 1:
+    var n = 0'u32
+    copyMem(addr n, addr bytes[at], 4)
+    at += 4 + int(n)
+  doAssert bytes[at] == char(ord(c.told))
+  bytes[at] = char(ord(c.guess))
+  bytes.setLen bytes.len - 8
+  var h = initHasher()
+  h.update bytes.toOpenArrayByte(0, bytes.high)
+  var digest = h.digest
+  var tail = newString(8)
+  copyMem(addr tail[0], addr digest, 8)
+  writeFile(store, bytes & tail)
+  let document = job / "project.nif"
+  let names = [jkSps: "(kind sps)", jkP1: "(kind p1)", jkCsv: "(kind csv)"]
+  let text = readFile(document)
+  doAssert text.count(names[c.told]) == 1, text
+  writeFile(document, text.replace(names[c.told], names[c.guess]))
+
+proc reopenBefore(c: Case) =
+  ## A project made before the kind fix, its two recorded kinds disagreeing, reopened: the
+  ## store is made again from the copy as the kind of its bytes; with no copy to make it
+  ## from, Messages names the file.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    let original = field / c.name
+    writeFile(original, c.text)
+    let job = fx.dir / "Job"
+    block imported:
+      var st = newProject(config, job, field)
+      st.importIt(original, c)
+      doAssert st.settle(st.kept), st.story
+      st.shutdown()
+    keptAsBefore(job, c)
+    block rebuilt:
+      var st = reopen(config, job)
+      doAssert st.said("made again from the copies"), st.story
+      st.expectSix(c, "a store of two kinds reopened")
+      st.shutdown()
+    keptAsBefore(job, c)
+    removeFile(job / "survey" / "files" / c.name)
+    var st = start(config)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and
+      st.project.survey in {srFailed, srLoaded}), st.story
+    doAssert st.project.survey == srFailed, "a store of two kinds opened: " & st.story
+    doAssert st.log.anyIt(it.severity == sevError and c.name in it.text), st.story
+    st.shutdown()
+
 proc main*() =
   ## Exercises import, Update and recovery with both survey formats.
   when not HaveCoords:
@@ -257,6 +322,8 @@ proc main*() =
   for c in cases:
     for seismic in [false, true]:
       staleLayer(c, seismic)
+  for c in cases:
+    reopenBefore(c)
   for c in [cases[0], Case(name: "land.p1", guess: jkP1, told: jkP1, text: p1, other: sps)]:
     for order in ["rp", "pr", "rsp", "rps"]:
       for seismic in [false, true]:
@@ -324,13 +391,10 @@ proc main*() =
           removeFile(store)
           var st = start(config)
           st.apply Command(kind: ckOpenProject, projectPath: job)
-          doAssert st.settle(st.inProject and st.jobs.active.len == 0 and
-            st.said("but the project keeps it as " & $c.told)),
-            "the copy of the other kind was not refused: " & st.story
-          doAssert st.said("holds " & $c.guess & " records"), st.story
-          doAssert st.mapPoints == 0 and
-            not st.survey.layers.toSeq.anyIt(it.origin == loSurveyFile),
-            "the refused copy is a layer: " & st.story
+          doAssert st.settle(st.inProject and st.kept),
+            "the copy of the other kind was not made again: " & st.story
+          let other = Case(name: c.name, guess: c.told, told: c.guess)
+          st.expectSix(other, "made again from a copy of the other kind")
           st.shutdown()
     block resumedImport:
       withFixtures fx:

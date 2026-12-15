@@ -168,14 +168,15 @@ For example, importing one SPS file containing S and X keeps the project's separ
 Importing S later replaces only the S records. The project keeps the earlier mixed file for
 its X records and records the accepted kinds in `project.nif`. Update refreshes those kinds
 from the original, and rebuilding `survey.bin` uses the same selection.
-A survey file is kept as SEG P1 or SPS as its bytes tell when it is imported, whatever its name
-(a P1 file named `.s` is kept as P1) and whatever an earlier read of the same path put on the
-map, and `project.nif` records that kind. Opening the project,
-rebuilding `survey.bin`, Update and an import taken up again read the copy as that kind. A copy
-or an updated original whose bytes are the other kind is refused with a message naming both
-kinds. If a file holds no recognised survey record, Update or a rebuild stops before replacing
-any copy or the store. Messages names the file. For example, if a P1 original has been cut
-short and contains only its header, the project keeps the previous survey.
+A survey file is kept as SEG P1 or SPS as its bytes tell when it is imported, or taken up
+again after an interrupted import, whatever its name (a P1 file named `.s` is kept as P1) and
+whatever an earlier read of the same path put on the map; `project.nif` records that kind.
+Opening the project and Update read the copy as that kind; an updated original whose bytes
+are the other kind is refused with a message naming both kinds. Rebuilding `survey.bin` reads
+each copy as the kind its bytes tell now. If a file holds no recognised survey record, Update
+or a rebuild stops before replacing any copy or the store. Messages names the file. For
+example, if a P1 original has been cut short and contains only its header, the project keeps
+the previous survey.
 Import survey, Update survey, Clear survey and opening a survey file on the map share
 one active operation. One Open can name
 several survey files. A second
@@ -591,8 +592,10 @@ end block, then
 an XXH64 hash of every byte before it. The whole file's hash is checked before anything
 in it is used.
 
-**A `survey.bin` that cannot be used** (damaged, cut short, of a newer format) can be rebuilt
-from the survey copies in a writable project. If Open finds the store is missing or has the
+**A `survey.bin` that cannot be used** (damaged, cut short, of a newer format, or written by an
+older build that recorded a file as one kind and its bytes as the other) can be rebuilt
+from the survey copies in a writable project. The rebuild keeps each copy as the kind its
+bytes tell; when a copy cannot be read, the survey is not opened and Messages names the file. If Open finds the store is missing or has the
 wrong size, it starts the rebuild directly. If a running restore job rejects the store,
 Messages explains the rebuild and Jobs shows the failed restore and its reason. The rebuilt
 store is written to a temporary file that is flushed and synced to the disk before it is

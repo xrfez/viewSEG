@@ -40,7 +40,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
   ## limits its stations to the listed copies. The store's SPS records are
   ## already limited to each copy's accepted kinds. The restored survey keeps a short
   ## placement report per point file, including when its map layers are already loaded.
-  ## When the store cannot be read, the job posts `pnSurvey` with the reason and fails.
+  ## When the store cannot be read, or records a file as one kind and its bytes as the
+  ## other (a store of an older build), the job posts `pnSurvey` with the reason and fails.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let began = getMonoTime()
     var news = ProjectNews(dir: dir, kind: pnSurvey, relationsOnly: relationsOnly)
@@ -145,6 +146,11 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           spsHeaders = @[]
           seenHeaders = false
           if skipping: return
+          # a store written before the kind was told from the bytes may record two kinds
+          let told = joinKindOf(f.fileKind, f.kind)
+          if told != f.kind:
+            raise newException(IOError, "survey.bin records " & f.name &
+              " as " & $f.kind & " and its bytes as " & $told)
           if layers and f.kind != jkCsv:
             b = initSurveyFileBuilder(dir.partOf(f.copy), f.fileKind, f.size, f.modified,
               naming, opts.trailingDigits)
