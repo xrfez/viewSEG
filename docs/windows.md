@@ -11,8 +11,7 @@ what is proposed, and what to check on a Windows machine. The build:
 
 ### The title bar and the frame (`platform/chrome`, `ui/imgui/frames`)
 
-Every window viewSEG opens gets its frame from the theme, through DWM window
-attributes on its `HWND`:
+viewSEG themes native frames through DWM window attributes on each window's `HWND`.
 
 | | Windows 10 1809 to 1909 | Windows 10 20H1 and later | Windows 11 |
 |---|---|---|---|
@@ -31,13 +30,9 @@ attributes on its `HWND`:
   system the two agree.
 - **The first frame** shows the chosen theme. The main window starts hidden
   while viewSEG applies the theme and opens the startup project.
-- **Every window**: the main window, and each window Dear ImGui opens when a
-  panel is dragged out of the main window, or a menu or tooltip goes past its
-  edge. The SDL3 backend's `Platform_CreateWindow` is wrapped, so a new window
-  gets its frame before it is first shown. Those windows have no Windows title
-  bar (viewSEG draws its own), so they get the dark mode and **square
-  corners** only: Windows 11 would otherwise clip the corners viewSEG draws
-  and add a second border inside its own.
+- **Every window** gets its look before it is shown. The main window and detached
+  panels get themed Windows frames. Menus, tooltips and popups that spill into
+  their own windows stay frameless with square corners.
 - **Again when the theme changes** (also while View > Theme previews one).
   A shown window is told to redraw its frame at once (`SWP_FRAMECHANGED`):
   Windows 10 repaints a changed title bar only then.
@@ -163,9 +158,8 @@ executable) or `viewSEG.exe --reset-windows`.
    light, and its minimize, maximize and close buttons stay dark on light
    (Windows 10: the bar must not turn dark).
 5. **A panel dragged out** of the main window (the Map's tab, out past the
-   edge): its window has square corners and one border, no white flash when
-   it opens. A menu or tooltip that goes past the main window's edge: square,
-   no Windows border around it.
+   edge): the themed Windows title bar supports minimizing, maximizing and snapping.
+   A menu or tooltip past the main window's edge stays frameless.
 6. **Icons**: sharp in the title bar, the taskbar and Alt+Tab at 100 %, 125 %
    and 150 %; still sharp after moving the window to a monitor of another
    scale.

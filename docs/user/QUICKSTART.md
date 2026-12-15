@@ -2885,7 +2885,9 @@ grid are separate: they follow the survey's coordinate units
 that does not name Units loads as Metric.
 
 **Layouts.** The windows open where they were when you quit, the hidden ones hidden
-(`layout.nif` beside the settings). The **Window** menu arranges them:
+(`layout.nif` beside the settings). On Windows and X11, a panel dragged out of the main
+window gets a system frame in addition to its viewSEG title bar. See
+[window frames](../windows.md). Use the **Window** menu to arrange panels.
 
 | Window menu | What it does |
 |---|---|
