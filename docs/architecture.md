@@ -927,7 +927,9 @@ commands, dialog requests, and shared widgets live in `ui/imgui/mapoutput`. The 
 controls, job followers, and drawing caches live in `ui/imgui/mapfoldui`. The wrapping strip
 and its Layers and settings popovers live in `ui/imgui/mapstrip`, which keeps the measured
 width of each strip group, the filter labels, and the tolerance input. The strip reports a
-ruler button click to `mapwindow`, which owns the ruler. A `MapView` is the survey point
+ruler button click to `mapwindow`, which owns the ruler. The `ui/imgui/mapfollow` module
+keeps the highlight, marks, and planned spreads in step with the core. `mapwindow` owns the
+renderer and passes it to the followers that upload points. A `MapView` is the survey point
 at the plot's centre and the survey units per pixel, the
 same across and down, so the map is at equal aspect by construction; `core/mapview` moves
 it (zoom about a point, pan, drag, box zoom, fit, a new plot size) and keeps it within the

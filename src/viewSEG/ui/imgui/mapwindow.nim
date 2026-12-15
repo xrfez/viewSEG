@@ -53,11 +53,11 @@
 import std/[math, monotimes, options, strutils]
 import imguin/cimgui
 import ../../core/app/mapcounts
-import ../../core/[explain, foldgrid, foldjobs, geometry, join, mapthin, receivergather, state]
+import ../../core/[explain, foldgrid, foldjobs, geometry, join, receivergather, state]
 import ../../gpu/mappoints
 from ../../gpu/plotimage import maxTextureSize
 import ../../view/[maplayers, theme]
-import explainmenu, focus, icons, mapfoldui, mapoutput, mapstrip, mapunderlays, marks, style
+import explainmenu, focus, icons, mapfoldui, mapfollow, mapoutput, mapstrip, mapunderlays, marks, style
 from windows import awMap, beginClosable
 
 export MapRenderer, MapOutput
@@ -134,75 +134,27 @@ type
       ## what `info` was made from, besides the points
     sentHover: seq[PointRef]
       ## the hover last sent to `core` (`ckHoverPoints`)
-    highlight: MapHighlight
-    selectedFor: tuple[selected, survey: int]
-      ## what `highlight` was made from
-    active: array[PointRole, seq[PointRef]]
-      ## the gather on show's points
-    activeAt: array[PointRole, seq[MapPoint]]
-      ## where they are
-    selectedAt: seq[MapPoint]
-      ## where `highlight.selected` are
-    selectedDrawn: seq[MapPoint]
-      ## of `selectedAt`, those drawn: all, or when there are more than
-      ## `ThinAbove`, those in `thin`'s area round the view, one a cell
-      ## (`core/mapthin`)
-    thin: ThinArea ## where and how `selectedDrawn` was thinned; unset: not thinned
-    drawnAll: bool ## `selectedDrawn` is all of `selectedAt`
-    thinTaken: seq[uint64] ## the thinning's bitmap, kept between thinnings
-    activeFor: tuple[gather: GatherRef; survey: int]
-      ## what `active` was made from
-    visibleFor: tuple[hidden: seq[MapLayerKey]; groups: set[MapGroup]]
-      ## the layers and groups hidden when the highlight's places were found
-    spreadShown, spreadHovered: PlannedSpread
-      ## the spreads planned for the record on show and for the shot under the pointer
-    spreadFor: tuple[gather: GatherRef; survey, spreads, checked: int; domain: RelationDomain;
-      on: bool]
-      ## what `spreadShown` was found from
-    spreadHoverFor: tuple[point, survey, spreads: int; domain: RelationDomain; on: bool]
-      ## what `spreadHovered` was found from
     boxes: seq[tuple[name: string; corners: array[4, Vec2]]]
       ## the template boxes drawn last frame, ImGui's coordinates (for tests)
-    marksFor: tuple[shots, survey: int; on: bool; hidden: seq[MapLayerKey];
-      groups: set[MapGroup]; filters: set[MapFilter]; qc, breaks, spreads, edits, rules: int;
-      gather: GatherRef]
-      ## what the marked points were found from
-    hits: array[MapFilter, FilterHits]
-      ## what each filter found, as the marks show it
-    hitIndex: FilterIndex
-      ## `hits`' traces as sets
-    markSpots: seq[(MapFilter, MarkSpots)]
-      ## what each filter shown marks, merged by place, and where (`followMarks`)
     near: seq[(MapFilter, int)]
       ## what the marks under the pointer mark (`markedHere`), when the info was made
-    nearFound: MarksNear ## `markedHere`'s last finding, reset when the marks change
-    markCounts: array[MapFilter, tuple[places, glyphs: int]]
-      ## per filter shown, the places it marks (a thing at each of its
-      ## points) and the glyphs uploaded for them (one a place)
-    marked: seq[seq[MapPoint]]
-      ## the marked points: the sources with a file in the folder listed
-    marksRev: int
-    highlightRev: int
-    drawnHover, drawnPlotHover: seq[PointRef]
-      ## the map's own hover and the plot's hovered trace's points the GPU's
-      ## highlight holds
-    drawnHidden: bool ## the highlight was hidden when it was last made
     menuPoints: seq[PointRef]
     menuTitle: string
-    menuShows: bool ## the menu's point shows its record on a click
-    menuSelect: string ## its select item's words, as drawn last
-    menuCursor: string ## the status bar's coordinates when it opened, held while it is open
-    menuAt: ImVec2_c ## where the pointer was then
-    menuRect: Rect ## where the menu was drawn last frame, ImGui's coordinates
+    menuShows: bool        ## the menu's point shows its record on a click
+    menuSelect: string     ## its select item's words, as drawn last
+    menuCursor: string     ## the status bar's coordinates when it opened, held while it is open
+    menuAt: ImVec2_c       ## where the pointer was then
+    menuRect: Rect         ## where the menu was drawn last frame, ImGui's coordinates
     rulerText, scaleText: string
-    scale: ScaleBar ## the scale bar drawn last
+    scale: ScaleBar        ## the scale bar drawn last
     plot: Rect
       ## the plot's area last frame, framebuffer pixels
-    wanted: MapView ## a view to give the map next frame (`show`)
+    wanted: MapView        ## a view to give the map next frame (`show`)
     want: bool
+    followers: MapFollow
     folds: FoldUi
     strip: MapStripUi
-    unders: UnderlayUi ## the underlays: the tracker, the chooser, the rows
+    unders: UnderlayUi     ## the underlays: the tracker, the chooser, the rows
     box: Rect
       ## where the window lay this frame, in its own OS window's coordinates (empty when it
       ## was not drawn); `boxWindow` is that OS window's SDL id (0 for none)
@@ -275,14 +227,14 @@ func mapMenuTitle*(mu: MapUi): lent string {.inline.} = mu.menuTitle
 func mapMenuSelect*(mu: MapUi): lent string {.inline.} = mu.menuSelect
   ## Its "Select it and its N traces" item, as drawn last (for tests).
 
-func mapSelectedDrawn*(mu: MapUi): int {.inline.} = mu.selectedDrawn.len
+func mapSelectedDrawn*(mu: MapUi): int {.inline.} = mu.followers.selectedCount
   ## The selected points the highlight draws: all of them, or about one a
   ## pixel and a half when there are many (for tests).
 
 func mapMarkCounts*(mu: MapUi; f: MapFilter): tuple[places, glyphs: int] {.inline.} =
   ## Of filter `f`'s marks, the places it marks (a thing at each of its
   ## points) and the glyphs uploaded for them: one a place (for tests).
-  mu.markCounts[f]
+  mu.followers.markCounts(f)
 
 func mapImagesDrawn*(mu: MapUi): int {.inline.} = mu.renderer.imagesDrawn
   ## How many map images were drawn (an idle map draws none; for tests).
@@ -317,7 +269,8 @@ func filterLine*(mu: MapUi; kind: MapFilter): lent string {.inline.} = mu.strip.
 func foldBlocksDrawn*(mu: MapUi): int {.inline.} = mu.renderer.foldDrawn
   ## The blocks of bins the last image's fold layer drew (for tests).
 
-func activeMarked*(mu: MapUi): lent array[PointRole, seq[PointRef]] {.inline.} = mu.active
+func activeMarked*(mu: MapUi): lent array[PointRole, seq[
+    PointRef]] {.inline.} = mu.followers.activeMarked
   ## The points of the gather on show the map marks (for tests).
 
 proc mapImage*(mu: MapUi): (seq[Rgba], int, int) =
@@ -349,7 +302,7 @@ func templateBoxes*(mu: MapUi): lent seq[tuple[name: string; corners: array[4, V
 func spreadsShown*(mu: MapUi): (PlannedSpread, PlannedSpread) {.inline.} =
   ## The spreads planned for the record on show and for the shot under the
   ## pointer, as the map drew them last (for tests).
-  (mu.spreadShown, mu.spreadHovered)
+  (mu.followers.spreadShown, mu.followers.spreadHovered)
 
 func receiverStationOf(sv: Survey; points: openArray[PointRef]): Option[Station] =
   ## The station of the first receiver point of `points` that has one.
@@ -524,139 +477,6 @@ proc handleKeys(mu: var MapUi; st: AppState; after: var MapView; view: MapView; 
     elif st.selection.anySelected or st.selection.points.len > 0:
       res.commands.add Command(kind: ckClearSelection)
 
-func shownAt(st: AppState; p: PointRef): MapPoint =
-  ## Where point `p` is drawn: NaN (not drawn) while its layer or its
-  ## layer's group is hidden, so the highlight of a hidden layer is hidden
-  ## too.
-  let i = st.survey.find(p.layer)
-  if i >= 0 and st.layerShown(st.survey.layers[i], p.role): st.positionOf(p)
-  else: mapPoint(NaN, NaN)
-
-proc addShownAt(dst: var seq[MapPoint]; st: AppState; points: openArray[PointRef]) =
-  ## `shownAt` of each of `points`, its layer looked up once for a run of
-  ## points of one layer (a box of half a million points looked each up
-  ## twice).
-  dst.setLen 0
-  if dst.capacity < points.len: dst = newSeqOfCap[MapPoint](points.len)
-  var last = (NoSurveyLayer, -1)
-  var shown: array[PointRole, bool]
-  for p in points:
-    if p.layer != last[0]:
-      last = (p.layer, st.survey.find(p.layer))
-      if last[1] >= 0:
-        for r in PointRole: shown[r] = st.layerShown(st.survey.layers[last[1]], r)
-    let i = last[1]
-    if i >= 0 and shown[p.role] and p.point in 0 ..< st.survey.layers[i].points[p.role].len:
-      let ix = addr st.survey.layers[i].points[p.role].index
-      dst.add mapPoint(ix[].x(p.point), ix[].y(p.point))
-    else: dst.add mapPoint(NaN, NaN)
-
-const ThinAbove = 50_000
-  ## more selected points than this are drawn one a cell of about a pixel
-  ## and a half: half a million highlighted discs took llvmpipe 100-250 ms a
-  ## drawing
-
-proc followHighlight(mu: var MapUi; st: AppState; view: MapView; hidden: bool) =
-  ## The highlighted points on the GPU: the gather on show's, the
-  ## selection's, the plot's hovered trace's and the map's own hover, each
-  ## found again (with where they are) only when what it comes from changes,
-  ## so a hover finds its own few points alone; uploaded when one changed.
-  ## Points of a hidden layer are not drawn. `view`: the view drawn this
-  ## frame.
-  let visible = (st.map.hidden, st.settings.map.hiddenGroups)
-  var changed = mu.highlightRev == 0 or hidden != mu.drawnHidden or visible != mu.visibleFor
-  if visible != mu.visibleFor:
-    mu.visibleFor = visible
-    mu.selectedFor = (-1, -1) # where the points are drawn, found again
-    mu.activeFor.survey = -1
-  let selected = (st.selection.selectedRevision, st.survey.revision)
-  if selected != mu.selectedFor:
-    mu.highlight = st.highlightOf
-    mu.selectedAt.addShownAt(st, mu.highlight.selected)
-    mu.selectedFor = selected
-    mu.thin = ThinArea() # thinned again below
-    mu.drawnAll = false
-    changed = true
-  # Many points selected: those round the view drawn about one a pixel and
-  # a half at this scale, thinned again when the view leaves that area or
-  # its scale changes by half or more (one pass over the points and a
-  # bitmap of the area's cells: a few milliseconds for 842 000 points).
-  if mu.selectedAt.len > ThinAbove and view.isSet:
-    if not mu.thin.thinFits(view):
-      let b = st.survey.bounds
-      mu.thin = thinArea(view, if b.isEmpty: mapPoint(0, 0) else: mapPoint(b.minX, b.minY))
-      mu.selectedDrawn.thinned(mu.selectedAt, mu.thin, mu.thinTaken)
-      mu.drawnAll = false
-      changed = true
-  elif not mu.drawnAll:
-    mu.selectedDrawn = mu.selectedAt
-    mu.thin = ThinArea()
-    mu.drawnAll = true
-    changed = true
-  let active = (st.selection.activeGather, st.survey.revision)
-  if active != mu.activeFor:
-    mu.active = st.activePoints
-    for r in PointRole:
-      mu.activeAt[r].setLen 0
-      for p in mu.active[r]: mu.activeAt[r].add st.shownAt(p)
-    mu.activeFor = active
-    changed = true
-  if st.selection.hoverAt != mu.drawnPlotHover:
-    mu.drawnPlotHover = st.selection.hoverAt
-    changed = true
-  if mu.hovered != mu.drawnHover:
-    mu.drawnHover = mu.hovered
-    changed = true
-  if changed:
-    var hovered: seq[MapPoint]
-    for p in mu.drawnPlotHover: hovered.add st.shownAt(p)
-    for p in mu.hovered: hovered.add st.positionOf(p)
-    let b = st.survey.bounds
-    let origin = if b.isEmpty: mapPoint(0, 0) else: mapPoint(b.minX, b.minY)
-    if hidden:
-      var none: array[PointRole, seq[MapPoint]]
-      mu.renderer.setHighlight(origin, none, [], [])
-    else: mu.renderer.setHighlight(origin, mu.activeAt, mu.selectedDrawn, hovered)
-    mu.drawnHidden = hidden
-    inc mu.highlightRev
-
-proc followMarks(mu: var MapUi; st: AppState) =
-  ## The marked points on the GPU: the survey's sources whose record is in a
-  ## file of the folder listed (while the Recorded group and its tick are
-  ## on, and the source's layer is drawn), then what each filter shown
-  ## found (`filterHits`, in `MapFilter`'s order); found again and uploaded
-  ## only when what they come from changes.
-  let on = st.settings.map.folderShots and mgRecorded notin st.settings.map.hiddenGroups
-  let k = st.findPanel(MainPanel)
-  let edits = if k >= 0: st.editsOf(k).revision else: 0
-  let now = (st.shots.revision, st.survey.revision, on, st.map.hidden,
-    st.settings.map.hiddenGroups, st.settings.map.filters, st.recordQc.revision,
-    st.breakFilterRevision, st.spreads.revision, edits, st.rulesRevision,
-    st.selection.activeGather)
-  if now == mu.marksFor and mu.marksRev > 0: return
-  mu.marksFor = now
-  mu.marked.setLen 1
-  mu.marked[0].setLen 0
-  if on:
-    for p in st.shots.pointRefs: mu.marked[0].add st.shownAt(p)
-  mu.hits = st.filterHits
-  mu.hitIndex = filterIndex(mu.hits)
-  mu.markSpots.setLen 0
-  mu.nearFound = MarksNear()
-  reset mu.markCounts
-  for f in MapFilter:
-    if f in st.settings.map.filters:
-      # one glyph a place, however many things it marks there (a station
-      # with 5 000 dead traces: one mark, its count in the hover)
-      let places = st.filterPlaces(f, mu.hits[f])
-      let spots = markSpots(places)
-      mu.marked.add spots.positions
-      mu.markCounts[f] = (places.len, spots.spots.len)
-      mu.markSpots.add (f, spots)
-  let b = st.survey.bounds
-  mu.renderer.setMarks(if b.isEmpty: mapPoint(0, 0) else: mapPoint(b.minX, b.minY), mu.marked)
-  inc mu.marksRev
-
 proc drawScaleBar(mu: var MapUi; view: MapView; pos, size: ImVec2_c; fb: float32;
     lengths: tuple[unit: SurveyUnit; factor: float64]; ink: MapInk; t: Theme;
     marks: var Marks): tuple[lo, hi: ImVec2_c] =
@@ -727,27 +547,6 @@ proc drawRuler(mu: var MapUi; view: MapView; plot: Rect;
   ImDrawList_AddText_Vec2(dl, at, u32(t.roles[rlText]), mu.rulerText.cstring, nil)
   marks.markRect("map.ruler", lo, hi)
 
-proc followSpreads(mu: var MapUi; st: AppState) =
-  ## The spreads planned for the record on show and for the shot under the
-  ## pointer (a source; in a file of receiver gathers, a receiver), found
-  ## again only when what they come from changes.
-  let on = st.settings.map.templateBox
-  let domain = st.shownDomain
-  let shown = (st.selection.activeGather, st.survey.revision, st.spreads.revision,
-    st.recordQc.revision, domain, on)
-  if shown != mu.spreadFor:
-    mu.spreadFor = shown
-    mu.spreadShown = if on: st.shownSpread else: PlannedSpread()
-  let role = if domain == rdSource: prSource else: prReceiver
-  var at = PointRef()
-  var point = -1
-  for p in mu.hovered:
-    if point < 0 and p.role == role: (point, at) = (p.key, p)
-  let hovered = (point, st.survey.revision, st.spreads.revision, domain, on)
-  if hovered != mu.spreadHoverFor:
-    mu.spreadHoverFor = hovered
-    mu.spreadHovered = if on and point >= 0: st.spreadAt(at) else: PlannedSpread()
-
 func spreadText(sp: PlannedSpread): string =
   ## What a template box says of itself: "X record 77: 1127 receivers
   ## planned", "Generated: 8 receivers planned".
@@ -814,11 +613,12 @@ proc drawSpreads(mu: var MapUi; view: MapView; plot: Rect; ink: MapInk; t: Theme
   ## The template boxes: the record on show's in the outline colour, the
   ## shot under the pointer's in the hover colour.
   mu.boxes.setLen 0
-  mu.drawSpreadBox(mu.spreadShown, view, plot, ink.outline, ink, t, "map.template shown",
+  mu.drawSpreadBox(mu.followers.spreadShown, view, plot, ink.outline, ink, t, "map.template shown",
     false, marks)
-  if mu.spreadHovered.record != mu.spreadShown.record or
-      mu.spreadHovered.generated != mu.spreadShown.generated:
-    mu.drawSpreadBox(mu.spreadHovered, view, plot, ink.hover, ink, t, "map.template hovered",
+  if mu.followers.spreadHovered.record != mu.followers.spreadShown.record or
+      mu.followers.spreadHovered.generated != mu.followers.spreadShown.generated:
+    mu.drawSpreadBox(mu.followers.spreadHovered, view, plot, ink.hover, ink, t,
+      "map.template hovered",
       true, marks)
 
 func overlaps(a, b: Rect): bool =
@@ -1172,12 +972,13 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
     if mu.gpuError.len == 0 and mu.started and next.isSet:
       st.followColour()
       st.followMapFold(st.settings.map.foldStored)
-      mu.followHighlight(st, view, not st.map.shown(HighlightKey))
-      mu.followMarks(st)
+      mu.followers.followHighlight(mu.renderer, st, view, not st.map.shown(HighlightKey), mu.hovered)
+      mu.followers.followMarks(mu.renderer, st)
       let s = fb.x
       var frame = MapFrame(area: Bounds(minX: limits.X.Min, minY: limits.Y.Min,
         maxX: limits.X.Max, maxY: limits.Y.Max), columns: columns, rows: rows,
-        background: ink.background, highlight: mu.highlightRev, survey: st.survey.revision,
+        background: ink.background, highlight: mu.followers.highlightRev,
+        survey: st.survey.revision,
         active: [MapStyle(colour: ink.roles[prSource], edge: ink.outline,
           size: activeSourceSize * s, edgeWidth: s), MapStyle(colour: ink.active)],
         selected: MapStyle(colour: ink.selected, edge: ink.outline, size: selectedSize * s,
@@ -1215,7 +1016,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       frame.marksAbove = frame.marks.len
       for f in MapFilter: # (in the order `followMarks` gives their sets)
         if f in st.settings.map.filters: frame.marks.add markStyle(t, f, ink, s)
-      frame.marked = mu.marksRev
+      frame.marked = mu.followers.marksRev
       let colourOn = st.colourReady
       let coloured = colourRole(st.settings.map.colourSide)
       var colourDisc = MaxMarker
@@ -1294,12 +1095,12 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       under = st.pointsAt(at, float64(pick) * view.width / float64(max(size.x, 1)))
       # survey units of half a pixel at 100 %
       let perMark = view.perPixel * float64(fb.x) / 2
-      near = mu.nearFound.markedHere(mu.markSpots, at, proc (f: MapFilter): float64 =
+      near = mu.followers.markedHere(at, proc (f: MapFilter): float64 =
         float64(MarkSizes[FilterMarks[f].family]) * perMark)
     elif hovered:
       res.cursor = coordinatesText(view.mapAt(plot, v2(igGetIO_Nil().MousePos)),
         view.perPixel, units)
-    let infoFor = (st.survey.revision, st.shots.revision, st.sessions.len, mu.marksRev,
+    let infoFor = (st.survey.revision, st.shots.revision, st.sessions.len, mu.followers.marksRev,
       st.mapCounts.generation, mu.folds.storedRevision)
     if foldBin >= 0 and not foldShown: foldBin = -1
     if under != mu.hovered or infoFor != mu.infoFor or near != mu.near or
@@ -1313,14 +1114,14 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       mu.info.setLen 0
       for i in 0 ..< min(under.len, 3):
         mu.info.add st.pointInfo(under[i], units)
-        mu.info[^1].lines.add st.filterLines(under[i], mu.hits, mu.hitIndex)
+        mu.info[^1].lines.add mu.followers.filterLines(st, under[i])
         let said = stationTip(st, mu, under[i])
         if said.len > 0: mu.info[^1].lines.add said
       # Where marks crowd onto one spot (zoomed out), how many of each lie
       # under the pointer, when that is more than the point described says.
       var things = 0
       for (_, n) in near: things += n
-      let said = if under.len > 0: st.filterLines(under[0], mu.hits, mu.hitIndex) else: @[]
+      let said = if under.len > 0: mu.followers.filterLines(st, under[0]) else: @[]
       let named = if said.len > 0: said[0].count(", ") + 1 else: 0
       if things > named:
         if mu.info.len == 0: mu.info.add PointInfo(title: "Marks here")
@@ -1350,7 +1151,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       mu.menuCursor = res.cursor
       mu.menuAt = igGetIO_Nil().MousePos
     if view.isSet:
-      mu.followSpreads(st)
+      mu.followers.followSpreads(st, mu.hovered)
       mu.drawSpreads(view, plot, ink, t, marks)
       mu.drawRuler(view, plot, lengths, ink, t, marks)
       let scale = mu.drawScaleBar(view, pos, size, fb.x, lengths, ink, t, marks)
@@ -1438,12 +1239,12 @@ proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Mark
     mu.folds.follow(st)
     let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
     let layers = mapLayers(st, ink)
-    mu.hits = st.filterHits
+    mu.followers.refreshHits(st)
     var points = 0
     for l in layers: points += l.points
     let hiddenUnder = mgUnderlays in st.settings.map.hiddenGroups
     let underlays = st.anyDrawn(hiddenUnder)
-    let strip = mu.strip.drawStrip(st, layers, mu.hits, mu.ruler.on, t,
+    let strip = mu.strip.drawStrip(st, layers, mu.followers.hits, mu.ruler.on, t,
       mu.folds, mu.unders, marks)
     result = strip.output
     if strip.rulerClicked:
