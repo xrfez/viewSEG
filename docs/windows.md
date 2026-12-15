@@ -127,6 +127,7 @@ still named in its own line.
 
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
 Messages entries throughout the run. The disk thread flushes each batch.
+A run that ended on purpose says so in its last lines.
 Startup keeps the newest 20 session logs including the current one. There is no
 size limit on an individual session log.
 
