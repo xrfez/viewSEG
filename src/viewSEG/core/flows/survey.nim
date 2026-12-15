@@ -320,6 +320,27 @@ proc dropChosenOnCopy*(state: var AppState; path: string) =
       changed = true
   if changed: state.projectChanged()
 
+proc currentLayer(state: AppState; path: string; lines: JoinOptions; place: FilePlace): int =
+  # A map load or a rematch may reuse a layer while the folder list still agrees.
+  let i = state.survey.layers.findFile(path)
+  let e = state.files.find(path)
+  result = -1
+  if i >= 0 and e >= 0:
+    template layer: untyped = state.survey.layers.layers[i]
+    let entry = state.files.entries[e]
+    if entry.size == layer.size and entry.modified == layer.modified and
+        layer.readAs(lines) and layer.placedAs(place):
+      result = i
+
+proc submitSurveyLoad(state: var AppState; path: string; lines: JoinOptions; place: FilePlace;
+    ordered, userWrite: bool): JobId =
+  let spec = initSurveyFileSpec(path, fkUnknown, source = place.source)
+  result = state.jobs.submit(JobSpec(title: "Load " & path.extractFilename, lane: jlInteractive,
+    reads: @[path], ordered: ordered, cancellable: not state.inProject,
+    userWrite: userWrite), surveyWork(spec, state.inbox.poster, lines, place))
+  inc state.survey.loadSerial
+  state.survey.loading.add Loading(job: result, path: path, order: state.survey.loadSerial)
+
 proc loadSurvey*(state: var AppState; path: string; quiet = false;
     lines = state.settings.join; ordered = false; userWrite = false) =
   ## Loads survey file `path` (canonical) on a job, its text line names made
@@ -328,26 +349,16 @@ proc loadSurvey*(state: var AppState; path: string; quiet = false;
   ## options; `quiet` says nothing then. A file the project keeps is placed from
   ## the system kept on its copy, as a restore is.
   let name = path.extractFilename
-  let i = state.survey.layers.findFile(path)
-  let e = state.files.find(path)
+  let place = state.placeOfSurvey(path)
   let refusal = state.importRefusal(path)
   if state.surveyLoading(path):
     if not quiet: state.log.add(sevInfo, name, name & " is already being loaded.")
   elif refusal.len > 0:
     state.log.add(sevWarning, name, refusal)
-  elif i >= 0 and e >= 0 and state.files.entries[e].size == state.survey.layers.layers[i].size and
-      state.files.entries[e].modified == state.survey.layers.layers[i].modified and
-      state.survey.layers.layers[i].readAs(lines) and
-      state.survey.layers.layers[i].placedAs(state.placeOfSurvey(path)):
+  elif state.currentLayer(path, lines, place) >= 0:
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
-    let place = state.placeOfSurvey(path)
-    let spec = initSurveyFileSpec(path, fkUnknown, source = place.source)
-    let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
-      reads: @[path], ordered: ordered, cancellable: not state.inProject,
-      userWrite: userWrite), surveyWork(spec, state.inbox.poster, lines, place))
-    inc state.survey.loadSerial
-    state.survey.loading.add Loading(job: job, path: path, order: state.survey.loadSerial)
+    discard state.submitSurveyLoad(path, lines, place, ordered, userWrite)
 
 proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
   ## A layer a job made: an open file's positions, kept while the file is
@@ -844,11 +855,9 @@ func knownDatumless(state: AppState; path: string): bool =
     l.headCrs.datumEpsg == 0 and l.headCrs.datum.len == 0
 
 proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
-  ## Starts an import. With seismic open, joinReadWork places files and plans the match.
-  ## A compatible relation layer can supply its records. Datumless geographic files are
-  ## refused before adding points. With no seismic open, loadSurvey puts files on the map.
-  ## A file already on the map counts as current only when the file list still has it and
-  ## that entry's size and modification time match the layer; otherwise it is read again.
+  ## An import reads its files even when they are on the map. With seismic open,
+  ## joinReadWork builds the layers and plans the match. Otherwise each survey load
+  ## builds its layer. Only a carried rematch can reuse a layer and its relations.
   ## `i` is the open file's index in `sessions`, or -1 when none is open. `carried` is the
   ## match made again for a file that was opened again: its job can be cancelled, is not a
   ## write the user asked for, and its report does not replace the import's.
@@ -890,38 +899,22 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   var reused: seq[ref SurveyGeometry]
   var places = newSeq[FilePlace](files.len)
   for k, f in files:
-    # On the map as the file list has it now: listed, and that entry's size and
-    # time still match the layer (as a relation file's reuse checks), and the
-    # line names and place are this import's. A changed or unlisted file is read
-    # again.
     let place = state.placeOfSurvey(f.path)
     places[k] = place
-    let l = state.survey.layers.findFile(f.path)
-    let e = state.files.find(f.path)
-    let asNow = l >= 0 and e >= 0 and
-      state.files.entries[e].size == state.survey.layers.layers[l].size and
-      state.files.entries[e].modified == state.survey.layers.layers[l].modified and
-      state.survey.layers.layers[l].readAs(cmd.joinOptions) and
-      state.survey.layers.layers[l].placedAs(place)
-    if f.kind != jkCsv and not asNow and not state.surveyLoading(f.path):
+    let l = if carried: state.currentLayer(f.path, cmd.joinOptions, place) else: -1
+    if f.kind != jkCsv and l < 0 and not state.surveyLoading(f.path):
       if i >= 0:
-        layers[k] = true # its layer is made from what the join reads
+        layers[k] = true
         inc state.survey.loadSerial
         orders.add (f.path, state.survey.loadSerial)
       else:
-        state.loadSurvey(f.path, quiet = true, lines = cmd.joinOptions, ordered = true,
+        loads.add state.submitSurveyLoad(f.path, cmd.joinOptions, place, ordered = true,
           userWrite = not carried)
-        if state.survey.loading.len > 0 and state.survey.loading[^1].path == f.path:
-          loads.add state.survey.loading[^1].job
     elif SharedRelations and f.kind == jkSps and l >= 0 and not cmd.joinOptions.multiComponent:
-      # A relation file on the map as it is now: the join uses its records
-      # where they are, and does not read it again.
+      # A rematch can use a current relation layer's records where they are.
       template layer: untyped = state.survey.layers.layers[l]
       if layer.relationRuns > 0 and layer.points[prSource].len + layer.points[prReceiver].len +
-          layer.counts[prSource].given + layer.counts[prReceiver].given == 0 and
-          layer.readAs(cmd.joinOptions) and e >= 0 and
-          state.files.entries[e].size == layer.size and
-          state.files.entries[e].modified == layer.modified:
+          layer.counts[prSource].given + layer.counts[prReceiver].given == 0:
         reuse[k] = addr layer.relations[]
         reused.add layer.relations
   if i < 0:

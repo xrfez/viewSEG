@@ -1206,17 +1206,13 @@ million points), each time.
 
 **The survey import** (`core/join`, `ckJoin`, Project > Import survey; `ui/imgui/joindialog`,
 the "Import survey" window). The user imports a survey; the code keeps parseSEG's word for
-what it does, a join. Its SPS and P1 files not on the map yet, read with other line
-names than the import's options, or whose size or modification time the file list no
-longer matches, are put on it from what the join below reads (each a layer, posted as
-soon as its file is read; a relation file's with the plan), so a file the list still
-shows as it was is not read again; a relation file on the map as it is now (that size
-and time) is not read again either: the join
-uses its layer's relation records where they are (`joinReadWork`'s `reuse`, kept alive
-in `Joining.reused`). The import ends, and its report and log line are made
+what it does, a join. Import reads every SPS and P1 file it uses, including
+one already on the map, and builds its layer from those records. With a seismic file open
+the join posts each layer as soon as its file is read (a relation layer with the plan).
+The import ends, and its report and log line are made
 (`finishImport`: the points on the map, then the join's words), when the join is done.
 With no file open (`joinFile` none) it is loads alone, as File > Open loads the files
-(`loadSurvey` with the import's options; `Joining.loads`, `joMapOnly`). A cancel or a failure cancels the
+(`submitSurveyLoad` with the import's options; `Joining.loads`, `joMapOnly`). A cancel or a failure cancels the
 loads and takes the layers they gave off the map again (a layer a cancelled load still
 posts is dropped: `droppedLoads`). A CSV table is joined, not drawn: it has no layer yet.
 Survey files (SPS S, R and X with parseSEG's `addSps`, SEG P1 with `addP1`, CSV tables of

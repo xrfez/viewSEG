@@ -1930,9 +1930,9 @@ default).
 Press **Import**. The SPS and P1 files not on the map yet are loaded onto it, and the
 survey files are read and matched to the traces while the plot goes on; only then, for
 the moment the keys change, the plot lets go of the file (it keeps its picture), and it
-shows the record again with the survey's values. A file already on the map is loaded
-again when the file list shows a different size or modification time, so the map shows
-the file as it is now; one the list still shows as it was is not loaded again. A map that
+shows the record again with the survey's values. Import reads each survey file again, even
+when it is on the map and the folder list has yet to show a change. The map shows the
+records just read. A map that
 showed all it had shows the whole survey then; one you zoomed in stays
 where it is. Wait for the protected steps of a project import to finish.
 When **Cancel** appears beside the Import survey progress, it stops the import and leaves

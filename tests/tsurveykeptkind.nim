@@ -46,13 +46,8 @@
 ## rebuilt a survey with no points.
 ## A file already on the map, rewritten, then imported (no seismic file, and with one)
 ## shows the new records at once: an S file of 6 sources cut to 2, an R file, an X
-## file, and an S file rewritten as SEG P1. An unchanged listed file is not read again.
-## Seen to fail with `asNow` ignoring the file list's size and time: the map still
-## showed 6 sources (`land.s with no seismic file: map 6/0/0 SPS S`). Seen to fail
-## with the size comparison removed: the map still showed 6 sources of a file whose
-## time was put back in the file list. Seen to fail with the time comparison removed:
-## the map kept the point read before a same-size rewrite. Seen to fail with the
-## file-list index check removed: index out of bounds, the container is empty.
+## file, and an S file rewritten as SEG P1. Without restricting layer reuse to a
+## rematch, importing before the list refreshed still showed 6 sources in both modes.
 
 import std/[algorithm, assertions, os, sequtils, strutils, times]
 import parseSEG
@@ -389,8 +384,6 @@ proc reimportBefore(c: Case) =
     again.expectSix(c, "the original imported again over an older entry")
     again.shutdown()
 
-const MapRead = "reading the survey file"
-
 proc headAnd(text: string; n: int): string =
   ## Header lines of `text`, then its first `n` data records.
   var heads, data: seq[string] = @[]
@@ -487,7 +480,7 @@ proc expectNow(st: AppState; path, name, stage: string; sources, receivers, rela
     $st.project.doc.store.receivers & "/" & $st.project.doc.store.relations
 
 proc rewrittenMap(name, full, short: string; guess: JoinFileKind;
-    wasS, wasR, wasX, nowS, nowR, nowX: int; kind: string; seismic: bool) =
+    wasS, wasR, wasX, nowS, nowR, nowX: int; kind: string; seismic: bool; immediate = false) =
   ## On the map, then the same path rewritten, then Import: the map shows the rewrite.
   withFixtures fx:
     let field = fx.dir / "field"
@@ -499,9 +492,14 @@ proc rewrittenMap(name, full, short: string; guess: JoinFileKind;
     st.loadMapped(path, wasS, wasR, wasX)
     if seismic: st.openShots()
     rewriteFile(path, short)
-    doAssert st.settle(st.listAgainst(path).listed and
-      (st.listAgainst(path).sizeDiff or st.listAgainst(path).timeDiff)),
-      "the file list did not see the rewrite: " & st.story
+    if immediate:
+      # The UI has not drained a watcher message since the rewrite.
+      let listed = st.listAgainst(path)
+      doAssert listed.listed and not listed.sizeDiff and not listed.timeDiff
+    else:
+      doAssert st.settle(st.listAgainst(path).listed and
+        (st.listAgainst(path).sizeDiff or st.listAgainst(path).timeDiff)),
+        "the file list did not see the rewrite: " & st.story
     st.importMapped(path, guess, seismic)
     let stage = if seismic: "with a seismic file" else: "with no seismic file"
     st.expectNow(path, name, stage, nowS, nowR, nowX, kind)
@@ -509,7 +507,7 @@ proc rewrittenMap(name, full, short: string; guess: JoinFileKind;
     st.shutdown()
 
 proc unchangedMap(seismic: bool) =
-  ## Listed, not rewritten: Import does not read it onto the map again.
+  # An ordinary load keeps the current layer. An import replaces it.
   withFixtures fx:
     let field = fx.dir / "field"
     createDir(field)
@@ -521,25 +519,20 @@ proc unchangedMap(seismic: bool) =
     st.loadMapped(path, 6, 0, 0)
     if seismic: st.openShots()
     let id = st.onMap(path).id
-    let serial = st.joinReport.serial
-    holdStep(MapRead)
-    try:
-      st.apply Command(kind: ckJoin,
-        joinFile: if seismic: st.sessions[0].id else: NoSession,
-        joinFiles: @[JoinFile(path: path, kind: jkSps)], joinOptions: st.settings.join)
-      doAssert st.settle(st.joinReport.serial > serial or inStep(MapRead).len > 0), st.story
-      doAssert inStep(MapRead).len == 0, "the unchanged file was read again"
-    finally:
-      releaseStep(MapRead)
-    doAssert st.settle(st.joinReport.serial > serial and not st.importing and
-      not st.surveyBusy and st.jobs.active.len == 0), st.story
-    doAssert st.onMap(path).id == id, "the unchanged file was replaced: " & st.story
-    doAssert not st.loadedAgain(name), "the unchanged file was read again: " & st.story
+    st.loadMapped(path, 6, 0, 0)
+    doAssert st.onMap(path).id == id and st.said("land.s is loaded already")
+    st.importMapped(path, jkSps, seismic)
+    let fresh = st.onMap(path).id
+    doAssert fresh != id and st.loadedAgain(name), "Import reused the unchanged layer"
+    if seismic:
+      st.apply Command(kind: ckReopen, reopenPath: st.sessions[0].diskPath)
+      doAssert st.settle(st.said("matching the survey again") and not st.importing and
+        st.jobs.active.len == 0), st.story
+      doAssert st.onMap(path).id == fresh, "the rematch replaced the current layer"
     st.shutdown()
 
 proc sizeOnly() =
-  ## The file list's size differs and its time is the layer's: only the size check
-  ## sees the rewrite. The time cannot be put back on disk exactly.
+  # Only the file size has changed in the folder list.
   withFixtures fx:
     let field = fx.dir / "field"
     createDir(field)
@@ -564,8 +557,8 @@ proc sizeOnly() =
       "map still shows " & $st.onMap(path).sources & " sources of a file whose time was put back"
     st.shutdown()
 
-proc timeOnly() =
-  ## The same size, a later time, one easting changed: only the time check sees it.
+proc sameSize(seismic, edit: bool) =
+  # Make the time change independent of the file system's clock resolution.
   withFixtures fx:
     let field = fx.dir / "field"
     createDir(field)
@@ -576,20 +569,21 @@ proc timeOnly() =
     var st = newProject(field.parentDir / "config", field.parentDir / "Job", field)
     st.listField(field, path)
     st.loadMapped(path, 6, 0, 0)
-    let before = st.onMap(path).xs
-    rewriteFile(path, nudgeEasting(full))
+    if seismic: st.openShots()
+    let before = st.onMap(path)
+    if edit: rewriteFile(path, nudgeEasting(full))
+    setLastModificationTime(path, getLastModificationTime(path) + initDuration(seconds = 5))
     doAssert getFileSize(path) == getFileSize(Land & ".s") or
       getFileSize(path) == st.fileList.entries[st.fileList.find(path)].size
     doAssert st.settle(st.listAgainst(path).listed and not st.listAgainst(path).sizeDiff and
       st.listAgainst(path).timeDiff), "the file list did not see a later time: " & st.story
-    st.importMapped(path, jkSps, false)
-    doAssert st.onMap(path).xs != before,
-      "map kept the point read before a same-size rewrite"
+    st.importMapped(path, jkSps, seismic)
+    let now = st.onMap(path)
+    doAssert now.id != before.id, "the map kept the previous layer"
+    doAssert (now.xs != before.xs) == edit, "unexpected coordinates after a same-size rewrite"
     st.shutdown()
 
-proc currentOnlyWhenListed() =
-  ## Not in the file list: not current, as a relation file is not reused then, so Import
-  ## reads it again.
+proc unlistedMap() =
   withFixtures fx:
     let field = fx.dir / "field"
     createDir(field)
@@ -611,15 +605,17 @@ proc mapShowsTheRewrite() =
   let rel = readFile(Land & ".x")
   let p1 = readFile(Land & ".p1")
   for seismic in [false, true]:
+    rewrittenMap("land.s", sps, headAnd(sps, 2), jkSps, 6, 0, 0, 2, 0, 0, "SPS S", seismic,
+      immediate = true)
     unchangedMap(seismic)
-  for seismic in [false, true]:
+    sameSize(seismic, edit = true)
+    sameSize(seismic, edit = false)
     rewrittenMap("land.s", sps, headAnd(sps, 2), jkSps, 6, 0, 0, 2, 0, 0, "SPS S", seismic)
     rewrittenMap("land.r", rec, headAnd(rec, 2), jkSps, 0, 96, 0, 0, 2, 0, "SPS R", seismic)
     rewrittenMap("land.x", rel, headAnd(rel, 2), jkSps, 0, 0, 12, 0, 0, 2, "SPS X", seismic)
     rewrittenMap("land.s", sps, headAnd(p1, 2), jkSps, 6, 0, 0, 2, 0, 0, "P1", seismic)
   sizeOnly()
-  timeOnly()
-  currentOnlyWhenListed()
+  unlistedMap()
 
 proc main*() =
   ## Exercises import, Update and recovery with both survey formats.

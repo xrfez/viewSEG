@@ -36,8 +36,8 @@ decoded with the vendor's own field names, and
 and keep each window on its record.
 
 **Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
-SEG P1) and the plot and [the map](docs/user/QUICKSTART.md#the-map) are linked: click a trace
-to see its station, click a station to see its traces. The map shows planned and recorded fold, missing shots and
+SEG P1) to read the files afresh and link the plot and [the map](docs/user/QUICKSTART.md#the-map).
+Click a trace to see its station or a station to see its traces. The map shows planned and recorded fold, missing shots and
 receivers, and stations that are not where the survey says. Choose the project's
 [coordinate system](docs/user/QUICKSTART.md#the-projects-coordinate-system) to transform survey
 files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
