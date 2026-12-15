@@ -436,15 +436,20 @@ Seismic window the first time it is opened); `ckAuxWindow` carries its open stat
 core, so that agent control can open it.
 
 The window's modules share `ui/imgui/paneloutput`, below all of them: what the window asks
-its caller for (`PanelOutput`), the change of view its controls ask the plot for (`ViewAsk`)
-the tooltips of those controls and the hint for a file of auxiliary traces nothing is marked in
-(`auxHint`). The trace menu, the menus on an edit mark and on the display header, the edit keys and
+its caller for (`PanelOutput`), the change of view its controls ask the plot for (`ViewAsk`),
+the control tooltips and the hint for an auxiliary-only file with no marked traces (`auxHint`).
+The strip controls and their popovers are in `ui/imgui/tracestrip`. `TraceStripUi` keeps the
+scale and gain inputs, sort and Go to record popovers, and layout in private fields between
+frames. `tracepanel` passes the current viewport to the controls and receives their commands
+and view requests.
+
+The trace menu, the menus on an edit mark and on the display header, the edit keys, and
 the popovers and dialogs they open (a trace's own filter, its time shift, Store as reference, the
 auxiliary marks, the station move) are `ui/imgui/tracemenus`, with a state of its own
 (`TraceMenusUi`, private fields): `tracepanel` snapshots a menu with `openOn` or `openMarkMenu` and
 draws all of them with `drawPopups`. The gear popover (its Look, Traces and Scales tabs, and the
 display header's fields, which the header's menu draws too) is `ui/imgui/plotgear`, with a
-state of its own (`PlotGearUi`); `tracepanel` opens and places it.
+state of its own (`PlotGearUi`); `tracestrip` opens and places it.
 
 ## Signature files
 
