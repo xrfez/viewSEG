@@ -33,11 +33,10 @@ import processSEG/fft/[hilbert, plan, spectrogram, spectrum]
 import processSEG/vibroseis/[crosscorrelate, sweeptrack, vibqc]
 import processSEG/core/[rows, workspace]
 import processSEG/core/types except StopCheck
-import colourmaps, edits, matchpeak, panels, phasepicture, phaseshow, plotcursor,
-    processing, sigjudge, signalend, sigtypes, vibjudge
-from editmarks import shiftNote
+import colourmaps, matchpeak, panels, phasepicture, phaseshow, plotcursor, sigjudge,
+    signalend, vibjudge
 
-import analysis/[plotmodel, plotranges]
+import analysis/[plotmodel, plotnames, plotranges]
 
 export ColourMap, PlotCursor, Polarity, VibLimits
 export phasepicture, phaseshow
@@ -66,6 +65,9 @@ export plotranges.SettingRange, plotranges.MaxTimeMs, plotranges.MaxLimit,
   plotranges.MassKgRange, plotranges.ForceHundredRange, plotranges.HundredUnits,
   plotranges.ForceScaleRange, plotranges.NumberRange, plotranges.SweepMatchRange,
   plotranges.SweepDelayRange, plotranges.allows, plotranges.settingProblem
+export plotnames.AnalysisWindow, plotnames.MaxAnalysisWindows, plotnames.viewName,
+  plotnames.awaitingWords, plotnames.ownLine, plotnames.shiftLine, plotnames.reverseLine,
+  plotnames.label, plotnames.title, plotnames.identityCopy, plotnames.freePlotId
 
 # ------------------------------------------------------------ orientation --
 
@@ -646,163 +648,3 @@ func verdictOf*(r: AnalysisResult; curve = 0): string =
     of mvWeak: result = "no clear match"
     of mvNoPeak: result = "no peak"
     of mvNothing: discard
-
-# ---------------------------------------------------------------- windows --
-
-type
-  AnalysisWindow* = object
-    ## An analysis window (New plot): a view of traces of a plot's file,
-    ## opened on the plot's selection or the trace under the pointer. Not
-    ## frozen, it follows that plot: the selection, or what the view shows
-    ## of the record with none, and the record, the sort, the kills and the
-    ## filters. Frozen, it keeps the traces and the file it had.
-    id*: int ## from 1, as `state`'s `plots` lists them
-    view*: AnalysisView
-    params*: AnalysisParams
-    frozen*: bool ## keeps the traces and the file it had when frozen
-    panel*: PanelId ## the plot it is of
-    file*: string ## its file's name
-    sweep*: SweepIdentity ## a signature file's sweep: when, which controller, vibrator and point
-    record*: string ## the record's FFID, or its place in the file
-    traces*: seq[int] ## survey-wide ids, in the order drawn
-    first*: int ## the first one's index in its file
-    reference*: string ## a correlation's reference, in words
-    archiveSeen*: string ## the chosen reference it was asked with; "" for none
-    archiveRev*: int = -1 ## the archive's revision then
-    fileRef*: bool
-      ## its record has a trace with the vibrator reference code (21), found when the
-      ## window asked (a correlation's, an envelope's): the button is offered
-    pilotKey*: string
-      ## a correlation against a pilot of the record: its trace and what changes it
-      ## (reversal, a kill, its own filter) when it was asked; "" for none
-    processing*: Processing ## the plot's filters when it asked last
-    filters*: string ## them in words; "" for none
-    killed*: seq[int] ## its traces killed when it asked last (indices in the file)
-    editsSeen*: int ## its file's edits' revision then
-    ownKey*: string ## the own filters of its traces when it asked last
-    own*: seq[FilterEntry] ## those filters, kept while the window is frozen
-    shifts*: seq[ShiftEntry] ## time shifts, kept while the window is frozen
-    reversed*: seq[int]
-      ## file indices effectively reversed when it asked last, ascending, kept
-      ## while frozen
-    allReversed*: bool
-      ## reverse-all was on when it asked last, kept while frozen
-    goneNote*: string
-      ## set when the window's reference was deleted: one sentence, the name
-    result*: AnalysisResult ## the newest answer taken in
-    asked*: uint64 ## the newest request's gen
-    since*: uint64 ## answers to requests from before this are not its
-    waiting*: bool ## an answer newer than `result` is on its way
-    asks*: int ## requests made (for tests)
-    cursor*: PlotCursor
-      ## where the keys hold its cursor: an image's column and row, a curve
-      ## plot's point and curve
-    cursorOn*: int ## the plot it is held in (curve views: 0 the top one)
-    front*: int ## bumped when it is to be brought forward
-    revision*: int ## bumped on every change
-    pickSession*: int = -1 ## the plot's file when the traces were last chosen
-    pickGather*: int = -1 ## and the record
-    pickSelected*: int = -1 ## the selection's revision then
-    pickOrder*: uint64 ## the plot's sort generation then
-    pickSource*: uint64 ## the record's generation then
-    pickShown*: int = -1 ## how many traces the plot had laid out then
-
-const MaxAnalysisWindows* = 32 ## analysis windows open at once, at most
-
-func viewName*(v: AnalysisView): string =
-  ## A view's name as the menus say it: "Spectrogram".
-  case v
-  of avSpectrogram: "Spectrogram"
-  of avEnvelope: "Envelope and instantaneous phase"
-  of avPhase: "Phase spectrum"
-  of avCorrelation: "Cross-correlation"
-  of avVibrator: "Vibrator signature"
-  of avFk: "f-k"
-  of avOrientation: "Node orientation"
-
-func awaitingWords*(v: AnalysisView): string =
-  ## What an analysis window of view `v` says while it has no trace to show:
-  ## what to click in the Seismic window.
-  case v
-  of avSpectrogram: "Click a trace in the Seismic window to show its spectrogram."
-  of avEnvelope:
-    "Click a trace in the Seismic window to show its envelope and instantaneous phase."
-  of avPhase: "Click a trace in the Seismic window to show its phase spectrum."
-  of avCorrelation:
-    "Click a trace in the Seismic window to correlate it with the chosen reference."
-  of avVibrator:
-    "Click a trace of a vibrator record in the Seismic window to show its reference, " &
-      "ground force, mass and baseplate."
-  of avFk:
-    "Select at least " & $MinFkTraces & " traces in the Seismic window to show their f-k."
-  of avOrientation: "Open a record with traces to show the node's orientation."
-
-func ownLine*(w: AnalysisWindow): string =
-  ## What the window says of its traces' own filters, in the place it names
-  ## them: "Trace 12: own filter, band-pass 10-60 Hz", or how many. "" for none.
-  if w.traces.len == 0: return ""
-  let base = w.traces[0] - w.first
-  var own = newSeq[OwnFilter](w.traces.len)
-  for i, t in w.traces:
-    let at = entryAt(w.own, t - base)
-    if at >= 0: own[i] = w.own[at].filter
-  ownShownWords(w.first, own)
-
-func shiftLine*(w: AnalysisWindow): string =
-  ## What the window says of its traces' time shifts, in the place it names
-  ## an own filter: "Trace 12: shifted +8 ms", or how many. "" for none.
-  if w.traces.len == 0: return ""
-  let base = w.traces[0] - w.first
-  var ms = newSeq[float64](w.traces.len)
-  for i, t in w.traces:
-    ms[i] = shiftAt(w.shifts, t - base)
-  shiftNote(w.first, ms)
-
-func reverseLine*(w: AnalysisWindow): string =
-  ## What the window says of its traces' reversal, in the place it names an
-  ## own filter: "Trace 12: reversed", or how many; "All traces are reversed"
-  ## when reverse-all is on and every trace it shows is. "" for none.
-  if w.traces.len == 0: return ""
-  let base = w.traces[0] - w.first
-  var on = newSeq[bool](w.traces.len)
-  for i, t in w.traces:
-    let fileTrace = t - base
-    for r in w.reversed:
-      if r == fileTrace: on[i] = true
-  reverseShownWords(w.first, on, w.allReversed)
-
-func label*(w: AnalysisWindow): string =
-  ## What a window is of, in words: "trace 12 · FFID 151 · shot.sgd".
-  if w.traces.len == 0:
-    if w.file.len > 0: return "nothing · " & w.file
-    return "nothing"
-  result = if w.traces.len == 1: "trace " & $(w.first + 1) else: $w.traces.len & " traces"
-  if w.record.len > 0: result.add " · " & w.record
-  if w.file.len > 0: result.add " · " & w.file
-
-func title*(w: AnalysisWindow): string =
-  ## A window's title: "Spectrogram 2: trace 12 · FFID 151 · shot.sgd".
-  w.view.viewName & " " & $w.id & ": " & w.label &
-    (if w.sweep.clockOf.len > 0: " · " & w.sweep.clockOf else: "")
-
-func identityCopy*(w: AnalysisWindow): string =
-  ## What a click on a signature window's identity line copies, one line of text: the file
-  ## name, the sweep's identity (when, controller, vibrator, the point when the file gives it)
-  ## and the verdict; "" for any other window.
-  let words = w.sweep.identityLine
-  if words.len == 0: return
-  result = (if w.file.len > 0: w.file & " · " else: "") & words
-  if w.sweep.limits.card > 0: result.add " · controller tripped " & w.sweep.limits.limitsWords
-  if w.result.problem.len == 0 and (w.result.qc.rows.len > 0 or
-      w.result.qc.plan.delayFails): result.add " · " & w.result.qc.line
-
-func freePlotId*(windows: openArray[AnalysisWindow]): int =
-  ## The smallest id no window has, from 1.
-  result = 1
-  var taken = true
-  while taken:
-    taken = false
-    for w in windows:
-      if w.id == result:
-        taken = true
-        inc result
