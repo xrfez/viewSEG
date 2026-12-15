@@ -50,17 +50,15 @@
 ## takes out; Shift + click selects the stations along the line from the
 ## point clicked last.
 
-import std/[bitops, math, monotimes, options, strutils]
+import std/[math, monotimes, options, strutils]
 import imguin/cimgui
 import ../../core/app/mapcounts
-import ../../core/app/mapfold
-import ../../core/app/foldcopy
-import ../../core/[explain, foldactual, foldgrid, foldjobs, geometry, join, jobs, mapthin,
+import ../../core/[explain, foldgrid, foldjobs, geometry, join, mapthin,
   noisearea, optiondocs, qclimits, receivergather, state]
 import ../../gpu/mappoints
 from ../../gpu/plotimage import maxTextureSize
 import ../../view/[maplayers, theme]
-import explainmenu, focus, icons, mapoutput, mapunderlays, marks, style
+import explainmenu, focus, icons, mapfoldui, mapoutput, mapunderlays, marks, style
 from windows import awMap, beginClosable
 
 export MapRenderer, MapOutput
@@ -130,14 +128,14 @@ type
     started: bool
     cur: MapView
       ## the view the map shows, with the plot's size last frame
-    jumps: int                                         ## the map's `jumps` last followed
+    jumps: int                    ## the map's `jumps` last followed
     drag: MapDrag
-    ruler: MapRuler                                    ## on or off: the button, and the line when one is drawn
+    ruler: MapRuler               ## on or off: the button, and the line when one is drawn
     gesture: MapGesture
     gestureAt: float64
     focus: FocusClicks
-    hovered: seq[PointRef] ## under the pointer: the nearest point, and others on its spot
-    info: seq[PointInfo]                               ## what the map says of them
+    hovered: seq[PointRef]        ## under the pointer: the nearest point, and others on its spot
+    info: seq[PointInfo]          ## what the map says of them
     infoFor: tuple[survey, shots, files, marks, colour, fold: int]
       ## what `info` was made from, besides the points
     sentHover: seq[PointRef]
@@ -211,13 +209,7 @@ type
       ## the plot's area last frame, framebuffer pixels
     wanted: MapView ## a view to give the map next frame (`show`)
     want: bool
-    fold: FoldTracker
-      ## the pre-plot fold layer's job and results (`core/foldjobs`)
-    foldGrid: FoldGrid ## `fold.shown` with the levels made for it
-    foldFor: int ## the `fold.revision` `foldGrid` is of
-    foldBin: int ## the fold bin under the pointer; -1 for none
-    foldCells: int = SafeCells
-      ## the most blocks along a side of a fold level the GPU takes (`startGpu` reads it)
+    folds: FoldUi
     unders: UnderlayUi ## the underlays: the tracker, the chooser, the rows
     box: Rect
       ## where the window lay this frame, in its own OS window's coordinates (empty when it
@@ -225,23 +217,6 @@ type
     boxWindow: uint32
     underLim: Bounds
       ## the underlays' bounds the limits were last taken from, when there is no survey
-    foldSpans: seq[FoldSpan] ## the runs of fold blocks the view touches (kept between frames)
-    foldLabel: string ## the pre-plot layer's line in the Layers popover, as drawn last
-    foldLabels: array[FoldKind, string] ## each fold layer's line, as drawn last
-    foldActual: ref ActualInputs ## the files the recorded fold counts, as built for `foldStamp`
-    foldStamp: int
-    foldStampSet: bool
-    foldLegend: string ## the title of the colour bar drawn last
-    foldBufs: tuple[along, across: array[24, char]]
-    foldBufsFor: tuple[along, across: float64] ## the settings the text boxes show
-    foldBufsSet: bool
-    foldSplitBufs: tuple[offsets: array[160, char]; sectors: array[8, char]]
-    foldSplitFor: tuple[offsets: string; sectors: int] ## the settings the text boxes show
-    foldSplitSet: bool
-    foldSplitError: tuple[offsets, sectors: string]
-    stored: StoredFold ## the stored copy as the layer drawn, made on a job
-    diffWhy: string ## why the stored difference cannot be drawn (`differenceWhy`)
-    storedSaid: string ## the line under the fold ticks while Stored fold is on
     colourBuilt: ColourKey ## what the discs last uploaded were made from
     colourPts: seq[MapPoint]
     colourInk: seq[Rgba]
@@ -258,7 +233,7 @@ proc startGpu*(mu: var MapUi; maxTexture = 0): string =
   mu.started = true
   var side = maxTextureSize()
   if maxTexture > 0: side = min(side, maxTexture)
-  mu.foldCells = cellLimit(side)
+  mu.folds.setCells(side)
   let (r, err) = newMapRenderer()
   mu.renderer = r
   mu.gpuError = err
@@ -270,10 +245,9 @@ proc stopGpu*(mu: var MapUi) =
   mu.unders.close()
   if mu.renderer.ready: mu.renderer.free()
 
-proc keepForStragglers*(mu: MapUi) =
+proc keepForStragglers*(mu: MapUi) {.inline.} =
   ## At a quit that left a thread running: what the fold's count may still read stays.
-  mu.fold.keepForStragglers()
-  mu.stored.keepForStragglers()
+  mu.folds.keepForStragglers()
 
 proc show*(mu: var MapUi; v: MapView) =
   ## Gives the map the centre and scale of `v` next frame, as a pan or zoom
@@ -331,22 +305,22 @@ func mapPointsDrawn*(mu: MapUi): int {.inline.} = mu.renderer.pointsDrawn
 func mapLayersUploaded*(mu: MapUi): int {.inline.} = mu.renderer.layersUploaded
   ## How many layers' points went to the GPU (for tests: a hover uploads none).
 
-func foldLayerLine*(mu: MapUi): lent string {.inline.} = mu.foldLabel
+func foldLayerLine*(mu: MapUi): lent string {.inline.} = mu.folds.foldLayerLine
   ## The pre-plot fold layer's line in the Layers popover as drawn last (for tests).
 
-func foldLayerLine*(mu: MapUi; kind: FoldKind): lent string {.inline.} = mu.foldLabels[kind]
+func foldLayerLine*(mu: MapUi; kind: FoldKind): lent string {.inline.} = mu.folds.foldLayerLine(kind)
   ## The line of fold layer `kind` as drawn last (for tests).
 
-func foldStatus*(mu: MapUi): FoldStatus {.inline.} = mu.fold.status
-  ## Where the pre-plot fold layer stands (for tests).
+func foldStatus*(mu: MapUi): FoldStatus {.inline.} = mu.folds.foldStatus
+  ## The status of the survey and file fold follower.
 
-func foldResult*(mu: MapUi): ref FoldResult {.inline.} = mu.fold.shown
-  ## The fold map the layer draws; nil for none (for tests).
+func foldResult*(mu: MapUi): ref FoldResult {.inline.} = mu.folds.foldResult
+  ## The survey and file fold follower's result, or nil.
 
-func storedNote*(mu: MapUi): string {.inline.} = mu.storedSaid
+func storedNote*(mu: MapUi): string {.inline.} = mu.folds.storedNote
   ## The line under the fold ticks while Stored fold is on (for tests).
 
-func foldLegendTitle*(mu: MapUi): lent string {.inline.} = mu.foldLegend
+func foldLegendTitle*(mu: MapUi): lent string {.inline.} = mu.folds.foldLegendTitle
   ## The title of the fold colour bar as drawn last (for tests).
 
 func filterLine*(mu: MapUi; kind: MapFilter): lent string {.inline.} = mu.filterLabels[kind]
@@ -650,303 +624,6 @@ proc drawShotsRow(st: AppState; marks: var Marks; res: var MapOutput) =
         " not answer: tried again in a minute.")
     igUnindent(0)
 
-const
-  foldTip = "Off by default. The pre-plot fold: how many source-receiver pairs the " &
-    "relation (X) records plan for each bin of a grid laid on the survey's midpoints, as a " &
-    "heat map under the points. The grid follows the receiver lines; the bin is half the " &
-    "receiver interval by half the source interval unless you give one below. One fold layer " &
-    "is drawn at a time: ticking one unticks the others."
-  actualTip = "Off by default. The fold of the traces recorded in the seismic files the Files " &
-    "window lists (its subfolders' files when it includes them), over the same bins as the " &
-    "pre-plot fold. Each trace is counted once, at the midpoint of its source and receiver " &
-    "(the map's survey and the station moves applied in memory; the files are not changed); " &
-    "traces that are not live, that have no positions or that fall outside the grid are left " &
-    "out and counted; killed traces (yours or a trace rule's) are counted like any other, and " &
-    "their number is told. A file reached twice through a link is counted once, " &
-    "but copies of one recording in the folder (a converted copy beside its original) are " &
-    "counted twice. Files are read with the default options, also one opened with Reopen " &
-    "with options. One fold layer is drawn at a time: ticking one unticks the others."
-  differenceTip = "Off by default. The pre-plot fold less the recorded fold, per bin: " &
-    "positive is short of the plan (red), negative is more than planned (blue), 0 (as planned) " &
-    "is a light grey; a bin with neither a plan nor a trace is left clear. " &
-    "The files are those of the recorded fold layer. One fold layer is drawn at a time: " &
-    "ticking one unticks the others."
-  splitTip = "Restricts the fold layers to one class of offsets (the distance from source to " &
-    "receiver; the edges are in the survey's length unit, such as 0, 1000, 2000, 4000: a " &
-    "class holds its first edge up to but not including the next) or to one sector of the " &
-    "bearing from source to receiver (2 to 36 sectors, the first starting at north, " &
-    "clockwise; many sectors on a fine grid need much memory, and are refused beyond the " &
-    "budget). Draw one of them, or All. Only one restriction applies at a time: " &
-    "choosing an offset class sets the azimuth to All, and the reverse. The recorded fold " &
-    "of every class is counted at once, so another class draws without reading the files " &
-    "again."
-  FoldNames: array[FoldKind, string] = ["Pre-plot fold", "Actual fold", "Fold difference"]
-
-func foldOn(m: MapOptions; kind: FoldKind): bool =
-  case kind
-  of fkPreplot: m.foldLayer
-  of fkActual: m.foldActual
-  of fkDifference: m.foldDifference
-
-func foldAny(m: MapOptions): bool = m.foldLayer or m.foldActual or m.foldDifference
-
-func foldKindOf(m: MapOptions): FoldKind =
-  ## The layer drawn: the difference, else the recorded fold, else the pre-plot.
-  if m.foldDifference: fkDifference elif m.foldActual: fkActual else: fkPreplot
-
-proc foldWords(mu: var MapUi; st: AppState; kind: FoldKind): string =
-  ## The line of fold layer `kind` in the Layers popover.
-  let name = FoldNames[kind]
-  if not st.settings.map.foldOn(kind): return name
-  if st.settings.map.foldStored and kind != fkPreplot: # (stored pre-plot: the survey's layer)
-    if st.mapFold.failed.len > 0 or mu.stored.failed.len > 0 or mu.stored.why.len > 0:
-      return name
-    let stored = mu.stored.shown
-    if stored.isNil or stored.kind != kind: return name & ": reading..."
-    let most = if stored.kind == fkDifference: ": largest " & $stored.maxFold
-               else: ": max fold " & $stored.maxFold
-    return name & most
-  let r = mu.fold.shown
-  let most = if r.isNil: "" elif r.kind == fkDifference: ": largest " & $r.maxFold
-             else: ": max fold " & $r.maxFold
-  case mu.fold.status
-  of fmComputing: name & (if mu.fold.updating: most & ", updating..." else: ": computing...")
-  of fmReady: name & most
-  else: name
-
-proc foldWant(mu: var MapUi; st: AppState): FoldWant =
-  ## What the follower is asked for this frame: the layer ticked and, for the recorded fold
-  ## and the difference, the files to count (built again only when the stamp moved).
-  let m = st.settings.map
-  result = FoldWant(kind: m.foldKindOf, on: m.foldAny, maxCells: mu.foldCells,
-    scope: st.fileList.folder & "|" & $st.fileList.recursive,
-    split: splitOf(m.foldOffsets, m.foldOffsetClass, m.foldSectors, m.foldSector))
-  if result.on and result.kind != fkPreplot:
-    result.why = actualReason(st)
-    result.waiting = result.why == Listing
-    if result.why.len == 0:
-      let stamp = actualStamp(st)
-      if mu.foldActual.isNil or not mu.foldStampSet or stamp != mu.foldStamp:
-        mu.foldActual = actualInputs(st)
-        (mu.foldStamp, mu.foldStampSet) = (stamp, true)
-      result.actual = mu.foldActual
-      result.stamp = stamp
-    else:
-      result.stamp = -1 - result.why.len
-
-func boxText(v: float64): string = (if v > 0: $v else: "")
-
-proc fillText(buf: var openArray[char]; text: string) =
-  for i in 0 ..< buf.len: buf[i] = '\0'
-  for i in 0 ..< min(text.len, buf.len - 1): buf[i] = text[i]
-
-func bufText(buf: openArray[char]): string =
-  for c in buf:
-    if c == '\0': break
-    result.add c
-
-proc splitBox(id: string; buf: var openArray[char]; hint: string; chars: int): bool =
-  ## A text box `chars` wide for what restricts the fold layers: true once the user has
-  ## finished typing into it.
-  igSetNextItemWidth(round(igCalcTextSize("0".cstring, nil, false, -1).x * float32(chars) +
-    2 * igGetStyle().FramePadding.x))
-  discard igInputTextWithHint(id.cstring, hint.cstring, cast[cstring](addr buf[0]),
-    csize_t(buf.len), 0, nil, nil)
-  igIsItemDeactivatedAfterEdit()
-
-proc splitPick(split: FoldSplit; id, mark: string; unit: string; picked: int;
-    marks: var Marks): int =
-  ## The choice of which class or sector is drawn: -1 for no change, else 0 for all or the
-  ## class + 1.
-  result = -1
-  let now = if split.drawn: split.classLabel(split.pick, unit) else: "All"
-  igSetNextItemWidth(round(igCalcTextSize("0".cstring, nil, false, -1).x * 22 +
-    2 * igGetStyle().FramePadding.x))
-  if igBeginCombo(id.cstring, now.cstring, 0):
-    for k in 0 .. split.classes:
-      let label = if k == 0: "All" else: split.classLabel(k - 1, unit)
-      if igSelectable_Bool((label & "##" & id & $k).cstring, k == picked, 0,
-          ImVec2_c(x: 0, y: 0)):
-        result = k
-      marks.mark(mark & " " & $k)
-    igEndCombo()
-  marks.mark(mark)
-
-proc drawSplitRows(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutput) =
-  ## The restriction of the fold layers to one offset class or one azimuth sector: the class
-  ## edges and the number of sectors typed in boxes, and which class or sector is drawn.
-  var s = st.settings
-  let unit = st.unitsOf
-  if not mu.foldSplitSet or mu.foldSplitFor != (s.map.foldOffsets, s.map.foldSectors):
-    mu.foldSplitBufs.offsets.fillText(s.map.foldOffsets)
-    mu.foldSplitBufs.sectors.fillText(if s.map.foldSectors > 0: $s.map.foldSectors else: "")
-    mu.foldSplitFor = (s.map.foldOffsets, s.map.foldSectors)
-    mu.foldSplitSet = true
-    mu.foldSplitError = ("", "")
-  var changed = false
-  igTextUnformatted("Offsets:", nil)
-  igSameLine(0, -1)
-  if splitBox("##foldoffsets", mu.foldSplitBufs.offsets, "all, or 0, 1000, 2000", 22):
-    let text = bufText(mu.foldSplitBufs.offsets)
-    let edges = parseEdges(text)
-    mu.foldSplitError.offsets = edges.error
-    if edges.error.len == 0:
-      let good = edgesText(edges.edges)
-      if good != s.map.foldOffsets: (s.map.foldOffsets, s.map.foldOffsetClass) = (good, 0)
-      changed = true
-  marks.mark("map.fold offsets")
-  tip(splitTip)
-  igSameLine(0, -1)
-  igTextUnformatted(unit.cstring, nil)
-  if mu.foldSplitError.offsets.len > 0: wrapped(mu.foldSplitError.offsets)
-  if s.map.foldOffsets.len > 0:
-    igIndent(0)
-    igTextUnformatted("Draw:", nil)
-    igSameLine(0, -1)
-    let edges = parseEdges(s.map.foldOffsets).edges
-    let k = splitPick(FoldSplit(kind: spOffset, edges: edges, pick: s.map.foldOffsetClass - 1),
-      "##foldoffsetpick", "map.fold offsets pick", unit, s.map.foldOffsetClass, marks)
-    tip(splitTip)
-    if k >= 0:
-      (s.map.foldOffsetClass, changed) = (k, true)
-      if k > 0: s.map.foldSector = 0
-    igUnindent(0)
-  igTextUnformatted("Azimuth sectors:", nil)
-  igSameLine(0, -1)
-  if splitBox("##foldsectors", mu.foldSplitBufs.sectors, "all", 3):
-    let sectors = parseSectors(bufText(mu.foldSplitBufs.sectors))
-    mu.foldSplitError.sectors = sectors.error
-    if sectors.error.len == 0:
-      if sectors.sectors != s.map.foldSectors: (s.map.foldSectors, s.map.foldSector) = (
-        sectors.sectors, 0)
-      changed = true
-  marks.mark("map.fold sectors")
-  tip(splitTip)
-  if mu.foldSplitError.sectors.len > 0: wrapped(mu.foldSplitError.sectors)
-  if s.map.foldSectors >= MinSectors:
-    igIndent(0)
-    igTextUnformatted("Draw:", nil)
-    igSameLine(0, -1)
-    let k = splitPick(FoldSplit(kind: spAzimuth, sectors: s.map.foldSectors,
-      pick: s.map.foldSector - 1), "##foldsectorpick", "map.fold sectors pick", unit,
-      s.map.foldSector, marks)
-    tip(splitTip)
-    if k >= 0:
-      (s.map.foldSector, changed) = (k, true)
-      if k > 0: s.map.foldOffsetClass = 0
-    igUnindent(0)
-  if changed: res.commands.add Command(kind: ckSettings, settings: s)
-
-func storedKind(st: AppState): FoldKind =
-  ## The stored layer wanted: the one ticked, the recorded fold when none is.
-  if st.settings.map.foldAny: st.settings.map.foldKindOf else: fkActual
-
-proc foldNow(mu: var MapUi; st: AppState): ref FoldResult =
-  ## The fold map drawn this frame: the stored map when that is on (the last one made
-  ## while the next is; its pre-plot is the survey's), else the file follower's.
-  if st.settings.map.foldStored and st.storedKind != fkPreplot:
-    if mgPreplot in st.settings.map.hiddenGroups: return nil
-    return mu.stored.shown
-  if mu.fold.showing and st.settings.map.foldAny and
-      mgPreplot notin st.settings.map.hiddenGroups:
-    mu.fold.shown
-  else: nil
-
-proc foldTick(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutput;
-    kind: FoldKind) =
-  ## The tick of fold layer `kind`, dim with the reason when it cannot be made. Ticking one
-  ## layer unticks the others. A stored fold does not need the files; its pre-plot and its
-  ## difference need the survey's pre-plot fold, the difference on the stored grid.
-  var reason = if st.settings.map.foldStored and kind == fkActual: "" else: st.survey.foldReason
-  if reason.len == 0 and kind != fkPreplot:
-    reason = if not st.settings.map.foldStored: actualReason(st)
-             elif kind == fkDifference: mu.diffWhy
-             else: ""
-  var s = st.settings
-  var on = s.map.foldOn(kind)
-  mu.foldLabels[kind] = mu.foldWords(st, kind)
-  if kind == fkPreplot: mu.foldLabel = mu.foldLabels[kind]
-  igBeginDisabled(reason.len > 0 and not on)
-  if igCheckbox((mu.foldLabels[kind] & "###fold" & $ord(kind)).cstring, addr on):
-    (s.map.foldLayer, s.map.foldActual, s.map.foldDifference) = (false, false, false)
-    case kind
-    of fkPreplot: s.map.foldLayer = on
-    of fkActual: s.map.foldActual = on
-    of fkDifference: s.map.foldDifference = on
-    res.commands.add Command(kind: ckSettings, settings: s)
-  igEndDisabled()
-  marks.mark(["map.fold", "map.fold actual", "map.fold difference"][ord(kind)])
-  tip(if reason.len > 0: reason else: [foldTip, actualTip, differenceTip][ord(kind)])
-  if reason.len > 0 and not on and (kind == fkPreplot or st.survey.foldReason.len == 0):
-    igIndent(0)
-    wrapped(reason)
-    igUnindent(0)
-
-proc drawFoldRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOutput) =
-  ## The fold layers' ticks, under the Preplot: the pre-plot fold, the recorded fold and the
-  ## difference (one is drawn at a time), each dim with the reason when the survey or the
-  ## files cannot give one; the bin sizes and the totals under them once one is ticked.
-  ## Stored fold draws the project's bins instead, and does not follow the files.
-  var stored = st.settings.map.foldStored
-  if igCheckbox("Stored fold###foldstored".cstring, addr stored):
-    var turned = st.settings
-    turned.map.foldStored = stored
-    if stored and not turned.map.foldAny: turned.map.foldActual = true
-    res.commands.add Command(kind: ckSettings, settings: turned)
-  marks.mark("map.fold stored")
-  tip("The project's stored fold, not a count of the files: the folder, the bin size and " &
-    "the azimuth do not change its bins. Pre-plot fold is the survey's; Fold difference is " &
-    "that less the stored fold, where both are on one grid.")
-  for kind in FoldKind: mu.foldTick(st, marks, res, kind)
-  var s = st.settings
-  if s.map.foldAny:
-    igIndent(0)
-    if not mu.foldBufsSet or mu.foldBufsFor != (s.map.foldAlong, s.map.foldAcross):
-      mu.foldBufs.along.fillBox(boxText(s.map.foldAlong))
-      mu.foldBufs.across.fillBox(boxText(s.map.foldAcross))
-      mu.foldBufsFor = (s.map.foldAlong, s.map.foldAcross)
-      mu.foldBufsSet = true
-    let unit = st.unitsOf
-    var changed = false
-    igTextUnformatted("Bin along the receiver lines:", nil)
-    igSameLine(0, -1)
-    if binBox("##foldalong", mu.foldBufs.along, "natural"):
-      let v = boxValue(mu.foldBufs.along)
-      if v >= 0: (s.map.foldAlong, changed) = (v, true)
-      else: mu.foldBufsSet = false
-    marks.mark("map.fold along")
-    igSameLine(0, -1)
-    igTextUnformatted(unit.cstring, nil)
-    igTextUnformatted("Bin across them:", nil)
-    igSameLine(0, -1)
-    if binBox("##foldacross", mu.foldBufs.across, "natural"):
-      let v = boxValue(mu.foldBufs.across)
-      if v >= 0: (s.map.foldAcross, changed) = (v, true)
-      else: mu.foldBufsSet = false
-    marks.mark("map.fold across")
-    igSameLine(0, -1)
-    igTextUnformatted(unit.cstring, nil)
-    if changed: res.commands.add Command(kind: ckSettings, settings: s)
-    mu.drawSplitRows(st, marks, res)
-    if st.settings.map.foldStored:
-      if mu.storedSaid.len > 0: wrapped(mu.storedSaid)
-    else:
-      case mu.fold.status
-      of fmReady:
-        let r = mu.fold.shown
-        wrapped(r[].totalsText(unit))
-        marks.mark("map.fold totals")
-      of fmFailed, fmImpossible: wrapped(mu.fold.reason)
-      of fmComputing:
-        if mu.fold.updating:
-          # the last map counted stays while the files changed are counted
-          wrapped("Updating... " & (if mu.fold.reason.len > 0: mu.fold.reason & " " else: "") &
-            mu.fold.shown[].totalsText(unit))
-          marks.mark("map.fold totals")
-        elif mu.fold.reason.len > 0: wrapped(mu.fold.reason)
-      else: discard
-    igUnindent(0)
-
 const NoiseWrapEm = 30'f32 ## the words' lines wrap at this many font sizes
 
 func geometryShown(st: AppState): seq[string] =
@@ -1164,7 +841,7 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
     case g
     of mgPreplot:
       drawTemplateRow(st, marks, res)
-      mu.drawFoldRow(st, marks, res)
+      mu.folds.drawFoldRow(st, marks, res.commands)
     of mgRecorded: drawShotsRow(st, marks, res)
     of mgUnderlays: discard
     igUnindent(0)
@@ -1941,85 +1618,6 @@ func markStyle(t: Theme; f: MapFilter; ink: MapInk; scale: float32): MapStyle =
     size: MarkSizes[family] * scale, edgeWidth: MarkStroke * scale, halo: MarkHalo * scale,
     glyph: Glyphs[FamilyShapes[family]], symbol: GlyphSymbol(ord(symbol)))
 
-func foldStamp(mu: MapUi; st: AppState): int =
-  ## Changes whenever the fold map drawn (`foldNow`) does: a stored map has its own.
-  if st.settings.map.foldStored and st.storedKind != fkPreplot: 1_000_000_003 + mu.stored.revision
-  else: mu.fold.revision
-
-proc foldFrame(mu: var MapUi; st: AppState; area: Bounds; perPixel: float64): FoldDraw =
-  ## What the fold layer draws for map area `area` at `perPixel` map units a
-  ## framebuffer pixel: the level whose blocks are wide enough, uploaded when it
-  ## changed, and the block rows the area touches. A stored fold uses its own key,
-  ## so it does not reuse a file fold's upload.
-  let r = mu.foldNow(st)
-  if r.isNil or r.counts.len == 0: return
-  let stamp = mu.foldStamp(st)
-  if mu.foldGrid.res != r or mu.foldFor != stamp:
-    mu.foldGrid = initFoldGrid(r)
-    mu.foldFor = stamp
-  let factor = mu.foldGrid.factorFor(perPixel, r.maxCells)
-  r[].visibleSpans(factor, area, mu.foldSpans)
-  let key = stamp * 64 + ord(r.kind) * 8 + factor.countTrailingZeroBits + 1
-  let l = mu.foldGrid.level(factor)
-  if mu.renderer.foldKey != key:
-    mu.renderer.setFoldCells(key, l.cols, l.rows, l.colours)
-  let named = mu.renderer.setFoldSpans(mu.foldSpans)
-  FoldDraw(on: named.count > 0, key: key, x0: r.x0, y0: r.y0, azimuthDeg: r.azimuthDeg,
-    binAlong: r.binAlong, binAcross: r.binAcross, crosslines: r.crosslines,
-    inlines: r.inlines, factor: factor, cols: l.cols, rows: l.rows, spans: named.count,
-    spansSum: named.sum)
-
-proc drawFoldLegend(mu: var MapUi; st: AppState; pos, size: ImVec2_c;
-    scale: tuple[lo, hi: ImVec2_c]; unit: string; ink: MapInk; marks: var Marks) =
-  ## The fold's colour bar in the plot's bottom-right corner: 0 to the highest fold, or for
-  ## the difference the diverging bar from the most short of the plan to the most more than
-  ## planned. Where it would cover the scale bar (`scale`, bottom-left: a narrow window) it
-  ## stands above it.
-  let r = mu.foldNow(st)
-  mu.foldLegend = ""
-  if r.isNil or mu.renderer.foldKey == 0: return
-  let dl = igGetWindowDrawList()
-  let diff = r.kind == fkDifference
-  let title = r[].layerTitle(unit) &
-    (if mu.fold.updating and r == mu.fold.shown: " (updating...)" else: "")
-  mu.foldLegend = title
-  let top = if diff: $r.maxFold & " short" else: "0"
-  let mid = if diff: "0" else: ""
-  let high = if diff: $r.maxFold & " more" else: $r.maxFold
-  let ts = igCalcTextSize(title.cstring, nil, false, -1)
-  let hs = igCalcTextSize(high.cstring, nil, false, -1)
-  let pad = 6'f32
-  let barW = if diff: 150'f32 else: 110'f32
-  let barH = 10'f32
-  let w = max(barW, ts.x) + 2 * pad
-  let h = ts.y + barH + hs.y + 2 * pad + 2
-  var hi = ImVec2_c(x: pos.x + size.x - 10, y: pos.y + size.y - 10)
-  if scale.hi.x > scale.lo.x and hi.x - w < scale.hi.x + 6:
-    hi.y = scale.lo.y - 6 # beside it there is no room: above it
-  let lo = ImVec2_c(x: hi.x - w, y: hi.y - h)
-  ImDrawList_AddRectFilled(dl, lo, hi, u32(withAlpha(ink.background, 210)), 3, 0)
-  let c = u32(ink.outline)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: lo.y + pad), c, title.cstring, nil)
-  let y0 = lo.y + pad + ts.y + 2
-  let steps = 32
-  for k in 0 ..< steps:
-    let a = lo.x + pad + barW * float32(k) / float32(steps)
-    let b = lo.x + pad + barW * float32(k + 1) / float32(steps)
-    let t = (float64(k) + 0.5) / float64(steps)
-    let col = if diff: diffLegendColour(t) else: legendColour(t)
-    ImDrawList_AddRectFilled(dl, ImVec2_c(x: a, y: y0), ImVec2_c(x: b + 0.5, y: y0 + barH),
-      u32(col), 0, 0)
-  ImDrawList_AddRect(dl, ImVec2_c(x: lo.x + pad, y: y0), ImVec2_c(x: lo.x + pad + barW,
-    y: y0 + barH), c, 0, 1, 0)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: y0 + barH + 1), c, top.cstring, nil)
-  if mid.len > 0:
-    let ms = igCalcTextSize(mid.cstring, nil, false, -1)
-    ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + (barW - ms.x) / 2, y: y0 + barH + 1),
-      c, mid.cstring, nil)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + barW - hs.x, y: y0 + barH + 1), c,
-    high.cstring, nil)
-  marks.markRect("map.fold legend", lo, hi)
-
 func colourReady(st: AppState): bool =
   ## Whether Colour by is on and the copy drawn answers it.
   template m: untyped = st.settings.map
@@ -2252,7 +1850,8 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
             elif l.shape == msDiamond:
               MapStyle(colour: l.colour, size: itemSize(l, pixel) * s, shape: skDiamond)
             else: MapStyle(colour: l.colour, size: disc * s))
-      frame.fold = mu.foldFrame(st, frame.area, (limits.X.Max - limits.X.Min) / float64(columns))
+      frame.fold = mu.folds.foldFrame(mu.renderer, st, frame.area, (limits.X.Max - limits.X.Min) /
+          float64(columns))
       mu.unders.sync(st, mu.renderer.underlayGpu, frame.area,
         (limits.X.Max - limits.X.Min) / float64(columns), hiddenUnder, getMonoTime())
       frame.underlays = mu.unders.draws(st, hiddenUnder)
@@ -2291,12 +1890,12 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
     var under: seq[PointRef] = @[]
     var near: seq[(MapFilter, int)] = @[] # what the marks under the pointer mark
     var foldBin = -1
-    let drawn = mu.foldNow(st)
+    let drawn = mu.folds.foldNow(st)
     let foldShown = not drawn.isNil
     if held:
       under = mu.menuPoints
       near = mu.near
-      foldBin = mu.foldBin
+      foldBin = mu.folds.foldBin
       res.cursor = mu.menuCursor
     elif hovered and mu.drag.kind in {mdNone, mdMeasure}:
       let m = igGetIO_Nil().MousePos
@@ -2312,12 +1911,12 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       res.cursor = coordinatesText(view.mapAt(plot, v2(igGetIO_Nil().MousePos)),
         view.perPixel, units)
     let infoFor = (st.survey.revision, st.shots.revision, st.sessions.len, mu.marksRev,
-      st.mapCounts.generation, mu.stored.revision)
+      st.mapCounts.generation, mu.folds.storedRevision)
     if foldBin >= 0 and not foldShown: foldBin = -1
     if under != mu.hovered or infoFor != mu.infoFor or near != mu.near or
-        foldBin != mu.foldBin or
-        (foldShown and mu.foldFor != mu.foldStamp(st)):
-      mu.foldBin = foldBin
+        foldBin != mu.folds.foldBin or
+        (foldShown and mu.folds.foldFrameChanged(st)):
+      mu.folds.foldBin = foldBin
       # (what it says may have changed too)
       mu.hovered = under
       mu.infoFor = infoFor
@@ -2339,9 +1938,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
         mu.info[0].lines.add markedHereText(near)
       if foldBin >= 0 and not drawn.isNil:
         if mu.info.len == 0: mu.info.add PointInfo(title: drawn[].layerTitle(st.unitsOf))
-        var line = drawn[].foldText(foldBin, st.unitsOf)
-        if drawn == mu.stored.shown: line.add mu.stored.errorText(foldBin)
-        mu.info[0].lines.add line
+        mu.info[0].lines.add mu.folds.foldBinLine(drawn, foldBin, st.unitsOf)
     mu.sendHover(res)
     # A click on a source shows its record (on a receiver in a file of
     # receiver gathers, its gather; on a source of a receiver gather, the
@@ -2368,7 +1965,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       mu.drawSpreads(view, plot, ink, t, marks)
       mu.drawRuler(view, plot, lengths, ink, t, marks)
       let scale = mu.drawScaleBar(view, pos, size, fb.x, lengths, ink, t, marks)
-      mu.drawFoldLegend(st, pos, size, scale, st.unitsOf, ink, marks)
+      mu.folds.drawFoldLegend(mu.renderer.foldKey, st, pos, size, scale, st.unitsOf, ink, marks)
       mu.drawColourLegend(st, pos, ink, marks)
       if mu.hovered.len > 0:
         let said = stationTip(st, mu, mu.hovered[0])
@@ -2449,35 +2046,7 @@ proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Mark
     igSetScrollX_Float(0)
     igSetScrollY_Float(0)
     marks.markWindow("map")
-    let map = st.settings.map
-    let along = if map.foldAlong > 0: map.foldAlong else: NaN
-    let across = if map.foldAcross > 0: map.foldAcross else: NaN
-    if st.settings.map.foldStored:
-      # the stored pre-plot and difference take the survey's pre-plot fold, counted while
-      # Stored fold is on so the difference's tick can say beforehand why it is not drawn
-      let kind = st.storedKind
-      var want = FoldWant(kind: fkPreplot, on: true, maxCells: mu.foldCells)
-      if kind == fkPreplot:
-        want.split = splitOf(map.foldOffsets, map.foldOffsetClass, map.foldSectors,
-          map.foldSector)
-      mu.fold.follow(st.jobs, st.survey, want, along, across)
-      let r = mu.fold.shown
-      let plan = if mu.fold.status == fmReady and not r.isNil and r.kind == fkPreplot and
-          not r.split.drawn: r else: nil
-      let planWhy = if mu.fold.status in {fmImpossible, fmFailed}: mu.fold.reason else: ""
-      mu.diffWhy = if st.mapFold.finished: differenceWhy(st.mapFold.gridOf, plan, planWhy)
-                   else: ""
-      mu.stored.follow(st.jobs, st.mapFold, true, kind, mu.foldCells, plan, mu.fold.revision,
-        planWhy)
-      mu.storedSaid =
-        if mu.stored.failed.len > 0: mu.stored.failed
-        elif mu.stored.why.len > 0: mu.stored.why
-        elif kind != fkActual and planWhy.len > 0: planWhy
-        else: st.mapFold.status
-    else:
-      mu.fold.follow(st.jobs, st.survey, mu.foldWant(st), along, across)
-      mu.stored.follow(st.jobs, st.mapFold, false, fkActual, mu.foldCells)
-      (mu.diffWhy, mu.storedSaid) = ("", "")
+    mu.folds.follow(st)
     let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
     let layers = mapLayers(st, ink)
     mu.hits = st.filterHits
