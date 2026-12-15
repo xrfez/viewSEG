@@ -158,14 +158,17 @@ const
     # kept, the close of a file a following window let go)
     ("core/flows/plots", "core/flows/base"),
     # a vibrator plot's roles and weights kept in the project's document are written later
-    ("core/flows/plots", "core/flows/survey")]
+    ("core/flows/plots", "core/flows/survey"),
+    # Replacing a file closes unused sessions and keeps files used by analysis windows.
+    ("core/flows/files", "core/flows/base"),
+    ("core/flows/files", "core/flows/plots")]
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 101),
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
-    ("carryOver", 70), ("startCorrelate", 63), ("adoptOpened", 142),
+    ("carryOver", 70), ("adoptOpened", 142),
     ("takeOpened", 213),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("followFirstBreaks", 86), ("onFinished", 194),
@@ -192,7 +195,8 @@ const
     ("core/flows/plots.nim", "askPlot", 120),
     ("core/flows/plots.nim", "openPlot", 123),
     ("core/flows/plots.nim", "showPlot", 185),
-    ("core/flows/plots.nim", "repick", 88)]
+    ("core/flows/plots.nim", "repick", 88),
+    ("core/flows/files.nim", "startCorrelate", 63)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",
