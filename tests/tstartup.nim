@@ -52,6 +52,12 @@
 ## system's reason; one that starts says nothing. Seen to fail: with the box left out of
 ## `startNewCopy`, as it was, "the message box was not shown".
 ##
+## A crash file counts as told only when Messages has drawn the warning. A start that
+## fails at the startup project does not mark it; the first start that draws Messages
+## holds the warning; the start after that says nothing. A later session-log name does
+## not hide it. Seen to fail on the base, which never asks the rule off Windows:
+## `shown == 0 and body and held` Messages did not draw the warning.
+##
 ## Needs a display for the steps after SDL video: run under
 ## `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -677,6 +683,58 @@ proc main*() =
         "viewSEG could not be started again in the default project: the program /x did " &
         "not start (why)."
       echo "tstartup: a new copy that cannot be started: ", said
+
+    block crashToldWhenDrawn:
+      let folder = tmp / "crash-told-logs"
+      createDir(folder)
+      let crash = folder / "viewSEG-20200101-000000-9.crash"
+      writeFile(crash, "Error: unhandled exception: boom [ValueError]\n")
+      writeFile(folder / "viewSEG-20990101-000000-9.log", "a later name\n")
+      var frames = 0
+      var failed = 0
+      var early = RunOptions(persist: true, logDir: some(folder),
+        configDir: some(tmp / "crash-told-config"),
+        indexCacheDir: some(tmp / "crash-told-index"),
+        userThemeDir: some(tmp / "no-user-themes"))
+      early.onFrame = proc (f: FrameInfo) = inc frames
+      early.onFailure = proc (f: StartupFailure) = inc failed
+      let hidden = run(early.simulating({ssProject}))
+      doAssert hidden == 1 and failed == 1 and frames == 0, "project failure drew a frame"
+      doAssert fileExists(crash), "project failure removed the crash file"
+      doAssert not fileExists(crash.changeFileExt(".seen.crash")),
+        "project failure marked the crash seen"
+      var body = false
+      var held = false
+      proc look(f: FrameInfo) =
+        if f.markNames("messages").len > 0: body = true
+        for e in f.core.log:
+          if "earlier run" in e.text and crash in e.text: held = true
+        if (body and held) or f.index >= 5: f.stop()
+      let shown = run(RunOptions(persist: true, maxFrames: 8, logDir: some(folder),
+        configDir: some(tmp / "crash-told-config2"),
+        indexCacheDir: some(tmp / "crash-told-index2"),
+        userThemeDir: some(tmp / "no-user-themes"), onFrame: look))
+      doAssert shown == 0 and body and held, "Messages did not draw the warning"
+      doAssert fileExists(crash.changeFileExt(".seen.crash")), "warning not marked seen"
+      doAssert not fileExists(crash), "crash file kept after it was drawn"
+      var again = false
+      proc lookAgain(f: FrameInfo) =
+        if f.markNames("messages").len > 0:
+          for e in f.core.log:
+            if "earlier run" in e.text or "without a message" in e.text: again = true
+        if f.index >= 2: f.stop()
+      let quiet = run(RunOptions(persist: true, maxFrames: 4, logDir: some(folder),
+        configDir: some(tmp / "crash-told-config3"),
+        indexCacheDir: some(tmp / "crash-told-index3"),
+        userThemeDir: some(tmp / "no-user-themes"), onFrame: lookAgain))
+      doAssert quiet == 0 and not again, "warning repeated after Messages drew it"
+      var leftover = false
+      for kind, path in walkDir(folder):
+        if kind == pcFile and path.extractFilename.endsWith(".crash") and
+            not path.extractFilename.endsWith(".seen.crash"):
+          leftover = true
+      doAssert not leftover, "this run left a crash file"
+      echo "tstartup: a crash is told when Messages draws it, and not before"
 
     block realFailure:
       # Last: SDL keeps its own copy of the environment once it has read it.
