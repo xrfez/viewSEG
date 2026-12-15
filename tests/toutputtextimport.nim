@@ -4,7 +4,9 @@
 ## header in EBCDIC and in ASCII, the start of a SEG-Y file, a file over the
 ## limit and a file that is not text.
 ##
-## Seen to fail: with the cut left out, "a long line was not cut"; with the
+## Seen to fail: with the Unicode blank-line check changed to isEmptyOrWhitespace, a text
+## ending in an em-space line loses the checkmark card. With the cut left out,
+## "a long line was not cut"; with the
 ## drop count wrong, the note said "4 lines after line 38"; with the EBCDIC
 ## header read as plain text, "the EBCDIC header was refused".
 
@@ -31,6 +33,12 @@ proc main*() =
     doAssert back[0] == "C1 text"
     doAssert got.note == "3 lines were longer than 80 characters and were cut; " &
       "5 lines after line 38 were dropped.", got.note
+
+  block unicodeBlankLastLine:
+    let text = "C 1 text\n\xE2\x80\x83"
+    let got = importHeader(text, text.len)
+    doAssert got.ok, got.why
+    doAssert "?" notin got.text, got.text
 
   block singular:
     let text = repeat('y', 81) & "\nok\n"

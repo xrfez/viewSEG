@@ -448,7 +448,7 @@ func filtersHiding*(list: FileList; nameFilter: string; sweep: SweepFilter): Hid
   ## Which filters are in force and each hide at least one row the Signature files tick would
   ## show. Each is judged on its own: another filter hiding the same row does not drop it. A
   ## number below 0 is all. An empty name filter is not in force.
-  let nameOn = not nameFilter.isEmptyOrWhitespace
+  let nameOn = unicode.strip(nameFilter).len > 0
   let ctlOn = sweep.controller >= 0
   let vibOn = sweep.vibrator >= 0
   if not nameOn and not ctlOn and not vibOn: return

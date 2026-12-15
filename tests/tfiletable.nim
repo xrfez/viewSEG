@@ -11,7 +11,8 @@
 ## rows so followed are those made from scratch, whatever the changes; and
 ## the chosen file's row is found once, not every frame.
 ##
-## Seen to fail: with the shot gather ranked before the continuous one in the Kind sort
+## Seen to fail: with isEmptyOrWhitespace treating U+00A0 as a blank filter,
+## the footer says name "". With the shot gather ranked before the continuous one in the Kind sort
 ## (`kindColumn` found the rows differing); with a multiplexed file's cell left empty, "?"
 ## expected; with the sort's closure naming `list` (it held a copy of
 ## every entry), `noAllocationPerFile` counted 40 013 allocations for 20 000
@@ -25,7 +26,7 @@
 ##
 ## Runs alone: it compares the time of a merge with that of a sort.
 
-import std/[algorithm, monotimes, random, times]
+import std/[algorithm, monotimes, random, strutils, times]
 import viewSEG/core/[filelist, recordingkind]
 import viewSEG/view/filetable
 
@@ -45,6 +46,11 @@ var f = FileList(gen: 1, revision: 1)
 proc main*() =
   f.merge([entry("Shot1.sgd", fkSegd, 300, 3), entry("shot2.sgy", fkSegy, 100, 1),
     entry("shot10.sgd", fkSegd, 100, 2), entry("shot11.sg2", fkSeg2, 900, 2)])
+
+  block noBreakSpaceIsNoFilter:
+    let hiding = filtersHiding(f, "\xC2\xA0", SweepFilter())
+    let footer = filtersShownWords(4, 0, 0, 4, true, "\xC2\xA0", hiding, -1, -1)
+    doAssert "name \"\"" notin footer, footer
 
   block naturalOrderFirst:
     var t: FileTable
