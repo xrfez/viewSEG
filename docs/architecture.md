@@ -999,9 +999,10 @@ scope. The per-file result contains sparse 64-bit bin counts and diagnostics.
 `shotmodel` holds the plain values (the column map, roles, a typed `Shot`, problems) and the
 text of a typed field. `cellnumbers` reads a cell's number with guards (whole numbers, floats,
 seconds as exact microseconds, the missing-value words) and converts GPS to UTC microseconds.
+`fieldscan` bounds the fields of a line (quotes, delimiters) and decodes a field's slice.
 `timeguess` infers a time column's form from sampled cells (the date-time pattern they share, and
 whether plain numbers read as GPS or Unix seconds or microseconds).
-`core/shotlog` re-exports every public name of the three, so importers name what they always did, and
+`core/shotlog` re-exports every public name of the modules, so importers name what they always did, and
 keeps `ShotLog` itself, its edits, round trip and typed rows.
 
 **A shot log's shots** (`core/shotmap`) are a survey layer of their own (`loShotLog`, sources only,

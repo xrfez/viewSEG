@@ -20,7 +20,7 @@
 
 import std/[algorithm, hashes, math, options, strutils, tables]
 import parseSEG
-import shotlog/[cellnumbers, shotmodel, timeguess]
+import shotlog/[cellnumbers, fieldscan, shotmodel, timeguess]
 
 export ProblemCap, DefaultSentinels, Delimiter, ColumnRole, TimeClock, LengthUnit, ProblemKind,
   TimeSplit, ShotProblem, ProblemList, ShotLogMap, Shot, DroppedRow, VerbatimCell, ShotView,
@@ -105,78 +105,6 @@ func doyToMonthDay(year, doy: int): tuple[ok: bool; month, day: int] =
   var month = 1
   while month <= 12 and doy > cum[month]: inc month
   (true, month, doy - cum[month - 1])
-
-func fitsOffset(v: int): bool {.inline.} =
-  v >= 0 and v <= high(int32)
-
-func delimChar(d: Delimiter): char =
-  case d
-  of dlComma: ','
-  of dlTab: '\t'
-  of dlSemicolon: ';'
-  of dlSpaces: ' '
-
-func closeQuote(text: string; open, stop: int): int =
-  ## Index just after the quote that closes the one at `open`, or `stop`.
-  result = open + 1
-  while result < stop:
-    if text[result] == '"':
-      if result + 1 < stop and text[result + 1] == '"':
-        result += 2
-      else:
-        inc result
-        return
-    else:
-      inc result
-
-proc scanFields(text: string; start, stop: int; d: Delimiter; starts,
-    stops: var seq[int32]) =
-  ## Field bounds in `text[start ..< stop]`, quotes included. A run of
-  ## spaces is one delimiter; a comma, tab or semicolon is one each, so an
-  ## empty field is kept.
-  if start >= stop: return
-  if d == dlSpaces:
-    var i = start
-    while i < stop and text[i] == ' ': inc i
-    while i < stop:
-      let fs = i
-      if text[i] == '"':
-        i = closeQuote(text, i, stop)
-      else:
-        while i < stop and text[i] != ' ': inc i
-      if not fitsOffset(fs) or not fitsOffset(i): return
-      starts.add int32(fs)
-      stops.add int32(i)
-      while i < stop and text[i] == ' ': inc i
-  else:
-    let ch = delimChar(d)
-    var i = start
-    while true:
-      let fs = i
-      if i < stop and text[i] == '"':
-        i = closeQuote(text, i, stop)
-      else:
-        while i < stop and text[i] != ch: inc i
-      if not fitsOffset(fs) or not fitsOffset(i): return
-      starts.add int32(fs)
-      stops.add int32(i)
-      if i < stop and text[i] == ch: inc i
-      else: break
-
-proc unquoteRange(text: string; a, b: int): string =
-  if b - a >= 2 and text[a] == '"' and text[b - 1] == '"':
-    result = newStringOfCap(b - a - 2)
-    var i = a + 1
-    let last = b - 1
-    while i < last:
-      if text[i] == '"' and i + 1 < last and text[i + 1] == '"':
-        result.add '"'
-        i += 2
-      else:
-        result.add text[i]
-        inc i
-  elif b > a:
-    result = text.substr(a, b - 1)
 
 func cellKey(row, col: int): int64 {.inline.} =
   (int64(row) shl 32) or (int64(uint32(col)))
