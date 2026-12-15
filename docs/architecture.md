@@ -248,7 +248,8 @@ a declaration between `const`, `let` and `var`, or changing `proc` to `func` or 
 versa, fails the check.
 
 Every item removed from a source has one unchanged arrival among that source's
-destinations, or is named. Limits:
+destinations, or is named. For an item without a name, `removed` shows its first
+code line, source file and line number.
 
 - An item a destination already had is not compared.
   `git diff --numstat BASE -- <destination>` covers that file: a deletion count

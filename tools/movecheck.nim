@@ -25,7 +25,8 @@
 ## removed-unmatched and keyword-changed.
 ##
 ## Every item removed from a source has one unchanged arrival among that
-## source's destinations, or is named.
+## source's destinations, or is named. For an item without a name, `removed`
+## shows its first code line, source file and line number.
 ##
 ## - An item a destination already had is not compared.
 ##   `git diff --numstat BASE -- <destination>` covers that file: a deletion
@@ -92,6 +93,8 @@ type
     callees*: seq[string] ## other top-level routines the body mentions, in order
     text*: string         ## source, leading comments included; no section keyword or edge blanks
     forward*: bool        ## a routine with no body
+    codeLine: int
+    codeHead: string
 
   StrMode = enum
     smNone, smPlain, smTriple, smRaw, smChar
@@ -408,6 +411,8 @@ proc makeItem(lines: seq[string], first, start, last: int, section: string): Ite
     result = Item(kind: head.kind, name: head.name, exported: head.exported,
       firstLine: first + 1, lastLine: last + 1, text: joinLines(lines, first, last))
   result.text = withoutEdgeBlanks(result.text)
+  result.codeLine = start + 1
+  result.codeHead = lines[start]
   finish(result)
 
 const contWords = ["of", "else", "elif", "except", "finally", "and", "or", "xor",
@@ -655,7 +660,7 @@ type
     ## item that no removed item matched, headed `new` or `surplus copy of`.
     ## A surplus copy is printed under its own heading and does not fail.
     ## `keywords` names each matched declaration whose keyword changed.
-    removed*: seq[string]
+    removed*: seq[string] ## removal diagnostics, with source code and line for nameless items
     stayed*: seq[string]
     added*: seq[string] ## unmatched additions, including any surplus copies
     hasSurplus*: bool ## an unmatched addition duplicates an eligible move; printed, not a failure
@@ -1036,11 +1041,16 @@ proc matchMoves(removals: var seq[Removal], added: var seq[Added],
       r.candidates.add r.byName
       assign(i, removals, added)
 
+func removalLabel(r: Removal): string =
+  if r.item.name.len == 0:
+    result = r.item.codeHead & " (" & r.path & ") line " & $r.item.codeLine
+  else:
+    result = r.item.name & " (" & r.path & ")"
+
 proc reportMoves(report: var CheckResult, removals: seq[Removal], added: seq[Added]) =
   for r in removals:
     if r.partner < 0:
-      report.removed.add "removed " & r.item.name & " (" & r.path &
-        ") has no added item in a new file"
+      report.removed.add "removed " & removalLabel(r) & " has no added item in a new file"
     else:
       let ad = added[r.partner]
       noteKeyword(report, r.item, ad.item, ad.path)
@@ -1048,8 +1058,8 @@ proc reportMoves(report: var CheckResult, removals: seq[Removal], added: seq[Add
         inc report.nMoved
       elif ad.item.kind == r.item.kind:
         let diff = firstDiff(r.want, ad.item.text)
-        report.removed.add "removed " & r.item.name & " (" & r.path &
-          ") differs from " & ad.item.name & " (" & ad.path &
+        report.removed.add "removed " & removalLabel(r) &
+          " differs from " & ad.item.name & " (" & ad.path &
           ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
 
 proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckResult =

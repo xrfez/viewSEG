@@ -131,7 +131,8 @@ viewSEG is released often. Later:
   receiver-position QC and map filters that clients can read through the bridge on Linux and
   macOS before the desktop program starts.
 - [Architecture](docs/architecture.md), including [job row reduction](docs/architecture.md#job-row-reduction),
-  [checking code moves](docs/architecture.md#checking-code-moves) and [building](docs/building.md)
+  [checking that moved code is unchanged](docs/architecture.md#checking-code-moves), and
+  [building](docs/building.md)
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
   spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).
 

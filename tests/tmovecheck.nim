@@ -58,6 +58,8 @@
 ## With substitutions not applied, `sub_with_split` failed: `code == 0` 1,
 ## removed alpha (one.nim) differs from alpha (a.nim) at line 1:
 ## proc alpha() = echo b.left / proc alpha() = echo c.left.
+## With nameless removals printed by name, `nameless_removals_show_code`
+## failed with two identical `removed  (one.nim)` diagnostics.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -720,6 +722,29 @@ proc main*() =
     doAssert got.nMoved == 1, $got.nMoved
     let (output, code) = runCheck(repo, splitMap)
     doAssert code == 1, $code & "\n" & output
+
+  block nameless_removals_show_code:
+    let source = """
+
+# Access for the state calls.
+privateAccess(AppState)
+privateAccess(
+  ProjectState)
+proc alpha() = discard
+"""
+    let repo = filesRepo({"one.nim": source}, {"one.nim": "", "a.nim": ""})
+    let map = "file one.nim -> a.nim\n"
+    let expected = @[
+      "removed privateAccess(AppState) (one.nim) line 3 has no added item in a new file",
+      "removed privateAccess( (one.nim) line 4 has no added item in a new file",
+      "removed alpha (one.nim) has no added item in a new file"]
+    let (output, code) = runCheck(repo, map)
+    doAssert code == 1, $code & "\n" & output
+    doAssert output.splitLines.filterIt(it.startsWith("removed ")) == expected, output
+    writeFile(repo / "a.nim", "privateAccess(PlotState)\n")
+    let got = checkMove(repo, "HEAD", "", map)
+    doAssert got.removed[0].startsWith("removed privateAccess(AppState) (one.nim) line 3 differs"),
+      got.removed.join("\n")
 
   block sub_with_split:
     let alpha = "proc alpha() = echo b.left\n"
