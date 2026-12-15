@@ -169,7 +169,8 @@ func isMissing*(cell: openArray[char]; sentText: openArray[string];
 proc parseWhole*(s: openArray[char]; decimalComma = false): tuple[ok: bool; value: int64] =
   ## The whole number in `s` (blanks and a sign allowed; a fraction of zeros only is
   ## dropped), or not ok when `s` is blank, has a nonzero fraction or any other
-  ## character, or does not fit in an `int64`.
+  ## character, or lies outside `-high(int64) .. high(int64)` (`low(int64)` itself is not ok:
+  ## the magnitude is gathered first).
   let span = trimSpan(s)
   var i = span.a
   let n = span.b
