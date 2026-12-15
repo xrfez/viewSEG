@@ -98,7 +98,11 @@ proc onCreateWindow(vp: ptr ImGuiViewport) {.cdecl.} =
 
 proc installFrames*(mainWindow: ptr SDL_Window) =
   ## Wraps the backend's window creation. Call once, after
-  ## `ImGui_ImplSDL3_InitForOpenGL`.
+  ## `ImGui_ImplSDL3_InitForOpenGL` and before any viewport window is made:
+  ## the backend's start opens none, and Dear ImGui reads this flag when a
+  ## window's viewport is updated. Detached panels get a system frame. Dear
+  ## ImGui keeps transient windows frameless.
+  igGetIO_Nil().ConfigViewportsNoDecoration = false
   mainWindowId = SDL_GetWindowID(mainWindow)
   version = windowsVersion()
   let pio = igGetPlatformIO_Nil()
