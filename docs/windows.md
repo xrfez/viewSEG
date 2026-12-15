@@ -99,7 +99,8 @@ one redirected to a file, stays open. A console build keeps its standard error t
 
 Only the runtime writes to the file, when it reports an unhandled exception, a
 fault it catches or a failure to allocate memory. A normal exit removes the file.
-The next start removes empty files left by interrupted runs.
+At startup viewSEG removes empty files left by interrupted runs and keeps the five
+newest nonempty crash files, ordered by filename.
 
 ### The first window
 

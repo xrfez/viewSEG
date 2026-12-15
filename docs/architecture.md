@@ -1529,7 +1529,8 @@ The UI thread only hands text over.
 - **Windows crash file.** Before the window opens, `core/crashlogs` gives
   `platform/crashfile` the session log path with a `.crash` extension. It reopens
   an absent standard error stream for the runtime. A normal return closes and removes
-  the file. Startup clears abandoned empty files. See [Windows](windows.md#crash-files).
+  the file. Startup clears abandoned empty files
+  and keeps the newest five nonempty files in session name order. See [Windows](windows.md#crash-files).
 
 - **Session log.** One file per run in the log folder (`platform/paths.logDir`), named
   `viewSEG-<start time>-<process id>.log` (`core/persist`); the newest 20 are kept. Every
