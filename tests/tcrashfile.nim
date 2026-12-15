@@ -24,6 +24,10 @@
 ## installed after a normal return (exit 10). Arming with no handle installed
 ## them anyway ("failed open changed the runtime hooks"); arming twice was not
 ## refused ("armed twice").
+## Without the crash dump (platform/crashdump.nim) a fault left no `.dmp`
+## ("no dump"). Writing the dump without its exception (as for an abort)
+## failed the dump reader on every fault; asking for the whole memory failed
+## its size bound.
 ## Without the main thread's note of its exception, a signal handler called
 ## directly during a nil store, as MinGW-w64's start-up code does, said
 ## "translated: Fault: signal SIGSEGV raised". Without the note's checksum a
@@ -67,7 +71,9 @@ const
   StackReserveWrite = " in the thread's stack reserve (exception 0xC0000005) at 0x"
     ## a worker's stack overflow as real Windows reports it (no guard page left)
 
-const EndsWithin = 5_000'i32 ## ms a child has to end by itself, else the test ends it
+const EndsWithin = 20_000'i32
+  ## ms a child has to end by itself, else the test ends it: a dump under wine
+  ## takes a few seconds
 
 type
   Child = object
@@ -368,6 +374,65 @@ when defined(windows) and not defined(console):
     doAssert result.len > 0 and " image base 0x" in result and
       (result.endsWith(" thread " & result.split(' ')[^1])), "no whole line: " & text
 
+  proc le(data: string; at, size: int): uint64 =
+    ## The little-endian number of `size` bytes at `at` in a dump.
+    doAssert at >= 0 and at + size <= data.len, "dump cut short at " & $at
+    result = 0
+    for i in countdown(size - 1, 0): result = (result shl 8) or uint64(data[at + i])
+
+  proc checkDump(path, mode, line: string) =
+    ## What a dump reader needs, by the minidump format: the header, a stream
+    ## directory inside the file, a thread list holding the thread the fault's
+    ## `line` names with a stack, and the exception the line names on that
+    ## thread (none for a signal without one). The dump is then removed, so
+    ## the next run of the same session is checked on its own.
+    const
+      ThreadListStream = 3
+      ExceptionStream = 6
+      Memory64ListStream = 9 # only a dump of the whole memory has it
+    doAssert fileExists(path), mode & ": no dump"
+    let data = readFile(path)
+    removeFile(path)
+    let overflow = line.startsWith("Fault: stack overflow")
+    # Small: stacks, not memory. An overflowed stack is whole (16 MiB reserved).
+    let bound = (if overflow: 24 else: 8) * 1024 * 1024
+    doAssert data.len in 1024 .. bound, mode & ": dump of " & $data.len & " bytes"
+    doAssert le(data, 0, 4) == 0x504D444D'u64 and (le(data, 4, 4) and 0xFFFF) == 0xA793,
+      mode & ": not a minidump"
+    let thread = uint64(parseInt(line.split(' ')[^1]))
+    let code =
+      if " (exception 0x" in line: fromHex[uint64](line.split(" (exception 0x")[1][0 .. 7])
+      else: 0'u64
+    let streams = int(le(data, 8, 4))
+    let directory = int(le(data, 12, 4))
+    var threads, exceptionThread, exceptionCode = 0'u64
+    var stacked = false
+    for i in 0 ..< streams:
+      let entry = directory + 12 * i
+      let (kind, size, at) = (le(data, entry, 4), int(le(data, entry + 4, 4)),
+        int(le(data, entry + 8, 4)))
+      doAssert at + size <= data.len, mode & ": stream past the end"
+      case kind
+      of ThreadListStream:
+        threads = le(data, at, 4)
+        for t in 0 ..< int(threads):
+          let record = at + 4 + 48 * t # MINIDUMP_THREAD
+          let (stackSize, stackAt) = (int(le(data, record + 32, 4)), int(le(data, record + 36, 4)))
+          doAssert stackAt + stackSize <= data.len, mode & ": stack past the end"
+          if le(data, record, 4) == thread: stacked = stackSize > 0
+      of ExceptionStream:
+        exceptionThread = le(data, at, 4)
+        exceptionCode = le(data, at + 8, 4)
+      of Memory64ListStream:
+        doAssert false, mode & ": the whole memory was dumped"
+      else:
+        discard
+    # Wine 8.0 leaves out a thread whose whole stack overflowed (the danger build's).
+    doAssert stacked or overflow, mode & ": no stack of thread " & $thread & " in " & $threads
+    doAssert threads >= (if ", worker thread " in line: 2'u64 else: 1'u64), mode & ": threads"
+    doAssert exceptionCode == code and exceptionThread == (if code == 0: 0'u64 else: thread),
+      mode & ": exception " & exceptionCode.toHex & " on " & $exceptionThread
+
   proc checkExit(mode, path, expected: string; code: int; said = "") =
     ## Checks one run of `mode`, whose crash file is `path`. A desktop- run has
     ## no standard error and must leave its words in that file; any other run
@@ -383,6 +448,7 @@ when defined(windows) and not defined(console):
       # Under wine the table is shared and the line names the signal.
       doAssert code == 3, mode & ": exit " & $code
       doAssert "Fault: " notin text, mode & ": " & text
+      doAssert not fileExists(path.changeFileExt("dmp")), mode & ": a dump without a line"
     elif expected.len > 0:
       if base in ByNim:
         doAssert code == 1, "unexpected exit for " & mode & " " & $code
@@ -399,9 +465,13 @@ when defined(windows) and not defined(console):
         doAssert (", worker thread " in line) == worker, mode & ": " & line
         if line.startsWith("Fault: stack overflow"):
           doAssert StackOverflowCode in line or StackReserveWrite in line, mode & ": " & line
+        checkDump(path.changeFileExt("dmp"), mode, line)
+      else:
+        doAssert not fileExists(path.changeFileExt("dmp")), mode & ": a dump without a line"
     else:
       doAssert code == 0, mode & " child failed " & $code
       doAssert not fileExists(path), "crash file after a clean exit"
+      doAssert not fileExists(path.changeFileExt("dmp")), "dump after a clean exit"
 
   proc checkHeld(dir: string) =
     ## A fault in the handlers while the run returns normally: the file keeps
@@ -409,12 +479,15 @@ when defined(windows) and not defined(console):
     let session = dir / "quitfault.log"
     let code = launch("quitfault", session)
     doAssert code notin [0, 7, 8, 9], "quitfault: exit " & $code
-    doAssert NilStore in lineOf(readFile(session.changeFileExt("crash")))
+    let line = lineOf(readFile(session.changeFileExt("crash")))
+    doAssert NilStore in line
+    checkDump(session.changeFileExt("dmp"), "quitfault", line)
     let nested = dir / "nested.log"
     doAssert launch("nested", nested) != 0, "nested exited 0"
     let text = readFile(nested.changeFileExt("crash"))
     doAssert text.count("Fault: ") == 1, "nested: " & $text.count("Fault: ") & " lines"
     doAssert NilStore in lineOf(text) and text.endsWith("\n"), "nested: " & text
+    checkDump(nested.changeFileExt("dmp"), "nested", lineOf(text))
 
   proc checkLate(dir: string) =
     ## Faults after the crash file was closed: nothing written, the program
@@ -422,6 +495,7 @@ when defined(windows) and not defined(console):
     let late = dir / "latefault.log"
     doAssert launch("latefault", late) notin [0, 10], "latefault"
     doAssert not fileExists(late.changeFileExt("crash")), "crash file after the close"
+    doAssert not fileExists(late.changeFileExt("dmp")), "latefault: dump after the close"
     doAssert readFile(late.changeFileExt("other")).len == 0, "latefault: other file"
     let filtered = dir / "latefilter.log"
     let said = runChild(@["latefilter", filtered])
@@ -447,8 +521,8 @@ when defined(windows) and not defined(console):
       let line = lineOf(readFile(sub / "viewSEG-20261215-000001-1.crash"))
       let notes = startCrashLog(sub / "viewSEG-20261215-000002-2.log", noRedirect)
       finishCrashLog()
-      doAssert notes.len == 1 and notes[0].text.endsWith(" — " & line & after),
-        mode & ": " & $notes
+      doAssert notes.len == 1 and notes[0].text.endsWith(" — " & line & after &
+        " Crash dump: " & sub / "viewSEG-20261215-000001-1.dmp"), mode & ": " & $notes
 
 proc child(mode, session: string) =
   if mode == "hang": # a child that never ends: the test ends it after EndsWithin ms
