@@ -125,8 +125,10 @@ the map is in.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written.
-Plot and vibrator reads that call parseSEG's map readers stay in `core/stateplots.nim`:
-`core/reads/` is scanned as UI-thread code, and that scan forbids those calls.
+Plot and vibrator reads that call parseSEG's map readers are in `core/flows/plots.nim` and
+`core/stateplots.nim`, not in `core/reads/`: `core/reads/` and `core/flows/` are scanned as
+UI-thread code, and that scan forbids those calls but the ones it lists (`MapReadsOnUi` in
+`tests/tfilesystem.nim`: the `traceKeys` of `core/flows/plots.nim`).
 `core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
 
 `core/references.nim` is the reference archive's file and index code. Its values (the index
@@ -230,8 +232,11 @@ which it imports. A panel's tiles are asked of its reader when its view, samples
 change (`requestView`, `refetch`, `resample`, `reorder`), and the pages around its record when
 what they show changed (`refreshAround`). The FFT windows are asked of the spectrum reader,
 opened, shown, followed, closed and answered (`openSpectrum` to `takeSpectrum`); the live one
-follows the main panel (`followLive`). `core/state` imports it as `flowPlots` and passes on only
-`panel` and `session`, the lookups a window already named.
+follows the main panel (`followLive`). It also holds the analysis windows' reads (`plots`,
+`findPlot`, `plotsWaiting`) and their file reference and vibrator words (`hasFileReference`,
+`vibReferencePlace`, `vibRefWords`, `vibratorOf`, `vibProfileOf`). `core/state` imports it as
+`flowPlots` and passes on only the names a window, remote or view already named: `panel`,
+`session` and those reads and words.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it

@@ -7,20 +7,29 @@
 ## (`openSpectrum`, `showSpectrum`, `followSpectrum`, `closeSpectrum`), their answers taken
 ## (`takeSpectrum`); the live one follows the main panel (`followLive`). A panel and an open
 ## file are found by id (`panel`, `session`), which raise `KeyError` when there is none.
-## No routine here reads a file; the spectrum reader and the panels' readers do, on their
+## And the analysis windows (New plot) as the windows read them: the list and a window by id
+## (`plots`, `findPlot`), what waits for an answer (`analysisQueued`, `plotsWaiting`), a
+## window's traces named (`traceNames`); the file reference of a record and the words said of
+## it (`hasFileReference`, `fileReferenceName`, `vibReferencePlace`, `vibRefWords`), and a
+## vibrator's identity, profile and converter (`vibTopKey`, `vibratorOf`, `vibProfileOf`,
+## `vibConverter`). Those read the trace identification codes and sample intervals of a few
+## traces from the file's map on this thread (`traceKeys`, listed in tests/tfilesystem.nim);
+## nothing else here reads a file: the spectrum reader and the panels' readers do, on their
 ## threads.
 
-import std/[algorithm, hashes, importutils, math, sequtils, sets, tables, times]
+import std/[algorithm, hashes, importutils, math, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import ../[appstate, breaknorm, command, correlateread, edits, firstbreaks, inbox, jobs, log,
-  mapstate, panels, pathlist, reader, selection, session, settings, spectra, spectrumreader,
-  stationmoves, tiles, tracerules, zoom]
+import ../[analysis, analysisreader, appstate, breaknorm, command, correlateread, edits,
+  firstbreaks, inbox, jobs, log, mapstate, panels, pathlist, project, reader, references, selection,
+  session, settings, signatures, spectra, spectrumreader, stationmoves, tiles, traceids, tracerules,
+  vibjudge, vibprofile, zoom]
 import ../app/messagefile
-from ../reads/files import editsAt, effectiveKey, keyOf, recordText, shownTraces, traceKilled,
-  traceRules
+from ../reads/files import chosenReference, editsAt, effectiveKey, gatherOf, keyOf, pilotOfRecord,
+  recordText, reversedOwnOrRule, shownTraces, traceKilled, traceRules
 from ../reads/panels import findSpectrum, gatherKind, shownBreaks, slowDrive, viewOfPanel
-from ../reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, sameFollow,
-  shiftsOfTraces, spanOf, spectrumFilters, spread
+from ../reads/settings import hasVibProfileInEffect, vibProfileInEffect
+from ../reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, pilotKeyOf,
+  sameFollow, shiftsOfTraces, spanOf, spectrumFilters, spread
 import base
 
 privateAccess(AppState)
@@ -670,3 +679,407 @@ proc stampSpectrum*(state: var AppState; w, k, i: int) =
   sw.pickOrder = p.orderGen
   sw.pickSource = p.sourceGen
   sw.pickShown = p.shown.len
+
+
+func plotsUse*(state: AppState; file: SessionId): bool
+
+const MaxVibratorTraces* = 16
+  ## traces a vibrator signature is opened on at most: those its roles
+  ## choose from
+
+const MaxPlotTraces* = 256
+  ## traces a spectrogram averages at most (more chosen are taken evenly);
+  ## a curve view draws the first `MaxAnalysisCurves`
+
+func plots*(state: AppState): lent seq[AnalysisWindow] {.inline.} =
+  ## The analysis windows, in the order opened.
+  state.plots
+
+func findPlot*(state: AppState; id: int): int =
+  ## The index in `plots` of window `id`; -1 when there is none.
+  for i, w in state.plots:
+    if w.id == id: return i
+  -1
+
+func selectedIn*(state: AppState; i: int): int =
+  ## How many of the selected traces are of open file `sessions[i]`; 0 for
+  ## none, or no such file.
+  result = 0
+  if i in 0 ..< state.sessions.len:
+    let s = state.sessions[i]
+    for t in state.selection.selected:
+      if t in s: inc result
+
+proc traceNames*(state: AppState; w: AnalysisWindow): seq[string] =
+  ## Window `w`'s traces as the curves call them ("trace 12": its place in
+  ## its file), in its order; "trace ?" for one whose file is not open.
+  for t in w.traces:
+    let i = state.findTrace(t)
+    result.add(if i >= 0: "trace " & $(t - state.sessions[i].base + 1) else: "trace ?")
+
+func analysisQueued*(state: AppState): int =
+  ## Analysis requests waiting to be served (not the one under way). Quick
+  ## selection changes must not leave a pile: the latest of a window wins.
+  if state.analysisReader.isNil: 0 else: state.analysisReader.queued
+
+func plotsWaiting*(state: AppState): seq[string] =
+  ## The windows whose numbers are on their way, by title.
+  for w in state.plots:
+    if w.waiting: result.add w.title
+
+func plotsUse*(state: AppState; file: SessionId): bool =
+  ## Whether an analysis window is of traces of open file `file`: then
+  ## showing another file in the plot keeps it open.
+  let i = state.findSession(file)
+  if i < 0: return false
+  let s = state.sessions[i]
+  for w in state.plots:
+    if w.traces.len > 0 and w.traces[0] in s: return true
+  false
+
+proc analysisReaderFor*(state: var AppState; path: string): lent AnalysisReader =
+  ## The analysis reader, started when first needed; one stuck in a drive
+  ## that does not answer is left to end on its own when `path` is another
+  ## file.
+  if not state.analysisReader.isNil and state.analysisReader.silentFor >= StallAfter and
+      state.analysisReader.readingPath != path:
+    state.analysisReader.leave()
+    state.leftAnalysisReaders.add move state.analysisReader
+  if state.analysisReader.isNil:
+    state.analysisReader = newAnalysisReader(state.inbox.poster, state.jobs.holdRelease)
+  state.analysisReader
+
+const SweepTraceCode* = 6'i16 ## SEG-Y's trace identification code of a sweep: a pilot
+
+proc traceDtMs(s: Session; index: int): float64 =
+  ## The sample interval of trace `index`, in ms; 0 when it has none.
+  if s.filePtr == nil or index notin 0 ..< s.filePtr[].len: return 0
+  let k = s.filePtr[].traceKeys(index)
+  let us = if k.intervalUs > 0 and k.intervalUs < Inf: k.intervalUs
+           else: s.filePtr[].sampleIntervalUs(index)
+  if us > 0 and us < Inf: us / 1000 else: 0
+
+proc keptIntervalMs*(s: Session; traces, killed: openArray[int]): float64 =
+  ## The sample interval, in ms, of the first trace the analysis reader
+  ## would keep: not killed, not dead, with an interval. 0 when it would
+  ## keep none. The interval gate uses this, not `traces[0]`.
+  if s.filePtr == nil: return 0
+  let f = s.filePtr
+  for t in traces:
+    if t in 0 ..< f[].len and t notin killed and f[].traceKeys(t).status != tsDead:
+      let dt = traceDtMs(s, t)
+      if dt > 0: return dt
+  0.0
+
+const
+  MaxCodeScan* = 64 ## traces of a record whose identification codes are read on the UI thread
+  NoFileReference* = "This record has no trace with trace identification code 21 " &
+    "(the vibrator reference)."
+
+proc vibRefWords*(state: AppState; w: AnalysisWindow): string
+
+func fileReferenceName*(words: string): string =
+  ## What a window calls the record's own reference when it is drawn: "This record's recorded
+  ## reference" or "This record's aux reference", from `words` (`vibRefWords`).
+  "This record's " & words[4 .. ^1]
+
+proc fileReferencePlace*(s: Session; g: int): int =
+  ## The place, among the auxiliary traces of gather `g`, of its trace with the
+  ## vibrator reference code (counted from 1); 0 when it has none.
+  if g notin 0 ..< s.gathers.len or s.filePtr == nil: return 0
+  var aux = 0
+  let span = s.gathers[g].traces
+  for t in span.a .. min(span.b, span.a + MaxCodeScan - 1): # the first traces only
+    if t in 0 ..< s.filePtr[].len and not isSeismic(s.filePtr[].index, t):
+      inc aux
+      if s.filePtr[].traceKeys(t).traceCode == VibReferenceCode: return aux
+
+proc fileReferenceRule(s: Session; g: int; name: string): PilotRule =
+  ## The rule that takes the record's vibrator reference trace whole; `trace` 0 when
+  ## the record has none.
+  PilotRule(name: name, aux: true, trace: fileReferencePlace(s, g),
+    startMs: 0, spanMs: 1e9)
+
+proc hasFileReference*(state: AppState; w: int): bool =
+  ## Whether window `plots[w]`'s record has a trace with the vibrator reference code (found
+  ## when the window last asked, not at every frame).
+  state.plots[w].fileRef
+
+proc vibReferencePlace*(state: AppState; w: int): int =
+  ## The place, among window `plots[w]`'s traces, of the one with the vibrator
+  ## reference code; -1 when none has it.
+  template pw: untyped = state.plots[w]
+  result = -1
+  if pw.traces.len == 0: return
+  let i = state.findTrace(pw.traces[0])
+  if i < 0 or state.sessions[i].filePtr == nil: return
+  let s = state.sessions[i]
+  for n, t in pw.traces:
+    let local = t - s.base
+    if result < 0 and local in 0 ..< s.filePtr[].len and
+        s.filePtr[].traceKeys(local).traceCode == VibReferenceCode: result = n
+
+proc pilotFollowKey*(state: AppState; w: int): string =
+  ## "" unless window `plots[w]` is a correlation (or an envelope) against the chosen
+  ## pilot of the record; else its trace and what changes it: a reversal, a kill, its
+  ## own filter.
+  template pw: untyped = state.plots[w]
+  if pw.view notin {avCorrelation, avEnvelope} or pw.traces.len == 0: return ""
+  var rule = PilotRule()
+  if pw.params.fileReference: rule.trace = -1 # the record's own
+  else:
+    if state.chosenRef.len == 0 or not state.refsLoaded: return ""
+    let at = state.refs.findId(state.chosenRef)
+    if at < 0 or not state.refs.entries[at].isPilot: return ""
+    rule = pilotRuleOf(state.refs.entries[at])
+  let i = state.findTrace(pw.traces[0])
+  if i < 0: return ""
+  let s = state.sessions[i]
+  let e = state.editsAt(s.path)
+  let g = s.gatherOf(pw.traces[0] - s.base)
+  if pw.params.fileReference: rule = fileReferenceRule(s, g, "")
+  if rule.trace < 1: return "none|" & NoFileReference
+  let (rt, _, problem) = s.pilotOfRecord(g, rule, e, state.traceRules)
+  if rt < 0: return "none|" & problem
+  $rt & "|" & pilotKeyOf(e, rt)
+
+proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string) =
+  ## The correlation window says `problem` and draws nothing. A later answer
+  ## cannot put the old curves back.
+  template pw: untyped = state.plots[w]
+  if not state.analysisReader.isNil: state.analysisReader.cancel(pw.id)
+  inc state.plotGen
+  pw.asked = state.plotGen
+  pw.waiting = false
+  pw.result = AnalysisResult(view: avCorrelation, gen: state.plotGen, id: pw.id,
+    problem: problem)
+  pw.reference = name
+  pw.archiveSeen = state.chosenRef
+  pw.archiveRev = state.refsRev
+  pw.pilotKey = state.pilotFollowKey(w)
+  pw.since = state.plotGen
+  if "no longer in the archive" in problem: pw.goneNote = problem
+  else: pw.goneNote = ""
+  inc pw.revision
+
+proc correlationBlock*(state: AppState; dtMs: float64): tuple[problem, name: string] =
+  ## Why a correlation cannot use the chosen reference, and that reference's
+  ## name when it has one. `problem` "" : it can, and `name` is it.
+  if state.chosenRef.len == 0:
+    return (NoReferenceChosen, "")
+  if not state.refsLoaded:
+    return ("the reference archive is still being read", state.chosenRef)
+  let at = state.refs.findId(state.chosenRef)
+  if at < 0:
+    return (referenceGone(state.chosenRef), state.chosenRef)
+  let e = state.refs.entries[at]
+  if e.missing or e.blocked:
+    return (referenceGone(e.name), e.name)
+  if dtMs > 0 and e.intervalUs > 0:
+    let rdt = e.intervalUs / 1000
+    if abs(rdt - dtMs) > 1e-9 * max(rdt, dtMs):
+      return (intervalRefusal(rdt, dtMs), e.name)
+  ("", e.name)
+
+proc chosenReferenceFor*(state: var AppState; w: int; s: Session; dtMs: float64;
+    edits: FileEdits; a: var AnalysisAsk): tuple[problem, name: string] =
+  ## Window `plots[w]`'s chosen reference, for a correlation and an envelope
+  ## alike: `a` is told which (a trace of the record by the rule, or an archive
+  ## file) and the window's `reference` is its name; else the `problem` that
+  ## it cannot be used (none chosen, gone, another interval, a record with no
+  ## such trace) and the name it has.
+  template pw: untyped = state.plots[w]
+  if pw.params.fileReference:
+    # the record's own reference trace, by the rule: no archive involved
+    let local = pw.traces[0] - s.base
+    let g = s.gatherOf(local)
+    let fileName = fileReferenceName(state.vibRefWords(pw))
+    let rule = fileReferenceRule(s, g, fileName)
+    if rule.trace < 1: return (NoFileReference, fileName)
+    var records: seq[int] = @[]
+    for t in pw.traces:
+      if t in s:
+        let gt = s.gatherOf(t - s.base)
+        if gt notin records: records.add gt
+    if records.len > 1:
+      return ("These traces come from " & $records.len &
+        " records; a trace of each record needs traces of one record.", fileName)
+    let (rt, record, problem) = s.pilotOfRecord(g, rule, edits, state.traceRules)
+    if problem.len > 0: return (problem, fileName)
+    a.pilotTrace = rt
+    a.pilotRule = rule
+    a.pilotRecord = record
+    a.pilotReversed = state.reversedOwnOrRule(s, rt)
+    a.pilotShiftMs = edits.shiftOf(rt)
+    a.archiveName = fileName
+    pw.reference = fileName
+    return ("", fileName)
+  let blocked = state.correlationBlock(dtMs)
+  if blocked.problem.len > 0: return blocked
+  let e = state.refs.entries[state.refs.findId(state.chosenRef)]
+  if e.isPilot:
+    # a trace of the record this window is of, by the rule: each record has
+    # its own pilot, found from the keys already held
+    let rule = pilotRuleOf(e)
+    let local = pw.traces[0] - s.base
+    var records: seq[int] = @[]
+    for t in pw.traces:
+      if t in s:
+        let g = s.gatherOf(t - s.base)
+        if g notin records: records.add g
+    if records.len > 1:
+      return ("These traces come from " & $records.len &
+        " records; a trace of each record needs traces of one record.", e.name)
+    let (rt, record, problem) = s.pilotOfRecord(s.gatherOf(local), rule, edits,
+      state.traceRules)
+    if problem.len > 0: return (problem, e.name)
+    a.pilotTrace = rt
+    a.pilotRule = rule
+    a.pilotRecord = record
+    a.pilotReversed = state.reversedOwnOrRule(s, rt)
+    a.pilotShiftMs = edits.shiftOf(rt)
+    a.archiveName = e.name
+  else:
+    a.archivePath = state.refsHome / e.file
+    a.archiveName = e.name
+    a.archiveIntervalUs = e.intervalUs
+  pw.reference = e.name
+  ("", e.name)
+
+proc recordCodes*(s: Session; g: int): seq[int16] =
+  ## The identification codes of the traces of gather `g`, in order.
+  if g notin 0 ..< s.gathers.len or s.filePtr == nil: return
+  let span = s.gathers[g].traces
+  for t in span.a .. min(span.b, span.a + MaxCodeScan - 1):
+    result.add(if t in 0 ..< s.filePtr[].len: s.filePtr[].traceKeys(t).traceCode else: 0'i16)
+
+
+func vibTopKey*(state: AppState; pw: AnalysisWindow): string =
+  ## What the top frequency typed in vibrator window `pw` is kept under: the project
+  ## reference's id when the window is measured against a stored one (a trace of each
+  ## record, a pilot, is the recorded trace), else `RecordedKey` and the file layout (the
+  ## key the roles use: the record's trace count and codes), so a file of another kind
+  ## never takes a top typed for this one.
+  result = RecordedKey
+  if pw.traces.len > 0:
+    let i = state.findTrace(pw.traces[0])
+    if i >= 0:
+      let s = state.sessions[i]
+      let g = s.gatherOf(pw.traces[0] - s.base)
+      if g in 0 ..< s.gathers.len:
+        result = recordedTopKey(s.recordCodes(g), s.gathers[g].traces.len)
+  if pw.params.projectReference and state.chosenRef.len > 0 and
+      state.refsLoaded:
+    let at = state.refs.findId(state.chosenRef)
+    if at >= 0 and not state.refs.entries[at].isPilot: result = state.chosenRef
+
+func vibTyped*(state: AppState; pw: AnalysisWindow): float64 =
+  ## The top frequency typed for window `pw`'s reference: the window's own, else the one
+  ## kept in the open project; NaN when none is.
+  let key = state.vibTopKey(pw)
+  result = pw.params.tops.topOf(key)
+  if result.isNaN and state.inProject:
+    result = topsOf(state.project.doc.vibTops).topOf(key)
+
+func sigVibrator(s: Session): int =
+  ## The vibrator a signature file's sweep was made by (the QC record's ID); 0 when it is not
+  ## known or the file is no signature file.
+  if s.isSignature and s.signature.info.vibrator > 0: s.signature.info.vibrator else: 0
+
+proc vibratorOf*(state: AppState; w: AnalysisWindow): int =
+  ## The vibrator of the sweep window `w` shows; 0 when it is not known.
+  let i = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
+  if i >= 0: sigVibrator(state.sessions[i]) else: 0
+
+func seedHundred*(params: var AnalysisParams; p: VibQcProfile; fromProject = true) =
+  ## The project's one 100 % force (`fromProject`, else the run's own), in the unit and set it
+  ## was given in, as a window opens with it, whatever vibrator's sweep it shows (NaN when
+  ## there is none: not judged on force).
+  let h = p.hundredOf
+  params.forceHundredPct = h.pct
+  params.forceHundredUnit = if h.pct.isNaN: "" else: h.unit
+  (params.forceHundredSet, params.forceHundredSetKnown) = if h.pct.isNaN: (params.accelSet, true)
+    else: (h.accelSet, h.setKnown)
+  params.forceHundredHow = h.how
+  params.forceHundredFile = h.file
+  params.forceHundredAtPct = h.atPct
+  params.forceHundredVibrator = h.vibrator
+  params.forceHundredFromProfile = fromProject and not h.pct.isNaN
+
+func hundredConflictNote*(state: AppState; w: AnalysisWindow): string =
+  ## What a signature window says when its project kept different 100 % forces for vibrators
+  ## (an older version did): there is none until one is set from a sweep, and the force is not
+  ## judged. "" otherwise, or when the file gives its own.
+  if state.hasVibProfileInEffect and
+      w.params.forceHundredPct.isNaN and w.result.hundredWords.len == 0:
+    result = state.vibProfileInEffect.hundredConflict
+
+proc vibProfileOf*(state: AppState; w: AnalysisWindow): VibQcProfile =
+  ## Vibrator window `w`'s settings as a profile: the limits, window, harmonics, set, the
+  ## force scale in force, a typed 100 % force and drive level, the chosen reference's
+  ## archive id and the top typed for it. Nothing read from the file but its name.
+  let p = w.params
+  let refId = if p.projectReference and state.chosenReference.len > 0:
+      state.chosenReference
+    else: ""
+  let key = state.vibTopKey(w)
+  var top = p.tops.topOf(key)
+  if top.isNaN and state.inProject: top = topsOf(state.project.doc.vibTops).topOf(key)
+  profileOf(p.qc, p.qcWindowMs, p.harmonics, p.accelSet, state.settings.forceScale,
+    p.forceHundredPct, p.targetPct, refId, top, p.forceHundredUnit, p.forceHundredSet,
+    w.file, p.roles.judge, p.reactionMassKg, p.baseplateMassKg, p.forceHundredWeighted,
+    p.forceHundredHow, p.forceHundredAtPct, p.forceHundredVibrator, p.forceHundredSetKnown,
+    p.forceHundredFile)
+
+proc signatureAsk*(state: AppState; s: Session; p: AnalysisParams): SignatureAsk =
+  ## What a signature file adds to the Vibrator window's ask: the user's force scale (the
+  ## ground force in newtons, display and verdict only), the 100 % force the file itself
+  ## gives, and the controller's QC record (a `.vib`'s through its pair).
+  let f = s.signature
+  result = SignatureAsk(given: true, isDat: f.kind == sgDat,
+    setA: f.kind == sgVib and p.accelSet == asA)
+  let scale = state.settings.forceScale
+  # (a drive level nobody typed is NaN: the default 100 gives no 100 % force)
+  result.applyFileScale(f.kind, scale.datCountsPerLbf, scale.vibAccMvPerCount,
+    f.info.weights, p.accelSet == asA, f.qc.valid, f.qc.targetForceLbf, p.targetPct)
+  case f.kind
+  of sgDat:
+    if f.qc.valid:
+      result.ctlFrom = "this file"
+      result.ctl = f.qc.brief
+      result.ctl.valid = true
+      result.correlationStored = f.qc.correlationStored
+      result.correlationLagZero = f.qc.correlationLagZero
+  of sgVib:
+    if f.pair.len > 0 and f.pairQc.valid:
+      result.ctlFrom = "the .dat of this sweep"
+      result.ctl = f.pairQc
+  of sgNone: discard
+
+proc vibConverter*(state: AppState; w: AnalysisWindow): bool =
+  ## Whether window `w`'s traces are laid out as the external converter's SEG-Y from a
+  ## signature file lays them out (`isConverterLayout`).
+  var codes: seq[int16] = @[]
+  for n in 0 ..< min(w.traces.len, 5):
+    let i = state.findTrace(w.traces[n])
+    let local = if i >= 0: w.traces[n] - state.sessions[i].base else: -1
+    if i >= 0 and state.sessions[i].filePtr != nil and
+        local in 0 ..< state.sessions[i].filePtr[].len:
+      codes.add state.sessions[i].filePtr[].traceKeys(local).traceCode
+  isConverterLayout(codes)
+
+proc holdsRecordedReference*(s: Session): bool =
+  ## Whether the reference `s` holds is a recorded reference (a signature file, or a
+  ## converter's SEG-Y by the codes of its first traces) and not an aux reference (a seismic
+  ## record's auxiliary trace). Decided by the file, the same for every window of it.
+  var codes: seq[int16] = @[]
+  if not s.isSignature and s.filePtr != nil:
+    for t in 0 ..< min(5, s.filePtr[].len): codes.add s.filePtr[].traceKeys(t).traceCode
+  s.isSignature or isConverterLayout(codes)
+
+proc vibRefWords*(state: AppState; w: AnalysisWindow): string =
+  ## What the reference the window's record holds is called: "the recorded reference" on a
+  ## signature file or a converter's SEG-Y, else (a seismic record's auxiliary trace) "the
+  ## aux reference". The file decides, not the window's traces.
+  let at = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
+  refWords(not (at >= 0 and state.sessions[at].holdsRecordedReference))

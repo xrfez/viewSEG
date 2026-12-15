@@ -332,11 +332,18 @@ import flows/survey as flowSurvey
 import flows/project as flowProject
 export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
   flowProject.openStartupProject
-# The FFT windows and a panel's view asked again, by an alias: `plots` is also one of the
-# names it passes on. Passed on are the names a window, remote or view already named when they
-# were this module's: the panel and file lookups. No other name of this flow is passed on.
+# The FFT windows, the analysis windows and a panel's view asked again, by an alias: `plots`
+# is also one of the names it passes on. Passed on are the names a window, remote or view
+# already named when they were this module's: the panel and file lookups, the analysis
+# windows' reads, and their file reference and vibrator words. No other name of this flow is
+# passed on.
 import flows/plots as flowPlots
-export flowPlots.panel, flowPlots.session
+export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
+  flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
+  flowPlots.NoFileReference, flowPlots.vibRefWords, flowPlots.fileReferenceName,
+  flowPlots.hasFileReference, flowPlots.vibReferencePlace, flowPlots.vibTopKey,
+  flowPlots.vibTyped, flowPlots.vibratorOf, flowPlots.hundredConflictNote,
+  flowPlots.vibProfileOf, flowPlots.vibConverter
 import std/importutils
 
 privateAccess(AppState)
@@ -2252,8 +2259,6 @@ proc chooseShown(state: var AppState) =
   ## failed or was cancelled).
   let i = state.shownFile(state.findPanel(MainPanel))
   state.choose(if i >= 0: state.sessions[i].diskPath else: "")
-
-func plotsUse(state: AppState; file: SessionId): bool
 
 proc closeIfUnused(state: var AppState; id: SessionId) =
   ## Closes open file `id` when no panel shows it and no analysis window

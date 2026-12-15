@@ -173,7 +173,6 @@ const
     ("drainInbox", 252)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong = [
-    ("core/stateplots.nim", "chosenReferenceFor", 64),
     ("core/stateplots.nim", "askPlot", 120),
     ("core/stateplots.nim", "openPlot", 120),
     ("core/stateplots.nim", "showPlot", 185),
@@ -189,7 +188,8 @@ const
     ("core/flows/survey.nim", "endJoin", 82),
     ("core/flows/plots.nim", "requestView", 102),
     ("core/flows/plots.nim", "openSpectrum", 68),
-    ("core/flows/plots.nim", "refreshAround", 67)]
+    ("core/flows/plots.nim", "refreshAround", 67),
+    ("core/flows/plots.nim", "chosenReferenceFor", 64)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",

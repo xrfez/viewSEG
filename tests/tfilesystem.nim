@@ -6,7 +6,8 @@
 ## it, all of them on its own folders or on a thread of their own, are
 ## listed (`PastTheSeam`), so a new one fails until it is placed; and no
 ## module that runs on the UI thread calls parseSEG's readers of a file's
-## map, which the seam cannot see.
+## map, which the seam cannot see, but those listed (`MapReadsOnUi`) with
+## what they read.
 ##
 ## Seen to fail: with `fs.walkDir` in `core/watch` written back as the
 ## `std/os` call, `everyCallGoesThroughTheSeam` names that line; with the
@@ -26,6 +27,9 @@
 ## `failure` empty, `aLockTheKernelCannotTakeIsSaid` waited out the wait and
 ## reported an empty failure ("empty failure"). With `ui/imgui/lookstate.nim`
 ## off `PastTheSeam`, the scan names its `fileExists` (the theme chosen).
+## With `core/flows/plots.nim` off `MapReadsOnUi`, the scan names its `traceKeys` (reads a
+## file's map on the UI thread); with `traceKeys` listed for `core/flows/base.nim`, which
+## does not call it, the check says "MapReadsOnUi lists traceKeys in core/flows/base.nim".
 ## Assuming an absent lock file is available makes the ENOLCK probe report it can open.
 ## Tracking creation on ordinary locking reports a new file on the untracked call.
 ## Reopening an exclusively created lock file leaves the original descriptor open.
@@ -63,6 +67,12 @@ const
     "saveIndex", "crsText", "startTimeMsInto", "maxSamples", "seg2Trace"]
     ## parseSEG's calls that read a seismic file's map (or the file): a page
     ## a drive does not deliver holds the thread that touches it
+  MapReadsOnUi = [
+    ("core/flows/plots.nim", "traceKeys",
+      "the trace identification codes and sample intervals of a record's traces, read when " &
+      "an analysis window is asked, opened or shown: a plot's traces, its file reference, " &
+      "the first traces of the record shown")]
+    ## every map read a UI-thread module makes, and what it reads
   PastTheSeam = [
     ("remote/server.nim", "dirExists createDir setFilePermissions",
       "the agents' socket folder, on the thread that makes the socket"),
@@ -294,12 +304,21 @@ proc main*() =
         else:
           found.add rel & ":" & $line & ": " & name & " (past the seam: list it in PastTheSeam)"
       if UiThread.anyIt(rel.startsWith(it)):
+        var mapAllowed: seq[string] = @[]
+        for (file, calls, why) in MapReadsOnUi:
+          if rel == file: mapAllowed = calls.splitWhitespace
         for (line, name) in callsIn(readFile(path), MapReaders):
-          found.add rel & ":" & $line & ": " & name & " (reads a file's map on the UI thread)"
+          if name in mapAllowed: used.add rel & " " & name
+          else:
+            found.add rel & ":" & $line & ": " & name & " (reads a file's map on the UI thread)"
     doAssert found.len == 0, "file-system calls past the seam:\n" & found.join("\n")
     for (file, calls, why) in PastTheSeam:
       for c in calls.splitWhitespace:
         doAssert file & " " & c in used, "PastTheSeam lists " & c & " in " & file &
+          ", which no longer calls it"
+    for (file, calls, why) in MapReadsOnUi:
+      for c in calls.splitWhitespace:
+        doAssert file & " " & c in used, "MapReadsOnUi lists " & c & " in " & file &
           ", which no longer calls it"
 
   when defined(windows):
