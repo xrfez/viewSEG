@@ -1028,9 +1028,9 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
       if event.type_field == SDL_EVENT_QUIT.uint32:
         # A signal (SIGTERM) or the system: nobody may be there to answer.
-        ui.running = false
+        ui.endRun(qwSystem)
       elif event.type_field == SDL_EVENT_WINDOW_CLOSE_REQUESTED.uint32 and mainWindowEvent:
-        ui.requestQuit()
+        ui.requestQuit(qwWindow)
       elif event.type_field in [SDL_EVENT_WINDOW_FOCUS_GAINED.uint32,
           SDL_EVENT_WINDOW_FOCUS_LOST.uint32]:
         followFocus(event.window.windowID.uint32,
@@ -1069,7 +1069,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     for ev in pollShellEvents():
       when HasFramePace: pace.delivered()
       ui.onShellEvent(ev)
-    if stopAsked.load and not ui.quitAsking: ui.requestQuit()
+    if stopAsked.load and not ui.quitAsking: ui.requestQuit(qwSystem)
     if frame > 0: ui.tray.followTray(ui.window, ui.core) # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
     let received = ui.core.drainInbox()
@@ -1154,7 +1154,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     # A project change quits, then starts again. A quit asked by now wins.
     if ui.running and ui.core.relaunchWanted and not ui.quitAsking:
       startsAgain = true
-      ui.running = false
+      ui.endRun(if ui.core.relaunchBy == coAgent: qwAgent else: qwProject)
   stopGeneratePreview()
   hideTray() # the icon goes first: the rest of the quit can take a moment
   # What the new copy of a project change is given: agent control and fullscreen as now.

@@ -53,6 +53,16 @@ const
     ## the New project window's title
 
 type
+  QuitWhy* = enum
+    ## Why a run is ending on purpose. A stop a test asks for, and a run ended
+    ## from outside, are not one of these.
+    qwSystem = "by the system"
+    qwWindow = "by the main window"
+    qwTray = "from the tray"
+    qwMenu = "from File > Quit"
+    qwProject = "for a project change"
+    qwAgent = "by an agent"
+
   Ui* = object
     ## The frontend's own state between frames.
     window*: ptr SDL_Window           ## the program's main SDL window
@@ -77,6 +87,8 @@ type
     clearSurvey*: ClearSurveyUi       ## Clear survey's confirmation
     clearJobCounts*: ClearJobCountsUi ## Clear job counts' confirmation
     quitAsking*: bool                 ## a quit waits for the answer: work is still writing
+    quitWhy*: QuitWhy                 ## why, once the ask is answered or the quit goes on
+    quitNoted*: bool                  ## the session log already says how this run ended
     clearShotLog*: ClearShotLogUi     ## Clear shot log's confirmation
     importDb*: ImportDbUi             ## Import's confirmation
     memory*: MemoryUi                 ## the "File memory" window

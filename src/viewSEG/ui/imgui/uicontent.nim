@@ -26,7 +26,7 @@ proc drawQuestion(ui: var Ui) =
   case drawLeaveAsk(asking, (if asking: ui.core.writingWork else: @[]), ui.marks)
   of lcNone: discard
   of lcGoOn:
-    if ui.quitAsking: ui.running = false
+    if ui.quitAsking: ui.endRun(ui.quitWhy)
     else: ui.core.answerLeave(true)
     ui.quitAsking = false
   of lcStay:

@@ -67,13 +67,25 @@ proc askOpenFile*(ui: Ui) =
 proc showMain(ui: var Ui) =
   ui.tray.showMain(ui.window)
 
-proc requestQuit*(ui: var Ui) =
+proc endRun*(ui: var Ui; why: QuitWhy) =
+  ## Ends the run for `why`: one session-log line, flushed before the loop
+  ## ends. A second call changes nothing. A stop a test asks for does not
+  ## come here, and neither does a run ended from outside.
+  if ui.quitNoted: return
+  ui.quitNoted = true
+  ui.quitWhy = why
+  ui.say("Quit asked " & $why)
+  ui.core.flushLog()
+  ui.running = false
+
+proc requestQuit*(ui: var Ui; why: QuitWhy) =
   ## A quit the user asked for (window close, Quit, Ctrl+Q, the tray's Quit,
   ## Ctrl+C): at once, unless work they ordered is still writing; then the
   ## window comes forward and asks first. A quit from outside (SDL_EVENT_QUIT:
-  ## SIGTERM, the system's) does not come here: it quits.
+  ## SIGTERM, the system's) does not come here: it ends the run.
+  ui.quitWhy = why
   if ui.core.writingWork.len == 0:
-    ui.running = false
+    ui.endRun(why)
   else:
     ui.quitAsking = true
     ui.showMain()
@@ -172,7 +184,7 @@ proc onShellEvent*(ui: var Ui; ev: ShellEvent) =
       ui.showMain()
       ui.askOpenFile()
     of taQuit:
-      ui.requestQuit()
+      ui.requestQuit(qwTray)
 
 proc resetWindows(ui: var Ui) =
   ## Window > Reset the windows: the default layout next frame (the windows
@@ -285,7 +297,7 @@ proc onActions*(ui: var Ui; actions: set[MenuAction]) =
     of maProject:
       if ui.project.shown: ui.project.shown = false else: ui.project.open()
     of maCloseProject: ui.core.apply Command(kind: ckCloseProject)
-    of maQuit: ui.requestQuit()
+    of maQuit: ui.requestQuit(qwMenu)
     of maToggleTheme: ui.look.toggleTheme(ui.core)
     of maExportSettings:
       let dir = ui.core.settingsFile.parentDir

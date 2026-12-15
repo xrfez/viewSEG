@@ -1100,6 +1100,13 @@ proc persist*(state: var AppState; now = getMonoTime()) =
       not state.saves[sdProject].held(state.project.docRev, now):
     state.saveProject()
 
+proc flushLog*(state: var AppState) =
+  ## Writes the session log's new lines and waits until the disk thread has
+  ## them. A run with no log file does nothing.
+  assertUiThread()
+  state.writeLog()
+  state.disk.flush()
+
 proc flushFiles*(state: var AppState) =
   ## Saves what is due now, without waiting for `SaveDelay`, and waits
   ## until the disk thread has written everything handed to it (tests).
