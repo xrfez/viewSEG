@@ -77,6 +77,7 @@ from viewSEG/core/log import sevWarning
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
+import viewSEG/ui/imgui/startup
 
 let tmp = getTempDir() / ("viewseg_tstartup_" & $getCurrentProcessId())
 let logs = tmp / "logs"

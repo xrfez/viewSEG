@@ -1,12 +1,17 @@
 ## Starting the program: the steps that can fail, the message a failed step shows
 ## (`failureText`, saved in `<logs>/startup-failure.log`) and the claim on the data
-## folder that refuses a second copy (`claimInstance`). Nothing here needs the
-## window or the frontend's state: `ui/imgui/app` reports a failure with these.
+## folder that refuses a second copy (`claimInstance`), and the start of a new copy
+## of the program (`startNewCopy`). Nothing here needs the frontend's state; the only
+## window that may be passed in is the main one, to size a message box (`wrapStartupDialog`).
+## `ui/imgui/app` reports a failure with these.
 
-import std/[options, sequtils, strutils, times, os, wordwrap]
+import std/[options, sequtils, strutils, syncio, times, os, wordwrap]
 import sdl3_nim
 import ../../core/[crashlogs, filesystem]
+from ../../core/log import LogEntry, fileLine, sevError
+from ../../core/app/relaunch import notStartedWords
 from ../../core/persist import Note, sessionLogPath
+from ../../platform/newcopy import startCopy
 from ../../platform/crashfile import redirectCrash
 from ../../platform/paths import PathContext, currentContext, logDir
 
@@ -153,3 +158,29 @@ proc wrapStartupDialog*(text: string; window: ptr SDL_Window): string =
       clamp(int(bounds.w.float32 / scale / 24), 8, 64)
     else: 60
   result = text.splitLines().mapIt(it.wrapWords(columns)).join("\n")
+
+proc startNewCopy*(exe: string; args: openArray[string]; project, logFile: string;
+    instead: proc (text: string) {.closure, raises: [].} = nil): int {.raises: [].} =
+  ## Starts the new copy of a project change, the program `exe` with `args`, which opens
+  ## the project folder `project` ("" for the default project); 0. When it cannot be
+  ## started, says why on stderr if open, in the session log `logFile` ("" for none) and
+  ## in a message box (`instead` stands in for the box), and returns 1.
+  let why = startCopy(exe, args)
+  if why.len == 0: return 0
+  let text = notStartedWords(exe, project, why)
+  writeDiagnostic(text)
+  if logFile.len > 0:
+    try:
+      var f: syncio.File
+      if fs.open(f, logFile, fmAppend):
+        try: f.write fileLine(LogEntry(time: getTime(), severity: sevError, source: "project",
+          text: text))
+        finally: fs.closeChecked(f, logFile)
+    except IOError, OSError:
+      discard # standard error and the box have it
+  if instead != nil:
+    instead(text)
+  elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG did not start again",
+      text.cstring, nil):
+    writeDiagnostic("no message box either: " & $SDL_GetError())
+  1

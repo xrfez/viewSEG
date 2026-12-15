@@ -55,7 +55,7 @@ import ../../core/[agentask, crashlogs, explain, filesystem, geometry, leapfile,
 import ../../core/state except stopAsked
 from ../../core/vibfolderqc import FolderRow
 import ../../core/app/relaunch
-import ../../platform/[diskspace, newcopy, paths, trayguard]
+import ../../platform/[diskspace, paths, trayguard]
 import ../../remote/control
 import curveplot as curveplotui
 import ../../view/[breakbars, breakpaint, plotink]
@@ -847,32 +847,6 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
   if assets.len == 0:
     result.say("No assets folder found next to the program; using the built-in theme " &
       "and font.", mlWarning)
-
-proc startNewCopy(exe: string; args: openArray[string]; project, logFile: string;
-    instead: proc (text: string) {.closure, raises: [].} = nil): int {.raises: [].} =
-  ## Starts the new copy of a project change, the program `exe` with `args`, which opens
-  ## the project folder `project` ("" for the default project); 0. When it cannot be
-  ## started, says why on stderr if open, in the session log `logFile` ("" for none) and
-  ## in a message box (`instead` stands in for the box), and returns 1.
-  let why = startCopy(exe, args)
-  if why.len == 0: return 0
-  let text = notStartedWords(exe, project, why)
-  writeDiagnostic(text)
-  if logFile.len > 0:
-    try:
-      var f: syncio.File
-      if fs.open(f, logFile, fmAppend):
-        try: f.write fileLine(LogEntry(time: getTime(), severity: sevError, source: "project",
-          text: text))
-        finally: fs.closeChecked(f, logFile)
-    except IOError, OSError:
-      discard # standard error and the box have it
-  if instead != nil:
-    instead(text)
-  elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG did not start again",
-      text.cstring, nil):
-    writeDiagnostic("no message box either: " & $SDL_GetError())
-  1
 
 proc startAgain(ui: var Ui; carried: CarriedOn): int =
   ## After the quit of a project change: lets go the data folder's lock and
