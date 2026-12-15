@@ -228,15 +228,18 @@ open is answered; an agent is answered "the project is opening" and is not queue
 cancel or a remove still runs, so the open can be stopped.
 
 `core/flows/plots.nim` holds the FFT windows and a panel's view asked again, above `base`,
-which it imports. A panel's tiles are asked of its reader when its view, samples or order
+which it imports, and `survey`, whose `projectChanged` it calls when a vibrator plot's roles or
+weights kept in the project change. A panel's tiles are asked of its reader when its view, samples or order
 change (`requestView`, `refetch`, `resample`, `reorder`), and the pages around its record when
 what they show changed (`refreshAround`). The FFT windows are asked of the spectrum reader,
 opened, shown, followed, closed and answered (`openSpectrum` to `takeSpectrum`); the live one
 follows the main panel (`followLive`). It also holds the analysis windows' reads (`plots`,
 `findPlot`, `plotsWaiting`) and their file reference and vibrator words (`hasFileReference`,
-`vibReferencePlace`, `vibRefWords`, `vibratorOf`, `vibProfileOf`). `core/state` imports it as
+`vibReferencePlace`, `vibRefWords`, `vibratorOf`, `vibProfileOf`), a window asked of the
+analysis reader (`askPlot`), and a vibrator plot's roles and weights (`codeRoles`,
+`vibWeights`, `vibRolesLine`). `core/state` imports it as
 `flowPlots` and passes on only the names a window, remote or view already named: `panel`,
-`session` and those reads and words.
+`session` and those reads, words, roles and weights.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it

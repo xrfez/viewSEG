@@ -335,15 +335,17 @@ export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
 # The FFT windows, the analysis windows and a panel's view asked again, by an alias: `plots`
 # is also one of the names it passes on. Passed on are the names a window, remote or view
 # already named when they were this module's: the panel and file lookups, the analysis
-# windows' reads, and their file reference and vibrator words. No other name of this flow is
-# passed on.
+# windows' reads, their file reference and vibrator words, and a vibrator plot's roles and
+# weights. No other name of this flow is passed on.
 import flows/plots as flowPlots
 export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
   flowPlots.NoFileReference, flowPlots.vibRefWords, flowPlots.fileReferenceName,
   flowPlots.hasFileReference, flowPlots.vibReferencePlace, flowPlots.vibTopKey,
   flowPlots.vibTyped, flowPlots.vibratorOf, flowPlots.hundredConflictNote,
-  flowPlots.vibProfileOf, flowPlots.vibConverter
+  flowPlots.vibProfileOf, flowPlots.vibConverter, flowPlots.vibRoleChoices, flowPlots.codeRoles,
+  flowPlots.vibTraceNames, flowPlots.vibForceNote, flowPlots.vibSignature, flowPlots.vibWeights,
+  flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine
 import std/importutils
 
 privateAccess(AppState)

@@ -155,7 +155,9 @@ const
     ("core/flows/project", "core/flows/base"),
     # the FFT windows and a panel's view call the shared writers below them (a panel shown,
     # its reader, the log line of a refused command)
-    ("core/flows/plots", "core/flows/base")]
+    ("core/flows/plots", "core/flows/base"),
+    # a vibrator plot's roles and weights kept in the project's document are written later
+    ("core/flows/plots", "core/flows/survey")]
   AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
@@ -173,7 +175,6 @@ const
     ("drainInbox", 252)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong = [
-    ("core/stateplots.nim", "askPlot", 120),
     ("core/stateplots.nim", "openPlot", 120),
     ("core/stateplots.nim", "showPlot", 185),
     ("core/stateplots.nim", "repick", 88)]
@@ -189,7 +190,8 @@ const
     ("core/flows/plots.nim", "requestView", 102),
     ("core/flows/plots.nim", "openSpectrum", 68),
     ("core/flows/plots.nim", "refreshAround", 67),
-    ("core/flows/plots.nim", "chosenReferenceFor", 64)]
+    ("core/flows/plots.nim", "chosenReferenceFor", 64),
+    ("core/flows/plots.nim", "askPlot", 120)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",
