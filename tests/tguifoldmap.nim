@@ -41,6 +41,11 @@
 ## layer on; "refused entered" accepted the old edges while Enter was still queued, and the
 ## popover did not close.
 ##
+## Seen to fail: with the popover opened by a click sent again every 8 frames from queueing,
+## a press held 500 ms (30 ms frames: presses 6, 8, 10; 60 ms: 1, 6, 12, 17) left a second
+## click queued that shut the popover again. Every click is now one observed press (`Press`),
+## never sent again; checked with each of the 20 presses held 500 ms at 30 and at 60 ms frames.
+##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
 ## the bins are not single. `VIEWSEG_SCREENSHOTS=<dir>` saves map-fold-*.png there.
@@ -58,9 +63,11 @@ type
     name: string
     act: proc (f: FrameInfo)
     done: proc (f: FrameInfo): bool
-  ## 0 aim, 1 down queued, 2 up queued, 3 release seen.
+  # aim: moving to the target; downQueued, upQueued: that half is sent; released: seen.
+  PressPhase = enum
+    aim, downQueued, upQueued, released
   Press = object
-    phase: int
+    phase: PressPhase
     at: Vec2
   Typed = object
     press: Press
@@ -88,24 +95,24 @@ proc mouseDown(): bool = igIsMouseDown_Nil(ImGui_MouseButton_Left.cint)
 proc pressRelease(f: FrameInfo; live: Rect; p: var Press): bool =
   ## True once the release has been seen. Presses only when this frame's pointer
   ## is inside `live`, and releases only once that press has been seen.
-  if p.phase == 0:
+  if p.phase == aim:
     if live.size.x > 0 and live.contains(pointerFb()):
       f.pressMouse(p.at, true)
-      p.phase = 1
+      p.phase = downQueued
     elif live.size.x > 0:
       f.moveMouse(p.at)
-  elif p.phase == 1 and mouseDown():
+  elif p.phase == downQueued and mouseDown():
     f.pressMouse(p.at, false)
-    p.phase = 2
-  elif p.phase == 2 and not mouseDown():
-    p.phase = 3
-  result = p.phase == 3
+    p.phase = upQueued
+  elif p.phase == upQueued and not mouseDown():
+    p.phase = released
+  result = p.phase == released
 
 proc typeWhenFocused(f: FrameInfo; mark, text: string; t: var Typed): bool =
   ## True once `text` is queued, only after `mark` has the keyboard and the
   ## click that gave it focus has been seen.
   let live = f.markOf(mark)
-  if t.press.phase == 0 and live.size.x > 0: t.press.at = live.centre
+  if t.press.phase == aim and live.size.x > 0: t.press.at = live.centre
   if not t.sent and f.pressRelease(live, t.press) and f.typing:
     f.typeText(text)
     t.sent = true
@@ -234,10 +241,13 @@ proc main*() =
       proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
         steps.add Step(name: name, act: act, done: done)
       proc noop(f: FrameInfo) = discard
-      proc click(f: FrameInfo; p: Vec2) =
-        f.moveMouse(p)
-        f.pressMouse(p, true)
-        f.pressMouse(p, false)
+      var tap = Press()
+      proc aim(f: FrameInfo; mark: string; tick = false) =
+        let r = f.markOf(mark)
+        tap = Press(at: if tick: r.tick else: r.centre)
+      proc tapSeen(f: FrameInfo; mark: string): bool =
+        ## One observed press on `mark` (aimed first); nothing is sent again.
+        f.pressRelease(f.markOf(mark), tap)
       proc shot(f: FrameInfo; name: string) =
         if shots.len > 0:
           createDir(shots)
@@ -247,9 +257,12 @@ proc main*() =
         if shots.len > 0:
           createDir(shots)
           discard execShellCmd("scrot -o " & quoteShell(shots / name))
+      var layers = Press()
+      proc openLayers(f: FrameInfo) = layers = Press(at: f.markOf("map.layers").centre)
       proc popoverOpen(f: FrameInfo; mark: string): bool =
+        ## One observed press on the layers button; nothing is sent again.
+        discard f.pressRelease(f.markOf("map.layers"), layers)
         result = f.markOf(mark).size.x > 0
-        if not result and wait mod 8 == 7: f.click(f.markOf("map.layers").centre)
       proc closePopover(f: FrameInfo) =
         f.pressKey(skEscape, true)
         f.pressKey(skEscape, false)
@@ -259,8 +272,7 @@ proc main*() =
           f.mapWindow.mapShown.isSet and f.core.jobs.active.len == 0
         if result: ink = mapInk(f.theme, pcPaper))
 
-      step("the popover without X", proc (f: FrameInfo) =
-        f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      step("the popover without X", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold"))
       var dim = Press()
       step("a click on the dim tick", proc (f: FrameInfo) =
@@ -268,7 +280,7 @@ proc main*() =
         dim = Press(at: f.markOf("map.fold").tick)
         f.moveMouse(dim.at), proc (f: FrameInfo): bool =
         let row = f.markOf("map.fold")
-        if dim.phase == 0 and row.size.x > 0: dim.at = row.tick
+        if dim.phase == aim and row.size.x > 0: dim.at = row.tick
         if f.pressRelease(row, dim):
           doAssert not f.core.settings.map.foldLayer, "the dim tick was turned on"
           doAssert f.mapWindow.foldStatus == fmOff and f.mapWindow.foldResult.isNil
@@ -277,8 +289,9 @@ proc main*() =
         f.apply(Command(kind: ckLoadSurvey, paths: @[xFile])), proc (f: FrameInfo): bool =
         f.core.survey.layers.len == 3 and f.core.jobs.active.len == 0 and
           f.core.survey.foldReason == "")
-      step("the tick turns it on", proc (f: FrameInfo) =
-        f.click(f.markOf("map.fold").tick), proc (f: FrameInfo): bool =
+      step("the tick turns it on", proc (f: FrameInfo) = f.aim("map.fold", true),
+        proc (f: FrameInfo): bool =
+        discard f.tapSeen("map.fold")
         f.core.settings.map.foldLayer and f.mapWindow.foldStatus in {fmComputing, fmReady})
       step("counted", noop, proc (f: FrameInfo): bool =
         result = f.mapWindow.foldStatus == fmReady and "max fold" in f.mapWindow.foldLayerLine
@@ -289,9 +302,8 @@ proc main*() =
             $r.azimuthDeg)
       step("popover closed", closePopover, proc (f: FrameInfo): bool =
         wait > 4 and f.markOf("map.fold").size.x == 0)
-      step("the popover again", proc (f: FrameInfo) = f.click(f.markOf("map.layers").centre),
-        proc (f: FrameInfo): bool =
-        result = wait > 3 and f.popoverOpen("map.fold totals"))
+      step("the popover again", openLayers, proc (f: FrameInfo): bool =
+        result = f.popoverOpen("map.fold totals"))
       step("the popover seen", noop, proc (f: FrameInfo): bool =
         result = wait > 6
         if result: f.shot("map-fold-popover.png"))
@@ -303,7 +315,7 @@ proc main*() =
         fitPress = Press(at: live.centre)
         f.moveMouse(fitPress.at), proc (f: FrameInfo): bool =
         let live = f.markOf("map.fit")
-        if fitPress.phase == 0 and live.size.x > 0: fitPress.at = live.centre
+        if fitPress.phase == aim and live.size.x > 0: fitPress.at = live.centre
         result = f.pressRelease(live, fitPress) and f.mapWindow.foldBlocksDrawn > 0)
 
       step("the bins are drawn where the grid puts them", noop, proc (f: FrameInfo): bool =
@@ -369,13 +381,13 @@ proc main*() =
         for e in f.core.fileList.entries:
           if e.kind in {fkSegy, fkSegd, fkSeg2}: inc result
       proc browse(f: FrameInfo) = f.apply Command(kind: ckBrowse, paths: @[fx.dir])
-      proc openLayers(f: FrameInfo) = f.click(f.markOf("map.layers").centre)
       step("the shot files listed", browse, proc (f: FrameInfo): bool =
         f.seismicListed == 6 and not f.core.fileList.scanning)
       step("the popover for the layers", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold actual"))
-      proc tickActual(f: FrameInfo) = f.click(f.markOf("map.fold actual").tick)
+      proc tickActual(f: FrameInfo) = f.aim("map.fold actual", true)
       proc actualCounted(f: FrameInfo): bool =
+        discard f.tapSeen("map.fold actual")
         let m = f.core.settings.map
         result = m.foldActual and not m.foldLayer and not m.foldDifference and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkActual
@@ -427,8 +439,9 @@ proc main*() =
         f.seismicListed == 5 and not f.core.fileList.scanning)
       step("the popover for the difference", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold difference"))
-      proc tickDifference(f: FrameInfo) = f.click(f.markOf("map.fold difference").tick)
+      proc tickDifference(f: FrameInfo) = f.aim("map.fold difference", true)
       proc differenceCounted(f: FrameInfo): bool =
+        discard f.tapSeen("map.fold difference")
         let m = f.core.settings.map
         result = m.foldDifference and not m.foldLayer and not m.foldActual and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkDifference and
@@ -481,8 +494,9 @@ proc main*() =
       step("hover on the difference", hoverDifference, differenceHovered)
       step("the popover once more", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold"))
-      proc tickPreplot(f: FrameInfo) = f.click(f.markOf("map.fold").tick)
+      proc tickPreplot(f: FrameInfo) = f.aim("map.fold", true)
       step("Pre-plot fold ticked again", tickPreplot, proc (f: FrameInfo): bool =
+        discard f.tapSeen("map.fold")
         let m = f.core.settings.map
         m.foldLayer and not m.foldActual and not m.foldDifference and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkPreplot and
@@ -505,10 +519,12 @@ proc main*() =
       step("edges entered", enter, proc (f: FrameInfo): bool =
         f.core.settings.map.foldOffsets == "0, 1000, 2000")
       step("the choice of class", proc (f: FrameInfo) =
-        f.click(f.markOf("map.fold offsets pick").centre), proc (f: FrameInfo): bool =
+        f.aim("map.fold offsets pick"), proc (f: FrameInfo): bool =
+        discard f.tapSeen("map.fold offsets pick")
         f.markOf("map.fold offsets pick 2").size.x > 0)
       step("the second class picked", proc (f: FrameInfo) =
-        f.click(f.markOf("map.fold offsets pick 2").centre), proc (f: FrameInfo): bool =
+        f.aim("map.fold offsets pick 2"), proc (f: FrameInfo): bool =
+        discard f.tapSeen("map.fold offsets pick 2")
         let r = f.mapWindow.foldResult
         result = f.core.settings.map.foldOffsetClass == 2 and f.mapWindow.foldStatus == fmReady and
           not r.isNil and r.split.pick == 1 and
@@ -563,10 +579,12 @@ proc main*() =
         f.core.settings.map.foldSectors == 8 and
         f.markOf("map.fold sectors pick").size.x > 0)
       step("the choice of sector", proc (f: FrameInfo) =
-        f.click(f.markOf("map.fold sectors pick").centre), proc (f: FrameInfo): bool =
+        f.aim("map.fold sectors pick"), proc (f: FrameInfo): bool =
+        discard f.tapSeen("map.fold sectors pick")
         f.markOf("map.fold sectors pick 2").size.x > 0)
       step("the second sector picked", proc (f: FrameInfo) =
-        f.click(f.markOf("map.fold sectors pick 2").centre), proc (f: FrameInfo): bool =
+        f.aim("map.fold sectors pick 2"), proc (f: FrameInfo): bool =
+        discard f.tapSeen("map.fold sectors pick 2")
         let r = f.mapWindow.foldResult
         let m = f.core.settings.map
         result = m.foldSector == 2 and m.foldOffsetClass == 0 and
@@ -628,7 +646,7 @@ proc main*() =
         fitSmall = Press(at: p.centre)
         f.moveMouse(fitSmall.at), done: proc (f: FrameInfo): bool =
         let live = f.markOf("map.fit")
-        if fitSmall.phase == 0 and live.size.x > 0: fitSmall.at = live.centre
+        if fitSmall.phase == aim and live.size.x > 0: fitSmall.at = live.centre
         result = f.pressRelease(live, fitSmall) and f.mapWindow.foldBlocksDrawn > 0
         if result:
           doAssert "graphics card" in f.mapWindow.foldResult[].totalsText("m")
