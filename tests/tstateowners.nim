@@ -175,7 +175,7 @@ const
     ("takeOpened", 213),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("followFirstBreaks", 86), ("onFinished", 194),
-    ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
+    ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
     ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 297),

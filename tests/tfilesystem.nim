@@ -7,7 +7,8 @@
 ## listed (`PastTheSeam`), so a new one fails until it is placed; and no
 ## module that runs on the UI thread calls parseSEG's readers of a file's
 ## map, which the seam cannot see. `MapReadsOnUi` lists allowed call lines by file,
-## with one entry per call.
+## with one entry per call. Removing the old interval allowances exposed
+## sampleIntervalUs in both the plot request and the time shift.
 ##
 ## Seen to fail: with `fs.walkDir` in `core/watch` written back as the
 ## `std/os` call, `everyCallGoesThroughTheSeam` names that line; with the
@@ -86,12 +87,6 @@ const
   CachedTraceKeys = "one index: reads cached trace keys"
   MapReadsOnUi = [
     MapAllowance(file: PlotsFlow,
-      line: "let k = s.filePtr[].traceKeys(index)",
-      why: CachedTraceKeys),
-    MapAllowance(file: PlotsFlow,
-      line: "else: s.filePtr[].sampleIntervalUs(index)",
-      why: "the interval when cached keys have none"),
-    MapAllowance(file: PlotsFlow,
       line: "if t in 0 ..< f[].len and t notin killed and f[].traceKeys(t).status != tsDead:",
       why: CachedTraceKeys),
     MapAllowance(file: PlotsFlow,
@@ -128,10 +123,7 @@ const
       why: CachedTraceKeys),
     MapAllowance(file: PlotsFlow,
       line: "if f[].traceKeys(t).traceCode == SweepTraceCode: return t",
-      why: CachedTraceKeys),
-    MapAllowance(file: "core/state.nim",
-      line: "let us = f[].sampleIntervalUs(t)",
-      why: "a time shift when the panel has no interval")]
+      why: CachedTraceKeys)]
     # Each entry covers one call on the exact stripped line. A missing line fails.
   PastTheSeam = [
     ("remote/server.nim", "dirExists createDir setFilePermissions",
@@ -379,7 +371,7 @@ proc main*() =
       doAssert callsIn(fine, @FsCalls & @MapReaders).len == 0, "seen: " & fine
 
   let plotSource = readFile(currentSourcePath().parentDir.parentDir / "src/viewSEG" / PlotsFlow)
-  let listed = "  let k = s.filePtr[].traceKeys(index)"
+  let listed = "  if f[].traceKeys(t).traceCode == SweepTraceCode: return t"
 
   block aMapAllowanceIsLocalToItsFile:
     let problems = mapReadProblems("core/flows/base.nim", listed, MapReadsOnUi)
@@ -413,7 +405,7 @@ proc main*() =
       "a second copy of a listed line was allowed: " & problems.join("\n")
 
   block aChangedMapReadIsRefused:
-    let copy = plotSource.replace(listed, listed.replace("(index)", "(index + 1)"))
+    let copy = plotSource.replace(listed, listed.replace("(t)", "(t + 1)"))
     let problems = mapReadProblems(PlotsFlow, copy, MapReadsOnUi)
     doAssert problems.anyIt(it.endsWith(": traceKeys (reads a file's map on the UI thread)")),
       "a changed map-reader line was allowed: " & problems.join("\n")

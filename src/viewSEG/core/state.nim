@@ -7517,11 +7517,11 @@ proc goToGather(state: var AppState; cmd: Command) =
     state.show(cmd.panel, shown.file, cmd.gather)
 
 proc editTraces(state: var AppState; cmd: Command) =
-  ## `ckEdit`, `ckReverseAll`, `ckUndoEdit`, `ckRedoEdit`, `ckClearEdits`
+  ## `ckEdit`, `ckTimeShift`, `ckReverseAll`, `ckUndoEdit`, `ckRedoEdit`, `ckClearEdits`
   ## on the file `cmd.panel` shows: a step of its history, kept with the
   ## file when `stores` (an agent's from level keep up; at change it is for
   ## the session only); the panels that show a gather the step touches make
-  ## their view's tiles again.
+  ## their tiles again. Shifts use the panel interval or cached trace intervals.
   let k = state.findPanel(cmd.panel)
   let i = if k >= 0: state.shownFile(k) else: -1
   if k < 0:
@@ -7589,10 +7589,8 @@ proc editTraces(state: var AppState; cmd: Command) =
       let f = s.filePtr
       for t in traces:
         if t in 0 ..< f[].len and isSeismic(f[].index, t):
-          let us = f[].sampleIntervalUs(t)
-          if us > 0 and us < Inf:
-            dt = us / 1000.0
-            break
+          dt = s.traceDtMs(t)
+          if dt > 0: break
     if traces.len > 0 and cmd.on and not shiftStorable(cmd.ms):
       state.ignore(cmd, shiftRefusal(cmd.ms))
     elif traces.len > 0 and cmd.on and not (dt > 0):

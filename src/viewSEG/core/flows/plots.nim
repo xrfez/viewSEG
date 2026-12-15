@@ -28,11 +28,8 @@
 ## (`followPlots`, `followSpectra`); the files a following window keeps open are said and let
 ## go (`filesHeldByFollow`, `releaseFollowed`).
 ##
-## The trace identification codes of a few traces are the cached keys of the index
-## (`traceKeys` of one index), not a read of the file's map. The sample interval, when
-## that cache has none, is read from the map on this thread (`sampleIntervalUs` in
-## `traceDtMs`, listed in tests/tfilesystem.nim). Nothing else here reads a file: the
-## spectrum, analysis and panel readers do, on their threads.
+## Trace identification codes and sample intervals come from the index's cached
+## keys. Only the spectrum, analysis and panel readers read the file, on their threads.
 
 import std/[algorithm, hashes, importutils, math, monotimes, os, sequtils, sets, strutils, tables,
   times]
@@ -774,13 +771,11 @@ proc analysisReaderFor(state: var AppState; path: string): lent AnalysisReader =
 
 const SweepTraceCode = 6'i16 ## SEG-Y's trace identification code of a sweep: a pilot
 
-proc traceDtMs(s: Session; index: int): float64 =
-  ## The sample interval of trace `index`, in ms; 0 when it has none.
-  if s.filePtr == nil or index notin 0 ..< s.filePtr[].len: return 0
-  let k = s.filePtr[].traceKeys(index)
-  let us = if k.intervalUs > 0 and k.intervalUs < Inf: k.intervalUs
-           else: s.filePtr[].sampleIntervalUs(index)
-  if us > 0 and us < Inf: us / 1000 else: 0
+func traceDtMs*(s: Session; index: int): float64 =
+  ## The cached interval in ms for file-local trace `index`, or zero if unavailable.
+  if index notin 0 ..< s.file.index.keys.len: return 0
+  let us = s.file.index.keys[index].intervalUs
+  result = if us > 0 and us < Inf: us / 1000 else: 0
 
 proc keptIntervalMs(s: Session; traces, killed: openArray[int]): float64 =
   ## The sample interval, in ms, of the first trace the analysis reader
@@ -1108,9 +1103,9 @@ proc vibRefWords*(state: AppState; w: AnalysisWindow): string =
   refWords(not (at >= 0 and state.sessions[at].holdsRecordedReference))
 
 proc askPlot*(state: var AppState; w: int): bool =
-  ## Asks the reader for window `plots[w]`'s numbers of its traces, with
-  ## the filters it has; false when its file is not open any more or cannot
-  ## be held now (asked again once it can).
+  ## Requests the filtered traces for `plots[w]`. The reference check uses the
+  ## first usable cached interval among traces the reader would keep. Returns
+  ## false for a closed file or one that cannot be held yet (retried later).
   template pw: untyped = state.plots[w]
   let i = state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1)
   if i < 0: return false

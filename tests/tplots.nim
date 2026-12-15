@@ -37,12 +37,25 @@
 ## @[...]` "@[0]"; with the settings compared field by field as Nim does (NaN
 ## unequal to itself), "the same settings asked again"; with an f-k's Raw not
 ## heeded, `"the plot's filters left out" in r.note and "through" notin r.note`.
+## With the header fallback in traceDtMs and the header read in editTraces,
+## the cold file counted a read for each of the interval, plot and shift.
+## With the map marked cut, the same fallback raised SegTruncatedError.
+## Stopping at the first unknown interval refused a shift with a usable second trace.
+## Without the index check a past-end trace raised IndexDefect. Without the
+## interval check a missing SEG-2 keyword gave NaN instead of zero.
 
-import std/[math, os, strutils]
+import std/[assertions, math, os, strutils]
 import parseSEG
+from parseSEG/model/traceindex import unsafeCache, unsafeGuard
+from parseSEG/private/mapguard import mapsGuarded, lowerGuardCut
+from parseSEG/private/readcache import dropUnpinned, requests
+from viewSEG/core/flows/base import show
+from viewSEG/core/flows/plots import traceDtMs
+from viewSEG/core/references/refwords import NoReferenceChosen
+from viewSEG/core/filesystem import FsOp, setFsHook, setIoHook
 import viewSEG/core/[analysis, edits, log, processing, state]
 import viewSEG/view/analysisview
-import utils/[chosenref, fixtures, waiting]
+import utils/[chosenref, faultyfs, fixtures, waiting]
 
 const
   DtMs = 2.0
@@ -150,9 +163,113 @@ proc auxRecord(fx: Fixtures; name: string; code: int16): string =
     w.writeTrace(k, buf)
   doAssert w.close().len == 0
 
+proc gapSeg2(fx: Fixtures): string =
+  result = fx.dir / "gap.sg2"
+  var file = initSeg2File()
+  file.traceCount = 4
+  var writer = openSeg2Writer(result, file)
+  var trace = Seg2Trace(formatCode: 4)
+  trace["SAMPLE_INTERVAL"] = "0.002"
+  for i in 0..<3:
+    writer.writeTrace(trace, [1.0'f32, 2, 3])
+  writer.writeTrace(Seg2Trace(formatCode: 4), [1.0'f32, 2, 3])
+  writer.close()
+
+proc checkIntervals(path: string; gap: bool) =
+  var st = initAppState()
+  install()
+  defer:
+    release(path)
+    setFsHook(nil)
+    setIoHook(nil)
+    discard st.shutdown()
+
+  # Before the index arrives there is no trace to ask about or edit.
+  fault(path, fkHang, {foMapped})
+  st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(access: acUnmapped))
+  doAssert waitUntil(hung() > 0)
+  st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[3])
+  doAssert st.sessions.len == 0 and st.plots.len == 0 and "no file" in st.log.lastText
+  st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[3], on: true, ms: 3)
+  doAssert "no file" in st.log.lastText
+  release(path)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+  let s = st.sessions[0]
+  let cache = s.file.unsafeCache
+  doAssert cache != nil
+  let trace = s.base + 3
+  doAssert s.traceDtMs(s.len) == 0, "a trace beyond the index has an interval"
+  # Hold panel reads. With no reference the correlation checks the interval
+  # synchronously and starts no sample read, so only our calls can refill the cache.
+  fault(path, fkHang, {foMapped, foHeaders})
+  for i in 0..1:
+    let panel = if i == 0: MainPanel else: st.addPanel()
+    st.show(panel, s.id, 0)
+    doAssert not st.panel(panel).laidOut
+    cache.dropUnpinned()
+    let before = cache.requests
+    doAssert s.traceDtMs(3) == (if gap: 0.0 else: DtMs), "wrong cached interval"
+    let dtReads = cache.requests - before
+    cache.dropUnpinned()
+    let plotStart = cache.requests
+    st.apply Command(kind: ckOpenPlot, plotOf: panel, plotView: avCorrelation,
+      plotTraces: @[trace, s.base + 2])
+    doAssert st.plots[^1].result.problem == NoReferenceChosen, st.log.lastText
+    let plotReads = cache.requests - plotStart
+    cache.dropUnpinned()
+    let editStart = cache.requests
+    let shift = if i == 0: 3.0 else: 7.0
+    st.apply Command(kind: ckTimeShift, panel: panel, edited: @[trace], on: true, ms: shift)
+    if gap:
+      doAssert "the sample interval is not known" in st.log.lastText, st.log.lastText
+      doAssert not st.editsOf(0).hasShift(3)
+    else:
+      doAssert st.editsOf(0).shiftOf(3) == shift + 1
+    let editReads = cache.requests - editStart
+    doAssert dtReads + plotReads + editReads == 0,
+      "UI reads (interval, plot, shift): " & $(dtReads, plotReads, editReads)
+    if gap and i == 1:
+      st.apply Command(kind: ckTimeShift, panel: panel, edited: @[trace, s.base + 2],
+        on: true, ms: 3)
+      doAssert st.editsOf(0).shiftOf(3) == 4, "no interval from the next seismic trace"
+
+proc checkLostDrive(path: string; access: AccessChoice) =
+  var st = initAppState()
+  install()
+  defer:
+    release(path)
+    setFsHook(nil)
+    setIoHook(nil)
+    discard st.shutdown()
+  st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(access: access))
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+  let s = st.sessions[0]
+  if access == acMapped:
+    s.file.unsafeGuard.lowerGuardCut(0)
+  else:
+    fault(path, fkFail, {foMapped})
+  st.show(MainPanel, s.id, 0)
+  doAssert s.traceDtMs(3) == 0 and s.traceDtMs(2) == DtMs
+  st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[s.base + 3], on: true, ms: 3)
+  doAssert "the sample interval is not known" in st.log.lastText, st.log.lastText
+  st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[s.base + 2])
+  doAssert st.settle(st.answered(0))
+  let problem = st.plots[0].result.problem
+  doAssert (if access == acMapped: "cut short" else: "drive went away") in problem, problem
+
 proc main*() =
 
   withFixtures fx:
+    block cachedIntervals:
+      let gap = fx.pilotRecord("cold-gap.sgy", noInterval = 3)
+      checkIntervals(gap, true)
+      checkIntervals(fx.pilotRecord("cold.sgy"), false)
+      checkIntervals(fx.twoSetSegd(), false)
+      checkIntervals(fx.gapSeg2(), true)
+      checkLostDrive(gap, acUnmapped)
+      when mapsGuarded:
+        checkLostDrive(gap, acMapped)
+
     var st = initAppState()
     let path = fx.pilotRecord()
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
