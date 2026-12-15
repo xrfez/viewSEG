@@ -16,11 +16,14 @@
 ## delivery or after a long draw, the next frame waited again. Ignoring
 ## the command just applied failed "command still needs drawing".
 ##
+## Moving the off switch below the probes left SDL's invalid window error.
 ## Needs a display: the module sits with the window code.
 
 import std/[assertions, importutils, monotimes, times]
 import sdl3_nim
+import viewSEG/core/state
 import viewSEG/remote/control
+from viewSEG/ui/imgui/uievents import holdPace
 import viewSEG/ui/imgui/framepace {.all.}
 
 proc ask(idleMs: int; on = true): PaceAsk =
@@ -100,6 +103,19 @@ proc main*() =
     discard off.paceMs(PaceAsk(settingOn: false), t0)
     doAssert off.paceMs(quiet, t0 + initDuration(milliseconds = 10_000)) == 0,
       "turning it on did not start the quiet time over"
+
+  block disabledSkipsProbes:
+    var core = initAppState()
+    defer: core.shutdown()
+    core.apply Command(kind: ckIdleDraw, idleDraw: false)
+    var agent: AgentControl
+    var clock: PaceClock
+    let now = getMonoTime()
+    discard clock.paceMs(ask(0), now)
+    discard SDL_ClearError()
+    clock.holdPace(core, agent, nil, false)
+    doAssert SDL_GetError().len == 0, "off probed the window"
+    doAssert clock.paceMs(ask(0), now + initDuration(seconds = 2)) == 0, "off kept idle time"
 
   block afterDelivery:
     let quiet = ask(0)

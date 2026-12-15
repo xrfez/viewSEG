@@ -1017,7 +1017,7 @@ proc run*(opts = RunOptions()): int =
   while ui.running:
     if frameSleep > 0: sleep frameSleep
     ui.sim.deliverInput()
-    if not openingStart: ui.holdPace(window, hooks)
+    if not openingStart: ui.pace.holdPace(ui.core, ui.agent, window, hooks)
     when FrameWatchdogOn:
       ui.dog.beginFrame()
     ui.mark "events"

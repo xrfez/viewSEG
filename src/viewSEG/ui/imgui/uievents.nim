@@ -18,22 +18,27 @@ import framepace, uistate
 
 export framepace.frameSleepMs, framepace.delivered
 
-proc holdPace*(ui: var Ui; window: ptr SDL_Window; driven: bool) =
+proc holdPace*(clock: var PaceClock; core: var AppState; agent: var AgentControl;
+    window: ptr SDL_Window; driven: bool) =
   ## Waits before the next frame when nothing is changing, unless `driven`
   ## (a test hook runs the frames). A minimized or hidden window is left to
-  ## the loop's own short delay.
+  ## the loop's own short delay. Off skips all window and queue probes.
+  if not core.settings.idleDraw or driven:
+    clock = PaceClock()
+    return
   let flags = SDL_GetWindowFlags(window)
   let asleep = (flags and (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0
   let live = livePace()
-  let ask = PaceAsk(settingOn: ui.core.settings.idleDraw, driven: driven, asleep: asleep,
-    event: eventsWaiting(), job: ui.core.jobBusy, mail: ui.core.mailWaiting,
-    agent: ui.agent.callsWaiting, popup: live.popup, tooltip: live.tooltip,
+  let ask = PaceAsk(settingOn: true, asleep: asleep,
+    event: eventsWaiting(), job: core.jobBusy, mail: core.mailWaiting,
+    agent: agent.callsWaiting, popup: live.popup, tooltip: live.tooltip,
     drag: live.drag, textInput: live.textInput, animation: live.animation)
-  let ms = ui.pace.paceMs(ask, getMonoTime())
+  let ms = clock.paceMs(ask, getMonoTime())
   if ms <= 0: return
-  let p = addr ui
-  ui.pace.holdFrame(ms, proc (): bool =
-    p[].core.mailWaiting or p[].agent.callsWaiting or p[].core.jobBusy)
+  let state = addr core
+  let control = addr agent
+  clock.holdFrame(ms, proc (): bool =
+    state[].mailWaiting or control[].callsWaiting or state[].jobBusy)
 
 proc toggleAgent*(ui: var Ui) =
   ## Turns agent control on or off, as Tools > Agent control does. The
