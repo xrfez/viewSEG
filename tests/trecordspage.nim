@@ -47,7 +47,8 @@
 ## not stopping at 0
 ## days, "a plan was made with no age limit"; with the offer not asking for an old file,
 ## "a plan with no file older than the limit was offered"; with a look by hand offered too,
-## "a look by hand was offered".
+## "a look by hand was offered". Moving the planned IDs into the request before taking
+## their length fails with "the compaction did not report the spared plan entry".
 
 import std/[monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, identity, jobs, state]
@@ -302,8 +303,9 @@ proc main*() =
         st.apply Command(kind: ckCompactDatabase, planRevision: st.recordsPage.planRevision)
         doAssert st.recordsPage.compacting, "a file checked by its hash holds Compact back"
         doAssert st.settle(st.recordsPage.compactions == 1 and not st.recordsPage.looking)
-        doAssert st.said("0 files forgotten") and st.said("1 of the plan stayed"),
-          $st.log.mapIt(it.text)
+        doAssert st.said("0 files forgotten"), $st.log.mapIt(it.text)
+        doAssert st.said("1 of the plan stayed"),
+          "the compaction did not report the spared plan entry"
       finally:
         releaseStep(hashing)
       doAssert st.settle(st.recordState(path) == rsConfirmed and st.jobs.active.len == 0),

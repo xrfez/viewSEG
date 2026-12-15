@@ -383,19 +383,23 @@ func dropCloseRequest*(store: StoreId): Request =
   ## the database is already gone, or the close was already answered and will finish.
   Request(store: store, kind: rqClose, dropClose: true)
 
-func lookupRequest*(store: StoreId; items: seq[LookupItem]): Request =
+func lookupRequest*(store: StoreId; items: sink seq[LookupItem]): Request =
+  ## Takes ownership of the lookup items.
   Request(store: store, kind: rqLookup, items: items)
 
-func contentsRequest*(store: StoreId; ids: seq[ContentId]): Request =
+func contentsRequest*(store: StoreId; ids: sink seq[ContentId]): Request =
+  ## Takes ownership of the content IDs to read.
   Request(store: store, kind: rqContents, ids: ids)
 
-func sightingsRequest*(store: StoreId; ids: seq[ContentId]): Request =
+func sightingsRequest*(store: StoreId; ids: sink seq[ContentId]): Request =
+  ## Takes ownership of the content IDs whose sightings are requested.
   Request(store: store, kind: rqSightings, ids: ids)
 
-func writeRequest*(store: StoreId; ops: seq[WriteOp]; whole = false): Request =
+func writeRequest*(store: StoreId; ops: sink seq[WriteOp]; whole = false): Request =
   ## The writes `ops`, one transaction with the others of the store thread's turn: a
   ## `StoreError` rolls them all back. With `whole`, so does an edits write that is not made
   ## (`Request.whole`).
+  ## Takes ownership of `ops`.
   Request(store: store, kind: rqWrite, ops: ops, whole: whole)
 
 func planShotsPayload*(input: sink ShotInput): JobPayload =
@@ -430,13 +434,14 @@ func templateReceiversPayload*(totals: sink seq[TemplateReceivers];
 
 func replaceSurveyPayload*(receivers: sink seq[JobReceiverRow];
     totals: sink seq[TemplateReceivers]; hasTemplate: bool;
-    keepSources = false; preplot = none(SurveyPreplot); hasReceiverTemplate = false;
-    relations = RelationChange()): JobPayload =
+    keepSources = false; preplot: sink Option[SurveyPreplot] = none(SurveyPreplot);
+    hasReceiverTemplate = false; relations: sink RelationChange = RelationChange()): JobPayload =
   ## Replaces the supplied preplots, receiver stations and template totals in one transaction.
   ## With `hasTemplate` false, every source total becomes NULL and `totals` is ignored.
   ## With `hasReceiverTemplate`, a partial fill resets omitted receiver counts to zero.
   ## With no O counts and `keepSources`, a station that remains keeps its stored count.
   ## `relations` is the accepted relation change the stored counts' errors take.
+  ## Takes ownership of the supplied station rows, totals, preplot and relation change.
   JobPayload(op: joReplaceSurvey, receivers: receivers, totals: totals,
     hasTemplate: hasTemplate, hasReceiverTemplate: hasReceiverTemplate,
     keepSources: keepSources, preplot: preplot, relations: relations)
@@ -501,8 +506,9 @@ func guarded*(kind: WriteKind): bool =
   ## Whether a bulk write may hold it: a newer value cannot lose to it.
   kind notin {wkTreat, wkSighting, wkRemove, wkRemoveApart, wkJoin, wkMake}
 
-func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]): Request =
+func bulkWriteRequest*(store: StoreId; chunks: sink seq[seq[WriteOp]]): Request =
   ## Only guarded writes (`guarded`): any other is a `Defect`, the caller's mistake.
+  ## Takes ownership of `chunks`.
   for chunk in chunks:
     for op in chunk:
       doAssert op.kind.guarded, "a bulk write holds only guarded writes (see `guarded`)"
@@ -598,10 +604,11 @@ func countsRequest*(store: StoreId): Request =
   ## What `store` holds and the size of its file (`counts`).
   Request(store: store, kind: rqCounts)
 
-func compactRequest*(store: StoreId; planned: seq[ContentId]; seenBefore: int64;
-    spare: seq[ContentId]): Request =
+func compactRequest*(store: StoreId; planned: sink seq[ContentId]; seenBefore: int64;
+    spare: sink seq[ContentId]): Request =
   ## Removes what is left of the plan `planned` (made with `seenBefore`), sparing `spare`,
   ## then deletes them in one transaction (`compact`); the file is not rebuilt.
+  ## Takes ownership of both ID lists.
   Request(store: store, kind: rqCompact, ids: planned, seenBefore: seenBefore, spare: spare)
 
 func shotsRequest*(store: StoreId): Request =

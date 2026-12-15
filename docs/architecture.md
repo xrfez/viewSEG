@@ -1529,7 +1529,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   and waits up to `jobAskMs` (`ask` through a `StoreLink`, `RecordsAccess`); the file layer
   refuses every `*.vsdb` name to anything else. A job-table write is one of those requests
   (`rqJob`, interactive, one transaction), naming the project store captured when it was
-  made. It is refused, not sent to another database, when that store is no longer open,
+  made. Survey fill hands its preplot and relation change to this request by ownership
+  transfer. It is refused, not sent to another database, when that store is no longer open,
   the slot is read-only, or it is the user's own database. A stop commits a request
   already handed; one not yet handed is not sent. The stored counts are read back the same
   way (`rqJobCountRead`, interactive, `core/records/jobcountread`): one bounded page of the
@@ -1621,7 +1622,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   identified) is sent as `compactRequest` in the step that confirms it, never by a job
   (D483): the store thread serves its requests in order, so a file opened after the
   confirm is looked up after the removal; its answer comes back as mail
-  (`takeCompacted`, by its request id), and a look follows.
+  (`takeCompacted`, by its request id), and a look follows. The request takes ownership
+  of the planned and spared content ID lists.
   On the store thread, one write removes what the plan shown still holds (`compact`). The
   file is not rebuilt (D484): it keeps its size and a later write reuses the freed pages.
   A write that fails is `akFailed` and leaves the rows. The plan's age limit is

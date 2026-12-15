@@ -84,7 +84,7 @@ envelope and others.
 settings in one folder. Edits, the shot table and job counts are in a database on your
 computer: [Backup](docs/user/QUICKSTART.md#database-backup-and-import) copies it into the
 project folder, so it can travel with the job, and Import loads it on another computer. See
-[projects](docs/project.md).
+[projects](docs/project.md) for survey updates and database maintenance.
 
 **Agent control.** An AI assistant can operate the program while you watch. It is off by
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or

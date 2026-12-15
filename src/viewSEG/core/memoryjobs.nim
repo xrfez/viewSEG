@@ -63,8 +63,9 @@ proc lookUpSources*(looks: var seq[SourceLook]; access: RecordsAccess) =
       items.add LookupItem(path: look.path, stamp: stampOf(look.identity, look.modified))
       at.add i
   if items.len == 0: return
+  let itemCount = items.len
   let found = access.link.ask(lookupRequest(access.store, items), jobAskMs)
-  if found.kind == akOk and found.lookups.len == items.len:
+  if found.kind == akOk and found.lookups.len == itemCount:
     for j, i in at: looks[i].take(found.lookups[j])
   else:
     let why = case found.kind

@@ -188,10 +188,11 @@ const IdentifyingWhy* = "a file is still being identified: try again when it is 
   ## and the log's words.
 
 proc compact*(p: var RecordsPage; jobs: Jobs; log: var MessageLog; access: RecordsAccess;
-    cmd: Command; spare: seq[ContentId]; identifying: bool) =
+    cmd: Command; spare: sink seq[ContentId]; identifying: bool) =
   ## `ckCompactDatabase`: sends the store thread the removal of what is left of the plan
   ## shown (`cmd.planRevision`), sparing `spare` (`spareIds`, taken now), in one write. The
   ## file is not rebuilt. Nothing is waited for (`takeCompacted` takes the answer).
+  ## Takes ownership of `spare`.
   ## Refused for an agent, while a file open now is still being identified (`identifying`:
   ## no content id yet), with no database, for another plan than the last one read, for an
   ## empty one (a plan that could not be read is empty), while a job that writes is queued
@@ -221,11 +222,12 @@ proc compact*(p: var RecordsPage; jobs: Jobs; log: var MessageLog; access: Recor
     return
   var planned = newSeqOfCap[ContentId](p.look.plan.len)
   for r in p.look.plan: planned.add r.id
+  let plannedCount = planned.len
   let sent = access.link.send(compactRequest(access.store, planned, p.look.planBefore, spare))
   if sent == NoRequest:
     log.refuse(cmd, "the records database is not open")
     return
-  (p.compacting, p.compactPlanned, p.compactBefore) = (sent, planned.len, p.look.planBefore)
+  (p.compacting, p.compactPlanned, p.compactBefore) = (sent, plannedCount, p.look.planBefore)
   inc p.revision
 
 proc sayCompacted(log: var MessageLog; ans: Answer; planned: int) =
