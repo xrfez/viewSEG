@@ -2,6 +2,8 @@
 # applies: outdir, CPU target).
 switch("path", "$projectdir/../src")
 switch("path", "$projectdir")
+# Stop at a queue boundary to exercise both orders of a file close and a panel read.
+switch("define", "testJobOrder")
 
 # `-d:addressSanitizer` (the `nim asan` task): ASan with C malloc, so every
 # allocation is tracked, and no Nim signal handler, so ASan reports directly.

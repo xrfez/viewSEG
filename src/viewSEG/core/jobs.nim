@@ -739,6 +739,11 @@ proc initJobs*(historyLimit: Natural = DefaultJobHistory): Jobs =
       if not q.startRunner(lane):
         raise newException(ResourceExhaustedError, "cannot start the job runners")
 
+when defined(testJobOrder):
+  # On the calling thread, outside the lock, before the caller acts on the result.
+  var afterSubmit {.threadvar.}: proc (jobs: Jobs; id: JobId) {.nimcall, gcsafe, raises: [].}
+  var afterHold {.threadvar.}: proc (jobs: Jobs; ids: seq[JobId]) {.nimcall, gcsafe, raises: [].}
+
 proc submit*(jobs: Jobs; spec: sink JobSpec; work: sink JobWork): JobId =
   ## Queues `work` at the end of its lane. After `stop`, the job is listed
   ## as cancelled and never runs.
@@ -759,6 +764,8 @@ proc submit*(jobs: Jobs; spec: sink JobSpec; work: sink JobWork): JobId =
       q.queue[lane].add result
       inc q.revision
       broadcast(q.changed)
+  when defined(testJobOrder):
+    if afterSubmit != nil: afterSubmit(jobs, result)
 
 proc cancel*(jobs: Jobs; id: JobId; force = false): bool =
   ## Cancels a queued job, or asks a running one to stop. False when `id` is
@@ -916,6 +923,8 @@ proc holdWithBlockers*(jobs: Jobs; path: string; blockers: var seq[JobId]): bool
       if path in r.exclusive: blockers.add r.job
     result = blockers.len == 0
     if result: q.holds.add path
+  when defined(testJobOrder):
+    if afterHold != nil: afterHold(jobs, blockers)
 
 proc hold*(jobs: Jobs; path: string): bool {.raises: [].} =
   ## Marks `path` as read by something that is not a job, such as a trace

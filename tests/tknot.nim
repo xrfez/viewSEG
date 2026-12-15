@@ -22,14 +22,23 @@
 ## not called from `reopenFailed`, sequenceRevive's scene (no file chosen, one Open).
 ##
 ## The swap and reopen hold the file until its replacement is adopted, then wait
-## for each panel to lay out after the close. Without the check for the old file’s
+## for each panel to lay out after the close. Without the check for the old file's
 ## close, sequenceSwap logged two "is busy" warnings after a successful swap.
+##
+## Finishing the close before adoption caught a missing second panel when
+## showAgain was skipped. Looking up the job again after a refused hold warned
+## when the close finished in between. Suppressing every warning hid a writer.
+## Retrying after a writer finished showed the panels without another request.
+## Refusing the prepared file while a different file closed held back the main panel.
 
-import std/[assertions, atomics, importutils, os, sequtils, strutils, times]
+import std/[assertions, atomics, importutils, options, os, sequtils, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex {.all.}
 import parseSEG/io/memsource
 import parseSEG/private/mapguard {.all.}
+from viewSEG/core/cutgatherjobs import cutGatherSpec
+from viewSEG/core/outputjobs import outputSpec
+import viewSEG/core/jobs {.all.}
 import viewSEG/core/references
 import viewSEG/core/state {.all.}
 import viewSEG/core/appstate
@@ -172,7 +181,100 @@ proc reopenWhileHeld(st: var AppState; path: string) =
   finally:
     doAssert st.jobs.release(path), "the file was not held"
 
+func laidOutAt(st: AppState; panel: PanelId; file: SessionId; gather: int): bool =
+  template p: untyped = st.panel(panel)
+  result = p.laidOut and p.layout.traces > 0 and p.layers.len > 0 and
+    p.layers[0].source.file == file and p.layers[0].source.gather == gather
+
+var closeEnded {.threadvar.}: bool
+
+proc finishClose(jobs: Jobs; id: JobId) {.nimcall, gcsafe, raises: [].} =
+  # The only exclusive job in these sequences is the close. Let its worker
+  # finish without taking the completion out of the queue on the UI thread.
+  let spec = jobs.info(id).get.spec
+  if spec.exclusive.len > 0:
+    doAssert jobs.release(spec.exclusive[0]), "the close was not held"
+    doAssert waitUntil(jobs.info(id).get.state == jsDone), "the close did not finish"
+    closeEnded = true
+
+proc finishBlocker(jobs: Jobs; ids: seq[JobId]) {.nimcall, gcsafe, raises: [].} =
+  if ids.len > 0:
+    doAssert ids.len == 1, "more than the close blocked the panel"
+    jobs.finishClose(ids[0])
+
+proc checkCloseOrder(beforeAdopt, twoPanels: bool) =
+  withFixtures fx:
+    let path = fx.surveySegy()
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    let second = if twoPanels: st.addPanel() else: NoPanel
+    st.showIt(path)
+    let old = st.sessions[0].id
+    st.apply Command(kind: ckGather, panel: MainPanel, gather: 2)
+    if twoPanels:
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      st.apply Command(kind: ckGather, panel: second, gather: 1)
+    doAssert st.settle(st.laidOutAt(MainPanel, old, 2) and
+      (not twoPanels or st.laidOutAt(second, old, 1))), "initial records missing"
+    doAssert st.jobs.hold(path), "could not hold the open file"
+    closeEnded = false
+    try:
+      if beforeAdopt: afterSubmit = finishClose
+      else: afterHold = finishBlocker
+      st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
+      doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != old),
+        "the replacement was not adopted"
+      doAssert closeEnded, "the close did not end at the requested step"
+    finally:
+      afterSubmit = nil
+      afterHold = nil
+      if not closeEnded: discard st.jobs.release(path)
+    let fresh = st.sessions[0].id
+    doAssert st.settle(st.jobsIdle and st.closing.len == 0 and st.laidOutAt(MainPanel, fresh, 2) and
+      (not twoPanels or st.laidOutAt(second, fresh, 1))), "new records missing after the close"
+    doAssert st.sessions[0].facts.opened.choice.verifyAll and st.fileList.chosen == path
+    doAssert not st.log.has("is busy"), "the completed close triggered a warning"
+    st.shutdown()
+
+proc checkWriter(slice: bool) =
+  withFixtures fx:
+    let path = fx.surveySegy()
+    let source = fx.oneTraceSegy()
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    let second = st.addPanel()
+    st.showIt(path)
+    let spec = if slice: cutGatherSpec(source, path) else: outputSpec(source, path)
+    doAssert st.jobs.hold(path)
+    let job = st.jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} = discard)
+    let warning = "survey-clean.sgy is busy (a job needs it to itself), so it is not shown."
+    let start = st.log.len
+    try:
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+      doAssert st.log.len == start + 1, "expected one warning for the first panel"
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      doAssert st.log.len == start + 2, "expected one warning per panel"
+      for i in start ..< st.log.len:
+        doAssert st.log[i].severity == sevWarning and st.log[i].text == warning, st.log[i].text
+    finally:
+      doAssert st.jobs.release(path)
+    doAssert st.settle(st.jobs.info(job).get.state == jsDone and st.jobsIdle), "writer did not end"
+    for panel in [MainPanel, second]:
+      doAssert panel in st.heldBack and not st.panel(panel).laidOut,
+        "a panel resumed when the writer ended"
+    st.shutdown()
+
 proc main*() =
+  block closeEndsBeforeAdopt:
+    checkCloseOrder(beforeAdopt = true, twoPanels = true)
+    checkCloseOrder(beforeAdopt = true, twoPanels = false)
+
+  block closeEndsBeforeWarning:
+    checkCloseOrder(beforeAdopt = false, twoPanels = true)
+    checkCloseOrder(beforeAdopt = false, twoPanels = false)
+
+  block userJobKeepsTheFile:
+    checkWriter(slice = false)
+    checkWriter(slice = true)
+
   block reviveAfterFailedReopen:
     # The watch lets the file go while a reopen named SEG-D is still reading.
     # That open has no traces: it is opened again as it was.
@@ -251,10 +353,15 @@ proc main*() =
         canonical(b)), "the next file was not prepared"
       let name = b.extractFilename
       let before = st.opens(name)
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: b)
-      doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0 and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == canonical(b)),
-        "the prepared file was not shown"
+      doAssert st.jobs.hold(canonical(a))
+      try:
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: b)
+        doAssert MainPanel notin st.heldBack, "the other file's close held back the prepared file"
+        doAssert st.settle(st.closing.anyIt(it.path == canonical(a)) and st.sessions.len == 1 and
+          st.sessions[0].path == canonical(b) and st.laidOutAt(MainPanel, st.sessions[0].id, 0)),
+          "the prepared file was not shown while the other file closed"
+      finally:
+        doAssert st.jobs.release(canonical(a))
       doAssert st.opens(name) == before, "a new Open job was started (" & $st.opens(name) & ")"
       doAssert canonical(b) in st.settings.recentFiles, "not in the recent files"
       doAssert st.sceneIs("""chosen b.sgy
