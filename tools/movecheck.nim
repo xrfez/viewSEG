@@ -23,7 +23,9 @@
 ## of moved, stayed-changed, added, removed-unmatched and keyword-changed.
 ## Several `file` lines may name one old file, which then moved into several
 ## new files: its items are checked once, and each item removed from it must
-## arrive, after substitutions, in one of the new files, exactly once.
+## arrive, after substitutions, exactly once in one of the new files those
+## lines name. An item that arrived in another old file's new file does not
+## count.
 ## Several old files may share a new file. A new file's added items are
 ## collected once, however many lines name it, and one added item matches
 ## one removed item only.
@@ -995,9 +997,11 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   if parsed.files.len == 0:
     userError("map has no file line")
   var dests: seq[string] = @[]
+  var sources: OrderedTable[string, seq[string]]
   for pair in parsed.files:
     if pair.newPath notin dests:
       dests.add pair.newPath
+    sources.mgetOrPut(pair.oldPath, @[]).add pair.newPath
   var added: seq[Added] = @[]
   for newPath in dests:
     let baseNew = itemsAt(repo, baseRev, newPath)
@@ -1007,11 +1011,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   var forwarders: HashSet[string]
   for name in parsed.forwarders:
     forwarders.incl normIdent(name)
-  var sources: seq[string] = @[]
-  for pair in parsed.files:
-    if pair.oldPath notin sources:
-      sources.add pair.oldPath
-  for oldPath in sources:
+  for oldPath, own in sources:
     let (_, found) = readAt(repo, baseRev, oldPath)
     if not found:
       userError("no " & oldPath & " at revision " & baseRev)
@@ -1030,7 +1030,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
       let want = applySubs(removed.text, parsed.subs)
       var exact = -1
       for i, ad in added:
-        if not ad.used and ad.item.text == want:
+        if not ad.used and ad.path in own and ad.item.text == want:
           exact = i
           break
       if exact >= 0:
@@ -1040,7 +1040,8 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
         var cand = -1
         let wantName = normIdent(applySubs(removed.name, parsed.subs))
         for i, ad in added:
-          if not ad.used and ad.item.kind == removed.kind and normIdent(ad.item.name) == wantName:
+          if not ad.used and ad.path in own and ad.item.kind == removed.kind and
+              normIdent(ad.item.name) == wantName:
             cand = i
             break
         if cand < 0:

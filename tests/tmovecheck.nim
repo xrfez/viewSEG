@@ -40,6 +40,9 @@
 ## With a new file's added items collected once per map line that names it,
 ## `shared_destination_added_once` failed: two removed alphas matched one
 ## added alpha and `removed` was empty.
+## With a removed item matched in any new file of the map,
+## `match_only_in_own_destinations` failed: beta and gamma, swapped between
+## b.nim and c.nim, both passed and `removed` was empty.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -716,6 +719,23 @@ proc main*() =
     doAssert got.nMoved == 2, $got.nMoved
     doAssert got.added.len == 0, got.added.join("\n")
     let (output, code) = runCheck(repo, sharedMap)
+    doAssert code == 1, $code & "\n" & output
+
+  block match_only_in_own_destinations:
+    let repo = filesRepo(
+      {"one.nim": "proc alpha() = echo 1\nproc beta() = echo 2\n",
+        "two.nim": "proc gamma() = echo 3\n"},
+      {"one.nim": "", "two.nim": "", "a.nim": "proc alpha() = echo 1\n",
+        "b.nim": "proc gamma() = echo 3\n", "c.nim": "proc beta() = echo 2\n"})
+    let crossMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\nfile two.nim -> c.nim\n"
+    let got = checkMove(repo, "HEAD", "", crossMap)
+    doAssert got.removed == @["removed beta (one.nim) has no added item in a new file",
+      "removed gamma (two.nim) has no added item in a new file"], got.removed.join("\n")
+    doAssert got.nMoved == 1, $got.nMoved
+    let shown = renderCheck(got)
+    doAssert "new proc gamma (b.nim) line 1" in shown, shown
+    doAssert "new proc beta (c.nim) line 1" in shown, shown
+    let (output, code) = runCheck(repo, crossMap)
     doAssert code == 1, $code & "\n" & output
 
 when isMainModule:
