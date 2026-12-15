@@ -5,7 +5,7 @@
 ## line each for the first `MaxProblems` problems, then a count.
 ##
 ## **SPS files** are read in chunks of `SurveyChunk` bytes, each cut after
-## its last line end and read with parseSEG's `parseSps` (the revision and
+## its last line end and read with `readSurvey` (the revision and
 ## the layout the first chunk shows are kept for the rest), so the text in
 ## memory is one chunk whatever the file's size, with progress and a cancel
 ## between chunks; the points and relations kept grow with the file's
@@ -145,8 +145,7 @@ func cutAt(text: string; layout: TextLayout): int =
 type
   Chunk = object
     ## A chunk of an SPS file and its records, parsed on a thread of its own.
-    text, path: string
-    opts: SpsOptions
+    text: string
     card: int      ## 80 for cards without line ends, else 0 (`blankBinary`)
     until: int64   ## the file's bytes read up to the end of this chunk
     part: SpsFile
@@ -162,13 +161,13 @@ type
     layout: TextLayout
     eof, first: bool
 
-proc parseChunk(c: ptr Chunk) {.thread.} =
+proc parseChunk(c: var Chunk; spec: SurveyFileSpec) =
   ## Blanks the binary lines of chunk `c` and parses it (on a thread of its
   ## own, or the job's).
   try:
     {.cast(gcsafe).}:
       c.blanked = c.text.blankBinary(c.card, c.blankedBytes)
-      c.part = parseSps(c.text, c.path, c.opts)
+      c.part = spec.readSurvey(c.text).sps
   except CatchableError as e:
     c.failed = e.msg
   clearCycleRoots()
@@ -186,6 +185,7 @@ type
     lock: Lock
     cond: Cond
     state: ParserState
+    spec: SurveyFileSpec
     chunk: Chunk
 
 proc parse(w: ptr Parser) {.thread.} =
@@ -202,7 +202,7 @@ proc parse(w: ptr Parser) {.thread.} =
         w.chunk.part = SpsFile()
         return
     (w.chunk.part, w.chunk.failed) = (SpsFile(), "")
-    parseChunk(addr w.chunk)
+    parseChunk(w.chunk, w.spec)
     withLock w.lock:
       if w.state == psQuit: # (told meanwhile: the reader stopped)
         w.chunk.part = SpsFile()
@@ -210,7 +210,7 @@ proc parse(w: ptr Parser) {.thread.} =
       w.state = psParsed
       w.cond.signal()
 
-proc next(r: var ChunkReader; opts: SpsOptions; c: var Chunk): bool =
+proc next(r: var ChunkReader; c: var Chunk): bool =
   ## The next chunk of the file, cut after its last line end (whole cards);
   ## false at the end of the file.
   if r.eof: return false
@@ -225,22 +225,21 @@ proc next(r: var ChunkReader; opts: SpsOptions; c: var Chunk): bool =
   let cut = if r.eof: text.len else: cutAt(text, r.layout)
   r.carry = text[cut .. ^1]
   text.setLen cut
-  c = Chunk(text: move text, path: r.path, opts: opts, until: r.read - int64(r.carry.len),
+  c = Chunk(text: text, until: r.read - int64(r.carry.len),
     card: (if r.layout == tlLines: 0 else: Card))
   true
 
-proc eachSpsPart(path: string; f: File; size: int64; ctx: JobContext; p: var Problems;
+proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p: var Problems;
     onPart: proc (part: var SpsFile)) =
-  ## Reads the SPS file `path` (open as `f`, `size` bytes) a chunk at a time
+  ## Reads the SPS file `input.path` (open as `f`, `size` bytes) a chunk at a time
   ## and hands each chunk's records to `onPart`, in the file's order, as
-  ## parseSEG's `parseSps` reads them (the first chunk's revision and layout
+  ## `readSurvey` reads them (the first chunk's revision and layout
   ## kept for the rest; the text of numeric line and point fields left out,
   ## where parseSEG can); its problems go to `p` by line. The chunks after
   ## the first are parsed by `ParseAtOnce` workers while those before them
   ## are handed on: the parse is most of a read.
-  var opts = SpsOptions(keepRaw: false)
-  when compiles(SpsOptions(keepNames: false)): opts.keepNames = false
-  var r = ChunkReader(path: path, f: f, buf: newString(SurveyChunk), first: true)
+  var spec = input
+  var r = ChunkReader(path: input.path, f: f, buf: newString(SurveyChunk), first: true)
   var (lineBase, junk, binary) = (0, 0, 0)
   var stopped = -1'i64
   proc take(c: var Chunk; ctx: JobContext; p: var Problems): bool =
@@ -264,15 +263,14 @@ proc eachSpsPart(path: string; f: File; size: int64; ctx: JobContext; p: var Pro
       if junk >= JunkChunks:
         stopped = c.until
         result = false
-    if not ctx.progress(c.until, max(size, c.until)):
-      raise newException(JobCancelledError, "cancelled")
+    ctx.surveyProgress(c.until, size)
   # The first chunk alone: its revision and layout are read for the rest.
   var c: Chunk
-  var going = r.next(opts, c)
+  var going = r.next(c)
   if going:
-    parseChunk(addr c)
+    parseChunk(c, spec)
     if c.text.len > 0:
-      (opts.revision, opts.forceLayout, opts.layout) = (c.part.revision, true, c.part.layout)
+      spec.afterFirstChunk(c.part)
     going = c.take(ctx, p)
     c = Chunk()
   # Then each next chunk parsed by one of the workers while those before it
@@ -290,15 +288,15 @@ proc eachSpsPart(path: string; f: File; size: int64; ctx: JobContext; p: var Pro
       # The next chunk's text to worker `w` (the text is this thread's to
       # free, the records the worker's).
       var c: Chunk
-      result = r.next(opts, c)
+      result = r.next(c)
       if result:
         withLock w.lock:
           (w.chunk.text, w.chunk.until, w.chunk.card) = (move c.text, c.until, c.card)
-          if w.chunk.path.len == 0: (w.chunk.path, w.chunk.opts) = (c.path, c.opts)
           w.state = psParse
           w.cond.signal()
         inc given
     while started < parsers and going and workers[started].give():
+      workers[started].spec = spec
       createThread(threads[started], parse, addr workers[started])
       inc started
     var taken = 0
@@ -463,7 +461,8 @@ proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems
   let fp = if relations: place else: resolvedPlace(path, jkSps, place, false)
   var placing = if relations: Placing() else: newPlacing(fp)
   try:
-    eachSpsPart(path, f, info.size, ctx, p, proc (part: var SpsFile) =
+    let spec = initLoadSpec(path, kind, place.source)
+    eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
       if not relations: placing.place(part)
       if first:
         first = false
@@ -983,7 +982,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 var own: ref SurveyGeometry = nil # the relations read here, with `share`
                 var first = true
                 try:
-                  eachSpsPart(jf.path, f, info.size, ctx, p, proc (part: var SpsFile) =
+                  let spec = initLoadSpec(jf.path, sniffed, fp.source)
+                  eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
                     if not relations: placing.place(part)
                     if first:
                       first = false
@@ -1102,7 +1102,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           var quiet = Problems(to: to, job: ctx.id, name: path.extractFilename,
             told: MaxProblems) # (said already)
           try:
-            eachSpsPart(path, f, info.size, ctx, quiet, proc (part: var SpsFile) =
+            eachSpsPart(initLoadSpec(path), f, info.size, ctx, quiet, proc (part: var SpsFile) =
               rel[].relationsOnly(part, relationDomainOf(path)))
           finally:
             close(f)
@@ -1295,14 +1295,15 @@ proc readGeometry*(paths: openArray[string]; places: openArray[FilePlace];
           let domain = relationDomainOf(path)
           var g = addr result
           let relations = kind == fkSpsRelation
+          let spec = initLoadSpec(path, kind, fp.source)
           try:
             if relations:
-              eachSpsPart(path, f, info.size, ctx, p, proc (part: var SpsFile) =
+              eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
                 g[].addSps(part, domain))
             else:
               let resolved = resolvedPlace(path, jkSps, fp, false)
               var placing = newPlacing(resolved)
-              eachSpsPart(path, f, info.size, ctx, p, proc (part: var SpsFile) =
+              eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
                 placing.place(part)
                 g[].addSps(part, domain))
               discard placing.finish()
