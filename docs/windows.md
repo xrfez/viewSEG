@@ -155,8 +155,8 @@ access.`); for a worker thread's fault the line is all there is.
 With **Automatic**, viewSEG maps files only on internal disks that report they
 cannot be unplugged. Files on network shares, USB disks, other disks that can be
 unplugged, and disks that do not report whether they can be unplugged are read
-unmapped. If you choose **Mapped** and the drive goes away, viewSEG closes
-without a message on the next read. On the next start, **Messages** quotes the
+unmapped. If you choose **Mapped** and the drive goes away, viewSEG can close
+without a message when a read needs the drive. On the next start, **Messages** quotes the
 fault's line. For an unmapped file, **Retry** reads again once the drive is back.
 
 Nothing is written while the program runs normally; no thread is made and no

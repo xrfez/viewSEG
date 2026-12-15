@@ -23,7 +23,7 @@
 ## read is a failed row, never the library's exception. A file cut short
 ## while it is open, or a mapped file whose read fails, stops the write in
 ## the shared cut words (`cutWhy`); a read the drive fails on a file read
-## unmapped (one on a network share, or on Windows one on a disk that can be
+## unmapped (for example one on a network share, or on Windows one on a disk that can be
 ## unplugged or does not say) stops it in the shared drive words
 ## (`driveWords`); a trace that fails for another reason stops it with that
 ## reason. The part file is removed in each case. Every other failure (a

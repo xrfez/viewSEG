@@ -90,9 +90,9 @@ func accessTip(a: AccessChoice): string =
   case a
   of acAuto: "The default: a network share is read unmapped; on Windows so is a USB or " &
     "other disk that can be unplugged or does not say (only an internal disk is mapped)"
-  of acMapped: "The system pages the file in as it is read, the fastest on a local disk; " &
-    "on Windows, if the drive goes away, viewSEG closes without a message on the next read; " &
-    "elsewhere it stays unread until Retry opens it again"
+  of acMapped: "Fastest on a local disk; on Windows viewSEG can close without a message " &
+    "when a read needs a drive that has gone; elsewhere the file stays unread until " &
+    "Retry opens it again"
   of acUnmapped: "Read into viewSEG's own cache: a drive that fails fails only that read; " &
     "Retry, or moving the plot, reads again; slower on a local disk"
 

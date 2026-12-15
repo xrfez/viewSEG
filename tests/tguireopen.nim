@@ -41,7 +41,7 @@ func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y +
 
 proc main*() =
   block mappedTip:
-    doAssert "on Windows, if the drive goes away, viewSEG closes without a message" in
+    doAssert "on Windows viewSEG can close without a message" in
       accessTip(acMapped), "the Mapped tip must name the Windows risk"
 
   withFixtures fx:

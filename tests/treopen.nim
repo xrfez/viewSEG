@@ -248,10 +248,9 @@ proc main*() =
       st.shutdown()
 
   block autoUnmappedReason:
-    # The reason after Automatic's unmapped choice holds on every platform: a share, and on
-    # Windows a disk that can be unplugged or does not say (not only "it lies on a share").
-    doAssert accessWords(faUnmapped, acAuto).endsWith(" (not on a disk known to stay: " &
-      "a network share, or on Windows one that can be unplugged or does not say)"),
+    # The reason after Automatic's unmapped choice holds on every platform and names no one
+    # kind of storage (a share, a FUSE mount, on Windows a disk that can be unplugged, ...).
+    doAssert accessWords(faUnmapped, acAuto).endsWith(" (not on a disk known to stay)"),
       "Automatic's unmapped reason: " & accessWords(faUnmapped, acAuto)
 
   block readUnmapped:

@@ -356,7 +356,7 @@ in the background, so the window stays responsive however slow the drive is.
 - **The index cache** stays on your own disk (in the cache folder, `viewSEG --paths`),
   never beside the files, so a second visit to a file reads its index locally.
 - **On Windows, reopening a file as Mapped on a disk that can be unplugged:** if
-  the disk goes away, viewSEG closes without a message on the next read. On Linux
+  the disk goes away, viewSEG can close without a message when a read needs the disk. On Linux
   and macOS, a guard catches a failed mapped read so only that read fails. A hung
   read, as on a share that stops answering, holds only the thread that made it.
 - **On Windows, close a file before another program replaces it.** While viewSEG
@@ -2811,7 +2811,7 @@ every trace header** (slower; reports headers that disagree with the binary head
 **Two's-complement mantissas** (SEG-D format 8015, SEG-2 format 3), how it is **Read**
 (**Automatic**, **Mapped** or **Unmapped**) and the folder of a multiplexed SEG-D file's
 demultiplexed copy. **Automatic** reads files on network shares unmapped. On Linux and
-macOS it maps other files. On Windows it maps only files on internal disks that
+macOS it maps other files, except those on a FUSE mount (sshfs and the like). On Windows it maps only files on internal disks that
 report they cannot be unplugged. USB disks and other disks that can be unplugged are
 read unmapped. Point at each option for what it does. **Reopen** reads the file again
 in the windows that show it, at the record they show; its kills and polarity
