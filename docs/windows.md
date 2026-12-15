@@ -89,16 +89,21 @@ default of the 32-pixel image scaled down by the shell.
 
 ### Crash files
 
-When Windows starts viewSEG without standard error, viewSEG opens
-`viewSEG-<start time>-<process id>.crash` beside the matching session log in
-`%LOCALAPPDATA%\viewSEG\logs` (the program's own `logs` folder in portable mode).
-`viewSEG --paths` shows the folder. An inherited standard error stream, including
-one redirected to a file, stays open. A console build keeps its standard error too.
+When Windows starts viewSEG without standard error, as Explorer and its shortcuts
+do, viewSEG opens `viewSEG-<start time>-<process id>.crash` beside the matching
+session log in `%LOCALAPPDATA%\viewSEG\logs` (the program's own `logs` folder in
+portable mode). `viewSEG --paths` shows the folder. A standard error stream given
+at start (a console, or one redirected to a file or a pipe) is left alone: the
+errors go there and no crash file is made. A console build keeps its standard
+error too.
 
-The file starts empty. The runtime writes to it when it reports an unhandled
-exception or Defect on any thread, a fault it catches or a failure to allocate
-memory. viewSEG's own diagnostics, all written on the main thread, are left out
-while the file is open. A fault that bypasses the runtime can leave it empty. A normal exit removes the file.
+The file starts empty. viewSEG writes it through a handle of its own, not through
+the C runtime's standard error, which cannot be reopened in a process started
+without one. The runtime's error writer puts there an unhandled exception or
+Defect on any thread and a fault it catches (`SIGSEGV: Illegal storage access`);
+a failure to allocate memory writes `out of memory`. viewSEG's own diagnostics,
+all written on the main thread, are left out while the file is open. A fault that
+bypasses the runtime can leave it empty. A normal exit removes the file.
 At startup viewSEG removes empty files left by interrupted runs and keeps the five
 newest nonempty crash files, ordered by filename.
 
