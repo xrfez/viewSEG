@@ -68,14 +68,14 @@ proc showMain(ui: var Ui) =
   ui.tray.showMain(ui.window)
 
 proc endRun*(ui: var Ui; why: QuitWhy) =
-  ## Ends the run for `why`: one session-log line, flushed before the loop
-  ## ends. A second call changes nothing. A stop a test asks for does not
+  ## Ends the run for `why`: one session-log line with a bounded wait for
+  ## the writer. A second call changes nothing. A stop a test asks for does not
   ## come here, and neither does a run ended from outside.
   if ui.quit.noted: return
   ui.quit.noted = true
   ui.quit.why = why
   ui.say("Quit asked " & $why)
-  ui.core.flushLog()
+  ui.core.flushLog(proc () = SDL_PumpEvents())
   ui.running = false
 
 proc requestQuit*(ui: var Ui; why: QuitWhy) =

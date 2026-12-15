@@ -1,12 +1,13 @@
 ## The thread that reads and writes the program's own files, so the UI
-## thread never waits for a disk: the session log, appended to as the log
+## thread can leave work without waiting: the session log, appended as the log
 ## grows; documents (the settings, layouts) replaced whole; and documents
 ## the user imports, read.
 ##
 ## The UI thread only leaves work under a lock (`append`, `replace`,
 ## `prune`, `read`) and goes on; the thread does it in order. What it could
 ## not do comes back as a warning through the inbox, in plain words, and a
-## document read comes back as an `mkRead` message.
+## document read comes back as an `mkRead` message. At quit, the UI gives
+## the last log append a short time to finish while still taking events.
 ##
 ## - **Replace** writes a document atomically: to a temporary file next to
 ##   it, flushed to the disk, then renamed over it, so a crash or a full
@@ -50,7 +51,7 @@
 ## layout at the quit) are written by a thread of their own, so a drive that
 ## held the thread before the quit does not keep them from their folder.
 
-import std/[algorithm, locks, monotimes, os, strutils, tables, times]
+import std/[algorithm, atomics, locks, monotimes, os, strutils, tables, times]
 import filesystem, inbox, jobs, layouts, log, nif, threads
 
 when not defined(windows):
@@ -108,6 +109,8 @@ type
     lock: Lock
     changed, idle: Cond
     tasks: seq[Task]
+    appends: int          # queued batches, including those already written
+    finished: Atomic[int] # only the main writer handles appends, in order
     busy, quit, started, ended, abandoned: bool
     since: MonoTime       ## `busy`: when the task in hand was taken
     current: string       ## `busy`: what it writes, and where ("the settings (/home/...)")
@@ -494,7 +497,9 @@ proc run(d: ptr DiskObj) {.thread.} =
       d.holding = t.path
     d.take(t)
     case t.kind
-    of tkAppend: w.appendTo(t)
+    of tkAppend:
+      w.appendTo(t)
+      d.finished.atomicInc()
     of tkReplace: w.replaceReporting(t)
     of tkPrune: w.pruneDir(t)
     of tkRead: w.readFor(t)
@@ -640,7 +645,7 @@ proc newDiskIo*(poster: sink Poster): DiskIo =
   createThread(p.thread, run, p)
   p.started = true
 
-proc leave(x: DiskIo; t: sink Task): bool {.discardable.} =
+proc leave(x: DiskIo; t: sink Task; batch: var int): bool {.discardable.} =
   ## Hands `t` to the thread: after the tasks waiting, or, `t.first`, before
   ## them (after those left `first` before it). False when the thread has stopped
   ## or was never started: `t` was not queued, and a waiter must not wait.
@@ -658,6 +663,7 @@ proc leave(x: DiskIo; t: sink Task): bool {.discardable.} =
               x.p.tasks[i].path == t.path:
             x.p.tasks.delete(i)
     of tkAppend: # one write for a run of appends to one file
+      batch = x.p.appends # a merged append shares the last batch's acknowledgement
       if x.p.tasks.len > 0 and x.p.tasks[^1].kind == tkAppend and
           x.p.tasks[^1].path == t.path:
         template last: untyped = x.p.tasks[^1]
@@ -668,6 +674,8 @@ proc leave(x: DiskIo; t: sink Task): bool {.discardable.} =
         if t.text.len == 0:
           last.entries.add t.entries
           return true
+      inc x.p.appends
+      batch = x.p.appends
     of tkStat:
       for i in countdown(x.p.tasks.high, 0):
         if x.p.tasks[i].kind == tkStat and x.p.tasks[i].path == t.path:
@@ -680,6 +688,10 @@ proc leave(x: DiskIo; t: sink Task): bool {.discardable.} =
     else: x.p.tasks.add t
     signal(x.p.changed)
     result = true
+
+proc leave(x: DiskIo; t: sink Task): bool {.discardable.} =
+  var batch = 0
+  result = x.leave(t, batch)
 
 proc replace*(x: DiskIo; path: string; text: sink string; what: string; done = "";
     entries: sink seq[LogEntry] = @[]; fresh = false; first = false; failNote = "";
@@ -706,17 +718,25 @@ proc read*(x: DiskIo; path: string; purpose: ReadPurpose; limit: int) =
     x.leave Task(kind: tkRead, path: path, purpose: purpose, limit: limit)
 
 proc append*(x: DiskIo; path: string; text: sink string; what: string;
-    entries: sink seq[LogEntry] = @[]; fresh = false) =
+    entries: sink seq[LogEntry] = @[]; fresh = false;
+    tick: proc () {.closure.} = nil) =
   ## Adds `text`, then each of `entries` as a line (`fileLine`), to the end
   ## of `path`, soon; `what` names the file in a message ("the session
   ## log"). With `fresh`, the first append to `path` this run starts a file of
   ## its own, never one an earlier run wrote: under the first name no file has
   ## (`path`, or `-2`, `-3` ... before its extension); the later appends to `path`
   ## go to that file. A file that could not be written is said once and not
-  ## tried again this run.
+  ## tried again this run. With `tick`, give this batch up to 200 ms to
+  ## flush or fail, calling `tick` between checks. A timeout leaves it queued.
   if x.p != nil and (text.len > 0 or entries.len > 0):
-    x.leave Task(kind: tkAppend, path: path, text: text, what: what, entries: entries,
-      fresh: fresh)
+    var batch = 0
+    discard x.leave(Task(kind: tkAppend, path: path, text: text, what: what, entries: entries,
+      fresh: fresh), batch)
+    if tick != nil:
+      let deadline = getMonoTime() + initDuration(milliseconds = 200)
+      while x.p.finished.load < batch and getMonoTime() < deadline:
+        tick()
+        sleep 1
 
 proc remove*(x: DiskIo; path: string; what: string; done = "") =
   ## Removes the file `path`, soon, in place of a replace of it waiting to

@@ -49,8 +49,11 @@
 ## ignored, an unmounted share's empty folder was written into; with the stamp's nanoseconds
 ## dropped, a replacement in the same second was written over; with `except Exception` narrower, the thread
 ## died on a failed place.
+## Ignoring the append acknowledgement waited for a later write. Skipping
+## the wait missed the event that releases the writer. With no tick check
+## a normal append tried to call nil.
 
-import std/[monotimes, options, os, sequtils, strutils, times]
+import std/[assertions, monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/[diskio, inbox, layouts, log, nif, persist, state]
 import utils/[faultyfs, waiting]
 when not defined(windows):
@@ -346,6 +349,38 @@ proc main*() =
     doAssert kept.len == 2 and "first" in kept and "second" in kept,
       "a backup was dropped: " & $kept
     releaseAll()
+
+  block waitForOneBatch:
+    let box = initInbox()
+    var d = newDiskIo(box.poster)
+    let before = tmp / "before"
+    let after = tmp / "after"
+    let path = tmp / "batch.log"
+    fault(before, fkHang, {foOpen})
+    fault(after, fkHang, {foOpen})
+    defer: releaseAll()
+    d.replace(before, "x", "earlier work")
+    doAssert waitUntil(hung() == 1)
+    d.append(path, "one", "the log")
+    var ticks = 0
+    proc tick() =
+      inc ticks
+      if ticks == 1:
+        d.replace(after, "y", "later work")
+        release(before)
+        doAssert waitUntil(calls(foOpen, after) > 0), "the writer did not reach the later work"
+    d.append(path, "two", "the log", tick = tick)
+    doAssert ticks > 0, "no events taken while waiting for the log"
+    doAssert ticks == 1, "waited past the log append"
+    doAssert readFile(path) == "onetwo", "the merged append was not flushed"
+    release(after)
+    d.stop()
+
+  block noSessionLog:
+    var st = initAppState()
+    st.report(sevInfo, "", "without a session log")
+    st.flushLog(proc () = doAssert false, "waited without a session log")
+    st.shutdown()
 
   block slowDiskAtTheQuit:
     # A slow configuration folder (every file opened there takes 100 ms, as

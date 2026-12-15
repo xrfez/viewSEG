@@ -115,8 +115,8 @@ It needs a 64-bit PC with AVX2 and OpenGL 3.3. Synthetic sample surveys are in [
 [quick start](docs/user/QUICKSTART.md) walks through them.
 
 When started from Windows Explorer without standard error, viewSEG saves fatal errors in a
-[crash file](docs/windows.md#crash-files) beside the session log. Messages shows its path on
-the next start.
+[crash file](docs/windows.md#crash-files) beside the session log, which records what
+asked viewSEG to quit when the disk responds. Messages shows the crash file's path on the next start.
 
 To build it yourself, see [docs/building.md](docs/building.md).
 

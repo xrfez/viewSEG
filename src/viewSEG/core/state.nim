@@ -495,7 +495,7 @@ proc logToProject*(state: var AppState; start = getTime()) =
   discard state.diskIo
   state.messageFile.arm(start)
 
-proc writeLog(state: var AppState) =
+proc writeLog(state: var AppState; tick: proc () {.closure.} = nil) =
   ## Hands what was logged since the last call to the disk thread, which
   ## makes the lines: a line takes a few microseconds (the local time), a
   ## copy of the entry a fraction of that.
@@ -509,7 +509,7 @@ proc writeLog(state: var AppState) =
   for e in state.log.since(state.logged):
     entries.add e
   state.logged = state.log.nextSerial
-  state.disk.append(state.logFile, text, "the session log", entries)
+  state.disk.append(state.logFile, text, "the session log", entries, tick = tick)
 
 proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   ## Takes the settings `loadSettings` read from `dir` and logs what it
@@ -1100,12 +1100,11 @@ proc persist*(state: var AppState; now = getMonoTime()) =
       not state.saves[sdProject].held(state.project.docRev, now):
     state.saveProject()
 
-proc flushLog*(state: var AppState) =
-  ## Writes the session log's new lines and waits until the disk thread has
-  ## them. A run with no log file does nothing.
+proc flushLog*(state: var AppState; tick: proc () {.closure.}) =
+  ## Gives new session log lines up to 200 ms to flush, taking events through
+  ## `tick`. Without a session log there is no wait.
   assertUiThread()
-  state.writeLog()
-  state.disk.flush()
+  state.writeLog(tick)
 
 proc flushFiles*(state: var AppState) =
   ## Saves what is due now, without waiting for `SaveDelay`, and waits

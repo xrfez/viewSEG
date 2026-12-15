@@ -1578,6 +1578,11 @@ The UI thread only hands text over.
   the place in it and the byte offset), the entries logged before the file was opened
   first: `AppState.persist`, once per frame, hands over what was logged since
   (`MessageLog.since`), and `shutdown` the rest. The disk thread flushes each append.
+  On a deliberate quit, the frontend hands over the quit line before leaving the
+  frame loop. It pumps events for up to 200 ms, enough for an ordinary local append
+  without holding up the shutdown saves on a stalled drive. The writer counts append
+  batches in order, including a merged batch only once. The wait ends when that batch
+  has flushed or failed, even if other work remains. Without a session log it is skipped.
   The in-memory limit of 10,000 entries does not cap the file size.
   The frontend echoes the log to stdout
   only when it is a terminal. Tests do not write one unless they ask

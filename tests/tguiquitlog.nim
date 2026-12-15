@@ -2,13 +2,18 @@
 ## change starts it again.
 ##
 ## A run that ends on purpose writes one session-log line naming how, flushed
-## before the loop ends. A run ended from outside leaves no such line.
+## before the loop ends when the disk answers. A run ended from outside
+## leaves no such line. A child kills itself in the first frame after a
+## close, before persist or shutdown can write the line for it.
+## Waiting for all writes held the close behind a two-second layout read.
+## Skipping the wait lost the line behind a short read.
 ##
 ## "Quit asked by the system" (SIGTERM, and Ctrl+C), "by the main window"
 ## (its close, with nothing writing and after the ask when something is),
 ## "from the tray", "from File > Quit", "for a project change", "by an agent".
 ## Closing the window, the menu, the tray and a signal still ask or not as
-## they do today.
+## they do today. Repeat each with the disk thread held in a layout read
+## and on a share's first directory lookup until the saving frame.
 ##
 ## Seen to fail: with a quit setting `running` and writing nothing, "the
 ## session log does not say" the line; with a killed child writing one,
@@ -17,10 +22,10 @@
 ## Needs a display: it runs the frontend.
 ## Not on Windows: the outside end kills a child.
 
-import std/[atomics, monotimes, os, osproc, posix, strtabs, strutils]
+import std/[assertions, atomics, monotimes, os, osproc, posix, strtabs, strutils, times]
 import viewSEG/core/[geometry, jobs, outputbatch, state]
 import viewSEG/ui/imgui/[app, shell, uicontent]
-import utils/[fakewatcher, fixtures, waiting]
+import utils/[fakewatcher, faultyfs, fixtures, waiting]
 
 const
   AsNewCopy = "VIEWSEG_TEST_QUITLOG_NEW" ## set: a new start, which only ends
@@ -59,13 +64,36 @@ proc sessionText(dir: string): string =
     if kind == pcFile and path.extractFilename.endsWith(".log"):
       result.add readFile(path)
 
-proc drive(dir: string; relaunch, tray: bool; steps: seq[Step]) =
+type
+  Stall = enum stNone, stRead, stShare
+  Trial = object
+    dir: string
+    stall: Stall
+
+proc holdWriter(f: FrameInfo; trial: Trial) =
+  let folder = trial.dir / "share"
+  let path = folder / "layout.nif"
+  createDir(folder)
+  writeFile(path, "")
+  case trial.stall
+  of stNone: return
+  of stRead: fault(path, fkHang, {foRead})
+  of stShare: fault(folder, fkHang, {foStat})
+  f.apply Command(kind: ckLoadLayout, docPath: path)
+  doAssert waitUntil(hung() == 1), "the disk thread did not reach " & $trial.stall
+
+proc drive(trial: Trial; relaunch, tray: bool; steps: seq[Step]) =
+  let dir = trial.dir
+  defer: releaseAll()
   var at = 0
   var wait = 0
   var since = getMonoTime()
   var started = false
   var failed = ""
   proc onFrame(f: FrameInfo) =
+    if f.markOf("saving").size.x > 0:
+      releaseAll()
+      return
     if failed.len > 0: return
     if at >= steps.len:
       inc wait
@@ -74,6 +102,7 @@ proc drive(dir: string; relaunch, tray: bool; steps: seq[Step]) =
         f.stop()
     elif not started:
       if f.index < 8 or not f.core.inProject: return
+      if at == 0 and trial.stall != stNone: f.holdWriter(trial)
       steps[at].act(f)
       (started, wait, since) = (true, 0, getMonoTime())
     else:
@@ -112,49 +141,56 @@ proc write(f: FrameInfo; dir: string) =
       ctx.checkCancelled()
       sleep 1)
 
-proc quitByClose(dir: string) =
-  drive(dir, false, false, @[step("closing the window did not quit",
+proc quitByClose(trial: Trial) =
+  drive(trial, false, false, @[step("closing the window did not quit",
     proc (f: FrameInfo) = f.sayClosed(), never)])
-  ended(dir, ByWindow)
+  ended(trial.dir, ByWindow)
 
-proc quitByCloseAfterAsk(dir: string) =
+proc quitByCloseAfterAsk(trial: Trial; stay: bool) =
   proc close(f: FrameInfo) =
-    f.write(dir)
+    f.write(trial.dir)
     f.sayClosed()
-  proc goOn(f: FrameInfo) = f.click(f.markOf("leave.ask.goon").centre)
-  drive(dir, false, false, @[
-    step("closing the window did not ask", close, asking),
-    step("go on did not quit", goOn, never)])
-  ended(dir, ByWindow)
+  proc answer(f: FrameInfo) =
+    f.click(f.markOf(if stay: "leave.ask.stay" else: "leave.ask.goon").centre)
+  proc stayed(f: FrameInfo): bool = not f.asking
+  proc finish(f: FrameInfo) = f.stop()
+  var steps = @[step("closing the window did not ask", close, asking),
+    step("the quit answer was ignored", answer, if stay: stayed else: never)]
+  if stay: steps.add step("did not stay", finish, never)
+  drive(trial, false, false, steps)
+  if stay:
+    doAssert "Quit asked" notin sessionText(trial.dir / "logs"), "Stay left a quit line"
+  else:
+    ended(trial.dir, ByWindow)
 
-proc quitBySignal(dir: string; sig: cint; name: string; tray = false) =
+proc quitBySignal(trial: Trial; sig: cint; name: string; tray = false) =
   proc raiseIt(f: FrameInfo) = doAssert cRaise(sig) == 0
-  drive(dir, false, tray, @[step(name, raiseIt, never)])
-  ended(dir, BySystem)
+  drive(trial, false, tray, @[step(name, raiseIt, never)])
+  ended(trial.dir, BySystem)
 
-proc quitFromMenu(dir: string) =
+proc quitFromMenu(trial: Trial) =
   proc openFile(f: FrameInfo) = f.click(f.markOf("menu.File").centre)
   proc fileOpen(f: FrameInfo): bool = f.markOf("menu.Quit").size.x > 0
   proc chooseQuit(f: FrameInfo) = f.click(f.markOf("menu.Quit").centre)
-  drive(dir, false, false, @[
+  drive(trial, false, false, @[
     step("File did not open", openFile, fileOpen),
     step("File > Quit did not quit", chooseQuit, never)])
-  ended(dir, FromMenu)
+  ended(trial.dir, FromMenu)
 
-proc quitForChange(dir: string) =
+proc quitForChange(trial: Trial) =
   proc act(f: FrameInfo) =
-    f.apply Command(kind: ckNewProject, projectPath: dir / "Next")
-  drive(dir, true, false, @[step("a project change did not quit", act, never)])
-  ended(dir, ForChange)
+    f.apply Command(kind: ckNewProject, projectPath: trial.dir / "Next")
+  drive(trial, true, false, @[step("a project change did not quit", act, never)])
+  ended(trial.dir, ForChange)
 
-proc quitByAgent(dir: string) =
+proc quitByAgent(trial: Trial) =
   proc act(f: FrameInfo) =
-    f.apply Command(kind: ckNewProject, origin: coAgent, projectPath: dir / "Agent")
-  drive(dir, true, false, @[step("an agent's project change did not quit", act, never)])
-  ended(dir, ByAgent)
+    f.apply Command(kind: ckNewProject, origin: coAgent, projectPath: trial.dir / "Agent")
+  drive(trial, true, false, @[step("an agent's project change did not quit", act, never)])
+  ended(trial.dir, ByAgent)
 
-proc quitFromTray(dir: string) =
-  let bus = startBus(dir)
+proc quitFromTray(trial: Trial) =
+  let bus = startBus(trial.dir)
   defer: stopBus(bus)
   if bus.address.len == 0 or not startWatcher(bus.address, host = true):
     echo "tguiquitlog: no session bus of the test's own (dbus-daemon): no tray here"
@@ -168,17 +204,16 @@ proc quitFromTray(dir: string) =
       clickTray(taQuit)
     else:
       f.stop()
-  drive(dir, false, true, @[step("the tray's Quit did not quit", act, never)])
-  if saw: ended(dir, FromTray)
+  drive(trial, false, true, @[step("the tray's Quit did not quit", act, never)])
+  if saw: ended(trial.dir, FromTray)
 
-proc endedOutside(dir: string) =
-  ## Starts a child and kills it. The session log must not name a quit.
+proc childEnd(dir, how: string) =
   let logs = dir / "logs"
   createDir(logs)
   createDir(dir / "config")
   var env = newStringTable(modeCaseSensitive)
   for k, v in envPairs(): env[k] = v
-  env[AsChild] = "1"
+  env[AsChild] = how
   env[ChildLogs] = logs
   env.del(AsNewCopy)
   env["WAYLAND_DISPLAY"] = ""
@@ -187,16 +222,38 @@ proc endedOutside(dir: string) =
     if child.running: discard kill(Pid(child.processID), SIGKILL)
     discard child.waitForExit(5_000)
     child.close()
-  doAssert waitUntil(sessionText(logs).len > 0), "the child wrote no session log"
-  sleep 200
-  discard kill(Pid(child.processID), SIGKILL)
-  discard child.waitForExit(5_000)
-  let text = sessionText(logs)
-  doAssert "Quit asked" notin text, "a run ended from outside left a quit line:\n" & text
+  if how == "outside":
+    doAssert waitUntil(sessionText(logs).len > 0), "the child wrote no session log"
+    discard kill(Pid(child.processID), SIGKILL)
+  doAssert child.waitForExit(10_000) == 128 + SIGKILL, "child missed the close deadline"
+  case how
+  of "outside":
+    doAssert "Quit asked" notin sessionText(logs), "a run ended from outside left a quit line"
+  of "short": ended(dir, ByWindow)
+  else: discard
 
-proc childRun() =
+proc childRun(how: string) =
   let logs = getEnv(ChildLogs)
-  discard run(RunOptions(persist: true, logDir: some(logs),
+  let path = logs.parentDir / "slow.nif"
+  var closing = false
+  var since: MonoTime
+  proc onFrame(f: FrameInfo) =
+    if closing:
+      let took = (getMonoTime() - since).inMilliseconds
+      # The 200 ms wait and one frame (including the previous swap).
+      doAssert took < 350, "close waited for the layout read: " & $took & " ms"
+      discard kill(getpid(), SIGKILL)
+    elif how != "outside" and f.index >= 8 and f.core.inProject:
+      install()
+      writeFile(path, "")
+      fault(path, fkDelay, {foRead},
+        delay = initDuration(milliseconds = if how == "short": 100 else: 2_000))
+      f.apply Command(kind: ckLoadLayout, docPath: path)
+      doAssert waitUntil(calls(foRead, path) > 0), "layout read did not start"
+      closing = true
+      since = getMonoTime()
+      f.sayClosed()
+  discard run(RunOptions(persist: true, logDir: some(logs), onFrame: onFrame,
     configDir: some(logs.parentDir / "config"),
     indexCacheDir: some(logs.parentDir / "index"),
     userThemeDir: some(logs.parentDir / "themes"),
@@ -204,22 +261,29 @@ proc childRun() =
     assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
 
 proc main*() =
-  if getEnv(AsChild) == "1":
-    childRun()
+  if existsEnv(AsChild):
+    childRun(getEnv(AsChild))
     quit 0
   if getEnv(AsNewCopy) == "1": quit 0
   putEnv(AsNewCopy, "1")
   defer: delEnv(AsNewCopy)
   withFixtures fx:
-    quitByClose(fx.dir / "close")
-    quitByCloseAfterAsk(fx.dir / "asked")
-    quitBySignal(fx.dir / "system", SigTerm, "a SIGTERM did not quit")
-    quitFromMenu(fx.dir / "menu")
-    quitForChange(fx.dir / "change")
-    quitByAgent(fx.dir / "agent")
-    quitFromTray(fx.dir / "tray")
-    endedOutside(fx.dir / "outside")
-    when not defined(addressSanitizer):
-      quitBySignal(fx.dir / "ctrlc", SigInt, "a Ctrl+C did not quit", tray = true)
+    childEnd(fx.dir / "slow", "slow")
+    childEnd(fx.dir / "short", "short")
+    childEnd(fx.dir / "outside", "outside")
+    install()
+    for stall in Stall:
+      proc trial(name: string): Trial =
+        Trial(dir: fx.dir / $stall / name, stall: stall)
+      quitByClose(trial("close"))
+      quitByCloseAfterAsk(trial("asked"), false)
+      quitByCloseAfterAsk(trial("stay"), true)
+      quitBySignal(trial("system"), SigTerm, "a SIGTERM did not quit")
+      quitFromMenu(trial("menu"))
+      quitForChange(trial("change"))
+      quitByAgent(trial("agent"))
+      quitFromTray(trial("tray"))
+      when not defined(addressSanitizer):
+        quitBySignal(trial("ctrlc"), SigInt, "a Ctrl+C did not quit", tray = true)
 
 when isMainModule: main()
