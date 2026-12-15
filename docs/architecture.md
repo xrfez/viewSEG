@@ -995,6 +995,11 @@ open project's cache folder, else the program's; never a data folder, and never 
 from `TMPDIR`). It releases that workspace, and removes the file, when the reducer goes out of
 scope. The per-file result contains sparse 64-bit bin counts and diagnostics.
 
+**The shot log** (`core/shotlog`) is one import path over modules in `core/shotlog/`.
+`shotmodel` holds the plain values (the column map, roles, a typed `Shot`, problems) and the
+text of a typed field; `core/shotlog` re-exports every name of it, so importers name what they
+always did, and keeps `ShotLog` itself, its edits, round trip and typed rows.
+
 **A shot log's shots** (`core/shotmap`) are a survey layer of their own (`loShotLog`, sources only,
 one point a row with a position, each row found again from its point: `shotRows`). The layer is
 made on the shot log's job (`shotlogjobs.fill`, with the log's index for follow), put in the
