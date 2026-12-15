@@ -44,7 +44,11 @@
 ## Seen to fail: with the popover opened by a click sent again every 8 frames from queueing,
 ## a press held 500 ms (30 ms frames: presses 6, 8, 10; 60 ms: 1, 6, 12, 17) left a second
 ## click queued that shut the popover again. Every click is now one observed press (`Press`),
-## never sent again; checked with each of the 20 presses held 500 ms at 30 and at 60 ms frames.
+## never sent again; checked with presses 1 to 21 held 500 ms at 30 and at 60 ms frames (the
+## small-texture Fit is press 21).
+##
+## Seen to fail: with the layers press dropped on "the popover without X", that step failed
+## ("the popover without X: release seen false, effect false"), not a later "popover closed".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
@@ -76,6 +80,8 @@ type
 const Land = "samples/land/land"
 
 var wait = 0 ## frames since the step began
+var since = getMonoTime() ## when the step began
+var pressMiss = "" ## set when a press step misses its release or its effect
 
 proc screen(f: FrameInfo; x, y: float64): Vec2 =
   f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(x, y))
@@ -91,6 +97,13 @@ proc pointerFb(): Vec2 =
   vec2((m.x - o.x) * s.x, (m.y - o.y) * s.y)
 
 proc mouseDown(): bool = igIsMouseDown_Nil(ImGui_MouseButton_Left.cint)
+
+proc pressDid(step: string; released, effect: bool): bool =
+  ## True when the release was seen and the step's effect happened. A miss waits,
+  ## then fails under `step` (release and effect both named), not at a later step.
+  result = released and effect
+  if not result and overdue(wait, 600, since):
+    pressMiss = step & ": release seen " & $released & ", effect " & $effect
 
 proc pressRelease(f: FrameInfo; live: Rect; p: var Press): bool =
   ## True once the release has been seen. Presses only when this frame's pointer
@@ -198,7 +211,6 @@ proc runStages(fx: Fixtures; config: string; paths: seq[string]; list: seq[Step]
   let steps = list
   var at = 0
   var started = false
-  var since = getMonoTime()
   var failed = ""
   proc onFrame(f: FrameInfo) =
     if f.index == 0: f.moveMouse(vec2(4, 4))
@@ -208,14 +220,14 @@ proc runStages(fx: Fixtures; config: string; paths: seq[string]; list: seq[Step]
     if not started:
       steps[at].act(f)
       started = true
-      (wait, since) = (0, getMonoTime())
+      (wait, since, pressMiss) = (0, getMonoTime(), "")
     else:
       inc wait
       if wait >= 3 and steps[at].done(f):
         inc at
         started = false
-      elif overdue(wait, 600, since):
-        failed = steps[at].name & " did not happen"
+      elif pressMiss.len > 0 or overdue(wait, 600, since):
+        failed = if pressMiss.len > 0: pressMiss else: steps[at].name & " did not happen"
         f.stop()
   let code = run(RunOptions(openPaths: paths, windowSize: size, theme: forceDark,
     userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
@@ -259,10 +271,10 @@ proc main*() =
           discard execShellCmd("scrot -o " & quoteShell(shots / name))
       var layers = Press()
       proc openLayers(f: FrameInfo) = layers = Press(at: f.markOf("map.layers").centre)
-      proc popoverOpen(f: FrameInfo; mark: string): bool =
-        ## One observed press on the layers button; nothing is sent again.
-        discard f.pressRelease(f.markOf("map.layers"), layers)
-        result = f.markOf(mark).size.x > 0
+      proc popoverOpen(f: FrameInfo; mark, step: string): bool =
+        ## One observed press on the layers button, and `mark` open; nothing is sent again.
+        let released = f.pressRelease(f.markOf("map.layers"), layers)
+        pressDid(step, released, f.markOf(mark).size.x > 0)
       proc closePopover(f: FrameInfo) =
         f.pressKey(skEscape, true)
         f.pressKey(skEscape, false)
@@ -273,7 +285,7 @@ proc main*() =
         if result: ink = mapInk(f.theme, pcPaper))
 
       step("the popover without X", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold"))
+        f.popoverOpen("map.fold", "the popover without X"))
       var dim = Press()
       step("a click on the dim tick", proc (f: FrameInfo) =
         doAssert f.core.survey.foldReason == NoRelations
@@ -291,8 +303,10 @@ proc main*() =
           f.core.survey.foldReason == "")
       step("the tick turns it on", proc (f: FrameInfo) = f.aim("map.fold", true),
         proc (f: FrameInfo): bool =
-        discard f.tapSeen("map.fold")
-        f.core.settings.map.foldLayer and f.mapWindow.foldStatus in {fmComputing, fmReady})
+        let released = f.tapSeen("map.fold")
+        let on = f.core.settings.map.foldLayer and
+          f.mapWindow.foldStatus in {fmComputing, fmReady}
+        pressDid("the tick turns it on", released, on))
       step("counted", noop, proc (f: FrameInfo): bool =
         result = f.mapWindow.foldStatus == fmReady and "max fold" in f.mapWindow.foldLayerLine
         if result:
@@ -303,7 +317,7 @@ proc main*() =
       step("popover closed", closePopover, proc (f: FrameInfo): bool =
         wait > 4 and f.markOf("map.fold").size.x == 0)
       step("the popover again", openLayers, proc (f: FrameInfo): bool =
-        result = f.popoverOpen("map.fold totals"))
+        f.popoverOpen("map.fold totals", "the popover again"))
       step("the popover seen", noop, proc (f: FrameInfo): bool =
         result = wait > 6
         if result: f.shot("map-fold-popover.png"))
@@ -384,13 +398,14 @@ proc main*() =
       step("the shot files listed", browse, proc (f: FrameInfo): bool =
         f.seismicListed == 6 and not f.core.fileList.scanning)
       step("the popover for the layers", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold actual"))
+        f.popoverOpen("map.fold actual", "the popover for the layers"))
       proc tickActual(f: FrameInfo) = f.aim("map.fold actual", true)
       proc actualCounted(f: FrameInfo): bool =
-        discard f.tapSeen("map.fold actual")
+        let released = f.tapSeen("map.fold actual")
         let m = f.core.settings.map
-        result = m.foldActual and not m.foldLayer and not m.foldDifference and
+        let counted = m.foldActual and not m.foldLayer and not m.foldDifference and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkActual
+        result = pressDid("Actual fold ticked", released, counted)
         if result:
           doAssert "max fold" in f.mapWindow.foldLayerLine(fkActual),
             f.mapWindow.foldLayerLine(fkActual)
@@ -438,14 +453,15 @@ proc main*() =
       step("a shot file taken out", takeOut, proc (f: FrameInfo): bool =
         f.seismicListed == 5 and not f.core.fileList.scanning)
       step("the popover for the difference", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold difference"))
+        f.popoverOpen("map.fold difference", "the popover for the difference"))
       proc tickDifference(f: FrameInfo) = f.aim("map.fold difference", true)
       proc differenceCounted(f: FrameInfo): bool =
-        discard f.tapSeen("map.fold difference")
+        let released = f.tapSeen("map.fold difference")
         let m = f.core.settings.map
-        result = m.foldDifference and not m.foldLayer and not m.foldActual and
+        let counted = m.foldDifference and not m.foldLayer and not m.foldActual and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkDifference and
           f.mapWindow.foldResult.files == 5
+        result = pressDid("Fold difference ticked", released, counted)
         if result:
           doAssert "largest" in f.mapWindow.foldLayerLine(fkDifference),
             f.mapWindow.foldLayerLine(fkDifference)
@@ -493,14 +509,15 @@ proc main*() =
             $f.mapWindow.pointTexts
       step("hover on the difference", hoverDifference, differenceHovered)
       step("the popover once more", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold"))
+        f.popoverOpen("map.fold", "the popover once more"))
       proc tickPreplot(f: FrameInfo) = f.aim("map.fold", true)
       step("Pre-plot fold ticked again", tickPreplot, proc (f: FrameInfo): bool =
-        discard f.tapSeen("map.fold")
+        let released = f.tapSeen("map.fold")
         let m = f.core.settings.map
-        m.foldLayer and not m.foldActual and not m.foldDifference and
+        let back = m.foldLayer and not m.foldActual and not m.foldDifference and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkPreplot and
-          f.mapWindow.foldLegendTitle == "Pre-plot fold")
+          f.mapWindow.foldLegendTitle == "Pre-plot fold"
+        pressDid("Pre-plot fold ticked again", released, back))
       step("the popover closed last", closePopover, proc (f: FrameInfo): bool =
         wait > 4 and f.markOf("map.fold").size.x == 0)
 
@@ -511,7 +528,7 @@ proc main*() =
         f.pressKey(skEnter, false)
       var box = Typed()
       step("the popover for the restriction", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold offsets"))
+        f.popoverOpen("map.fold offsets", "the popover for the restriction"))
       step("edges typed", proc (f: FrameInfo) =
         box = Typed(press: Press(at: f.markOf("map.fold offsets").centre))
         f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
@@ -520,15 +537,17 @@ proc main*() =
         f.core.settings.map.foldOffsets == "0, 1000, 2000")
       step("the choice of class", proc (f: FrameInfo) =
         f.aim("map.fold offsets pick"), proc (f: FrameInfo): bool =
-        discard f.tapSeen("map.fold offsets pick")
-        f.markOf("map.fold offsets pick 2").size.x > 0)
+        let released = f.tapSeen("map.fold offsets pick")
+        pressDid("the choice of class", released,
+          f.markOf("map.fold offsets pick 2").size.x > 0))
       step("the second class picked", proc (f: FrameInfo) =
         f.aim("map.fold offsets pick 2"), proc (f: FrameInfo): bool =
-        discard f.tapSeen("map.fold offsets pick 2")
+        let released = f.tapSeen("map.fold offsets pick 2")
         let r = f.mapWindow.foldResult
-        result = f.core.settings.map.foldOffsetClass == 2 and f.mapWindow.foldStatus == fmReady and
-          not r.isNil and r.split.pick == 1 and
-          f.mapWindow.foldLegendTitle == "Pre-plot fold, offsets 1000–2000 " & f.unitOf)
+        let picked = f.core.settings.map.foldOffsetClass == 2 and
+          f.mapWindow.foldStatus == fmReady and not r.isNil and r.split.pick == 1 and
+          f.mapWindow.foldLegendTitle == "Pre-plot fold, offsets 1000–2000 " & f.unitOf
+        pressDid("the second class picked", released, picked))
       step("the popover seen with a class", noop, proc (f: FrameInfo): bool =
         result = wait > 6
         if result:
@@ -570,7 +589,7 @@ proc main*() =
             $f.mapWindow.pointTexts
       step("hover on the class", hoverClass, classHovered)
       step("the popover for the sectors", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold sectors"))
+        f.popoverOpen("map.fold sectors", "the popover for the sectors"))
       step("sectors typed", proc (f: FrameInfo) =
         box = Typed(press: Press(at: f.markOf("map.fold sectors").centre))
         f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
@@ -580,16 +599,18 @@ proc main*() =
         f.markOf("map.fold sectors pick").size.x > 0)
       step("the choice of sector", proc (f: FrameInfo) =
         f.aim("map.fold sectors pick"), proc (f: FrameInfo): bool =
-        discard f.tapSeen("map.fold sectors pick")
-        f.markOf("map.fold sectors pick 2").size.x > 0)
+        let released = f.tapSeen("map.fold sectors pick")
+        pressDid("the choice of sector", released,
+          f.markOf("map.fold sectors pick 2").size.x > 0))
       step("the second sector picked", proc (f: FrameInfo) =
         f.aim("map.fold sectors pick 2"), proc (f: FrameInfo): bool =
-        discard f.tapSeen("map.fold sectors pick 2")
+        let released = f.tapSeen("map.fold sectors pick 2")
         let r = f.mapWindow.foldResult
         let m = f.core.settings.map
-        result = m.foldSector == 2 and m.foldOffsetClass == 0 and
+        let picked = m.foldSector == 2 and m.foldOffsetClass == 0 and
           f.mapWindow.foldStatus == fmReady and not r.isNil and r.split.kind == spAzimuth and
-          r.split.pick == 1 and f.mapWindow.foldLegendTitle == "Pre-plot fold, azimuth 45–90°")
+          r.split.pick == 1 and f.mapWindow.foldLegendTitle == "Pre-plot fold, azimuth 45–90°"
+        pressDid("the second sector picked", released, picked))
       step("the popover seen with a sector", noop, proc (f: FrameInfo): bool =
         result = wait > 6
         if result: f.desktop("map-fold-azimuth.png"))
