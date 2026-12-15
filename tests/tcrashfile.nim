@@ -24,6 +24,9 @@
 ## installed after a normal return (exit 10). Arming with no handle installed
 ## them anyway ("failed open changed the runtime hooks"); arming twice was not
 ## refused ("armed twice").
+## Without the first-chance record the direct signal callback during a nil
+## store said "translated: Fault: signal SIGSEGV raised". A recovered access
+## violation must leave a later call to raise with just the signal's name.
 
 import std/[assertions, os, osproc, strutils, tempfiles]
 import viewSEG/core/crashlogs
@@ -46,10 +49,15 @@ when defined(windows) and not defined(console):
   from viewSEG/platform/trayguard import guardFatalSignals, guardUnhandled
 
   type
+    ExceptionPointers {.importc: "EXCEPTION_POINTERS", header: "<windows.h>",
+        incompleteStruct.} = object
+    Observer = proc (info: ptr ExceptionPointers): clong {.stdcall, gcsafe, raises: [].}
     Filter = proc (info: pointer): clong {.stdcall, gcsafe, raises: [].}
     RawStart = proc (arg: pointer): uint32 {.stdcall, gcsafe, raises: [].}
     SignalHandler = proc (sig: cint) {.noconv, gcsafe, raises: [].}
 
+  proc AddVectoredExceptionHandler(first: culong; handler: Observer): pointer {.stdcall,
+    importc, header: "<windows.h>".}
   proc raiseSignal(signal: cint): cint {.cdecl, importc: "raise", header: "<signal.h>".}
   proc c_signal(sig: cint; handler: SignalHandler): SignalHandler {.importc: "signal",
     header: "<signal.h>".}
@@ -94,6 +102,28 @@ when defined(windows) and not defined(console):
   proc nilStore() =
     var target {.volatile.}: ptr int = nil
     target[] = 1
+
+  proc translate(info: ptr ExceptionPointers): clong {.stdcall.} =
+    # Like a startup handler that calls the registered function directly,
+    # without the CRT supplying exception pointers. The fault is still live.
+    let handler = c_signal(SIGSEGV, nil)
+    handler(SIGSEGV)
+    result = 0
+
+  proc recover(info: ptr ExceptionPointers): clong {.stdcall.} =
+    -1 # EXCEPTION_CONTINUE_EXECUTION after RaiseException
+
+  proc handledAccess() {.thread.} =
+    var args = [0'u, 0x1234'u]
+    raiseException(0xC0000005'u32, 0, 2, addr args[0])
+
+  proc wildJump() {.thread.} =
+    let target {.volatile.} = cast[proc () {.cdecl, gcsafe.}](1)
+    target()
+
+  proc abortWorker() {.thread.} = abort()
+
+  proc signalWorker() {.thread.} = discard raiseSignal(SIGSEGV)
 
   proc overflow(depth: int): int {.stackTrace: off.} = # no call depth limit when checked
     # 16 KiB frames: wine runs the handlers on what the last frame left of the
@@ -218,10 +248,12 @@ when defined(windows) and not defined(console):
         doAssert code != 0, mode & " exited 0"
       doAssert fileExists(path), "missing crash file for " & mode
       let text = readFile(path)
-      doAssert expected in text and "ordinary diagnostic" notin text, mode & ": " & text
-      if text.startsWith("Fault: "):
+      doAssert expected in text and ("ordinary diagnostic" in text) == mode.startsWith("console-"),
+        mode & ": " & text
+      if expected.startsWith("Fault: "):
         let line = lineOf(text)
-        let worker = mode.split('-')[^1] notin ["fault", "signal", "abort", "overflow"]
+        let worker = mode.split('-')[^1] notin ["fault", "signal", "abort", "overflow",
+          "jump", "translated", "handled"]
         doAssert (", worker thread " in line) == worker, mode & ": " & line
     else:
       doAssert code == 0, mode & " child failed " & $code
@@ -280,7 +312,7 @@ proc child(mode, session: string) =
       when not defined(console):
         for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]:
           if getStdHandle(stream) != 0: quit(4)
-    elif mode notin ["open", "inherited", "inheritedfault"]:
+    elif paramCount() != 3 and mode notin ["open", "inherited", "inheritedfault"]:
       stderr.close()
       doAssert setStdHandle(STD_ERROR_HANDLE, 0) != 0
     let writer = errorMessageWriter
@@ -308,6 +340,17 @@ proc child(mode, session: string) =
     case mode
     of "worker": run(failWorker)
     of "defect": raise newException(AssertionDefect, "main thread defect")
+    of "translated":
+      doAssert AddVectoredExceptionHandler(0, translate) != nil
+      nilStore()
+    of "handled":
+      doAssert AddVectoredExceptionHandler(0, recover) != nil
+      handledAccess()
+      discard raiseSignal(SIGSEGV)
+    of "jump": wildJump()
+    of "workerjump": run(wildJump)
+    of "workerabort": run(abortWorker)
+    of "workersignal": run(signalWorker)
     of "signal": discard raiseSignal(SIGSEGV)
     of "fault": nilStore()
     of "memory": raiseOutOfMem()
@@ -386,11 +429,18 @@ proc main*() =
     checkHeld(dir)
     checkLate(dir)
     checkWarning(dir)
-  for (mode, expected) in [("open", ""), ("main", "main thread failed"), ("clean", ""),
+  const
+    Jump = "Fault: access violation executing address 0x0000000000000001 " &
+      "(exception 0xC0000005) at 0x0000000000000001"
+    Raised = "Fault: signal SIGSEGV raised, image base 0x"
+    Aborted = "Fault: abort (signal SIGABRT), image base 0x"
+  for (mode, expected) in [("translated", NilStore), ("handled", Raised),
+      ("jump", Jump), ("workerjump", Jump), ("workersignal", Raised), ("workerabort", Aborted),
+      ("open", ""), ("main", "main thread failed"), ("clean", ""),
       ("worker", "worker failed"), ("defect", "main thread defect"),
-      ("signal", "Fault: signal SIGSEGV raised, image base 0x"),
+      ("signal", Raised),
       ("fault", NilStore), ("memory", "out of memory"), ("workerfault", NilStore),
-      ("abort", "Fault: abort (signal SIGABRT), image base 0x"),
+      ("abort", Aborted),
       ("overflow", "Fault: stack overflow (exception 0xC00000FD) at 0x"),
       ("workeroverflow", "Fault: stack overflow (exception 0xC00000FD) at 0x"),
       ("inpage", "Fault: in-page error (a mapped file could not be read) reading address " &
@@ -403,6 +453,19 @@ proc main*() =
         let desktop = dir / ("desktop-" & mode & ".log")
         checkExit("desktop-" & mode, desktop.changeFileExt("crash"), expected,
           launch(mode, desktop))
+        if mode in ["main", "worker", "fault", "workerfault", "jump", "workerjump", "abort",
+            "workerabort", "signal", "workersignal", "overflow", "workeroverflow", "translated",
+            "handled"]:
+          let destination = dir / (mode & ".txt")
+          var exitCode: int32
+          block inherited:
+            let stream = open(destination, fmWrite)
+            defer: stream.close()
+            let handle = stream.getOsFileHandle
+            doAssert setHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) != 0
+            exitCode = launch(mode, session, handle)
+          doAssert not fileExists(path), "redirected " & mode
+          checkExit("console-" & mode, destination, expected, exitCode)
     let (output, code) = execCmdEx(quoteShellCommand([getAppFilename(), mode, session]))
     if mode == "open":
       doAssert "ordinary diagnostic" in output, "lost console output"
