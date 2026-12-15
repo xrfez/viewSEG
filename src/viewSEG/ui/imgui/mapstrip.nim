@@ -5,7 +5,7 @@ import imguin/cimgui
 import ../../core/app/mapcounts
 import ../../core/[geometry, noisearea, optiondocs, qclimits, state]
 import ../../view/[maplayers, theme]
-import icons, mapfoldui, mapoutput, mapunderlays, marks, style
+import icons, mapfoldui, mapmenu, mapoutput, mapunderlays, marks, style
 
 const
   layersId = "##maplayers"
@@ -43,10 +43,6 @@ template stripGroup(p: var MapStripUi; i: int; right, spacing: float32; body: un
   body
   igEndGroup()
   p.stripWidths[i] = igGetItemRectSize().x
-
-func roleWord*(r: PointRole): string =
-  ## Returns the plural role name used by the layer labels and point menu.
-  if r == prSource: "sources" else: "receivers"
 
 proc swatch(c: Rgba; id: string) =
   let s = igGetFrameHeight() * 0.6
