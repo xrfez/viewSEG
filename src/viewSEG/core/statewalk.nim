@@ -10,8 +10,8 @@
 
 import appstate
 import app/[browsedrop, comparestate, crsstate, defaultproject, gatheredits, gathersources,
-  jobcountpoll, jobcountsstate, leaveask, listsync, mapcounts, mapfold, messagefile, projectdbs,
-  recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveystate]
+  jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
+  projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveystate]
 
 const WalkRefused = "the state's private parts are read through named reads, " &
   "not walked with fields or fieldPairs"
@@ -64,6 +64,7 @@ refuseWalk(ReportRuns)
 refuseWalk(ShotImport)
 refuseWalk(ShotTable)
 refuseWalk(SurveyState)
+refuseWalk(LayoutReads)
 refuseWalk(Overlay)
 refuseDeref(CorrelateHold)
 refuseDeref(MapCounts)
