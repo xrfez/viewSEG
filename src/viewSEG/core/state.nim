@@ -321,7 +321,6 @@ export isMadePath
 # private to this module, as are the close cluster (closeSession, dropMoveBases, choose,
 # watchOpen) and folderWatch, which the private forward below names.
 import flows/base except folderWatch
-from flows/base import nil
 export base.report, base.holdGeometry, base.holdRef
 # The survey's load side and its join, by an alias: `survey` and `reads/survey` have its name.
 # No name of it is passed on: each was private to this module, so no window, agent or view
@@ -454,10 +453,10 @@ const SaveRetry* = initDuration(seconds = 10)
 const SaveDelay* = initDuration(seconds = 1)
   ## settings are saved this long after their last change (and at shutdown)
 
-proc folderWatch(state: var AppState): lent FolderWatch =
-  ## The folder's watch, started when first needed (the module's own name for
-  ## the one in `flows/base`, which tests that import this module with `{.all.}`
-  ## call).
+proc folderWatch(state: var AppState): lent FolderWatch {.inline.} =
+  # The folder's watch, started when first needed (the module's own name for
+  # the one in `flows/base`, which tests that import this module with `{.all.}`
+  # call).
   base.folderWatch(state)
 
 proc logTo*(state: var AppState; dir: string) =

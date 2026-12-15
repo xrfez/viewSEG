@@ -150,7 +150,8 @@ imports no other read. Three writers the survey's join shares with code that sta
 underlays that are drawn), `enqueueMoves` (an open file queued to take the project's station
 moves) and `putMoveBases` (the receiver fields a station move replaced, remembered for an
 open file). The close cluster is in `base` too: `closeSession` (takes an open file out of
-every view, cancels the jobs that use it and queues its close), `dropMoveBases` (the receiver
+every view, asks the jobs that use it to cancel, except a protected job or a wanted reopen kept
+by `keepLayers`, and queues its close), `dropMoveBases` (the receiver
 fields remembered for it), `choose` (the file the main panel shows), `watchOpen` (tells the
 folder's watch which files are open) and `folderWatch` (the watch, started when first needed).
 Its templates `change` and `commitKept` expand in `core/state`. `core/state` passes on

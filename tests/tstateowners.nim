@@ -178,7 +178,7 @@ const
   FlowLong = [
     ("core/flows/base.nim", "newSource", 64),
     ("core/flows/base.nim", "show", 79),
-    ("core/flows/base.nim", "closeSession", 99),
+    ("core/flows/base.nim", "closeSession", 101),
     ("core/flows/survey.nim", "takeSurvey", 137),
     ("core/flows/survey.nim", "finishImport", 76),
     ("core/flows/survey.nim", "startJoin", 102),

@@ -12,7 +12,8 @@
 ## (`followMap`), an open file queued to take the project's station moves (`enqueueMoves`),
 ## and the receiver fields a station move replaced, remembered for an open file
 ## (`putMoveBases`). And the close of an open file: `closeSession` takes it out of every view,
-## cancels the jobs that use it and starts its close job (the close does not read the file);
+## asks the jobs that use it to cancel (a wanted reopen kept by `keepLayers` and a protected
+## job are not stopped), and starts its close job (the close does not read the file);
 ## `dropMoveBases` forgets the receiver fields remembered for it; `choose` marks the file the
 ## main panel shows; `watchOpen` tells the folder's watch which files are open; `folderWatch`
 ## is that watch, started when first needed. They change the state only through `var AppState`
@@ -621,8 +622,10 @@ proc watchOpen*(state: var AppState) =
   if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths)
 
 proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = false) =
-  ## Takes open file `i` out of every view at once, cancels the jobs that use
-  ## it, and closes it once none does (after its close job, on this thread);
+  ## Takes open file `i` out of every view at once and asks the jobs that use
+  ## it to cancel; a protected job refuses, and a wanted reopen with `keepLayers`
+  ## keeps its job. When the close job ends, the file is released to the closer
+  ## thread, which closes it once no job reads it;
   ## `quiet` logs nothing when it is closed. With `keepLayers`, the panels
   ## that showed it keep their layers (display, order, view) for the file
   ## to be shown again, opened anew; they show nothing meanwhile.

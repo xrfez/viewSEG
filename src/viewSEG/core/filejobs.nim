@@ -368,7 +368,7 @@ proc ownPositionWork*(file: ptr SeismicFile; path: string; session: SessionId; i
 proc closeWork*(): JobWork {.jobMaker.} =
   ## The work of a close job: none. Submitted with the file in `exclusive`,
   ## the job starts only once no job reads it, and when it has finished
-  ## the UI thread closes the file.
+  ## the UI thread releases the file to the closer thread, which closes it.
   result = proc (ctx: JobContext) {.gcsafe.} =
     discard
 
