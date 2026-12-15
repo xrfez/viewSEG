@@ -71,17 +71,21 @@ proc previousRun(dir: string): seq[Note] =
   for i in 0 ..< crashes.len - KeptCrashes:
     discard fs.tryRemoveFile(crashes[i])
 
-  # A clean run has only a session log. An early failure can have only stderr.
-  if latest in crashes and not latest.endsWith(".seen.crash"):
-    let seen = latest.changeFileExt("seen.crash")
-    let line = lastWords(latest)
-    if fs.moveNoReplace(latest, seen):
-      result.add (sevWarning, "The last run ended unexpectedly. " & seen & " — " & line)
+  # The newest run's log or crash file names the last run. A start that opened
+  # its window writes its session log after reporting the warning, so the
+  # warning is said once; a start that returned before has none, and the next
+  # start says it. A failure before the session log has only the crash file.
+  if latest in crashes:
+    result.add (sevWarning, "The last run ended unexpectedly. " & latest & " — " &
+      lastWords(latest))
 
 proc startCrashLog*(session: string; redirect: proc (path: string): bool {.nimcall.}): seq[Note] =
   ## Before starting the window, keep the newest five nonempty crash files and
-  ## return a warning once for a crash of the latest run. Offer this session's
-  ## path to the platform even if a previous file could not be read.
+  ## return a warning when the latest run left one: the newest session log or
+  ## crash file in the folder names that run. The warning is said until a
+  ## start writes its session log `session`, which it does after reporting it.
+  ## Offer this session's crash file to the platform even if a previous file
+  ## could not be read.
   result = @[]
   let dir = session.parentDir
   try:

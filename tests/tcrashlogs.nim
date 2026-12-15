@@ -7,7 +7,8 @@
 
 ## Without checking the newest run an older crash was reported. Without
 ## remembering a warning, the same crash was reported twice. Ignoring an open
-## failure lost its explanation. Ignoring a lost rename reported another file.
+## failure lost its explanation. Marking the crash seen by renaming it at start
+## lost the warning of a start that returned before its window opened.
 
 import std/[assertions, os, strutils, tempfiles]
 from viewSEG/core/log import sevWarning
@@ -31,16 +32,16 @@ const
 proc failOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foOpen: raise newException(OSError, "read denied")
 
-proc claimFirst(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
-  if op == foWrite and path.endsWith(".seen.crash"):
-    try:
-      writeFile(path, "already claimed")
-    except IOError as e:
-      raise newException(OSError, e.msg)
-
 proc start(session: string): seq[Note] =
+  ## A start that returns before its window opens: it writes no session log.
   result = startCrashLog(session, proc (path: string): bool {.nimcall.} = false)
   finishCrashLog()
+
+proc opened(session: string): seq[Note] =
+  ## A start that opened its window: its session log, written after the
+  ## warning was reported, names the newest run from then on.
+  result = start(session)
+  writeFile(session, "The last run ended unexpectedly.\n")
 
 proc main*() =
   ## Exercises startup on a prepared log folder.
@@ -75,11 +76,12 @@ proc main*() =
     doAssert notes.len == 1, "missing warning"
     doAssert notes[0].severity == sevWarning
     let text = notes[0].text
-    let kept = previous & ".seen.crash"
-    doAssert "last run ended unexpectedly" in text and kept in text, text
+    doAssert "last run ended unexpectedly" in text and previous & ".crash" in text, text
     doAssert text.endsWith(" — Error: unhandled exception: forced frame failure [ValueError]"),
       "quoted the frame, not the error: " & text
-    doAssert readFile(kept) == ReleaseException
+    doAssert opened(dir / "viewSEG-20261214-100000-14.log").len == 1, "early start lost the warning"
+    doAssert fileExists(previous & ".crash") and readFile(previous & ".crash") == ReleaseException,
+      "crash file changed"
     doAssert start(session).len == 0, "warning repeated"
     writeFile(dir / "viewSEG-20261214-100001-13.crash", "out of memory")
     let early = start(session)
@@ -91,14 +93,6 @@ proc main*() =
     defer: setFsHook(nil)
     let notes = start(session)
     doAssert notes.len == 1 and "Could not read" in notes[0].text, "open failure lost"
-
-  block claimed:
-    let previous = dir / "viewSEG-20261214-100003-13"
-    writeFile(previous & ".crash", "this run")
-    setFsHook(claimFirst)
-    defer: setFsHook(nil)
-    doAssert start(session).len == 0, "reported another file"
-    doAssert readFile(previous & ".seen.crash") == "already claimed"
 
   block errorLine:
     # What the runtime writes: the frames first, the error last.

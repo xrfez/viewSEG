@@ -1532,8 +1532,9 @@ The UI thread only hands text over.
   an absent standard error stream for the runtime. A normal return closes and removes
   the file. Startup clears abandoned empty files
   and keeps the newest five nonempty files in session name order. The newest
-  session log or crash file identifies the previous run. Renaming its nonempty crash
-  file to `.seen.crash` marks the warning in Messages as shown.
+  session log or crash file identifies the previous run. The start that reports its
+  nonempty crash file in Messages writes its own, newer session log afterwards; that
+  log marks the warning as shown. A start that returns before the window marks nothing.
   See [Windows](windows.md#crash-files).
 
 - **Session log.** One file per run in the log folder (`platform/paths.logDir`), named

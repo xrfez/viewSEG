@@ -106,7 +106,11 @@ run ended unexpectedly. The warning quotes the line that names the error, read
 from the last 4096 bytes of the file: the runtime writes the frames first and the
 error last. It is the line starting `Error:`, else the signal line (`SIGSEGV: ...`)
 or `out of memory`, else the last line that is not blank. The warning also gives the
-path of the file, now ending in `.seen.crash`. Open it for the frames. A later clean run prevents an older failure from being reported.
+path of the file. Open it for the frames. The newest session log or crash file in
+the folder names the last run: the start that shows the warning writes its own session
+log after it, so a later start does not repeat it. A start that fails before its window
+opens (SDL, the window, OpenGL, the project) writes no session log, and the next start
+gives the warning instead.
 
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
 Messages entries throughout the run. The disk thread flushes each batch.
