@@ -20,10 +20,11 @@
 ## session log does not say" the line; with a killed child writing one,
 ## "a run ended from outside left a quit line".
 ##
+## A missing bus directory failed "the private tray bus did not start".
 ## Needs a display: it runs the frontend.
 ## Not on Windows: the outside end kills a child.
 
-import std/[assertions, atomics, monotimes, os, osproc, posix, strtabs, strutils, times]
+import std/[assertions, atomics, monotimes, os, osproc, posix, strtabs, strutils, tempfiles, times]
 import viewSEG/core/[geometry, jobs, outputbatch, state]
 import viewSEG/ui/imgui/[app, shell, uicontent]
 import utils/[fakewatcher, faultyfs, fixtures, waiting]
@@ -72,6 +73,7 @@ type
     stall: Stall
 
 proc holdWriter(f: FrameInfo; trial: Trial) =
+  install()
   let folder = trial.dir / "share"
   let path = folder / "layout.nif"
   createDir(folder)
@@ -85,7 +87,10 @@ proc holdWriter(f: FrameInfo; trial: Trial) =
 
 proc drive(trial: Trial; relaunch, tray: bool; steps: seq[Step]) =
   let dir = trial.dir
-  defer: releaseAll()
+  defer:
+    releaseAll()
+    setFsHook(nil)
+    setIoHook(nil)
   var at = 0
   var wait = 0
   var since = getMonoTime()
@@ -192,23 +197,41 @@ proc quitByAgent(trial: Trial) =
   drive(trial, true, false, @[step("an agent's project change did not quit", act, never)])
   ended(trial.dir, ByAgent)
 
-proc quitFromTray(trial: Trial) =
-  let bus = startBus(trial.dir)
+proc trayTrial(trial: Trial) =
+  var clicked = false
+  proc waitForTray(f: FrameInfo) = discard
+  proc ready(f: FrameInfo): bool = trayShown() or f.trayProblem.len > 0
+  proc choose(f: FrameInfo) =
+    if trayShown():
+      clicked = true
+      clickTray(taQuit)
+    else:
+      echo "tguiquitlog: skipped: no tray: ", f.trayProblem
+      f.stop()
+  drive(trial, false, true, @[
+    step("the tray host did not answer", waitForTray, ready),
+    step("the tray's Quit did not quit", choose, never)])
+  if clicked:
+    ended(trial.dir, FromTray)
+    echo "tguiquitlog: clicked the tray's Quit (", trial.stall, ")"
+
+proc quitFromTray(root: string) =
+  if findExe("dbus-daemon").len == 0:
+    echo "tguiquitlog: skipped: no tray (no dbus-daemon)"
+    return
+  # The socket path has to fit even when the test's own folder is deep.
+  let dir = createTempDir("q", "")
+  defer: removeDir(dir)
+  let bus = startBus(dir)
   defer: stopBus(bus)
-  if bus.address.len == 0 or not startWatcher(bus.address, host = true):
-    echo "tguiquitlog: no session bus of the test's own (dbus-daemon): no tray here"
+  doAssert bus.address.len > 0, "the private tray bus did not start"
+  if not startWatcher(bus.address, host = true):
+    echo "tguiquitlog: skipped: no tray (no watcher)"
     return
   defer: stopWatcher()
   putEnv("DBUS_SESSION_BUS_ADDRESS", bus.address)
-  var saw = false
-  proc act(f: FrameInfo) =
-    if trayShown():
-      saw = true
-      clickTray(taQuit)
-    else:
-      f.stop()
-  drive(trial, false, true, @[step("the tray's Quit did not quit", act, never)])
-  if saw: ended(trial.dir, FromTray)
+  for stall in Stall:
+    trayTrial(Trial(dir: root / $stall / "tray", stall: stall))
 
 proc childEnd(dir, how: string) =
   let logs = dir / "logs"
@@ -264,6 +287,7 @@ proc childRun(how: string) =
     assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
 
 proc main*() =
+  ## Checks accepted quits, Stay and forced termination in the session log.
   if existsEnv(AsChild):
     childRun(getEnv(AsChild))
     quit 0
@@ -274,7 +298,7 @@ proc main*() =
     childEnd(fx.dir / "slow", "slow")
     childEnd(fx.dir / "short", "short")
     childEnd(fx.dir / "outside", "outside")
-    install()
+    quitFromTray(fx.dir)
     for stall in Stall:
       proc trial(name: string): Trial =
         Trial(dir: fx.dir / $stall / name, stall: stall)
@@ -285,7 +309,6 @@ proc main*() =
       quitFromMenu(trial("menu"))
       quitForChange(trial("change"))
       quitByAgent(trial("agent"))
-      quitFromTray(trial("tray"))
       when not defined(addressSanitizer):
         quitBySignal(trial("ctrlc"), SigInt, "a Ctrl+C did not quit", tray = true)
 

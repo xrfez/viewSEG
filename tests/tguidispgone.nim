@@ -134,6 +134,7 @@ proc checkRemoval(load: Load) =
       "the display-removed check did not run: " & $code & " " & $addedLeft & " " & $brought
 
 proc main*() =
+  ## Checks display removal with no layout read, a failed import and a successful load.
   for load in [ldMissing, ldSaved, ldNone]:
     checkRemoval(load)
 
