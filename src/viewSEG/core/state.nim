@@ -357,9 +357,9 @@ privateAccess(CatalogHold)
 privateAccess(KeptStep)
 
 const
-  MaxTiles* = 4          ## tiles kept per panel, newest last
-  FloatValues* = 32_768  ## values in view the Float gain takes its level from, at most
-  MaxNotices* = 20       ## notices kept
+  MaxTiles* = 4         ## tiles kept per panel, newest last
+  FloatValues* = 32_768 ## values in view the Float gain takes its level from, at most
+  MaxNotices* = 20      ## notices kept
   MaxOwnPositions = 32
     ## traces whose own header position is kept (`askOwnPosition`), at most
   MaxOwnHeaderBytes* = 16 * 1024 * 1024
