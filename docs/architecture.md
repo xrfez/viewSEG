@@ -1004,7 +1004,7 @@ seconds as exact microseconds, the missing-value words) and converts GPS to UTC 
 names and fits a header's fields to the data columns.
 `timeguess` infers a time column's form from sampled cells (the date-time pattern they share, and
 whether plain numbers read as GPS or Unix seconds or microseconds).
-`core/shotlog` re-exports every public name of the modules, so importers name what they always did, and
+`core/shotlog` passes on the names it always had, by name, and
 keeps `ShotLog` itself, its edits, round trip and typed rows.
 
 **A shot log's shots** (`core/shotmap`) are a survey layer of their own (`loShotLog`, sources only,
