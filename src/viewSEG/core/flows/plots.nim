@@ -1286,14 +1286,13 @@ proc codeRolesIn(s: Session; fileTraces: openArray[int]; roles: VibRoles;
 
 proc shapeOpened(state: AppState; view: AnalysisView; i: int; traces: var seq[int];
     order: openArray[int] = []) =
-  ## The traces a new window of `view` is opened on, from the ones chosen:
-  ## an envelope or a phase spectrum keeps the first; a vibrator signature
-  ## opened on one takes the record's coded traces when its first traces
-  ## carry the vibrator codes, else that trace and the next three; an f-k opened on fewer
-  ## than `MinFkTraces` takes the record's seismic traces; more than
-  ## `MaxPlotTraces` are cut down (an f-k: the first, side by side; another
-  ## view: spread evenly). `order`, when given, is the plot's order of the record
-  ## (`gatherOrder`): the record an f-k takes is in it, not in the file's.
+  # An envelope or phase spectrum keeps the first chosen trace. A vibrator signature
+  # opened on one trace takes the record's coded traces when its first traces carry
+  # the vibrator codes. Outside a signature file, it adds traces after the first coded
+  # trace up to `MaxVibratorTraces`. Without codes it takes the chosen trace and the next
+  # three. An f-k opened on fewer than `MinFkTraces` takes the record's seismic traces
+  # in `order` (`gatherOrder`) when supplied. Above `MaxPlotTraces`, an f-k keeps the
+  # first traces side by side and other views keep evenly spaced traces.
   if traces.len == 0 or i < 0: return
   let s = state.sessions[i]
   if view in {avEnvelope, avPhase} and traces.len > 1: traces.setLen 1
@@ -1668,11 +1667,11 @@ proc openPlot*(state: var AppState; cmd: Command) =
   ## traces the plot shows, in its order, whatever is selected. With nothing
   ## to show, the window opens empty and says what to click, and a selection
   ## fills it; otherwise the numbers are asked for at once. An envelope or a
-  ## phase spectrum is of the first trace. A vibrator signature opened on
-  ## one trace takes the record's coded traces when its first traces carry
-  ## the vibrator codes, else that trace and the next three. An f-k opened
-  ## on fewer than `MinFkTraces` is of the seismic traces of the whole
-  ## record, and of the first `MaxPlotTraces` (side by side) of more.
+  ## phase spectrum is of the first trace. A vibrator signature opened on one trace takes
+  ## the record's coded traces when its first traces carry the vibrator codes. Outside a
+  ## signature file, it adds traces after the first coded trace up to `MaxVibratorTraces`.
+  ## Without codes it takes the chosen trace and the next three. An f-k opened on fewer
+  ## than `MinFkTraces` takes the record's seismic traces, up to `MaxPlotTraces` side by side.
   let k = state.findPanel(if cmd.plotOf == NoPanel: MainPanel else: cmd.plotOf)
   let i = if k >= 0: state.shownFile(k) else: -1
   if k < 0:

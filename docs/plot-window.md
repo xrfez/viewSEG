@@ -1149,11 +1149,13 @@ right of that line's first row. A change works it out again.
     record whose reference is on an auxiliary trace every "the recorded reference" in them reads
     "the aux reference" (and the short names "GF/recorded ref" read "GF/aux ref").
   - **Roles.** A table gives each role its trace among the window's: by default the
-    order Ref, GF, M, B. Opened on one trace, a record whose first traces carry the vibrator
-    codes opens on those coded traces; otherwise the window takes that trace and the
-    record's next three channels, as wireline records have them; on several, the first
-    four are the roles and the others can be chosen (16 at most). A role can be "none";
-    Ref cannot. When the window's traces carry the SEG-Y vibrator trace identification
+    order Ref, GF, M, B. When opened on one trace of a record whose first traces
+    carry the vibrator codes, the window takes those coded traces. Outside a signature
+    file, it also adds traces after the first coded trace, up to 16 traces total.
+    With no such codes, it takes the chosen trace and up to the next three channels
+    in the record. When opened on several traces, the first four are the roles and
+    the others can be chosen (16 at most). A role can be "none" except Ref.
+    When the window's traces carry the SEG-Y vibrator trace identification
     codes (21 reference, 20 estimated ground force, 18 reaction mass, 19 baseplate), the
     roles are taken from the codes instead, whatever order the traces are in, and the
     note says "roles taken from the trace identification codes". A role you change is a
