@@ -88,8 +88,6 @@ type
       ## (the words say "the aux reference"); false: a vibrator's record, "the recorded
       ## reference"
 
-
-
 func number(x: float64; digits = 1): string =
   if x.isNaN or abs(x) == Inf: "–"
   elif digits == 0: $int64(round(x))

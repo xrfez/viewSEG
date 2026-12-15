@@ -220,6 +220,8 @@ No file in
 a file it includes, and of a module of `core/flows/`, of 60 lines or more is listed with its
 length, so a change of length shows in the diff.
 
+Vibrator analysis lives in these modules.
+
 | Vibrator analysis module | Responsibility |
 |---|---|
 | `core/vibanalysis.nim` | Public import path and vibrator signature analysis. |
