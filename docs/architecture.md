@@ -133,6 +133,9 @@ Plot and vibrator reads that call parseSEG's map readers stay in `core/stateplot
 entries, the requests and answers of a window's store, read and generate, and the lookups
 `findId` and `findName`) are in `core/references/refmodel.nim`, which `core/references`
 re-exports by name, so every importer names what it named before.
+The archive's words (labels, lengths, intervals and the record-reference rule's descriptions
+and checks) are in `core/references/refwords.nim`, above `refmodel`; `core/references`
+re-exports them too, except `numberText`.
 
 `core/flows/` holds the writers that several parts of `core/state` share or that tie parts of
 the state together. A flow imports `core/appstate`, the reads, `core/app` and the modules
