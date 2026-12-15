@@ -143,6 +143,11 @@ preview) is in `core/references/preview.nim`, above `waveforms`; `core/reference
 The index document (the entries as text of the program's document format, and back) is in
 `core/references/indexdoc.nim`, above `refmodel`; `core/references` calls it and exports none of it.
 
+`core/analysis.nim` holds the signal-analysis computations and the window's setting ranges
+and names. The plot model (the views, the settings, the vibrator roles and polarity choices,
+and the result a computation fills) is in `core/analysis/plotmodel.nim`; `core/analysis`
+re-exports every name there by list, so every importer names what it named before.
+
 `core/flows/` holds the writers that several parts of `core/state` share or that tie parts of
 the state together. A flow imports `core/appstate`, the reads, `core/app` and the modules
 below them, never `core/state`.

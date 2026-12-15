@@ -16,6 +16,10 @@
 ## naming a pilot added to `core/references/refmodel.nim`,
 ## `no_pilot_for_a_reference_in_what_is_read` failed with
 ## "core/references/refmodel.nim says pilot".
+## The words scan walks `core/analysis/` as well as the facade: with a string literal
+## naming a pilot added to `core/analysis/plotmodel.nim`,
+## `no_pilot_for_a_reference_in_what_is_read` failed with
+## "core/analysis/plotmodel.nim says pilot in \"the pilot\"".
 ##
 ## Seen to fail: with no refusal when none is chosen (`correlationBlock`
 ## returned no problem), `askPlot` indexed the archive at -1
@@ -533,7 +537,7 @@ proc main*() =
       "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
       "ui/imgui/plotwindows.nim", "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim",
       "ui/imgui/menus.nim"]
-    for folder in ["reads", "flows", "references"]:
+    for folder in ["reads", "flows", "references", "analysis"]:
       for path in walkDirRec(root / "src/viewSEG" / "core" / folder):
         if path.endsWith(".nim"):
           files.add path.relativePath(root / "src/viewSEG").replace('\\', '/')
