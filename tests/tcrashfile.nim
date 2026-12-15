@@ -435,7 +435,7 @@ when defined(windows) and not defined(console):
     doAssert late2.code == 1 and "tray cleanup" in late2.output and
       "Fault: " notin late2.output, "latesignal: " & $late2.code & " " & late2.output
 
-  proc noRedirect(path: string): CloseCrash {.nimcall.} = nil
+  proc noRedirect(path: string; diagnostics: var bool): CloseCrash {.nimcall.} = nil
 
   proc checkWarning(dir: string) =
     ## The next start quotes the line, alone or before Nim's own.

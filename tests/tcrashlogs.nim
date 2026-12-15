@@ -47,7 +47,7 @@ const
 proc failOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foOpen: raise newException(OSError, "read denied")
 
-proc nilRedirect(path: string): CloseCrash {.nimcall.} = nil
+proc nilRedirect(path: string; diagnostics: var bool): CloseCrash {.nimcall.} = nil
 
 proc start(session: string): seq[Note] =
   ## A start that returns before Messages is drawn.
