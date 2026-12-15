@@ -16,22 +16,22 @@ import aboutbox, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey,
   projectdbswindow, projectwindow, qualitywindow, recordlist, references, reopendialog,
   ruleswindow, settingswindow, shell, shortcutswindow, shotimportmap, shotlogwindow,
   spectrumwindow, style, tracepanel, trayflow, vibfolderwindow, windows
-import uistate, uievents
+import quitflow, uistate, uievents
 
 var stopAsked*: Atomic[bool] ## Ctrl+C was pressed in the console (`RunOptions.tray`)
 
 proc drawQuestion(ui: var Ui) =
   ## The question of a quit or a project change held for writing work.
-  let asking = ui.quitAsking or ui.core.leaveAsking
+  let asking = ui.quit.asking or ui.core.leaveAsking
   case drawLeaveAsk(asking, (if asking: ui.core.writingWork else: @[]), ui.marks)
   of lcNone: discard
   of lcGoOn:
-    if ui.quitAsking: ui.endRun(ui.quit.why)
+    if ui.quit.asking: ui.endRun(ui.quit.reason)
     else: ui.core.answerLeave(true)
-    ui.quitAsking = false
+    ui.quit.dismiss()
   of lcStay:
     stopAsked.store(false) # a later Ctrl+C asks again
-    ui.quitAsking = false
+    ui.quit.dismiss()
     ui.core.answerLeave(false)
 
 # ------------------------------------------------------------------- frame --

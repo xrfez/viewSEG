@@ -1,6 +1,7 @@
 ## Ui holds objects from the frontend or core. LooseFields records the remaining fields
 ## by name and type. A planted flag on Ui failed, as did matching types by name, skipping
 ## ref and ptr targets, ignoring conditional fields and listing an unknown pointer.
+## Leaving quitAsking on Ui failed with "Move quitAsking: bool into its part's module".
 ## Skipping an unfamiliar field section hid its discriminant.
 ## A stale entry or a changed type also fails. The existing remote control and SDL window
 ## are exceptions only for the two fields named here.
@@ -23,7 +24,7 @@ type LooseFields = object
   # The SDL handle that the frame's window calls take (move, size, tray, input).
   # It is a C pointer from sdl3_nim, made at start-up, so no part's module owns it.
   window: ptr SDL_Window
-  auxSeen, quitAsking, echoing, running: bool
+  auxSeen, echoing, running: bool
   mapCursor, findUnderlay, titled, askSeen, agentSocket, version: string
   echoed, refusalClosed: int
   marks: Marks

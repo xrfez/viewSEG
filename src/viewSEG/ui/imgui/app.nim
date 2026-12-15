@@ -62,7 +62,7 @@ import ../../view/[breakbars, breakpaint, plotink]
 import agentshot, chrome, dpi, filelist, frames, genpreview, headerswindow, joindialog,
   cutgatherdialog, mapwindow, messages, vibfolderwindow, plotwindows, projectwindow,
   references, reopendialog, shell, spectrumwindow, style, tracepanel, windows
-import dropzone, layoutflow, lookstate, mainwindow, siminput, startup, trayflow
+import dropzone, layoutflow, lookstate, mainwindow, quitflow, siminput, startup, trayflow
 import uistate, uievents, uicontent
 const HasFramePace = fileExists(currentSourcePath().parentDir / "framepace.nim")
 when HasFramePace: import framepace
@@ -1069,7 +1069,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     for ev in pollShellEvents():
       when HasFramePace: pace.delivered()
       ui.onShellEvent(ev)
-    if stopAsked.load and not ui.quitAsking: ui.requestQuit(qwSystem)
+    if stopAsked.load and not ui.quit.asking: ui.requestQuit(qwSystem)
     if frame > 0: ui.tray.followTray(ui.window, ui.core) # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
     let received = ui.core.drainInbox()
@@ -1152,7 +1152,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     ui.echoNewLog()
     ui.core.persist()
     # A project change quits, then starts again. A quit asked by now wins.
-    if ui.running and ui.core.relaunchWanted and not ui.quitAsking:
+    if ui.running and ui.core.relaunchWanted and not ui.quit.asking:
       startsAgain = true
       ui.endRun(if ui.core.relaunchBy == coAgent: qwAgent else: qwProject)
   stopGeneratePreview()

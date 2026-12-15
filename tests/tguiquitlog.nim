@@ -6,7 +6,8 @@
 ## leaves no such line. A child kills itself in the first frame after a
 ## close, before persist or shutdown can write the line for it.
 ## Waiting for all writes held the close behind a two-second layout read.
-## Skipping the wait lost the line behind a short read.
+## Skipping the wait lost the line behind a short read. Without the check
+## for an accepted quit, two close events wrote the line twice.
 ##
 ## "Quit asked by the system" (SIGTERM, and Ctrl+C), "by the main window"
 ## (its close, with nothing writing and after the ask when something is),
@@ -142,8 +143,10 @@ proc write(f: FrameInfo; dir: string) =
       sleep 1)
 
 proc quitByClose(trial: Trial) =
-  drive(trial, false, false, @[step("closing the window did not quit",
-    proc (f: FrameInfo) = f.sayClosed(), never)])
+  proc closeTwice(f: FrameInfo) =
+    f.sayClosed()
+    f.sayClosed()
+  drive(trial, false, false, @[step("closing the window did not quit", closeTwice, never)])
   ended(trial.dir, ByWindow)
 
 proc quitByCloseAfterAsk(trial: Trial; stay: bool) =

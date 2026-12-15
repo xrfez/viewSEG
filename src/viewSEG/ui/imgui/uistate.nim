@@ -10,7 +10,7 @@ import ../../remote/control
 import aboutbox, chrome, clearjobcounts, clearshotlog, clearsurvey, dropzone, filelist,
   headerswindow, icons, importdb, joindialog, layoutflow, leapdialog, lookstate, mapwindow,
   memorywindow, messages, missingwindow, notices, outputwindow, plotwindows, projectdbswindow,
-  projectwindow, qualitywindow, recordlist, references, reopendialog, ruleswindow,
+  projectwindow, qualitywindow, quitflow, recordlist, references, reopendialog, ruleswindow,
   settingswindow, shell, shortcutswindow, shotimportmap, shotlogwindow, siminput,
   spectrumwindow, tracepanel, trayflow, vibfolderwindow, windows, comparewindow, cutgatherdialog
 
@@ -53,22 +53,6 @@ const
     ## the New project window's title
 
 type
-  QuitWhy* = enum
-    ## Why a run is ending on purpose. A stop a test asks for, and a run ended
-    ## from outside, are not one of these.
-    qwSystem = "by the system"
-    qwWindow = "by the main window"
-    qwTray = "from the tray"
-    qwMenu = "from File > Quit"
-    qwProject = "for a project change"
-    qwAgent = "by an agent"
-
-  QuitNote* = object
-    ## How this run is ending, once a quit is asked, and whether the session
-    ## log already says so.
-    why*: QuitWhy ## which quit was asked
-    noted*: bool ## the session log already says so
-
   Ui* = object
     ## The frontend's own state between frames.
     window*: ptr SDL_Window           ## the program's main SDL window
@@ -92,8 +76,7 @@ type
     rules*: RulesUi                   ## the "Trace rules" window
     clearSurvey*: ClearSurveyUi       ## Clear survey's confirmation
     clearJobCounts*: ClearJobCountsUi ## Clear job counts' confirmation
-    quitAsking*: bool                 ## a quit waits for the answer: work is still writing
-    quit*: QuitNote                   ## why, once the ask is answered, and that the log says so
+    quit*: QuitFlow                   ## the quit question and its log entry
     clearShotLog*: ClearShotLogUi     ## Clear shot log's confirmation
     importDb*: ImportDbUi             ## Import's confirmation
     memory*: MemoryUi                 ## the "File memory" window

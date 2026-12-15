@@ -13,7 +13,7 @@ import aboutbox, agentshot, clearjobcounts, clearshotlog, clearsurvey, cutgather
   leapdialog, mapunderlays, memorywindow, menus, messages, missingwindow, outputwindow,
   projectdbswindow, projectwindow, qualitywindow, references, reopendialog, settingswindow, shell,
   shortcutswindow, shotlogwindow, vibfolderwindow, windows
-import layoutflow, lookstate, trayflow
+import layoutflow, lookstate, quitflow, trayflow
 import uistate
 
 proc toggleAgent*(ui: var Ui) =
@@ -71,11 +71,7 @@ proc endRun*(ui: var Ui; why: QuitWhy) =
   ## Ends the run for `why`: one session-log line with a bounded wait for
   ## the writer. A second call changes nothing. A stop a test asks for does not
   ## come here, and neither does a run ended from outside.
-  if ui.quit.noted: return
-  ui.quit.noted = true
-  ui.quit.why = why
-  ui.say("Quit asked " & $why)
-  ui.core.flushLog(proc () = SDL_PumpEvents())
+  ui.quit.finish(ui.core, why)
   ui.running = false
 
 proc requestQuit*(ui: var Ui; why: QuitWhy) =
@@ -83,11 +79,10 @@ proc requestQuit*(ui: var Ui; why: QuitWhy) =
   ## Ctrl+C): at once, unless work they ordered is still writing; then the
   ## window comes forward and asks first. A quit from outside (SDL_EVENT_QUIT:
   ## SIGTERM, the system's) does not come here: it ends the run.
-  ui.quit.why = why
   if ui.core.writingWork.len == 0:
     ui.endRun(why)
   else:
-    ui.quitAsking = true
+    ui.quit.ask(why)
     ui.showMain()
 
 proc onShellEvent*(ui: var Ui; ev: ShellEvent) =
