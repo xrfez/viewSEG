@@ -13,6 +13,7 @@
 ## A newer session log, or a later time in a name, hid a crash the user had
 ## not been shown. Seen to fail: with the session log still marking the warning
 ## shown, a drawn start did not rename the file and the next start was silent.
+## The newest empty crash was removed with no line (`@[]`).
 
 import std/[assertions, os, strutils, tempfiles, times]
 from viewSEG/core/log import sevWarning
@@ -69,10 +70,17 @@ proc main*() =
   writeFile(empty, "")
   writeFile(full, "failure")
   writeFile(other, "")
+  let olderEmpty = dir / "viewSEG-20261212-090000-11.crash"
+  writeFile(olderEmpty, "")
   stamp(full, 2)
   stamp(empty, 1)
-  doAssert start(session).len == 0, "empty last run reported"
+  stamp(olderEmpty, 3)
+  let silent = start(session)
+  doAssert silent.len == 1 and
+    silent[0].text == "The last run ended without a message", $silent
   doAssert not fileExists(empty), "empty crash kept"
+  doAssert not fileExists(olderEmpty), "older empty crash kept"
+  doAssert fileExists(full), "lost crash text"
   doAssert fileExists(full), "lost crash text"
   doAssert fileExists(other), "removed unrelated file"
 

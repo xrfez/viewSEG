@@ -66,8 +66,8 @@ proc modified(path: string): Time =
 
 proc previousRun(dir: string): seq[Note] =
   ## The newest unrenamed nonempty crash file, by the time it was written,
-  ## not by the time in its name. An empty file of that newest run is removed
-  ## without a warning. Older empty files are removed. Seen files count toward
+  ## not by the time in its name. An empty file of that newest run is said,
+  ## then removed. Older empty files are removed. Seen files count toward
   ## the five kept.
   result = @[]
   var crashes: seq[string] = @[]
@@ -100,6 +100,7 @@ proc previousRun(dir: string): seq[Note] =
       discard fs.tryRemoveFile(keep[i])
   if newest.len == 0: return
   if fs.getFileSize(newest) == 0:
+    result.add (sevWarning, "The last run ended without a message")
     discard fs.tryRemoveFile(newest)
   else:
     reported = newest
