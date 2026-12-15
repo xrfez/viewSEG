@@ -9,6 +9,7 @@
 ## never over a file it could neither read nor move aside; exports, imports
 ## and resets them, each reset keeping its own backup; remembers the recent
 ## files; and gives a new plot what the user last chose, also in the next run.
+## Leaving idleDraw on failed the check for a field still at its default.
 ##
 ## Seen to fail: with `referenceId` left at "" in `everyFieldSet`, `everyField`
 ## found "field referenceId is at its default"; with the `(fills ...)` writer
@@ -44,7 +45,7 @@ func has(log: MessageLog; part: string; severity = sevInfo): bool =
 
 proc everyFieldSet(): Settings =
   ## Settings with every field away from its default.
-  result = Settings(theme: "everforest-light",
+  result = Settings(theme: "everforest-light", idleDraw: false,
     window: WindowPlacement(x: -1200, y: 35, width: 1700, height: 950, maximized: true),
     recentFiles: @[r"C:\Data\shot (1).sgd", "/data/two.segy", "/données/trois.sgd"],
     recentFolders: @[r"\\server\share\line 7", "/data"],

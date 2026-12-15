@@ -18,6 +18,8 @@
 ##
 ## Moving the off switch below the probes left SDL's invalid window error.
 ## Without framepace the app used to fail to compile at the UI state import.
+## Ignoring the deadline probed a zero wait. Calling an absent probe crashed
+## the ordinary wait.
 ## Needs a display: the module sits with the window code.
 
 import std/[assertions, importutils, monotimes, times]
@@ -103,6 +105,25 @@ proc main*() =
     discard off.paceMs(PaceAsk(settingOn: false), t0)
     doAssert off.paceMs(quiet, t0 + initDuration(milliseconds = 10_000)) == 0,
       "turning it on did not start the quiet time over"
+
+  block expired:
+    var clock: PaceClock
+    var checked = false
+    clock.holdFrame(0, proc (): bool =
+      checked = true
+      result = true)
+    doAssert not checked, "probed a zero wait"
+
+  block ordinaryWait:
+    doAssert SDL_Init(SDL_INIT_EVENTS)
+    defer: SDL_Quit_proc()
+    var core = initAppState()
+    defer: core.shutdown()
+    var agent: AgentControl
+    var clock: PaceClock
+    discard clock.paceMs(ask(0), getMonoTime() - initDuration(seconds = 1))
+    clock.holdPace(core, agent, nil, false)
+    doAssert clock.paceMs(ask(0), getMonoTime()) == IdleFrameMs, "timeout counted as activity"
 
   block disabledSkipsProbes:
     var core = initAppState()

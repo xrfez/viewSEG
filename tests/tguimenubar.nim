@@ -6,6 +6,7 @@
 ## an item moved to another menu, or within its menu, fails here. Every
 ## item's tooltip and every doc names its place, so a move is a change to
 ## make on purpose.
+## Ending View at Light / dark failed when the idle drawing row followed it.
 ##
 ## Seen to fail: with Settings... and its three kin back in Tools (not in Project), "Project shows
 ## @[..., "Close project"]" and "Tools shows @["Settings...", ...]"; with "Reload vendor maps" drawn in File too, "File shows
@@ -56,7 +57,7 @@ const
       "window.quality", "window.vibfolder", "window.output", "window.shotlog", "window.rules",
       "window.join",
       "Only traces in the template", "Theme",
-      "Light / dark"]),
+      "Light / dark", "Draw less often when idle"]),
     ("Analysis", @["window.newplot", "Compare two traces", "First-break overlay",
       "Generate a reference...",
       "Reference archive..."]),

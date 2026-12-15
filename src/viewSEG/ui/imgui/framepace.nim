@@ -105,6 +105,11 @@ proc readLive(ask: var PaceAsk) =
   ask.textInput = io.WantTextInput
   ask.animation = igIsAnyItemActive() or io.WantTextInput
 
+# The GUI test installs this on the UI thread only for the duration of its
+# run. It can post work after the initial probes, inside a real idle wait.
+var onIdleProbe {.threadvar.}: proc (core: var AppState; agent: AgentControl;
+  window: ptr SDL_Window) {.closure.}
+
 proc holdPace*(clock: var PaceClock; core: var AppState; agent: var AgentControl;
     window: ptr SDL_Window; driven: bool) =
   ## Waits before the next frame when nothing is changing, unless `driven`
@@ -124,4 +129,5 @@ proc holdPace*(clock: var PaceClock; core: var AppState; agent: var AgentControl
   let state = addr core
   let control = addr agent
   clock.holdFrame(ms, proc (): bool =
-    state[].mailWaiting or control[].callsWaiting or state[].jobBusy)
+    if onIdleProbe != nil: onIdleProbe(state[], control[], window)
+    result = state[].mailWaiting or control[].callsWaiting or state[].jobBusy)

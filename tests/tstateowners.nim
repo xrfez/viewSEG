@@ -36,6 +36,7 @@
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
 ##   `state.nim`, with the file, and `FlowLong` for every module of `core/flows/`. One that
 ##   is new, longer, shorter or gone fails, so a change in length shows in the diff.
+## The 296-line allowance failed after the idle drawing command added a line.
 ##
 ## A routine is a line that starts with `proc`, `func`, `template`, `iterator`, `method`,
 ## `converter` or `macro`, in column 0, or further in only because it stands under a
@@ -165,7 +166,7 @@ const
     ("showPath", 65), ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
-    ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 296),
+    ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 297),
     ("drainInbox", 252)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong = [
