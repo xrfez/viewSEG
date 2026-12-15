@@ -511,6 +511,12 @@ proc post*(p: Poster; msg: sink Msg) {.raises: [].} =
   withLock p.p.lock:
     p.p.items.add msg
 
+proc hasMail*(b: Inbox): bool =
+  ## Something has been posted and not yet taken.
+  if b.p == nil: return false
+  withLock b.p.lock:
+    result = b.p.items.len > 0
+
 proc drainInto*(b: Inbox; dest: var seq[Msg]) =
   ## Replaces `dest` with every message posted since the last call, oldest
   ## first.

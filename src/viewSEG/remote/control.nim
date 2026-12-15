@@ -79,6 +79,10 @@ type
 proc running*(c: AgentControl): bool {.inline.} = c.server.running
   ## Whether agent control is on: the server listens.
 
+proc callsWaiting*(c: AgentControl): bool =
+  ## A command is waiting to be applied, or still in the server's queue.
+  c.queue.len > 0 or c.server.callsWaiting
+
 proc path*(c: AgentControl): string = c.server.path
   ## The socket agents connect through; "" while off.
 

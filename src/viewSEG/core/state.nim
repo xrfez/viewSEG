@@ -12185,6 +12185,19 @@ proc takeIn(state: var AppState; m: Msg) =
       else:
         state.adoptLeap(chosen.table, "", save = false)
 
+proc jobBusy*(state: AppState): bool =
+  ## A job is running, queued, or has ended and not yet been taken.
+  state.jobs.active.len > 0 or state.jobs.finishPending
+
+proc mailWaiting*(state: AppState): bool =
+  ## The inbox holds something not yet taken, or mail held back for records.
+  state.inbox.hasMail or state.heldMail.len > 0
+
+proc postNote*(state: var AppState; text: string) =
+  ## Posts `text` as a log line through the inbox, as a worker's note would.
+  state.inbox.poster.post(Msg(kind: mkLog, entry: LogEntry(time: getTime(),
+    severity: sevInfo, source: "note", text: text)))
+
 proc drainInbox*(state: var AppState): bool =
   ## Takes in what the workers posted and how the jobs ended, in that order
   ## per job. Call it once per frame; it never waits. True when anything

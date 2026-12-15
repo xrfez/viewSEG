@@ -12,7 +12,8 @@ import aboutbox, chrome, clearjobcounts, clearshotlog, clearsurvey, dropzone, fi
   memorywindow, messages, missingwindow, notices, outputwindow, plotwindows, projectdbswindow,
   projectwindow, qualitywindow, recordlist, references, reopendialog, ruleswindow,
   settingswindow, shell, shortcutswindow, shotimportmap, shotlogwindow, siminput,
-  spectrumwindow, tracepanel, trayflow, vibfolderwindow, windows, comparewindow, cutgatherdialog
+  spectrumwindow, tracepanel, trayflow, vibfolderwindow, windows, comparewindow, cutgatherdialog,
+  framepace
 
 const
   glslVersion* = "#version 330"
@@ -120,6 +121,7 @@ type
     tray*: TrayFlow
       ## the tray icon and the main window hidden in it, kept by `trayflow`
     sim*: SimInput ## test input waiting for a frame (`moveMouse`, `typeText` and the others)
+    pace*: PaceClock ## when the last activity was, for idle drawing
 
   DialogHook* = proc (kind: DialogKind; location: string): seq[string] {.closure.}
     ## Stands for the system's file dialogs (tests): given the dialog asked

@@ -508,6 +508,15 @@ proc startServer*(path, toolList, version: string; toolNames: seq[string];
       wakeRead: wake[0], toolList: toolList, version: version, toolNames: toolNames,
       encode: encode, callPatience: callPatience))
 
+proc callsWaiting*(s: Server): bool =
+  ## A call is queued and not yet taken. Does not take it.
+  when not defined(windows):
+    if s.hub == nil: return false
+    withLock s.hub.lock:
+      result = s.hub.calls.len > 0
+  else:
+    false
+
 proc takeCalls*(s: Server; calls: var seq[Call]; events: var seq[Event]) =
   ## Moves the calls and events queued since the last call into `calls` and
   ## `events` (emptied first). Never waits beyond the lock's swap.

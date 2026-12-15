@@ -169,6 +169,7 @@ type
       ## again in the chosen project (`core/app/relaunch`); the program sets it, tests
       ## choose (without it the project changes inside the window). A quit asked by the
       ## frame in which the new start is asked for wins: the program does not start again
+    keepPace*: bool ## a test of idle drawing sets this so a hook does not turn the wait off
     simulate: set[StartupStep] ## tests: these steps fail without being tried
 
 proc readPixel*(frame: FrameInfo; x, y: int): Rgba =
@@ -361,6 +362,13 @@ proc moveMainWindow*(frame: FrameInfo; x, y: int) =
 proc stop*(frame: FrameInfo) =
   ## Ends the run after this frame, without the question a quit by the user asks.
   frame.ui.running = false
+
+proc postNote*(frame: FrameInfo; text: string) =
+  ## Posts `text` through the inbox, as a worker would (for tests).
+  frame.ui.core.postNote(text)
+proc runJob*(frame: FrameInfo; work: JobWork) =
+  ## Starts `work` on the background lane (for tests).
+  discard frame.ui.core.jobs.submit(JobSpec(title: "Pace", lane: jlBackground), work)
 
 proc sayClosed*(frame: FrameInfo) =
   ## Tells the frame loop the user closed the main window, as the desktop does.
@@ -1006,20 +1014,12 @@ proc run*(opts = RunOptions()): int =
     frame = 0
     event: SDL_Event
     startsAgain = false # the loop ended for a project change alone
-                        # A test slows each frame (a starved machine) without loading the CPU.
-                        # Unset, or not a number: no wait.
-  let frameSleep = block:
-    var n = 0
-    let v = getEnv("VIEWSEG_FRAME_SLEEP_MS")
-    if v.len > 0:
-      try:
-        n = parseInt(v)
-      except ValueError:
-        n = 0
-    n
+  let frameSleep = frameSleepMs()
+  let hooks = (opts.onFrame != nil or opts.maxFrames > 0) and not opts.keepPace
   while ui.running:
     if frameSleep > 0: sleep frameSleep
     ui.sim.deliverInput()
+    if not openingStart: ui.holdPace(window, hooks)
     when FrameWatchdogOn:
       ui.dog.beginFrame()
     ui.mark "events"
