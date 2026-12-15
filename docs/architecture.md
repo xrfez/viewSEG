@@ -1537,10 +1537,10 @@ The UI thread only hands text over.
   those renamed `.seen.crash`, and drops older empty files. The newest file is the
   one written last, not the latest name and not a session log. A nonempty file that
   has not been renamed is reported in Messages. That warning counts as told only
-  when the Messages body is drawn; that run's normal return renames the file
-  `.seen.crash`. A start that returns before the draw leaves it. An empty file of
-  the newest run is announced ("The last run ended without a message") and then
-  removed. See [Windows](windows.md#crash-files).
+  when Messages draws its row; that run's normal return renames the file
+  `.seen.crash`. A start that returns before the draw leaves it. An empty file newer
+  than every other crash file is announced as well
+  ("The last run ended without a message") and then removed. See [Windows](windows.md#crash-files).
 
 - **Session log.** One file per run in the log folder (`platform/paths.logDir`), named
   `viewSEG-<start time>-<process id>.log` (`core/persist`); the newest 20 are kept. Every

@@ -13,7 +13,10 @@
 ## A newer session log, or a later time in a name, hid a crash the user had
 ## not been shown. Seen to fail: with the session log still marking the warning
 ## shown, a drawn start did not rename the file and the next start was silent.
-## The newest empty crash was removed with no line (`@[]`).
+## The newest empty crash was removed with no line (`@[]`). Seen to fail: with
+## the empty file hiding an older nonempty one (one shared "newest" pick), an
+## error followed by silent ends was never named. With the mark set for any row
+## text, a row that is not the crash note counted as the warning told.
 
 import std/[assertions, os, strutils, tempfiles, times]
 from viewSEG/core/log import sevWarning
@@ -47,7 +50,7 @@ proc start(session: string): seq[Note] =
 proc drawn(session: string): seq[Note] =
   ## A start whose Messages body was drawn, then a normal return.
   result = startCrashLog(session, nilRedirect)
-  noteCrashDrawn()
+  for n in result: noteCrashDrawn(n.text)
   finishCrashLog()
 
 proc stamp(path: string; age: int) =
@@ -76,8 +79,8 @@ proc main*() =
   stamp(empty, 1)
   stamp(olderEmpty, 3)
   let silent = start(session)
-  doAssert silent.len == 1 and
-    silent[0].text == "The last run ended without a message", $silent
+  doAssert silent.len == 2 and "failure" in silent[0].text and
+    silent[1].text == "The last run ended without a message", $silent
   doAssert not fileExists(empty), "empty crash kept"
   doAssert not fileExists(olderEmpty), "older empty crash kept"
   doAssert fileExists(full), "lost crash text"
@@ -116,6 +119,25 @@ proc main*() =
     doAssert early.len == 1 and "out of memory" in early[0].text, "lost early crash"
     doAssert fileExists(dir / "viewSEG-20261214-100001-13.crash"), "renamed before Messages drew it"
 
+  block errorThenSilent:
+    let errored = dir / "viewSEG-20261216-010101-1.crash"
+    writeFile(errored, ReleaseException)
+    for i in 1..3:
+      writeFile(dir / ("viewSEG-20261216-02010" & $i & "-1.crash"), "")
+      let notes = start(session)
+      doAssert notes.len == 2 and errored in notes[0].text and
+        notes[1].text == "The last run ended without a message", $notes
+      doAssert fileExists(errored), "renamed before Messages drew it"
+    let told = startCrashLog(session, nilRedirect)
+    noteCrashDrawn("some other row")
+    finishCrashLog()
+    doAssert fileExists(errored), "another row marked the crash told"
+    doAssert told.len == 1 and errored in told[0].text, $told
+    discard drawn(session)
+    doAssert fileExists(errored.changeFileExt(".seen.crash")), "drawn crash not renamed"
+    for n in start(session):
+      doAssert errored notin n.text, "told crash said again"
+
   block clockBack:
     let namedLater = dir / "viewSEG-20990101-010101-1.crash"
     let ranLater = dir / "viewSEG-20200101-010101-1.crash"
@@ -146,7 +168,7 @@ proc main*() =
     setLastModificationTime(path, getTime() + initDuration(seconds = 30))
     let notes = startCrashLog(session, nilRedirect)
     doAssert notes.len == 1 and path in notes[0].text, $notes
-    noteCrashDrawn()
+    noteCrashDrawn(notes[0].text)
     let again = start(session)
     doAssert again.len == 1 and path in again[0].text, "a kill after the draw was taken as told"
     doAssert fileExists(path) and not fileExists(path.changeFileExt(".seen.crash"))

@@ -8,6 +8,8 @@
 ## failed start cleaned up after itself, and then a real failure (an unknown
 ## SDL video driver).
 ##
+## A warning the saved Messages filter hid was marked seen when the body began
+## (seen to fail with the mark set at the window, not the row).
 ## Seen to fail: with the result of `ImGui_ImplSDL3_InitForOpenGL` discarded
 ## again, as it was, the `ssImguiSdl` case ran to the end and returned 0; with
 ## `fail` writing to stderr directly again, `noStderr` got "errno: 9 `Bad file
@@ -71,6 +73,7 @@ import utils/[faultyfs, waiting]
 import viewSEG
 import viewSEG/core/[filesystem, persist, projectnif, settingsnif, state]
 from viewSEG/core/geometry import vec2
+from viewSEG/core/log import sevWarning
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
@@ -734,6 +737,27 @@ proc main*() =
             not path.extractFilename.endsWith(".seen.crash"):
           leftover = true
       doAssert not leftover, "this run left a crash file"
+      block filteredOut:
+        # The user's saved filter hides warnings: the body is drawn, the row is not.
+        let hiddenLogs = tmp / "crash-hidden-logs"
+        createDir(hiddenLogs)
+        let held = hiddenLogs / "viewSEG-20200101-000000-9.crash"
+        writeFile(held, "Error: unhandled exception: boom [ValueError]\n")
+        let config = tmp / "crash-hidden-config"
+        createDir(config)
+        var shown = Settings()
+        shown.messages.hidden = {sevWarning}
+        writeFile(config / SettingsFileName, settingsDocument(shown))
+        var body = false
+        proc lookHidden(f: FrameInfo) =
+          if f.markNames("messages").len > 0: body = true
+          if f.index >= 4: f.stop()
+        let code = run(RunOptions(persist: true, maxFrames: 6, logDir: some(hiddenLogs),
+          configDir: some(config), indexCacheDir: some(tmp / "crash-hidden-index"),
+          userThemeDir: some(tmp / "no-user-themes"), onFrame: lookHidden))
+        doAssert code == 0 and body, "Messages was not drawn"
+        doAssert fileExists(held), "a warning the filter hid was marked seen"
+        doAssert not fileExists(held.changeFileExt(".seen.crash")), "hidden warning renamed"
       echo "tstartup: a crash is told when Messages draws it, and not before"
 
     block realFailure:

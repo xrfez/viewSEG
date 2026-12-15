@@ -106,21 +106,22 @@ all written on the main thread, are left out while the file is open. A fault tha
 bypasses the runtime can leave it empty. A normal exit removes the file.
 At startup viewSEG takes the newest crash file by when it was written, not by the
 time in its name and not by a session log. It keeps five, counting files already
-renamed `.seen.crash`. Older empty files are removed with no line.
+renamed `.seen.crash`. Empty files older than the newest crash file are removed with no line.
 
-If that newest file is nonempty and has not been renamed, **Messages** says that an
+If the newest nonempty file has not been renamed, **Messages** says that an
 earlier run ended unexpectedly. The warning quotes the line that names the error,
 read from the last 4096 bytes of the file: the runtime writes the frames first and
 the error last. It is the line starting `Error:`, else the signal line
 (`SIGSEGV: ...`) or `out of memory`, else the last line that is not blank. The
 warning also gives the path of the file. Open it for the frames. It counts as told
-only when the Messages body is drawn with it. On that run's normal return the file
+only when the row that holds it is drawn: a Messages filter that hides warnings, a row scrolled out of view or a closed window does not count. On that run's normal return the file
 is renamed `.seen.crash`, so a later start does not repeat it. A start that returns
-before the body is drawn (the window never opened, or only the project box was
+before the row is drawn (the window never opened, or only the project box was
 shown) leaves the file, and the next start says it again.
 
-If the newest crash file is empty, Messages says once that the last run ended
-without a message, and the file is then removed.
+If the newest crash file is empty, Messages says once, as well, that the last run
+ended without a message, and the file is then removed. An older nonempty file is
+still named in its own line.
 
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
 Messages entries throughout the run. The disk thread flushes each batch.

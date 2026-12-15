@@ -243,7 +243,6 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
     t.roles[rlError]]
   result = LogOutput(view: settings, showTrace: -1, showRecord: -1)
   if beginClosable(awMessages, title.cstring):
-    noteCrashDrawn()
     view.focus.watch()
     marks.markWindow("messages")
     if asks.len > 0: banner(asks[0], asks.len, t, marks, result)
@@ -282,6 +281,7 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
           igTextDisabled("%s", e.clock.cstring)
           igSameLine(0, -1)
           let text = line(e)
+          noteCrashDrawn(e.text)
           let jumps = e.loc.file.len > 0 and e.loc.trace >= 0
           # (drawn as chosen while its menu is open, as it was under the pointer)
           if igSelectable_Bool(text.cstring, igIsPopupOpen_Str("##line", 0), 0,
