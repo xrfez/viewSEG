@@ -1026,8 +1026,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       when HasFramePace: pace.delivered()
       noteSdlEvent(event.type_field)
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
-      if event.type_field == SDL_EVENT_QUIT.uint32:
-        # A signal (SIGTERM) or the system: nobody may be there to answer.
+      if event.type_field == SDL_EVENT_DISPLAY_REMOVED.uint32: ui.layout.noteDisplayGone()
+      elif event.type_field == SDL_EVENT_QUIT.uint32:
         ui.endRun(qwSystem)
       elif event.type_field == SDL_EVENT_WINDOW_CLOSE_REQUESTED.uint32 and mainWindowEvent:
         ui.requestQuit(qwWindow)

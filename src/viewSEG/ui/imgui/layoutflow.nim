@@ -136,6 +136,12 @@ proc bringWindows*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppSta
       if moved.len > 0: "Brought onto this screen: " & moved.join(", ") & "."
       else: "Every window is on this screen already.")
 
+proc noteDisplayGone*(lay: var LayoutFlow) =
+  ## A monitor went: look again, for the same few frames as after a layout
+  ## load, for a window left off every remaining screen. Names already
+  ## brought back stay, so a second note does not say them twice.
+  lay.checkPlaces = CheckFrames
+
 proc offScreenCheck*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppState) =
   ## For a few frames after a layout is applied (the desktop's windows for
   ## those outside the main window come and report where they are), the
