@@ -1015,7 +1015,8 @@ names and fits a header's fields to the data columns.
 `timeguess` infers a time column's form from sampled cells (the date-time pattern they share, and
 whether plain numbers read as GPS or Unix seconds or microseconds).
 `core/shotlog` passes on the names it always had, so importers name what they always did (the
-number helpers `cellnumbers` exports for its sibling modules are not passed on), and keeps
+helpers `cellnumbers` exports only for `core/shotlog` itself, such as `parseNum` and
+`parseWhole`, are not passed on), and keeps
 `ShotLog` itself, its edits, round trip and typed rows.
 
 **A shot log's shots** (`core/shotmap`) are a survey layer of their own (`loShotLog`, sources only,
