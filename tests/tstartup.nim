@@ -1,3 +1,4 @@
+## Without the persistence check a temporary run probed the log folder.
 ## Start-up failures are shown and logged, never silent: each step of opening
 ## the main window (SDL video, the window, the OpenGL 3.3 context, the OpenGL
 ## functions, Dear ImGui's SDL3 and OpenGL 3 backends) is made to fail in turn.
@@ -214,6 +215,18 @@ proc main*() =
       if code != 0:
         echo "FAIL tstartup: the window could not be opened: ", failures
       doAssert code == 0 and failures.len == 0
+
+    block temporaryRun:
+      var probed = false
+      var context = currentContext()
+      context.isWritableDir = proc (path: string): bool =
+        probed = true
+        result = false
+      let code = run(RunOptions(maxFrames: 2, pathContext: some(context),
+        assetDirs: some(currentContext().assetDirs), userThemeDir: some(tmp / "themes"),
+        indexCacheDir: some(tmp / "index")))
+      doAssert code == 0
+      doAssert not probed, "temporary run probed the log folder"
 
     block startsInTheDefaultProject:
       # A start with kept settings and nothing to reopen makes the default project in the
