@@ -6,6 +6,7 @@
 import std/[options, os, sequtils, strutils, times]
 import parseSEG
 import ../app/[surveygrids, surveyrequest]
+from ../filejobs import sniff
 import ../filekinds
 import ../filesystem
 import ../identity
@@ -254,7 +255,8 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
     relationsOnly = false; mergeKinds = false; pendingO: seq[string] = @[];
     mapOnly = false; grids = none(SurveyGrids)): JobWork {.jobMaker.} =
   ## The work of a job that copies survey files `files` into the project in
-  ## `dir` (a file already a copy of it is kept as it is), writes
+  ## `dir` (a file already a copy of it is kept as it is), each kept as the kind its
+  ## first bytes tell now (`files`' kinds are guesses, used for bytes that tell none), writes
   ## `survey.bin` from the copies (each read as its door described it: a file of
   ## `files` as `request` in the same place, a copy of `existing` as `existingReads`) and posts both (`pnKept`); the copies come
   ## in place after `survey.bin` is written. Cancellation before publication
@@ -301,6 +303,11 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
                 "the survey again")
             paths.add found.path
           else: paths.add jf.path
+        # each file is kept as the kind its bytes tell now, whatever an earlier read of the
+        # same path, its name or an older entry said
+        var told: seq[JoinFileKind] = @[]
+        for i, jf in files:
+          told.add joinKindOf(sniff(paths[i]), jf.kind)
         var supplied: set[SurveyContent]
         var csvRoles: set[CsvRole]
         var partial = mergeKinds
@@ -309,7 +316,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
             if jf.kind == jkCsv:
               csvRoles.incl jf.role
             else:
-              let kinds = ctx.surveyCopyKinds(jf.kind, request.files[i].withPath(paths[i]))
+              let kinds = ctx.surveyCopyKinds(told[i], request.files[i].withPath(paths[i]))
               if kinds == {}:
                 partial = false
                 break
@@ -336,7 +343,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
         if resume.len == 0: # the identities the document keeps, until the copy is whole
           var identities = ProjectNews(dir: dir, kind: pnImporting)
           for i, jf in files:
-            var f = ImportFile(kind: jf.kind, role: jf.role, original: placeOf(dir, paths[i]))
+            var f = ImportFile(kind: told[i], role: jf.role, original: placeOf(dir, paths[i]))
             if not paths[i].isInside(copies):
               var t: Time
               let id = quickIdentity(paths[i], t)
@@ -366,7 +373,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
             let copy = ctx.copyIn(dir, path, name, tmps)
             sources.add tmps[^1][0]
             reads.add request.files[i]
-            news.copies.add SurveyCopy(kind: jf.kind, role: jf.role, copy: copy,
+            news.copies.add SurveyCopy(kind: told[i], role: jf.role, copy: copy,
               original: placeOf(dir, path), size: id.size, modified: t, quick: id.quick,
               full: fullHash(tmps[^1][0], proc (done, total: int64): bool =
               ctx.stopAtCancel(done, total)))

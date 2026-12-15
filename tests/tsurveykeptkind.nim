@@ -21,6 +21,11 @@
 ## code before), "renamed.s was kept as SPS (imported)" (its store held no source); with
 ## the check alone removed, "the original of the other kind was not refused".
 ## All six orders of R, S and X keep every file, including an X imported first.
+## A path put on the map with the other kind's bytes, then rewritten with its own and
+## imported (with and without a seismic file open), is kept as the kind of its bytes at the
+## import. Seen to fail with the keep taking the kind it is handed (the map layer's, as
+## before): "the copy survey/files/renamed.s holds SEG P1 records but the project keeps it as
+## SPS".
 ## A SEG P1 file (named `renamed.s` or `land.p1`) imported after or before land's R file
 ## keeps the R copy and its 96 receivers, also after a reopen; of S and P1 the later one
 ## supplies the sources. Seen to fail with the SEG P1 arm of `surveyCopyKinds` removed (a P1
@@ -209,6 +214,31 @@ proc mergeP1(c: Case; order: string; seismic: bool) =
     again.expectMerged("reopened")
     again.shutdown()
 
+proc staleLayer(c: Case; seismic: bool) =
+  ## The path of `c` holds the other kind's bytes when it is put on the map, then its own
+  ## bytes when it is imported: the project keeps it as the kind its bytes are at the import.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    let original = field / c.name
+    writeFile(original, c.other)
+    let job = fx.dir / "Job"
+    var st = start(config)
+    st.apply Command(kind: ckLoadSurvey, paths: @[original])
+    doAssert st.settle(st.mapPoints == 6 and st.jobs.active.len == 0), st.story
+    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+    if seismic: st.openShots()
+    rewriteFile(original, c.text)
+    st.importIt(original, c, if seismic: st.sessions[0].id else: NoSession)
+    doAssert st.settle(st.kept), "not kept after a stale layer: " & st.story
+    st.expectSix(c, "imported over a stale layer")
+    st.shutdown()
+    var again = reopen(config, job)
+    again.expectSix(c, "reopened after an import over a stale layer")
+    again.shutdown()
+
 proc main*() =
   ## Exercises import, Update and recovery with both survey formats.
   when not HaveCoords:
@@ -224,6 +254,9 @@ proc main*() =
   for order in ["rsx", "rxs", "srx", "sxr", "xrs", "xsr"]:
     for seismic in [false, true]:
       keepSps(order, seismic)
+  for c in cases:
+    for seismic in [false, true]:
+      staleLayer(c, seismic)
   for c in [cases[0], Case(name: "land.p1", guess: jkP1, told: jkP1, text: p1, other: sps)]:
     for order in ["rp", "pr", "rsp", "rps"]:
       for seismic in [false, true]:
