@@ -84,10 +84,13 @@ proc shapeOf(t: string): Shape =
   result.pattern = pat
 
 proc detectWith*(cells: openArray[string]; epochLike: bool): string =
-  ## The pattern of the cells' form, as `detectTimePattern`; with `epochLike` (the column's header says UTC), a
-  ## column of seconds or microseconds since 1970 is epoch seconds or epoch
-  ## microseconds. Without it, the same digits may be GPS seconds or
-  ## microseconds, and no form is proposed for plain numbers.
+  ## The form the non-blank cells share, as `detectTimePattern`. A cell blank
+  ## after `strip` is skipped; none left is "". With `epochLike`, when every
+  ## remaining cell is a plain number, whole microseconds in
+  ## 946684800000000..4102444800000000 are epoch microseconds, else a whole
+  ## part in 946684800..410244480 is epoch seconds (both inclusive).
+  ## 915148800 is below that and is refused. Without `epochLike`, plain
+  ## numbers are "".
   var vals: seq[string] = @[]
   for c in cells:
     let t = c.strip
@@ -155,8 +158,10 @@ proc detectTimePattern*(cells: openArray[string]): string =
   detectWith(cells, false)
 
 func gpsPlausible*(cells: openArray[string]): bool =
-  ## Every non-empty cell is a whole number of microseconds on the GPS clock
-  ## in 1999..2081 (a column of GPS seconds is not).
+  ## Whether every non-blank cell is a whole number of GPS microseconds in
+  ## 600000000000000..3300000000000000 inclusive, and there is one. A cell
+  ## blank after `strip` does not count. 3300000000000000 is accepted. A
+  ## column of GPS seconds is not.
   var n = 0
   for c in cells:
     let t = c.strip
