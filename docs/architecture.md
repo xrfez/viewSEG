@@ -180,8 +180,8 @@ three writers and the close cluster were private to `core/state`; it keeps a pri
 `folderWatch` of its own that calls the one in `base`. `report` is called by
 window and agent code (`ui/imgui/app`, `ui/imgui/lookstate`, `ui/imgui/crschooser`,
 `remote/control`) and by `core/agentask`. `holdGeometry` is called by `core/qualityjobs`
-and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow` and
-`ui/imgui/outputwindow`, and through `core/state` by `core/qualityjobs`, `core/reportrun` and tests.
+and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow`,
+`ui/imgui/outputwindow` and `ui/imgui/outbinary`, and through `core/state` by `core/qualityjobs`, `core/reportrun` and tests.
 `core/flows/survey.nim` holds the survey's load side and its join, above `base`, which it
 imports (one pair of flows the guard lets through). The load side: a survey file loaded
 on a job and its layer taken

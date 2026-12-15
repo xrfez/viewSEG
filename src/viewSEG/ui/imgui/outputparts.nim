@@ -19,12 +19,14 @@ proc bufText*(buf: openArray[char]): string =
 
 proc setBuf*(buf: var openArray[char]; text: string) =
   ## Puts `text` in `buf`, cut to leave room for the ending NUL, and clears the rest.
+  ## `buf` must hold at least one character (the NUL).
   let n = min(text.len, buf.high)
   if n > 0: copyMem(addr buf[0], addr text[0], n)
   for i in n ..< buf.len: buf[i] = '\0'
 
 proc cancelJob*(st: AppState; id: var JobId) =
-  ## Cancels job `id` when there is one and sets it to `NoJob`.
+  ## Asks job `id` to cancel when there is one and sets it to `NoJob`, also
+  ## when the job refuses (a protected job runs on).
   if id != NoJob:
     discard st.jobs.cancel(id)
     id = NoJob
