@@ -350,8 +350,8 @@ export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
 # The file flow shares a module name with the file reads. Pass on only the public choices,
 # lookups and actions.
 import flows/files as flowFiles
-export flowFiles.openChoiceOf, flowFiles.partnerOf, flowFiles.indexCache, flowFiles.adoptDerived,
-    flowFiles.watchRecording
+export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFiles.surveyInEffect,
+    flowFiles.indexCache, flowFiles.adoptDerived, flowFiles.watchRecording
 
 import std/importutils
 
@@ -382,7 +382,6 @@ privateAccess(KeptStep)
 const
   MaxTiles* = 4         ## tiles kept per panel, newest last
   FloatValues* = 32_768 ## values in view the Float gain takes its level from, at most
-  MaxNotices* = 20      ## notices kept
   MaxOwnPositions = 32
     ## traces whose own header position is kept (`askOwnPosition`), at most
   MaxOwnHeaderBytes* = 16 * 1024 * 1024
@@ -478,6 +477,9 @@ const SaveDelay* = initDuration(seconds = 1)
 # Keep the private entry points used by callers that import this module with {.all.}.
 proc showReplacing(state: var AppState; k: int; file: SessionId; gather: int) {.inline.} =
   flowFiles.showReplacing(state, k, file, gather)
+
+func surveyBusy(state: AppState): bool {.inline.} =
+  flowFiles.surveyBusy(state)
 
 proc folderWatch(state: var AppState): lent FolderWatch {.inline.} =
   # The folder's watch, started when first needed (the module's own name for
@@ -955,20 +957,6 @@ proc loadTreat(state: var AppState; path: string; t: TreatAs; pending = false) =
       state.showTreat(state.files.entries[i])
       state.files.changedAt(i)
 
-proc hashFile(state: var AppState; i: int) =
-  ## Hashes every byte of `remembered[i]`'s file, on the lane of hashes (a
-  ## large file's hash never holds the background work), unless that is
-  ## known or under way.
-  template r: untyped = state.remembered[i]
-  if r.state notin {rsReading, rsLookingUp, rsSession} and not r.identity.fullKnown and
-      r.hashJob == NoJob:
-    let name = r.path.extractFilename
-    r.hashWhy = ""
-    r.hashJob = state.jobs.submit(JobSpec(title: "Confirm what " & name & " holds",
-      lane: jlHashes), fullHashWork(r.path, FileIdentity(size: r.identity.size,
-      quick: r.identity.quick), r.modified, state.inbox.poster))
-    state.memoryWork.add r.hashJob
-
 proc makeContent(state: var AppState; i: int) =
   ## Makes the content of `remembered[i]`'s file (no remembered one is its own, `rsNew`) at
   ## its first kept edit or choice, seen at its path, with its edits in the same write (one
@@ -1210,22 +1198,6 @@ var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
   ## Drops the ask book of this number on quit. Set by `core/agentask`.
 
 proc drainInbox*(state: var AppState): bool
-
-const SurveyBusyWords = "Survey work is running: try again when it ends"
-
-func surveyBusy(state: AppState): bool =
-  state.importing or state.survey.loading.anyIt(it.session == NoSession) or
-    state.opening.anyIt(it.surveyOpen[] == soAdmitted) or state.project.surveyJob != NoJob or
-    state.survey.surveyDbJobs.len > 0 or state.autoJob != NoJob or state.autoAwaits.len > 0
-
-proc surveyRefused(state: AppState): bool = state.surveyBusy or state.importRunning # D510
-proc refuseSurveyWork(state: var AppState; busyAtOpen = false): bool =
-  result = busyAtOpen or state.surveyRefused
-  if result: state.log.add(sevWarning, "commands", SurveyBusyWords)
-
-proc surveyOpen(state: AppState): ref SurveyOpen =
-  new result
-  result[] = if state.surveyRefused: soInitiallyBusy else: soUnseen
 
 proc admitSurveyOpen(state: var AppState; admission: ref SurveyOpen): bool =
   case admission[]
@@ -1623,17 +1595,6 @@ func joinUnderWay*(state: AppState): tuple[job: JobId; step: JoinStep; session: 
   ## The join under way: its job (`NoJob` for none), what it does, and the
   ## file it joins to.
   state.survey.joinUnderWay
-
-func surveyInEffect*(state: AppState): bool =
-  ## Whether a survey is imported: a file joined with one, a survey file on the
-  ## map, one kept in the project open, or an import under way (Clear survey
-  ## has something to take away).
-  if state.survey.joins.len > 0 or state.survey.joining.job != NoJob or
-      state.survey.joining.loads.len > 0 or state.survey.joining.waits or
-      state.project.doc.hasSurvey or state.project.doc.hasImport:
-    return true
-  for i in 0 ..< state.survey.layers.layers.len: # by index: `for l in` copies every layer
-    if state.survey.layers.layers[i].origin == loSurveyFile: return true
 
 func settings*(state: AppState): lent Settings {.inline.} =
   ## The settings in effect (`core/settings`): the user's, with what agents
@@ -2209,12 +2170,6 @@ proc settleGain(state: var AppState; k: int; by: CommandOrigin) =
         inc p.revision
   else: discard
 
-proc chooseShown(state: var AppState) =
-  ## Marks the file the main panel shows as chosen again (an open for it
-  ## failed or was cancelled).
-  let i = state.shownFile(state.findPanel(MainPanel))
-  state.choose(if i >= 0: state.sessions[i].diskPath else: "")
-
 # ---------------------------------------------------------------- linking --
 
 
@@ -2699,46 +2654,6 @@ proc mark(state: var AppState; path: string; short, seen: bool) =
     if seen: e.isNew = false
     if (e.status, e.isNew) != was: state.files.changedAt(i)
 
-proc unlink(state: var AppState; path: string) =
-  ## `path` no longer shares its edits with the other paths of its file
-  ## (it changed on disk, or holds another file now): it keeps a copy of
-  ## them, and the others keep theirs.
-  let key = state.keyOf(path)
-  inc state.editsMoved
-  var others: seq[string]
-  for p, k in state.editKey:
-    if k == key and p != path: others.add p
-  if key != path:
-    state.editKey.del path
-    if key in state.edits: state.edits[path] = state.edits[key]
-  elif others.len > 0: # it was the key: the others move to one of theirs
-    let next = others[0]
-    state.editKey.del next
-    if path in state.edits: state.edits[next] = state.edits[path]
-    for p in others[1 .. ^1]: state.editKey[p] = next
-
-proc editsChanged(state: var AppState; path: string; step = EditStep(kind: skChange)) =
-  ## The panels that show the file at `path` follow its edits: its polarity
-  ## reversed or not as a whole, and their view's tiles made again when
-  ## `step` changed a trace of the gather they show (any step when it is
-  ## `skChange` with no traces: what is remembered came). A step that moved an auxiliary
-  ## mark (or any step of that kind, as what is remembered came) asks for the correlated
-  ## view again, which is a no-op when the marks it is made with are the same.
-  template e: untyped = state.editsAt(path)
-  let any = step.kind == skChange and step.traces.len == 0
-  for j in 0 ..< state.panels.len:
-    let (i, traces) = state.shownTraces(j)
-    if i >= 0 and state.keyOf(state.sessions[i].path) == state.keyOf(path):
-      template layer: untyped = state.panels[j].layers[0]
-      let relevel = any or step.touches(teKilled) or step.filterOn.len > 0 or
-        step.filterOff.len > 0 or step.shiftOn.len > 0 or step.shiftOff.len > 0
-      if layer.reversed != e.allReversed:
-        layer.reversed = e.allReversed
-        state.resample(j, relevel = relevel)
-      elif any or step.changedIn(traces):
-        state.resample(j, relevel = relevel)
-  if any or step.auxOn.len > 0 or step.auxOff.len > 0: state.askCorrelateAgain(path)
-
 proc followRules(state: var AppState; docChanged: bool) =
   if docChanged and state.project.dir.len > 0:
     state.projectChanged()
@@ -2774,65 +2689,9 @@ proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigi
     value = rules
     kfApplied)
 
-proc detach(state: var AppState; i: int; since: Time) =
-  ## `remembered[i]`'s file is not the content its edits were made on any more (rewritten, or
-  ## another file under its name since `since`): its edits leave it before anything is shown or
-  ## written. Those of a remembered content are parked (given back, with their history, if the
-  ## file is confirmed as that content again: `confirm`) and said; edits of no content (kept for
-  ## the session only) are set aside as "Clear all edits" does (Ctrl+Z brings them back). Its
-  ## other paths, which did not change, keep theirs.
-  template r: untyped = state.remembered[i]
-  let name = r.path.extractFilename
-  if state.keyOf(r.path) notin state.edits: return
-  if r.content != NoContent and state.recordsOn:
-    var shared = false
-    for j in 0 ..< state.remembered.len:
-      if j != i and state.remembered[j].content == r.content and
-          state.keyOf(state.remembered[j].path) == state.keyOf(r.path):
-        shared = true
-    state.unlink(r.path)
-    var e: FileEdits
-    if state.edits.pop(state.keyOf(r.path), e):
-      let words = keptWords(e.kept)
-      let had = not e.kept.isEmpty
-      if not shared: state.parked[int64(r.content)] = move e
-      if had:
-        state.log.add(sevWarning, name, name & " was rewritten (other content since " &
-          since.local.format("yyyy-MM-dd HH:mm:ss") & "): the edits made on its earlier " &
-          "content (" & words & ") are not applied to it; they stay remembered for that " &
-          "content.")
-    state.editsChanged(r.path)
-  else:
-    state.unlink(r.path) # its other paths, a copy, did not change
-    if state.edits[state.keyOf(r.path)].clearAll(kind = skSetAside):
-      state.log.add(sevWarning, name, name & " changed on disk after its traces were " &
-        "edited, so its kills, polarity reversals and trace filters are set aside: by trace " &
-        "number they may not fit the traces it holds now. Edit > Undo (Ctrl+Z) brings them " &
-        "back.")
-      state.editsChanged(r.path)
-
-proc lostRecords(state: var AppState; i: int; why: string) =
-  ## What is remembered of `remembered[i]`'s file cannot be read: its edits are for this
-  ## session only, and that is said once.
-  state.remembered[i].state = rsSession
-  if not state.recordsSaid:
-    state.recordsSaid = true
-    state.log.add(sevWarning, "file memory", "What is remembered about files cannot be read " &
-      "now (" & why & "): edits are kept for this session only.")
-
 var lookupWait* = initDuration(seconds = 10)
   ## how long a lookup the program asked for itself is waited for before it is asked again
   ## (UI thread; a test shortens it)
-
-proc askLookup(state: var AppState; i: int) =
-  ## Asks the store thread for the lookup of `remembered[i]`'s stamp (its job's ask did not
-  ## get an answer in time); asked again after `lookupWait` (`followLookups`).
-  template r: untyped = state.remembered[i]
-  r.state = rsLookingUp
-  r.lookupAt = getMonoTime()
-  r.lookup = state.records.send(lookupRequest(state.storeFor(r.path),
-    @[LookupItem(path: r.path, stamp: stampOf(r.identity, r.modified))]))
-  if r.lookup == NoRequest: state.lostRecords(i, "the store thread has stopped")
 
 proc followLookups(state: var AppState) =
   ## Once a frame: a lookup unanswered for `lookupWait` is asked again, and said.
@@ -2844,67 +2703,6 @@ proc followLookups(state: var AppState) =
       state.log.add(sevInfo, name, "What is remembered about " & name & " was not looked up " &
         "in " & $lookupWait.inMilliseconds & " ms: asked again; its edits wait meanwhile.")
       state.askLookup(i)
-
-proc checkAgain(state: var AppState; i: int) =
-  ## The check of `remembered[i]`'s file goes on when it stopped: a hash that could not be
-  ## taken is taken again, a lookup with no answer is asked again (the file opened again, or
-  ## shown again: `ckShowFile`).
-  template r: untyped = state.remembered[i]
-  if r.state == rsChecking and r.hashJob == NoJob: state.hashFile(i)
-  elif r.state == rsLookingUp and r.lookup != NoRequest: state.askLookup(i)
-
-proc identify(state: var AppState; s: Session) =
-  ## Finds what is remembered about the file `s` opened (`RecordState`): its stamp read and
-  ## looked up on a job (`identifyWork`), its edits refused until that is decided. A file
-  ## identified before in this run and the same since (its size and time) is known already
-  ## (one whose check could not read it is checked again). One that changed loses the edits
-  ## made on it first (`detach`). A derived view is not a file on disk: its origin was
-  ## identified when it was opened. With no records database at all, nothing is read or looked
-  ## up: the file's edits are kept for the session at once (`rsSession`). When the records
-  ## database cannot be reached, the stamp is still read before its edits are kept for the
-  ## session (`lookUp = false`).
-  if s.derived: return
-  var i = state.rememberedAt(s.path)
-  if i >= 0 and state.remembered[i].size == s.size and
-      state.remembered[i].openModified == s.modified:
-    template r: untyped = state.remembered[i]
-    r.opened = getTime()
-    if r.state in {rsNew, rsConfirmed} and state.recordsOn and r.job == NoJob:
-      # the same size and time: its first and last bytes may still be others (a rewrite that
-      # kept both), so they are read again, its edits waiting for a moment (`takeIdentified`)
-      r.verifying = true
-      r.job = state.jobs.submit(JobSpec(title: "Look up what is remembered about " & s.name,
-        lane: jlInteractive), identifyWork(s.path, state.recordsAccess, state.inbox.poster,
-        lookUp = false)) # (the stamp alone: no wait for the records database)
-      state.memoryWork.add r.job
-    else: state.checkAgain(i)
-    return
-  if i < 0:
-    state.remembered.add Remembered(path: s.path)
-    i = state.remembered.high
-  else:
-    state.detach(i, s.modified)
-    for j in [state.remembered[i].job, state.remembered[i].hashJob]:
-      if j != NoJob: discard state.jobs.cancel(j)
-  state.remembered.replaceAt i, Remembered(path: s.path, size: s.size,
-    openModified: s.modified, modified: s.modified, opened: getTime(),
-    identity: FileIdentity(size: s.size), state: rsReading)
-  template r: untyped = state.remembered[i]
-  if state.records.isNone:
-    # no records database at all: nothing to remember, so the edits are the session's now
-    r.state = rsSession
-    return
-  if not state.recordsOn:
-    # the stamp alone, so a later gather can tell a rewrite from the content the edits were
-    # made on; edits wait until it is read (`rsReading`)
-    r.job = state.jobs.submit(JobSpec(title: "Read the stamp of " & s.name,
-      lane: jlInteractive), identifyWork(s.path, RecordsAccess(), state.inbox.poster,
-      lookUp = false))
-    state.memoryWork.add r.job
-    return
-  r.job = state.jobs.submit(JobSpec(title: "Look up what is remembered about " & s.name,
-    lane: jlInteractive), identifyWork(s.path, state.recordsAccess, state.inbox.poster))
-  state.memoryWork.add r.job
 
 proc link(state: var AppState; i, j: int) =
   ## `remembered[i]`'s file is `remembered[j]`'s, opened under another path
@@ -3894,8 +3692,6 @@ proc takeTraceRead*(state: var AppState; job: JobId; keys: var TraceKeys;
       state.traceReads.delete(i)
       return true
   false
-
-proc notify(state: var AppState; severity: Severity; text: string)
 proc reopen(state: var AppState; i: int; now: bool)
 proc showAgain(state: var AppState; path: string)
 proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = false;
@@ -4029,25 +3825,6 @@ proc discardHold(state: var AppState; hold: CorrelateHold) =
     state.release(opened)
 
 
-proc openHeld(state: var AppState; path: string) =
-  ## Opens `path` again without showing it, then correlates it. The derived view stays
-  ## until the new one is ready. An origin already open is correlated at once.
-  let i = state.originIndex(path)
-  if i >= 0:
-    state.startCorrelate(i, keepView = true)
-    return
-  for o in state.opening.mitems:
-    if o.path == path and not o.unwanted:
-      o.hold = true
-      o.panel = NoPanel
-      return
-  let job = state.jobs.submit(JobSpec(title: "Open " & path.extractFilename,
-    lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
-    indexCacheFile(state.indexCache, path), choice = state.openChoiceOf(path),
-    pair = state.pairArgOf(path)))
-  state.opening.add Pending(job: job, path: path, panel: NoPanel, hold: true,
-    by: state.openedBy.getOrDefault(path), surveyOpen: state.surveyOpen())
-
 proc stopCorrelate(state: var AppState) =
   ## Turns correlation off: the raw record is shown and the derived view is closed.
   state.correlateOn = false
@@ -4060,14 +3837,6 @@ proc stopCorrelate(state: var AppState) =
   let id = state.sessions[i].id
   state.showRawOf(state.sessions[i].diskPath)
   state.closeIfUnused(id)
-
-proc followLeap(state: var AppState)
-
-proc warnStatedCrs(state: var AppState; s: Session) =
-  ## One warning per file and run when none of the systems the file's headers state (a code
-  ## each) is the project's: its coordinates are used as they are. Decided from what the
-  ## open job read (`Session.crs`); nothing is read or transformed here.
-  state.crs.warnStatedCrs(s, state.project.dir, state.project.doc.crs, state.log)
 
 proc adoptOpened(state: var AppState; s: sink Session; job: JobId) =
   ## Takes in a file an open job opened, and shows its first gather (or the
@@ -4212,31 +3981,6 @@ proc adoptOpened(state: var AppState; s: sink Session; job: JobId) =
     state.showAgain(path) # the other panels that showed the file
     state.carryOver(carry, state.sessions.high)
 
-proc noteSessionFiles(state: AppState; looks: var seq[SourceLook]) =
-  ## A source whose session edits were made on other content than the gather read is named with
-  ## the files that changed on disk (`noteSessionChange`).
-  for look in looks.mitems:
-    let r = state.rememberedAt(look.path)
-    if r >= 0 and state.remembered[r].state == rsSession and state.remembered[r].stamped:
-      look.noteSessionChange(state.remembered[r].identity, not state.editsAt(look.path).isEmpty)
-
-proc mirrorGather(state: var AppState; i: int) =
-  ## The edits receiver gather `sessions[i]` shows: each trace's file's, by the gather's
-  ## numbers (`gathersources`), those the file opened in this run shows when it holds what the
-  ## gather read, else those remembered of it; as no step of the gather's own.
-  let s = state.sessions[i]
-  let byFile = s.tracesBySource
-  var lists = EditLists()
-  for f, look in state.gatherSources.sourcesOf(s.path):
-    if f < byFile.len:
-      if state.showsOpen(look): lists.addSourceEdits(s, byFile[f], state.editsAt(look.path).shown)
-      elif look.standing == ssRemembered: lists.addSourceEdits(s, byFile[f], look.lists)
-  lists.settle()
-  template e: untyped = state.edits.mgetOrPut(state.keyOf(s.path), FileEdits())
-  let was = e.revision
-  e.mirror(lists)
-  if e.revision != was: state.editsChanged(s.path)
-
 proc followGatherSources(state: var AppState) =
   ## The receiver gathers open follow their files' edits when any file's changed since the
   ## last look (`shownChangesHere`, `editsMoved`): one sum compared each frame.
@@ -4244,13 +3988,6 @@ proc followGatherSources(state: var AppState) =
   for i in 0 ..< state.sessions.len:
     if state.sessions[i].gathered: state.mirrorGather(i)
   state.gatherSources.saw(shownChangesHere() + state.editsMoved)
-
-func gatherWords(state: AppState; i: int): string =
-  ## What receiver gather `sessions[i]` shows of its files' edits, in words (`words`).
-  let s = state.sessions[i]
-  var opened: seq[bool] = @[]
-  for look in state.gatherSources.sourcesOf(s.path): opened.add state.showsOpen(look)
-  state.gatherSources.words(s.path, opened, state.killedInTraces(i, 0 ..< s.len).len)
 
 proc editGather(state: var AppState; cmd: Command; i, k: int) =
   ## An edit asked on receiver gather `sessions[i]` (shown in `panels[k]`): made now in its
@@ -4522,12 +4259,6 @@ proc endOpening(state: var AppState; i: int; how: JobState; error = "") =
     if o.hold: state.closeDerivedOf(p)
     if how == jsFailed: state.failed(p)
     state.chooseShown()
-
-proc notify(state: var AppState; severity: Severity; text: string) =
-  ## A brief notice for the frontend to show: a background job ended.
-  state.notices.add Notice(severity: severity, text: text, serial: state.nextNotice)
-  inc state.nextNotice
-  if state.notices.len > MaxNotices: state.notices.delete(0)
 
 proc pauseMoveReaders(state: var AppState; path: string) =
   ## Has the readers of the panels that show `path` let go of it, for the
@@ -7161,17 +6892,6 @@ proc showHeldBack(state: var AppState; path: string) =
   state.heldBack = kept
   for k in again: state.newSource(k)
 
-proc pauseLeapReaders(state: var AppState; path: string) =
-  ## Has the readers of the panels that show `path` let go of it, for the
-  ## leap-second re-read that needs it to itself; their tiles stay drawn.
-  for k in 0 ..< state.panels.len:
-    let i = state.shownFile(k)
-    if i >= 0 and state.sessions[i].path == path:
-      if state.panels[k].id notin state.leapPaused:
-        state.leapPaused.add state.panels[k].id
-      if not state.readers[k].isNil:
-        state.readers[k].show(ReaderSource(gen: state.panels[k].sourceGen))
-
 proc resumeLeapReaders(state: var AppState) =
   ## The panels the leap-second re-read paused show their file again.
   for id in state.leapPaused:
@@ -7197,27 +6917,6 @@ proc resumeLeapReaders(state: var AppState) =
       else:
         state.newSource(k)
   state.leapPaused.setLen 0
-
-proc followLeap(state: var AppState) =
-  ## The next open file has its times read again, once no import, station-move
-  ## job or other leap job holds a file.
-  if state.leapJob != NoJob or state.movesJob != NoJob or state.importing: return
-  while state.leapQueue.len > 0:
-    let id = state.leapQueue[0]
-    state.leapQueue.delete(0)
-    let i = state.findSession(id)
-    if i >= 0:
-      let s = state.sessions[i]
-      if not s.isSignature and not s.gathered:
-        state.pauseLeapReaders(s.path)
-        state.leapSession = id
-        state.leapName = s.name
-        state.leapDone = false
-        state.leapChanged = false
-        state.leapJob = state.jobs.submit(JobSpec(title: "Read times again for " & s.name,
-          lane: jlInteractive, exclusive: @[s.path]), leapRereadWork(s.filePtr, s.path, s.id,
-          state.jobs.holdRelease, state.inbox.poster))
-        return
 
 proc queueLeapReads(state: var AppState) =
   ## Every open file that is not a signature waits to have its times read again.
@@ -7685,15 +7384,6 @@ proc onFinished(state: var AppState; job: JobInfo) =
       state.log.add(sevInfo, "jobs", job.spec.title & " is done.")
       state.notify(sevInfo, job.spec.title & " is done.")
   of jsQueued, jsRunning: discard
-
-proc preparedAsWanted(state: AppState; path: string): bool =
-  ## Whether the file prepared was decoded as `path` opens now: a signature file with the
-  ## options and the pair that its open would give it (the list's choice may have changed, or a
-  ## `.dat` have been found, since).
-  let s = state.prepared.session
-  if not s.isSignature: return true
-  s.signature.choice == chosenSignature(state.openChoiceOf(path).signature, s.signature.kind) and
-    s.signature.pair == state.pairArgOf(path).path
 
 proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = false;
     by: CommandOrigin; asked = OpenChoice(); forced = false) =

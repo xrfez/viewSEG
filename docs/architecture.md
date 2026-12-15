@@ -250,9 +250,11 @@ the names it exported before, except `MaxPlotTraces` and `MaxVibratorTraces`: `p
 It calls `base` to show a record and close unused files, and asks `plots` whether an analysis
 window still needs a file. It starts correlation with the chosen reference, shows the derived
 view while keeping the original open, and requests recording facts for the Files panel and
-the cut dialog.
-`core/state` imports it as `flowFiles` and passes on `openChoiceOf`, `partnerOf`,
-`indexCache`, `adoptDerived` and `watchRecording`.
+the cut dialog. It also checks whether survey work can start, identifies files against the
+records database, mirrors source edits into receiver gathers, and schedules time reads after
+a leap-second change.
+`core/state` imports it as `flowFiles` and passes on `MaxNotices`, `openChoiceOf`,
+`partnerOf`, `surveyInEffect`, `indexCache`, `adoptDerived` and `watchRecording`.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
