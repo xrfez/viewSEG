@@ -4,11 +4,7 @@
 ## is given; `core/shotlog` re-exports it and applies the map.
 
 import std/strutils
-import shotmodel
-import cellnumbers
-import fieldscan
-import headers
-import timeguess
+import ./[shotmodel, cellnumbers, fieldscan, headers, timeguess]
 
 proc countDelim(text: string; a, b: int; ch: char): int =
   var i = a
