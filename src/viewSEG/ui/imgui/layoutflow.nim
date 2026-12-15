@@ -143,11 +143,10 @@ proc noteDisplayGone*(lay: var LayoutFlow) =
   lay.checkPlaces = CheckFrames
 
 proc offScreenCheck*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppState) =
-  ## For a few frames after a layout is applied (the desktop's windows for
-  ## those outside the main window come and report where they are), the
-  ## windows it put off every screen (one left on a monitor that is gone)
-  ## are brought onto the main window's screen; then the log says which.
-  if lay.checkPlaces > 0:
+  ## After a layout change or display removal, bring stranded windows back
+  ## for a few frames as their positions arrive, then log their names. Keep
+  ## the full check until outstanding layouts have been applied or failed.
+  if lay.checkPlaces > 0 and not core.layoutPending(lay.layoutLoads):
     dec lay.checkPlaces
     let (screens, primary) = screensNow()
     if screens.len > 0:
@@ -155,9 +154,8 @@ proc offScreenCheck*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppS
           screens, everyWindow(core)):
         if name notin lay.offScreen: lay.offScreen.add name
     if lay.checkPlaces == 0 and lay.offScreen.len > 0:
-      core.report(sevWarning, "layouts", "The layout put " & lay.offScreen.join(", ") &
-        " off every screen (on a monitor that is gone, or past a screen's edge): brought " &
-        "onto the main window's screen.")
+      core.report(sevWarning, "layouts", "Brought windows that were off every screen " &
+        "back to the main window's screen: " & lay.offScreen.join(", ") & ".")
       lay.offScreen.setLen 0
 
 proc buildLayout(lay: var LayoutFlow; dockId: ImGuiID; size: ImVec2_c) =

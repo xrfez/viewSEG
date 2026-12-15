@@ -1935,7 +1935,9 @@ The UI thread only hands text over.
   windows for those outside the main window report where they are only then), a window
   it puts off every screen is brought onto the main window's screen, and the log says so
   (Dear ImGui itself keeps only 19 pixels of such a window on a screen, too little to
-  drag it by). The rules on rectangles (which screen holds a window, whether its top edge
+  drag it by). A display removal starts the same check. It waits for pending layout
+  reads (`core/app/layoutreads`) and for the last successful load to reach the screen.
+  The rules on rectangles (which screen holds a window, whether its top edge
   can be reached, putting it wholly on a screen) are `core/screens`, tested on made-up
   screens.
 

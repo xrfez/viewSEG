@@ -19,8 +19,8 @@ import records/queries except JoinOutcome
 from writeest import sizeWords
 import command
 import app/[browsedrop, comparestate, crsstate, defaultproject, gatheredits, gathersources,
-  jobcountpoll, jobcountsstate, leaveask, listsync, mapcounts, mapfold, messagefile, projectdbs,
-  recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
+  jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
+  projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
   surveystate]
 
 type
@@ -855,6 +855,7 @@ type
     persistAt: MonoTime ## the `now` of the last `persist`: the clock the retries follow
     saves: array[SavedDoc, SaveTrack] ## what the disk thread said of the saves handed to it
     layoutList: seq[SavedLayout]
+    layoutReads: LayoutReads
     loaded: Layout ## the layout loaded last, for the frontend to show
     loads: int ## bumped each time a layout is loaded
     follow: ShotFollow ## the shot table's index and its last answer

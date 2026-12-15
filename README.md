@@ -91,7 +91,8 @@ project folder, so it can travel with the job, and Import loads it on another co
 [projects](docs/project.md) for survey updates and database maintenance.
 
 **Work across screens.** Panels dragged out of the main window get system
-frames on Windows and X11. See [window frames](docs/windows.md).
+frames on Windows and X11. When a monitor disconnects, viewSEG brings stranded panels
+back to the main window's screen. See [window frames](docs/windows.md).
 
 **Agent control.** An AI assistant can operate the program while you watch. It is off by
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or

@@ -9,7 +9,7 @@ import std/importutils
 import std/[math, monotimes, os, sequtils, strutils, times]
 import ../[agentlevels, command, filesystem, inbox, jobs, layouts, leapfile, persist,
   project, windowbook]
-import ../app/[messagefile, shottable]
+import ../app/[layoutreads, messagefile, shottable]
 import ../appstate
 import ../app/surveystate
 import ../survey
@@ -58,6 +58,11 @@ func loadedLayout*(state: AppState): lent Layout {.inline.} =
 func layoutLoads*(state: AppState): int {.inline.} =
   ## Bumped each time a layout is loaded.
   state.loads
+
+func layoutPending*(state: AppState; shown: int): bool {.inline.} =
+  ## Whether a layout is still being read or has arrived since the frontend
+  ## applied revision `shown` of `layoutLoads`.
+  state.layoutReads.pending or state.loads != shown
 
 func windows*(state: AppState): WindowBook {.inline.} =
   ## The window book in effect: the windows' job settings.

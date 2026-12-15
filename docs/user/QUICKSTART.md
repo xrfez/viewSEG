@@ -2919,6 +2919,8 @@ its neighbours, and shows it. A window a layout puts off every screen (left on a
 that is not plugged in now) is brought onto the main window's screen, and Messages says so;
 so is the main window, when its place is off every screen (it opens in the middle of the
 primary screen) or larger than any screen (it is made to fit the screen it was on).
+When you disconnect a monitor, viewSEG checks again and lists the windows it brought
+back in Messages. If a layout is loading, the check waits until it opens or fails.
 
 **When the menus cannot be reached** (the main window somewhere you cannot see it, say),
 start viewSEG with `--reset-windows`: the windows are as at a first start (every window

@@ -29,8 +29,9 @@
 ## is not on the screen" (3000 wide).
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+## The old warning failed "nothing says Headers was brought back".
 
-import std/[monotimes, options, os, strutils]
+import std/[assertions, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, layouts, screens, settings, settingsnif, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
@@ -159,7 +160,8 @@ proc main*() =
           "nothing says the main window was off every screen"
         let h = f.windowPlace("headers")
         doAssert h.apart and h.rect.inside(screen), "headers is not on the screen: " & $h.rect
-        doAssert f.said("The layout put Headers", sevWarning), "nothing says headers was"
+        doAssert f.said("back to the main window's screen: Headers", sevWarning),
+          "nothing says Headers was brought back"
         for id in ["plot", "files", "records", "map", "jobs", "Messages"]:
           doAssert f.windowPlace(id).docked, id & " is not docked as the layout says"
         checked = true

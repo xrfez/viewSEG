@@ -154,7 +154,7 @@ import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
-import app/[gathersources, gatheredits]
+import app/[gathersources, gatheredits, layoutreads]
 import app/[joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
   surveyrequest, surveywork]
 import app/refindexask
@@ -172,7 +172,7 @@ from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, cano
   shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf,
   reversedOwnOrRule, traceKilled
 from reads/settings import holdsO, isMadeCopy, isMadeO, isMadePath, keepsX, madeIn, keeps,
-  planO, stores,
+  planO, stores, layoutPending,
   xIdentity, hasVibProfileInEffect, vibProfileInEffect
 from reads/panels import breakOffsetUnit, breakUnitFromSurvey, fileHasAuxiliary,
   fileTrace, gatherKind, headerMoveOffered, headerUnitsProblem, joinedRelations,
@@ -245,7 +245,7 @@ export RecordState, shownFile, SurveyRestore, VendorState
 # pass that module on too.
 export readSettings.messagesFile, readSettings.logFile, readSettings.settingsFile,
   readSettings.leapFilePath, readSettings.themeNames, readSettings.layouts,
-  readSettings.loadedLayout, readSettings.layoutLoads, readSettings.windows,
+  readSettings.loadedLayout, readSettings.layoutLoads, layoutPending, readSettings.windows,
   readSettings.keptWindows, readSettings.windowsRevision, readSettings.mapFileToken,
   readSettings.arrangement, readSettings.settingsRevision, readSettings.itemThreads,
   readSettings.needsSave, readSettings.saveSerial, readSettings.savePending
@@ -10191,8 +10191,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckLoadLayout, ckImportLayout:
     if cmd.docPath.len == 0: state.ignore(cmd, "no file was named")
     else:
-      state.diskIo.read(cmd.docPath, (if cmd.kind == ckLoadLayout: rpLoadLayout
-        else: rpImportLayout), MaxNifBytes)
+      state.layoutReads.start(state.diskIo, cmd.docPath,
+        if cmd.kind == ckLoadLayout: rpLoadLayout else: rpImportLayout)
   of ckExportLayout:
     if state.refusedExport(cmd): discard
     elif state.arrangement.len == 0: state.ignore(cmd, "the window layout is not known yet")
@@ -10412,8 +10412,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.change(cmd.origin, s): s.agent.level = cmd.agentLevel
 
 proc takeLayout(state: var AppState; m: Msg) =
-  ## A layout the disk thread read: shown, and with `rpImportLayout` kept
-  ## among the user's layouts under its name.
+  # Show the layout and, for an import, keep it among the user's named layouts.
+  state.layoutReads.received()
   let file = m.readPath.extractFilename
   if m.readError.len > 0:
     state.log.add(sevError, "layouts", "Cannot load the layout in " & m.readPath & ": " &
