@@ -8,13 +8,13 @@ from viewSEG/core/geometry import vec2
 proc startupModuleHidden*(): bool =
   ## The module name is not passed on (`startup.writeFailureLog` must not compile).
   not declared(startup) and not compiles(startup.writeFailureLog("d", "t")) and
-    not compiles(startup.toStderr("t")) and
+    not compiles(startup.startSession) and
     not compiles(startup.wrapStartupDialog("t", nil)) and
     not compiles(startup.hint(ssVideo))
 
 proc startupHelpersHidden*(): bool =
-  ## The four helpers that were private on the frontend stay unnamed.
-  not declared(writeFailureLog) and not declared(toStderr) and
+  ## The start-up module's helpers the frontend calls stay unnamed.
+  not declared(writeFailureLog) and not declared(startSession) and
     not declared(wrapStartupDialog) and not declared(hint)
 
 proc startupNamesKept*(): bool =

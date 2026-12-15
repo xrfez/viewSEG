@@ -1,5 +1,7 @@
-## Crash files beside the session logs. Only the runtime writes to a redirected
-## stderr. The main thread owns the redirect from startup until normal return.
+## Crash files beside the session logs. While one is open on stderr, the
+## runtime writes its fatal diagnostics there and `writeDiagnostic` on the main
+## thread writes nothing. The main thread owns the redirect from startup until
+## normal return.
 
 import std/[algorithm, os, strutils]
 import filesystem
@@ -13,7 +15,10 @@ const
 var crashPath {.threadvar.}: string
 
 proc writeDiagnostic*(text: string) {.raises: [].} =
-  ## Writes a normal diagnostic to the original stderr when available.
+  ## Writes `text` as a line on stderr, after "viewSEG: ", unless this thread
+  ## opened a crash file on stderr (`startCrashLog`): then it writes nothing.
+  ## A call from another thread does not see that file and writes the line
+  ## into it, where it stays if the run then dies. A failed write is ignored.
   if crashPath.len == 0:
     try:
       stderr.writeLine "viewSEG: ", text

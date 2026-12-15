@@ -71,10 +71,6 @@ proc writeFailureLog*(dir, text: string): string =
   except OSError, IOError:
     result = ""
 
-proc toStderr*(text: string) {.inline.} =
-  ## Writes to the original stderr if available, leaving crash output to Nim.
-  writeDiagnostic(text)
-
 type SessionStart* = object
   ## What a window run learns before its window opens.
   log*: string      ## this run's session log; "" for a temporary run
@@ -139,12 +135,12 @@ proc sayAlreadyRunning*(instead: proc (text: string) {.closure, raises: [].} = n
   ## Says `AlreadyRunningText` on stderr and in the same message box a start
   ## that cannot open a window uses. `instead` stands in for the box. Returns
   ## the exit code, 1. A failed write or a missing box does not raise.
-  toStderr AlreadyRunningText
+  writeDiagnostic(AlreadyRunningText)
   if instead != nil:
     instead(AlreadyRunningText)
   elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG cannot start",
       AlreadyRunningText.cstring, nil):
-    toStderr "no message box either: " & $SDL_GetError()
+    writeDiagnostic("no message box either: " & $SDL_GetError())
   1
 
 proc wrapStartupDialog*(text: string; window: ptr SDL_Window): string =

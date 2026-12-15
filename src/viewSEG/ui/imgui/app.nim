@@ -202,8 +202,8 @@ proc readFrame*(frame: FrameInfo): seq[Rgba] =
 
 proc savePng*(frame: FrameInfo; path: string): bool =
   ## Writes the frame being drawn to `path` as a PNG (SDL's own encoder).
-  ## Only valid inside a frame hook. False, with SDL's error on stderr, when
-  ## it cannot be written.
+  ## Only valid inside a frame hook. False, with SDL's error on stderr
+  ## (`writeDiagnostic`), when it cannot be written.
   var pixels = frame.readFrame()
   let surface = SDL_CreateSurfaceFrom(frame.width.cint, frame.height.cint,
     SDL_PIXELFORMAT_RGBA32, addr pixels[0], cint(frame.width * 4))
@@ -211,7 +211,7 @@ proc savePng*(frame: FrameInfo; path: string): bool =
   if not surface.isNil:
     SDL_DestroySurface(surface)
   if not result:
-    stderr.writeLine "viewSEG: cannot write ", path, ": ", SDL_GetError()
+    writeDiagnostic("cannot write " & path & ": " & $SDL_GetError())
 
 proc markOf*(frame: FrameInfo; name: string): Rect =
   ## Where the named part (`"toolbar"`, `"statusbar"`, `"seismic"`,
@@ -577,14 +577,14 @@ proc fail(opts: RunOptions; step: StartupStep; reason: string; window: ptr SDL_W
   var f = StartupFailure(step: step, reason: reason)
   f.logFile = writeFailureLog(dir, failureText(step, reason, dir / failureLogName))
   f.text = failureText(step, reason, f.logFile)
-  toStderr f.text.replace("\n\n", "\n  ")
+  writeDiagnostic(f.text.replace("\n\n", "\n  "))
   if window != nil and step == ssProject:
     f.text = wrapStartupDialog(f.text, window)
   if opts.onFailure != nil:
     opts.onFailure(f)
   elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG cannot start",
       f.text.cstring, nil):
-    toStderr "no message box either: " & $SDL_GetError()
+    writeDiagnostic("no message box either: " & $SDL_GetError())
   1
 
 proc sdlError(): string = $SDL_GetError()
@@ -857,7 +857,7 @@ proc startNewCopy(exe: string; args: openArray[string]; project, logFile: string
   let why = startCopy(exe, args)
   if why.len == 0: return 0
   let text = notStartedWords(exe, project, why)
-  toStderr text
+  writeDiagnostic(text)
   if logFile.len > 0:
     try:
       var f: syncio.File
@@ -871,7 +871,7 @@ proc startNewCopy(exe: string; args: openArray[string]; project, logFile: string
     instead(text)
   elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG did not start again",
       text.cstring, nil):
-    toStderr "no message box either: " & $SDL_GetError()
+    writeDiagnostic("no message box either: " & $SDL_GetError())
   1
 
 proc startAgain(ui: var Ui; carried: CarriedOn): int =
@@ -927,7 +927,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   if opts.fullscreen.isSome: window.fillScreen(opts.fullscreen.get)
   when not defined(windows) and not defined(macosx):
     if not setWindowIcon(SDL_GetWindowID(window)):
-      toStderr "no window icon: " & $SDL_GetError()
+      writeDiagnostic("no window icon: " & $SDL_GetError())
   let glContext = if ssGlContext in opts.simulate: nil else: SDL_GL_CreateContext(window)
   if glContext.isNil:
     return opts.fail(ssGlContext, sdlError())

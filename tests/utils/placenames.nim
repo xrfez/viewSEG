@@ -9,7 +9,7 @@ proc hintPrivate*(): bool =
 
 proc helpersStay*(): bool =
   ## The helpers the frontend calls stay on the start-up module.
-  declared(writeFailureLog) and declared(toStderr) and declared(wrapStartupDialog)
+  declared(writeFailureLog) and declared(startSession) and declared(wrapStartupDialog)
 
 proc windowPrivate*(): bool =
   not compiles(block:

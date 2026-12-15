@@ -95,9 +95,10 @@ When Windows starts viewSEG without standard error, viewSEG opens
 `viewSEG --paths` shows the folder. An inherited standard error stream, including
 one redirected to a file, stays open. A console build keeps its standard error too.
 
-The file starts empty. Only the runtime writes to it, when it reports an
-unhandled exception or Defect on any thread, a fault it catches or a failure
-to allocate memory. A fault that bypasses the runtime can leave it empty. A normal exit removes the file.
+The file starts empty. The runtime writes to it when it reports an unhandled
+exception or Defect on any thread, a fault it catches or a failure to allocate
+memory. viewSEG's own diagnostics, all written on the main thread, are left out
+while the file is open. A fault that bypasses the runtime can leave it empty. A normal exit removes the file.
 At startup viewSEG removes empty files left by interrupted runs and keeps the five
 newest nonempty crash files, ordered by filename.
 

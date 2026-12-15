@@ -9,6 +9,7 @@
 ## remembering a warning, the same crash was reported twice. Ignoring an open
 ## failure lost its explanation. Marking the crash seen by renaming it at start
 ## lost the warning of a start that returned before its window opened.
+## A failed frame capture wrote to stderr directly, into an open crash file.
 
 import std/[assertions, os, strutils, tempfiles]
 from viewSEG/core/log import sevWarning
@@ -118,6 +119,21 @@ proc main*() =
     let notes = start(session)
     doAssert notes.len == 1 and notes[0].text.len < 4096 + 200, "unbounded quote"
     doAssert notes[0].text.endsWith(repeat('x', 64)), notes[0].text[^80..^1]
+
+  block oneWriter:
+    # The window run's modules write to stderr only through `writeDiagnostic`,
+    # which stays out of an open crash file.
+    let src = currentSourcePath().parentDir.parentDir / "src" / "viewSEG"
+    var direct: seq[string] = @[]
+    for part in ["core", "platform", "ui", "view"]:
+      for path in walkDirRec(src / part):
+        if path.endsWith(".nim") and path.extractFilename != "crashlogs.nim":
+          var n = 0
+          for line in lines(path):
+            inc n
+            if "stderr.write" in line:
+              direct.add path.relativePath(src) & ":" & $n
+    doAssert direct.len == 0, "stderr written around writeDiagnostic: " & $direct
 
 when isMainModule:
   main()
