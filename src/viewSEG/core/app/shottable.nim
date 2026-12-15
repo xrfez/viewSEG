@@ -604,7 +604,7 @@ proc typedEdit*(shot: int64; column: ShotColumn; text: string;
   one.timeSplit = default(TimeSplit)
   var v = Shot(sailLine: NaN, sourceLine: NaN, shotPoint: NaN, sourceDepth: NaN,
     waterDepth: NaN, x: NaN, y: NaN, z: NaN, uphole: NaN)
-  if text.strip.len > 0:
+  if not text.isEmptyOrWhitespace:
     let rows = shots(parseShotLog(text, one), one).rows
     if rows.len > 0: v = rows[0]
   var r = ShotRow()

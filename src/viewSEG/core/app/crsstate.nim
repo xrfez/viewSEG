@@ -288,7 +288,7 @@ proc projectCrs*(crs: var CrsState; cmd: Command; jobs: var Jobs; log: var Messa
   ## refused. Returns whether the caller takes the system away.
   if locked:
     log.add(sevWarning, "project", CrsLockedWords)
-  elif cmd.crsCode.strip.len > 0:
+  elif not cmd.crsCode.isEmptyOrWhitespace:
     let why = crsCodeProblem(cmd.crsCode)
     if why.len > 0: refuseCrs(log, cmd.crsCode, why)
     else:
@@ -317,7 +317,7 @@ proc chooseCrs*(crs: var CrsState; cmd: Command; jobs: var Jobs; log: var Messag
     crs.crsFileAsks.del(c.path)
     crs.crsChoiceStores.del(c.path)
     if mayStore: result = c.path
-  elif c.code.strip.len == 0: ignore(cmd, "it names no system")
+  elif c.code.isEmptyOrWhitespace: ignore(cmd, "it names no system")
   else:
     let why = crsCodeProblem(c.code)
     if why.len > 0:

@@ -699,7 +699,7 @@ proc drawGenerate(ui: var ReferencesUi; st: AppState; t: Theme; marks: var Marks
       result.commands.add Command(kind: ckGenerateReference, refGenerate: made)
     else:
       var made = rule
-      if made.name.strip.len == 0: made.name = defaultPilotName(made)
+      if made.name.isEmptyOrWhitespace: made.name = defaultPilotName(made)
       result.commands.add Command(kind: ckPilotReference, refFromRecord: made)
     igCloseCurrentPopup()
   igEndDisabled()

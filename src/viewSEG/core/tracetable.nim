@@ -192,7 +192,7 @@ func parseFind*(text: string): Find =
     var cut = -1
     for i in 1 ..< t.len:
       if t[i] == '-' and t[i - 1] notin {'e', 'E', '-'} and cut < 0 and
-          t[0 ..< i].strip.len > 0:
+          not t[0 ..< i].isEmptyOrWhitespace:
         cut = i
     parts = if cut > 0: @[t[0 ..< cut], t[cut + 1 .. ^1]] else: @[t]
   try:

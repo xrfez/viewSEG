@@ -194,7 +194,7 @@ proc drawStationMoveDialog*(ui: var StationMoveUi; st: AppState; marks: var Mark
   let x = parse(ui.x.text)
   let y = parse(ui.y.text)
   let z = parse(ui.elev.text)
-  let ok = x.isSome and y.isSome and (ui.elev.text.strip.len == 0 or z.isSome)
+  let ok = x.isSome and y.isSome and (ui.elev.text.isEmptyOrWhitespace or z.isSome)
   igSeparator()
   igBeginDisabled(not ok)
   if igButton("Move", ImVec2_c(x: 0, y: 0)):

@@ -460,7 +460,7 @@ proc initSurveyFileBuilder*(path: string; kind: FileKind; size: int64;
   relations[] = initSurveyGeometry()
   relations.trailingDigits = trailingDigits
   for (name, line) in lineNames:
-    if name.strip.len > 0 and not line.isNaN: relations[].mapLine(name, line)
+    if not name.isEmptyOrWhitespace and not line.isNaN: relations[].mapLine(name, line)
   SurveyFileBuilder(layer: SurveyLayer(origin: loSurveyFile, kind: kind, path: path,
     name: path.extractFilename, size: size, modified: modified, relations: relations))
 
@@ -478,7 +478,7 @@ func sameLineNames*(l: SurveyLayer; lineNames: openArray[(string, float64)];
   template g: untyped = l.relations[]
   var n = 0
   for (name, line) in lineNames:
-    if name.strip.len > 0 and not line.isNaN:
+    if not name.isEmptyOrWhitespace and not line.isNaN:
       inc n
       if g.lineNames.getOrDefault(name.strip, NaN) != line: return false
   g.trailingDigits == trailingDigits and g.lineNames.len == n

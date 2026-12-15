@@ -221,7 +221,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
     ui.view.findValue = typed
     ui.view.rows = 0 .. -1
   let finding = parseFind(typed).valid
-  if typed.strip.len > 0:
+  if not typed.isEmptyOrWhitespace:
     igSameLine(0, -1)
     if igSmallButton("Clear##find"):
       zeroMem(addr ui.find[0], ui.find.len)
@@ -238,7 +238,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
   let count = if current: answer.count else: 0
   let words = if not current: (if st.inspection.waiting: "Reading..." else: "")
               elif finding: grouped(count) & " of " & grouped(answer.traces.len) & " traces"
-              elif typed.strip.len > 0: "not a number nor a range"
+              elif not typed.isEmptyOrWhitespace: "not a number nor a range"
               else: grouped(count) & (if count == 1: " trace" else: " traces")
   sameLineIfRoom(words)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))

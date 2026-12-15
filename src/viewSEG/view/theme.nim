@@ -758,7 +758,7 @@ func parseValue(text: string; v: var Value): string =
     var i = 0
     v = Value(kind: vkString)
     result = parseString(s, i, v.str)
-    if result.len == 0 and s[i..^1].strip.len > 0:
+    if result.len == 0 and not s[i..^1].isEmptyOrWhitespace:
       result = "unexpected text after the string"
   elif s[0] == '[':
     v = Value(kind: vkArray)
@@ -768,7 +768,7 @@ func parseValue(text: string; v: var Value): string =
       if i >= s.len:
         result = "unterminated array"
       elif s[i] == ']':
-        if s[i+1..^1].strip.len > 0:
+        if not s[i+1..^1].isEmptyOrWhitespace:
           result = "unexpected text after the array"
         break
       elif s[i] in {'"', '\''}:

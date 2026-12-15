@@ -94,7 +94,7 @@ func withNotes*(rendered: seq[string]; p: Provenance): Noted =
   ## fit: no card of the template is overwritten.
   var used = 0
   for i, c in rendered:
-    if c.strip.len > 0: used = i + 1
+    if not c.isEmptyOrWhitespace: used = i + 1
   result.cards = rendered[0 ..< used]
   result.need = max(p.lines.len - 1, 0)
   result.free = LastCard - used

@@ -693,7 +693,7 @@ func csvCells*(line: string; sep: char): seq[string] =
           inc i
         else: quoted = false
       else: cell.add c
-    elif c == '"' and cell.strip.len == 0:
+    elif c == '"' and cell.isEmptyOrWhitespace:
       cell.setLen 0
       quoted = true
     elif c == sep:
@@ -834,7 +834,7 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
   var looked = 0
   var n = 0
   while first < 0 and n < lines.len and looked < HeaderSearch:
-    if lines[n].strip.len > 0:
+    if not lines[n].isEmptyOrWhitespace:
       inc looked
       for s in [',', ';', '\t']:
         if first < 0:

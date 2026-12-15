@@ -748,7 +748,7 @@ func isSystemName*(name: string): bool =
 func nameFault*(name: string): string =
   ## Why `name` cannot be a user defined column's name; "" when it can.
   ## A system name is refused whatever its spaces, case and punctuation.
-  if name.strip.len == 0:
+  if name.isEmptyOrWhitespace:
     "A user defined column needs a name."
   elif nameKey(name).len == 0:
     "A user defined column's name needs a letter or a digit."
@@ -1192,7 +1192,7 @@ proc compilePattern(pattern: string): TimePattern =
 proc patternFault*(pattern: string): string =
   ## Why a typed `dateTimePattern` cannot be used, in words; "" when it can,
   ## and when it is empty (the form is then detected).
-  if pattern.strip.len == 0: "" else: compilePattern(pattern).fault
+  if pattern.isEmptyOrWhitespace: "" else: compilePattern(pattern).fault
 
 func fieldWidth(kind: TimeFieldKind): tuple[lo, hi: int] =
   ## Digits a field takes: at most `hi`, so a digit run can never overflow.
@@ -1527,7 +1527,7 @@ proc nameProblems*(map: ShotLogMap): seq[tuple[col: int; why: string]] =
   ## the column takes the header's name.
   var named: seq[string] = @[]
   for c, role in map.roles:
-    if role == crText and c < map.names.len and map.names[c].strip.len > 0:
+    if role == crText and c < map.names.len and not map.names[c].isEmptyOrWhitespace:
       let fault = nameFault(map.names[c])
       if fault.len > 0:
         result.add (c, fault)
@@ -1761,7 +1761,7 @@ proc cellsFit(role: ColumnRole; cells: openArray[string]): bool =
   ## Index and GPSTB, numbers for the number columns. Text columns fit.
   var n, bad = 0
   for c in cells:
-    if c.strip.len > 0:
+    if not c.isEmptyOrWhitespace:
       inc n
       case role
       of crSequence, crFileNumber, crPointIndex, crGpsMicros:
@@ -2207,7 +2207,7 @@ proc shots*(log: ShotLog; map: ShotLogMap): ShotView {.raises: [].} =
   ## not read; user defined columns are kept as text in `texts`. A numeric
   ## cell is read from the stored text; it is not copied.
   let timeCol = timeColumn(map)
-  let pat = if timeCol >= 0 and map.dateTimePattern.strip.len > 0:
+  let pat = if timeCol >= 0 and not map.dateTimePattern.isEmptyOrWhitespace:
       compilePattern(map.dateTimePattern)
     else: compilePattern(timePattern(log, map))
   var top = ProblemList()

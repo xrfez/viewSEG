@@ -1260,7 +1260,7 @@ func pointIndex(i: int): int16 {.inline.} =
 
 func p1Number(lineName: string): float64 =
   result = NaN
-  if lineName.strip.len > 0:
+  if not lineName.isEmptyOrWhitespace:
     try: result = toFloatGuarded(lineName.strip)
     except ValueError: discard
 

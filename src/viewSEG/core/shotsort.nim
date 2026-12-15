@@ -182,7 +182,7 @@ func cmpExact(a, b: string): int =
   if na: -c else: c
 
 func isMissing(text: string; sentinels: openArray[string]): bool =
-  if text.strip.len == 0: return true
+  if text.isEmptyOrWhitespace: return true
   for s in sentinels:
     if text == s: return true
 

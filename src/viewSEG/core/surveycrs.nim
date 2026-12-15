@@ -56,7 +56,7 @@ proc fromSps(lines: openArray[string]; h: var HeadCrs) =
         try: n = parseSps(line & "\n").crs.datum.name.strip(chars = Whitespace + {';'})
         except CatchableError: discard
         if n.len > 0: names.add n
-        elif line[3 .. ^1].strip.len > 0: unreadable = true
+        elif not line[3 .. ^1].isEmptyOrWhitespace: unreadable = true
         inc records
   var c = CoordinateReference()
   try: c = parseSps(text).crs

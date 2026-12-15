@@ -167,7 +167,7 @@ proc bridge*(path, version: string; input: cint = 0; output = stdout): int =
             until = getMonoTime() # the stream cannot go on: nothing more is relayed
             more = false
           of lsLine:
-            if line.strip.len > 0:
+            if not line.isEmptyOrWhitespace:
               var req: Request
               let (code, message) = parseRequest(line, req)
               var answer, tool, arguments: string
@@ -204,7 +204,7 @@ proc callOnce*(path, tool, arguments, pngPath: string): int =
     # The arguments are checked here: sent as they are, text that is not one
     # JSON object would be a message the program cannot answer by its id.
     var given = "{}"
-    if arguments.strip.len > 0:
+    if not arguments.isEmptyOrWhitespace:
       var n: JsonNode
       let why = parseBounded(arguments, n)
       if why.len > 0 or n.kind != JObject:

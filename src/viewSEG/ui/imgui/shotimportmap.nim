@@ -254,7 +254,7 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
         ui.touched = true
         ui.dirty = true
         if ui.draft.roles[c] == crTime and was != crTime and
-            bufText(ui.pattern).strip.len == 0:
+            bufText(ui.pattern).isEmptyOrWhitespace:
           ui.readDraft()
           setText(ui.pattern, epochPreset(log, ui.draft, c))
       discard igTableNextColumn()

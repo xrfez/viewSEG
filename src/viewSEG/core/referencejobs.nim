@@ -92,7 +92,7 @@ proc generateWork*(g: GeneratedReference; folder: string; repair: IndexRepair;
       if tooLong.len > 0:
         raise newException(ValueError, tooLong)
       let samples = generateSamples(g)
-      let name = if g.name.strip.len > 0: g.name.strip else: defaultGenerateName(g)
+      let name = if not g.name.isEmptyOrWhitespace: g.name.strip else: defaultGenerateName(g)
       let origin = ReferenceOrigin(generated: true, law: g.law, f1Hz: g.f1Hz, f2Hz: g.f2Hz,
         durationMs: g.durationMs, dtMs: g.dtMs, taperStartMs: max(g.taperStartMs, 0.0),
         taperEndMs: max(g.taperEndMs, 0.0), taperShape: g.taperShape,
@@ -174,7 +174,7 @@ proc pilotRuleWork*(rule: PilotRule; folder: string; to: Poster): JobWork {.jobM
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "storing a trace of each record"
     try:
-      let name = if rule.name.strip.len > 0: rule.name.strip else: defaultPilotName(rule)
+      let name = if not rule.name.isEmptyOrWhitespace: rule.name.strip else: defaultPilotName(rule)
       let id = storePilotRule(folder, rule)
       var news = ReferenceNews(home: folder, act: raRuleStored, id: id, name: name,
         index: loadIndex(folder))

@@ -99,7 +99,7 @@ proc newProject*(state: var AppState; cmd: Command) =
     state.ignore(cmd, "no folder was named for the project")
     return
   let dir = canonical(cmd.projectPath)
-  let name = if cmd.projectName.strip.len > 0: cmd.projectName.strip else: dir.untitled
+  let name = if not cmd.projectName.isEmptyOrWhitespace: cmd.projectName.strip else: dir.untitled
   let why = projectNameProblem(name)
   if why.len > 0:
     state.ignore(cmd, "the project's name cannot be \"" & name & "\": " & why)

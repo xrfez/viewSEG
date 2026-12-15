@@ -505,7 +505,7 @@ proc readWhole(path: string; ctx: JobContext; what: string): (FileInfo, string) 
 func p1Number(lineName: string): float64 =
   ## A P1 record's line field as a number; NaN for a text name.
   result = NaN
-  if lineName.strip.len > 0:
+  if not lineName.isEmptyOrWhitespace:
     try: result = toFloatGuarded(lineName.strip)
     except ValueError: discard
 
@@ -786,7 +786,7 @@ proc lineNamesOf(part: SpsFile; g: SurveyGeometry; names: var seq[string];
   ## numbers (no mapping, no trailing digits): the first few, and how many
   ## records name one.
   template check(name: string; value: float64) =
-    if value.isNaN and name.strip.len > 0 and g.resolveLine(name, NaN).isNone:
+    if value.isNaN and not name.isEmptyOrWhitespace and g.resolveLine(name, NaN).isNone:
       inc records
       if names.len < 5 and name.strip notin names: names.add name.strip
   for q in part.points: check(q.lineName, q.line)
@@ -1048,7 +1048,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
               for lf in pf.files:
                 for r in lf.records:
                   let numeric = p1Number(r.lineName)
-                  if r.lineName.strip.len > 0 and numeric.isNaN and
+                  if not r.lineName.isEmptyOrWhitespace and numeric.isNaN and
                       g[].resolveLine(r.lineName, NaN).isNone:
                     inc unresolvedRecords
                     if unresolved.len < 5 and r.lineName.strip notin unresolved:

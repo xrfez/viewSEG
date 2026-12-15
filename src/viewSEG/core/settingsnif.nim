@@ -1008,7 +1008,7 @@ proc join(r: var Reading; n: NifNode; x: var JoinOptions) =
         var got: seq[LineName]
         for c in k.kids:
           if c.isTree("line") and c.kids.len == 2 and c.kids[0].kind == nkString and
-              usableText(c.kids[0].text) and c.kids[0].text.strip.len > 0 and
+              usableText(c.kids[0].text) and not c.kids[0].text.isEmptyOrWhitespace and
               c.kids[1].kind in {nkFloat, nkInt}:
             let v = if c.kids[1].kind == nkFloat: c.kids[1].floatVal
                     else: float64(c.kids[1].intVal)

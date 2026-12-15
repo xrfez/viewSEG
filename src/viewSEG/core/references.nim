@@ -1532,7 +1532,7 @@ proc storePilotRule*(folder: string; r: PilotRule): string {.gcsafe.} =
   if index.newer:
     raise newException(ValueError, index.problems.join("; "))
   index.damaged = false
-  let name = if r.name.strip.len > 0: r.name.strip else: defaultPilotName(r)
+  let name = if not r.name.isEmptyOrWhitespace: r.name.strip else: defaultPilotName(r)
   let problem = index.nameProblem(name)
   if problem.len > 0: raise newException(ValueError, problem)
   let id = newId(index)

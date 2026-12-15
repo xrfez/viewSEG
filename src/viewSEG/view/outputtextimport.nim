@@ -163,7 +163,7 @@ func plainLines(b: string): TextImport =
   if text.startsWith("\xEF\xBB\xBF"): text = text.substr(3)
   if validateUtf8(text) >= 0: text = latinToUtf8(text)
   var lines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
-  while lines.len > 0 and lines[^1].strip.len == 0: lines.setLen(lines.len - 1)
+  while lines.len > 0 and lines[^1].isEmptyOrWhitespace: lines.setLen(lines.len - 1)
   if lines.len == 0: return TextImport(why: ImportEmpty)
   var dropped = 0
   if lines.len > MaxTextLines:

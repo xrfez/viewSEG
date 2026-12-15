@@ -288,7 +288,7 @@ when not defined(windows):
               case c.input.next(line)
               of lsWaiting: more = false
               of lsLine:
-                if line.strip.len > 0: arg.handle(c, line, serial)
+                if not line.isEmptyOrWhitespace: arg.handle(c, line, serial)
               of lsTooLong:
                 c.queue errorResponse("", InvalidRequest, "a message is longer than " &
                   $MaxMessageBytes & " bytes; the connection is closed")

@@ -238,7 +238,7 @@ func unitOf*(c: CoordinateUnits): SurveyUnit =
 func describe*(g: GridUnit): string =
   ## What an SPS header says of its grid units, in words; "" when nothing.
   var parts: seq[string]
-  if g.name.strip.len > 0: parts.add "\"" & g.name.strip & "\" (H20)"
+  if not g.name.isEmptyOrWhitespace: parts.add "\"" & g.name.strip & "\" (H20)"
   if g.metres > 0: parts.add $g.metres & " m a unit (H201)"
   parts.join(", ")
 
@@ -322,7 +322,7 @@ func gridConflict(g: GridUnit; nameAt, factorAt: string): string =
   ## what each says, and that the factor is taken (or, a factor of no unit
   ## known, the name); "" when they agree, or one says nothing. "Feet" with
   ## the US survey foot's factor agrees: the factor only says which foot.
-  if g.name.strip.len == 0 or not (g.metres > 0): return
+  if g.name.isEmptyOrWhitespace or not (g.metres > 0): return
   let named = unitNamed(g.name)
   let factored = unitOf(GridUnit(metres: g.metres))
   if named != suNotGiven and named != factored and

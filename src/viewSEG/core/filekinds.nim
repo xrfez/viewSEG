@@ -104,7 +104,7 @@ func number(field: string): bool =
     false
 
 func digitsOrBlank(field: string): bool =
-  field.strip.len > 0 and field.allCharsInSet(Digits + {' '})
+  not field.isEmptyOrWhitespace and field.allCharsInSet(Digits + {' '})
 
 const
   SourceEndings = [".s", ".sps", ".src", ".sou", ".shot", ".shp"]
