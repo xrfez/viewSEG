@@ -32,6 +32,12 @@
 ## an error names the file. Seen to fail with the restore's check of the two kinds removed
 ## (opened as loaded, nothing made again), and with the rebuild keeping a copy's recorded
 ## kind (the survey did not come back).
+## An original of S and R records imported again with S records only replaces its older
+## entry (no receivers stay); seen to fail with the entry matched by its copy's path alone:
+## "the older entry was kept beside the new". A copy rewritten as the other kind and imported
+## from the survey folder is kept as its bytes; seen to fail with the copy's recorded kind
+## kept: "holds SPS records but the project keeps it as SEG P1". The original imported again
+## into a project of an older build is kept as its bytes, in one entry.
 ## A SEG P1 file (named `renamed.s` or `land.p1`) imported after or before land's R file
 ## keeps the R copy and its 96 receivers, also after a reopen; of S and P1 the later one
 ## supplies the sources. Seen to fail with the SEG P1 arm of `surveyCopyKinds` removed (a P1
@@ -304,6 +310,76 @@ proc reopenBefore(c: Case) =
     doAssert st.log.anyIt(it.severity == sevError and c.name in it.text), st.story
     st.shutdown()
 
+proc importAgain(st: var AppState; path: string; guess: JoinFileKind; seismic: bool) =
+  let serial = st.joinReport.serial
+  st.apply Command(kind: ckJoin, joinFile: if seismic: st.sessions[0].id else: NoSession,
+    joinFiles: @[JoinFile(path: path, kind: guess)])
+  doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+    not st.surveyBusy and st.jobs.active.len == 0), st.story
+
+proc replaceEntry(seismic: bool) =
+  ## An SPS original of S and R records, imported, then rewritten with its S records only and
+  ## imported again: the new copy replaces the older entry for that original, which keeps
+  ## nothing for its R records.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    let original = field / "both.s"
+    writeFile(original, readFile(Land & ".s") & readFile(Land & ".r"))
+    let job = fx.dir / "Job"
+    var st = newProject(config, job, field)
+    if seismic: st.openShots()
+    st.importAgain(original, jkSps, seismic)
+    doAssert st.project.doc.store.receivers == 96, st.story
+    rewriteFile(original, readFile(Land & ".s"))
+    st.importAgain(original, jkSps, seismic)
+    doAssert st.kept, "the older entry was kept beside the new: " & st.story
+    doAssert st.project.doc.store.sources == 6 and st.project.doc.store.receivers == 0,
+      st.story
+    st.shutdown()
+
+proc importFromInside(c: Case) =
+  ## The project's copy of `c` rewritten with the other kind's bytes while the project is
+  ## open, then imported itself from the project's survey folder: it is kept as the kind
+  ## of its bytes now.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    writeFile(field / c.name, c.text)
+    let job = fx.dir / "Job"
+    var st = newProject(config, job, field)
+    st.importIt(field / c.name, c)
+    doAssert st.settle(st.kept), st.story
+    let copy = job / "survey" / "files" / c.name
+    rewriteFile(copy, c.other)
+    st.importAgain(copy, c.told, seismic = false)
+    doAssert st.kept, "the copy was not kept as its bytes: " & st.story
+    st.expectSix(Case(name: c.name, told: c.guess), "imported from the survey folder")
+    st.shutdown()
+
+proc reimportBefore(c: Case) =
+  ## A project of an older build that kept `c` as its name's kind: its original imported
+  ## again is kept as the kind of its bytes, in one entry.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    let original = field / c.name
+    writeFile(original, c.text)
+    let job = fx.dir / "Job"
+    var st = newProject(config, job, field)
+    st.importIt(original, c)
+    doAssert st.settle(st.kept), st.story
+    st.shutdown()
+    keptAsBefore(job, c)
+    var again = reopen(config, job)
+    again.importAgain(original, c.guess, seismic = false)
+    doAssert again.kept, again.story
+    again.expectSix(c, "the original imported again over an older entry")
+    again.shutdown()
+
 proc main*() =
   ## Exercises import, Update and recovery with both survey formats.
   when not HaveCoords:
@@ -324,6 +400,11 @@ proc main*() =
       staleLayer(c, seismic)
   for c in cases:
     reopenBefore(c)
+  for seismic in [false, true]:
+    replaceEntry(seismic)
+  for c in cases:
+    importFromInside(c)
+    reimportBefore(c)
   for c in [cases[0], Case(name: "land.p1", guess: jkP1, told: jkP1, text: p1, other: sps)]:
     for order in ["rp", "pr", "rsp", "rps"]:
       for seismic in [false, true]:

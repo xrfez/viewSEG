@@ -164,6 +164,8 @@ its positions. SEG P1 leaves both preplots in place.
 An SPS, SEG P1 or CSV import keeps the accepted copies of omitted SPS kinds and CSV roles.
 A SEG P1 file supplies sources: imported before or after an R file it leaves the R copy kept,
 and of an S file and a SEG P1 file the one imported later supplies the sources.
+Importing a file again replaces the project's earlier copy of it, whatever kinds that copy
+kept, and a copy imported from the project's own `survey/files` is kept as its bytes tell.
 For example, importing one SPS file containing S and X keeps the project's separate R copy.
 Importing S later replaces only the S records. The project keeps the earlier mixed file for
 its X records and records the accepted kinds in `project.nif`. Update refreshes those kinds

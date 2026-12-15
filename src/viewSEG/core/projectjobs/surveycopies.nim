@@ -227,6 +227,12 @@ proc sweepMade(dir: string; copies: openArray[SurveyCopy]; pending: seq[string])
 func generatedO(c: SurveyCopy): bool =
   c.original.path.startsWith(SurveyFolder & "/made/")
 
+proc copyOf(dir: string; c: SurveyCopy; original: string): bool =
+  ## Whether `c` is a copy of the file at `original`, as the project in `dir` records it.
+  let p = placeOf(dir, original)
+  (p.path.len > 0 and p.path == c.original.path) or
+    (p.absolute.len > 0 and p.absolute == c.original.absolute)
+
 proc surveyCopyKinds(ctx: JobContext; kind: JoinFileKind; input: SurveyFileSpec):
     set[SurveyContent] =
   # A head can hide a kind that occurs later. Use the same records the store keeps.
@@ -262,7 +268,8 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
   ## in place after `survey.bin` is written. Cancellation before publication
   ## leaves the previous copies and store in place. With `mergeKinds`, an SPS,
   ## SEG P1 or CSV import keeps the omitted kinds, including when one file holds
-  ## several kinds (a SEG P1 file supplies sources). Copies still supplying a kind keep their original bytes and
+  ## several kinds (a SEG P1 file supplies sources); a copy of a file imported again is
+  ## replaced whatever kinds it keeps. Copies still supplying a kind keep their original bytes and
   ## contribute only the kinds that remain accepted. Importing X also replaces
   ## its O. Old copies are removed after the new ones are in place.
   ## Abandoned survey backups and temporaries are swept before copying.
@@ -326,16 +333,19 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
           let replaced = supplied + (if scXRecords in supplied: {scORecords} else: {})
           for j, c in existing:
             let path = dir.partOf(c.copy)
-            let kinds = ctx.acceptedKinds(c, existingReads.files[j].withPath(path))
-            let remaining = kinds - replaced
+            # a file imported again replaces its older entry, whatever kinds that holds
+            let again = path in paths or paths.anyIt(dir.copyOf(c, it))
             let replacedCsv = c.kind == jkCsv and c.role in csvRoles
-            if (kinds == {} or remaining != {}) and not replacedCsv and path notin paths:
-              var kept = c
-              if remaining != kinds: kept.onlyKinds = remaining
-              news.copies.add kept
-              reads.add existingReads.files[j]
-              sources.add ""
-              taken.add c.copy.extractFilename
+            if not again and not replacedCsv:
+              let kinds = ctx.acceptedKinds(c, existingReads.files[j].withPath(path))
+              let remaining = kinds - replaced
+              if kinds == {} or remaining != {}:
+                var kept = c
+                if remaining != kinds: kept.onlyKinds = remaining
+                news.copies.add kept
+                reads.add existingReads.files[j]
+                sources.add ""
+                taken.add c.copy.extractFilename
         for path in paths:
           if path.isInside(copies):
             for c in existing:
