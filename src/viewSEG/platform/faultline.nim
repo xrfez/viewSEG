@@ -3,13 +3,13 @@
 ## A structured exception nobody handles reaches the process's top-level
 ## filter: an invalid memory access on a worker thread, a failed read of a
 ## memory-mapped file (an in-page error), a stack overflow. On the main thread
-## the C runtime turns an invalid access, an illegal instruction and an
-## arithmetic fault into a signal first, and Nim's handler of that signal
-## reports it and ends the program before any filter runs; an `abort` or a
-## `raise` from a C library is a signal too. `armFaultLine` puts a filter in
-## front of the one already installed and a handler in front of those four
-## signals' handlers. At the first fault, on the faulting thread, it writes one
-## line to the handle given at start, for example
+## the C runtime's start-up code turns an invalid access, an illegal
+## instruction and an arithmetic fault into a signal first, and Nim's handler
+## of that signal reports it and ends the program before any filter runs; an
+## `abort` or a `raise` from a C library is a signal too. `armFaultLine` puts a
+## filter in front of the one already installed and a handler in front of
+## those four signals' handlers. At the first fault, on the faulting thread, it
+## writes one line to the handle given at start, for example
 ##
 ## `Fault: access violation writing address 0x0000000000000000 (exception
 ## 0xC0000005) at 0x00007FF6A1B21234, image base 0x00007FF6A1B20000, main thread 4321`
@@ -18,6 +18,17 @@
 ## that was there before, so Nim and the system report and end the program as
 ## they would have. It never ends the process itself and nothing waits.
 ##
+## Some start-up code (MinGW-w64's, where it does not ask the C runtime's own
+## filter) calls the signal's handler itself, without the exception the
+## runtime would otherwise keep for it. So a vectored handler, asked first
+## about every exception, notes where the main thread's latest exception and
+## its context lie, with a checksum of both; it writes nothing else and always
+## lets the search go on. A main-thread signal with no exception from the runtime takes
+## the note while the checksum still matches, which holds only while that
+## exception is being dispatched: once it was handled, the stack it lay on is
+## used again. A note never crosses threads, and an `abort` or a `raise` with
+## no live note names the signal.
+##
 ## The process is broken when this runs: the faulting thread may hold the
 ## heap's or the loader's lock, or have almost no stack left. So the line is
 ## formatted into a fixed buffer of this module (no allocation, no Nim string,
@@ -25,8 +36,9 @@
 ## and the main thread's id are taken at start, and the only calls are
 ## `GetCurrentThreadId`, one `WriteFile` and the C runtime's pointer to the
 ## signal's exception: none of them takes either lock or loads a library. The
-## first fault claims the buffer; a second one, on another thread or inside
-## the first's writing, writes nothing and is handed on at once, so lines never
+## note is three words that only the main thread writes and reads. The first
+## fault claims the buffer; a second one, on another thread or inside the
+## first's writing, writes nothing and is handed on at once, so lines never
 ## recurse or interleave. Linux and macOS: nothing here.
 
 when defined(windows):
@@ -41,9 +53,13 @@ when defined(windows):
       NumberParameters: uint32
       ExceptionInformation: array[15, uint]
 
+    Context {.importc: "CONTEXT", header: "<windows.h>", incompleteStruct.} = object
+      ## The registers at the exception; only its bytes are read here.
+
     ExceptionPointers {.importc: "EXCEPTION_POINTERS", header: "<windows.h>",
         incompleteStruct.} = object
       ExceptionRecord: ptr ExceptionRecord
+      ContextRecord: ptr Context
 
     TopLevelFilter = proc (info: ptr ExceptionPointers): clong {.stdcall, gcsafe, raises: [].}
     SignalHandler = proc (sig: cint) {.noconv, gcsafe, raises: [].}
@@ -58,6 +74,10 @@ when defined(windows):
     header: "<windows.h>", raises: [].}
   proc getModuleHandleW(name: pointer): pointer {.stdcall, importc: "GetModuleHandleW",
     header: "<windows.h>", raises: [].}
+  proc addVectoredExceptionHandler(first: culong; handler: TopLevelFilter): pointer {.stdcall,
+    importc: "AddVectoredExceptionHandler", header: "<windows.h>", raises: [].}
+  proc removeVectoredExceptionHandler(handle: pointer): culong {.stdcall,
+    importc: "RemoveVectoredExceptionHandler", header: "<windows.h>", raises: [].}
   proc c_signal(sig: cint; handler: SignalHandler): SignalHandler {.importc: "signal",
     header: "<signal.h>", raises: [].}
   proc c_raise(sig: cint): cint {.importc: "raise", header: "<signal.h>", raises: [].}
@@ -79,10 +99,14 @@ when defined(windows):
     imageBase: uint
     mainId: uint32
     state: Atomic[LineState]
-    installed = false      ## the filter and the handlers are in front
+    installed = false               ## the filter and the handlers are in front
     previousFilter: TopLevelFilter
     previousSignals: array[4, (cint, SignalHandler)]
-    line: array[320, char] ## the fault's line; only the claiming thread writes it
+    vectored: pointer               ## the note taker's registration
+    noteRecord: ptr ExceptionRecord ## the main thread's latest exception
+    noteContext: ptr Context
+    noteSum: uint                   ## of the noted exception and context when noted
+    line: array[320, char]          ## the fault's line; only the claiming thread writes it
     lineLen = 0
 
   {.push stackTrace: off, lineTrace: off, checks: off.}
@@ -174,7 +198,30 @@ when defined(windows):
       else: addDecimal(uint32(sig))
       add(" raised")
 
-  proc writeLine(info: ptr ExceptionPointers; sig: cint) =
+  proc checksum(r: ptr ExceptionRecord; c: ptr Context): uint =
+    ## FNV-1a over the bytes of the exception and of its context.
+    result = 14695981039346656037'u
+    for (start, size) in [(cast[ptr UncheckedArray[byte]](r), sizeof(ExceptionRecord)),
+        (cast[ptr UncheckedArray[byte]](c), sizeof(Context))]:
+      for i in 0 ..< size:
+        result = (result xor start[i]) * 1099511628211'u
+
+  proc onException(info: ptr ExceptionPointers): clong {.stdcall.} =
+    ## The vectored handler: notes the main thread's exception, nothing else.
+    if getCurrentThreadId() == mainId:
+      noteRecord = info.ExceptionRecord
+      noteContext = info.ContextRecord
+      noteSum = checksum(noteRecord, noteContext)
+    result = ExceptionContinueSearch
+
+  proc liveNote(): ptr ExceptionRecord =
+    ## The main thread's noted exception while it is still being dispatched.
+    result = nil
+    if getCurrentThreadId() == mainId and noteRecord != nil and
+        checksum(noteRecord, noteContext) == noteSum:
+      result = noteRecord
+
+  proc writeLine(record: ptr ExceptionRecord; sig: cint) =
     ## The first fault formats and writes its line; any later one, or one
     ## after the disarm, writes nothing.
     var expected = armed
@@ -182,8 +229,8 @@ when defined(windows):
       let thread = getCurrentThreadId()
       lineLen = 0
       add("Fault: ")
-      if info != nil and info.ExceptionRecord != nil:
-        addException(info.ExceptionRecord[])
+      if record != nil:
+        addException(record[])
       else:
         addSignal(sig)
       add(", image base ")
@@ -197,13 +244,18 @@ when defined(windows):
 
   proc onFault(info: ptr ExceptionPointers): clong {.stdcall.} =
     ## The top-level filter; the previous filter then decides as before.
-    writeLine(info, 0)
+    writeLine(if info != nil: info.ExceptionRecord else: nil, 0)
     result = if previousFilter != nil: previousFilter(info) else: ExceptionContinueSearch
 
   proc onSignal(sig: cint) {.noconv.} =
     ## The C runtime's signal for a fault on this thread, an abort or a raise;
-    ## then the handler installed before, else the system's default.
-    writeLine(if sig == SIGABRT: nil else: cast[ptr ExceptionPointers](signalException()[]), sig)
+    ## then the handler installed before, else the system's default. Without
+    ## the runtime's exception, the main thread's live note stands in.
+    var record: ptr ExceptionRecord = nil
+    if sig != SIGABRT:
+      let info = cast[ptr ExceptionPointers](signalException()[])
+      record = if info != nil: info.ExceptionRecord else: liveNote()
+    writeLine(record, sig)
     for (s, handler) in previousSignals:
       if s == sig and cast[int](handler) > 1: # not SIG_DFL (0) or SIG_IGN (1)
         handler(sig)
@@ -214,8 +266,9 @@ when defined(windows):
   {.pop.}
 
   proc armFaultLine*(handle: Handle): bool {.raises: [].} =
-    ## Installs the filter and the signal handlers of the module doc in front
-    ## of the current ones; the first fault will write its line to `handle`.
+    ## Installs the filter, the signal handlers and the note taker of the
+    ## module doc in front of the current ones; the first fault will write its
+    ## line to `handle`.
     ## Nothing is written before a fault. False, with nothing installed, for
     ## an invalid handle (0 or `INVALID_HANDLE_VALUE`) and when already armed.
     ## Call on the main thread before the first worker starts, with a handle
@@ -226,6 +279,8 @@ when defined(windows):
       imageBase = cast[uint](getModuleHandleW(nil))
       mainId = getCurrentThreadId()
       state.store(armed)
+      noteRecord = nil
+      vectored = addVectoredExceptionHandler(1, onException)
       previousFilter = setUnhandledExceptionFilter(onFault)
       for i, s in [SIGSEGV, SIGILL, SIGFPE, SIGABRT]:
         previousSignals[i] = (s, c_signal(s, onSignal))
@@ -235,9 +290,10 @@ when defined(windows):
   proc disarmFaultLine*(): bool {.raises: [].} =
     ## Puts back the filter and the signal handlers `armFaultLine` replaced,
     ## unless another was installed over them since (that one keeps calling
-    ## through, and nothing is written). Returns false when a fault has
-    ## claimed the line, which may still be writing to the handle: the caller
-    ## must leave the handle open then. True when not armed. Main thread.
+    ## through, and nothing is written), and removes the note taker. Returns
+    ## false when a fault has claimed the line, which may still be writing to
+    ## the handle: the caller must leave the handle open then. True when not
+    ## armed. Main thread.
     var expected = armed
     result = not installed or state.compareExchange(expected, closed)
     if installed:
@@ -246,4 +302,5 @@ when defined(windows):
       for (s, handler) in previousSignals:
         let current = c_signal(s, handler)
         if current != onSignal: discard c_signal(s, current)
+      discard removeVectoredExceptionHandler(vectored)
       installed = false

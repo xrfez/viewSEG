@@ -24,9 +24,14 @@
 ## installed after a normal return (exit 10). Arming with no handle installed
 ## them anyway ("failed open changed the runtime hooks"); arming twice was not
 ## refused ("armed twice").
-## Without the first-chance record the direct signal callback during a nil
-## store said "translated: Fault: signal SIGSEGV raised". A recovered access
-## violation must leave a later call to raise with just the signal's name.
+## Without the main thread's note of its exception, a signal handler called
+## directly during a nil store, as MinGW-w64's start-up code does, said
+## "translated: Fault: signal SIGSEGV raised". Without the note's checksum a
+## later raise after a recovered access violation read its line from stack
+## used again since ("handled: Fault: unknown exception"). Taking a note on a
+## worker gave a raise on the main thread the worker's live fault
+## ("workernoted"); using the note on any thread gave a worker's raise the
+## main thread's ("mainnoted").
 
 import std/[assertions, os, osproc, strutils, tempfiles]
 import viewSEG/core/crashlogs
@@ -49,8 +54,12 @@ when defined(windows) and not defined(console):
   from viewSEG/platform/trayguard import guardFatalSignals, guardUnhandled
 
   type
+    ExceptionRecord {.importc: "EXCEPTION_RECORD", header: "<windows.h>",
+        incompleteStruct.} = object
+      ExceptionCode: uint32
     ExceptionPointers {.importc: "EXCEPTION_POINTERS", header: "<windows.h>",
         incompleteStruct.} = object
+      ExceptionRecord: ptr ExceptionRecord
     Observer = proc (info: ptr ExceptionPointers): clong {.stdcall, gcsafe, raises: [].}
     Filter = proc (info: pointer): clong {.stdcall, gcsafe, raises: [].}
     RawStart = proc (arg: pointer): uint32 {.stdcall, gcsafe, raises: [].}
@@ -113,6 +122,13 @@ when defined(windows) and not defined(console):
   proc recover(info: ptr ExceptionPointers): clong {.stdcall.} =
     -1 # EXCEPTION_CONTINUE_EXECUTION after RaiseException
 
+  proc holdFault(info: ptr ExceptionPointers): clong {.stdcall.} =
+    # Keeps an access violation in its dispatch while another thread raises.
+    if info.ExceptionRecord.ExceptionCode == 0xC0000005'u32:
+      discard setEvent(arrived)
+      discard waitForSingleObject(released, EndsWithin)
+    result = 0 # EXCEPTION_CONTINUE_SEARCH
+
   proc handledAccess() {.thread.} =
     var args = [0'u, 0x1234'u]
     raiseException(0xC0000005'u32, 0, 2, addr args[0])
@@ -124,6 +140,10 @@ when defined(windows) and not defined(console):
   proc abortWorker() {.thread.} = abort()
 
   proc signalWorker() {.thread.} = discard raiseSignal(SIGSEGV)
+
+  proc gatedSignal() {.thread.} =
+    discard waitForSingleObject(arrived, EndsWithin)
+    discard raiseSignal(SIGSEGV)
 
   proc overflow(depth: int): int {.stackTrace: off.} = # no call depth limit when checked
     # 16 KiB frames: wine runs the handlers on what the last frame left of the
@@ -253,7 +273,7 @@ when defined(windows) and not defined(console):
       if expected.startsWith("Fault: "):
         let line = lineOf(text)
         let worker = mode.split('-')[^1] notin ["fault", "signal", "abort", "overflow",
-          "jump", "translated", "handled"]
+          "jump", "translated", "handled", "workernoted"]
         doAssert (", worker thread " in line) == worker, mode & ": " & line
     else:
       doAssert code == 0, mode & " child failed " & $code
@@ -347,6 +367,17 @@ proc child(mode, session: string) =
       doAssert AddVectoredExceptionHandler(0, recover) != nil
       handledAccess()
       discard raiseSignal(SIGSEGV)
+    of "mainnoted": # a worker raises while the main thread's fault is live
+      doAssert AddVectoredExceptionHandler(0, holdFault) != nil
+      var thread: Thread[void]
+      createThread(thread, gatedSignal)
+      nilStore()
+    of "workernoted": # the main thread raises while a worker's fault is live
+      doAssert AddVectoredExceptionHandler(0, holdFault) != nil
+      var thread: Thread[void]
+      createThread(thread, faultWorker)
+      discard waitForSingleObject(arrived, EndsWithin)
+      discard raiseSignal(SIGSEGV)
     of "jump": wildJump()
     of "workerjump": run(wildJump)
     of "workerabort": run(abortWorker)
@@ -435,6 +466,7 @@ proc main*() =
     Raised = "Fault: signal SIGSEGV raised, image base 0x"
     Aborted = "Fault: abort (signal SIGABRT), image base 0x"
   for (mode, expected) in [("translated", NilStore), ("handled", Raised),
+      ("mainnoted", Raised), ("workernoted", Raised),
       ("jump", Jump), ("workerjump", Jump), ("workersignal", Raised), ("workerabort", Aborted),
       ("open", ""), ("main", "main thread failed"), ("clean", ""),
       ("worker", "worker failed"), ("defect", "main thread defect"),

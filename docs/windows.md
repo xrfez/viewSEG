@@ -148,8 +148,13 @@ in-page error the status too), the address of the faulting instruction, the
 address the program was loaded at (the image base), whether the main thread
 or a worker faulted, and that thread's id. An in-page error means a file read
 through memory could not be read: its drive went away or failed. An abort or a
-raised signal names the signal instead and has no address. Nim writes its own
-line after it for a fault on the main thread (`SIGSEGV: Illegal storage
+raised signal names the signal instead and has no address. A fault on the main
+thread gives the same line as on a worker, although the C runtime hands it to
+Nim as a signal: the program start-up code of some compilers (MinGW-w64's)
+calls the signal's handler without the exception, so viewSEG notes in memory
+where the main thread's exception lies when Windows first raises it, and the
+line uses that note while the exception is still being handled. Nim writes its
+own line after it for a fault on the main thread (`SIGSEGV: Illegal storage
 access.`); for a worker thread's fault the line is all there is.
 
 With **Automatic**, viewSEG maps files only on internal disks that report they
@@ -170,7 +175,8 @@ the crash file is being closed keeps the file and its line. A fault after the
 file was closed and removed (a job still running as the program ends) leaves
 no line. The line does not give the callers or the other threads: a crash dump
 would, and is deferred until it is proved on real Windows not to hang (D593).
-It was checked under wine only (`tests/tcrashfile.nim`).
+It was checked under wine only (`tests/tcrashfile.nim`, which imitates a
+start-up handler that calls the signal's handler without the exception).
 
 At the next start the warning in Messages quotes this line, and Nim's line
 after it when there is one.
