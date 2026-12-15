@@ -76,7 +76,8 @@ import utils/[fixtures, records, waiting]
 # at the quit (`lastProject`) is the agent's for the session, and its
 # `close project` takes it back.
 const Reached = {
-  "theme": "theme", "agent.level": "", "pickerPlaces": "", "units": "", "amplitudeIn": "",
+  "theme": "theme", "idleDraw": "idle draw", "agent.level": "", "pickerPlaces": "", "units": "",
+  "amplitudeIn": "",
   "map.filters": "map filters", "missing.folder": "report options",
   "missing.subfolders": "report options", "missing.untold": "report options",
   "quality.folder": "report options", "quality.subfolders": "report options",
@@ -393,6 +394,7 @@ proc main*() =
       st.agent(%*{"kind": "display", "display": toJson(Everything)})
       st.agent(%*{"kind": "display preset", "presetAction": "save", "presetName": "The agent's"})
       st.agent(%*{"kind": "theme", "theme": "tokyo-night"})
+      st.agent(%*{"kind": "idle draw", "idleDraw": false})
       doAssert st.settings.displayPresets.len == 1 and st.keptSettings.displayPresets.len == 0
       st.agent(%*{"kind": "display header", "header": toJson(Header)})
       st.agent(%*{"kind": "sort", "order": toJson(Keys)})
@@ -856,6 +858,7 @@ proc main*() =
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
         presetName: "Mine")
       st.apply Command(kind: ckTheme, theme: "nord")
+      st.apply Command(kind: ckIdleDraw, idleDraw: false)
       st.apply Command(kind: ckHeader, panel: MainPanel, header: Header)
       st.apply Command(kind: ckAuxWindow, onScreen: true)
       var auxShown = Everything
