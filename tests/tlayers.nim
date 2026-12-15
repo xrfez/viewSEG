@@ -26,7 +26,11 @@
 ## `strutils.parseFloat` called again in `core/units.nim`, `floatsReadOnlyByNumbertext`
 ## names it.
 
-import std/[os, sequtils, strutils]
+## LongRoutines records the wiring routines of 60 lines or more, from the declaration
+## through the last indented line. Adding ten lines to drawUi, skipping the 60th line
+## and accepting a different list each failed the check.
+
+import std/[algorithm, assertions, macros, os, sequtils, strutils]
 
 const
   srcDir = currentSourcePath().parentDir.parentDir / "src" / "viewSEG"
@@ -163,7 +167,72 @@ proc stdFloatCalls(file, text: string): seq[string] =
       else:
         inc at
 
+const
+  LongRoutines = [
+    ("app.nim", "run", 323), ("uicontent.nim", "drawUi", 397),
+    ("uievents.nim", "onActions", 102), ("uievents.nim", "onShellEvent", 95)]
+
+type Routine = (string, string, int)
+
+proc measure(stmts: NimNode; file: string; lines: seq[string];
+    found: var seq[Routine]) {.compileTime.} =
+  # Visit both sides of platform switches. Local routines count towards their parent.
+  for stmt in stmts:
+    case stmt.kind
+    of nnkWhenStmt:
+      for branch in stmt:
+        measure(branch[^1], file, lines, found)
+    of nnkProcDef, nnkFuncDef, nnkTemplateDef, nnkIteratorDef, nnkMethodDef,
+        nnkConverterDef, nnkMacroDef:
+      let start = stmt.lineInfoObj
+      var last = start.line
+      for i in start.line..<lines.len:
+        let line = lines[i]
+        if not line.isEmptyOrWhitespace:
+          if line.indentation > start.column:
+            last = i + 1
+          elif not line.strip.startsWith('#'):
+            break
+      let length = last - start.line + 1
+      if length >= 60:
+        found.add (file, stmt.name.repr, length)
+    else:
+      discard
+
+proc longRoutinesIn(file, text: string): seq[Routine] {.compileTime.} =
+  result = @[]
+  measure(parseStmt(text), file, text.splitLines, result)
+
+func lengthsMatch(found, listed: openArray[Routine]): bool =
+  found.sorted == listed.sorted
+
 proc main*() =
+
+  block routineLengthsAreExact:
+    const
+      body = "    discard\n".repeat(58)
+      sample = "when false:\n  proc draw*() =\n" & body &
+        "    # end\n\nelse:\n  proc short() =\n" & body
+      found = longRoutinesIn("part.nim", sample)
+      exact = ("part.nim", "draw", 60)
+    doAssert found == @[exact], "missed a 60-line routine under when"
+    doAssert lengthsMatch(found, [exact])
+    doAssert not lengthsMatch(found, [("other.nim", "draw", 60)]), "lost the file"
+    doAssert not lengthsMatch(found, []), "accepted a new long routine"
+    doAssert not lengthsMatch(found, [("part.nim", "draw", 59)]), "accepted growth"
+    doAssert not lengthsMatch(found, [("part.nim", "draw", 61)]), "accepted shrinkage"
+    doAssert not lengthsMatch([], [exact]), "accepted a stale length"
+    doAssert not lengthsMatch(found, [exact, exact]), "lost an overload"
+
+  block longUiRoutines:
+    const found = block:
+      var rows: seq[Routine] = @[]
+      for file in uistateWiring:
+        rows.add longRoutinesIn(file.extractFilename, staticRead(rootDir / file))
+      rows
+    doAssert lengthsMatch(found, LongRoutines),
+      "Move the work into its part. Keep LongRoutines exact for routines of 60 lines or more." &
+      "\nMeasured " & $found.sorted & "\nListed " & $LongRoutines
 
   block layerRules:
     var problems: seq[string]
