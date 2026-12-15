@@ -1,7 +1,8 @@
 ## The frames the OS draws around viewSEG's windows, in the theme's colours:
 ## `platform/chrome` on the main window and on every window Dear ImGui's
-## SDL3 backend opens for a viewport (a window dragged out of the main one,
-## a menu or tooltip past its edge). The backend's `Platform_CreateWindow`
+## SDL3 backend opens for a viewport (a framed panel dragged out of the main
+## window or a frameless menu, tooltip or popup past its edge).
+## The backend's `Platform_CreateWindow`
 ## is wrapped (`installFrames`), so each such window gets the look before it
 ## is first shown; `dressWindows` gives every open window a new look (a
 ## theme change, or the system's light/dark switch, after which SDL resets

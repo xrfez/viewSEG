@@ -942,6 +942,8 @@ proc run*(opts = RunOptions()): int =
   let io = igGetIO_Nil()
   io.ConfigFlags = io.ConfigFlags or ImGui_ConfigFlags_NavEnableKeyboard.cint or
     ImGui_ConfigFlags_DockingEnable.cint or ImGui_ConfigFlags_ViewportsEnable.cint
+  # Detached panels get a system frame. Dear ImGui keeps transient windows frameless.
+  io.ConfigViewportsNoDecoration = false
   io.IniFilename = nil # the layout goes into the settings folder as NIF (`core/layouts`)
   io.IniSavingRate = 1 # seconds after a change before Dear ImGui says it changed
   when RoutedChecks:

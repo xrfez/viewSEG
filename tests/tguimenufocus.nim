@@ -8,7 +8,7 @@
 ## Under xvfb there is no window manager, so focus events never come; the test asserts on
 ## what causes them instead: every viewport window created for a menu, popup or tooltip
 ## (Dear ImGui's NoFocusOnAppearing and NoFocusOnClick flags) must carry
-## SDL_WINDOW_NOT_FOCUSABLE. The main window's focus-lost count is printed but not asserted:
+## SDL_WINDOW_NOT_FOCUSABLE and stay undecorated. The main window's focus-lost count is printed but not asserted:
 ## the X server of xvfb has no window manager and moves the focus to whichever window the
 ## pointer enters, focusable or not, so it counts a loss that a real desktop does not.
 ##
@@ -108,10 +108,21 @@ proc main*() =
     doAssert opened.len > 0, "no menu or tooltip window was opened: the edge pass did not spill"
     let want = ImGui_ViewportFlags_NoFocusOnAppearing.cint or
         ImGui_ViewportFlags_NoFocusOnClick.cint
+    var sawMenu, sawTooltip: bool
     for i, w in opened:
       if (w.viewportFlags and want) == want:
         doAssert (w.sdlFlags and SDL_WINDOW_NOT_FOCUSABLE) != 0,
           "popup window " & $i & " (viewport flags " & $w.viewportFlags & ") is focusable"
+        doAssert (w.viewportFlags and ImGui_ViewportFlags_NoDecoration.cint) != 0,
+          "popup window " & $i & " is decorated"
+        doAssert (w.sdlFlags and SDL_WINDOW_BORDERLESS) != 0,
+          "popup window " & $i & " has an SDL border"
+        if (w.viewportFlags and ImGui_ViewportFlags_TopMost.cint) != 0:
+          sawTooltip = true
+        else:
+          sawMenu = true
+    doAssert sawMenu, "no menu spilled into its own window"
+    doAssert sawTooltip, "no tooltip spilled into its own window"
 
 when isMainModule:
   main()
