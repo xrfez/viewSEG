@@ -252,7 +252,9 @@ window still needs a file. It starts correlation with the chosen reference, show
 view while keeping the original open, and requests recording facts for the Files panel and
 the cut dialog. It also checks whether survey work can start, identifies files against the
 records database, mirrors source edits into receiver gathers, and schedules time reads after
-a leap-second change.
+a leap-second change. It shows a listed file or shot, takes in completed opens and reopens
+files after disk changes or a change of options. It calls `survey` to load survey files,
+read positions, check records and restore a join when a replacement has the same trace count.
 `core/state` imports it as `flowFiles` and passes on `MaxNotices`, `openChoiceOf`,
 `partnerOf`, `surveyInEffect`, `indexCache`, `adoptDerived` and `watchRecording`.
 

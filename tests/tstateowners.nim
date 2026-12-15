@@ -161,18 +161,19 @@ const
     ("core/flows/plots", "core/flows/survey"),
     # Replacing a file closes unused sessions and keeps files used by analysis windows.
     ("core/flows/files", "core/flows/base"),
-    ("core/flows/files", "core/flows/plots")]
+    ("core/flows/files", "core/flows/plots"),
+    # Opening a survey file loads it. A replacement can restore the survey join.
+    ("core/flows/files", "core/flows/survey")]
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 101),
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
-    ("carryOver", 70), ("adoptOpened", 142),
     ("takeOpened", 213),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("filterHits", 71), ("followFirstBreaks", 86), ("onFinished", 194),
-    ("showPath", 65), ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
+    ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 114),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
     ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 297),
@@ -196,7 +197,10 @@ const
     ("core/flows/plots.nim", "openPlot", 123),
     ("core/flows/plots.nim", "showPlot", 185),
     ("core/flows/plots.nim", "repick", 88),
-    ("core/flows/files.nim", "startCorrelate", 63)]
+    ("core/flows/files.nim", "startCorrelate", 63),
+    ("core/flows/files.nim", "carryOver", 70),
+    ("core/flows/files.nim", "adoptOpened", 142),
+    ("core/flows/files.nim", "showPath", 65)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",

@@ -1,39 +1,60 @@
-## File choices, replacement of a panel's file, correlation and recording watches.
-## The file on disk stays open while a derived view of it is shown. The recording
-## job reads the file on a worker and keeps its result pinned until the job ends.
+## Open a file from the list or a shot, show it in a panel and reopen it when its
+## contents or options change. A replacement with the same trace count can keep
+## the selection, restore the survey join and update the plots of those traces.
 ##
 ## Identify opened files before applying remembered edits, mirror edits into
-## receiver gathers, and queue time reads after a leap-second change.
+## receiver gathers, and queue time reads after a leap-second change. The file on
+## disk stays open while its correlated view is shown. The recording job reads
+## the file on a worker and keeps its result pinned until the job ends.
 
-import std/[importutils, math, monotimes, os, sequtils, strutils, tables, times]
+import std/[algorithm, importutils, math, monotimes, options, os, sequtils, sets, strutils, tables,
+  times]
 import parseSEG
 from processSEG/core/types import sameInterval
-import ../[appstate, correlatejobs, correlateread, edits, filejobs, filelist, filememory,
-  identity, inbox, jobs, leapfile, log, memoryjobs, panels, pathlist, project, reader,
-  recordingkind, references, selection, session, signatures, sweeppairs, survey, surveyjobs,
-  vendormaps]
+import ../[analysisreader, appstate, command, correlatejobs, correlateread, edits, filejobs,
+  filelist, filememory, identity, inbox, jobs, leapfile, log, mapstate, memoryjobs, panels,
+  pathlist, project, reader, recordingkind, references, selection, session, settings, shots,
+  signatures, spectra, spectrumreader, stationmoves, sweeppairs, survey, surveyjobs, vendormaps,
+  watch]
 import ../app/[crsstate, gathersources, surveystate]
 import ../records/[queries, storeprotocol, storethread]
 from ../cutfile import readProblem
-from ../reads/files import editsAt, gatherOf, importRunning, keyOf, killedInTraces, pilotOfRecord,
-  recordsAccess, recordsOn, rememberedAt, reversedOwnOrRule, shownTraces, showsOpen, storeFor,
-  traceRules
-from ../reads/panels import fileTrace
+from ../settingsnif import MaxRecent
+from ../reads/files import canonical, editsAt, gatherOf, importRunning, keyOf, killedInTraces,
+  pilotOfRecord, recordsAccess, recordsOn, rememberedAt, reversedOwnOrRule, shownTraces, showsOpen,
+  storeFor, traceRules
+from ../reads/helpers import plural
+from ../reads/panels import fileTrace, findSpectrum, joinedOf, surveyMatchable
+from ../reads/project import preparedCurrent
+from ../reads/settings import keeps
 from ../reads/spectra import spectraUse
-from ../reads/survey import chosenSignature, derivedShown, ended, importing, madeWith, marksKey,
-  originIndex, projectAuxMarks
+from ../reads/survey import chosenSignature, derivedShown, ended, importing, listedSurvey, madeWith,
+  marksKey, originIndex, projectAuxMarks, stationMoves
 import base
-from plots import plotsUse, resample
+from plots import askAgain, askPlot, findPlot, plotsUse, resample
+from survey as flowSurvey import checkRecords, loadSurvey, readPositions, startJoin
 
 privateAccess(AppState)
 privateAccess(ProjectState)
 privateAccess(VendorState)
 privateAccess(Pending)
+privateAccess(Reopen)
 privateAccess(CorrelateHold)
 privateAccess(Remembered)
 
 const
   MaxNotices* = 20 ## notices kept
+
+type
+  Carry = object
+    ## What a file that is opened again keeps, taken from the open file when
+    ## the new one takes its place: its selection, geometry join and the
+    ## analysis windows of its traces.
+    oldBase, count: int ## the old file's first survey-wide id, and its traces
+    selected: seq[int] ## the selected traces (indices in the file)
+    joined: bool
+    join: Joined
+    plots, spectra: seq[int] ## the ids of the windows of its traces
 
 proc hashFile*(state: var AppState; i: int) =
   ## Hashes every byte of `remembered[i]`'s file, on the lane of hashes (a
@@ -125,8 +146,7 @@ func surveyInEffect*(state: AppState): bool =
   for i in 0 ..< state.survey.layers.layers.len: # by index: `for l in` copies every layer
     if state.survey.layers.layers[i].origin == loSurveyFile: return true
 
-func indexCache*(state: AppState): lent string {.inline.} =
-  ## The folder of parseSEG's index caches; "" for none.
+func indexCache*(state: AppState): lent string {.inline.} = ## Index cache folder, or "" for none.
   state.indexCache
 
 proc chooseShown*(state: var AppState) =
@@ -192,6 +212,23 @@ proc showTrace*(state: var AppState; k: int; i: int; trace: int; record = -1) =
     if state.shownFile(k) != i: state.showReplacing(k, s.id, g)
     elif state.panels[k].layers[0].source.gather != g: state.show(state.panels[k].id, s.id, g)
     state.selection.select([s.base + trace], smReplace)
+
+proc showListedShot*(state: var AppState; cmd: Command): bool
+  ## `ckShowPoints` on a survey source no open file's trace was recorded at:
+  ## the main panel shows the record a listed file holds of its shot (opened
+  ## first, as the user's click asked): the latest (the first listed), or
+  ## the one of file `cmd.shotPath`; false when no listed file has one.
+
+proc mark(state: var AppState; path: string; short, seen: bool) =
+  ## Marks the file list's entry of `path`: with `short`, as ending before
+  ## its last trace (when the watch finds it steady); with `seen`, as not new.
+  let i = state.files.find(path)
+  if i >= 0:
+    template e: untyped = state.files.entries[i]
+    let was = (e.status, e.isNew)
+    if short and e.status == fsSteady: e.status = fsShort
+    if seen: e.isNew = false
+    if (e.status, e.isNew) != was: state.files.changedAt(i)
 
 proc unlink(state: var AppState; path: string) =
   ## `path` no longer shares its edits with the other paths of its file
@@ -355,7 +392,136 @@ proc identify*(state: var AppState; s: Session) =
   state.memoryWork.add r.job
 
 proc notify*(state: var AppState; severity: Severity; text: string)
-  ## A brief notice for the frontend to show: a background job ended.
+  ## Queue a notice for the frontend, dropping the oldest above `MaxNotices`.
+
+proc reopen*(state: var AppState; i: int; now: bool)
+  ## Open file `sessions[i]` changed on disk: its panels let it go at once
+  ## (keeping their display and view), and show it again, opened anew, now,
+  ## or with `now` false once it stops changing. A derived view is not a
+  ## file on disk: the origin is opened again.
+
+proc showAgain*(state: var AppState; path: string)
+  ## Shows `path` again in the panels that wait for it (`reopens`).
+
+proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = false;
+  by: CommandOrigin; asked = OpenChoice(); forced = false)
+  ## Show a canonical path in the requested panel, starting an open job if needed.
+
+proc carryOf(state: AppState; s: Session): Carry =
+  ## What `s`, an open file about to be replaced by the same file opened
+  ## again, has that is to be kept.
+  result = Carry(oldBase: s.base, count: s.len)
+  for t in state.selection.selected:
+    if t in s: result.selected.add t - s.base
+  result.selected.sort()
+  let j = state.joinedOf(s.id)
+  if j >= 0: (result.joined, result.join) = (true, state.survey.joins[j])
+  for w in state.plots:
+    if w.traces.len > 0 and w.traces[0] in s: result.plots.add w.id
+  for w in state.spectra:
+    if w.id != LiveSpectrum and w.traces.len > 0 and w.traces[0] in s: result.spectra.add w.id
+
+proc carryOver(state: var AppState; c: Carry; i: int) =
+  ## Puts what `c` kept on the file `sessions[i]`, which replaced the one it
+  ## was taken from: with the same trace count, the selection, the join and
+  ## the windows of its traces (at the new ids; an id that lay in another
+  ## file is left where it is). A frozen window keeps the picture it had.
+  ## With another trace count, none of them.
+  ## Says in one line what was kept or dropped.
+  let s = state.sessions[i]
+  var kept, dropped: seq[string]
+  let windows = c.plots.len + c.spectra.len
+  let wordsOf = if windows == 1: "1 plot window" else: $windows & " plot windows"
+  if c.selected.len > 0 or c.joined or windows > 0:
+    if c.count == s.len:
+      let shift = s.base - c.oldBase
+      let old = c.oldBase ..< c.oldBase + c.count
+      if c.selected.len > 0:
+        var ids = newSeq[int](c.selected.len)
+        for k, t in c.selected: ids[k] = s.base + t
+        # the old ids are already gone (`closeSession`); other files' traces
+        # and the map's points stay
+        state.selection.select(ids, smAdd)
+        kept.add "the selection"
+      for id in c.plots:
+        let w = state.findPlot(id)
+        if w >= 0:
+          # A window may mix this file's traces with another's: only this
+          # file's ids move.
+          for t in state.plots[w].traces.mitems:
+            if t in old: t += shift
+          inc state.plots[w].revision
+          # Frozen: the picture it had stays. Asking again would recompute it.
+          if not state.plots[w].frozen: discard state.askPlot(w)
+      for id in c.spectra:
+        let w = state.findSpectrum(id)
+        if w >= 0:
+          for t in state.spectra[w].traces.mitems:
+            if t in old: t += shift
+          inc state.spectra[w].revision
+          discard state.askAgain(w)
+      if windows > 0: kept.add wordsOf
+      if c.joined:
+        if state.importing:
+          dropped.add "the survey join (an import is under way)"
+        else:
+          state.startJoin(i, Command(kind: ckJoin, joinFile: s.id, joinFiles: c.join.files,
+            joinOptions: c.join.options, joinUnits: c.join.units, origin: coWindow),
+            carried = true)
+          kept.add "matching the survey again"
+    else:
+      if c.selected.len > 0: dropped.add "the selection"
+      if c.joined: dropped.add "the survey join"
+      for id in c.plots:
+        let w = state.findPlot(id)
+        if w >= 0:
+          if not state.analysisReader.isNil: state.analysisReader.cancel(id)
+          state.plots.delete w
+      for id in c.spectra:
+        let w = state.findSpectrum(id)
+        if w >= 0:
+          if not state.spectrumReader.isNil: state.spectrumReader.cancel(id)
+          state.spectra.delete w
+      if windows > 0: dropped.add wordsOf
+  if kept.len > 0 or dropped.len > 0:
+    var text = s.name & " opened again:"
+    if kept.len > 0: text &= " kept " & kept.join(", ")
+    if dropped.len > 0:
+      text &= (if kept.len > 0: ";" else: "") & " dropped " & dropped.join(", ")
+      if c.count != s.len:
+        text &= " (it has " & plural(s.len, "trace") & ", it had " & plural(c.count, "trace") & ")"
+    state.log.add(sevInfo, s.name, text & ".")
+
+proc openAsItWas*(state: var AppState; o: Pending) =
+  ## The file was let go of to be shown again, and the reopen did not take:
+  ## open it with the choice in force, so it is not left closed.
+  let panel = if o.panel == NoPanel: MainPanel else: o.panel
+  let k = state.findPanel(panel)
+  if k >= 0: state.showPath(k, o.path, o.gather, by = o.by)
+
+proc reopenFailed(state: var AppState; o: Pending; s: Session; why: string) =
+  ## A reopen with options whose file did not open with traces: the file is
+  ## as it was, the choice too (it is written only once a reopen is taken
+  ## in), and the log says so once. One the watch already let go of is
+  ## opened again as it was.
+  var problems, errors = 0
+  var first = ""
+  for d in s.file.log:
+    if d.severity in {sevError, sevFatal}:
+      inc errors
+      if first.len == 0: first = d.msg
+    if d.severity >= sevWarning: inc problems
+  let name = o.path.extractFilename
+  let text = "Reopening " & name & " with " & choiceText(o.tried) & " failed: " & why &
+    (if first.len > 0: " (" & first & (if problems > 1: "; and " & $(problems - 1) &
+      " more problems" else: "") & ")" else: "") &
+    (if o.revived: ". It is opened again as it was." else: ". It stays as it was.")
+  state.log.add(sevError, name, text)
+  state.notify(sevError, text)
+  if o.revived:
+    for p in state.opening.mitems:
+      if p.job == o.job: p.unwanted = true
+    state.openAsItWas(o)
 
 proc sayCorrelate*(state: var AppState; text: string; failure = false) =
   ## Shows `text` on the status line, and logs it once until the reason changes.
@@ -511,7 +677,7 @@ proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
   state.correlate = hold
   state.correlateNote = ""
 
-proc openHeld*(state: var AppState; path: string) =
+proc openHeld(state: var AppState; path: string) =
   ## Opens `path` again without showing it, then correlates it. The derived view stays
   ## until the new one is ready. An origin already open is correlated at once.
   let i = state.originIndex(path)
@@ -534,11 +700,154 @@ proc followLeap*(state: var AppState)
   ## The next open file has its times read again, once no import, station-move
   ## job or other leap job holds a file.
 
-proc warnStatedCrs*(state: var AppState; s: Session) =
+proc warnStatedCrs(state: var AppState; s: Session) =
   ## One warning per file and run when none of the systems the file's headers state (a code
   ## each) is the project's: its coordinates are used as they are. Decided from what the
   ## open job read (`Session.crs`); nothing is read or transformed here.
   state.crs.warnStatedCrs(s, state.project.dir, state.project.doc.crs, state.log)
+
+proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
+  ## Take an opened or prepared file into the session. Show the requested gather,
+  ## or keep the original open for correlation. Discard an unwanted result, a failed
+  ## replacement or an incomplete record opened by "Follow the latest". Preserve the
+  ## previous view when a reopen with options fails.
+  var panel = MainPanel
+  var replacing = false # `ckShowFile`: in place of the file the panel shows
+  var gather = 0
+  var follow = false
+  var by = coWindow
+  var holdOpen = false # opened so a correlation can run again: not shown raw
+  var reopened = -1 # `opening[reopened]`: a reopen with options
+  for j, p in state.opening:
+    if p.job == job:
+      if p.unwanted: # another file was chosen meanwhile
+        state.release(s)
+        return
+      if p.panel != NoPanel: (panel, replacing) = (p.panel, true)
+      (gather, follow, by, holdOpen) = (p.gather, p.follow, p.by, p.hold)
+      if p.reopened: reopened = j
+  var carry = Carry()
+  var swap = false
+  if reopened >= 0:
+    let o = state.opening[reopened]
+    let bad = if s.file.kind == skUnknown: "it is not read as a SEG-Y, SEG-D or SEG-2 file"
+              elif s.len == 0: "read so it has no traces"
+              else: ""
+    if bad.len > 0:
+      state.reopenFailed(o, s, bad)
+      state.release(s) # nothing else has it
+      if panel == MainPanel: state.chooseShown()
+      return
+    var old = -1
+    for j, x in state.sessions:
+      if x.path == s.path: old = j
+    if o.replacesOpen and old < 0 and not o.revived:
+      # Closed before this open arrived, and nothing asked to show it again:
+      # the close stands. Not swapped, so the job's end says nothing of an
+      # open that was not taken in.
+      state.release(s)
+      if panel == MainPanel: state.chooseShown()
+      return
+    # Opened: takes the open file's place, which lets go of its panels. The
+    # file's shots are read again, as the options say. The choice is in force
+    # only now.
+    state.opening[reopened].swapped = true
+    if o.tried.isDefault: state.openChoices.del o.path
+    else: state.openChoices[o.path] = o.tried
+    state.log.add(sevInfo, s.name, s.name & " is opened again" & (if o.tried.isDefault:
+      " with the defaults." else: ": " & choiceText(o.tried) & "."))
+    state.shots.forget(state.survey.layers, @[s.path])
+    state.shots.listedRev = -1
+    if old >= 0:
+      swap = true
+      carry = state.carryOf(state.sessions[old])
+      state.reopen(old, now = false)
+      for r in state.reopens: # the first panel that showed it gets it, at its record
+        if r.path == s.path:
+          (panel, replacing, gather) = (r.panel, true, r.gather)
+          break
+  if follow and s.file.kind != skUnknown and filejobs.endsEarly(s.file):
+    # Not shown early: it ends before its last trace. Shown when it changes and is whole.
+    state.mark(s.path, short = true, seen = false)
+    state.log.add(sevInfo, s.name, s.name & " is not shown yet: it ends before its last " &
+      "trace, so it is still being written (or was cut short). It is shown once it has " &
+      "changed and is whole; click it in Files to see it as it is.")
+    if panel == MainPanel: state.chooseShown()
+    state.release(s) # nothing else has it
+    return
+  if s.file.kind == skUnknown:
+    state.log.add(s.file.log, s.name)
+    state.log.add(sevError, s.name, s.name & " is not a SEG-Y, SEG-D or SEG-2 file, " &
+      "so it was not opened.")
+    if panel == MainPanel:
+      state.failed(s.path)
+      state.chooseShown()
+    state.release(s) # nothing else has it
+    return
+  let id = SessionId(state.nextFile)
+  inc state.nextFile
+  s.register(id, state.nextBase)
+  state.nextBase += s.len
+  if s.isSignature:
+    state.log.add(sevInfo, "open", signatureOpened(s.name, s.signature, s.len))
+    for w in s.signature.warnings: state.log.add(sevWarning, s.name, w)
+    for w in s.signature.notes: state.log.add(sevInfo, s.name, w)
+  else:
+    state.log.add(s.file.log, s.name)
+    state.log.add(sevInfo, "open", "Opened " & s.name & ": " & plural(s.len, "trace") &
+      " in " & plural(s.gathers.len, "gather") &
+      (if s.file.fromCache: " (index from the cache)." else: "."))
+    state.warnStatedCrs(s)
+  if s.zeroKept > 0:
+    state.log.add(sevInfo, s.name, plural(s.zeroKept, "trace") & " with field record number " &
+      "0 " & (if s.zeroKept == 1: "was" else: "were") & " kept with the record before " &
+      (if s.zeroKept == 1: "it" else: "them") & ".")
+  gather = if s.gathers.len == 0: -1 else: clamp(gather, 0, s.gathers.high)
+  if not s.derived:
+    state.change(by, st):
+      st.recentFiles.addRecent(s.path, MaxRecent)
+      st.recentFolders.addRecent(s.path.parentDir, MaxRecent)
+    state.openedBy[s.path] = by
+  state.identify(s)
+  let path = s.diskPath
+  let short = filejobs.endsEarly(s.file)
+  state.onDiskSaid.del path
+  state.sessions.add s
+  if not state.sessions[^1].isSignature and
+      state.sessions[^1].leapRead != state.leapGen:
+    let id = state.sessions[^1].id
+    if id notin state.leapQueue: state.leapQueue.add id
+    state.followLeap()
+  if state.surveyMatchable:
+    state.project.queue.add id # matched to the project's survey (`followProject`)
+  elif not s.isSignature and not s.noSeismic and state.stationMoves.len > 0:
+    state.enqueueMoves(id)
+  if not state.sessions[^1].isSignature: # (a signature file has no place on the map)
+    state.readPositions(state.sessions[^1])
+  if state.survey.checkLayer >= 0: state.checkRecords(state.sessions[^1], retry = true)
+  state.watchOpen()
+  let k = state.findPanel(panel)
+  if holdOpen and state.correlateOn:
+    state.startCorrelate(state.sessions.high, keepView = true)
+  elif holdOpen:
+    # The toggle was turned off before this open finished: show the raw file.
+    state.show(MainPanel, id, gather)
+    state.choose(path)
+    state.mark(path, short, seen = true)
+  elif replacing and k >= 0: state.showReplacing(k, id, gather)
+  else: state.show(MainPanel, id, gather)
+  if not holdOpen and panel == MainPanel and state.correlateOn and
+      not state.sessions[^1].isSignature:
+    state.startCorrelate(state.sessions.high, keepView = false)
+  if panel == MainPanel:
+    state.choose(path)
+    state.mark(path, short, seen = true)
+  if state.jump.path == path and k >= 0: # a message's trace, asked for before the file opened
+    state.showTrace(k, state.sessions.high, state.jump.trace, state.jump.record)
+    state.jump = ("", -1, -1)
+  if swap:
+    state.showAgain(path) # the other panels that showed the file
+    state.carryOver(carry, state.sessions.high)
 
 proc adoptDerived*(state: var AppState; s: sink Session) =
   ## Shows a session already bound with `asDerived` in the main panel. The
@@ -634,7 +943,7 @@ proc followLeap*(state: var AppState) =
           state.jobs.holdRelease, state.inbox.poster))
         return
 
-proc preparedAsWanted*(state: AppState; path: string): bool =
+proc preparedAsWanted(state: AppState; path: string): bool =
   ## Whether the file prepared was decoded as `path` opens now: a signature file with the
   ## options and the pair that its open would give it (the list's choice may have changed, or a
   ## `.dat` have been found, since).
@@ -642,6 +951,175 @@ proc preparedAsWanted*(state: AppState; path: string): bool =
   if not s.isSignature: return true
   s.signature.choice == chosenSignature(state.openChoiceOf(path).signature, s.signature.kind) and
     s.signature.pair == state.pairArgOf(path).path
+
+proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = false;
+    by: CommandOrigin; asked = OpenChoice(); forced = false) =
+  ## Shows the file at `path` (canonical) in `panels[k]`, in place of the
+  ## one it shows, as `by` asked: at once when it is open, else once an open
+  ## job opened it (at `gather`; with `follow`, only if it is whole). With
+  ## `forced`, that open uses `asked` rather than the choice already in
+  ## force. An open started earlier for this panel and another file is no
+  ## longer wanted: it is cancelled, and dropped if it comes all the same;
+  ## so is the wait to show a changed file again. A derived session's key
+  ## is the file on disk: it is never opened or watched as a path.
+  let path = diskOf(path)
+  if not forced and state.listedSurvey(path):
+    if not state.refuseSurveyWork(): state.loadSurvey(path)
+    return
+  let panel = state.panels[k].id
+  for o in state.opening.mitems:
+    if o.panel == panel and o.path != path and not o.unwanted:
+      o.unwanted = true
+      discard state.jobs.cancel(o.job) # queued: never runs; running: asked to stop
+  state.reopens.keepItIf(it.panel != panel or it.path == path)
+  if panel == MainPanel: state.choose(path)
+  if panel == MainPanel and state.correlateOn and state.derivedShown(path):
+    let oi = state.originIndex(path)
+    if oi >= 0: state.startCorrelate(oi, keepView = true)
+    else: state.openHeld(path)
+    return
+  var i = -1
+  for j, s in state.sessions:
+    if not s.derived and s.diskPath == path: i = j
+  if i >= 0:
+    if state.shownFile(k) != i: state.showReplacing(k, state.sessions[i].id, gather)
+    if panel == MainPanel and state.correlateOn:
+      state.startCorrelate(i, keepView = false)
+  else:
+    var o = -1
+    for j, p in state.opening:
+      if p.path == path and not p.unwanted:
+        let info = state.jobs.info(p.job)
+        if info.isNone or info.get.state != jsCancelled: o = j
+    if o >= 0:
+      state.opening[o].panel = panel
+      if state.opening[o].reopened: state.opening[o].revived = true
+      if not follow: state.opening[o].follow = false # the user's own choice: shown as it is
+      if keeps(by): state.opening[o].by = by # the user asked for it too
+    elif not forced and not state.prepared.session.isNil and state.prepared.session.path == path and
+        state.preparedCurrent() and path notin state.openChoices and
+        state.preparedAsWanted(path):
+      # Opened already, in the background, and not changed since: shown at once.
+      let job = state.prepared.job
+      var s = move state.prepared.session
+      state.prepared = (NoJob, nil)
+      state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
+        follow: follow, by: by, surveyOpen: state.surveyOpen())
+      state.adoptOpened(s, job)
+      state.opening.keepItIf(it.job != job)
+    else:
+      if not state.prepared.session.isNil and state.prepared.session.path == path:
+        state.release(move state.prepared.session) # changed since it was prepared
+        state.prepared = (NoJob, nil)
+      let job = state.jobs.submit(JobSpec(title: "Open " & path.extractFilename,
+        lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
+        indexCacheFile(state.indexCache, path), whole = follow,
+        choice = if forced: asked else: state.openChoiceOf(path), pair = state.pairArgOf(path)))
+      state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
+        follow: follow, by: by, surveyOpen: state.surveyOpen())
+
+proc showListedShot*(state: var AppState; cmd: Command): bool =
+  let k = state.findPanel(MainPanel)
+  for p in cmd.points:
+    let places = state.shots.shotsAt(p)
+    if places.len > 0 and k >= 0:
+      var chosen = 0
+      if cmd.shotPath.len > 0:
+        let wanted = canonical(cmd.shotPath)
+        for j in countdown(places.high, 0):
+          if places[j].path == wanted: chosen = j
+      let (path, gather, _) = places[chosen]
+      var i = -1
+      for j, s in state.sessions:
+        if s.path == path: i = j
+      if i >= 0:
+        let g = clamp(gather, 0, max(0, state.sessions[i].gathers.high))
+        if state.shownFile(k) != i: state.showReplacing(k, state.sessions[i].id, g)
+        else: state.show(MainPanel, state.sessions[i].id, g)
+      else:
+        state.jump = ("", -1, -1)
+        state.showPath(k, path, gather, by = cmd.origin)
+      return true
+  false
+
+proc showAgain*(state: var AppState; path: string) =
+  var waiting: seq[Reopen]
+  for r in state.reopens:
+    if r.path == path: waiting.add r
+  state.reopens.keepItIf(it.path != path)
+  var held = false
+  for r in waiting:
+    if r.held:
+      held = true
+      continue
+    let k = state.findPanel(r.panel)
+    if k >= 0: state.showPath(k, path, r.gather, by = state.openedBy.getOrDefault(path))
+  if held: state.openHeld(path)
+
+proc reopen*(state: var AppState; i: int; now: bool) =
+  if state.sessions[i].derived:
+    let path = state.sessions[i].diskPath
+    var oi = -1
+    for j, x in state.sessions:
+      if not x.derived and x.diskPath == path: oi = j
+    if oi >= 0: state.reopen(oi, now)
+    return
+  let s = state.sessions[i]
+  let path = s.diskPath
+  let held = state.correlateOn and state.derivedShown(path)
+  for k in 0 ..< state.panels.len:
+    template p: untyped = state.panels[k]
+    if p.layers.len > 0 and p.layers[0].shows(s.id):
+      if held and p.id == MainPanel: continue
+      state.reopens.add Reopen(path: path, panel: p.id, gather: p.layers[0].source.gather)
+  if held:
+    state.reopens.add Reopen(path: path, panel: MainPanel, held: true)
+  state.closeSession(i, quiet = true, keepLayers = true)
+  if now: state.showAgain(path)
+
+proc reopenWith*(state: var AppState; path: string; choice: OpenChoice; by: CommandOrigin) =
+  ## "Reopen with options": `path` (canonical) opened anew with `choice`,
+  ## which its later opens this run take too, in the panels that show it
+  ## (keeping their display, view and record), or in the main panel when
+  ## none does. The new open runs first, on the open job; it takes the open
+  ## file's place only when it opened with traces (`adoptOpened`), keeping the
+  ## selection, the geometry join and the windows of the traces when it has
+  ## as many. Else the file stays as it was, and so does its choice: the
+  ## choice is written only once the new open is taken in, so a reopen that
+  ## is superseded or cancelled leaves the one that was in force. An open
+  ## of it under way is no longer wanted.
+  let name = path.extractFilename
+  for o in state.opening.mitems:
+    if o.path == path and not o.unwanted:
+      o.unwanted = true
+      discard state.jobs.cancel(o.job)
+  if not state.prepared.session.isNil and state.prepared.session.path == path:
+    state.release(move state.prepared.session) # opened with the options before
+    state.prepared = (NoJob, nil)
+  var i = -1
+  for j, s in state.sessions:
+    if not s.derived and s.diskPath == path: i = j
+  if i < 0:
+    let k = state.findPanel(MainPanel)
+    if k >= 0:
+      state.showPath(k, path, by = by, asked = choice, forced = true)
+      if state.opening.len > 0 and state.opening[^1].path == path:
+        template o: untyped = state.opening[^1]
+        (o.reopened, o.tried) = (true, choice)
+    return
+  let id = state.sessions[i].id
+  var panel = NoPanel
+  var gather = 0
+  for p in state.panels:
+    if panel == NoPanel and p.layers.len > 0 and p.layers[0].shows(id):
+      (panel, gather) = (p.id, p.layers[0].source.gather)
+  if keeps(by): state.openedBy[path] = by
+  let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
+    reads: @[path]), openFileWork(path, state.inbox.poster, indexCacheFile(state.indexCache, path),
+    whole = false, choice = choice, pair = state.pairArgOf(path)))
+  state.opening.add Pending(job: job, path: path, panel: if panel == NoPanel: MainPanel
+    else: panel, gather: gather, by: by, reopened: true, tried: choice, replacesOpen: true,
+    surveyOpen: state.surveyOpen())
 
 proc askCorrelateAgain*(state: var AppState; path: string) =
   let oi = state.originIndex(path)
