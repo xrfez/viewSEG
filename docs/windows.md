@@ -114,8 +114,10 @@ read from the last 4096 bytes of the file: the runtime writes the frames first a
 the error last. It is the line starting `Error:`, else the signal line
 (`SIGSEGV: ...`) or `out of memory`, else the last line that is not blank. The
 warning also gives the path of the file. Open it for the frames. It counts as told
-only when the row that holds it is drawn: a Messages filter that hides warnings, a row scrolled out of view or a closed window does not count. On that run's normal return the file
-is renamed `.seen.crash`, so a later start does not repeat it. A start that returns
+only when the row that holds it is visible inside the list: a Messages filter that
+hides warnings, a row scrolled out of view (including one the list submits only
+to measure its height) or a closed window does not count. On that run's normal
+return the file is renamed `.seen.crash`, so a later start does not repeat it. A start that returns
 before the row is drawn (the window never opened, or only the project box was
 shown) leaves the file, and the next start says it again.
 

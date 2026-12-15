@@ -121,8 +121,9 @@ proc previousRun(dir: string): seq[Note] =
     discard fs.tryRemoveFile(newestEmpty)
 
 proc noteCrashDrawn*(text: string) {.raises: [].} =
-  ## Messages drew the row whose message is `text`. When that is the warning
-  ## this start reported, it counts as told when the run returns normally.
+  ## The Messages list showed a row whose message is `text` inside its clip. A
+  ## row submitted only to measure its height does not count. When that is the
+  ## warning this start reported, it counts as told on a normal return.
   if told.len > 0 and text == told:
     drawn = true
 
@@ -130,9 +131,9 @@ proc startCrashLog*(session: string;
     redirect: proc (path: string): CloseCrash {.nimcall.}): seq[Note] =
   ## Before starting the window, keep the newest five crash files (seen files
   ## included). The newest file is the one written last. A nonempty file that
-  ## has not been renamed is a warning, which stays until Messages has drawn its
-  ## row and this run returns normally (`finishCrashLog` renames that file
-  ## `.seen.crash`). When the newest crash file is empty, the line "The last run
+  ## has not been renamed is a warning, which stays until its row is visible in
+  ## the Messages list and this run returns normally (`finishCrashLog` renames
+  ## that file `.seen.crash`). When the newest crash file is empty, the line "The last run
   ## ended without a message" is said as well, and the file removed. A session log does not mark it, and
   ## no name's time is read. Offer this session's crash file to the platform even
   ## if a previous file could not be read. `redirect` returns a cleanup procedure
@@ -154,7 +155,7 @@ proc startCrashLog*(session: string;
     closeCrash = close
 
 proc finishCrashLog*() =
-  ## Restores error reporting. When Messages drew this start's warning, renames
+  ## Restores error reporting. When the Messages list showed this start's warning, renames
   ## the reported file to `.seen.crash`. Removes this run's crash file after a
   ## normal return. Never call during exception unwinding.
   if drawn and reported.len > 0:

@@ -81,7 +81,7 @@ proc startSession*(persist: bool; logDir: Option[string]; ctx: Option[PathContex
   ## folder of `ctx` (the running program's by default). Also notes the previous
   ## run's crash (`startCrashLog`) and, on Windows without stderr, opens a file
   ## for Nim's fatal diagnostics. Only `finishCrashLog`, after a normal return,
-  ## removes this run's crash file and renames a warning Messages has drawn.
+  ## removes this run's crash file and renames a warning the Messages list has shown.
   ## A temporary run gets neither and does not look at the log folder.
   result = SessionStart()
   if persist:

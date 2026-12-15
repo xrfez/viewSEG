@@ -257,6 +257,10 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
       view.made.hidden != before.hidden or view.made.cleared != before.cleared)
     if igBeginChild_Str("##lines", ImVec2_c(x: 0, y: 0), 0,
         ImGui_WindowFlags_HorizontalScrollbar.cint):
+      let child = igGetCurrentWindowRead()
+      if child != nil:
+        marks.markWindow("messages.lines")
+        marks.markRect("messages.clip", child.ClipRect.Min, child.ClipRect.Max)
       if view.rows.len == 0:
         let note = if log.len == 0: "Nothing yet. File > Open file... opens a seismic file."
                    else: "No message to show here."
@@ -281,7 +285,6 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
           igTextDisabled("%s", e.clock.cstring)
           igSameLine(0, -1)
           let text = line(e)
-          noteCrashDrawn(e.text)
           let jumps = e.loc.file.len > 0 and e.loc.trace >= 0
           # (drawn as chosen while its menu is open, as it was under the pointer)
           if igSelectable_Bool(text.cstring, igIsPopupOpen_Str("##line", 0), 0,
@@ -289,6 +292,11 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
               view.focus.acts:
             (result.showPath, result.showTrace, result.showRecord) = (e.loc.file, e.loc.trace,
               e.loc.record)
+          # The clipper submits row 0 to measure its height even when that row is
+          # scrolled out of the list. A row counts only when its rectangle overlaps
+          # the list: the user can read a row that overlaps.
+          if igIsItemVisible():
+            noteCrashDrawn(e.text)
           marks.mark("messages.line " & text.replace("\n", " | "))
           if r == view.rows.high: marks.mark("messages.last")
           if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
