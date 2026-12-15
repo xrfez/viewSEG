@@ -499,6 +499,7 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     state.loaded(job, id)
 
 proc keepImport(state: var AppState)
+proc dropLeftOut(state: var AppState)
 proc makeO*(state: var AppState; plan: AutoOPlan)
   ## Starts the job that makes the O file of `plan` (`autoOWork`); its end loads the file and
   ## the project keeps it (`finishAutoO`). The O file made before is off the map at once, also
@@ -508,8 +509,10 @@ proc finishImport*(state: var AppState) =
   ## The import ends once its match and all its reads have finished. For successful files,
   ## what it did, the points on the map and the traces matched, is said in
   ## the log and kept for the dialog. The user's import while a project is
-  ## open is kept in the project (`keepImport`).
+  ## open is kept in the project (`keepImport`). A file the import could not read
+  ## leaves the map here, unless the import was cancelled.
   template j: untyped = state.survey.joining
+  state.dropLeftOut()
   let plan = state.planO(j)
   if not (j.auto or j.carried): state.keepImport()
   var words = j.words
@@ -536,7 +539,7 @@ proc finishImport*(state: var AppState) =
   of joCancelled:
     if not j.carried and words.len > 0: state.log.add(sevInfo, j.name, words[0])
   of joFailed:
-    if not j.carried and words.len > 0: state.log.add(sevError, j.name, words[0])
+    if not j.carried and words.len > 0: state.log.add(sevError, j.name, words.join(" "))
   of joNone: discard
   if j.carried:
     case j.outcome
@@ -582,13 +585,34 @@ proc finishImport*(state: var AppState) =
   if made.sources.len > 0: state.makeO(made)
 
 proc omitUnread(j: var Joining; path, reason: string) =
-  # The previous layer can stay visible without contributing to this import.
+  # Left out of this import. Its older layer goes when the import ends, not if it is cancelled.
   j.files.keepItIf(it.path != path)
-  j.words.add cannotLoadWords(path, reason)
+  if path notin j.leftOut: j.leftOut.add path
+  var said = cannotLoadWords(path, reason)
+  said.removeSuffix('.')
+  j.words.add said & "; its earlier points are no longer shown."
+
+proc dropLeftOut(state: var AppState) =
+  # An import that ended (not a cancel) takes off the map each file it could not read.
+  template j: untyped = state.survey.joining
+  if j.outcome == joCancelled or j.leftOut.len == 0: return
+  let wasKey = state.survey.checkKey
+  var gone = false
+  for path in j.leftOut:
+    let i = state.survey.layers.findFile(path)
+    if i >= 0 and state.survey.layers.remove(state.survey.layers.layers[i].id):
+      gone = true
+  if not gone: return
+  state.pruneDerived()
+  state.followMap()
+  if state.survey.checkKey != wasKey:
+    for s in state.sessions:
+      if state.joinedRelations(s.id) < 0: state.checkRecords(s)
 
 proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId; path = ""; error = "") =
-  ## Finishes one load. A failed read excludes `path` from the import and reports
-  ## `error`. The last load ends a map-only import.
+  ## Finishes one load. A failed read excludes `path` from the import, reports
+  ## `error`, and its older layer goes when the import ends. The last load ends
+  ## a map-only import.
   template j: untyped = state.survey.joining
   let at = j.loads.find(job)
   if at >= 0:
@@ -1041,9 +1065,13 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
   of joFailed:
     for path in state.crs.dropNotGeographic(error, j.files.mapIt(it.path)): state.dropChosenOnCopy(path)
     if j.carried: words = @[error] # the drop line names it; not shown as the words too
-    else:
+    elif j.leftOut.len == 0:
       words = @["The survey import failed: " & error & ". " & j.name & " is as it was, and " &
         "so is the map."]
+    else:
+      # A file left unread does not stay on the map, so this does not say the map is unchanged.
+      words = @["The survey import failed: " & error & "."]
+      words.add j.words
   of joNone, joMapOnly: discard
   (j.job, j.outcome, j.words, j.waits) = (NoJob, outcome, words, true)
   if outcome in {joCancelled, joFailed}:
@@ -1097,6 +1125,13 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
       if l >= 0 and state.survey.layers.layers[l].relations == r: j.relations = r
     if j.relations.isNil and j.reused.len == 1: j.relations = j.reused[0]
   for problem in m.unreadSurvey: j.omitUnread(problem.path, problem.reason)
+  if j.files.len == 0:
+    # Every file failed to read. Ending through the plan would say the survey
+    # matched nothing. Finish as a failed import, which takes the older layers off.
+    j.outcome = joFailed
+    j.words.insert("The survey import failed.", 0)
+    state.finishImport()
+    return
   j.plan = move m.plan
   j.survey = move m.joinSurvey
   state.survey.layers.rememberJoinGridWays(j.survey)

@@ -549,8 +549,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 The survey files can be large (an R file of 200 000 stations, an S file of two million,
 relation files of tens of millions of records), and reading them is the slow part of an
 import. The project copies only files the import read successfully. A read failure
-names the file and leaves it out of the import, even if a layer from an earlier read
-is still visible. Files of other kinds already kept by the project stay in place.
+names the file and leaves it out of the import, and its earlier points are no longer
+shown. Files of other kinds already kept by the project stay in place.
 While a seismic file is open, each survey file is placed into the project's coordinate
 system as a file loaded on the map is (a file the project keeps, from the choice kept
 on its copy), before its points are matched, so the map, the

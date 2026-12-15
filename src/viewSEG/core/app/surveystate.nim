@@ -93,6 +93,9 @@ type
       ## a file opened again: the match is said to start then, and kept or
       ## dropped only once it ends
     by*: CommandOrigin ## who asked for the import (the user's is kept in the project)
+    leftOut: seq[string]
+      ## files this import could not read: their older layers go when it ends,
+      ## not when it is cancelled
 
   Joined* = object
     ## An open file joined with survey files: what it was joined with and how.

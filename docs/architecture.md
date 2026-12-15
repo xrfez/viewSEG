@@ -1222,10 +1222,12 @@ The import ends, and its report and log line are made
 (`finishImport`: the points on the map, then the join's words), when the join is done.
 With no file open (`joinFile` none) it is loads alone, as File > Open loads the files
 (`submitSurveyLoad` with the import's options, `Joining.loads`, `joMapOnly`).
-A read failure excludes that file from the import summary and project copy. Its error
-appears in the report. If no file can be read the import fails. With a seismic file
-open, the worker discards any partial geometry and starts again with the remaining
-files. Cancelling or failing the whole join restores the layers it replaced
+A read failure excludes that file from the import summary and project copy, and takes
+its older layer off the map when the import ends (`omitUnread`, then `Survey.remove`).
+The report names the file and says its earlier points are no longer shown. If no file
+can be read the import fails. With a seismic file open, the worker discards any partial
+geometry and starts again with the remaining files, including when the last one fails.
+Cancelling the join leaves the map as it was. Failing the whole join restores the layers it replaced
 (`droppedLoads` discards late posts). A CSV table is joined, not drawn: it has no layer yet.
 Survey files (SPS S, R and X with parseSEG's `addSps`, SEG P1 with `addP1`, CSV tables of
 stations with `addCsv`) are joined to an open file's trace keys in memory: the file is

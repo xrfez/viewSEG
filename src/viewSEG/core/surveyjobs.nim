@@ -564,7 +564,9 @@ proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   except OSError: raise newException(IOError, "there is no such file")
   if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
     raise newException(IOError, "it is not a regular file (a named pipe, a device)")
-  let kind = sniff(path)
+  var opened = true
+  let kind = sniff(path, opened)
+  if not opened: raise newException(IOError, "it cannot be read")
   if not kind.isSurvey:
     raise newException(IOError, "it is not an SPS or SEG P1 file")
   var p = Problems(to: to, job: ctx.id, name: path.extractFilename)
@@ -963,7 +965,9 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         var kind = jf.kind
         var sniffed = fkUnknown
         if kind != jkCsv:
-          sniffed = sniff(jf.path)
+          var opened = true
+          sniffed = sniff(jf.path, opened)
+          if not opened: raise newException(IOError, name & " cannot be read")
           kind = if sniffed == fkP1: jkP1
                  elif sniffed.isSurvey: jkSps
                  else: raise newException(IOError, name & " is not an SPS or SEG P1 file")
@@ -1161,12 +1165,19 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         return
       except IOError, OSError:
         # Only an individual survey read can be left out of a direct import.
-        if not direct or reading < 0 or selected.len == 1: raise
+        # The last file is left out too: raising would end the job before the
+        # import could take that file's older layer off the map.
+        if not direct or reading < 0: raise
         let path = files[reading].path
         let reason = getCurrentExceptionMsg()
         to.refuseLoad(ctx.id, path, reason)
         problems.add SurveyReadProblem(path: path, reason: reason)
         selected.delete(selected.find(reading))
+        if selected.len == 0:
+          clearCycleRoots()
+          to.post Msg(job: ctx.id, kind: mkJoining, planSession: session,
+            reusedAt: -1, unreadSurvey: problems)
+          return
         ctx.checkCancelled()
 
 proc applyJoin*(file: ptr SeismicFile; g, relations: ptr SurveyGeometry; replace,

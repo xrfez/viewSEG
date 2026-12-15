@@ -54,9 +54,15 @@
 ## for copying. Without failing an empty import in either mode, the report still
 ## said it succeeded. With a seismic file open, stopping at the first missing input
 ## also left land.r out of the project.
+## A mapped file the import cannot read (missing, unreadable, or not a survey file)
+## leaves the map, alone or beside readable files, in both modes; a reopen shows the
+## same map. Seen to fail with the older layer left in place: "the failed read left
+## the previous display".
 ## Removing the empty-line check in headAnd raised IndexDefect on the sample's last line.
 
 import std/[algorithm, assertions, os, sequtils, strutils, times]
+when defined(linux):
+  from std/posix import geteuid
 import parseSEG
 import viewSEG/core/[coords, filekinds, filelist, identity, inbox, project, spatial, surveystore]
 import viewSEG/core/state {.all.}
@@ -609,46 +615,124 @@ proc unlistedMap() =
     doAssert st.onMap(path).id != id, "an unlisted file was not read again: " & st.story
     st.shutdown()
 
-proc deletedMap(seismic, mixed: bool; missingLast = false) =
-  # A failed import leaves the previous display alone. Only successful files
-  # contribute to the import report and the project's copies.
+type ReadFail = enum rfMissing, rfUnread, rfOther
+
+when defined(linux) and defined(amd64):
+  type
+    CapHeader = object
+      version: uint32
+      pid: cint
+    CapBits = object
+      effective, permitted, inheritable: uint32
+  proc syscall(n: clong): clong {.importc, varargs, header: "<unistd.h>".}
+  proc holdDacRead(saved: var array[2, CapBits]): bool =
+    # Root reads a mode-000 file. Drop that bypass on this thread before the
+    # job threads start, so an unreadable file fails the import here too.
+    if geteuid() != 0: return false
+    var hdr = CapHeader(version: 0x20080522'u32, pid: 0)
+    if syscall(125, addr hdr, addr saved[0]) != 0: return false
+    var data = saved
+    data[0].effective = data[0].effective and not (1'u32 shl 1) and not (1'u32 shl 2)
+    result = syscall(126, addr hdr, addr data[0]) == 0
+  proc releaseDacRead(saved: array[2, CapBits]) =
+    var hdr = CapHeader(version: 0x20080522'u32, pid: 0)
+    var data = saved
+    discard syscall(126, addr hdr, addr data[0])
+else:
+  type CapBits = object
+  proc holdDacRead(saved: var array[2, CapBits]): bool = false
+  proc releaseDacRead(saved: array[2, CapBits]) = discard
+
+proc spoilFile(path: string; how: ReadFail) =
+  case how
+  of rfMissing: removeFile(path)
+  of rfUnread: setFilePermissions(path, {})
+  of rfOther: writeFile(path, "this is not a survey file\n")
+
+proc counts(st: AppState): tuple[s, r, x: int] =
+  for l in st.survey.layers:
+    if l.origin == loSurveyFile:
+      result.s += l.points[prSource].len
+      result.r += l.points[prReceiver].len
+      result.x += l.relationRuns
+
+proc reopenIdle(config, job: string): AppState =
+  result = start(config)
+  result.apply Command(kind: ckOpenProject, projectPath: job)
+  doAssert result.settle(result.inProject and result.projectOpening.len == 0 and
+    result.jobs.active.len == 0 and not result.surveyBusy), result.story
+
+proc leftOut(seismic: bool; beside: int; how: ReadFail; badLast = false) =
+  # A mapped file the import cannot read leaves the map. Readable files beside it
+  # are still imported. The map after the import matches a reopen.
   withFixtures fx:
     let field = fx.dir / "field"
     createDir(field)
     let path = canonical(field / "land.s")
     let other = canonical(field / "land.r")
+    let third = canonical(field / "land.x")
     copyFile(Land & ".s", path)
     copyFile(Land & ".r", other)
-    var st = newProject(fx.dir / "config", fx.dir / "Job", field)
-    st.listField(field, path)
-    st.loadMapped(path, 6, 0, 0)
-    if seismic: st.openShots()
-    let id = st.onMap(path).id
-    removeFile(path)
-    doAssert st.settle(st.fileList.find(path) < 0), st.story
-    var files = @[JoinFile(path: path, kind: jkSps)]
-    if mixed: files.add JoinFile(path: other, kind: jkSps)
-    if missingLast: files.reverse()
-    let serial = st.joinReport.serial
-    st.apply Command(kind: ckJoin, joinFile: if seismic: st.sessions[0].id else: NoSession,
-      joinFiles: files)
-    doAssert st.settle(st.joinReport.serial > serial and not st.importing and
-      not st.surveyBusy and st.jobs.active.len == 0), st.story
-    let report = st.joinReport.words.join(" ")
-    doAssert st.onMap(path).id == id, "the failed read changed the previous display"
-    doAssert not st.said("Survey imported (land.s") and not st.said("The survey (land.s"),
-      "the missing file was imported or copied: " & st.story
-    if mixed:
-      doAssert st.kept and st.project.doc.store.receivers == 96 and
-        st.project.doc.store.sources == 0, "the good file was not kept alone: " & st.story
-      doAssert st.onMap(other).receivers == 96 and "0 source points" in report and
-        "96 receiver points (land.r)" in report, report
-    else:
-      doAssert st.joinReport.outcome == joFailed, "the missing file did not fail: " & st.story
-      doAssert not st.project.doc.hasImport and not st.project.doc.hasStore, st.story
-    doAssert "land.s" in report and "there is no" in report, report
-    doAssert st.said("there is no") and not st.said("6 source points and"), st.story
-    st.shutdown()
+    copyFile(Land & ".x", third)
+    let config = fx.dir / "config"
+    let job = fx.dir / "Job"
+    var saved: array[2, CapBits]
+    let dropped = how == rfUnread and holdDacRead(saved)
+    try:
+      var st = newProject(config, job, field)
+      st.listField(field, path)
+      st.loadMapped(path, 6, 0, 0)
+      if seismic: st.openShots()
+      let id = st.onMap(path).id
+      spoilFile(path, how)
+      if how == rfMissing:
+        doAssert st.settle(st.fileList.find(path) < 0), st.story
+      else:
+        doAssert st.settle(st.jobs.active.len == 0), st.story
+      doAssert st.onMap(path).id == id, "the layer was gone before the import: " & st.story
+      var files = @[JoinFile(path: path, kind: jkSps)]
+      if beside >= 1: files.add JoinFile(path: other, kind: jkSps)
+      if beside >= 2: files.add JoinFile(path: third, kind: jkSps)
+      if badLast: files.reverse()
+      let serial = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: if seismic: st.sessions[0].id else: NoSession,
+        joinFiles: files)
+      doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+        not st.surveyBusy and st.jobs.active.len == 0), st.story
+      let report = st.joinReport.words.join(" ")
+      let why = case how
+        of rfMissing: "there is no"
+        of rfUnread: "cannot be read"
+        of rfOther: "not an SPS or SEG P1 file"
+      doAssert st.onMap(path).id == 0, "the failed read left the previous display: " & st.story
+      doAssert not st.said("Survey imported (land.s") and not st.said("The survey (land.s"),
+        "the unread file was imported or copied: " & st.story
+      doAssert "land.s" in report and why in report and
+        "earlier points are no longer shown" in report, report
+      doAssert st.said(why) and st.said("earlier points are no longer shown") and
+        not st.said("6 source points and"), st.story
+      if beside == 0:
+        doAssert st.joinReport.outcome == joFailed, "the unread file did not fail: " & st.story
+        doAssert not st.project.doc.hasImport and not st.project.doc.hasStore, st.story
+        doAssert st.counts == (0, 0, 0), "points stayed on the map: " & st.story
+      else:
+        doAssert st.settle(st.project.survey == srLoaded and not st.project.doc.hasImport and
+          st.jobs.active.len == 0), st.story
+        doAssert st.project.doc.store.sources == 0 and st.project.doc.store.receivers == 96,
+          "the good file was not kept alone: " & st.story
+        doAssert st.onMap(other).receivers == 96 and "0 source points" in report and
+          "96 receiver points" in report and "land.r" in report, report
+        if beside >= 2: doAssert st.onMap(third).relations == 12, st.story
+      let shown = st.counts
+      st.shutdown()
+      var again = if beside == 0: reopenIdle(config, job) else: reopen(config, job)
+      doAssert again.counts == shown, "reopen map " & $again.counts & " != " & $shown
+      doAssert again.onMap(path).id == 0, "reopen showed the unread file"
+      again.shutdown()
+    finally:
+      if how == rfUnread and fileExists(path):
+        setFilePermissions(path, {fpUserRead, fpUserWrite})
+      if dropped: releaseDacRead(saved)
 
 proc mapShowsTheRewrite() =
   let sps = readFile(Land & ".s")
@@ -675,9 +759,11 @@ proc main*() =
     return
   installSteps()
   for seismic in [false, true]:
-    deletedMap(seismic, mixed = true)
-    deletedMap(seismic, mixed = true, missingLast = true)
-    deletedMap(seismic, mixed = false)
+    for how in ReadFail:
+      leftOut(seismic, beside = 0, how)
+      leftOut(seismic, beside = 1, how)
+      leftOut(seismic, beside = 2, how)
+    leftOut(seismic, beside = 1, rfMissing, badLast = true)
   mapShowsTheRewrite()
   doAssert readSps(Land & ".s").points.len == 6 and readP1(Land & ".p1").files.len == 1
   let sps = readFile(Land & ".s")
