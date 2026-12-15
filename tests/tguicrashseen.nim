@@ -5,9 +5,9 @@
 ## end, then warnings are shown: the warning is the first row, the clipper submits
 ## it to measure its height, and it is scrolled out of the list. A normal return
 ## leaves the file `.crash`. Scrolling that row into the list, then returning,
-## renames it `.seen.crash`. A row that only partly overlaps the list counts: the
-## user can read it, and the toolkit's own test (`igIsItemVisible`) is any overlap
-## of the row just submitted. Messages closed leaves the file. A filter that hides
+## renames it `.seen.crash`. A row that overlaps the list at all counts: the
+## toolkit's own test (`igIsItemVisible`) is any overlap of the row just submitted,
+## a sliver of one or two pixels too. Messages closed leaves the file. A filter that hides
 ## warnings is covered by `tstartup`.
 ##
 ## Seen to fail: with `noteCrashDrawn` called for every submitted row, including the

@@ -294,7 +294,7 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
               e.loc.record)
           # The clipper submits row 0 to measure its height even when that row is
           # scrolled out of the list. A row counts only when its rectangle overlaps
-          # the list: the user can read a row that overlaps.
+          # the list at all (the toolkit's own visibility test: any overlap counts).
           if igIsItemVisible():
             noteCrashDrawn(e.text)
           marks.mark("messages.line " & text.replace("\n", " | "))
