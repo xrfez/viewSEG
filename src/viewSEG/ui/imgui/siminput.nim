@@ -6,7 +6,7 @@
 ## through these routines with the main window, and its frame loop calls
 ## `deliverInput`. The user's own input never passes here.
 
-import std/[monotimes, sequtils, times]
+import std/[monotimes, os, sequtils, strutils, times]
 import sdl3_nim
 import imguin/cimgui
 import ../../core/geometry
@@ -72,6 +72,14 @@ proc pointerSettled(ev: SDL_Event): bool =
   if reported != nil and (reported.Flags and ImGui_ViewportFlags_NoInputs.cint) != 0:
     return true # ignored by Dear ImGui, which then finds the window itself
   reported == viewportUnder(ImVec2_c(x: main.Pos.x + ev.button.x, y: main.Pos.y + ev.button.y))
+
+proc frameSleepMs*(): int =
+  ## `VIEWSEG_FRAME_SLEEP_MS`: a test slows each frame without loading the
+  ## CPU. Unset, or not a number: 0.
+  let v = getEnv("VIEWSEG_FRAME_SLEEP_MS")
+  if v.len == 0: return 0
+  try: parseInt(v)
+  except ValueError: 0
 
 proc deliverInput*(sim: var SimInput) =
   ## Hands the window the input a test queued, through one button change.

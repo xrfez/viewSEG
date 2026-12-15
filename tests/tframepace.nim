@@ -17,13 +17,13 @@
 ## the command just applied failed "command still needs drawing".
 ##
 ## Moving the off switch below the probes left SDL's invalid window error.
+## Without framepace the app used to fail to compile at the UI state import.
 ## Needs a display: the module sits with the window code.
 
 import std/[assertions, importutils, monotimes, times]
 import sdl3_nim
 import viewSEG/core/state
 import viewSEG/remote/control
-from viewSEG/ui/imgui/uievents import holdPace
 import viewSEG/ui/imgui/framepace {.all.}
 
 proc ask(idleMs: int; on = true): PaceAsk =

@@ -1,13 +1,15 @@
 ## How long the frame loop waits when nothing is changing.
 ##
-## `frameWait` is the decision, and it uses no toolkit: given what is live and
-## how long it has been quiet, how many milliseconds to wait before the next
-## frame. `holdFrame` does that wait, and any event ends it at once.
-## Removing this module and the one call that uses it puts the old loop back.
+## Delete this file to build the ordinary poll-and-draw loop. The app checks
+## for the file at compile time. The saved setting then has no effect. The
+## independent test delay lives in `siminput`. The two tests specific to
+## this module are `tframepace` and `tguiidledraw`.
 
-import std/[monotimes, os, strutils, times]
+import std/[monotimes, times]
 import sdl3_nim
 import imguin/cimgui
+import ../../core/state
+import ../../remote/control
 
 const
   IdleBeforeSlow* = 500 ## quiet for this long, in milliseconds, before drawing slows
@@ -15,8 +17,7 @@ const
   WakeSliceMs* = 16     ## how often a wait looks for mail and an agent command
 
 type
-  PaceAsk* = object
-    ## What `frameWait` is told. A flag set means that thing is live.
+  PaceAsk* = object  ## Activity and quiet time for the toolkit-free decision.
     settingOn*: bool ## the user has not switched idle drawing off
     driven*: bool    ## a test hook runs the frames
     asleep*: bool    ## minimized, hidden, or the start is still opening
@@ -31,15 +32,10 @@ type
     animation*: bool ## a control is active, or something on screen is moving
     idleMs*: int     ## milliseconds since the last activity
 
-  PaceClock* = object
-    ## When the last activity was. Not started until idle drawing is on.
+  PaceClock* = object ## Quiet interval for one run of the frame loop.
     last: MonoTime
     started: bool
-    redraw: bool # restart the quiet interval once the change has been drawn
-
-  LivePace* = object
-    ## What the toolkit says is live this moment.
-    popup*, tooltip*, drag*, textInput*, animation*: bool
+    redraw: bool      # restart the quiet interval once the change has been drawn
 
 func frameWait*(ask: PaceAsk): int =
   ## How long to wait before the next frame, in milliseconds. 0 draws at once.
@@ -50,11 +46,11 @@ func frameWait*(ask: PaceAsk): int =
   if ask.idleMs < IdleBeforeSlow: return 0
   IdleFrameMs
 
-proc note*(clock: var PaceClock; now: MonoTime) =
+proc note(clock: var PaceClock; now: MonoTime) =
   clock.last = now
   clock.started = true
 
-proc quietMs*(clock: PaceClock; now: MonoTime): int =
+proc quietMs(clock: PaceClock; now: MonoTime): int =
   if not clock.started: return 0
   int((now - clock.last).inMilliseconds)
 
@@ -72,8 +68,7 @@ proc paceMs*(clock: var PaceClock; ask: PaceAsk; now: MonoTime): int =
   a.idleMs = clock.quietMs(now)
   frameWait(a)
 
-proc eventsWaiting*(): bool =
-  ## SDL has queued an event for the next poll.
+proc eventsWaiting(): bool {.inline.} =
   SDL_HasEvents(SDL_EVENT_FIRST.uint32, SDL_EVENT_LAST.uint32)
 
 proc delivered*(clock: var PaceClock; changed = true) {.inline.} =
@@ -81,9 +76,9 @@ proc delivered*(clock: var PaceClock; changed = true) {.inline.} =
   ## poll or inbox drain. Start counting quiet time after this frame.
   clock.redraw = clock.redraw or changed
 
-proc holdFrame*(clock: var PaceClock; ms: int; wake: proc (): bool) =
-  ## Waits up to `ms` milliseconds without taking an event. Checks for other
-  ## work between short waits. Only the frame loop consumes events.
+proc holdFrame(clock: var PaceClock; ms: int; wake: proc (): bool) =
+  # Waits up to `ms` milliseconds without taking an event. Checks for other
+  # work between short waits. Only the frame loop consumes events.
   let start = getMonoTime()
   var left = ms
   while left > 0:
@@ -96,25 +91,37 @@ proc holdFrame*(clock: var PaceClock; ms: int; wake: proc (): bool) =
   # event. Finish that poll cycle without taking the event.
   discard SDL_PollEvent(nil)
 
-proc frameSleepMs*(): int =
-  ## `VIEWSEG_FRAME_SLEEP_MS`: a test slows each frame without loading the
-  ## CPU. Unset, or not a number: 0.
-  let v = getEnv("VIEWSEG_FRAME_SLEEP_MS")
-  if v.len == 0: return 0
-  try: parseInt(v)
-  except ValueError: 0
-
-proc livePace*(): LivePace =
-  ## What is live in the toolkit, or nothing when it has no context yet.
+proc readLive(ask: var PaceAsk) =
   if igGetCurrentContext() == nil: return
   let ctx = igGetCurrentContext()
   let io = igGetIO_Nil()
-  result.popup = igIsPopupOpen_Str(nil, ImGui_PopupFlags_AnyPopup.cint)
+  ask.popup = igIsPopupOpen_Str(nil, ImGui_PopupFlags_AnyPopup.cint)
   let style = igGetStyle()
   let delay = max(style.HoverDelayShort, style.HoverDelayNormal)
-  result.tooltip = delay > 0 and ctx.HoveredId != 0 and ctx.HoveredIdTimer > 0 and
+  ask.tooltip = delay > 0 and ctx.HoveredId != 0 and ctx.HoveredIdTimer > 0 and
     ctx.HoveredIdTimer < delay
-  result.drag = igIsMouseDragging(0, -1'f32) or igGetDragDropPayload() != nil or
+  ask.drag = igIsMouseDragging(0, -1'f32) or igGetDragDropPayload() != nil or
     ctx.MovingWindow != nil or igIsAnyMouseDown()
-  result.textInput = io.WantTextInput
-  result.animation = igIsAnyItemActive() or io.WantTextInput
+  ask.textInput = io.WantTextInput
+  ask.animation = igIsAnyItemActive() or io.WantTextInput
+
+proc holdPace*(clock: var PaceClock; core: var AppState; agent: var AgentControl;
+    window: ptr SDL_Window; driven: bool) =
+  ## Waits before the next frame when nothing is changing, unless `driven`
+  ## (a test hook runs the frames). A minimized or hidden window is left to
+  ## the loop's own short delay. Off skips all window and queue probes.
+  if not core.settings.idleDraw or driven:
+    clock = PaceClock()
+    return
+  let flags = SDL_GetWindowFlags(window)
+  let asleep = (flags and (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0
+  var ask = PaceAsk(settingOn: true, asleep: asleep,
+    event: eventsWaiting(), job: core.jobBusy, mail: core.mailWaiting,
+    agent: agent.callsWaiting)
+  ask.readLive()
+  let ms = clock.paceMs(ask, getMonoTime())
+  if ms <= 0: return
+  let state = addr core
+  let control = addr agent
+  clock.holdFrame(ms, proc (): bool =
+    state[].mailWaiting or control[].callsWaiting or state[].jobBusy)

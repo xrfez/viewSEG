@@ -64,6 +64,8 @@ import agentshot, chrome, dpi, filelist, frames, genpreview, headerswindow, join
   references, reopendialog, shell, spectrumwindow, style, tracepanel, windows
 import dropzone, layoutflow, lookstate, mainwindow, siminput, startup, trayflow
 import uistate, uievents, uicontent
+const HasFramePace = fileExists(currentSourcePath().parentDir / "framepace.nim")
+when HasFramePace: import framepace
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
@@ -73,7 +75,6 @@ export failureLogName, StartupStep, StartupFailure, FailureHook, failureText,
 export SimKey, SimMod, DialogHook
 export ThemeChoice, theme, messages, ImguiCheck, tracepanel, mapwindow, AppWindow, DialogKind,
   SpectraUi, readoutOf
-
 
 type
   FrameInfo* = object
@@ -169,7 +170,8 @@ type
       ## again in the chosen project (`core/app/relaunch`); the program sets it, tests
       ## choose (without it the project changes inside the window). A quit asked by the
       ## frame in which the new start is asked for wins: the program does not start again
-    keepPace*: bool ## a test of idle drawing sets this so a hook does not turn the wait off
+    when HasFramePace:
+      keepPace*: bool ## keep the real wait under a frame hook
     simulate: set[StartupStep] ## tests: these steps fail without being tried
 
 proc readPixel*(frame: FrameInfo; x, y: int): Rgba =
@@ -1003,27 +1005,29 @@ proc run*(opts = RunOptions()): int =
   ui.core.relaunchOnProjectChange(opts.relaunch)
   ui.core.askBeforeLeaving(true)
   let (awake, asleep) = (frontendOf(addr ui, false), frontendOf(addr ui, true))
-  var awaitingStart = opts.persist or opts.project.isSome or opts.openPaths.len > 0
-  var openingStart = opts.persist
-  var startupFailure = none(string)
-  var startPaths = opts.openPaths
-  var droppingAtStart = false
   var
+    awaitingStart = opts.persist or opts.project.isSome or opts.openPaths.len > 0
+    openingStart = opts.persist
+    startupFailure = none(string)
+    startPaths = opts.openPaths
+    droppingAtStart = false
     frame = 0
     event: SDL_Event
     startsAgain = false # the loop ended for a project change alone
   let frameSleep = frameSleepMs()
-  let hooks = (opts.onFrame != nil or opts.maxFrames > 0) and not opts.keepPace
+  when HasFramePace:
+    var pace: PaceClock
+    let driven = (opts.onFrame != nil or opts.maxFrames > 0) and not opts.keepPace
   while ui.running:
     if frameSleep > 0: sleep frameSleep
     ui.sim.deliverInput()
-    if not openingStart: ui.pace.holdPace(ui.core, ui.agent, window, hooks)
+    when HasFramePace: pace.holdPace(ui.core, ui.agent, window, driven or openingStart)
     when FrameWatchdogOn:
       ui.dog.beginFrame()
     ui.mark "events"
     while SDL_PollEvent(addr event):
       discard ImGui_ImplSDL3_ProcessEvent(addr event)
-      ui.pace.delivered()
+      when HasFramePace: pace.delivered()
       noteSdlEvent(event.type_field)
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
       if event.type_field == SDL_EVENT_QUIT.uint32:
@@ -1067,12 +1071,13 @@ proc run*(opts = RunOptions()): int =
       ui.core.openStartupProject(opts.project, opts.projectBy, startPaths)
       awaitingStart = false
     for ev in pollShellEvents():
-      ui.pace.delivered()
+      when HasFramePace: pace.delivered()
       ui.onShellEvent(ev)
     if stopAsked.load and not ui.quitAsking: ui.requestQuit()
     if frame > 0: ui.tray.followTray(ui.window, ui.core) # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
-    ui.pace.delivered(ui.core.drainInbox())
+    let received = ui.core.drainInbox()
+    when HasFramePace: pace.delivered(received)
     ui.project.pollGridFolders(ui.core)
     ui.map.pollGridFolders(ui.core)
     ui.files.pollGridFolders(ui.core)
@@ -1095,16 +1100,13 @@ proc run*(opts = RunOptions()): int =
       ImGui_Impl_OpenGL3_NewFrame()
       ImGui_ImplSDL3_NewFrame()
       igNewFrame()
-      # The program was made with a typed number taking effect as it is typed (Dear ImGui 1.92.9
-      # turned that off: a number is then written back only when its box is left), so every
-      # number box has it back, from this one place.
+      # Restore live number edits for every box (off by default since Dear ImGui 1.92.9).
       igPushItemFlag(ImGui_ItemFlags_LiveEditOnInputScalar.cint, true)
       let actions = ui.drawUi()
       igPopItemFlag()
       ui.mark "render"
       igRender()
-      for c in newImguiChecks():
-        ui.say(c.describe, mlError)
+      for c in newImguiChecks(): ui.say(c.describe, mlError)
 
       var w, h: cint
       discard SDL_GetWindowSizeInPixels(window, addr w, addr h)
@@ -1122,11 +1124,10 @@ proc run*(opts = RunOptions()): int =
       ui.mark "viewports"
       if (io.ConfigFlags and ImGui_ConfigFlags_ViewportsEnable.cint) != 0:
         # Viewport windows switch the GL context; restore the main one.
-        let (backupWindow, backupContext) = (SDL_GL_GetCurrentWindow(),
-          SDL_GL_GetCurrentContext())
+        let (win, ctx) = (SDL_GL_GetCurrentWindow(), SDL_GL_GetCurrentContext())
         igUpdatePlatformWindows()
         igRenderPlatformWindowsDefault(nil, nil)
-        discard SDL_GL_MakeCurrent(backupWindow, backupContext)
+        discard SDL_GL_MakeCurrent(win, ctx)
       ui.mark("swap", idle = true) # waits for the display under vsync
       discard SDL_GL_SwapWindow(window)
       # Actions change fonts and styles, which ImGui allows only between frames.
@@ -1144,8 +1145,7 @@ proc run*(opts = RunOptions()): int =
       ui.look.applyPicked(ui.core)
 
       inc frame
-      if opts.maxFrames > 0 and frame >= opts.maxFrames:
-        ui.running = false
+      if opts.maxFrames > 0 and frame >= opts.maxFrames: ui.running = false
     when FrameWatchdogOn:
       let slow = ui.dog.endFrame()
       if slow.isSome:

@@ -3,7 +3,7 @@
 ## routine takes the frontend's `Ui` and turns the event into a command, a dialog or a
 ## change in one of its window states.
 
-import std/[math, monotimes, os]
+import std/[math, os]
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import ../../core/state
@@ -14,31 +14,7 @@ import aboutbox, agentshot, clearjobcounts, clearshotlog, clearsurvey, cutgather
   projectdbswindow, projectwindow, qualitywindow, references, reopendialog, settingswindow, shell,
   shortcutswindow, shotlogwindow, vibfolderwindow, windows
 import layoutflow, lookstate, trayflow
-import framepace, uistate
-
-export framepace.frameSleepMs, framepace.delivered
-
-proc holdPace*(clock: var PaceClock; core: var AppState; agent: var AgentControl;
-    window: ptr SDL_Window; driven: bool) =
-  ## Waits before the next frame when nothing is changing, unless `driven`
-  ## (a test hook runs the frames). A minimized or hidden window is left to
-  ## the loop's own short delay. Off skips all window and queue probes.
-  if not core.settings.idleDraw or driven:
-    clock = PaceClock()
-    return
-  let flags = SDL_GetWindowFlags(window)
-  let asleep = (flags and (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0
-  let live = livePace()
-  let ask = PaceAsk(settingOn: true, asleep: asleep,
-    event: eventsWaiting(), job: core.jobBusy, mail: core.mailWaiting,
-    agent: agent.callsWaiting, popup: live.popup, tooltip: live.tooltip,
-    drag: live.drag, textInput: live.textInput, animation: live.animation)
-  let ms = clock.paceMs(ask, getMonoTime())
-  if ms <= 0: return
-  let state = addr core
-  let control = addr agent
-  clock.holdFrame(ms, proc (): bool =
-    state[].mailWaiting or control[].callsWaiting or state[].jobBusy)
+import uistate
 
 proc toggleAgent*(ui: var Ui) =
   ## Turns agent control on or off, as Tools > Agent control does. The
