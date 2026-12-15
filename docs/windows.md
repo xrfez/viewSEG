@@ -245,6 +245,18 @@ for the fault. The faulting thread writes its line, then only wakes that thread
 and waits for it, for at most 30 seconds; if the dump cannot be written by then
 (the fault holds a lock the dump needs), the program ends without it.
 
+To report such an end, send the three files of that run from the logs folder:
+the `.crash` and the `.dmp` that the warning names and the session log `.log` of
+the same name (a `.seen.crash` once the warning has been shown). The dump holds
+the stacks of the program's own threads, so it can hold bits of paths and data
+that were on them; it holds no file contents beyond that. Measured under Wine
+8.0 with the test program (a few threads): about 1.3 MB, of which about 1 MB is
+the stack of the thread that writes the dump, which Windows' `dbghelp` is told to
+leave out; 0.3 MB for an `abort`. A stack overflow's dump holds the overflowed
+stack, up to the 16 MB the program reserves for its main thread. The program
+itself, with its job and reader threads, was not measured; each thread adds its
+used stack, usually a few kilobytes.
+
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
 Messages entries throughout the run. The disk thread flushes each batch. A new
 failed Dear ImGui check is also appended and flushed at once, without a time, so it
