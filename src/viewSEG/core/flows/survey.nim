@@ -790,11 +790,11 @@ proc keepFailed*(state: var AppState; why: string) =
   let imported = p.doc.hasImport
   let sentence = "The survey could not be kept in the project " & p.doc.name & ": " & why &
     (if imported and not p.doc.hasStore: ". Import the survey again." else: ".")
+  state.log.add(sevError, "project", sentence) # (before the sentences it leads to)
   if imported:
     state.survey.joinReports.addImportWord(sentence)
     state.recoverImport()
-  state.log.add(sevError, "project", sentence)
-  if not imported: state.reportUnread() # (a remake of the store: no restore follows)
+  else: state.reportUnread() # (a remake of the store: no restore follows)
 
 proc markImporting*(state: var AppState; files: seq[JoinFile])
   ## Writes the import to the project document at once (its files, as

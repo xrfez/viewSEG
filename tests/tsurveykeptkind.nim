@@ -68,7 +68,9 @@
 ## A keep that fails ends the import's report with its failure, as Messages does; a failed
 ## first keep leaves no survey (failed, nothing on the map) and says to import the survey
 ## again. Seen to fail without the report's word: "failed.len == 1"; without the words to
-## import again: "("Import the survey again." in failed[0]) == firstKeep".
+## import again: "("Import the survey again." in failed[0]) == firstKeep". Messages
+## says the failure before the closing sentence it leads to; seen to fail with the failure
+## logged after `recoverImport`: "closed before its cause".
 ## A restore after the keep that fails twice (survey.bin damaged, then the store made
 ## again from the copies damaged too, or its keep finding no copy of land.s) still closes
 ## land.s in one sentence, and a later restore adds none. Seen to fail without
@@ -737,6 +739,11 @@ proc checkUnread(st: AppState; path: string; logged: int; stage: string) =
         doAssert line == sentence or "Cannot load " & path in line or
           line.startsWith("Importing the survey") or "It replaces " & name in line, why
 
+func closes(line, name: string): bool =
+  ## Whether `line` is the sentence that ends what is said of the unread file `name`.
+  line == "Nothing from " & name & " is shown." or
+    line.startsWith("The project's kept copy of " & name & " is shown with ")
+
 type Companion = enum
   cpReceiver, cpSource, cpNarrow, cpFail
 
@@ -830,6 +837,11 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
         doAssert st.counts.s == (if firstKeep: 0 else: 6), stage & ": " & st.story
         if firstKeep:
           doAssert st.project.survey == srFailed and st.counts.r == 0, stage & ": " & st.story
+        var failedAt, closedAt = -1
+        for k in logged ..< st.log.len:
+          if st.log[k].text == failed[0]: failedAt = k
+          elif st.log[k].text.closes("land.s"): closedAt = k
+        doAssert failedAt in 0 ..< closedAt, stage & ": closed before its cause: " & st.story
       elif sources:
         let kept = companion == cpNarrow and imported
         doAssert st.counts.s == 2 and st.counts.r == (if kept: 96 else: 0)
@@ -985,11 +997,6 @@ proc refusedAfterUnread(imported: bool) =
     var again = if stored: reopen(config, job) else: reopenIdle(config, job)
     doAssert again.counts == shown, stage & ": reopen map " & $again.counts & " != " & $shown
     again.shutdown()
-
-func closes(line, name: string): bool =
-  ## Whether `line` is the sentence that ends what is said of the unread file `name`.
-  line == "Nothing from " & name & " is shown." or
-    line.startsWith("The project's kept copy of " & name & " is shown with ")
 
 proc restoreFails(seismic, keepFails: bool) =
   # land.s kept, deleted, then imported again beside land.r. The restore after the keep
