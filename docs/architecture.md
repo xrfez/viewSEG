@@ -236,8 +236,9 @@ opened, shown, followed, closed and answered (`openSpectrum` to `takeSpectrum`);
 follows the main panel (`followLive`). It also holds the analysis windows' reads (`plots`,
 `findPlot`, `plotsWaiting`) and their file reference and vibrator words (`hasFileReference`,
 `vibReferencePlace`, `vibRefWords`, `vibratorOf`, `vibProfileOf`), a window asked of the
-analysis reader (`askPlot`), and a vibrator plot's roles and weights (`codeRoles`,
-`vibWeights`, `vibRolesLine`). `core/state` imports it as
+analysis reader (`askPlot`), a vibrator plot's roles and weights (`codeRoles`,
+`vibWeights`, `vibRolesLine`), and a window opened and shown (`plotsCanOpen`, `openPlot`,
+`showPlot`). `core/state` imports it as
 `flowPlots` and passes on only the names a window, remote or view already named: `panel`,
 `session` and those reads, words, roles and weights.
 

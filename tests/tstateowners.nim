@@ -175,8 +175,6 @@ const
     ("drainInbox", 252)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong = [
-    ("core/stateplots.nim", "openPlot", 120),
-    ("core/stateplots.nim", "showPlot", 185),
     ("core/stateplots.nim", "repick", 88)]
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
@@ -191,7 +189,9 @@ const
     ("core/flows/plots.nim", "openSpectrum", 68),
     ("core/flows/plots.nim", "refreshAround", 67),
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
-    ("core/flows/plots.nim", "askPlot", 120)]
+    ("core/flows/plots.nim", "askPlot", 120),
+    ("core/flows/plots.nim", "openPlot", 120),
+    ("core/flows/plots.nim", "showPlot", 185)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",
