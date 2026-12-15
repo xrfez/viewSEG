@@ -146,7 +146,9 @@ The index document (the entries as text of the program's document format, and ba
 `core/analysis.nim` holds the signal-analysis computations and the window's setting ranges
 and names. The plot model (the views, the settings, the vibrator roles and polarity choices,
 and the result a computation fills) is in `core/analysis/plotmodel.nim`; `core/analysis`
-re-exports every name there by list, so every importer names what it named before.
+re-exports every name there by list, so every importer names what it named before. The
+setting ranges and `settingProblem` (a set of settings judged against them) are in
+`core/analysis/plotranges.nim`, above `plotmodel`; `core/analysis` re-exports them too.
 
 `core/flows/` holds the writers that several parts of `core/state` share or that tie parts of
 the state together. A flow imports `core/appstate`, the reads, `core/app` and the modules
