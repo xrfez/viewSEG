@@ -1028,8 +1028,8 @@ every door asks for the same columns: standard columns, the record letter in col
 and no fixed header count. The kind differs by stage: a map load and an import's read tell
 it from the file's first bytes; a project's copy (keep, update, the store made again, a
 resumed copy) is read as the kind the import told and recorded (`SurveyCopy.kind`), and
-`writeStore` refuses a copy whose first bytes tell the other kind; the O file's header and
-picked H records are read as SPS. A job
+`writeStore` refuses a copy whose first bytes tell the other kind or that holds no recognised
+survey records. The O file's header and picked H records are read as SPS. A job
 names the kind and its stage (`forMap`, `forCopy`, `forHead`), which sets only
 what is kept: a map, join or O file header omits raw records and numeric names, a join
 reusing mapped relations reads its header without raw records, and a project copy keeps
@@ -1709,9 +1709,9 @@ The UI thread only hands text over.
   the restore worker, then the database write completes the operation. Close, quit and project
   switch wait for active survey work without a deadline.
   Each fill replaces its supplied R or S preplot independently in the same transaction
-  as the receiver results and template counts. A supplied empty R or S
-  clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both preplots in
-  place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
+  as the receiver results and template counts. A supplied R or S with just its SPS revision
+  header clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both
+  preplots in place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
   use the database's exclusive job resource. A partial fill preserves previously stored
   kinds it omits.
   Importing a shot log into a writable project with an id merges it into `job_source` by

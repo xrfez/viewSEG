@@ -174,7 +174,7 @@ proc relationsBlock(w: var Writer; rel: openArray[SpsRelation]) =
     w.buf.raw int32(r.rcvIndex)
   w.flushBlock(bkRelations, rel.len)
 
-proc p1Block(w: var Writer; lf: PLogicalFile) =
+proc p1Block(w: var Writer; lf: PLogicalFile): int =
   w.buf.raw uint8(ord(lf.format))
   var n = 0
   for r in lf.records:
@@ -190,6 +190,7 @@ proc p1Block(w: var Writer; lf: PLogicalFile) =
       w.buf.raw r.northing
       w.buf.raw r.depthOrElevation
   w.flushBlock(bkP1, n)
+  result = n
 
 proc fileHeadBlock(w: var Writer; text: string) =
   ## The first `HeadBytes` of a P1 file's text, so a later open can read its datum
@@ -315,8 +316,10 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[Sur
   ## and relation counts, size and hash. Each copy is read as the kind it is kept
   ## as (`SurveyCopy.kind`, told from its bytes at the import). Raises `IOError`
   ## when a copy cannot be read, when its first bytes tell another kind than
-  ## that (SEG P1 for SPS, or SPS for SEG P1), or the store not written,
-  ## `JobCancelledError` at a cancel. Worker-only. A copy is read from
+  ## that (SEG P1 for SPS, or SPS for SEG P1), when it has no recognised
+  ## survey record, or when the store cannot be written. An SPS revision
+  ## header alone can clear a station table. Cancellation raises
+  ## `JobCancelledError`. Worker-only. A copy is read from
   ## `sources[i]` when that names one (a copy not yet in place), else from
   ## its place in the project. With `commitJob`, a cancel is honored until
   ## the store is ready to be published, then the caller can install the copies.
@@ -351,6 +354,7 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[Sur
       var sf = StoredFile(copy: c.copy, name: fin.extractFilename, kind: c.kind, fileKind: fk,
         role: c.role, size: info.size, modified: info.lastWriteTime)
       ctx.setPhase "keeping " & sf.name
+      var recognised = c.kind == jkCsv
       case c.kind
       of jkSps:
         var started = false
@@ -359,6 +363,11 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[Sur
         var res = addr result
         let selected = c.onlyKinds
         eachSpsChunk(reads[i].withPath(src), ctx, done, total, proc (part: SpsFile) =
+          # Check the input before filtering out superseded kinds. A record
+          # letter alone can make the parser return a point for ordinary text.
+          recognised = recognised or part.revisionDeclared or
+            (fk in SpsKinds and (part.points.len > 0 or part.relations.len > 0 or
+            part.headers.len >= 3))
           if not started:
             started = true
             pw[].fileBlock(sf, domain, part.revision)
@@ -379,14 +388,19 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[Sur
         w.fileHeadBlock(text)
         for lf in pf.files:
           w.p1AnglesBlock(lf)
-          w.p1Block(lf)
-          if lf.format == pfP1: result.sources += lf.records.len
+          let count = w.p1Block(lf)
+          if lf.format == pfP1:
+            recognised = recognised or count > 0
+            result.sources += lf.records.len
       of jkCsv:
         let text = readText(src, 64 * 1024 * 1024)
         done += text.len
         w.fileBlock(sf, rdSource, sps21)
         w.buf.str text
         w.flushBlock(bkCsv, 1)
+      if not recognised:
+        raise newException(IOError, sf.name &
+          " no longer holds survey records: the project keeps what it had")
       if not ctx.progress(done, max(total, done)):
         raise newException(JobCancelledError, "cancelled")
     w.flushBlock(bkEnd, 0)

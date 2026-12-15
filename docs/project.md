@@ -159,7 +159,8 @@ Opening a project restores its survey for the map and leaves its database rows a
 A new or missing database starts with empty tables. Import the files again to fill them.
 Update writes the tables for changed files only. The tables for unchanged files stay as
 they are, including when empty. Each supplied R or S file replaces its preplot independently.
-An empty station file, or one holding only its header, clears its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
+An SPS station file with just its revision header clears its table. An omitted kind keeps
+its positions. SEG P1 leaves both preplots in place.
 An SPS or CSV import keeps the accepted copies of omitted SPS kinds and CSV roles.
 For example, importing one SPS file containing S and X keeps the project's separate R copy.
 Importing S later replaces only the S records. The project keeps the earlier mixed file for
@@ -169,7 +170,9 @@ A survey file is kept as SEG P1 or SPS as the import read it from its bytes, wha
 (a P1 file named `.s` is kept as P1), and `project.nif` records that kind. Opening the project,
 rebuilding `survey.bin`, Update and an import taken up again read the copy as that kind. A copy
 or an updated original whose bytes are the other kind is refused with a message naming both
-kinds; it is never read as an empty file.
+kinds. If a file holds no recognised survey record, Update or a rebuild stops before replacing
+any copy or the store. Messages names the file. For example, if a P1 original has been cut
+short and contains only its header, the project keeps the previous survey.
 Import survey, Update survey, Clear survey and opening a survey file on the map share
 one active operation. One Open can name
 several survey files. A second

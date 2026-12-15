@@ -20,8 +20,11 @@
 ## project keeps it as SPS"; with that and the kind check in `writeStore` both removed (the
 ## code before), "renamed.s was kept as SPS (imported)" (its store held no source); with
 ## the check alone removed, "the original of the other kind was not refused".
+## All six orders of R, S and X keep every file, including an X imported first.
+## Without the record check a fragment replaced the good copy and an empty copy
+## rebuilt a survey with no points.
 
-import std/[os, sequtils, strutils]
+import std/[assertions, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[coords, project, state]
 import utils/[fixtures, steps, waiting]
@@ -81,7 +84,89 @@ proc expectSix(st: AppState; c: Case; stage: string) =
   doAssert st.mapPoints == 6, c.name & ": " & $st.mapPoints & " points on the map (" & stage &
     "): " & st.story
 
+proc openShots(st: var AppState) =
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land.parentDir / "shots.sgy")
+  doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
+
+proc refuseLoss(c: Case; seismic: bool) =
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    let original = field / c.name
+    writeFile(original, c.text)
+    let job = fx.dir / "Job"
+    let copy = job / "survey" / "files" / c.name
+    let store = job / "survey" / "survey.bin"
+    let warning = c.name & " no longer holds survey records: the project keeps what it had"
+    block imported:
+      var st = newProject(config, job, field)
+      if seismic: st.openShots()
+      st.importIt(original, c, if seismic: st.sessions[0].id else: NoSession)
+      doAssert st.settle(st.kept), st.story
+      st.shutdown()
+    let before = readFile(store)
+    for text in [c.text.substr(0, 9), "", "Some text without survey data\n"]:
+      rewriteFile(original, text)
+      var st = reopen(config, job)
+      if seismic: st.openShots()
+      doAssert st.settle(st.project.originals.len == 1 and
+        st.project.originals[0].state == osChanged), st.story
+      st.apply Command(kind: ckUpdateSurvey)
+      doAssert st.settle(st.jobs.active.len == 0 and st.project.survey != srKeeping), st.story
+      doAssert readFile(copy) == c.text, "Update replaced the good copy"
+      doAssert readFile(store) == before, "Update replaced the good store"
+      doAssert st.log.countIt(warning in it.text) == 1, st.story
+      st.expectSix(c, "refused Update")
+      st.shutdown()
+    rewriteFile(copy, "")
+    removeFile(store)
+    var st = start(config)
+    let phase = "keeping " & c.name
+    if seismic: holdStep(phase)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    if seismic:
+      try:
+        doAssert st.settle(st.inProject and inStep(phase).len == 1), st.story
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land.parentDir / "shots.sgy")
+        doAssert st.settle(st.sessions.len == 1), st.story
+      finally:
+        releaseStep(phase)
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and
+      st.project.survey in {srFailed, srLoaded}), st.story
+    doAssert st.project.survey == srFailed, "empty copy opened as ready"
+    doAssert st.log.countIt(warning in it.text) == 1, st.story
+    doAssert not fileExists(store) and readFile(copy) == "", st.story
+    st.shutdown()
+
+proc keepSps(order: string; seismic: bool) =
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let job = fx.dir / "Job"
+    var st = newProject(config, job, absolutePath(Land.parentDir))
+    if seismic: st.openShots()
+    let session = if seismic: st.sessions[0].id else: NoSession
+    var supplied: set[char] = {}
+    for kind in order:
+      let path = absolutePath(Land & "." & kind)
+      let serial = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: session,
+        joinFiles: @[JoinFile(path: path, kind: jkSps)])
+      doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+        st.jobs.active.len == 0), st.story
+      supplied.incl kind
+      let store = st.project.doc.store
+      doAssert st.project.survey == srLoaded, order & ": " & st.story
+      doAssert store.sources == (if 's' in supplied: 6 else: 0), order & ": " & st.story
+      doAssert store.receivers == (if 'r' in supplied: 96 else: 0), order & ": " & st.story
+      doAssert store.relations == (if 'x' in supplied: 12 else: 0), order & ": " & st.story
+    st.shutdown()
+    var again = reopen(config, job)
+    doAssert again.mapPoints == 102 and again.project.doc.store.relations == 12, again.story
+    again.shutdown()
+
 proc main*() =
+  ## Exercises import, Update and recovery with both survey formats.
   when not HaveCoords:
     echo "tsurveykeptkind: no coordinate library; not run"
     return
@@ -92,7 +177,12 @@ proc main*() =
   let cases = [
     Case(name: "renamed.s", guess: jkSps, told: jkP1, text: p1, other: sps),
     Case(name: "shots.p1", guess: jkP1, told: jkSps, text: sps, other: p1)]
+  for order in ["rsx", "rxs", "srx", "sxr", "xrs", "xsr"]:
+    for seismic in [false, true]:
+      keepSps(order, seismic)
   for c in cases:
+    for seismic in [false, true]:
+      refuseLoss(c, seismic)
     block kept:
       withFixtures fx:
         let config = fx.dir / "config"
@@ -203,8 +293,7 @@ proc main*() =
         writeFile(original, c.text)
         let job = fx.dir / "Job"
         var st = newProject(config, job, field)
-        st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land.parentDir / "shots.sgy")
-        doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
+        st.openShots()
         st.importIt(original, c, st.sessions[0].id)
         doAssert st.settle(st.kept), "not kept with a seismic file open: " & st.story
         st.expectSix(c, "imported with a seismic file open")
