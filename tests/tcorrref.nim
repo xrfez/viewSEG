@@ -541,7 +541,8 @@ proc main*() =
       "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
       "ui/imgui/refoutput.nim", "ui/imgui/refstore.nim", "ui/imgui/refarchive.nim",
       "ui/imgui/refgenerate.nim",
-      "ui/imgui/plotwindows.nim", "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim",
+      "ui/imgui/plotwindows.nim", "ui/imgui/vibsettings.nim", "ui/imgui/plotfilters.nim",
+      "ui/imgui/auxmarkmenu.nim",
       "ui/imgui/menus.nim"]
     for folder in ["reads", "flows", "references", "analysis"]:
       for path in walkDirRec(root / "src/viewSEG" / "core" / folder):

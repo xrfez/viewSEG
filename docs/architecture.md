@@ -538,7 +538,10 @@ state of its own (`PlotGearUi`); `tracestrip` opens and places it.
 The analysis windows (New plot) are `ui/imgui/plotwindows`. What one asks its caller for
 (`PlotWindowsOutput`), the Freeze sentence, a window's mark, and the number boxes, limit
 boxes and popover placement the windows share, live in `ui/imgui/plotoutput`. `plotwindows`
-re-exports `PlotWindowsOutput`, `PlotFreeze` and `markName`.
+re-exports `PlotWindowsOutput`, `PlotFreeze` and `markName`. A vibrator window's roles
+table, settings wheel and the findings those hold live in `ui/imgui/vibsettings`
+(`VibSettingsUi`, private fields). `plotwindows` holds that state as one field and does
+not re-export it.
 
 ## Signature files
 
