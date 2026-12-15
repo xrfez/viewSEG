@@ -421,7 +421,7 @@ func stationCommand(st: AppState; k, under: int): Command =
 
 proc editKeys*(st: AppState; k, under: int; res: var PanelOutput) =
   ## The trace operations' keys when a trace is under the pointer (`under >= 0`;
-  ## a menu click can leave the focus elsewhere):
+  ## focus is not needed: a menu click can leave it elsewhere):
   ## `R` reverses the polarity of the trace under the pointer (or of the
   ## selection that holds it) or puts it back, `K` kills or restores it,
   ## `E` excludes it from the plot's filters or puts it back,

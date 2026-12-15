@@ -1,5 +1,5 @@
-## The trace menu keeps its explicit defaults for construction, zero initialization,
-## and sequence growth.
+## The trace menu keeps its explicit defaults when a panel is constructed and when a
+## sequence of panels grows; a plain `var x: TracePanelUi` is zero-filled and keeps none.
 ##
 ## Seen to fail: removing menuUnder's -1 default made the first and seq-grown values 0.
 
