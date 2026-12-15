@@ -1,12 +1,16 @@
 ## Survey text read with the options of each file. Dropping the picked ranges, repeating
 ## the header on later chunks, accepting unknown data, a stage that drops a door's
-## choices or ignoring a cancel breaks a check.
+## choices or ignoring a cancel breaks a check. A chunk reader that builds its own
+## description, or gives the header rows to every chunk, fails `chunkReaders`: seen
+## with eachSpsChunk reading `initSurveyFileSpec(path).forCopy(fkSps)`, readSurveyFile
+## reading `initSurveyFileSpec(path)`, and afterFirstChunk keeping `headerLines`.
 
-import std/[assertions, options]
+import std/[assertions, options, os]
 import parseSEG
-import viewSEG/core/[crsdef, filekinds, jobs, survey, surveyread]
+import viewSEG/core/[crsdef, filekinds, inbox, jobs, survey, surveyjobs, surveyread,
+  surveystore]
 import viewSEG/core/app/surveyrequest
-import utils/waiting
+import utils/[fixtures, waiting]
 
 func point(kind: SpsPointKind): SpsPoint =
   result = initSpsPoint(kind)
@@ -29,6 +33,19 @@ proc cancelRead(ctx: JobContext) {.gcsafe.} =
     ctx.surveyProgress(text.len, text.len * 3)
     doAssert waitUntil(ctx.cancelled)
     ctx.surveyProgress(text.len * 2, text.len * 3)
+
+proc writeChunked(path: string; rows: int) =
+  ## Three header rows, then `rows` receivers whose column 1 holds an H: told from its
+  ## first bytes as receivers by the name, as a file of header records only is.
+  var text = "H00 SPS format version num.     SPS V2.1;\n" &
+    "H01 Description of survey area  North field;\nH26 one more header row\n"
+  for i in 1 .. rows:
+    var p = point(pkReceiver)
+    p.point = float64(i)
+    var row = encodeSps(p, sps21)
+    row[0] = 'H'
+    text.add row & "\n"
+  writeFile(path, text)
 
 proc main*() =
   block policies:
@@ -116,6 +133,39 @@ proc main*() =
     let spec = initSurveyFileSpec("notes", surveyKind(text, "notes", true))
     doAssertRaises(IOError):
       discard spec.readSurvey(text)
+
+  block chunkReaders:
+    withFixtures fx:
+      const Rows = 120_000
+      let path = fx.dir / "north.r"
+      writeChunked(path, Rows)
+      doAssert getFileSize(path) > 2 * SurveyChunk
+      let door = initSurveyFileSpec(path, fkUnknown,
+        SpsOptions(headerLines: 3, readAs: sraReceivers))
+      var points, heads: seq[int] = @[]
+      var layer: SurveyLayer
+      let (pp, ph, pl) = (addr points, addr heads, addr layer)
+      let box = initInbox()
+      let poster = box.poster
+      let jobs = initJobs()
+      let id = jobs.submit(JobSpec(title: "Read in chunks"), proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}:
+          var done = 0'i64
+          eachSpsChunk(door, ctx, done, getFileSize(door.path), proc (part: SpsFile) =
+            pp[].add part.points.len
+            ph[].add part.headers.len + part.others.len)
+          pl[] = readSurveyFile(door, ctx, poster))
+      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+      doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
+      doAssert points.len >= 3 and heads[0] == 3, "copy reader: header rows"
+      var stations = 0
+      for i, n in points:
+        stations += n
+        if i > 0: doAssert heads[i] == 0, "copy reader: header rows again in chunk " & $i
+      doAssert stations == Rows, "copy reader: " & $stations & " stations"
+      doAssert layer.points[prReceiver].len == Rows, "parse threads: " &
+        $layer.points[prReceiver].len & " stations"
+      doAssert layer.points[prSource].len == 0
 
   block cancelled:
     let jobs = initJobs()
