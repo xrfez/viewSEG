@@ -83,8 +83,10 @@ const
   MapReaders = ["traceHeaders", "traceKeys", "traceKeysInto", "readTraces", "readTracesInto",
     "newPrefetcher", "textHeader", "binaryHeader", "copyBytes", "openSeismic",
     "saveIndex", "crsText", "startTimeMsInto", "maxSamples", "seg2Trace", "sampleIntervalUs"]
-    ## parseSEG's calls that read a seismic file's map (or the file): a page
-    ## a drive does not deliver holds the thread that touches it
+    ## parseSEG's calls that can read a seismic file's map (or the file). A
+    ## scalar `traceKeys` is the cached keys, not that read; the bulk form and
+    ## `sampleIntervalUs` are. A page a drive does not deliver holds the thread
+    ## that touches it
   MapReadsOnUi: array[3, MapAllowance] = [
     ("core/flows/plots.nim", "traceKeys", "scalar", "",
       "one index: the cached keys, not a read of the map"),

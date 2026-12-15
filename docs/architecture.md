@@ -125,10 +125,11 @@ the map is in.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written.
-Plot and vibrator reads that call parseSEG's map readers are in `core/flows/plots.nim`, not
-in `core/reads/`: `core/reads/` and `core/flows/` are scanned as
-UI-thread code, and that scan forbids those calls but the ones it lists (`MapReadsOnUi` in
-`tests/tfilesystem.nim`: the `traceKeys` of `core/flows/plots.nim`).
+Plot and vibrator reads of a file's map are in `core/flows/plots.nim`, not in `core/reads/`:
+`core/reads/` and `core/flows/` are scanned as UI-thread code, and that scan forbids a map
+read but the ones it lists (`MapReadsOnUi` in `tests/tfilesystem.nim`). A `traceKeys` of one
+index is the cached keys, not a map read; the interval, when that cache has none, is
+(`sampleIntervalUs` in `traceDtMs`).
 `core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
 
 `core/references.nim` is the reference archive's file and index code. Its values (the index
@@ -242,8 +243,8 @@ reader, shown, answered and closed (`plotsCanOpen`, `openPlot`, `askPlot`, `show
 (`codeRoles`, `vibWeights`, `vibRolesLine`), and each window follows the plot it came from
 (`followPlots`, `followSpectra`), with the files that keeps open said and let go
 (`filesHeldByFollow`, `releaseFollowed`). `core/state` imports it as `flowPlots` and passes on
-only the names a window, remote or view already named: `panel`, `session` and those reads,
-words, roles and weights.
+the names it exported before, except `MaxPlotTraces` and `MaxVibratorTraces`: `panel`,
+`session` and those reads, words, roles and weights.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it

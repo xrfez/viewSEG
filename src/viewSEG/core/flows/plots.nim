@@ -28,9 +28,11 @@
 ## (`followPlots`, `followSpectra`); the files a following window keeps open are said and let
 ## go (`filesHeldByFollow`, `releaseFollowed`).
 ##
-## The trace identification codes and sample intervals of a few traces of a record are read
-## from its file's map on this thread (`traceKeys`, listed in tests/tfilesystem.nim); nothing
-## else here reads a file: the spectrum, analysis and panel readers do, on their threads.
+## The trace identification codes of a few traces are the cached keys of the index
+## (`traceKeys` of one index), not a read of the file's map. The sample interval, when
+## that cache has none, is read from the map on this thread (`sampleIntervalUs` in
+## `traceDtMs`, listed in tests/tfilesystem.nim). Nothing else here reads a file: the
+## spectrum, analysis and panel readers do, on their threads.
 
 import std/[algorithm, hashes, importutils, math, monotimes, os, sequtils, sets, strutils, tables,
   times]
@@ -57,6 +59,11 @@ privateAccess(Overlay)
 privateAccess(KeptStep)
 
 proc resample*(state: var AppState; k: int; relevel = false; readAhead = true)
+  ## Asks again for `panels[k]`'s view: what its samples hold has changed
+  ## (the polarity, an edit, the filters). The tiles from before are drawn
+  ## until the first one after the change comes (`drainInbox`), so the plot
+  ## never goes blank; with `relevel`, that tile sets the panel's level
+  ## again; without `readAhead`, the view alone is asked for.
 
 
 proc keepEffectiveOf*(state: var AppState; k, i: int; traces: Slice[int]) =
@@ -98,6 +105,12 @@ func session*(state: AppState; id: SessionId): lent Session =
 
 
 proc refreshAround*(state: var AppState; k: int): bool
+  ## Keeps the windows of record panel `panels[k]` for the scope "each trace, around the first
+  ## break" (`core/breaknorm`) up to date with the model its overlay would show
+  ## (`shownBreaks`): the centre of each trace is the model's time where the overlay draws
+  ## its bar (header alignment added), else interpolated from near neighbours in the order
+  ## shown. Made again only when the result, the model, the record or the order changed;
+  ## true then, so the caller asks the reader again. `Panel.around` says what it found.
 
 
 proc aroundSpecOf*(state: var AppState; k: int): AroundSpec =
@@ -255,11 +268,6 @@ proc refetch*(state: var AppState; k: int; keepTiles: bool) =
 
 
 proc resample*(state: var AppState; k: int; relevel = false; readAhead = true) =
-  ## Asks again for `panels[k]`'s view: what its samples hold has changed
-  ## (the polarity, an edit, the filters). The tiles from before are drawn
-  ## until the first one after the change comes (`drainInbox`), so the plot
-  ## never goes blank; with `relevel`, that tile sets the panel's level
-  ## again; without `readAhead`, the view alone is asked for.
   template p: untyped = state.panels[k]
   inc p.requestGen
   p.samplesGen = p.requestGen
@@ -473,7 +481,9 @@ proc stampSpectrum(state: var AppState; w, k, i: int)
 
 proc openSpectrum*(state: var AppState; cmd: Command) =
   ## `ckSpectrum`: a new FFT window of `cmd.spectrumTraces` (else the
-  ## selected traces) of the panel's file, a snapshot asked for at once.
+  ## selected traces) of the panel's file. With traces to show, a snapshot
+  ## is asked for at once. With none named and none selected, the window
+  ## opens empty and waits for a selection; nothing is asked.
   let k = state.findPanel(if cmd.spectrumOf == NoPanel: MainPanel else: cmd.spectrumOf)
   let i = if k >= 0: state.shownFile(k) else: -1
   if k < 0:
@@ -619,12 +629,6 @@ proc takeSpectrum*(state: var AppState; m: sink Msg) =
 
 
 proc refreshAround*(state: var AppState; k: int): bool =
-  ## Keeps the windows of record panel `panels[k]` for the scope "each trace, around the first
-  ## break" (`core/breaknorm`) up to date with the model its overlay would show
-  ## (`shownBreaks`): the centre of each trace is the model's time where the overlay draws
-  ## its bar (header alignment added), else interpolated from near neighbours in the order
-  ## shown. Made again only when the result, the model, the record or the order changed;
-  ## true then, so the caller asks the reader again. `Panel.around` says what it found.
   template p: untyped = state.panels[k]
   var at = -1
   for j, c in state.arounds:
@@ -701,6 +705,8 @@ proc stampSpectrum(state: var AppState; w, k, i: int) =
 
 
 func plotsUse*(state: AppState; file: SessionId): bool
+  ## Whether an analysis window is of traces of open file `file`: then
+  ## showing another file in the plot keeps it open.
 
 const MaxVibratorTraces* = 16
   ## traces a vibrator signature is opened on at most: those its roles
@@ -747,8 +753,6 @@ func plotsWaiting*(state: AppState): seq[string] =
     if w.waiting: result.add w.title
 
 func plotsUse*(state: AppState; file: SessionId): bool =
-  ## Whether an analysis window is of traces of open file `file`: then
-  ## showing another file in the plot keeps it open.
   let i = state.findSession(file)
   if i < 0: return false
   let s = state.sessions[i]
@@ -1284,7 +1288,8 @@ proc shapeOpened(state: AppState; view: AnalysisView; i: int; traces: var seq[in
     order: openArray[int] = []) =
   ## The traces a new window of `view` is opened on, from the ones chosen:
   ## an envelope or a phase spectrum keeps the first; a vibrator signature
-  ## opened on one takes the record's next three; an f-k opened on fewer
+  ## opened on one takes the record's coded traces when its first traces
+  ## carry the vibrator codes, else that trace and the next three; an f-k opened on fewer
   ## than `MinFkTraces` takes the record's seismic traces; more than
   ## `MaxPlotTraces` are cut down (an f-k: the first, side by side; another
   ## view: spread evenly). `order`, when given, is the plot's order of the record
@@ -1659,12 +1664,15 @@ proc openEmptyPlot(state: var AppState; cmd: Command; k, i: int) =
 proc openPlot*(state: var AppState; cmd: Command) =
   ## `ckOpenPlot`: a new analysis window of `cmd.plotTraces` (else the
   ## selected traces of the panel's file, else the trace under the
-  ## pointer), asked for at once; an envelope or a phase spectrum is of the
-  ## first of them; a vibrator signature opened on one trace takes it and
-  ## the record's next three (Ref, GF, M, B, as wireline records have them);
-  ## an f-k opened on fewer than `MinFkTraces` is of the seismic traces of
-  ## the whole record, and of the first `MaxPlotTraces` (side by side) of
-  ## more.
+  ## pointer). A node orientation, when no traces are named, takes the
+  ## traces the plot shows, in its order, whatever is selected. With nothing
+  ## to show, the window opens empty and says what to click, and a selection
+  ## fills it; otherwise the numbers are asked for at once. An envelope or a
+  ## phase spectrum is of the first trace. A vibrator signature opened on
+  ## one trace takes the record's coded traces when its first traces carry
+  ## the vibrator codes, else that trace and the next three. An f-k opened
+  ## on fewer than `MinFkTraces` is of the seismic traces of the whole
+  ## record, and of the first `MaxPlotTraces` (side by side) of more.
   let k = state.findPanel(if cmd.plotOf == NoPanel: MainPanel else: cmd.plotOf)
   let i = if k >= 0: state.shownFile(k) else: -1
   if k < 0:

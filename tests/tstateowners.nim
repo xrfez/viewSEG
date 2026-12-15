@@ -186,11 +186,11 @@ const
     ("core/flows/survey.nim", "startJoin", 102),
     ("core/flows/survey.nim", "endJoin", 82),
     ("core/flows/plots.nim", "requestView", 102),
-    ("core/flows/plots.nim", "openSpectrum", 68),
-    ("core/flows/plots.nim", "refreshAround", 67),
+    ("core/flows/plots.nim", "openSpectrum", 70),
+    ("core/flows/plots.nim", "refreshAround", 61),
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
     ("core/flows/plots.nim", "askPlot", 120),
-    ("core/flows/plots.nim", "openPlot", 120),
+    ("core/flows/plots.nim", "openPlot", 123),
     ("core/flows/plots.nim", "showPlot", 185),
     ("core/flows/plots.nim", "repick", 88)]
   # (module.Type, its exported fields). Shrinks only.

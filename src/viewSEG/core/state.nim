@@ -333,8 +333,8 @@ import flows/project as flowProject
 export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
   flowProject.openStartupProject
 # The FFT windows, the analysis windows and a panel's view asked again, by an alias: `plots`
-# is also one of the names it passes on. Passed on are the names a window, remote or view
-# already named when they were this module's: the panel and file lookups, the analysis
+# is also one of the names it passes on. Passed on are the names this module exported before,
+# except `MaxPlotTraces` and `MaxVibratorTraces`: the panel and file lookups, the analysis
 # windows' reads, their file reference and vibrator words, a vibrator plot's roles and
 # weights, whether a panel can open them, and the files a following window holds open. No
 # other name of this flow is passed on.
