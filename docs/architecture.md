@@ -501,7 +501,9 @@ and view requests.
 
 The References window's commands, the shared name buffer and the tooltip live in
 `ui/imgui/refoutput`. Store as reference (`StoreDialog`, `openStore`, `drawStore`) lives in
-`ui/imgui/refstore`. `ui/imgui/references` keeps the window and re-exports those names.
+`ui/imgui/refstore`. The archive list (`ArchiveUi`, `drawArchive`) lives in `ui/imgui/refarchive`.
+`ui/imgui/references` keeps the window, holds `ArchiveUi` as one private field, and re-exports
+the names the rest of the window already used.
 
 The trace menu, the menus on an edit mark and on the display header, the edit keys, and
 the popovers and dialogs they open (a trace's own filter, its time shift, Store as reference, the

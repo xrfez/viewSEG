@@ -450,7 +450,7 @@ proc main*() =
     doAssert "Vibrator plots then use the recorded reference, or the aux reference" in guide
     let plotDoc = readFile(root / "docs/plot-window.md")
     doAssert ChooseOne in plotDoc, "the plot guide does not say to choose one"
-    let ui = readFile(root / "src/viewSEG/ui/imgui/references.nim")
+    let ui = readFile(root / "src/viewSEG/ui/imgui/refarchive.nim")
     doAssert "From the file" notin ui, "the none control is still From the file"
     doAssert "NoneChoiceLabel" in ui and "NoneChoiceTip" in ui, "the control does not use None"
     withFixtures fx:
@@ -535,7 +535,7 @@ proc main*() =
       "core/stateplots.nim", "core/analysisreader.nim", "core/analysis.nim",
       "core/outputjobs.nim", "core/referencejobs.nim", "core/optiondocs.nim",
       "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
-      "ui/imgui/refoutput.nim", "ui/imgui/refstore.nim",
+      "ui/imgui/refoutput.nim", "ui/imgui/refstore.nim", "ui/imgui/refarchive.nim",
       "ui/imgui/plotwindows.nim", "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim",
       "ui/imgui/menus.nim"]
     for folder in ["reads", "flows", "references", "analysis"]:
