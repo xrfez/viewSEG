@@ -560,15 +560,6 @@ proc axisLabel(v: cdouble; buf: cstring; size: cint; data: pointer): cint {.cdec
   else:
     snprintf(buf, csize_t(size), "%*g", cint(axisChars), v)
 
-func auxHint(st: AppState; k: int): string =
-  ## What to do when the shown file holds auxiliary traces only and none is marked for
-  ## correlation; "" otherwise.
-  let i = st.shownFile(k)
-  if i >= 0 and st.sessions[i].noSeismic and
-      not anyMarked(st.editsAt(st.sessions[i].diskPath).auxMarks, st.projectAuxMarks):
-    AuxMarkHint
-  else: ""
-
 template stripGroup(tp: var TracePanelUi; g: StripGroup; firstEdge, fullEdge, spacing,
     lift: float32; started, onFirst: var bool; body: untyped) =
   ## Group `g` of the strip, its controls `lift` below the top of its line.
