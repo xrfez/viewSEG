@@ -69,6 +69,11 @@
 ## first keep leaves no survey (failed, nothing on the map) and says to import the survey
 ## again. Seen to fail without the report's word: "failed.len == 1"; without the words to
 ## import again: "("Import the survey again." in failed[0]) == firstKeep".
+## A restore after the keep that fails twice (survey.bin damaged, then the store made
+## again from the copies damaged too, or its keep finding no copy of land.s) still closes
+## land.s in one sentence, and a later restore adds none. Seen to fail without
+## `reportUnread` on the failed restore's arm, and without it in `keepFailed` for a keep
+## of no import: "expected one closing sentence".
 ## A selected source of the layer that leaves the map leaves the selection; seen to fail
 ## without `forgetGoneLayers` in `relink`: "the selection kept a point of the layer that
 ## went".
@@ -981,6 +986,73 @@ proc refusedAfterUnread(imported: bool) =
     doAssert again.counts == shown, stage & ": reopen map " & $again.counts & " != " & $shown
     again.shutdown()
 
+func closes(line, name: string): bool =
+  ## Whether `line` is the sentence that ends what is said of the unread file `name`.
+  line == "Nothing from " & name & " is shown." or
+    line.startsWith("The project's kept copy of " & name & " is shown with ")
+
+proc restoreFails(seismic, keepFails: bool) =
+  # land.s kept, deleted, then imported again beside land.r. The restore after the keep
+  # finds survey.bin damaged and makes it again from the copies, which fails too: its
+  # restore finds the new survey.bin damaged, or (keepFails) the keep finds no copy of
+  # land.s. land.s still gets one closing sentence, and a later restore adds none.
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let path = canonical(field / "land.s")
+    let other = canonical(field / "land.r")
+    copyFile(Land & ".s", path)
+    copyFile(Land & ".r", other)
+    let config = fx.dir / "config"
+    let job = fx.dir / "Job"
+    let store = job / "survey" / "survey.bin"
+    let stage = (if keepFails: "the rebuild's keep fails" else: "the rebuild's restore fails") &
+      (if seismic: " with shots.sgy" else: "")
+    var st = newProject(config, job, field)
+    st.importMapped(path, jkSps, seismic = false)
+    if seismic: st.openShots()
+    let copy = canonical(st.project.dir / "survey" / "files" / "land.s")
+    doAssert fileExists(copy), stage & ": " & st.story
+    removeFile(path)
+    const Making = "making the survey kept in the project"
+    let logged = st.log.len
+    let serial = st.joinReport.serial
+    holdStep(Making)
+    try:
+      st.apply Command(kind: ckJoin, joinFile: if seismic: st.sessions[0].id else: NoSession,
+        joinFiles: @[JoinFile(path: path, kind: jkSps), JoinFile(path: other, kind: jkSps)])
+      doAssert st.settle(inStep(Making).len == 1), stage & ": " & st.story
+      writeFile(store, "not a survey store")
+      if keepFails:
+        removeFile(copy)
+      else:
+        releaseStep(Making)
+        while inStep(Making).len > 0: sleep 1
+        holdStep(Making)
+        doAssert st.settle(inStep(Making).len == 1), stage & ": " & st.story
+        writeFile(store, "not a survey store")
+    finally:
+      releaseStep(Making)
+    doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+      not st.surveyBusy and st.jobs.active.len == 0), stage & ": " & st.story
+    doAssert st.project.survey == srFailed, stage & ": " & st.story
+    var messages: seq[string] = @[]
+    for i in logged ..< st.log.len: messages.add st.log[i].text
+    let report = st.surveyImportReport.words
+    for lines in [report, messages]:
+      let closing = lines.filterIt(it.closes("land.s"))
+      doAssert closing.len == 1, stage & ": expected one closing sentence in " & $lines
+      doAssert closing[0].startsWith("Nothing from") == (st.onMap(copy).id == 0),
+        stage & ": " & closing[0] & " is not what the map shows: " & st.story
+    let later = st.log.len
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
+      st.jobs.active.len == 0 and not st.surveyBusy), stage & ": " & st.story
+    doAssert st.surveyImportReport.words.countIt(it.closes("land.s")) <= 1 and
+      not st.saidSince(later, "land.s is shown"),
+      stage & ": a later restore spoke of land.s again: " & st.story
+    st.shutdown()
+
 proc mapShowsTheRewrite() =
   let sps = readFile(Land & ".s")
   let rec = readFile(Land & ".r")
@@ -1019,6 +1091,8 @@ proc main*() =
         leftOut(seismic, imported, beside = 2, how)
       leftOut(seismic, imported, beside = 1, rfMissing, badLast = true)
   for imported in [true, false]: refusedAfterUnread(imported)
+  for seismic in [false, true]:
+    for keepFails in [false, true]: restoreFails(seismic, keepFails)
   mapShowsTheRewrite()
   doAssert readSps(Land & ".s").points.len == 6 and readP1(Land & ".p1").files.len == 1
   let sps = readFile(Land & ".s")

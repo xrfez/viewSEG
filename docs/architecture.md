@@ -1232,7 +1232,9 @@ store (`recoverImport`); with no store before, it asks for the survey to be impo
 again. The restore does not refill
 the position tables on that path. With no store and no keep, including outside a
 project, the import itself settles the display.
-After the layers arrive, `takeRestored` calls `reportUnread`. It matches each unread
+After the layers arrive, `takeRestored` calls `reportUnread`; a restore that fails, and
+a remake of the store whose keep fails (`keepFailed`), call it too, so no unread path is
+left for a later restore to report. It matches each unread
 path against the final copies by the keep's rule (`copyOf`) and adds the restored
 layer's counts or the absence of a layer to Messages and the direct import's report.
 The next match names the copies it uses (`SurveyState.keptShown`). Cancelling an

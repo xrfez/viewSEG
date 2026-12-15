@@ -551,7 +551,8 @@ relation files of tens of millions of records), and reading them is the slow par
 import. The project copies only files the import read successfully. A read failure
 names the file and gives the reason. Its old layer leaves the map when the import ends.
 Once the project has finished copying the readable files and restored the map, Messages
-and the import report say what remains of each unread file. A copy can retain just
+and the import report say what remains of each unread file, also when that restore
+fails. A copy can retain just
 some kinds of records. For example, if another file supplies sources, the report counts
 only the receivers left on the map from a combined source and receiver file. If nothing
 remains, the report says so. The next match names the copies it uses.

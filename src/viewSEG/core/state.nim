@@ -5187,6 +5187,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
     p.surveyNote = news.surveyFailure
     state.log.add(sevError, "project", "The survey kept in the project " & p.doc.name &
       " could not be read: " & news.surveyFailure & ". Import the survey again.")
+    state.reportUnread() # (none is left to a later restore)
     state.drainProjectMoves()
     return
   p.rebuilding = false

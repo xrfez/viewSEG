@@ -794,6 +794,7 @@ proc keepFailed*(state: var AppState; why: string) =
     state.survey.joinReports.addImportWord(sentence)
     state.recoverImport()
   state.log.add(sevError, "project", sentence)
+  if not imported: state.reportUnread() # (a remake of the store: no restore follows)
 
 proc markImporting*(state: var AppState; files: seq[JoinFile])
   ## Writes the import to the project document at once (its files, as
