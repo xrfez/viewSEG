@@ -115,13 +115,14 @@ proc noteCrashDrawn*() {.raises: [].} =
 proc startCrashLog*(session: string;
     redirect: proc (path: string): CloseCrash {.nimcall.}): seq[Note] =
   ## Before starting the window, keep the newest five crash files (seen files
-  ## included) and return a warning when the newest unrenamed run left a
-  ## nonempty crash file. The warning stays until Messages has drawn it and
-  ## this run returns normally (`finishCrashLog` renames that file
-  ## `.seen.crash`). A session log does not mark it, and no name's time is
-  ## read. Offer this session's crash file to the platform even if a previous
-  ## file could not be read. `redirect` returns a cleanup procedure on success
-  ## and nil when the platform leaves its error reporting unchanged.
+  ## included). The newest file is the one written last. A nonempty file that
+  ## has not been renamed is a warning, which stays until Messages has drawn it
+  ## and this run returns normally (`finishCrashLog` renames that file
+  ## `.seen.crash`). An empty file of that newest run is the line "The last run
+  ## ended without a message", then removed. A session log does not mark it, and
+  ## no name's time is read. Offer this session's crash file to the platform even
+  ## if a previous file could not be read. `redirect` returns a cleanup procedure
+  ## on success and nil when the platform leaves its error reporting unchanged.
   drawn = false
   reported = ""
   result = @[]

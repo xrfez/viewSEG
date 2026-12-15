@@ -1533,12 +1533,14 @@ The UI thread only hands text over.
   `errorMessageWriter` sends unhandled exceptions, Defects and handled signals to
   it. `outOfMemHook` writes a fixed message because allocation failures bypass
   that writer. On normal return the platform restores both hooks and closes the
-  handle, then the core removes the file. Startup clears abandoned empty files
-  and keeps the newest five nonempty files in session name order. The newest
-  session log or crash file identifies the previous run. The start that reports its
-  nonempty crash file in Messages writes its own, newer session log afterwards; that
-  log marks the warning as shown. A start that returns before the window marks nothing.
-  See [Windows](windows.md#crash-files).
+  handle, then the core removes the file. Startup keeps five crash files, counting
+  those renamed `.seen.crash`, and drops older empty files. The newest file is the
+  one written last, not the latest name and not a session log. A nonempty file that
+  has not been renamed is reported in Messages. That warning counts as told only
+  when the Messages body is drawn; that run's normal return renames the file
+  `.seen.crash`. A start that returns before the draw leaves it. An empty file of
+  the newest run is announced ("The last run ended without a message") and then
+  removed. See [Windows](windows.md#crash-files).
 
 - **Session log.** One file per run in the log folder (`platform/paths.logDir`), named
   `viewSEG-<start time>-<process id>.log` (`core/persist`); the newest 20 are kept. Every
