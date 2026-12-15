@@ -773,13 +773,27 @@ proc showKeptCopies(state: var AppState; keeping: bool) =
   elif p.doc.hasStore: state.restoreSurvey(layers = true)
   else: state.reportUnread()
 
-proc recoverImport*(state: var AppState) =
+proc recoverImport(state: var AppState) =
   ## Removes the unsuccessful import's layers and reloads the previous survey, if any.
   template p: untyped = state.project
   state.dropFiles(p.doc.importing.mapIt(it.original.absolute))
   p.doc.importing.setLen 0
   state.projectChanged()
   state.showKeptCopies(keeping = false)
+
+proc keepFailed*(state: var AppState; why: string) =
+  ## Says that the survey could not be kept in the project, and `why`. An import's
+  ## report carries it, and its layers make way for the previous survey
+  ## (`recoverImport`); after a first keep there is none, so the survey must be
+  ## imported again.
+  template p: untyped = state.project
+  let imported = p.doc.hasImport
+  let sentence = "The survey could not be kept in the project " & p.doc.name & ": " & why &
+    (if imported and not p.doc.hasStore: ". Import the survey again." else: ".")
+  if imported:
+    state.survey.joinReports.addImportWord(sentence)
+    state.recoverImport()
+  state.log.add(sevError, "project", sentence)
 
 proc markImporting*(state: var AppState; files: seq[JoinFile])
   ## Writes the import to the project document at once (its files, as

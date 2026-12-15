@@ -1226,8 +1226,10 @@ A read failure names the file and reason and excludes the file from the import
 (`omitUnread`). Unless cancelled, the import removes its older layer (`dropLeftOut`)
 and saves the unread paths in `SurveyState.unread`. For an import with unread files,
 `showKeptCopies` requests layers from the existing restore after the keep, or restores
-the current store if there is nothing to copy. A failed keep removes the unsaved
-layers and restores the previous store (`recoverImport`). The restore does not refill
+the current store if there is nothing to copy. A failed keep (`keepFailed`) adds its
+failure to the import's report, removes the unsaved layers and restores the previous
+store (`recoverImport`); with no store before, it asks for the survey to be imported
+again. The restore does not refill
 the position tables on that path. With no store and no keep, including outside a
 project, the import itself settles the display.
 After the layers arrive, `takeRestored` calls `reportUnread`. It matches each unread

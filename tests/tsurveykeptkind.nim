@@ -65,6 +65,10 @@
 ## with it (map and store lose them); seen to fail with that warning skipped for every
 ## project import: "cpNarrow rfMissing not kept beside 1: loaded". With the warning said
 ## of a kept both.s too: "loss said of a kept file".
+## A keep that fails ends the import's report with its failure, as Messages does; a failed
+## first keep leaves no survey (failed, nothing on the map) and says to import the survey
+## again. Seen to fail without the report's word: "failed.len == 1"; without the words to
+## import again: "("Import the survey again." in failed[0]) == firstKeep".
 ## A selected source of the layer that leaves the map leaves the selection; seen to fail
 ## without `forgetGoneLayers` in `relink`: "the selection kept a point of the layer that
 ## went".
@@ -803,7 +807,8 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
       doAssert not st.saidSince(logged, "Survey imported (land.s") and
         not st.saidSince(logged, "The survey (land.s"),
         "the unread file was imported or copied: " & st.story
-      if imported or beside > 0:
+      let firstKeep = companion == cpFail and not imported # (no store to go back to)
+      if (imported or beside > 0) and not firstKeep:
         doAssert st.project.survey == srLoaded, stage & ": survey not loaded"
       if seismic and imported and beside > 0 and companion == cpReceiver:
         doAssert st.saidSince(logged, "6 source points of the project's kept copy of land.s"),
@@ -813,7 +818,13 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
         doAssert imports.outcome == joFailed, "the unread file did not fail: " & st.story
         doAssert st.project.doc.hasStore == imported, st.story
       elif companion == cpFail:
-        doAssert st.saidSince(logged, "could not be kept") and st.counts.s == 6, st.story
+        # The import's report ends with the keep's failure, as Messages does.
+        let failed = imports.words.filterIt("could not be kept" in it)
+        doAssert failed.len == 1 and st.saidSince(logged, failed[0]), stage & ": " & report
+        doAssert ("Import the survey again." in failed[0]) == firstKeep, stage & ": " & report
+        doAssert st.counts.s == (if firstKeep: 0 else: 6), stage & ": " & st.story
+        if firstKeep:
+          doAssert st.project.survey == srFailed and st.counts.r == 0, stage & ": " & st.story
       elif sources:
         let kept = companion == cpNarrow and imported
         doAssert st.counts.s == 2 and st.counts.r == (if kept: 96 else: 0)
@@ -999,7 +1010,8 @@ proc main*() =
     for moved in [false, true]: unreadAgain(seismic, moved)
     for companion in [cpSource, cpNarrow, cpFail]:
       leftOut(seismic, true, 1, rfMissing, companion = companion)
-    leftOut(seismic, false, 1, rfMissing, companion = cpNarrow)
+    for companion in [cpNarrow, cpFail]:
+      leftOut(seismic, false, 1, rfMissing, companion = companion)
     for imported in [true, false]:
       for how in ReadFail:
         leftOut(seismic, imported, beside = 0, how)

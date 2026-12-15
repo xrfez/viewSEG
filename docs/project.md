@@ -556,7 +556,9 @@ some kinds of records. For example, if another file supplies sources, the report
 only the receivers left on the map from a combined source and receiver file. If nothing
 remains, the report says so. The next match names the copies it uses.
 Cancelling a later import leaves that information in place. If copying fails,
-Messages gives the reason and the map returns to the survey already stored.
+Messages and the import report give the reason and the map returns to the survey already
+stored. When the project held no survey before, the map shows none, the project's survey
+is marked failed and the report says to import the survey again.
 Files of other kinds already kept by the project stay in place. A read failure is said
 even when another file then stops the import (a file whose headers name no datum).
 While a seismic file is open, each survey file is placed into the project's coordinate
