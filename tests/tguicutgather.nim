@@ -22,7 +22,8 @@
 ## A whole folder: Choose folder, the window counts the files that can be sliced and names the
 ## others, and Slice the folder writes a file for the one that holds the shots and nothing for
 ## the rest. Seen to fail with the Slice the folder button doing nothing ("the cut did not
-## finish: Slice the folder").
+## finish: Slice the folder"). Reproduced from a 209-character TMPDIR: wrapped folder paths
+## pushed the button below the dialog, so the click missed it.
 ##
 ## The menu item is clicked once: the dialog opens over the item's place (the Project menu has
 ## grown by a row), and a second click there lands on the dialog's shot log list, whose open
@@ -626,6 +627,16 @@ proc main*() =
         doAssert f.savePng(dir / "slicefolder.png"), "cannot save the dialog"
       folderShot = true
     step("the picture of the folder", folderPicture, proc (f: FrameInfo): bool = true)
+    proc folderRunInView(f: FrameInfo): bool =
+      let w = f.markOf("cut")
+      let r = f.markOf("cut.runFolder")
+      let c = r.centre
+      if c.y < w.pos.y + 40 or c.y > w.pos.y + w.size.y - 8:
+        f.moveMouse(w.centre)
+        f.scrollWheel(w.centre, if c.y > w.pos.y + w.size.y - 8: -3 else: 3)
+        return false
+      true
+    step("the folder slice button is in view", proc (f: FrameInfo) = discard, folderRunInView)
     step("Slice the folder", proc (f: FrameInfo) = f.click(f.markOf("cut.runFolder").centre),
       proc (f: FrameInfo): bool =
       f.markNames("cut.folderOutcome Sliced 1 file").len == 1 and
