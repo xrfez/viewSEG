@@ -139,7 +139,7 @@ proc busyRepo(): string =
   commitAll(result, "move")
 
 proc filesRepo(base, head: openArray[(string, string)]): string =
-  ## A repository whose one commit holds `base`; `head` is written over it.
+  # A repository whose one commit holds `base`; `head` is written over it.
   result = newRepo()
   for (path, text) in base:
     writeFile(result / path, text)
