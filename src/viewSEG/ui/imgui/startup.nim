@@ -3,9 +3,13 @@
 ## folder that refuses a second copy (`claimInstance`). Nothing here needs the
 ## window or the frontend's state: `ui/imgui/app` reports a failure with these.
 
-import std/[sequtils, strutils, times, os, wordwrap]
+import std/[options, sequtils, strutils, times, os, wordwrap]
 import sdl3_nim
 import ../../core/[crashlogs, filesystem]
+from ../../core/persist import Note, sessionLogPath
+from ../../platform/paths import PathContext, currentContext, logDir
+when defined(windows):
+  from ../../platform/crashfile import redirectCrash
 
 const
   failureLogName* = "startup-failure.log" ## in the log folder; the last failure only
@@ -70,6 +74,26 @@ proc writeFailureLog*(dir, text: string): string =
 proc toStderr*(text: string) {.inline.} =
   ## Writes to the original stderr if available, leaving crash output to Nim.
   writeDiagnostic(text)
+
+type SessionStart* = object
+  ## What a window run learns before its window opens.
+  log*: string      ## this run's session log; "" for a temporary run
+  notes*: seq[Note] ## to say in Messages: the previous run's crash, once
+
+proc startSession*(persist: bool; logDir: Option[string]; ctx: Option[PathContext]):
+    SessionStart =
+  ## For a persistent run, the session log's path in `logDir`, else in the log
+  ## folder of `ctx` (the running program's by default). A persistent Windows
+  ## run also reserves an otherwise absent stderr for Nim's fatal diagnostics
+  ## (`startCrashLog`) and notes the previous run's crash. Only `finishCrashLog`,
+  ## after a normal return, removes this run's crash file. A temporary run
+  ## gets neither and does not look at the log folder.
+  result = SessionStart()
+  if persist:
+    let dir = if logDir.isSome: logDir.get else: ctx.get(currentContext()).logDir
+    result.log = sessionLogPath(dir)
+    when defined(windows):
+      result.notes = startCrashLog(result.log, redirectCrash)
 
 const InstanceLockName* = "instance.lock"
   ## The file in the user's data folder (`configDir`) a window start locks.

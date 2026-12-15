@@ -50,14 +50,11 @@ import asserts # before imguin: Nim keys its cache of imguin's C++ objects on th
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
-import ../../core/[agentask, explain, filesystem, geometry, leapfile, pickstrip,
+import ../../core/[agentask, crashlogs, explain, filesystem, geometry, leapfile, pickstrip,
   watchdog, writeest]
 import ../../core/state except stopAsked
 from ../../core/vibfolderqc import FolderRow
 import ../../core/app/relaunch
-when defined(windows):
-  import ../../core/crashlogs
-  import ../../platform/crashfile
 import ../../platform/[diskspace, newcopy, paths, trayguard]
 import ../../remote/control
 import curveplot as curveplotui
@@ -886,7 +883,7 @@ proc startAgain(ui: var Ui; carried: CarriedOn): int =
   startNewCopy(getAppFilename(), relaunchArgs(carried, project, ui.core.relaunchBy), project,
     ui.core.logFile)
 
-proc runWindow(opts: RunOptions; session: string; crashNotes: seq[Note]): int =
+proc runWindow(opts: RunOptions; start: SessionStart): int =
   setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
     freeSpace(folder))
   template tried(step: StartupStep; call: untyped): bool =
@@ -970,8 +967,8 @@ proc runWindow(opts: RunOptions; session: string; crashNotes: seq[Note]): int =
   let last = if opts.persist and not opts.resetWindows: loadLayoutFile(configDir /
       LayoutFileName) else: LoadedLayout()
   if ssProject in opts.simulate: return opts.fail(ssProject, "")
-  var ui = initUi(window, opts, loaded, configDir, session)
-  for n in crashNotes: ui.core.report(n.severity, "viewSEG", n.text)
+  var ui = initUi(window, opts, loaded, configDir, start.log)
+  for n in start.notes: ui.core.report(n.severity, "viewSEG", n.text)
   ui.layout.noteStartReset(opts.resetWindows)
   ui.windows.installHandler() # before a layout is read: it says which windows are hidden
   if place.note.len > 0: ui.core.report(place.severity, "window", place.note)
@@ -1201,18 +1198,6 @@ proc run*(opts = RunOptions()): int =
   ## user quits, or `opts.maxFrames` frames are drawn. Returns the process exit
   ## code: 1 when a `StartupStep` fails, after reporting it (`onFailure`).
   ## Free space of a write is read on the job, from the number this sets; the
-  ## UI thread does not ask the drive.
-  ## A persistent Windows run reserves an otherwise absent stderr for Nim's
-  ## fatal diagnostics and reports the previous run’s crash once in Messages.
-  ## Only normal return removes the crash file.
-  var crashNotes: seq[Note] = @[]
-  var session = ""
-  if opts.persist:
-    let dir = if opts.logDir.isSome: opts.logDir.get
-              else: opts.pathContext.get(currentContext()).logDir
-    session = sessionLogPath(dir)
-    when defined(windows):
-      crashNotes = startCrashLog(session, redirectCrash)
-  result = runWindow(opts, session, crashNotes)
-  when defined(windows):
-    finishCrashLog()
+  ## UI thread does not ask the drive. The session and crash files: `startSession`.
+  result = runWindow(opts, startSession(opts.persist, opts.logDir, opts.pathContext))
+  finishCrashLog() # a normal return only: never while an exception unwinds
