@@ -1758,6 +1758,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   from the copies, clears them, and sweeps leftover temporaries. `core/projectjobs`
   passes on `clearSurveyWork`, `ownCopy`, `keepSurveyWork` and `updateSurveyWork`,
   and calls `sweepTemporaries` without passing that name on.
+  `core/projectjobs/dbtransfer.nim` holds the records database backup and import
+  jobs. `core/projectjobs` passes on both jobs and the import protocol names.
   A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
   An explicit project open or a user's project drop runs `inspectProjectWork` on the

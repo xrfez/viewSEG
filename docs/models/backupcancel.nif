@@ -2,7 +2,7 @@
  rename that already happened is reported stopped, or a copy that was not replaced is
  reported backed up.
  Source: src/viewSEG/core/filesystem.nim placeClosedDb (stop asked after the destination
- is entered and before the rename) and src/viewSEG/core/projectjobs.nim
+ is entered and before the rename) and src/viewSEG/core/projectjobs/dbtransfer.nim
  backupDatabaseWork (plWritten is told as backed up, then a cancel as stopped).
  Variables: cx 0 not asked, 1 asked; at 0 before the check, 1 will rename, 2 skipped,
  3 renamed; told 0 none, 1 stopped, 2 backed up; early 0 not yet, 1 cancel was set at
