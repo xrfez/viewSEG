@@ -554,7 +554,8 @@ Once the project has finished copying the readable files and restored the map, M
 and the import report say what remains of each unread file. A copy can retain just
 some kinds of records. For example, if another file supplies sources, the report counts
 only the receivers left on the map from a combined source and receiver file. If nothing
-remains, the report says so. The next match names the copies it uses. If copying fails,
+remains, the report says so. The next match names the copies it uses.
+Cancelling a later import leaves that information in place. If copying fails,
 Messages gives the reason and the map returns to the survey already stored.
 Files of other kinds already kept by the project stay in place. A read failure is said
 even when another file then stops the import (a file whose headers name no datum).

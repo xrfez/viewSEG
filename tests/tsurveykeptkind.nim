@@ -58,6 +58,9 @@
 ## after the keep, with the counts its restored layer shows. Before waiting for the keep,
 ## other.s replaced all six sources or left just receivers, yet the report claimed the
 ## old sources. Deleting land.r during copying left the map without the six saved sources.
+## With the kept copies forgotten before checking for cancellation, the next rematch
+## lost its source attribution. Without waiting for the project to finish, the load
+## said the R points went with the old layer even though 96 receivers were restored.
 ## A selected source of the layer that leaves the map leaves the selection; seen to fail
 ## without `forgetGoneLayers` in `relink`: "the selection kept a point of the layer that
 ## went".
@@ -705,6 +708,7 @@ proc checkUnread(st: AppState; path: string; logged: int; stage: string) =
     doAssert named.countIt(it == sentence) == 1, why
     doAssert named.anyIt("Cannot load " & path & ": " in it), why
     for line in named:
+      doAssert "went with it" notin line, "premature loss of receivers"
       if "kept copy" in line or "shown" in line:
         doAssert line == sentence or (use.len > 0 and use in line), why
       if "No longer in the survey" in line:
@@ -869,6 +873,45 @@ proc unreadAgain(seismic, moved: bool) =
       doAssert st.onMap(path).id == id, "a non-import removed the original"
     st.shutdown()
 
+proc cancelledRead(after: bool) =
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let path = canonical(field / "land.s")
+    let other = canonical(field / "land.r")
+    copyFile(Land & ".s", path)
+    copyFile(Land & ".r", other)
+    var st = newProject(fx.dir / "config", fx.dir / "Job", field)
+    st.importMapped(path, jkSps, false)
+    removeFile(path)
+    st.importAgain(path, jkSps, false)
+    st.openShots()
+    let copy = st.project.dir.partOf(st.project.doc.survey[0].copy)
+    let id = st.onMap(copy).id
+    doAssert id != 0 and st.counts.s == 6
+    writeFile(path, "no survey records\n")
+    let before = st.log.len
+    let phase = if after: "reading land.r (2 of 2)" else: "reading land.s (1 of 2)"
+    holdStep(phase)
+    try:
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: @[JoinFile(path: path, kind: jkSps), JoinFile(path: other, kind: jkSps)])
+      doAssert st.settle(inStep(phase).len == 1 and
+        st.saidSince(before, "Cannot load " & path) == after), st.story
+      # Project jobs are protected in Jobs. Force the same stop that closing uses.
+      doAssert st.jobs.cancel(st.joinUnderWay.job, force = true)
+    finally:
+      releaseStep(phase)
+    doAssert st.settle(not st.importing and st.jobs.active.len == 0), st.story
+    doAssert st.surveyImportReport.outcome == joCancelled
+    doAssert st.onMap(copy).id == id and st.counts == st.storeCounts
+    let logged = st.log.len
+    st.startAutoJoin(0)
+    doAssert st.settle(not st.importing and st.jobs.active.len == 0), st.story
+    doAssert st.saidSince(logged, "6 source points of the project's kept copy of land.s"),
+      "cancel lost the kept copy in the rematch"
+    st.shutdown()
+
 proc refusedAfterUnread(imported: bool) =
   # shots.sgy open, EPSG:2278 set, the mapped land.r deleted, then imported before a SEG P1
   # file that names no datum: the placement refuses the P1 file before the join is planned.
@@ -942,6 +985,7 @@ proc main*() =
     echo "tsurveykeptkind: no coordinate library; not run"
     return
   installSteps()
+  for after in [false, true]: cancelledRead(after)
   for seismic in [false, true]:
     for moved in [false, true]: unreadAgain(seismic, moved)
     for companion in [cpSource, cpNarrow, cpFail]:

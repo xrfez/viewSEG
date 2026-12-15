@@ -1233,7 +1233,9 @@ project, the import itself settles the display.
 After the layers arrive, `takeRestored` calls `reportUnread`. It matches each unread
 path against the final copies by the keep's rule (`copyOf`) and adds the restored
 layer's counts or the absence of a layer to Messages and the direct import's report.
-The next match names the copies it uses (`SurveyState.keptShown`).
+The next match names the copies it uses (`SurveyState.keptShown`). Cancelling an
+import preserves that list. A load during a project import skips the warning about
+losing other record kinds because the restore can bring them back.
 If no file can be read the import
 fails. With a seismic file open, the worker discards any partial geometry and starts
 again with the remaining files, including when the last one fails; it posts each file it

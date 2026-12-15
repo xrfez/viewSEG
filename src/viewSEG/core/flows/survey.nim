@@ -363,7 +363,7 @@ proc loadSurvey*(state: var AppState; path: string; quiet = false;
 proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
   ## A layer a job made: an open file's positions, kept while the file is
   ## open and its keys are as they were read; or a survey file, in place of
-  ## its layer from before.
+  ## its layer from before. A project import can restore kinds the new layer omits.
   inc state.survey.loadSerial
   layer.order = state.survey.loadSerial # (a layer no ask made: now)
   for k in 0 ..< state.survey.joining.orders.len: # an import's read: when it was asked
@@ -482,7 +482,7 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
         text.add " It replaces " & r.name & ": one " & kindsText(r.contents * nowHolds) &
           " file is loaded at a time."
         let orphans = (r.contents - nowHolds) - heldNow
-        if orphans != {}:
+        if orphans != {} and not (ours and state.inProject):
           orphaned = true
           text.add " " & orphanText(r.name, r.contents, orphans, "went with it")
     if ours and replaced.len > 0: j.replaced.add (id, move replaced)
@@ -627,8 +627,9 @@ proc dropFiles(state: var AppState; paths: seq[string]) =
 
 proc dropLeftOut(state: var AppState): bool =
   template j: untyped = state.survey.joining
+  if j.outcome == joCancelled: return false
   if not (j.auto or j.carried): state.survey.keptShown.setLen 0
-  if j.outcome == joCancelled or j.leftOut.len == 0: return false
+  if j.leftOut.len == 0: return false
   state.dropFiles(j.leftOut)
   state.survey.unread = move j.leftOut
   result = true
