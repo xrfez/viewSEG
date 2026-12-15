@@ -155,6 +155,9 @@ type
       ## project). While one is, survey commands are refused and a project close or open
       ## waits for it (`surveyLeave`).
     surveyCount*: SurveyCount ## the X files and relations last submitted to the records database
+    keptShown: seq[string]
+      ## the project's copies shown in place of files the last import could not read: a
+      ## match to the project's survey says what it takes from them
 
 proc holdGeometry*(survey: SurveyState; job: JobId; geometry: ref SurveyGeometry) =
   ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own

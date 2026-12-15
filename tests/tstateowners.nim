@@ -188,7 +188,7 @@ const
     ("core/flows/base.nim", "show", 79),
     ("core/flows/base.nim", "closeSession", 101),
     ("core/flows/survey.nim", "takeSurvey", 137),
-    ("core/flows/survey.nim", "finishImport", 78),
+    ("core/flows/survey.nim", "finishImport", 81),
     ("core/flows/survey.nim", "startJoin", 92),
     ("core/flows/survey.nim", "endJoin", 87),
     ("core/flows/survey.nim", "takeJoinPlan", 66),

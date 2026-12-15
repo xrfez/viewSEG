@@ -1936,9 +1936,12 @@ survey files are read and matched to the traces while the plot goes on; only the
 the moment the keys change, the plot lets go of the file (it keeps its picture), and it
 shows the record again with the survey's values. Import reads each survey file again, even
 when it is on the map and the folder list has yet to show a change. The map shows the
-records just read. If a file cannot be read, Messages names it and says why, and
-its earlier points are no longer shown. The other readable files are still imported.
-If none can be read, the import fails.
+records just read. If a file cannot be read, Messages names it and says why. If the
+project keeps a copy of that file (it was imported before), the copy is still shown and
+used: the report counts its points, and the traces are matched again with them. If not,
+its earlier points are no longer shown. Either way the map then shows what a reopen of
+the project shows. The other readable files are still imported. If none can be read, the import
+fails.
 A map that showed all it had shows the whole survey then. A map you zoomed in stays
 where it is. Wait for the protected steps of a project import to finish.
 When **Cancel** appears beside the Import survey progress, it stops the import and leaves

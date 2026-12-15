@@ -549,8 +549,13 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 The survey files can be large (an R file of 200 000 stations, an S file of two million,
 relation files of tens of millions of records), and reading them is the slow part of an
 import. The project copies only files the import read successfully. A read failure
-names the file and leaves it out of the import, and its earlier points are no longer
-shown. Files of other kinds already kept by the project stay in place.
+names the file and leaves it out of the import. Right after the import the map shows
+what the project holds, as a reopen does: when the project keeps a copy of that file,
+the copy stays its data and its layer is shown from the copy, made as a reopen makes it
+("the project's kept copy of it is still shown and used"); the import's report counts its
+points, and the match made again with the project's survey says which points of the copy
+it uses. When the project keeps no copy, the file's earlier points are no longer shown.
+Files of other kinds already kept by the project stay in place.
 While a seismic file is open, each survey file is placed into the project's coordinate
 system as a file loaded on the map is (a file the project keeps, from the choice kept
 on its copy), before its points are matched, so the map, the
