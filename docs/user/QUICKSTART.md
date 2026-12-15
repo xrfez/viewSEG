@@ -21,6 +21,10 @@ If it cannot start, for example because the graphics driver has no OpenGL 3.3, a
 box says what failed, and the same text is saved as `startup-failure.log` in the logs
 folder (`viewSEG --paths` shows where it is).
 
+If viewSEG closes unexpectedly on Windows, check **Messages** when you reopen it.
+If the runtime saved an error, the warning shows its first line and the path to the
+[crash file](../windows.md#crash-files) in the logs folder.
+
 Starting viewSEG while a copy that uses the same data folder is already running says that
 viewSEG is already running, and ends. That folder is where viewSEG keeps your settings and
 what it remembers (`viewSEG --paths` names it as config). A copy with another data folder,

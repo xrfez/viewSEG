@@ -69,16 +69,14 @@ default of the 32-pixel image scaled down by the shell.
 - Window > **Minimize to the tray** (off by default): minimizing the main
   window hides it, and the windows dragged out of it, from the taskbar;
   Show viewSEG brings it back as it was (maximized stays maximized).
-- **No ghost icon.** The icon is removed before the rest of the quit (File >
-  Quit, closing the window, the tray's Quit), when an exception ends the
-  program on the main thread (SDL's own quit runs) or on any other thread (a
-  hook on Nim's unhandled exception removes it before the program ends),
-  at Ctrl+C in a console build (the first one
-  quits cleanly, the second at once) and on a crash: a fatal signal (an
-  access violation, an abort) first removes the icon (`platform/trayguard`),
-  then Nim writes its message and the program ends. Only a kill from outside
-  (Task Manager's End task) leaves the icon until the pointer passes over it:
-  nothing runs in the program then.
+- **Removing the icon.** File > Quit, the close box and the tray's Quit remove the
+  icon before the rest of shutdown. In a console build the first Ctrl+C asks for
+  a clean quit and the second ends the program immediately. Both remove the icon.
+  On Windows `platform/trayguard` also removes it on an unhandled Nim exception
+  on any thread, or on a fatal signal that reaches its handler. A worker's access
+  violation can bypass both handlers. Then there is no tray cleanup or visible
+  message, and the icon may stay until the pointer passes over it. Ending the
+  process in Task Manager can also leave the icon behind.
 - On Linux the same tray uses AppIndicator (libayatana-appindicator3 through
   GTK), shown by bars with a StatusNotifier host (waybar, KDE, GNOME with
   the AppIndicator extension). SDL makes its tray whether or not anything
@@ -97,8 +95,9 @@ When Windows starts viewSEG without standard error, viewSEG opens
 `viewSEG --paths` shows the folder. An inherited standard error stream, including
 one redirected to a file, stays open. A console build keeps its standard error too.
 
-Only the runtime writes to the file, when it reports an unhandled exception, a
-fault it catches or a failure to allocate memory. A normal exit removes the file.
+The file starts empty. Only the runtime writes to it, when it reports an
+unhandled exception or Defect on any thread, a fault it catches or a failure
+to allocate memory. A fault that bypasses the runtime can leave it empty. A normal exit removes the file.
 At startup viewSEG removes empty files left by interrupted runs and keeps the five
 newest nonempty crash files, ordered by filename.
 
@@ -106,6 +105,11 @@ If the last run left a nonempty crash file, **Messages** says once that the last
 run ended unexpectedly. The warning includes the first line of the error (up to
 4096 bytes) and the path of the file, now ending in `.seen.crash`. Open it for the
 remaining lines. A later clean run prevents an older failure from being reported.
+
+The separate session log, `viewSEG-<start time>-<process id>.log`, records new
+Messages entries throughout the run. The disk thread flushes each batch.
+Startup keeps the newest 20 session logs including the current one. There is no
+size limit on an individual session log.
 
 ### The first window
 

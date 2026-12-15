@@ -1,9 +1,9 @@
 ## Last words for a program that dies with an icon in the tray. Windows keeps
 ## a notification-area icon until the program that added it removes it; a
 ## program that dies leaves a ghost there until the pointer passes over it.
-## `guardFatalSignals` runs a cleanup on a fatal signal (an access violation,
-## an abort, a bad instruction or a division fault) before the handler that
-## was there (Nim's, which writes the stack trace and ends the program);
+## `guardFatalSignals` cleans up before the previous handler of a fatal signal.
+## A Windows worker fault can bypass the signal handlers entirely.
+## Nim writes its diagnostic only for failures that reach the runtime.
 ## `guardUnhandled` runs it when an exception is not handled on any thread;
 ## `removeTrayIcons` is the cleanup for icons added through a hidden window
 ## of a known class (SDL's tray, class `SDL_TRAY`).
@@ -12,10 +12,9 @@
 ## async-signal-safe calls are allowed there: the handler itself calls only
 ## `signal` and `raise`, and the cleanup does nothing, for there is nothing to
 ## remove: a tray icon there belongs to the program's D-Bus or X connection,
-## which ends with it. On Windows the C runtime runs the handler of an
-## access violation, a bad instruction or a division fault on the faulting
-## thread, from its exception filter, and an abort's from `abort`: not
-## asynchronously, but still in a program that may be broken. So everything is
+## which ends with it. On Windows a fault delivered as a signal runs the
+## handler on the faulting thread. An abort runs it from `abort`. The program
+## may already be broken. So everything is
 ## found beforehand (`prepareTrayRemoval`: the functions, this process's tray
 ## windows, the ids), and `removeTrayIcons` makes only `Shell_NotifyIconW`
 ## calls, a message to Explorer each: no allocation, no lock of the

@@ -21,10 +21,9 @@
 ## GTK), which needs a StatusNotifier host in the desktop's bar to be seen;
 ## SDL makes the tray whether or not one is there, so `askTrayHost` asks the
 ## session bus first (`platform/trayhost`), off the UI thread.
-## The icon goes when the tray is hidden and at `SDL_Quit`; on Windows a
-## fatal signal and an exception no thread handles (a worker's ends the
-## program before `SDL_Quit` can run) also remove it (`platform/trayguard`),
-## so a crash leaves no ghost icon in the notification area.
+## Hiding the tray and `SDL_Quit` remove the icon. On Windows `platform/trayguard`
+## also removes it on an unhandled Nim exception on any thread or a fatal signal
+## delivered to its handler. A worker fault can bypass both and leave the icon behind.
 
 import std/[atomics, locks, options, strutils, typedthreads]
 from std/os import getEnv

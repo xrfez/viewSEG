@@ -61,7 +61,7 @@ dist/viewSEG-<version>-windows-x64/    and  dist/viewSEG-<version>-windows-x64.z
   vendormaps/   vendor header maps (*.nif): parseSEG's and this repository's vendormaps/
   config/       settings; its presence makes the release portable
   assets/       themes, fonts (this repository's assets/)
-  logs/         session logs
+  logs/         session logs and Windows crash files
   licences/     viewSEG's licence and those of everything linked or bundled (see its README)
   docs/         README.md, QUICKSTART.md (docs/user/), BUILD.txt (commits it was built from)
   grids/        coordinate transformation grid files (see its README; ships the conterminous-US NAD27/NAD83 grid)
