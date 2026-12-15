@@ -125,13 +125,12 @@ the map is in.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written.
-The UI-thread scan covers `core/reads/` and `core/flows/`. It allows only the exact
-calls listed in `MapReadsOnUi` in `tests/tfilesystem.nim`. These look up one trace's
-cached keys. The open job collects the interval with those keys. The reference check skips
-killed and dead traces and takes the first usable interval. A time shift uses the panel's
-interval or, before layout or without an interval, the first usable one among the
-selected seismic traces. If none is known the shift is refused. The analysis reader handles
-any header reread on its worker thread.
+Plot and vibrator reads of a file's map are in `core/flows/plots.nim`, not in `core/reads/`:
+`core/reads/` and `core/flows/` are scanned as UI-thread code, and that scan forbids a map
+read but the ones it lists (`MapReadsOnUi` in `tests/tfilesystem.nim`). A `traceKeys` of one
+index is the cached keys, not a map read; the sample interval comes with those keys (the
+open job collects it), and where the keys hold none it is unknown: the UI thread does not
+read it from the file.
 `core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
 
 `core/references.nim` is the reference archive's file and index code. Its values (the index
