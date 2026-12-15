@@ -35,6 +35,7 @@ type
     ## When the last activity was. Not started until idle drawing is on.
     last: MonoTime
     started: bool
+    redraw: bool # restart the quiet interval once the change has been drawn
 
   LivePace* = object
     ## What the toolkit says is live this moment.
@@ -61,11 +62,12 @@ proc paceMs*(clock: var PaceClock; ask: PaceAsk; now: MonoTime): int =
   ## `frameWait` for `ask`, keeping `clock`. Activity, or idle drawing being
   ## off, starts the quiet time over.
   if not ask.settingOn or ask.driven or ask.asleep:
-    clock.started = false
+    clock = PaceClock()
     return 0
   let busy = ask.event or ask.job or ask.mail or ask.agent or ask.popup or
     ask.tooltip or ask.drag or ask.textInput or ask.animation
-  if busy or not clock.started: clock.note(now)
+  if busy or clock.redraw or not clock.started: clock.note(now)
+  clock.redraw = busy
   var a = ask
   a.idleMs = clock.quietMs(now)
   frameWait(a)
@@ -74,13 +76,20 @@ proc eventsWaiting*(): bool =
   ## SDL has queued an event for the next poll.
   SDL_HasEvents(SDL_EVENT_FIRST.uint32, SDL_EVENT_LAST.uint32)
 
-proc holdFrame*(ms: int; wake: proc (): bool) =
+proc delivered*(clock: var PaceClock; changed = true) {.inline.} =
+  ## Includes work that arrived between the last wake check and the frame's
+  ## poll or inbox drain. Start counting quiet time after this frame.
+  clock.redraw = clock.redraw or changed
+
+proc holdFrame*(clock: var PaceClock; ms: int; wake: proc (): bool) =
   ## Waits up to `ms` milliseconds without taking an event. Checks for other
   ## work between short waits. Only the frame loop consumes events.
   let start = getMonoTime()
   var left = ms
-  while left > 0 and not wake():
-    if SDL_WaitEventTimeout(nil, cint(min(left, WakeSliceMs))):
+  while left > 0:
+    if wake() or SDL_WaitEventTimeout(nil, cint(min(left, WakeSliceMs))):
+      clock.note(getMonoTime())
+      clock.delivered()
       break
     left = ms - int((getMonoTime() - start).inMilliseconds)
   # A timed-out slice can leave SDL's end-of-poll marker ahead of a new

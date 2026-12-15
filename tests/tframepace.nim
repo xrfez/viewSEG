@@ -12,13 +12,16 @@
 ##
 ## Taking and requeuing the first event reversed keys and drops and lost the
 ## theme and window changes. A timed-out slice also left a poll boundary
-## ahead of the next event, delaying it a frame.
+## ahead of the next event, delaying it a frame. Without restarting on
+## delivery or after a long draw, the next frame waited again. Ignoring
+## the command just applied failed "command still needs drawing".
 ##
 ## Needs a display: the module sits with the window code.
 
-import std/[assertions, monotimes, times]
+import std/[assertions, importutils, monotimes, times]
 import sdl3_nim
-import viewSEG/ui/imgui/framepace
+import viewSEG/remote/control
+import viewSEG/ui/imgui/framepace {.all.}
 
 proc ask(idleMs: int; on = true): PaceAsk =
   PaceAsk(settingOn: on, idleMs: idleMs)
@@ -43,13 +46,14 @@ proc checkQueue() =
   var failures: seq[string] = @[]
   proc check(name: string; kinds: seq[SDL_EventType]) =
     var probes = 0
-    holdFrame(IdleFrameMs, proc (): bool =
+    var clock: PaceClock
+    clock.holdFrame(IdleFrameMs, proc (): bool =
       inc probes
       if probes == 2: # a timeout has already pumped the queue
         for kind in kinds:
           var event = SDL_Event(type_field: kind.uint32)
           doAssert SDL_PushEvent(addr event)
-      result = false)
+      result = probes > 2)
     var event: SDL_Event
     var got, expected: seq[uint32] = @[]
     for kind in kinds: expected.add kind.uint32
@@ -96,6 +100,48 @@ proc main*() =
     discard off.paceMs(PaceAsk(settingOn: false), t0)
     doAssert off.paceMs(quiet, t0 + initDuration(milliseconds = 10_000)) == 0,
       "turning it on did not start the quiet time over"
+
+  block afterDelivery:
+    let quiet = ask(0)
+    let before = getMonoTime() - initDuration(seconds = 2)
+    var clock: PaceClock
+    discard clock.paceMs(quiet, before)
+    let start = getMonoTime()
+    var checks = 0
+    clock.holdFrame(IdleFrameMs, proc (): bool =
+      inc checks
+      result = true)
+    doAssert checks == 1
+    doAssert clock.quietMs(start) <= 0, "idle at delivery"
+    doAssert clock.paceMs(quiet, getMonoTime()) == 0, "waited again after delivery"
+
+  block lateMail:
+    var clock: PaceClock
+    let before = getMonoTime()
+    discard clock.paceMs(ask(0), before)
+    clock.delivered()
+    clock.delivered(false)
+    doAssert clock.paceMs(ask(0), before + initDuration(seconds = 1)) == 0, "late mail"
+
+  block appliedAfterDrawing:
+    privateAccess(AgentControl)
+    var control: AgentControl
+    doAssert not control.callsWaiting
+    control.frame = 1
+    control.commandFrame = control.frame
+    doAssert control.callsWaiting, "command still needs drawing"
+    inc control.frame
+    doAssert not control.callsWaiting, "command already drawn"
+
+  block afterDrawing:
+    let before = getMonoTime()
+    for name in ["agent", "mail", "job", "event"]:
+      var clock: PaceClock
+      discard clock.paceMs(busy(name), before)
+      let drawn = before + initDuration(seconds = 1)
+      doAssert clock.paceMs(ask(0), drawn) == 0, "waited after drawing " & name
+      doAssert clock.paceMs(ask(0), drawn + initDuration(milliseconds = IdleBeforeSlow)) ==
+        IdleFrameMs, "stayed awake after " & name
 
   echo "tframepace: ok"
 

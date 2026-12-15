@@ -16,7 +16,7 @@ import aboutbox, agentshot, clearjobcounts, clearshotlog, clearsurvey, cutgather
 import layoutflow, lookstate, trayflow
 import framepace, uistate
 
-export framepace.frameSleepMs
+export framepace.frameSleepMs, framepace.delivered
 
 proc holdPace*(ui: var Ui; window: ptr SDL_Window; driven: bool) =
   ## Waits before the next frame when nothing is changing, unless `driven`
@@ -32,7 +32,7 @@ proc holdPace*(ui: var Ui; window: ptr SDL_Window; driven: bool) =
   let ms = ui.pace.paceMs(ask, getMonoTime())
   if ms <= 0: return
   let p = addr ui
-  holdFrame(ms, proc (): bool =
+  ui.pace.holdFrame(ms, proc (): bool =
     p[].core.mailWaiting or p[].agent.callsWaiting or p[].core.jobBusy)
 
 proc toggleAgent*(ui: var Ui) =

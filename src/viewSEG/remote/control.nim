@@ -80,8 +80,8 @@ proc running*(c: AgentControl): bool {.inline.} = c.server.running
   ## Whether agent control is on: the server listens.
 
 proc callsWaiting*(c: AgentControl): bool =
-  ## A command is waiting to be applied, or still in the server's queue.
-  c.queue.len > 0 or c.server.callsWaiting
+  ## A call is queued, or the last frame applied a command after drawing.
+  (c.commandFrame > 0 and c.commandFrame == c.frame) or c.queue.len > 0 or c.server.callsWaiting
 
 proc path*(c: AgentControl): string = c.server.path
   ## The socket agents connect through; "" while off.

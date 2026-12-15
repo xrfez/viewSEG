@@ -955,8 +955,7 @@ proc run*(opts = RunOptions()): int =
   when RoutedChecks:
     io.ConfigErrorRecoveryEnableTooltip = false # failed checks go to the log instead
 
-  # A backend that failed to start must not be shut down: it registers its
-  # shutdown only once it has started.
+  # Register shutdown only for backends that started.
   if not tried(ssImguiSdl, ImGui_ImplSDL3_InitForOpenGL(window, glContext)):
     return opts.fail(ssImguiSdl, "")
   defer: ImGui_ImplSDL3_Shutdown()
@@ -966,8 +965,7 @@ proc run*(opts = RunOptions()): int =
   installDpiScaling(window)
   installFrames(window) # the OS frames of the viewport windows, in the theme's colours
 
-  # The windows as they were at the last exit: read, as the settings were,
-  # before this thread becomes the UI thread, which never reads a file.
+  # Read the saved layout before this becomes the UI thread.
   # With --reset-windows the windows start as at a first start: no layout.
   let last = if opts.persist and not opts.resetWindows: loadLayoutFile(configDir /
       LayoutFileName) else: LoadedLayout()
@@ -1025,6 +1023,7 @@ proc run*(opts = RunOptions()): int =
     ui.mark "events"
     while SDL_PollEvent(addr event):
       discard ImGui_ImplSDL3_ProcessEvent(addr event)
+      ui.pace.delivered()
       noteSdlEvent(event.type_field)
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
       if event.type_field == SDL_EVENT_QUIT.uint32:
@@ -1068,11 +1067,12 @@ proc run*(opts = RunOptions()): int =
       ui.core.openStartupProject(opts.project, opts.projectBy, startPaths)
       awaitingStart = false
     for ev in pollShellEvents():
+      ui.pace.delivered()
       ui.onShellEvent(ev)
     if stopAsked.load and not ui.quitAsking: ui.requestQuit()
     if frame > 0: ui.tray.followTray(ui.window, ui.core) # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
-    discard ui.core.drainInbox()
+    ui.pace.delivered(ui.core.drainInbox())
     ui.project.pollGridFolders(ui.core)
     ui.map.pollGridFolders(ui.core)
     ui.files.pollGridFolders(ui.core)

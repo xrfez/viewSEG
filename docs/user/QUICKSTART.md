@@ -2853,7 +2853,8 @@ every theme readable. The seismic colour maps do not change with the theme.
 **View > Draw less often when idle** is on by default. When nothing changes for about half
 a second, the windows are drawn a few times a second instead of every refresh. A key, the
 pointer, a wheel, a window being moved or uncovered, a change of system theme, a job,
-a message or an open menu brings the full rate back at once. Off draws every refresh, as before.
+a message, a remote command or an open menu brings the full rate back at once.
+The quiet half second starts again after the change appears. Off draws every refresh.
 
 ## What viewSEG remembers
 
