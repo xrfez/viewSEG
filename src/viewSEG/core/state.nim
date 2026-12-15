@@ -7039,7 +7039,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
           state.autoFor.setLen 0
         let dropped = state.survey.droppedLoads.find(job.id)
         if dropped >= 0: state.survey.droppedLoads.delete(dropped)
-        state.loaded(job.id, NoSurveyLayer)
+        state.loaded(job.id, NoSurveyLayer, x.path, job.error)
       elif job.state == jsFailed:
         state.log.add(sevWarning, name, "Cannot read the positions in " & name & ": " &
           job.error & ".")

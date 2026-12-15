@@ -134,6 +134,9 @@ type
     rpLayouts        ## the layouts there are: the user's and the presets, listed (`layouts`)
     rpLeapFile       ## the leap-second table, read again (Tools > Leap seconds)
 
+  SurveyReadProblem* = object ## A file left out of an import after a read failure.
+    path*, reason*: string    ## The original path and the reason reported by the reader.
+
   Msg* = object
     ## One message for the UI thread.
     job*: JobId = NoJob               ## the job that sent it; `NoJob` for none
@@ -239,6 +242,8 @@ type
         ## layer's relation records the join uses; -1 for none
       plan*: JoinPlan
         ## what joining them does
+      unreadSurvey*: seq[SurveyReadProblem]
+        ## Files excluded before matching the traces.
       joinSurvey*: JoinSurvey
         ## what they gave
     of mkJoined:

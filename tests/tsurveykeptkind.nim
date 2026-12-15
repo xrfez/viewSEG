@@ -48,6 +48,10 @@
 ## shows the new records at once: an S file of 6 sources cut to 2, an R file, an X
 ## file, and an S file rewritten as SEG P1. Without restricting layer reuse to a
 ## rematch, importing before the list refreshed still showed 6 sources in both modes.
+## Without excluding failed loads, a deleted land.s was reported as imported and sent
+## for copying. Without failing an empty import in either mode, the report still
+## said it succeeded. With a seismic file open, stopping at the first missing input
+## also left land.r out of the project.
 
 import std/[algorithm, assertions, os, sequtils, strutils, times]
 import parseSEG
@@ -599,6 +603,47 @@ proc unlistedMap() =
     doAssert st.onMap(path).id != id, "an unlisted file was not read again: " & st.story
     st.shutdown()
 
+proc deletedMap(seismic, mixed: bool; missingLast = false) =
+  # A failed import leaves the previous display alone. Only successful files
+  # contribute to the import report and the project's copies.
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let path = canonical(field / "land.s")
+    let other = canonical(field / "land.r")
+    copyFile(Land & ".s", path)
+    copyFile(Land & ".r", other)
+    var st = newProject(fx.dir / "config", fx.dir / "Job", field)
+    st.listField(field, path)
+    st.loadMapped(path, 6, 0, 0)
+    if seismic: st.openShots()
+    let id = st.onMap(path).id
+    removeFile(path)
+    doAssert st.settle(st.fileList.find(path) < 0), st.story
+    var files = @[JoinFile(path: path, kind: jkSps)]
+    if mixed: files.add JoinFile(path: other, kind: jkSps)
+    if missingLast: files.reverse()
+    let serial = st.joinReport.serial
+    st.apply Command(kind: ckJoin, joinFile: if seismic: st.sessions[0].id else: NoSession,
+      joinFiles: files)
+    doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+      not st.surveyBusy and st.jobs.active.len == 0), st.story
+    let report = st.joinReport.words.join(" ")
+    doAssert st.onMap(path).id == id, "the failed read changed the previous display"
+    doAssert not st.said("Survey imported (land.s") and not st.said("The survey (land.s"),
+      "the missing file was imported or copied: " & st.story
+    if mixed:
+      doAssert st.kept and st.project.doc.store.receivers == 96 and
+        st.project.doc.store.sources == 0, "the good file was not kept alone: " & st.story
+      doAssert st.onMap(other).receivers == 96 and "0 source points" in report and
+        "96 receiver points (land.r)" in report, report
+    else:
+      doAssert st.joinReport.outcome == joFailed, "the missing file did not fail: " & st.story
+      doAssert not st.project.doc.hasImport and not st.project.doc.hasStore, st.story
+    doAssert "land.s" in report and "there is no" in report, report
+    doAssert st.said("there is no") and not st.said("6 source points and"), st.story
+    st.shutdown()
+
 proc mapShowsTheRewrite() =
   let sps = readFile(Land & ".s")
   let rec = readFile(Land & ".r")
@@ -623,6 +668,10 @@ proc main*() =
     echo "tsurveykeptkind: no coordinate library; not run"
     return
   installSteps()
+  for seismic in [false, true]:
+    deletedMap(seismic, mixed = true)
+    deletedMap(seismic, mixed = true, missingLast = true)
+    deletedMap(seismic, mixed = false)
   mapShowsTheRewrite()
   doAssert readSps(Land & ".s").points.len == 6 and readP1(Land & ".p1").files.len == 1
   let sps = readFile(Land & ".s")

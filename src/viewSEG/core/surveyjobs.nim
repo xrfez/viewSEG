@@ -27,8 +27,8 @@
 ## in; so the map's layer has the stations the join finds.
 ##
 ## **Never raises on data:** a file that is not SPS or P1 (`filekinds`), one
-## that cannot be read, a named pipe, are refused with a message (the job
-## fails); everything else is read as far as it goes.
+## that cannot be read, a named pipe, are refused with a message. A direct
+## import can still match the other files. Everything else is read as far as it goes.
 
 import std/[cpuinfo, locks, options, os, strutils, tables, times]
 from numbertext import toFloatGuarded
@@ -445,9 +445,7 @@ proc keepHeadOf*(l: var SurveyLayer; headers: openArray[SpsHeader]) =
   l.headLatLon = latLonOf(text, jkSps, whole = true)
 
 proc refuseLoad*(to: Poster; job: JobId; path, error: string) =
-  ## The map-only load's refusal, posted from a job that leaves one file out: `Cannot load
-  ## PATH: ERROR.` `error` is the `CoordError`'s words, which already end with a period, as
-  ## a failed load's do.
+  ## Posts the reason a job left out one survey file, with its full path.
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(), severity: sevError,
     source: path.extractFilename, text: cannotLoadWords(path, error)))
 
@@ -871,7 +869,7 @@ proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
 proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFile];
     request: SurveyRequest; opts: JoinOptions; to: Poster; layers: seq[bool] = @[];
     reuse: seq[ptr SurveyGeometry] = @[]; places: seq[FilePlace] = @[];
-    reportFlags = true): JobWork {.jobMaker.} =
+    direct = true): JobWork {.jobMaker.} =
   ## The work of the first job of a join: reads `files`, each as `request`'s
   ## description in the same place says (SPS with parseSEG's
   ## `addSps` a chunk at a time, SEG P1 with `addP1`, CSV tables with
@@ -890,10 +888,12 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## posted (`mkWantsCrs`) and one refusal names them all, so that one system is chosen
   ## for all of them (`noDatumWords`). A relation file has
   ## no points and is not placed. CSV tables are not transformed. A direct import
-  ## sets `reportFlags` to format the flagged-station tables before posting the result.
+  ## (`direct`) formats the flagged-station tables before posting the result and
+  ## leaves unreadable files out of the match. A rematch still needs the whole set.
   ## The posted reports keep the short names and any formatted table.
   ##
-  ## **Each survey file is read once.** The file whose `layers` entry is
+  ## A failed read can leave part of a file in the geometry. In that case the
+  ## remaining files are matched from scratch. The file whose `layers` entry is
   ## true has its map layer made from the same records and posted
   ## (`mkSurvey`) as soon as it is read, so the map shows the points while
   ## the rest is read. With `SharedRelations` (and one component a station)
@@ -904,7 +904,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## with the plan (`mkJoining.relations`, after the layer): one copy in
   ## memory, which the map and the join share. Two relation files are read
   ## once more into one geometry for the join.
-  result = proc (ctx: JobContext) {.gcsafe.} =
+  proc readSelected(ctx: JobContext; selected: seq[int]; reading: var int;
+      problems: seq[SurveyReadProblem]) {.gcsafe.} =
     var g = new SurveyGeometry
     var names, unresolved, notes: seq[string] = @[]
     var heads: seq[SurveyHead] = @[] # what each file says of its unit, read here
@@ -937,7 +938,20 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         for k in start ..< said.len:
           if "has no mapping" notin said[k].msg: told.add said[k]
         p.take(told)
-      for i, jf in files:
+      # Check the paths before reading any points. A missing last file must
+      # not make the worker parse the preceding files twice.
+      for i in selected:
+        reading = i
+        let jf = files[i]
+        var info: FileInfo
+        try: info = fs.getFileInfo(jf.path)
+        except OSError: raise newException(IOError, "there is no file " & jf.path)
+        if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
+          raise newException(IOError, jf.path.extractFilename &
+            " is not a regular file (a named pipe, a device)")
+      for i in selected:
+        reading = i
+        let jf = files[i]
         let spec = request.files[i]
         let name = jf.path.extractFilename
         names.add name
@@ -947,11 +961,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           $files.len & ")" else: "")
         # What it is, by its first bytes: the dialog's guess (by the name) may be wrong.
         var kind = jf.kind
-        var info: FileInfo
-        try: info = fs.getFileInfo(jf.path)
-        except OSError: raise newException(IOError, "there is no file " & jf.path)
-        if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
-          raise newException(IOError, name & " is not a regular file (a named pipe, a device)")
         var sniffed = fkUnknown
         if kind != jkCsv:
           sniffed = sniff(jf.path)
@@ -1082,6 +1091,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         p.sayJoin(g[].log, taken)
         taken = g[].log.len
         p.finish()
+      reading = -1
       if needCrs.len > 0:
         var names: seq[string] = @[]
         for path in needCrs: names.add path.extractFilename
@@ -1099,6 +1109,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
       elif sources.len > 1:
         rel = newRelations(opts)
         for s in sources:
+          reading = s.file
           let path = files[s.file].path
           ctx.setPhase "reading the relations of " & path.extractFilename & " again"
           var f: File
@@ -1111,6 +1122,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
               rel[].relationsOnly(part, relationDomainOf(path)))
           finally:
             close(f)
+        reading = -1
       let relations = if not relHeld.isNil: relHeld elif not rel.isNil: addr rel[] else: addr g[]
       ctx.setPhase "matching the traces"
       plan = planJoin(file, g[], relations[], opts, proc (done, total: int): bool =
@@ -1124,7 +1136,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     (survey.csvRows, survey.csvSkipped) = (rows, skipped)
     survey.heads = move heads
     for c in reports.mitems:
-      if reportFlags: c.report.buildFlaggedStationTable(c.path.extractFilename)
+      if direct: c.report.buildFlaggedStationTable(c.path.extractFilename)
       c.report.discardFlaggedInput()
     survey.coords = move reports
     # The layers that hold the join's relations go with it, the last thing
@@ -1135,7 +1147,27 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     discard ctx.progress(1, 1)
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkJoining, planSession: session, geometry: move g,
-      relations: move rel, reusedAt: reusedAt, plan: move plan, joinSurvey: move survey)
+      relations: move rel, reusedAt: reusedAt, plan: move plan, joinSurvey: move survey,
+      unreadSurvey: problems)
+
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    var selected = newSeq[int](files.len)
+    for i in 0 ..< files.len: selected[i] = i
+    var problems: seq[SurveyReadProblem] = @[]
+    while true:
+      var reading = -1
+      try:
+        readSelected(ctx, selected, reading, problems)
+        return
+      except IOError, OSError:
+        # Only an individual survey read can be left out of a direct import.
+        if not direct or reading < 0 or selected.len == 1: raise
+        let path = files[reading].path
+        let reason = getCurrentExceptionMsg()
+        to.refuseLoad(ctx.id, path, reason)
+        problems.add SurveyReadProblem(path: path, reason: reason)
+        selected.delete(selected.find(reading))
+        ctx.checkCancelled()
 
 proc applyJoin*(file: ptr SeismicFile; g, relations: ptr SurveyGeometry; replace,
     tableOnly: bool; moves: StationMoves; bases: seq[ReceiverBase]; stats: var JoinStats;

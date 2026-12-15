@@ -40,9 +40,9 @@ privateAccess(AutoOPlan)
 privateAccess(SurveyState)
 privateAccess(Joining)
 
-proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId)
-  ## A load the import under way started is over (`layer` its layer;
-  ## `NoSurveyLayer` when it failed): the import ends when it was the last.
+proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId; path = ""; error = "")
+  ## Finishes one load. A failed read excludes `path` from the import and reports
+  ## `error`. The last load ends a map-only import.
 
 proc projectChanged*(state: var AppState)
   ## The project's document changed: written `SaveDelay` later. A survey file the project
@@ -505,7 +505,7 @@ proc makeO*(state: var AppState; plan: AutoOPlan)
   ## when none is made (no project to keep it in, an agent's import).
 
 proc finishImport*(state: var AppState) =
-  ## The import ends once its match is over and its files are on the map:
+  ## The import ends once its match and all its reads have finished. For successful files,
   ## what it did, the points on the map and the traces matched, is said in
   ## the log and kept for the dialog. The user's import while a project is
   ## open is kept in the project (`keepImport`).
@@ -581,14 +581,25 @@ proc finishImport*(state: var AppState) =
   state.survey.joining = Joining()
   if made.sources.len > 0: state.makeO(made)
 
-proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId) =
-  ## A load the import under way started is over (`layer` its layer;
-  ## `NoSurveyLayer` when it failed): the import ends when it was the last.
+proc omitUnread(j: var Joining; path, reason: string) =
+  # The previous layer can stay visible without contributing to this import.
+  j.files.keepItIf(it.path != path)
+  j.words.add cannotLoadWords(path, reason)
+
+proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId; path = ""; error = "") =
+  ## Finishes one load. A failed read excludes `path` from the import and reports
+  ## `error`. The last load ends a map-only import.
   template j: untyped = state.survey.joining
   let at = j.loads.find(job)
   if at >= 0:
     j.loads.delete(at)
-    if layer != NoSurveyLayer: j.added.add layer
+    if layer != NoSurveyLayer:
+      j.added.add layer
+    elif error.len > 0:
+      j.omitUnread(path, error)
+      if j.files.len == 0:
+        j.outcome = joFailed
+        j.words[0] = "The survey import failed."
     if j.loads.len == 0 and j.waits: state.finishImport()
   elif job != NoJob and job == j.job and layer != NoSurveyLayer:
     j.added.add layer # a layer the import's read made (taken out again at a cancel)
@@ -940,7 +951,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
       lane: jlInteractive, reads: reads, ordered: not carried,
       cancellable: carried or not state.inProject, userWrite: not carried),
       joinReadWork(s.filePtr, s.id, files, fileReads(files, places), cmd.joinOptions,
-        state.inbox.poster, layers, reuse, places, reportFlags = not carried))
+        state.inbox.poster, layers, reuse, places, direct = not carried))
     state.survey.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
       name: s.name, files: files, options: cmd.joinOptions, units: cmd.joinUnits, loads: loads,
       orders: orders, reused: reused, by: cmd.origin, carried: carried)
@@ -1005,6 +1016,7 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
     let unit = wordsUnit(j.units.survey, (if j.geometry.isNil: GridUnit()
       else: j.geometry.gridUnit), (if i >= 0: headerUnitOf(state.sessions[i].crs) else: suNotGiven))
     words = planWords(j.plan, j.survey, j.options, unit)
+    words.add j.words
     if i >= 0:
       let s = state.sessions[i]
       let before = state.joinedOf(s.id)
@@ -1070,7 +1082,7 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
   if j.loads.len == 0: state.finishImport()
 
 proc takeJoinPlan*(state: var AppState; m: sink Msg) =
-  ## The survey files read and what joining them does: when it changes keys or
+  ## Excludes unreadable files before applying the plan. When the join changes keys or
   ## station moves wait, the readers let go of the file and `joinApplyWork` does
   ## it; else (or a carried rematch matching no trace) it ends here.
   template j: untyped = state.survey.joining
@@ -1084,6 +1096,7 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
     for r in j.reused: # (the one the read used, kept alive since)
       if l >= 0 and state.survey.layers.layers[l].relations == r: j.relations = r
     if j.relations.isNil and j.reused.len == 1: j.relations = j.reused[0]
+  for problem in m.unreadSurvey: j.omitUnread(problem.path, problem.reason)
   j.plan = move m.plan
   j.survey = move m.joinSurvey
   state.survey.layers.rememberJoinGridWays(j.survey)

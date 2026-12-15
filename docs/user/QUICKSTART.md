@@ -1932,8 +1932,10 @@ survey files are read and matched to the traces while the plot goes on; only the
 the moment the keys change, the plot lets go of the file (it keeps its picture), and it
 shows the record again with the survey's values. Import reads each survey file again, even
 when it is on the map and the folder list has yet to show a change. The map shows the
-records just read. A map that
-showed all it had shows the whole survey then; one you zoomed in stays
+records just read. If a file cannot be read, Messages names it and says why. An older
+layer can stay visible, but its points do not count toward the import. The other
+readable files are still imported. If none can be read, the import fails.
+A map that showed all it had shows the whole survey then. A map you zoomed in stays
 where it is. Wait for the protected steps of a project import to finish.
 When **Cancel** appears beside the Import survey progress, it stops the import and leaves
 the file and the map as they were. With no seismic file open, Import puts the survey on the map only
