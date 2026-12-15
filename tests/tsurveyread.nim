@@ -131,7 +131,7 @@ proc main*() =
   block otherData:
     let text = "ordinary text\n"
     let spec = initSurveyFileSpec("notes", surveyKind(text, "notes", true))
-    doAssertRaises(IOError):
+    doAssertRaises(AssertionDefect):
       discard spec.readSurvey(text)
 
   block chunkReaders:

@@ -15,8 +15,10 @@ type
     else: discard
 
 proc readSurvey*(spec: SurveyFileSpec; text: string): SurveyRead =
-  ## Parse text identified by the caller. Reject non-survey kinds with IOError.
-  ## Invalid SPS ranges raise ValueError. Record problems stay in the file's log.
+  ## Parse text identified by the caller. Its kind is one every caller has already
+  ## told from the file's bytes and refused when not a survey's: another is a
+  ## programming error. Invalid SPS ranges raise ValueError. Record problems stay in
+  ## the file's log.
   let kind = spec.kind
   case kind
   of SpsKinds:
@@ -25,7 +27,7 @@ proc readSurvey*(spec: SurveyFileSpec; text: string): SurveyRead =
     let opts = P1Options(layout: spec.options.layout, forceLayout: spec.options.forceLayout)
     result = SurveyRead(kind: fkP1, p1: parseP1(text, spec.path, opts))
   else:
-    raise newException(IOError, "it is not an SPS or SEG P1 file")
+    raiseAssert "a survey read of " & spec.path & " as " & $kind
 
 proc readHeaderRecords*(text: string): SpsFile =
   ## The SPS H records a caller picked out of a file's head, decoded as the

@@ -904,7 +904,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## with the plan (`mkJoining.relations`, after the layer): one copy in
   ## memory, which the map and the join share. Two relation files are read
   ## once more into one geometry for the join.
-  assert request.files.len == files.len, "a description for each file of the join"
   result = proc (ctx: JobContext) {.gcsafe.} =
     var g = new SurveyGeometry
     var names, unresolved, notes: seq[string] = @[]

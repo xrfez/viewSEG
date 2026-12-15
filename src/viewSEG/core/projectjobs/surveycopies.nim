@@ -272,8 +272,6 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
   ## `mapOnly` marks a copy whose result restores the map without updating the database.
   ## A copy error is posted in `pnKept` and fails the job.
   ## `grids` follows the copy result so a successful copy can publish the import's grid list.
-  assert request.files.len == files.len and existingReads.files.len == existing.len,
-    "a description for each file and each copy"
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly,
       mapOnly: mapOnly, keptGrids: grids)
@@ -409,7 +407,6 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; request: SurveyRequ
   ## identifies the replaced copies whose station tables Update can write.
   ## A copy error is posted in `pnKept` and fails the job.
   ## Abandoned survey backups and temporaries are swept before copying.
-  assert request.files.len == copies.len, "a description for each copy"
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, updated: true, copies: copies)
     var reads = request.files

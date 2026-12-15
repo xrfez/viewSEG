@@ -318,7 +318,6 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[Sur
   ## `sources[i]` when that names one (a copy not yet in place), else from
   ## its place in the project. With `commitJob`, a cancel is honored until
   ## the store is ready to be published, then the caller can install the copies.
-  assert reads.len == files.len, "a description for each copy"
   let path = dir.partOf(SurveyStoreName)
   let tmp = path & "." & $int(ctx.id) & ".tmp" # the job's own: no other job's is the same
   fs.createDir(path.parentDir)
