@@ -847,6 +847,8 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   ## Starts an import. With seismic open, joinReadWork places files and plans the match.
   ## A compatible relation layer can supply its records. Datumless geographic files are
   ## refused before adding points. With no seismic open, loadSurvey puts files on the map.
+  ## A file already on the map counts as current only when the file list still has it and
+  ## that entry's size and modification time match the layer; otherwise it is read again.
   ## `i` is the open file's index in `sessions`, or -1 when none is open. `carried` is the
   ## match made again for a file that was opened again: its job can be cancelled, is not a
   ## write the user asked for, and its report does not replace the import's.
@@ -888,11 +890,18 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   var reused: seq[ref SurveyGeometry]
   var places = newSeq[FilePlace](files.len)
   for k, f in files:
-    # Not on the map yet, read with other line names, or not placed as it would be now.
+    # On the map as the file list has it now: listed, and that entry's size and
+    # time still match the layer (as a relation file's reuse checks), and the
+    # line names and place are this import's. A changed or unlisted file is read
+    # again.
     let place = state.placeOfSurvey(f.path)
     places[k] = place
     let l = state.survey.layers.findFile(f.path)
-    let asNow = l >= 0 and state.survey.layers.layers[l].readAs(cmd.joinOptions) and
+    let e = state.files.find(f.path)
+    let asNow = l >= 0 and e >= 0 and
+      state.files.entries[e].size == state.survey.layers.layers[l].size and
+      state.files.entries[e].modified == state.survey.layers.layers[l].modified and
+      state.survey.layers.layers[l].readAs(cmd.joinOptions) and
       state.survey.layers.layers[l].placedAs(place)
     if f.kind != jkCsv and not asNow and not state.surveyLoading(f.path):
       if i >= 0:
@@ -908,7 +917,6 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
       # A relation file on the map as it is now: the join uses its records
       # where they are, and does not read it again.
       template layer: untyped = state.survey.layers.layers[l]
-      let e = state.files.find(f.path)
       if layer.relationRuns > 0 and layer.points[prSource].len + layer.points[prReceiver].len +
           layer.counts[prSource].given + layer.counts[prReceiver].given == 0 and
           layer.readAs(cmd.joinOptions) and e >= 0 and

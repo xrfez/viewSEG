@@ -44,11 +44,20 @@
 ## file then supplied no kind, so the import replaced every copy): "land.r" was gone.
 ## Without the record check a fragment replaced the good copy and an empty copy
 ## rebuilt a survey with no points.
+## A file already on the map, rewritten, then imported (no seismic file, and with one)
+## shows the new records at once: an S file of 6 sources cut to 2, an R file, an X
+## file, and an S file rewritten as SEG P1. An unchanged listed file is not read again.
+## Seen to fail with `asNow` ignoring the file list's size and time: the map still
+## showed 6 sources (`land.s with no seismic file: map 6/0/0 SPS S`). Seen to fail
+## with the size comparison removed: the map still showed 6 sources of a file whose
+## time was put back in the file list. Seen to fail with the time comparison removed:
+## the map kept the point read before a same-size rewrite. Seen to fail with the
+## file-list index check removed: index out of bounds, the container is empty.
 
-import std/[algorithm, assertions, os, sequtils, strutils]
+import std/[algorithm, assertions, os, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[coords, identity, project, state, surveystore]
-from viewSEG/core/flows/files import surveyBusy
+import viewSEG/core/[coords, filekinds, filelist, identity, inbox, project, spatial, surveystore]
+import viewSEG/core/state {.all.}
 import utils/[fixtures, steps, waiting]
 
 const Land = "samples/land/land"
@@ -380,12 +389,245 @@ proc reimportBefore(c: Case) =
     again.expectSix(c, "the original imported again over an older entry")
     again.shutdown()
 
+const MapRead = "reading the survey file"
+
+proc headAnd(text: string; n: int): string =
+  ## Header lines of `text`, then its first `n` data records.
+  var heads, data: seq[string] = @[]
+  for line in text.splitLines:
+    if line.len == 0: continue
+    if line[0] == 'H': heads.add line
+    else: data.add line
+  if heads.len > 0: result = heads.join("\n") & "\n"
+  for i in 0 ..< min(n, data.len): result.add data[i] & "\n"
+
+proc nudgeEasting(text: string): string =
+  ## The same bytes, one easting digit changed, so the size stays and the time does not.
+  let at = text.find("2002585.0")
+  doAssert at >= 0, "the easting to change was not in the file"
+  result = text
+  result[at + 6] = '6'
+
+type OnMap = object
+  id: int
+  sources, receivers, relations: int
+  bytes: int64
+  kind: string
+  xs: seq[float64]
+
+proc onMap(st: AppState; path: string): OnMap =
+  for l in st.survey.layers:
+    if l.origin == loSurveyFile and l.path == path:
+      result = OnMap(id: int(l.id), sources: l.points[prSource].len,
+        receivers: l.points[prReceiver].len, relations: l.relationRuns, bytes: l.size,
+        kind: $l.kind)
+      for i in 0 ..< l.points[prSource].index.len:
+        result.xs.add l.points[prSource].index.x(i)
+      return
+
+proc listAgainst(st: AppState; path: string): tuple[listed, sizeDiff, timeDiff: bool] =
+  let e = st.fileList.find(path)
+  if e < 0: return
+  result.listed = true
+  for l in st.survey.layers:
+    if l.origin == loSurveyFile and l.path == path:
+      result.sizeDiff = st.fileList.entries[e].size != l.size
+      result.timeDiff = st.fileList.entries[e].modified != l.modified
+      return
+
+proc loadedAgain(st: AppState; name: string): bool =
+  st.log.anyIt("Loaded " & name in it.text and " again" in it.text)
+
+proc listField(st: var AppState; field, path: string) =
+  st.apply Command(kind: ckBrowse, paths: @[field])
+  doAssert st.settle(not st.fileList.scanning and st.fileList.find(path) >= 0),
+    "not listed (" & path & "): " & st.story
+
+proc loadMapped(st: var AppState; path: string; sources, receivers, relations: int) =
+  st.apply Command(kind: ckLoadSurvey, paths: @[path])
+  doAssert st.settle(st.jobs.active.len == 0 and st.onMap(path).sources == sources and
+    st.onMap(path).receivers == receivers and st.onMap(path).relations == relations and
+    st.listAgainst(path).listed and not st.listAgainst(path).sizeDiff and
+    not st.listAgainst(path).timeDiff), "not on the map as the file list has it: " & st.story
+
+proc importMapped(st: var AppState; path: string; guess: JoinFileKind; seismic: bool) =
+  let serial = st.joinReport.serial
+  st.apply Command(kind: ckJoin,
+    joinFile: if seismic: st.sessions[0].id else: NoSession,
+    joinFiles: @[JoinFile(path: path, kind: guess)], joinOptions: st.settings.join)
+  doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+    not st.surveyBusy and st.jobs.active.len == 0 and st.project.survey == srLoaded),
+    "the import did not finish: " & st.story
+
+proc putBackTime(st: var AppState; path: string; stamp: Time; size: int64) =
+  ## The file list shows `size` and the layer's time. A rewrite cannot put that time
+  ## back on disk (the clock loses a nanosecond), so the watch's report is posted as
+  ## the list would have it: only the size differs. Drained before the import looks.
+  discard st.drainInbox()
+  st.mailbox.post Msg(kind: mkWatched, watchGen: st.fileList.gen, watched: @[WatchedFile(
+    path: path, exists: true, kind: fkSpsSource, size: size, modified: stamp, listed: true)])
+  discard st.drainInbox()
+  let e = st.fileList.find(path)
+  if e < 0 or st.fileList.entries[e].size != size or st.fileList.entries[e].modified != stamp:
+    st.mailbox.post Msg(kind: mkWatched, watchGen: st.fileList.gen, watched: @[WatchedFile(
+      path: path, exists: true, kind: fkSpsSource, size: size, modified: stamp, listed: true)])
+    discard st.drainInbox()
+
+proc expectNow(st: AppState; path, name, stage: string; sources, receivers, relations: int;
+    kind: string) =
+  let now = st.onMap(path)
+  let what = name & " " & stage & ": map " & $now.sources & "/" & $now.receivers & "/" &
+    $now.relations & " " & now.kind & " " & st.story
+  doAssert now.sources == sources and now.receivers == receivers and now.relations == relations,
+    what
+  doAssert now.kind == kind, what
+  doAssert st.project.doc.store.sources == sources and
+    st.project.doc.store.receivers == receivers and st.project.doc.store.relations == relations,
+    name & " " & stage & ": store " & $st.project.doc.store.sources & "/" &
+    $st.project.doc.store.receivers & "/" & $st.project.doc.store.relations
+
+proc rewrittenMap(name, full, short: string; guess: JoinFileKind;
+    wasS, wasR, wasX, nowS, nowR, nowX: int; kind: string; seismic: bool) =
+  ## On the map, then the same path rewritten, then Import: the map shows the rewrite.
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let path = canonical(field / name)
+    writeFile(path, full)
+    var st = newProject(field.parentDir / "config", field.parentDir / "Job", field)
+    st.listField(field, path)
+    st.loadMapped(path, wasS, wasR, wasX)
+    if seismic: st.openShots()
+    rewriteFile(path, short)
+    doAssert st.settle(st.listAgainst(path).listed and
+      (st.listAgainst(path).sizeDiff or st.listAgainst(path).timeDiff)),
+      "the file list did not see the rewrite: " & st.story
+    st.importMapped(path, guess, seismic)
+    let stage = if seismic: "with a seismic file" else: "with no seismic file"
+    st.expectNow(path, name, stage, nowS, nowR, nowX, kind)
+    doAssert st.loadedAgain(name), name & " was not read again (" & stage & "): " & st.story
+    st.shutdown()
+
+proc unchangedMap(seismic: bool) =
+  ## Listed, not rewritten: Import does not read it onto the map again.
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let name = "land.s"
+    let path = canonical(field / name)
+    writeFile(path, readFile(Land & ".s"))
+    var st = newProject(field.parentDir / "config", field.parentDir / "Job", field)
+    st.listField(field, path)
+    st.loadMapped(path, 6, 0, 0)
+    if seismic: st.openShots()
+    let id = st.onMap(path).id
+    let serial = st.joinReport.serial
+    holdStep(MapRead)
+    try:
+      st.apply Command(kind: ckJoin,
+        joinFile: if seismic: st.sessions[0].id else: NoSession,
+        joinFiles: @[JoinFile(path: path, kind: jkSps)], joinOptions: st.settings.join)
+      doAssert st.settle(st.joinReport.serial > serial or inStep(MapRead).len > 0), st.story
+      doAssert inStep(MapRead).len == 0, "the unchanged file was read again"
+    finally:
+      releaseStep(MapRead)
+    doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+      not st.surveyBusy and st.jobs.active.len == 0), st.story
+    doAssert st.onMap(path).id == id, "the unchanged file was replaced: " & st.story
+    doAssert not st.loadedAgain(name), "the unchanged file was read again: " & st.story
+    st.shutdown()
+
+proc sizeOnly() =
+  ## The file list's size differs and its time is the layer's: only the size check
+  ## sees the rewrite. The time cannot be put back on disk exactly.
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let name = "land.s"
+    let path = canonical(field / name)
+    let full = readFile(Land & ".s")
+    writeFile(path, full)
+    var st = newProject(field.parentDir / "config", field.parentDir / "Job", field)
+    st.listField(field, path)
+    st.loadMapped(path, 6, 0, 0)
+    let e = st.fileList.find(path)
+    let stamp = st.fileList.entries[e].modified
+    rewriteFile(path, headAnd(full, 2))
+    let size = getFileSize(path)
+    st.putBackTime(path, stamp, size)
+    let e2 = st.fileList.find(path)
+    doAssert e2 >= 0 and st.fileList.entries[e2].size == size and
+      st.fileList.entries[e2].modified == stamp and size != st.onMap(path).bytes,
+      "the file list does not differ in size only"
+    st.importMapped(path, jkSps, false)
+    doAssert st.onMap(path).sources == 2,
+      "map still shows " & $st.onMap(path).sources & " sources of a file whose time was put back"
+    st.shutdown()
+
+proc timeOnly() =
+  ## The same size, a later time, one easting changed: only the time check sees it.
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let name = "land.s"
+    let path = canonical(field / name)
+    let full = readFile(Land & ".s")
+    writeFile(path, full)
+    var st = newProject(field.parentDir / "config", field.parentDir / "Job", field)
+    st.listField(field, path)
+    st.loadMapped(path, 6, 0, 0)
+    let before = st.onMap(path).xs
+    rewriteFile(path, nudgeEasting(full))
+    doAssert getFileSize(path) == getFileSize(Land & ".s") or
+      getFileSize(path) == st.fileList.entries[st.fileList.find(path)].size
+    doAssert st.settle(st.listAgainst(path).listed and not st.listAgainst(path).sizeDiff and
+      st.listAgainst(path).timeDiff), "the file list did not see a later time: " & st.story
+    st.importMapped(path, jkSps, false)
+    doAssert st.onMap(path).xs != before,
+      "map kept the point read before a same-size rewrite"
+    st.shutdown()
+
+proc currentOnlyWhenListed() =
+  ## Not in the file list: not current, as a relation file is not reused then, so Import
+  ## reads it again.
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let name = "land.s"
+    let path = canonical(field / name)
+    writeFile(path, readFile(Land & ".s"))
+    var st = newProject(field.parentDir / "config", field.parentDir / "Job", field)
+    st.apply Command(kind: ckLoadSurvey, paths: @[path])
+    doAssert st.settle(st.onMap(path).sources == 6 and st.jobs.active.len == 0 and
+      st.fileList.find(path) < 0), "the file was listed, or not loaded: " & st.story
+    let id = st.onMap(path).id
+    st.importMapped(path, jkSps, false)
+    doAssert st.onMap(path).id != id, "an unlisted file was not read again: " & st.story
+    st.shutdown()
+
+proc mapShowsTheRewrite() =
+  let sps = readFile(Land & ".s")
+  let rec = readFile(Land & ".r")
+  let rel = readFile(Land & ".x")
+  let p1 = readFile(Land & ".p1")
+  for seismic in [false, true]:
+    unchangedMap(seismic)
+  for seismic in [false, true]:
+    rewrittenMap("land.s", sps, headAnd(sps, 2), jkSps, 6, 0, 0, 2, 0, 0, "SPS S", seismic)
+    rewrittenMap("land.r", rec, headAnd(rec, 2), jkSps, 0, 96, 0, 0, 2, 0, "SPS R", seismic)
+    rewrittenMap("land.x", rel, headAnd(rel, 2), jkSps, 0, 0, 12, 0, 0, 2, "SPS X", seismic)
+    rewrittenMap("land.s", sps, headAnd(p1, 2), jkSps, 6, 0, 0, 2, 0, 0, "P1", seismic)
+  sizeOnly()
+  timeOnly()
+  currentOnlyWhenListed()
+
 proc main*() =
   ## Exercises import, Update and recovery with both survey formats.
   when not HaveCoords:
     echo "tsurveykeptkind: no coordinate library; not run"
     return
   installSteps()
+  mapShowsTheRewrite()
   doAssert readSps(Land & ".s").points.len == 6 and readP1(Land & ".p1").files.len == 1
   let sps = readFile(Land & ".s")
   let p1 = readFile(Land & ".p1")

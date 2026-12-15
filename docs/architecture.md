@@ -1206,10 +1206,12 @@ million points), each time.
 
 **The survey import** (`core/join`, `ckJoin`, Project > Import survey; `ui/imgui/joindialog`,
 the "Import survey" window). The user imports a survey; the code keeps parseSEG's word for
-what it does, a join. Its SPS and P1 files not on the map yet, or read with other line
-names than the import's options, are put on it from what the join below reads (each a
-layer, posted as soon as its file is read; a relation file's with the plan), so each
-file is read once; a relation file on the map as it is now is not read again: the join
+what it does, a join. Its SPS and P1 files not on the map yet, read with other line
+names than the import's options, or whose size or modification time the file list no
+longer matches, are put on it from what the join below reads (each a layer, posted as
+soon as its file is read; a relation file's with the plan), so a file the list still
+shows as it was is not read again; a relation file on the map as it is now (that size
+and time) is not read again either: the join
 uses its layer's relation records where they are (`joinReadWork`'s `reuse`, kept alive
 in `Joining.reused`). The import ends, and its report and log line are made
 (`finishImport`: the points on the map, then the join's words), when the join is done.
