@@ -6,6 +6,9 @@
 ## the field is ignored. Changing the choice redraws an open correlation
 ## that is not frozen, and a frozen one keeps what it showed.
 ##
+## The wording scan reads refgenerate.nim: a string literal saying "pilot" added
+## there makes it fail (seen failing with one, passing with the file removed from the list).
+##
 ## The correlation's words (titles, a line per trace, the reference's own trace said so
 ## and not drawn, a table of several traces, the shift in words) are checked in
 ## `says_what_it_shows` and `shift_in_words`; with the sign of the shift's words
@@ -536,6 +539,7 @@ proc main*() =
       "core/outputjobs.nim", "core/referencejobs.nim", "core/optiondocs.nim",
       "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
       "ui/imgui/refoutput.nim", "ui/imgui/refstore.nim", "ui/imgui/refarchive.nim",
+      "ui/imgui/refgenerate.nim",
       "ui/imgui/plotwindows.nim", "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim",
       "ui/imgui/menus.nim"]
     for folder in ["reads", "flows", "references", "analysis"]:
