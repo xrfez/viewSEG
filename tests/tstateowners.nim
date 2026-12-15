@@ -88,6 +88,8 @@
 ## `core/app/leaveask`, `core/app/defaultproject` and `core/app/surveywork`.
 ## Without the pair that lets `core/flows/project` import `core/flows/base`,
 ## `importsPointDown` failed: "core/flows/project imports core/flows/base".
+## With backslashes in the source prefix, Windows counted every long routine of
+## core/state.nim under IncludedLong and reported it missing from LongRoutines.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -1037,8 +1039,9 @@ proc includedSources(file, text: string; known: Table[string, string]):
 
 proc sourceLabel(path: string): string =
   ## `path` relative to `src/viewSEG` when it lives there, else `path` itself.
-  if path.startsWith(srcDir):
-    relativePath(path, srcDir).replace('\\', '/')
+  const prefix = srcDir.replace('\\', '/') & "/"
+  if path.startsWith(prefix):
+    path.substr(prefix.len)
   else:
     path
 
