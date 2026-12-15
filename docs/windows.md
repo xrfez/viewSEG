@@ -111,6 +111,9 @@ normal exit removes the file.
 At startup viewSEG takes the newest crash file by when it was written, not by the
 time in its name and not by a session log. It keeps five, counting files already
 renamed `.seen.crash`. Empty files older than the newest crash file are removed with no line.
+A [crash dump](#crash-dumps) is kept and removed with its crash file; a dump
+whose crash file is gone (a console run, or an empty file said and removed)
+counts as one of the five itself. Only files named `viewSEG-...` are touched.
 
 If the newest nonempty file has not been renamed, **Messages** says that an
 earlier run ended unexpectedly. The warning quotes the line that names the error,
@@ -119,12 +122,12 @@ the error last. It is the line starting `Error:`, else the signal line
 (`SIGSEGV: ...`) or `out of memory`. A fault's line (`Fault: ...`, below; looked
 for in the file's first 512 bytes too) comes before it, joined by ` — `. With
 neither, it is the last line that is not blank. The warning also gives the path
-of the file. Open it for the frames. The warning counts as seen when at least
-half its row's height is visible inside the list. Hidden, heavily clipped, and
-off-screen rows leave the warning unread, as does a closed window. On a normal
-exit after the warning was seen, viewSEG renames the file to `.seen.crash`.
-If the warning stayed unread, viewSEG keeps the file and shows the warning
-again on the next start.
+of the file, and then `Crash dump: <path>` when the run left a dump. Open it for
+the frames. The warning counts as seen when at least half its row's height is
+visible inside the list. Hidden, heavily clipped, and off-screen rows leave the
+warning unread, as does a closed window. On a normal exit after the warning was
+seen, viewSEG renames the file to `.seen.crash`. If the warning stayed unread,
+viewSEG keeps the file and shows the warning again on the next start.
 
 If the newest crash file is empty, Messages says once, as well, that the last run
 ended without a message, and the file is then removed. An older nonempty file is

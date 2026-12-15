@@ -23,7 +23,8 @@ folder (`viewSEG --paths` shows where it is).
 
 If viewSEG closes unexpectedly on Windows, check **Messages** when you reopen it.
 If the runtime saved an error, the warning shows the line naming it and the path to the
-[crash file](../windows.md#crash-files) in the logs folder.
+[crash file](../windows.md#crash-files) in the logs folder, and to the
+[crash dump](../windows.md#crash-dumps) when a fault left one.
 
 Starting viewSEG while a copy that uses the same data folder is already running says that
 viewSEG is already running, and ends. That folder is where viewSEG keeps your settings and
