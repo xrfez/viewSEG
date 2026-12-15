@@ -21,6 +21,11 @@
 ## the empty file hiding an older nonempty one (one shared "newest" pick), an
 ## error followed by silent ends was never named. With the mark set for any row
 ## text, a row that is not the crash note counted as the warning told.
+## Seen to fail, one at a time: a warning naming a dump that is not there; every
+## dump counted on its own (the sixth crash's dump and a kept crash pruned); an
+## empty or pruned crash file removed without its dump; a seen file's dump taken
+## for one whose crash file is gone; the runtime's SIGSEGV line quoted instead
+## of the fault's own line.
 
 import std/[assertions, os, strutils, tempfiles, times]
 from viewSEG/core/log import sevWarning
@@ -214,6 +219,49 @@ proc main*() =
       writeFile(dir / ("viewSEG-20261214-" & name & "-13.crash"), written)
       let notes = start(session)
       doAssert notes.len == 1 and notes[0].text.endsWith(" — " & quoted), name & ": " & $notes
+
+  block dumps:
+    # A dump goes with its crash file; one whose crash file is gone counts alone.
+    let folder = dir / "dumps"
+    createDir(folder)
+    let here = folder / "viewSEG-20261220-090000-30.log"
+    let fault = "Fault: access violation writing address 0x0000000000000000 " &
+      "(exception 0xC0000005) at 0x00007FF6A1B2C3D4, image base 0x00007FF6A1B20000, " &
+      "worker thread 4120"
+    var crashes: seq[string] = @[]
+    for i in 1..6:
+      let path = folder / ("viewSEG-20261220-08000" & $i & "-1.crash")
+      writeFile(path, "app.nim(1160)            runWindow\n" & fault & "\n" &
+        "SIGSEGV: Illegal storage access. (Attempt to read from nil?)\n")
+      writeFile(path.changeFileExt("dmp"), "MDMP")
+      stamp(path, 7 - i)
+      crashes.add path
+    let orphan = folder / "viewSEG-20261220-075959-1.dmp"
+    let foreign = folder / "other.dmp"
+    let killed = folder / "viewSEG-20261220-070000-1.crash"
+    for path in [orphan, foreign, killed.changeFileExt("dmp")]: writeFile(path, "MDMP")
+    writeFile(killed, "")
+    stamp(killed, 9)
+    let notes = start(here)
+    doAssert notes.len == 1 and notes[0].text == "An earlier run ended unexpectedly. " &
+      crashes[5] & " — " & fault & " — SIGSEGV: Illegal storage access. (Attempt to read " &
+      "from nil?) Crash dump: " & crashes[5].changeFileExt("dmp"), $notes
+    doAssert not fileExists(orphan) and not fileExists(crashes[0]), "oldest kept"
+    doAssert not fileExists(crashes[0].changeFileExt("dmp")), "pruned crash left its dump"
+    doAssert not fileExists(killed.changeFileExt("dmp")), "empty crash left its dump"
+    for path in crashes[1..5]:
+      doAssert fileExists(path) and fileExists(path.changeFileExt("dmp")), path
+    doAssert fileExists(foreign), "removed a dump not of ours"
+    doAssert drawn(here).len == 1
+    let seen = crashes[5].changeFileExt(".seen.crash")
+    doAssert fileExists(seen)
+    let undumped = folder / "viewSEG-20261220-080007-1.crash"
+    writeFile(undumped, "Error: no dump")
+    setLastModificationTime(undumped, getTime() + initDuration(seconds = 30))
+    let next = start(here)
+    doAssert next.len == 1 and next[0].text.endsWith(" — Error: no dump"), $next
+    doAssert fileExists(crashes[5].changeFileExt("dmp")), "lost the seen file's dump"
+    doAssert not fileExists(crashes[1]) and fileExists(crashes[2]), "seen dump counted alone"
 
   block longFile:
     # A file far over the bound is read from its end only, and the quote stays short.

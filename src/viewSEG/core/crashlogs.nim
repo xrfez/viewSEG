@@ -1,4 +1,4 @@
-## Crash files beside the session logs. The main thread owns the platform's
+## Crash files and their crash dumps beside the session logs. The main thread owns the platform's
 ## fatal error reporting from startup until normal return.
 
 import std/[algorithm, os, strutils, times]
@@ -64,6 +64,12 @@ func errorLine(head, text: string): string =
     elif runtime.len == 0: fault
     else: fault & " — " & runtime
 
+func dumpOf(crash: string): string =
+  ## The crash dump written beside the crash file `crash`, seen or not.
+  let stem = if crash.endsWith(".seen.crash"): crash[0 ..< ^".seen.crash".len]
+    else: crash.changeFileExt("")
+  result = stem & ".dmp"
+
 proc lastWords(path: string): string =
   ## The failure the crash file at `path` names, read from its first
   ## `FaultBytes` and its last `QuotedBytes` only: an arbitrary file is never
@@ -91,15 +97,22 @@ proc newer(path: string; at: Time; best: string; bestAt: Time): bool =
   ## Whether `path` written at `at` is later than `best`; a tie goes to the larger name.
   best.len == 0 or at > bestAt or (at == bestAt and path > best)
 
+proc removeWithDump(path: string) =
+  ## Removes the crash file `path` and its dump (a dump goes with itself).
+  discard fs.tryRemoveFile(path)
+  discard fs.tryRemoveFile(dumpOf(path))
+
 proc previousRun(dir: string): seq[Note] =
   ## The newest unrenamed nonempty crash file and the newest empty one, each
   ## by the time it was written, not by the time in its name. The nonempty file
-  ## is warned about. The empty one is said and removed when it is also newer
-  ## than every other crash file; other empty files are removed unsaid. Seen
-  ## files count toward the five kept.
+  ## is warned about, with its dump when there is one. The empty one is said
+  ## and removed when it is also newer than every other crash file; other empty
+  ## files are removed unsaid, with their dumps. Seen files, and dumps whose
+  ## crash file is gone, count toward the five kept; a crash file goes with its dump.
   result = @[]
   var crashes: seq[string] = @[]
   var seen: seq[string] = @[]
+  var dumps: seq[string] = @[]
   var newest = ""
   var newestAt = initTime(0, 0)
   var newestEmpty = ""
@@ -107,7 +120,9 @@ proc previousRun(dir: string): seq[Note] =
   for kind, path in fs.walkDir(dir):
     let name = path.extractFilename
     if kind == pcFile and name.startsWith(SessionLogPrefix):
-      if name.endsWith(".seen.crash"):
+      if name.endsWith(".dmp"):
+        dumps.add path
+      elif name.endsWith(".seen.crash"):
         seen.add path
       elif name.endsWith(".crash"):
         crashes.add path
@@ -122,21 +137,28 @@ proc previousRun(dir: string): seq[Note] =
   let sayEmpty = newestEmpty.len > 0 and
     (newest.len == 0 or not newer(newest, newestAt, newestEmpty, newestEmptyAt))
   var keep: seq[string] = @[]
+  var owned: seq[string] = @[] # dumps that go with a crash file still kept or said
   for path in crashes:
     if fs.getFileSize(path) == 0:
       if path != newestEmpty or not sayEmpty:
-        discard fs.tryRemoveFile(path)
+        removeWithDump(path)
     elif path != newest:
       keep.add path
   for path in seen: keep.add path
+  for path in crashes & seen: owned.add dumpOf(path)
+  for path in dumps:
+    if path notin owned: keep.add path
   keep.sort()
   let room = KeptCrashes - (if newest.len > 0: 1 else: 0)
   if keep.len > room:
     for i in 0 ..< keep.len - room:
-      discard fs.tryRemoveFile(keep[i])
+      removeWithDump(keep[i])
   if newest.len > 0:
     reported = newest
     told = "An earlier run ended unexpectedly. " & newest & " — " & lastWords(newest)
+    let dump = dumpOf(newest)
+    if fs.fileExists(dump):
+      told.add " Crash dump: " & dump
     result.add (sevWarning, told)
   if sayEmpty:
     result.add (sevWarning, "The last run ended without a message")
@@ -153,8 +175,9 @@ proc startCrashLog*(session: string;
     redirect: proc (path: string; diagnostics: var bool): CloseCrash {.nimcall.}):
     seq[Note] =
   ## Before starting the window, keep the newest five crash files (seen files
-  ## included). The newest file is the one written last. A nonempty file that
-  ## has not been renamed is a warning, which stays until its row is visible in
+  ## and dumps without a crash file included; a crash file's dump goes with it).
+  ## The newest file is the one written last. A nonempty file that has not been
+  ## renamed is a warning, naming its dump when there is one, which stays until its row is visible in
   ## the Messages list and this run returns normally (`finishCrashLog` renames
   ## that file `.seen.crash`). When the newest crash file is empty, the line "The last run
   ## ended without a message" is said as well, and the file removed. A session log does not mark it, and

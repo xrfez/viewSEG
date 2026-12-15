@@ -1613,7 +1613,8 @@ The UI thread only hands text over.
   On normal return the platform restores both hooks, removes the filter and
   closes the handle (left open when a fault is being written), then the core
   removes the file. Startup keeps five crash files, counting
-  those renamed `.seen.crash`, and drops older empty files. The newest file is the
+  those renamed `.seen.crash` and dumps whose crash file is gone, and drops older
+  empty files; a crash file's `.dmp` goes with it, and the warning names it. The newest file is the
   one written last, not the latest name and not a session log. A nonempty file that
   has not been renamed is reported in Messages. That warning counts as told only
   when that row is visible inside the Messages list; that run's normal return

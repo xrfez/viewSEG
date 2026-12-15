@@ -108,6 +108,9 @@ normal exit removes the file.
 At startup viewSEG takes the newest crash file by when it was written, not by the
 time in its name and not by a session log. It keeps five, counting files already
 renamed `.seen.crash`. Empty files older than the newest crash file are removed with no line.
+A [crash dump](#crash-dumps) is kept and removed with its crash file; a dump
+whose crash file is gone (a console run, or an empty file said and removed)
+counts as one of the five itself. Only files named `viewSEG-...` are touched.
 
 If the newest nonempty file has not been renamed, **Messages** says that an
 earlier run ended unexpectedly. The warning quotes the line that names the error,
@@ -116,7 +119,8 @@ the error last. It is the line starting `Error:`, else the signal line
 (`SIGSEGV: ...`) or `out of memory`. A fault's line (`Fault: ...`, below; looked
 for in the file's first 512 bytes too) comes before it, joined by ` — `. With
 neither, it is the last line that is not blank. The warning also gives the path
-of the file. Open it for the frames. It counts as told
+of the file, and then `Crash dump: <path>` when the run left a dump. Open it for
+the frames. It counts as told
 only when the row that holds it is visible inside the list: a Messages filter that
 hides warnings, a row scrolled out of view (including one the list submits only
 to measure its height) or a closed window does not count. On that run's normal
