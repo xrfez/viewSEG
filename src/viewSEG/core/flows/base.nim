@@ -41,6 +41,7 @@ from ../reads/survey import shownUnderlayBounds, templateAvailable
 from ../reads/settings import keeps, needsKeepWords, stores
 
 privateAccess(AppState)
+privateAccess(Pending)
 privateAccess(RecWrite)
 privateAccess(Remembered)
 privateAccess(Reopen)
@@ -375,9 +376,16 @@ proc reader*(state: var AppState; k: int): lent PanelReader =
       state.jobs.holdRelease)
   state.readers[k]
 
+proc warnIfBusy(state: var AppState; name: string; blockers: seq[JobId]) =
+  # Closing jobs stay listed here until the UI takes their completion and retries the panel.
+  let closes = state.closing.mapIt(it.job)
+  if blockers.anyIt(it notin closes):
+    state.log.add(sevWarning, name, name & " is busy (a job needs it to itself), " &
+      "so it is not shown.")
+
 proc newSource*(state: var AppState; k: int) =
-  ## Forgets what `panels[k]` knew about its traces: its layer 0 now shows
-  ## something else, or nothing. Tells its reader.
+  ## Resets the panel's traces and tells its reader what to show. A panel waiting
+  ## only for a previous open of the file to close waits without a warning.
   template p: untyped = state.panels[k]
   # The next gather or file is shown at the same scales (`carried`); a panel
   # that showed nothing yet, or shows nothing now, fits the new one.
@@ -417,11 +425,12 @@ proc newSource*(state: var AppState; k: int) =
       let s = state.sessions[i]
       p.kind = s.gathers[g].kind
       p.hidden = state.hiddenOf(k, s.path, s.gathers[g].traces)
+      var blockers: seq[JobId] = @[]
       if state.templatePending(k):
         # which traces the template lists is not known: read once it is, not twice
         p.templateWait = true
         busy = true
-      elif state.jobs.hold(s.path):
+      elif state.jobs.holdWithBlockers(s.path, blockers):
         src = ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id, path: s.path,
           size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
           order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames)
@@ -432,8 +441,7 @@ proc newSource*(state: var AppState; k: int) =
       else:
         busy = true
         if p.id notin state.heldBack: state.heldBack.add p.id
-        state.log.add(sevWarning, s.name, s.name & " is busy (a job needs it to itself), " &
-          "so it is not shown.")
+        state.warnIfBusy(s.name, blockers)
   # Nothing to read (no file, or a file with no traces): the reader posts no
   # layout, so the empty one stands, and the panel says so instead of waiting.
   p.laidOut = src.file.isNil and not busy

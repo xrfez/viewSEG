@@ -29,7 +29,9 @@ it where the survey says it is, and did the vibrator do what it should have done
 sorting on any header, auxiliary traces in their own window, trace and binary headers
 decoded with the vendor's own field names, and
 [two traces compared](docs/user/QUICKSTART.md#compare-two-traces). See
-[looking at a record](docs/user/QUICKSTART.md#look-at-a-record).
+[looking at a record](docs/user/QUICKSTART.md#look-at-a-record). You can
+[reopen a file with different options](docs/user/QUICKSTART.md#reopen-with-options)
+and keep each window on its record.
 
 **Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
 SEG P1) and the plot and [the map](docs/user/QUICKSTART.md#the-map) are linked: click a trace

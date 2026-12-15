@@ -685,10 +685,13 @@ so the wait the user notices is never behind a long job.
   lane, uses one of its files in a conflicting way: reading is shared, exclusive use is
   not. A job that must wait does not hold up the jobs behind it that need not.
 - **Holds.** A reader that is not a job, such as a trace panel's thread, holds the file
-  instead: the UI thread calls `hold(path)` before it hands the reader the file, and the
+  instead. The UI thread takes a hold before it hands the reader the file, and the
   reader calls `release(path)` once its prefetchers are closed. A job that needs the file
   to itself (a close, a join) does not start while the file is held, and `hold` is
   refused while such a job is queued or running, so readers cannot keep it waiting.
+  For a panel, `holdWithBlockers` records every blocking job ID under the same lock,
+  including abandoned work still running. If only pending closes blocked the panel,
+  it waits quietly for the close to finish and the UI thread to retry the read.
 - **Progress and cancel.** The work gets a `JobContext`: `progress(done, total)` returns
   false once a cancel is asked for, so it serves as parseSEG's `Progress` callback;
   `checkCancelled` raises `JobCancelledError`. Work that returns is done; work that raises

@@ -34,8 +34,10 @@
 ## With `askStop` skipping a job that called `commit`, `askStopAfterCommit`
 ## found that the committed job had not been asked to stop.
 ## With forced cancellation ignoring `commit`, the owner cancelled a committed job.
+## Adding the path even on refusal left a third hold while the close waited.
+## Omitting the abandoned runner lost the job that still held the file.
 
-import std/[atomics, monotimes, os, sequtils, strutils, times]
+import std/[assertions, atomics, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[jobs, threads]
 import utils/waiting
 
@@ -410,6 +412,7 @@ proc main*() =
     doAssert waitUntil(jobs.state(other) == jsDone and jobs.state(reader) == jsDone)
     doAssert jobs.state(close) == jsQueued, "a job had a held file to itself"
     doAssert not jobs.hold("x.sgy"), "a hold was taken while a close waited"
+    doAssert jobs.held("x.sgy") == 2, "a refused hold added a reader"
     doAssert jobs.hold("y.sgy"), "a hold of another file was refused"
     doAssert jobs.release("x.sgy")
     sleep 5
@@ -445,8 +448,10 @@ proc main*() =
     doAssert jobs.cancel(job)
     doAssert jobs.tend(getMonoTime() + CancelGrace + initDuration(seconds = 1))
     doAssert jobs.info(job).get.abandoned and jobs.state(job) == jsCancelled
-    doAssert not jobs.hold("f.sgy"),
+    var blockers: seq[JobId] = @[]
+    doAssert not jobs.holdWithBlockers("f.sgy", blockers),
       "a reader let in while the abandoned job's work may still change the file"
+    doAssert blockers == @[job], "lost the abandoned writer"
     gates[0].open()
     doAssert waitUntil(ran[0].load == 1)
     doAssert waitUntil(jobs.hold("f.sgy")), "no hold once the work is back"

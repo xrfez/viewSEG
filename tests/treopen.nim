@@ -60,7 +60,8 @@
 ## reopen is kept): with the size read before the open (`openSession`
 ## reading it first), "said cut short again"; (the close still having the
 ## file when the new open is shown): with that panel not shown again when
-## the close ends, "not shown once the close ended"; (a carried rematch
+## the close ends, "not shown once the close ended". Warning on every refused
+## hold said the file was busy while its own close was queued. (A carried rematch
 ## that matches nothing kept): with `changes` alone deciding, "a join that
 ## matched nothing was said kept".
 ##
@@ -624,7 +625,7 @@ proc main*() =
         st.reopen(path, OpenChoice(verifyAll: true))
         doAssert waitUntil(hookHeld.isOpen), "the reopen did not finish its work"
         discard st.drainInbox() # taken in while the lane is held in the hook
-        doAssert st.log.has("is busy"), "the close did not hold the file"
+        doAssert not st.log.has("is busy"), "the old file's close warned that it was busy"
         doAssert not st.panel(MainPanel).laidOut, "shown while the close still had the file"
         delayJobEnd.open()
         doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and

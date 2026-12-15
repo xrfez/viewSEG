@@ -22,9 +22,8 @@
 ## not called from `reopenFailed`, sequenceRevive's scene (no file chosen, one Open).
 ##
 ## The swap and reopen hold the file until its replacement is adopted, then wait
-## for each panel to lay out after the close. With the old expected log, both
-## scenes failed even after layout and idle jobs. The log kept one "is busy"
-## warning per panel that had to wait for the close.
+## for each panel to lay out after the close. Without the check for the old file’s
+## close, sequenceSwap logged two "is busy" warnings after a successful swap.
 
 import std/[assertions, atomics, importutils, os, sequtils, strutils, times]
 import parseSEG
@@ -302,9 +301,7 @@ notices
 log
   Opened survey-clean.sgy: 72 traces in 3 gathers.
   survey-clean.sgy is opened again: every trace header checked.
-  Opened survey-clean.sgy: 72 traces in 3 gathers.
-  survey-clean.sgy is busy (a job needs it to itself), so it is not shown.
-  survey-clean.sgy is busy (a job needs it to itself), so it is not shown."""), "\n" & st.scene
+  Opened survey-clean.sgy: 72 traces in 3 gathers."""), "\n" & st.scene
       doAssert st.sessions.len == 1 and st.sessions[0].id != old, "not swapped"
       let fresh = st.sessions[0].id
       for (panel, gather) in [(MainPanel, 2), (second, 0)]:
@@ -364,8 +361,7 @@ notices
 log
   Opened survey-clean.sgy: 72 traces in 3 gathers.
   survey-clean.sgy is opened again: every trace header checked.
-  Opened survey-clean.sgy: 72 traces in 3 gathers.
-  survey-clean.sgy is busy (a job needs it to itself), so it is not shown."""), "\n" & st.scene
+  Opened survey-clean.sgy: 72 traces in 3 gathers."""), "\n" & st.scene
       doAssert st.sessions.len == 1 and st.sessions[0].facts.opened.choice.verifyAll,
         "not reopened"
       st.shutdown()

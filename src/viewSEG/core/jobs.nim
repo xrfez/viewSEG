@@ -902,6 +902,21 @@ proc tend*(jobs: Jobs; now = fs.now()): bool {.discardable.} =
           inc q.revision
           result = true
 
+proc holdWithBlockers*(jobs: Jobs; path: string; blockers: var seq[JobId]): bool {.raises: [].} =
+  ## Tries to take a reader's hold on `path`. Sets `blockers` to the IDs of all
+  ## jobs that prevented the hold, including abandoned work still running.
+  ## The list is empty on success. A job may finish as soon as the lock is released.
+  let q = jobs.obj
+  blockers.setLen 0
+  withLock q.lock:
+    for r in q.recs:
+      if r.info.state in {jsQueued, jsRunning} and path in r.info.spec.exclusive:
+        blockers.add r.info.id
+    for r in q.runners:
+      if path in r.exclusive: blockers.add r.job
+    result = blockers.len == 0
+    if result: q.holds.add path
+
 proc hold*(jobs: Jobs; path: string): bool {.raises: [].} =
   ## Marks `path` as read by something that is not a job, such as a trace
   ## panel's thread: a job that needs it to itself does not start until
@@ -909,15 +924,8 @@ proc hold*(jobs: Jobs; path: string): bool {.raises: [].} =
   ## running, or was abandoned and its work has not come back. Any thread;
   ## take the hold before handing the file to the reader, so that a close
   ## issued later waits for it.
-  let q = jobs.obj
-  withLock q.lock:
-    for r in q.recs:
-      if r.info.state in {jsQueued, jsRunning} and path in r.info.spec.exclusive:
-        return false
-    for r in q.runners:
-      if path in r.exclusive: return false
-    q.holds.add path
-    result = true
+  var blockers: seq[JobId] = @[]
+  result = jobs.holdWithBlockers(path, blockers)
 
 proc endHold(q: ptr JobsObj; path: string): bool {.raises: [].} =
   withLock q.lock:
