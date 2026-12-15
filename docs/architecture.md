@@ -136,6 +136,8 @@ re-exports by name, so every importer names what it named before.
 The archive's words (labels, lengths, intervals and the record-reference rule's descriptions
 and checks) are in `core/references/refwords.nim`, above `refmodel`; `core/references`
 re-exports them too, except `numberText`.
+The waveforms (stored spans, trace cuts, tapers, the check of a generated sweep and its
+samples) are in `core/references/waveforms.nim`, above `refwords`; `core/references` re-exports them.
 
 `core/flows/` holds the writers that several parts of `core/state` share or that tie parts of
 the state together. A flow imports `core/appstate`, the reads, `core/app` and the modules
