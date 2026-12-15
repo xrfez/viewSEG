@@ -9,12 +9,15 @@
 ## Without the project grid search path, the new join still reported the installed grid.
 ## Using the map layer's report for the new join kept the grid in the chooser even
 ## after the join reported no missing grids.
+## Expecting the old warning after a fresh import failed once the grid was installed.
+## Reusing the earlier layer left the map without the installed grid's accuracy.
 ## Reading the lock anew each frame turned the open grid view into the CRS editor
 ## as soon as the survey was cleared.
 ## Refreshing the grid list on a geometry-only restore brought back the installed grid.
 ## Publishing or applying an empty geometry-only grid list hid the map import's warning.
 ## Taking every report from the join listed grids for a source file that was dropped.
 ## Publishing before the project copy finished let a failed replacement clear the grid list.
+## Deleting the replacement before Import failed the fresh read before copying could begin.
 ## Leaving out previous reports lost the warning for a source kept by a receiver-only import.
 ## Requiring an import's grid list during Update survey raised an UnpackDefect.
 ## Using the older placement report brought back both warnings after a map-only re-import.
@@ -27,7 +30,7 @@ import std/[importutils, math, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[coords, crsdef, geometry, state, survey]
 import viewSEG/ui/imgui/[app, projectwindow]
-import utils/[fixtures, waiting]
+import utils/[fixtures, steps, waiting]
 
 const
   GridName = "us_noaa_conus.tif"
@@ -231,6 +234,9 @@ proc checkImport(withSeismic: bool) =
         else: step = 18
       of 16:
         if f.core.surveyIdle:
+          let layer = f.core.survey.findFile(files[0].path)
+          doAssert layer >= 0 and f.core.survey.layers[layer].placed.better.len > 0,
+            "the original map layer should report missing grids before installation"
           let grids = project / "grids"
           createDir(grids)
           copyFile("tests/data/grids" / GridName, grids / GridName)
@@ -244,8 +250,10 @@ proc checkImport(withSeismic: bool) =
           doAssert GridName notin f.core.joinReport.words.join(" "),
             "the new join should use the installed grid"
           let layer = f.core.survey.findFile(files[0].path)
-          doAssert layer >= 0 and f.core.survey.layers[layer].placed.better.len > 0,
-            "the map layer should still hold its original placement report"
+          doAssert layer >= 0, "the re-imported source layer is missing"
+          let placed = f.core.survey.layers[layer].placed
+          doAssert placed.source.id == "EPSG:32039" and placed.worstAccuracy == some(0.15) and
+            placed.better.len == 0, "the map should use the chosen system and the installed grid"
           doAssert f.markOf("crs.chooser").size.x > 0, "the chooser should stay open during import"
           doAssert f.markNames("crs.grids.missing").len == 0,
             "the chooser still names the installed grid after the seismic import"
@@ -381,10 +389,17 @@ proc checkFailedReplacement() =
     st.apply Command(kind: ckLoadSurvey, paths: @[replacement])
     doAssert st.settle(st.survey.findFile(replacement) >= 0 and st.surveyIdle)
     doAssert st.survey.layers[st.survey.findFile(replacement)].placed.better.len == 0
-    removeFile(replacement)
-    st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: replacement, kind: jkSps)])
-    doAssert st.project.survey == srKeeping and st.surveyMissingGrids.len == 2,
-      "the original's warnings should stay visible during the replacement copy"
+    let copying = "copying " & replacement.extractFilename & " into the project"
+    installSteps()
+    holdStep(copying)
+    try:
+      st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: replacement, kind: jkSps)])
+      doAssert st.settle(inStep(copying).len == 1), "the replacement copy did not start"
+      doAssert st.project.survey == srKeeping and st.surveyMissingGrids.len == 2,
+        "the original's warnings should stay visible during the replacement copy"
+      removeFile(replacement)
+    finally:
+      releaseStep(copying)
     doAssert st.settle(st.project.survey == srFailed)
     doAssert st.joinReport.outcome == joMapOnly and st.project.surveyNote.len > 0
     doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].original.absolute ==
