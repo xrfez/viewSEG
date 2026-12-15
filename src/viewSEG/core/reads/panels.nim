@@ -14,8 +14,7 @@ from ../shotfollow import ShotQuery
 import ../[compare, coordreport, filelist, firstbreaks, inspector, jobs, join, log, mapstate,
   pathlist, project, qclimits, recordqc, selection, session, settings,
   shotfollowtarget, shotlayout, shotlog, shots, spectra, spectrumreader, spread, stationmoves,
-  survey, tracerules, watch]
-import ../panels
+  survey, tracerules, watch, panels]
 import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
   surveystate]
 from ../shotselect import ShotRows, rowsAtPoint

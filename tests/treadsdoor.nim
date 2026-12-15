@@ -10,6 +10,7 @@ import std/assertions
 import viewSEG/core/state
 
 proc main*() =
+  ## Checks which read names cross the core/state door.
   doAssert declared(reversedOwnOrRule), "a read an importer had is gone"
   doAssert declared(hasVibProfileInEffect) and declared(vibProfileInEffect),
     "a read an importer had is gone"
