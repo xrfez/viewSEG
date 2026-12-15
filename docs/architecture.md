@@ -109,8 +109,8 @@ and its survey, the QC limits in effect, the shot table, its imports and the sho
 queries, joins and their units, own headers, spreads, shots, record QC and first breaks,
 whether a plot keeps the record's template, and the length and
 offset units a survey layer, a break and a station move are shown in. It also reads which
-first-break result a record panel shows, whether that panel's drive is slow, and the break
-view those picks are shown as.
+first-break result a record panel shows, whether that panel's drive is slow, the break view
+those picks are shown as, and the picks as that panel's overlay shows them (`shownBreaks`).
 `core/reads/helpers.nim` turns a count into words, says whether a number is finite and
 above zero, and says what of the survey files named to a join is on the map.
 `core/reads/linking.nim` reads a trace's survey keys and station words, why a hovered point
@@ -120,8 +120,8 @@ following spectrum is of and how they are spread over it, and the edit keys a sp
 asked again for.
 `core/reads/survey.nim` reads what the survey, its joins and the map show: derived receivers,
 relations, spreads, copies and places, vendor folders, the leave ask, first-break filters,
-the keys an open file holds, whether a survey import is under way, the coordinate system
-the map is in, and the first-break result a record panel's overlay shows.
+the keys an open file holds, whether a survey import is under way, and the coordinate system
+the map is in.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written.

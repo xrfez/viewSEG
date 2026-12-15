@@ -179,7 +179,8 @@ from reads/settings import holdsO, isMadeCopy, isMadeO, isMadePath, keepsX, made
 from reads/panels import breakOffsetUnit, breakUnitFromSurvey, fileHasAuxiliary,
   fileTrace, gatherKind, headerMoveOffered, headerUnitsProblem, joinedRelations,
   moveDistanceWords, shotTraceKey, shownGather, stationMoveUnit,
-  surveyMatchable, wantsTemplate, breaksIndex, slowDrive, viewOfPanel
+  surveyMatchable, wantsTemplate, breaksIndex, slowDrive, viewOfPanel,
+  sameView, madeView, shownBreaks
 from reads/linking import noPointNote, pointsOfTrace, stepsText
 from reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, pilotKeyOf,
   sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces, spread,
@@ -190,14 +191,13 @@ from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilte
   earlierOf, ended, fileCrsLockedWords, findBinary, findPattern, findText, followKey,
   gatherSourcesOf, gatherSteps, gatherWrites, gathersBound, gridFolders, importing,
   includesSubfolders, joinOptions, keptPatched, keysInMemory,
-  leaveAsking, madeRelations, madeView, madeWith, mapCrs, marksKey, missingMap,
+  leaveAsking, madeRelations, madeWith, mapCrs, marksKey, missingMap,
   missingWords, moveBasesOf, newerSameController, orphanText, pilotKey, pilotShownKey,
   projectAuxMarks, qcRelations, qualityJoinKey, recordPanel, refsWritable, relationLayer,
-  sameView, sensorUnitOf, shownDomain, shownDtMs, shownIntervalMs, shownLengthMs, shownPlace,
+  sensorUnitOf, shownDomain, shownDtMs, shownIntervalMs, shownLengthMs, shownPlace,
   shownRecord, shownSpread, spreadAt, stationMoves, stationWords, stillHangs,
   storesKept,
-  surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads,
-  shownBreaks
+  surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads
 from viewport import SlowPer64, SlowChunkTraces
 from reads/project import agentMayChange, catalogHold, checkedOpen,
   defaultProjectDir, headerNamesOf, headerTooLong, lastFolderAfterRemove, lastFolderStart,
@@ -301,7 +301,7 @@ export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, cle
 # outputwindow and remote/agenttables read it). Qualified: the bare name is also that of the
 # module `stationmoves`, which `export` would pass on whole.
 export readSurvey.stationMoves
-export readSurvey.shownBreaks
+export readPanels.shownBreaks
 export SlowPer64, SlowChunkTraces
 export checkedOpen, defaultProjectDir, leaveRefusal, memoryList, namePatternCap, noNamePattern,
   noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf, ownPositionReads,
