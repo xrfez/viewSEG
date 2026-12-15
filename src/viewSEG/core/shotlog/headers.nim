@@ -9,6 +9,12 @@ import shotmodel
 import timeguess
 
 proc fitHeaderNames*(fields: seq[string]; width: int; spaces: bool): seq[string] {.raises: [], gcsafe.}
+  ## The names of `width` data columns from the header's `fields`. Equal
+  ## counts, or more columns than names, or more names than columns in a file
+  ## cut at a character: the leading names, and "Column N" for the rest. In a
+  ## file cut at spaces a name may hold spaces: the fields are fitted into
+  ## `width` names (`alignHeader`), and when that cannot be done every name
+  ## is "Column N", never a piece of another name.
 
 const Aliases = [
   ("sequence", crSequence), ("seq", crSequence), ("shotsequence", crSequence),
@@ -114,9 +120,10 @@ func normHeader(s: string): string =
       inc k
 
 func roleOfName*(raw: string): ColumnRole =
-  ## The role a header name stands for (`crText` when it has none), by the
-  ## letters of the name alone: case, a number prefix and a unit in brackets
-  ## do not matter.
+  ## The role a header name stands for (`crText` when it has none). Letters
+  ## only, lower case: a leading number prefix is dropped, and a unit in
+  ## parentheses is dropped ("Depth (ft)" is `crSourceDepth`). Brackets are
+  ## not, so `Depth [ft]` keeps "ft" and is `crText`.
   let n = normHeader(raw)
   if n.len == 0: return crText
   for a in Aliases:
@@ -157,8 +164,9 @@ func hasLetter(s: string): bool =
   false
 
 func mentionsFeet*(name: string): bool =
-  ## Whether a header name says its numbers are in feet: "feet", "(ft)", or
-  ## "ft" as a word or a suffix.
+  ## Whether the lower-case name says feet: a literal substring "feet",
+  ## "(ft)", "_ft" or " ft", or the suffix "ft". `Depth [ft]` is false.
+  ## "Depth ftUS" matches (" ft").
   let n = name.toLowerAscii
   "feet" in n or "(ft)" in n or "_ft" in n or " ft" in n or n.endsWith("ft")
 
@@ -219,12 +227,6 @@ proc alignHeader(fields: seq[string]; width: int): tuple[ok: bool; names: seq[st
   for g in countdown(rev.high, 0): result.names.add rev[g]
 
 proc fitHeaderNames*(fields: seq[string]; width: int; spaces: bool): seq[string] {.raises: [], gcsafe.} =
-  ## The names of `width` data columns from the header's `fields`. Equal
-  ## counts, or more columns than names, or more names than columns in a file
-  ## cut at a character: the leading names, and "Column N" for the rest. In a
-  ## file cut at spaces a name may hold spaces: the fields are fitted into
-  ## `width` names (`alignHeader`), and when that cannot be done every name
-  ## is "Column N", never a piece of another name.
   result = newSeq[string](max(width, 0))
   for c in 0 ..< result.len: result[c] = "Column " & $(c + 1)
   if not spaces or fields.len <= width:
