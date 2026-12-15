@@ -51,8 +51,10 @@ proc fieldText(text: string; a, b: int): string =
   unquoteRange(text, a, b)
 
 proc lineDelimiter(text: string; a, b: int): Delimiter =
-  ## The delimiter of one line: a tab if any, else a semicolon if it beats
-  ## commas, else a comma, else runs of spaces.
+  ## The delimiter of one line, from counts outside quotes: a tab only when
+  ## the tab count is positive and at least the comma count and the semicolon
+  ## count (so `X`, a tab, `Y,Z,W` is a comma), else a semicolon when it beats
+  ## commas, else a comma if any, else runs of spaces.
   let tabs = countDelim(text, a, b, '\t')
   let semis = countDelim(text, a, b, ';')
   let commas = countDelim(text, a, b, ',')
@@ -79,8 +81,13 @@ proc cellsFit(role: ColumnRole; cells: openArray[string]): bool =
 
 proc guessMap*(text: string): ShotLogMap {.raises: [].} =
   ## A starting map: delimiter, lines to skip, whether a header is there,
-  ## and a role per column. The delimiter is the one most of the data rows
-  ## use, not the header line's. Header names are matched ignoring case,
+  ## and a role per column. The delimiter is scored over the header line, when
+  ## one is found, and up to twelve data rows: candidates run tab, semicolon,
+  ## comma, spaces, each scoring the most of those lines that share one field
+  ## count of at least two, a later one replacing an earlier only on a higher
+  ## score, and every score of zero leaving the header line's own delimiter or
+  ## spaces, so a header `X`, a tab, `Y` over a data row `1,2` keeps tab, the
+  ## header's two fields tying the row's two. Header names are matched ignoring case,
   ## spaces, underscores and a leading number prefix such as `07_`. When the
   ## header has more names than the rows have columns (names with spaces, in
   ## a file cut at spaces), the names are grouped to fit, and a header that
