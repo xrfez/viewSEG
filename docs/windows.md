@@ -190,8 +190,8 @@ writes: a second one, on another thread or inside the first's handling, writes
 nothing, so lines never mix. A fault while the run is returning normally and
 the crash file is being closed keeps the file and its line. A fault after the
 file was closed and removed (a job still running as the program ends) leaves
-no line. The line does not give the callers or the other threads: a crash dump
-would, and is deferred until it is proved on real Windows not to hang (D593).
+no line. The line does not give the callers or the other threads: the
+[crash dump](#crash-dumps) does.
 `tests/tcrashfile.nim` checks each kind of ending started three ways: without
 standard handles (as from Explorer; the crash file), with standard error a file
 (a redirected console) and with standard error a pipe (an agent's `--mcp-call`).
@@ -231,6 +231,21 @@ release folder and the CI uploads only the zip, so the program database of a
 released build is kept nowhere and an address from a release cannot be named.
 Needed, not built: keep `viewSEG.pdb` with each released `viewSEG.exe` (beside
 the zip in the CI's uploads, or with the release, not in the zip users get).
+
+#### Crash dumps
+
+A fault that has its line also leaves `viewSEG-<start time>-<process id>.dmp`
+beside the crash file: a minidump of the threads, their stacks and the loaded
+modules, not of the whole memory; a debugger (WinDbg, Visual Studio) shows where
+each thread was. Nothing is written before the fault, and an exception or Defect
+that Nim reports, or a failure to allocate memory, leaves no dump: the crash file
+already names it.
+
+The program is broken when this runs, so it was all prepared at start: the
+dump's path, the dump function of `dbghelp.dll`, and an idle thread that waits
+for the fault. The faulting thread writes its line, then only wakes that thread
+and waits for it, for at most 30 seconds; if the dump cannot be written by then
+(the fault holds a lock the dump needs), the program ends without it.
 
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
 Messages entries throughout the run. The disk thread flushes each batch.

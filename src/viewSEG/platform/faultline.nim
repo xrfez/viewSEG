@@ -14,9 +14,11 @@
 ## `Fault: access violation writing address 0x0000000000000000 (exception
 ## 0xC0000005) at 0x00007FF6A1B21234, image base 0x00007FF6A1B20000, main thread 4321`
 ##
-## (one line in the file), and then hands the fault on to the filter or handler
-## that was there before, so Nim and the system report and end the program as
-## they would have. It never ends the process itself and nothing waits.
+## (one line in the file). The thread that wrote it then has the crash dump
+## written (`crashdump`) and any other faulting thread waits for that dump,
+## each a bounded time. Then the fault goes on to the filter or handler that
+## was there before, so Nim and the system report and end the program as they
+## would have. It never ends the process itself.
 ##
 ## A worker thread whose whole stack was committed at its start (Nim's threads
 ## ask for that) has no guard page left at its end, so Windows reports its
@@ -43,7 +45,8 @@
 ## and the main thread's id are taken at start, and the only calls are
 ## `GetCurrentThreadId`, `GetCurrentThreadStackLimits` (looked up at start),
 ## one `WriteFile` and the C runtime's pointer to the signal's exception: none
-## of them takes either lock or loads a library. The
+## of them takes either lock or loads a library (the dump's own calls are made on
+## the dump's thread). The
 ## note is three words that only the main thread writes and reads. The first
 ## fault claims the buffer; a second one, on another thread or inside the
 ## first's writing, writes nothing and is handed on at once, so lines never
@@ -52,6 +55,7 @@
 when defined(windows):
   import std/atomics
   from std/winlean import Handle, INVALID_HANDLE_VALUE, writeFile
+  from crashdump import dumpFault, awaitDump
 
   type
     ExceptionRecord {.importc: "EXCEPTION_RECORD", header: "<windows.h>",
@@ -75,6 +79,11 @@ when defined(windows):
     LineState = enum
       ## Who has the line: nobody yet, the first fault, or the disarm.
       armed, claimed, closed
+
+    LineTurn = enum
+      ## What a fault found: the line free (it wrote it), taken by another
+      ## fault, or closed by the disarm.
+      wroteLine, lineTaken, lineClosed
 
   proc setUnhandledExceptionFilter(filter: TopLevelFilter): TopLevelFilter {.stdcall,
     importc: "SetUnhandledExceptionFilter", header: "<windows.h>", raises: [].}
@@ -117,6 +126,7 @@ when defined(windows):
     noteRecord: ptr ExceptionRecord ## the main thread's latest exception
     noteContext: ptr Context
     noteSum: uint                   ## of the noted exception and context when noted
+    notePointers: ExceptionPointers ## the live note, as the dump takes an exception
     line: array[320, char]          ## the fault's line; only the claiming thread writes it
     lineLen = 0
 
@@ -240,18 +250,23 @@ when defined(windows):
       noteSum = checksum(noteRecord, noteContext)
     result = ExceptionContinueSearch
 
-  proc liveNote(): ptr ExceptionRecord =
+  proc liveNote(): ptr ExceptionPointers =
     ## The main thread's noted exception while it is still being dispatched.
     result = nil
     if getCurrentThreadId() == mainId and noteRecord != nil and
         checksum(noteRecord, noteContext) == noteSum:
-      result = noteRecord
+      notePointers.ExceptionRecord = noteRecord
+      notePointers.ContextRecord = noteContext
+      result = addr notePointers
 
-  proc writeLine(record: ptr ExceptionRecord; sig: cint) =
+  proc writeLine(record: ptr ExceptionRecord; sig: cint): LineTurn =
     ## The first fault formats and writes its line; any later one, or one
     ## after the disarm, writes nothing.
     var expected = armed
-    if state.compareExchange(expected, claimed):
+    if not state.compareExchange(expected, claimed):
+      result = if expected == claimed: lineTaken else: lineClosed
+    else:
+      result = wroteLine
       let thread = getCurrentThreadId()
       lineLen = 0
       add("Fault: ")
@@ -268,20 +283,29 @@ when defined(windows):
       var written: int32
       discard writeFile(lineHandle, addr line[0], int32(lineLen), addr written, nil)
 
+  proc report(info: ptr ExceptionPointers; sig: cint) =
+    ## Writes the line of the fault `info` (nil for a signal `sig` with no
+    ## exception), then has its dump written, or waits for the dump of the
+    ## fault that has the line. Nothing after the disarm.
+    case writeLine(if info != nil: info.ExceptionRecord else: nil, sig)
+    of wroteLine: dumpFault(info)
+    of lineTaken: awaitDump()
+    of lineClosed: discard
+
   proc onFault(info: ptr ExceptionPointers): clong {.stdcall.} =
     ## The top-level filter; the previous filter then decides as before.
-    writeLine(if info != nil: info.ExceptionRecord else: nil, 0)
+    report(info, 0)
     result = if previousFilter != nil: previousFilter(info) else: ExceptionContinueSearch
 
   proc onSignal(sig: cint) {.noconv.} =
     ## The C runtime's signal for a fault on this thread, an abort or a raise;
     ## then the handler installed before, else the system's default. Without
     ## the runtime's exception, the main thread's live note stands in.
-    var record: ptr ExceptionRecord = nil
+    var info: ptr ExceptionPointers = nil
     if sig != SIGABRT:
-      let info = cast[ptr ExceptionPointers](signalException()[])
-      record = if info != nil: info.ExceptionRecord else: liveNote()
-    writeLine(record, sig)
+      info = cast[ptr ExceptionPointers](signalException()[])
+      if info == nil: info = liveNote()
+    report(info, sig)
     for (s, handler) in previousSignals:
       if s == sig and cast[int](handler) > 1: # not SIG_DFL (0) or SIG_IGN (1)
         handler(sig)

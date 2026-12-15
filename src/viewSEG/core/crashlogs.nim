@@ -12,8 +12,9 @@ const
   FaultBytes = 512   ## the start read for a Windows fault's line, which is written first
 
 type CloseCrash* = proc () {.nimcall, raises: [].}
-  ## Restores the runtime hooks, removes a fault's filter and closes this run's
-  ## crash file (left open while a fault writes its line).
+  ## Restores the runtime hooks, removes a fault's filter, ends the crash
+  ## dump's thread and closes this run's crash file (left open while a fault
+  ## writes its line and its dump).
 
 var
   crashPath {.threadvar.}: string
@@ -149,7 +150,8 @@ proc noteCrashDrawn*(text: string) {.raises: [].} =
     drawn = true
 
 proc startCrashLog*(session: string;
-    redirect: proc (path: string): CloseCrash {.nimcall.}): seq[Note] =
+    redirect: proc (path: string; diagnostics: var bool): CloseCrash {.nimcall.}):
+    seq[Note] =
   ## Before starting the window, keep the newest five crash files (seen files
   ## included). The newest file is the one written last. A nonempty file that
   ## has not been renamed is a warning, which stays until its row is visible in
@@ -158,7 +160,9 @@ proc startCrashLog*(session: string;
   ## ended without a message" is said as well, and the file removed. A session log does not mark it, and
   ## no name's time is read. Offer this session's crash file to the platform even
   ## if a previous file could not be read. `redirect` returns a cleanup procedure
-  ## on success and nil when the platform leaves its error reporting unchanged.
+  ## on success and nil when the platform leaves its error reporting unchanged;
+  ## it sets `diagnostics` when Nim's fatal diagnostics now go to the crash file
+  ## (`writeDiagnostic` then stays silent).
   drawn = false
   told = ""
   reported = ""
@@ -170,10 +174,10 @@ proc startCrashLog*(session: string;
   except OSError, IOError:
     discard
   let path = session.changeFileExt("crash")
-  let close = redirect(path)
-  if close != nil:
+  var diagnostics = false
+  closeCrash = redirect(path, diagnostics)
+  if diagnostics:
     crashPath = path
-    closeCrash = close
 
 proc finishCrashLog*() =
   ## Restores error reporting. When the Messages list showed this start's warning, renames
@@ -184,9 +188,10 @@ proc finishCrashLog*() =
       fs.moveFile(reported, reported.changeFileExt(".seen.crash"))
     except OSError, IOError:
       discard
-  if crashPath.len > 0:
+  if closeCrash != nil:
     closeCrash()
     closeCrash = nil
+  if crashPath.len > 0:
     discard fs.tryRemoveFile(crashPath)
     crashPath = ""
   drawn = false
