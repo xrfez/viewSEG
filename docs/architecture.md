@@ -995,6 +995,11 @@ it was made from). A million traces become a layer in about 0.1 s (land) to 0.25
 (marine, every receiver a point of its own) in an optimised build; a lookup takes a few
 microseconds.
 
+**The Output window** (`ui/imgui/outputwindow`). What its parts share lives in
+`ui/imgui/outputparts`: `OutputOutput` (what drawing the window asks the caller to do), the
+text-buffer helpers `bufText` and `setBuf`, `cancelJob`, `tip` and `wrappedIn`. The window
+re-exports `OutputOutput`, so importers name what they named before.
+
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
 `gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's
 commands, dialog requests, and shared widgets live in `ui/imgui/mapoutput`. The fold layer

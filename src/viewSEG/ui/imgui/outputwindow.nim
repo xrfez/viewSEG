@@ -15,12 +15,13 @@ from std/unicode import cmpRunesIgnoreCase
 from parseSEG import SeismicFile, TextEncoding, teEbcdic, teAscii
 import sdl3_nim
 import imguin/cimgui
-import ../../core/[edits, filejobs, filekinds, filesystem, geometry, jobs, outputbatch,
+import ../../core/[edits, filejobs, filekinds, filesystem, jobs, outputbatch,
   namepreviewjobs, outputbinary, outputjobs, outputtext, panels, processing, references,
   settings, state, vendormaps, windowbook]
 import ../../view/[filetable, outputbinaryedit, outputlog, outputtextedit, outputtextimport,
   outputwords, theme]
-import chosensweep, fittext, focus, fonts, icons, marks, overflow, style
+import chosensweep, fittext, focus, fonts, icons, marks, outputparts, overflow, style
+export outputparts.OutputOutput
 from windows import awOutput, beginClosable
 
 type
@@ -162,11 +163,6 @@ type
     kindRow, kindTries: int
     kindAnchor: ImVec2_c
     kindWidth: float32
-
-  OutputOutput* = object
-    commands*: seq[Command]
-    askSource*, askDest*, askText*, askLog*: bool
-    askAt*: string
 
 proc open*(ui: var OutputUi; folder: string) =
   ## File > Output...: the source becomes `folder` and the list starts again.
@@ -352,16 +348,6 @@ proc refuseWork(source, dest: string; note: ptr RefuseNoteObj; gen: int): JobWor
     ctx.setPhase Checking
     note.sentence = refuseOutputRoot(source, dest)
     note.gen = gen
-
-proc bufText(buf: openArray[char]): string =
-  if buf.len == 0 or buf[0] == '\0': return ""
-  $cast[cstring](addr buf[0])
-
-proc setBuf(buf: var openArray[char]; text: string) =
-  let n = min(text.len, buf.high)
-  if n > 0: copyMem(addr buf[0], addr text[0], n)
-  for i in n ..< buf.len: buf[i] = '\0'
-
 proc importWork(path: string; note: ptr ImportNoteObj; gen: int): JobWork {.jobMaker.} =
   ## Reads the start of the file, at most `ImportLimit` + 1 bytes. The file is only
   ## opened to be read.
@@ -407,12 +393,6 @@ proc exportWork(path: string; added: bool; taken: seq[string]; rec: RunRecord;
         except OSError: n = -1
       sizes.add n
     fs.writeTextAtomic(path, logText(rec, res, sizes))
-
-proc cancelJob(st: AppState; id: var JobId) =
-  if id != NoJob:
-    discard st.jobs.cancel(id)
-    id = NoJob
-
 proc startList(ui: var OutputUi; st: AppState) =
   cancelJob(st, ui.listJob)
   ui.haveList = false
@@ -719,13 +699,6 @@ proc submitRun(ui: var OutputUi; st: AppState) =
     outputBatchWork(ask, st.recordsAccess, opened, addr ui.sink[]))
   st.holdRef(ui.runJob, ui.sink)
   if not ask.project.survey.isNil: st.holdSurvey(ui.runJob) # the job joins from it until it ends
-
-proc tip(text: string) =
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igTextUnformatted(text.cstring, nil)
-    igEndTooltip()
-
 proc triCheck(label: string; state: int): bool =
   ## True when the box was clicked. `state` is 0, 1 (mixed) or 2.
   let mixed = state == 1
@@ -1603,14 +1576,6 @@ proc watchCursor(data: ptr ImGuiInputTextCallbackData): cint {.cdecl, raises: []
   if data != nil and data.UserData != nil:
     cast[ptr cint](data.UserData)[] = data.CursorPos
   0
-
-proc wrappedIn(text: string; colour: Rgba) =
-  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(colour))
-  igPushTextWrapPos(0)
-  igTextUnformatted(text.cstring, nil)
-  igPopTextWrapPos()
-  igPopStyleColor(1)
-
 proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
     marks: var Marks; outp: var OutputOutput) =
   ## A window of its own: name, character set, the lines, tokens, a preview
