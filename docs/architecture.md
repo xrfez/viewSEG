@@ -1760,6 +1760,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   and calls `sweepTemporaries` without passing that name on.
   `core/projectjobs/dbtransfer.nim` holds the records database backup and import
   jobs. `core/projectjobs` passes on both jobs and the import protocol names.
+  `core/projectjobs/surveyrestore.nim` restores survey layers and join geometry
+  from the survey store and plans joins for files opened in the project.
+  `core/projectjobs` passes on `restoreWork` and `planWork`.
   A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
   An explicit project open or a user's project drop runs `inspectProjectWork` on the
