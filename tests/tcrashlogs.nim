@@ -26,6 +26,8 @@
 ## empty or pruned crash file removed without its dump; a seen file's dump taken
 ## for one whose crash file is gone; the runtime's SIGSEGV line quoted instead
 ## of the fault's own line.
+## The dump of an empty crash file that was said and removed did not count, so
+## the oldest kept crash survived ("oldest kept: empty dump did not count").
 
 import std/[assertions, os, strutils, tempfiles, times]
 from viewSEG/core/log import sevWarning
@@ -262,6 +264,32 @@ proc main*() =
     doAssert next.len == 1 and next[0].text.endsWith(" — Error: no dump"), $next
     doAssert fileExists(crashes[5].changeFileExt("dmp")), "lost the seen file's dump"
     doAssert not fileExists(crashes[1]) and fileExists(crashes[2]), "seen dump counted alone"
+
+  block saidDump:
+    # The dump of an empty crash file that was said and removed counts in the five.
+    let folder = dir / "saiddump"
+    createDir(folder)
+    let here = folder / "viewSEG-20261221-100000-1.log"
+    var kept: seq[string] = @[]
+    for i in 1..5:
+      let path = folder / ("viewSEG-20261221-08000" & $i & "-1.crash")
+      writeFile(path, "Error: kept " & $i)
+      writeFile(path.changeFileExt("dmp"), "MDMP")
+      stamp(path, 6 - i)
+      kept.add path
+    let empty = folder / "viewSEG-20261221-080006-1.crash"
+    writeFile(empty, "")
+    writeFile(empty.changeFileExt("dmp"), "MDMP")
+    stamp(empty, 0)
+    let notes = start(here)
+    doAssert notes.len == 2 and notes[1].text == "The last run ended without a message" and
+      " — Error: kept 5" in notes[0].text, $notes
+    doAssert not fileExists(empty), "said empty file kept"
+    doAssert fileExists(empty.changeFileExt("dmp")), "said empty dump removed"
+    doAssert not fileExists(kept[0]) and not fileExists(kept[0].changeFileExt("dmp")),
+      "oldest kept: empty dump did not count"
+    for path in kept[1..4]:
+      doAssert fileExists(path) and fileExists(path.changeFileExt("dmp")), path
 
   block longFile:
     # A file far over the bound is read from its end only, and the quote stays short.

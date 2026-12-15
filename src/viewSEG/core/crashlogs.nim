@@ -137,7 +137,7 @@ proc previousRun(dir: string): seq[Note] =
   let sayEmpty = newestEmpty.len > 0 and
     (newest.len == 0 or not newer(newest, newestAt, newestEmpty, newestEmptyAt))
   var keep: seq[string] = @[]
-  var owned: seq[string] = @[] # dumps that go with a crash file still kept or said
+  var owned: seq[string] = @[] # dumps that go with a crash file that remains
   for path in crashes:
     if fs.getFileSize(path) == 0:
       if path != newestEmpty or not sayEmpty:
@@ -145,7 +145,9 @@ proc previousRun(dir: string): seq[Note] =
     elif path != newest:
       keep.add path
   for path in seen: keep.add path
-  for path in crashes & seen: owned.add dumpOf(path)
+  for path in crashes & seen:
+    if not (sayEmpty and path == newestEmpty):
+      owned.add dumpOf(path)
   for path in dumps:
     if path notin owned: keep.add path
   keep.sort()
