@@ -6,8 +6,8 @@
 ## it, all of them on its own folders or on a thread of their own, are
 ## listed (`PastTheSeam`), so a new one fails until it is placed; and no
 ## module that runs on the UI thread calls parseSEG's readers of a file's
-## map, which the seam cannot see, but those listed (`MapReadsOnUi`) with
-## what they read.
+## map, which the seam cannot see. `MapReadsOnUi` lists allowed call lines by file,
+## with one entry per call.
 ##
 ## Seen to fail: with `fs.walkDir` in `core/watch` written back as the
 ## `std/os` call, `everyCallGoesThroughTheSeam` names that line; with the
@@ -27,20 +27,18 @@
 ## `failure` empty, `aLockTheKernelCannotTakeIsSaid` waited out the wait and
 ## reported an empty failure ("empty failure"). With `ui/imgui/lookstate.nim`
 ## off `PastTheSeam`, the scan names its `fileExists` (the theme chosen).
-## With `core/flows/plots.nim` off `MapReadsOnUi`, the scan names its `sampleIntervalUs`
-## (reads a file's map on the UI thread). A scalar `traceKeys(i)` is the cached lookup and
-## passes; `traceKeys([0])` and `traceKeys(0 .. 3)` are named. A `sampleIntervalUs` outside
-## `traceDtMs`, and a second one in it, are named. With `sampleIntervalUs` listed in
-## `noSuch`, the check says "MapReadsOnUi lists sampleIntervalUs in core/flows/plots.nim in
-## noSuch, which no longer calls it". With `traceKeys` listed for `core/flows/base.nim`,
-## which does not call it, the check says "MapReadsOnUi lists traceKeys in
-## core/flows/base.nim, which no longer calls it". With `discard s.filePtr[].traceKeys([0])`
-## in `traceDtMs`, the scan says "core/flows/plots.nim:777: traceKeys (reads a file's map
-## on the UI thread)". With `sampleIntervalUs` added in `followPlots`, the scan says
-## "core/flows/plots.nim:2462: sampleIntervalUs (reads a file's map on the UI thread)".
-## `core/state.nim`'s `editTraces` also calls it (a time shift when the panel has no
-## interval): an older fault, allowed by naming that routine. Without that entry the
-## scan names `core/state.nim:8651: sampleIntervalUs (reads a file's map on the UI thread)`.
+## With the shape allowance restored, `newMapReadIsRefused` says "a new traceKeys
+## was allowed". Ignoring the exact line makes `aChangedMapReadIsRefused` say
+## "a changed map-reader line was allowed". Letting an entry cover several calls makes
+## `aCopiedMapReadIsRefused` say "a second copy of a listed line was allowed".
+## Dropping the file match makes `aMapAllowanceIsLocalToItsFile` say
+## "an allowance was applied in another file". Skipping Nim's identifier normalization
+## or backtick-quoted calls makes `newMapReadIsRefused` say "a new traceKeys was allowed".
+## Omitting the stale-entry diagnostic makes `aStaleMapAllowanceIsNamed` say
+## "a stale entry was not named". The scan names a new call with "traceKeys
+## (reads a file's map on the UI thread)" or "sampleIntervalUs (reads a file's map
+## on the UI thread)". For a missing line it says "MapReadsOnUi lists <line> in <file>,
+## which no longer calls it".
 ## Assuming an absent lock file is available makes the ENOLCK probe report it can open.
 ## Tracking creation on ordinary locking reports a new file on the untracked call.
 ## Reopening an exclusively created lock file leaves the original descriptor open.
@@ -51,7 +49,7 @@
 ## Opening the lock file without `O_CLOEXEC` lets a program started by the killed one keep
 ## its lock: `aKilledProgramLetsItsLockGo` says "a killed program's lock was still held".
 
-import std/[monotimes, os, sequtils, strutils, times]
+import std/[assertions, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[filejobs, filekinds, threads]
 import utils/[faultyfs, waiting]
 when defined(linux):
@@ -65,11 +63,8 @@ when defined(windows):
     importc: "GetShortPathNameW", dynlib: "kernel32", stdcall.}
 
 type
-  MapAllowance = tuple
-    file, name, shape, routine, why: string
-  MapHit = tuple
-    line: int
-    name, shape, routine: string
+  MapAllowance = object
+    file, line, why: string
 
 const
   FsCalls = ["fileExists", "dirExists", "getFileInfo", "getFileSize",
@@ -87,17 +82,57 @@ const
     ## scalar `traceKeys` is the cached keys, not that read; the bulk form and
     ## `sampleIntervalUs` are. A page a drive does not deliver holds the thread
     ## that touches it
-  MapReadsOnUi: array[3, MapAllowance] = [
-    ("core/flows/plots.nim", "traceKeys", "scalar", "",
-      "one index: the cached keys, not a read of the map"),
-    ("core/flows/plots.nim", "sampleIntervalUs", "", "traceDtMs",
-      "the interval when the cached one is missing: an older fault of stateplots.nim, " &
-      "its own to-do"),
-    ("core/state.nim", "sampleIntervalUs", "", "editTraces",
-      "a time shift's interval when the panel has none: an older fault, its own to-do")]
-    ## every map read a UI-thread module is allowed to make. A `traceKeys` entry names the
-    ## call shape (`scalar`: one index). An inherited `sampleIntervalUs` names the routine
-    ## it sits in. A stale entry (a shape or a routine the file no longer has) fails.
+  PlotsFlow = "core/flows/plots.nim"
+  CachedTraceKeys = "one index: reads cached trace keys"
+  MapReadsOnUi = [
+    MapAllowance(file: PlotsFlow,
+      line: "let k = s.filePtr[].traceKeys(index)",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "else: s.filePtr[].sampleIntervalUs(index)",
+      why: "the interval when cached keys have none"),
+    MapAllowance(file: PlotsFlow,
+      line: "if t in 0 ..< f[].len and t notin killed and f[].traceKeys(t).status != tsDead:",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "if s.filePtr[].traceKeys(t).traceCode == VibReferenceCode: return aux",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "s.filePtr[].traceKeys(local).traceCode == VibReferenceCode: result = n",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "result.add(if t in 0 ..< s.filePtr[].len: " &
+        "s.filePtr[].traceKeys(t).traceCode else: 0'i16)",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "codes.add state.sessions[i].filePtr[].traceKeys(local).traceCode",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "for t in 0 ..< min(5, s.filePtr[].len): codes.add s.filePtr[].traceKeys(t).traceCode",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "codes.add(if t in 0 ..< s.filePtr[].len: " &
+        "s.filePtr[].traceKeys(t).traceCode else: 0'i16)",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "let c = s.filePtr[].traceKeys(t).traceCode",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "if s.filePtr[].traceKeys(t).traceCode in [VibReferenceCode, VibSetAMassCode,",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "case s.filePtr[].traceKeys(t).traceCode",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "result = traceIdText(int(state.sessions[i].filePtr[].traceKeys(local).traceCode))",
+      why: CachedTraceKeys),
+    MapAllowance(file: PlotsFlow,
+      line: "if f[].traceKeys(t).traceCode == SweepTraceCode: return t",
+      why: CachedTraceKeys),
+    MapAllowance(file: "core/state.nim",
+      line: "let us = f[].sampleIntervalUs(t)",
+      why: "a time shift when the panel has no interval")]
+    # Each entry covers one call on the exact stripped line. A missing line fails.
   PastTheSeam = [
     ("remote/server.nim", "dirExists createDir setFilePermissions",
       "the agents' socket folder, on the thread that makes the socket"),
@@ -140,7 +175,8 @@ func code(line: string): string =
       if c == '#': break
       result.add c
 
-func callsIn(text: string; names: openArray[string]): seq[tuple[line: int; name: string]] =
+func callsIn(text: string; names: openArray[string]; mapScan = false):
+    seq[tuple[line: int; name: string]] =
   ## Each use of a call of `names` in Nim source `text`, however it is
   ## written: a call, a command, a method call, module-qualified; never one
   ## through the seam (`fs.`), nor a declaration of a proc of that name.
@@ -158,7 +194,14 @@ func callsIn(text: string; names: openArray[string]): seq[tuple[line: int; name:
         continue
       var e = w
       while e < line.len and line[e] in IdentChars: inc e
-      let name = line[w ..< e]
+      let word = line[w ..< e]
+      let name = if mapScan:
+                   # Nim preserves the first letter when comparing identifier spellings.
+                   case word[0] & word[1 .. ^1].normalize()
+                   of "tracekeys": "traceKeys"
+                   of "sampleintervalus": "sampleIntervalUs"
+                   else: word
+                 else: word
       if name notin names:
         w = e
         continue
@@ -185,134 +228,29 @@ func callsIn(text: string; names: openArray[string]): seq[tuple[line: int; name:
         continue # its declaration
       let after = line[b + 1 .. ^1]
       let called = qualifier.len > 0 or after.startsWith("(") or
-        (after.startsWith(" ") and after.strip.len > 0 and after.strip[0] notin {'=', ':', ',', ')', ']'})
-      if called: result.add (i + 1, name)
-
-func indentOf(line: string): int =
-  result = 0
-  for c in line:
-    if c == ' ': inc result
-    else: break
-
-func routineWord(line: string): string =
-  ## The name when `line` (comments already stripped) is a routine header.
-  result = ""
-  var i = 0
-  while i < line.len and line[i] in Whitespace: inc i
-  var e = i
-  while e < line.len and line[e] in IdentChars: inc e
-  if e > i and line[i ..< e] in ["proc", "func", "method", "iterator", "template", "converter"]:
-    i = e
-    while i < line.len and line[i] in Whitespace: inc i
-    e = i
-    while e < line.len and line[e] in IdentChars: inc e
-    if e > i and line[i] in IdentStartChars:
-      result = line[i ..< e]
-
-func enclosingRoutine(text: string; lineNo: int): string =
-  ## The routine whose body holds 1-based `lineNo`, or "" at module level.
-  result = ""
-  var names: seq[string] = @[]
-  var indents: seq[int] = @[]
-  var number = 0
-  for raw in text.splitLines:
-    inc number
-    if number > lineNo: break
-    let stripped = code(raw).strip
-    if stripped.len > 0:
-      let ind = indentOf(raw)
-      while indents.len > 0 and ind <= indents[^1]:
-        discard indents.pop()
-        discard names.pop()
-      let name = routineWord(stripped)
-      if name.len > 0:
-        names.add name
-        indents.add ind
-  if names.len > 0: result = names[^1]
-
-func shapeOf(line, name: string): string =
-  ## "bulk" when `name`'s argument is an array (`[0]`) or a slice (`0 .. 3`);
-  ## "scalar" when it is one value on this line; "" when the argument is not here.
-  result = ""
-  var at = 0
-  var found = false
-  while at < line.len and not found:
-    let w = line.find(name, at)
-    if w < 0:
-      found = true
-    else:
-      let before = w == 0 or line[w - 1] notin IdentChars
-      let after = w + name.len
-      let afterOk = after >= line.len or line[after] notin IdentChars
-      if before and afterOk:
-        found = true
-        var i = after
-        while i < line.len and line[i] in Whitespace: inc i
-        if i < line.len and line[i] == '(':
-          inc i
-          while i < line.len and line[i] in Whitespace: inc i
-          if i < line.len and line[i] == '[':
-            result = "bulk"
-          elif i < line.len:
-            var depth = 1
-            var bulk = false
-            while i < line.len and depth > 0 and not bulk:
-              if line[i] == '(': inc depth
-              elif line[i] == ')': dec depth
-              elif line[i] == '[': inc depth
-              elif line[i] == ']': dec depth
-              elif depth == 1 and i + 1 < line.len and line[i] == '.' and line[i + 1] == '.':
-                bulk = true
-              if depth > 0: inc i
-            if bulk: result = "bulk"
-            elif depth == 0: result = "scalar"
-      else:
-        at = w + 1
-
-func mapHits(text: string): seq[MapHit] =
-  ## Each map-reader call of `text`, with its argument shape and its routine.
-  result = @[]
-  let lines = text.splitLines
-  for (line, name) in callsIn(text, MapReaders):
-    let raw = if line >= 1 and line <= lines.len: code(lines[line - 1]) else: ""
-    result.add (line, name, shapeOf(raw, name), enclosingRoutine(text, line))
+        (after.startsWith(" ") and after.strip.len > 0 and
+          after.strip[0] notin {'=', ':', ',', ')', ']'})
+      # These two names also count in forms such as a backtick-quoted call.
+      if called or (mapScan and name in ["traceKeys", "sampleIntervalUs"]):
+        result.add (i + 1, name)
 
 func allowanceMiss(a: MapAllowance): string =
-  ## What a stale `MapReadsOnUi` entry says.
-  result = "MapReadsOnUi lists " & a.name & " in " & a.file &
-    (if a.shape.len > 0: " (" & a.shape & ")" else: "") &
-    (if a.routine.len > 0: " in " & a.routine else: "") &
-    ", which no longer calls it"
+  "MapReadsOnUi lists " & a.line & " in " & a.file & ", which no longer calls it"
 
 func mapReadProblems(rel, text: string; allowed: openArray[MapAllowance]): seq[string] =
-  ## Map reads of UI-thread module `rel` that `allowed` does not cover, and entries of
-  ## `allowed` for `rel` that `text` no longer has. A shape entry covers that shape only.
-  ## A routine entry covers the one call in that routine: a second call is a map read.
+  # Consume one hit per entry so a duplicate line still has an unmatched call.
   result = @[]
-  let hits = mapHits(text)
-  var taken = newSeq[bool](hits.len)
+  let lines = text.splitLines()
+  var hits = callsIn(text, MapReaders, mapScan = true)
   for a in allowed:
     if a.file == rel:
-      var match: seq[int] = @[]
-      for i, h in hits:
-        let shapeOk = a.shape.len == 0 or a.shape == h.shape
-        let routineOk = a.routine.len == 0 or a.routine == h.routine
-        if h.name == a.name and shapeOk and routineOk:
-          match.add i
-      if a.routine.len > 0 and match.len > 1:
-        for i in match:
-          result.add rel & ":" & $hits[i].line & ": " & hits[i].name &
-            " (reads a file's map on the UI thread)"
-          taken[i] = true
-      elif match.len > 0:
-        for i in match:
-          taken[i] = true
+      let hit = hits.mapIt(lines[it.line - 1].strip()).find(a.line)
+      if hit >= 0:
+        hits.delete(hit)
       else:
         result.add allowanceMiss(a)
-  for i, h in hits:
-    if not taken[i]:
-      result.add rel & ":" & $h.line & ": " & h.name &
-        " (reads a file's map on the UI thread)"
+  for (line, name) in hits:
+    result.add rel & ":" & $line & ": " & name & " (reads a file's map on the UI thread)"
 
 proc stdOpens(text: string): seq[tuple[line: int; name: string]] =
   ## Each std call that opens a file by name, written as a call on one line: `open(f, path)`,
@@ -436,57 +374,51 @@ proc main*() =
         "for k, f in fs.walkDir(d): discard", "let exists = fileExists"]:
       doAssert callsIn(fine, @FsCalls & @MapReaders).len == 0, "seen: " & fine
 
-  block aCachedLookupPasses:
-    let text = "proc added() =\n  discard f.traceKeys(i)\n"
-    let problems = mapReadProblems("core/flows/plots.nim", text, MapReadsOnUi)
-    doAssert not problems.anyIt(it.startsWith("core/flows/plots.nim:") and "traceKeys" in it),
-      "a scalar traceKeys was refused: " & problems.join("; ")
+  let plotSource = readFile(currentSourcePath().parentDir.parentDir / "src/viewSEG" / PlotsFlow)
+  let listed = "  let k = s.filePtr[].traceKeys(index)"
 
-  block aBulkKeyReadIsRefused:
-    for form in ["discard f.traceKeys([0])", "discard f.traceKeys(0 .. 3)",
-        "discard f.traceKeys(0..<n)"]:
-      let problems = mapReadProblems("core/flows/plots.nim", "proc added() =\n  " & form & "\n",
-        MapReadsOnUi)
-      doAssert problems.anyIt(it.startsWith("core/flows/plots.nim:") and "traceKeys" in it),
-        "a bulk traceKeys was allowed: " & form
+  block aMapAllowanceIsLocalToItsFile:
+    let problems = mapReadProblems("core/flows/base.nim", listed, MapReadsOnUi)
+    doAssert problems.len == 1 and
+      problems[0].endsWith(": traceKeys (reads a file's map on the UI thread)"),
+      "an allowance was applied in another file: " & problems.join("\n")
 
-  block anotherIntervalReadIsRefused:
-    let text = "proc added() =\n  discard f.sampleIntervalUs(0)\n"
-    let problems = mapReadProblems("core/flows/plots.nim", text, MapReadsOnUi)
-    doAssert problems.anyIt(it.startsWith("core/flows/plots.nim:") and "sampleIntervalUs" in it),
-      "a new sampleIntervalUs was allowed"
+  block newMapReadIsRefused:
+    for form in ["f[].traceKeys(s.gathers[g].traces)", "f[].traceKeys(@[0, 1])",
+        "f[].traceKeys(toSeq(0 ..< 4))", "f[].traceKeys(r)", "traceKeys(f, ids)",
+        "f[].traceKeys([0])", "f[].traceKeys(0 .. 3)", "f[].traceKeys(i)", "traceKeys f, ids",
+        "f[].traceKeys(\n    ids)", "f[].trace_Keys(ids)", "`traceKeys`(f, ids)"]:
+      let copy = plotSource & "\nproc added() =\n  discard " & form & "\n"
+      let problems = mapReadProblems(PlotsFlow, copy, MapReadsOnUi)
+      doAssert problems.len == 1 and
+        problems[0].endsWith(": traceKeys (reads a file's map on the UI thread)"),
+        "a new traceKeys was allowed: " & form & "\n" & problems.join("\n")
 
-  block aSecondIntervalReadInTheSameRoutineIsRefused:
-    let text = "proc traceDtMs() =\n  discard f.sampleIntervalUs(0)\n" &
-      "  discard f.sampleIntervalUs(1)\n"
-    let problems = mapReadProblems("core/flows/plots.nim", text, MapReadsOnUi)
-    doAssert problems.anyIt(it.startsWith("core/flows/plots.nim:") and "sampleIntervalUs" in it),
-      "a second sampleIntervalUs in traceDtMs was allowed"
+    for form in ["f.sampleIntervalUs(i)", "`sample_IntervalUs`(f, i)"]:
+      let copy = plotSource & "\nproc added() =\n  discard " & form & "\n"
+      let problems = mapReadProblems(PlotsFlow, copy, MapReadsOnUi)
+      doAssert problems.len == 1 and
+        problems[0].endsWith(": sampleIntervalUs (reads a file's map on the UI thread)"),
+        "a new sampleIntervalUs was allowed: " & form & "\n" & problems.join("\n")
+
+  block aCopiedMapReadIsRefused:
+    let copy = plotSource.replace(listed, listed & "\n" & listed)
+    let problems = mapReadProblems(PlotsFlow, copy, MapReadsOnUi)
+    doAssert problems.len == 1 and
+      problems[0].endsWith(": traceKeys (reads a file's map on the UI thread)"),
+      "a second copy of a listed line was allowed: " & problems.join("\n")
+
+  block aChangedMapReadIsRefused:
+    let copy = plotSource.replace(listed, listed.replace("(index)", "(index + 1)"))
+    let problems = mapReadProblems(PlotsFlow, copy, MapReadsOnUi)
+    doAssert problems.anyIt(it.endsWith(": traceKeys (reads a file's map on the UI thread)")),
+      "a changed map-reader line was allowed: " & problems.join("\n")
 
   block aStaleMapAllowanceIsNamed:
-    let text = "proc traceDtMs() =\n  discard f.sampleIntervalUs(0)\n  discard f.traceKeys(i)\n"
-    var allowed: seq[MapAllowance] = @[]
-    for a in MapReadsOnUi: allowed.add a
-    allowed.add ("core/flows/plots.nim", "sampleIntervalUs", "", "noSuch", "not there")
-    let problems = mapReadProblems("core/flows/plots.nim", text, allowed)
-    doAssert problems.anyIt("noSuch" in it), "a stale entry was not named: " & problems.join("; ")
-
-  block theInheritedIntervalReadIsInTraceDtMs:
-    let root = currentSourcePath().parentDir.parentDir / "src/viewSEG"
-    var found = 0
-    for h in mapHits(readFile(root / "core/flows/plots.nim")):
-      if h.name == "sampleIntervalUs":
-        inc found
-        doAssert h.routine == "traceDtMs", "sampleIntervalUs is in " & h.routine
-      elif h.name == "traceKeys":
-        doAssert h.shape == "scalar", "plots.nim:" & $h.line & " is a " & h.shape & " traceKeys"
-    doAssert found == 1, "expected one sampleIntervalUs in plots.nim, found " & $found
-    found = 0
-    for h in mapHits(readFile(root / "core/state.nim")):
-      if h.name == "sampleIntervalUs":
-        inc found
-        doAssert h.routine == "editTraces", "sampleIntervalUs is in " & h.routine
-    doAssert found == 1, "expected one sampleIntervalUs in state.nim, found " & $found
+    let copy = plotSource.replace(listed, "")
+    let problems = mapReadProblems(PlotsFlow, copy, MapReadsOnUi)
+    doAssert problems == @["MapReadsOnUi lists " & listed.strip & " in " & PlotsFlow &
+      ", which no longer calls it"], "a stale entry was not named: " & problems.join("\n")
 
   block everyCallGoesThroughTheSeam:
     let src = currentSourcePath().parentDir.parentDir / "src/viewSEG"
