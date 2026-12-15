@@ -6,8 +6,9 @@
 ## the field is ignored. Changing the choice redraws an open correlation
 ## that is not frozen, and a frozen one keeps what it showed.
 ##
-## The wording scan reads refgenerate.nim: a string literal saying "pilot" added
-## there makes it fail (seen failing with one, passing with the file removed from the list).
+## The wording scan reads refgenerate.nim: a string literal such as "the pilot probe"
+## added there makes it fail (seen failing with it, passing with the file removed from
+## the list); the exact strings the scan exempts by key still pass.
 ##
 ## The correlation's words (titles, a line per trace, the reference's own trace said so
 ## and not drawn, a table of several traces, the shift in words) are checked in
