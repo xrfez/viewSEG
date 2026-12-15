@@ -46,12 +46,15 @@
 ## rebuilt a survey with no points.
 ## A file already on the map, rewritten, then imported (no seismic file, and with one)
 ## shows the new records at once: an S file of 6 sources cut to 2, an R file, an X
-## file, and an S file rewritten as SEG P1. Without restricting layer reuse to a
-## rematch, importing before the list refreshed still showed 6 sources in both modes.
+## file, and an S file rewritten as SEG P1. Import replaces even an unchanged layer.
+## An ordinary load and a rematch can keep the layer. The rematch still reads the
+## point file to match the traces. Without restricting layer reuse to a rematch,
+## importing before the list refreshed still showed 6 sources in both modes.
 ## Without excluding failed loads, a deleted land.s was reported as imported and sent
 ## for copying. Without failing an empty import in either mode, the report still
 ## said it succeeded. With a seismic file open, stopping at the first missing input
 ## also left land.r out of the project.
+## Removing the empty-line check in headAnd raised IndexDefect on the sample's last line.
 
 import std/[algorithm, assertions, os, sequtils, strutils, times]
 import parseSEG
@@ -368,8 +371,8 @@ proc importFromInside(c: Case) =
     st.shutdown()
 
 proc reimportBefore(c: Case) =
-  ## A project of an older build that kept `c` as its name's kind: its original imported
-  ## again is kept as the kind of its bytes, in one entry.
+  # A project of an older build that kept `c` as its name's kind: its original imported
+  # again is kept as the kind of its bytes, in one entry.
   withFixtures fx:
     let config = fx.dir / "config"
     let field = fx.dir / "field"
@@ -389,17 +392,17 @@ proc reimportBefore(c: Case) =
     again.shutdown()
 
 proc headAnd(text: string; n: int): string =
-  ## Header lines of `text`, then its first `n` data records.
+  # Header lines of `text`, then its first `n` data records.
   var heads, data: seq[string] = @[]
   for line in text.splitLines:
-    if line.len == 0: continue
-    if line[0] == 'H': heads.add line
-    else: data.add line
+    if line.len > 0:
+      if line[0] == 'H': heads.add line
+      else: data.add line
   if heads.len > 0: result = heads.join("\n") & "\n"
   for i in 0 ..< min(n, data.len): result.add data[i] & "\n"
 
 proc nudgeEasting(text: string): string =
-  ## The same bytes, one easting digit changed, so the size stays and the time does not.
+  # The same bytes, one easting digit changed, so the size stays and the time does not.
   let at = text.find("2002585.0")
   doAssert at >= 0, "the easting to change was not in the file"
   result = text
@@ -422,7 +425,10 @@ proc onMap(st: AppState; path: string): OnMap =
         result.xs.add l.points[prSource].index.x(i)
       return
 
-proc listAgainst(st: AppState; path: string): tuple[listed, sizeDiff, timeDiff: bool] =
+type Listing = object
+  listed, sizeDiff, timeDiff: bool
+
+proc listAgainst(st: AppState; path: string): Listing =
   let e = st.fileList.find(path)
   if e < 0: return
   result.listed = true
@@ -457,9 +463,9 @@ proc importMapped(st: var AppState; path: string; guess: JoinFileKind; seismic: 
     "the import did not finish: " & st.story
 
 proc putBackTime(st: var AppState; path: string; stamp: Time; size: int64) =
-  ## The file list shows `size` and the layer's time. A rewrite cannot put that time
-  ## back on disk (the clock loses a nanosecond), so the watch's report is posted as
-  ## the list would have it: only the size differs. Drained before the import looks.
+  # The file list shows `size` and the layer's time. A rewrite cannot put that time
+  # back on disk (the clock loses a nanosecond), so the watch's report is posted as
+  # the list would have it: only the size differs. Drained before the import looks.
   discard st.drainInbox()
   st.mailbox.post Msg(kind: mkWatched, watchGen: st.fileList.gen, watched: @[WatchedFile(
     path: path, exists: true, kind: fkSpsSource, size: size, modified: stamp, listed: true)])
@@ -485,7 +491,7 @@ proc expectNow(st: AppState; path, name, stage: string; sources, receivers, rela
 
 proc rewrittenMap(name, full, short: string; guess: JoinFileKind;
     wasS, wasR, wasX, nowS, nowR, nowX: int; kind: string; seismic: bool; immediate = false) =
-  ## On the map, then the same path rewritten, then Import: the map shows the rewrite.
+  # On the map, then the same path rewritten, then Import: the map shows the rewrite.
   withFixtures fx:
     let field = fx.dir / "field"
     createDir(field)

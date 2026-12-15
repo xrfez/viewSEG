@@ -1209,6 +1209,13 @@ the "Import survey" window). The user imports a survey; the code keeps parseSEG'
 what it does, a join. Import reads every SPS and P1 file it uses, including
 one already on the map, and builds its layer from those records. With a seismic file open
 the join posts each layer as soon as its file is read (a relation layer with the plan).
+
+An ordinary map load or a rematch after reopening a seismic file can reuse a layer
+when the folder list still agrees on size and modification time and the line names
+and placement agree (`currentLayer`). A rematch still reads point files to match the
+traces. For a compatible relation layer it reads the headers and uses the layer's
+records in place (`joinReadWork`'s `reuse`, kept alive in `Joining.reused`).
+
 The import ends, and its report and log line are made
 (`finishImport`: the points on the map, then the join's words), when the join is done.
 With no file open (`joinFile` none) it is loads alone, as File > Open loads the files
@@ -1235,9 +1242,10 @@ active.
    (`mapLine`, `trailingDigits`, `multiComponent`), SPS a chunk at a time as the survey
    loads them (`eachSpsPart`), each file's problems logged. With parseSEG's join of two
    geometries (`SharedRelations`, one component a station) the relation records are kept
-   apart: they are the relation file's new layer's own (or a loaded layer's), passed with
-   the plan (`mkJoining.relations`, after that layer), so the map and the join share one
-   copy; two relation files are read once more into one geometry for the join. A latitude
+   apart. The new layer's records pass with the plan (`mkJoining.relations`, after
+   that layer). A rematch can instead name a loaded layer by its file's index
+   (`mkJoining.reusedAt`). The map and the join share one copy. Two relation files
+   are read once more into one geometry for the join. A latitude
    and longitude file that names no datum is refused; the files after it are only checked
    for the same, and every refused one is posted (`mkWantsCrs`) before the job fails. They
    wait in `core/app/crsstate` for one system chosen from the Files window. The import is
