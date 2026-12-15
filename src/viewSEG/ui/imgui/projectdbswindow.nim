@@ -7,7 +7,7 @@
 ## A floating window, as "File memory" is. The list is read on a job when the window
 ## opens, on Refresh, and after a deletion. Nothing is deleted without the question.
 
-import std/[algorithm, sequtils, strutils, times]
+import std/[algorithm, strutils, times]
 import imguin/cimgui
 import ../../core/properties
 import ../../core/state
@@ -206,7 +206,7 @@ proc drawProjectDbs*(ui: var ProjectDbsUi; title: string; st: AppState;
           else: ImGui_SortDirection_Ascending, false)
         discard igTableGetSortSpecs()
       if specs != nil: specs.SpecsDirty = false
-      for i in ordered(page.dbs.toSeq, ui.sortCol, ui.sortDown):
+      for i in ordered(page.dbs, ui.sortCol, ui.sortDown):
         let d = page.dbs[i]
         igPushID_Str(d.key.cstring)
         igTableNextRow(0, 0)
