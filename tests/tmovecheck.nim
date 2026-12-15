@@ -53,6 +53,8 @@
 ## Without binding matching, an inline let changed to var appeared missing.
 ## Without keyword priority, a spare let displaced a reachable const.
 ## Treating every unused addition as new let a second identical alpha pass.
+## With a surplus copy still failing the run, `surplus_identical_copy` failed:
+## `code == 0` 1, and the output began "surplus copy of proc alpha (b.nim) line 1".
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -846,11 +848,27 @@ file one.nim -> b.nim
 file one.nim -> a.nim
 """
     let (output, code) = runCheck(repo, split)
-    doAssert code == 1 and output.count("surplus copy of proc alpha (b.nim) line 1") == 1, output
+    doAssert code == 0, $code & "\n" & output
+    doAssert output.count("surplus copy of proc alpha (b.nim) line 1") == 1, output
     doAssert "summary: moved 1, stayed-changed 0, added 1, removed-unmatched 0" in output, output
     writeFile(repo / "b.nim", "proc alpha() = echo 2\n")
     let (changed, status) = runCheck(repo, split)
     doAssert status == 0 and "new proc alpha (b.nim)" in changed, changed
+    doAssert "surplus copy of" notin changed, changed
+
+  block shared_import_is_printed:
+    let repo = filesRepo(
+      {"one.nim": "import std/os\nproc alpha() = echo 1\nproc beta() = echo 2\n"},
+      {"one.nim": "",
+        "a.nim": "import std/os\nproc alpha() = echo 1\n",
+        "b.nim": "import std/os\nproc beta() = echo 2\n"})
+    let (output, code) = runCheck(repo, """
+file one.nim -> a.nim
+file one.nim -> b.nim
+""")
+    doAssert code == 0, $code & "\n" & output
+    doAssert output.count("surplus copy of import std/os (b.nim) line 1") == 1, output
+    doAssert "summary: moved 3, stayed-changed 0, added 1, removed-unmatched 0" in output, output
 
   block unmapped_copy_is_new:
     let alpha = "proc alpha() = echo 1\n"

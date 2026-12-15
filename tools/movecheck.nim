@@ -647,12 +647,12 @@ type
     ## found, after substitutions, as an added item. `stayed` holds a unified
     ## diff of each item that remained and changed. `added` holds each new
     ## item that no removed item matched, headed `new` or `surplus copy of`.
-    ## Only surplus copies fail among those additions. `keywords` names
-    ## each matched declaration whose keyword changed.
+    ## A surplus copy is printed under its own heading and does not fail.
+    ## `keywords` names each matched declaration whose keyword changed.
     removed*: seq[string]
     stayed*: seq[string]
     added*: seq[string] ## unmatched additions, including any surplus copies
-    hasSurplus*: bool ## an unmatched addition duplicates an eligible move
+    hasSurplus*: bool ## an unmatched addition duplicates an eligible move; printed, not a failure
     drift*: seq[string] ## check (d); empty when every mentioned type is reached
     silenced*: seq[string] ## drift-ok lines; printed, and not a failure
     keywords*: seq[string] ## matched declarations whose keyword changed
@@ -1052,8 +1052,9 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   ## operator definitions. A missing revision or a bad map line raises `ValueError`.
   ## Each removal can use only its source's destinations. Exact matches
   ## take priority over same-name matches used to explain differences.
-  ## Unmatched additions are listed in `added`. A surplus identical copy or
-  ## a changed binding or routine keyword in a matched pair fails the check.
+  ## Unmatched additions are listed in `added`. A surplus identical copy is
+  ## printed under its own heading and does not fail the check. A changed
+  ## binding or routine keyword in a matched pair fails the check.
   result = CheckResult(removed: @[], stayed: @[], added: @[], drift: @[], silenced: @[],
     keywords: @[])
   if baseRev.len == 0:
@@ -1400,7 +1401,7 @@ proc cmdCheck(baseRev, headRev, srcDir, mapPath: string) =
     userError("no file " & mapPath)
   let got = checkMove(repoRoot(), baseRev, headRev, readFile(mapPath), srcDir)
   echo renderCheck(got)
-  if got.removed.len > 0 or got.drift.len > 0 or got.keywordFail or got.hasSurplus:
+  if got.removed.len > 0 or got.drift.len > 0 or got.keywordFail:
     quit 1
 
 proc stripAB(path: string): string =
