@@ -17,6 +17,7 @@
 ## Publishing or applying an empty geometry-only grid list hid the map import's warning.
 ## Taking every report from the join listed grids for a source file that was dropped.
 ## Publishing before the project copy finished let a failed replacement clear the grid list.
+## Without the restore after a failed replacement, the saved survey was no longer loaded.
 ## Deleting the replacement before Import failed the fresh read before copying could begin.
 ## Leaving out previous reports lost the warning for a source kept by a receiver-only import.
 ## Requiring an import's grid list during Update survey raised an UnpackDefect.
@@ -400,7 +401,10 @@ proc checkFailedReplacement() =
       removeFile(replacement)
     finally:
       releaseStep(copying)
-    doAssert st.settle(st.project.survey == srFailed)
+    doAssert st.settle(st.surveyIdle)
+    doAssert st.project.survey == srLoaded, "saved survey not loaded after failed replacement"
+    doAssert st.survey.findFile(project / "survey" / "files" / "original.s") >= 0 and
+      st.survey.findFile(replacement) < 0, "failed replacement left the wrong layer on the map"
     doAssert st.joinReport.outcome == joMapOnly and st.project.surveyNote.len > 0
     doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].original.absolute ==
       original, "the failed copy should leave the original in the project"

@@ -1222,15 +1222,19 @@ The import ends, and its report and log line are made
 (`finishImport`: the points on the map, then the join's words), when the join is done.
 With no file open (`joinFile` none) it is loads alone, as File > Open loads the files
 (`submitSurveyLoad` with the import's options, `Joining.loads`, `joMapOnly`).
-A read failure excludes that file from the import summary and project copy, and takes
-its older layer off the map when the import ends (`omitUnread`, then `dropLeftOut` with
-`Survey.remove`), so that the map after the import is the map after a reopen. When the
-project keeps a copy of the file, the report says the kept copy is still shown and used
-and counts its points from the store, and the map's layers are made again from
-`survey.bin` by the reopen's routine (`showKeptCopies`: `restoreSurvey` with layers,
-after the import's keep when there is one); the next match to the project's survey says
-which of the copy's points it uses (`SurveyState.keptShown`). When it keeps none, the
-report says its earlier points are no longer shown. If no file can be read the import
+A read failure names the file and reason and excludes the file from the import
+(`omitUnread`). Unless cancelled, the import removes its older layer (`dropLeftOut`)
+and saves the unread paths in `SurveyState.unread`. For an import with unread files,
+`showKeptCopies` requests layers from the existing restore after the keep, or restores
+the current store if there is nothing to copy. A failed keep removes the unsaved
+layers and restores the previous store (`recoverImport`). The restore does not refill
+the position tables on that path. With no store and no keep, including outside a
+project, the import itself settles the display.
+After the layers arrive, `takeRestored` calls `reportUnread`. It matches each unread
+path against the final copies by the keep's rule (`copyOf`) and adds the restored
+layer's counts or the absence of a layer to Messages and the direct import's report.
+The next match names the copies it uses (`SurveyState.keptShown`).
+If no file can be read the import
 fails. With a seismic file open, the worker discards any partial geometry and starts
 again with the remaining files, including when the last one fails; it posts each file it
 leaves out when its read fails (`mkUnreadSurvey`, `takeUnread`), so that a placement

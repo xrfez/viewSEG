@@ -155,6 +155,7 @@ type
       ## project). While one is, survey commands are refused and a project close or open
       ## waits for it (`surveyLeave`).
     surveyCount*: SurveyCount ## the X files and relations last submitted to the records database
+    unread: seq[string] ## originals awaiting the result of the project's survey restore
     keptShown: seq[string]
       ## the project's copies shown in place of files the last import could not read: a
       ## match to the project's survey says what it takes from them

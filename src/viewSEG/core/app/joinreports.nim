@@ -52,3 +52,7 @@ proc publish*(reports: var JoinReports; report: sink JoinReport; replacesImport:
   reports.latest = next
   if replacesImport:
     reports.imported = next
+
+proc addImportWord*(reports: var JoinReports; sentence: string) =
+  ## Completes the direct import's report after the project restores its survey layers.
+  reports.imported.words.add sentence

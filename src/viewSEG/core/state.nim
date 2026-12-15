@@ -5094,9 +5094,7 @@ proc takeKept(state: var AppState; m: sink Msg) =
     # An update that was refused leaves the survey as it was, on the map.
     p.survey = if news.updated and not p.geometry.isNil: srLoaded else: srFailed
     p.surveyNote = news.keptFailure
-    if p.doc.hasImport: # not taken up again at every open: the user imports it again
-      p.doc.importing.setLen 0
-      state.projectChanged()
+    if p.doc.hasImport: state.recoverImport()
     state.log.add(sevError, "project", "The survey could not be kept in the project " &
       p.doc.name & ": " & news.keptFailure & ".")
     if p.survey == srFailed: state.drainProjectMoves()
@@ -5200,6 +5198,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   p.surveyGrids = news.surveyGrids.get(p.surveyGrids)
   p.survey = srLoaded
   p.restoreMs = news.restoreMs
+  state.reportUnread()
   p.unused = news.unused # a project saved when several files of a kind were allowed
   for copy in p.unused:
     state.log.add(sevWarning, "project", copy.extractFilename & " is no longer used and " &

@@ -227,12 +227,6 @@ proc sweepMade(dir: string; copies: openArray[SurveyCopy]; pending: seq[string])
 func generatedO(c: SurveyCopy): bool =
   c.original.path.startsWith(SurveyFolder & "/made/")
 
-proc copyOf(dir: string; c: SurveyCopy; original: string): bool =
-  ## Whether `c` is a copy of the file at `original`, as the project in `dir` records it.
-  let p = placeOf(dir, original)
-  (p.path.len > 0 and p.path == c.original.path) or
-    (p.absolute.len > 0 and p.absolute == c.original.absolute)
-
 proc surveyCopyKinds(ctx: JobContext; kind: JoinFileKind; input: SurveyFileSpec):
     set[SurveyContent] =
   # A head can hide a kind that occurs later. Use the same records the store keeps.
@@ -334,7 +328,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
           for j, c in existing:
             let path = dir.partOf(c.copy)
             # a file imported again replaces its older entry, whatever kinds that holds
-            let again = path in paths or paths.anyIt(dir.copyOf(c, it))
+            let again = paths.anyIt(dir.copyOf(c, it))
             let replacedCsv = c.kind == jkCsv and c.role in csvRoles
             if not again and not replacedCsv:
               let kinds = ctx.acceptedKinds(c, existingReads.files[j].withPath(path))

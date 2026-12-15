@@ -134,7 +134,7 @@ type
     surveyGrids: SurveyGrids
     queue: seq[SessionId]           ## files opened, to be matched to its survey
     rebuilding: bool                ## survey.bin was rejected and is being made again from the copies
-    layersAfterKeep: bool           ## the copy under way began at the open: the map's layers follow it
+    layersAfterKeep: bool           ## restore map layers after the keep at open or after an unread file
     docRev, savedRev: int
     refusedRev: int                 ## the revision whose document was too large to save, said once
     changedAt: MonoTime

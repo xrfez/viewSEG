@@ -54,14 +54,10 @@
 ## for copying. Without failing an empty import in either mode, the report still
 ## said it succeeded. With a seismic file open, stopping at the first missing input
 ## also left land.r out of the project.
-## A mapped file the import cannot read (missing, unreadable, or not a survey file), alone,
-## beside a readable file or one of three, in both modes: with no copy kept by the project
-## its layer leaves the map; with one (imported before) the kept copy stays shown, made as
-## a reopen makes it, the report counts its points and the rematch says it uses them. Either
-## way the map right after the import, the map after a reopen and the store agree per kind.
-## Seen to fail with the earlier build that took every unread file's layer off: "the
-## project's kept copy of it is still shown and used" was not said, and the map lost the
-## six sources the store kept.
+## An unread original leaves the map. The report and Messages describe the copy left
+## after the keep, with the counts its restored layer shows. Before waiting for the keep,
+## other.s replaced all six sources or left just receivers, yet the report claimed the
+## old sources. Deleting land.r during copying left the map without the six saved sources.
 ## A selected source of the layer that leaves the map leaves the selection; seen to fail
 ## without `forgetGoneLayers` in `relink`: "the selection kept a point of the layer that
 ## went".
@@ -683,23 +679,67 @@ proc storeCounts(st: AppState): tuple[s, r, x, o: int] =
   let store = st.project.doc.store
   (store.sources, store.receivers, store.relations, store.receiverRelations)
 
-proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = false) =
-  # A file the import cannot read: with a copy the project keeps (`imported`), that copy
-  # stays on the map; with none, its layer leaves the map. Readable files beside it are
-  # still imported. The map right after the import == the map after a reopen == the store.
+proc checkUnread(st: AppState; path: string; logged: int; stage: string) =
+  let name = path.extractFilename
+  let original = placeOf(st.project.dir, path)
+  let stored = st.project.doc.survey.filterIt(it.original.absolute == path or
+    (original.path.len > 0 and it.original.path == original.path))
+  let copy = canonical(st.project.dir / "survey" / "files" / name)
+  let layer = st.onMap(copy)
+  doAssert st.onMap(path).id == 0, stage & ": original still shown"
+  doAssert (stored.len == 1) == (layer.id != 0), stage & ": copy and layer disagree"
+  var sentence = "Nothing from " & name & " is shown."
+  var use, counts = ""
+  if stored.len == 1:
+    doAssert st.project.dir.partOf(stored[0].copy) == copy
+    counts = if layer.sources > 0: $layer.sources & " source points"
+                 else: $layer.receivers & " receiver points"
+    sentence = "The project's kept copy of " & name & " is shown with " & counts & "."
+    use = "It uses the " & counts & " of the project's kept copy of " & name
+  let report = st.surveyImportReport.words
+  var messages: seq[string] = @[]
+  for i in logged ..< st.log.len: messages.add st.log[i].text
+  for lines in [report, messages]:
+    let named = lines.filterIt(name in it)
+    let why = stage & ": expected " & sentence & " in " & $named
+    doAssert named.countIt(it == sentence) == 1, why
+    doAssert named.anyIt("Cannot load " & path & ": " in it), why
+    for line in named:
+      if "kept copy" in line or "shown" in line:
+        doAssert line == sentence or (use.len > 0 and use in line), why
+      if "No longer in the survey" in line:
+        doAssert stored.len == 0, why
+      elif "the project uses its copy" in line or line.startsWith(name & "'s headers name"):
+        doAssert stored.len == 1, why
+      elif "Loaded " & name in line:
+        doAssert layer.id != 0 and counts in line, why
+      elif "to the project's survey" in line:
+        doAssert use.len > 0 and use in line, why
+      else:
+        doAssert line == sentence or "Cannot load " & path in line or
+          line.startsWith("Importing the survey") or "It replaces " & name in line, why
+
+type Companion = enum
+  cpReceiver, cpSource, cpNarrow, cpFail
+
+proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = false;
+    companion = cpReceiver) =
   withFixtures fx:
     let field = fx.dir / "field"
     createDir(field)
-    let path = canonical(field / "land.s")
-    let other = canonical(field / "land.r")
+    let sources = companion in {cpSource, cpNarrow}
+    let path = canonical(field / (if companion == cpNarrow: "both.s" else: "land.s"))
+    let other = canonical(field / (if sources: "other.s" else: "land.r"))
     let third = canonical(field / "land.x")
-    copyFile(Land & ".s", path)
-    copyFile(Land & ".r", other)
+    let s = readFile(Land & ".s")
+    writeFile(path, if companion == cpNarrow: s & readFile(Land & ".r") else: s)
+    if sources: writeFile(other, headAnd(s, 2))
+    else: copyFile(Land & ".r", other)
     copyFile(Land & ".x", third)
     let config = fx.dir / "config"
     let job = fx.dir / "Job"
-    let copy = canonical(job / "survey" / "files" / "land.s")
-    let stage = $how & (if imported: " kept" else: " not kept") & " beside " & $beside &
+    let stage = $companion & " " & $how & (if imported: " kept" else: " not kept") & " beside " &
+        $beside &
       (if seismic: " with shots.sgy" else: "")
     var saved: array[2, CapBits]
     let dropped = how == rfUnread and holdDacRead(saved)
@@ -727,46 +767,47 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
       if badLast: files.reverse()
       let serial = st.joinReport.serial
       let logged = st.log.len
-      st.apply Command(kind: ckJoin, joinFile: if seismic: st.sessions[0].id else: NoSession,
-        joinFiles: files)
+      const Copying = "copying land.r into the project"
+      if companion == cpFail: holdStep(Copying)
+      try:
+        st.apply Command(kind: ckJoin, joinFile: if seismic: st.sessions[0].id else: NoSession,
+          joinFiles: files)
+        if companion == cpFail:
+          doAssert st.settle(inStep(Copying).len == 1), st.story
+          doAssert "shown" notin st.surveyImportReport.words.join(" "), "copy claimed before keep"
+          removeFile(other)
+      finally:
+        if companion == cpFail: releaseStep(Copying)
       doAssert st.settle(st.joinReport.serial > serial and not st.importing and
-        not st.surveyBusy and st.jobs.active.len == 0 and
-        (st.project.survey == srLoaded or not imported and beside == 0)), st.story
+        not st.surveyBusy and st.jobs.active.len == 0), st.story
       template imports: untyped = st.surveyImportReport # (not the rematch's)
       let report = imports.words.join(" ")
       let why = case how
         of rfMissing: "there is no"
         of rfUnread: "cannot be read"
         of rfOther: "not an SPS or SEG P1 file"
-      let clause = if imported: "the project's kept copy of it is still shown and used"
-                   else: "its earlier points are no longer shown"
-      doAssert st.onMap(path).id == 0, stage & ": the failed read left the previous display: " &
-        st.story
+      st.checkUnread(path, logged, stage)
+      doAssert why in report and st.saidSince(logged, why), stage & ": " & report
       doAssert st.selection.points.len == 0 and st.selection.pointKeys.len == 0 and
         st.selection.pointAnchor.layer == NoSurveyLayer,
         stage & ": the selection kept a point of the layer that went"
       doAssert not st.saidSince(logged, "Survey imported (land.s") and
         not st.saidSince(logged, "The survey (land.s"),
         "the unread file was imported or copied: " & st.story
-      doAssert "Cannot load " & path in report and why in report and clause in report,
-        stage & ": " & report
-      doAssert st.saidSince(logged, why) and st.saidSince(logged, clause) and
-        not st.saidSince(logged, "6 source points and"), st.story
-      if imported:
-        doAssert st.onMap(copy).sources == 6, stage & ": the kept copy is not shown: " & st.story
-        doAssert "kept copy of land.s: 6 source points" in report, stage & ": " & report
-        if seismic and beside > 0:
-          var rematch = ""
-          for k in logged ..< st.log.len:
-            if "to the project's survey" in st.log[k].text: rematch = st.log[k].text
-          doAssert "6 source points of the project's kept copy of land.s" in rematch,
-            stage & ": the rematch does not say the kept copy: " & st.story
+      if imported or beside > 0:
+        doAssert st.project.survey == srLoaded, stage & ": survey not loaded"
+      if seismic and imported and beside > 0 and companion == cpReceiver:
+        doAssert st.saidSince(logged, "6 source points of the project's kept copy of land.s"),
+          stage & ": the rematch does not say the kept copy"
+      doAssert not st.project.doc.hasImport, st.story
       if beside == 0:
         doAssert imports.outcome == joFailed, "the unread file did not fail: " & st.story
-        doAssert not st.project.doc.hasImport, st.story
         doAssert st.project.doc.hasStore == imported, st.story
+      elif companion == cpFail:
+        doAssert st.saidSince(logged, "could not be kept") and st.counts.s == 6, st.story
+      elif sources:
+        doAssert st.counts.s == 2 and st.counts.r == (if companion == cpNarrow: 96 else: 0)
       else:
-        doAssert not st.project.doc.hasImport, st.story
         doAssert st.counts.r == 96 and "96 receiver points" in report and "land.r" in report,
           stage & ": " & report
         if beside >= 2: doAssert st.counts.x == 12, stage & ": " & st.story
@@ -783,6 +824,50 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
       if how == rfUnread and fileExists(path):
         setFilePermissions(path, {fpUserRead, fpUserWrite})
       if dropped: releaseDacRead(saved)
+
+proc unreadAgain(seismic, moved: bool) =
+  # With no project the import itself settles the display. A moved project still
+  # identifies its original by the path relative to the project.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    var root = fx.dir / "before"
+    createDir(root / "field")
+    let file = "field" / "land.s"
+    copyFile(Land & ".s", root / file)
+    var st = start(config)
+    if moved:
+      st.apply Command(kind: ckNewProject, projectPath: root / "Job", dataFolders: @[root / "field"])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      st.importMapped(root / file, jkSps, false)
+      st.shutdown()
+      moveDir(root, fx.dir / "after")
+      root = fx.dir / "after"
+      st = reopen(config, root / "Job")
+    let path = canonical(root / file)
+    if seismic: st.openShots()
+    if not moved: st.importAgain(path, jkSps, seismic)
+    removeFile(path)
+    let logged = st.log.len
+    st.importAgain(path, jkSps, seismic)
+    st.checkUnread(path, logged, "second import")
+    doAssert st.counts.s == (if moved: 6 else: 0)
+    copyFile(Land & ".s", path)
+    st.importAgain(path, jkSps, seismic)
+    doAssert st.counts.s == 6 and "shown" notin st.surveyImportReport.words.join(" ")
+    let id = st.onMap(path).id
+    doAssert id != 0, "ordinary import reloaded the copy"
+    removeFile(path)
+    if seismic:
+      st.apply Command(kind: ckReopen, reopenPath: st.sessions[0].diskPath)
+      doAssert st.settle(st.said("matching the survey again") and not st.importing and
+        st.jobs.active.len == 0), st.story
+    if moved and seismic:
+      # The automatic match used the project's copy. The reopen matches it again.
+      let copy = st.project.dir.partOf(st.project.doc.survey[0].copy)
+      doAssert st.onMap(copy).sources == 6, st.story
+    else:
+      doAssert st.onMap(path).id == id, "a non-import removed the original"
+    st.shutdown()
 
 proc refusedAfterUnread(imported: bool) =
   # shots.sgy open, EPSG:2278 set, the mapped land.r deleted, then imported before a SEG P1
@@ -818,11 +903,8 @@ proc refusedAfterUnread(imported: bool) =
       joinFiles: @[JoinFile(path: path, kind: jkSps), JoinFile(path: bare, kind: jkP1)])
     doAssert st.settle(st.joinReport.serial > serial and not st.importing and
       not st.surveyBusy and st.jobs.active.len == 0), st.story
-    let report = st.surveyImportReport.words.join(" ")
-    let clause = if imported: "the project's kept copy of it is still shown and used"
-                 else: "its earlier points are no longer shown"
     doAssert st.surveyImportReport.outcome == joFailed, stage & ": " & st.story
-    doAssert "Cannot load " & path in report and clause in report, stage & ": " & report
+    st.checkUnread(path, logged, stage)
     doAssert st.saidSince(logged, "name no datum"), stage & ": " & st.story
     doAssert st.onMap(path).id == 0, stage & ": the failed read left the previous display: " &
       st.story
@@ -861,6 +943,9 @@ proc main*() =
     return
   installSteps()
   for seismic in [false, true]:
+    for moved in [false, true]: unreadAgain(seismic, moved)
+    for companion in [cpSource, cpNarrow, cpFail]:
+      leftOut(seismic, true, 1, rfMissing, companion = companion)
     for imported in [true, false]:
       for how in ReadFail:
         leftOut(seismic, imported, beside = 0, how)

@@ -512,13 +512,12 @@ proc finishImport*(state: var AppState) =
   ## what it did, the points on the map and the traces matched, is said in
   ## the log and kept for the dialog. The user's import while a project is
   ## open is kept in the project (`keepImport`). A file the import could not read
-  ## leaves the map here, unless the import was cancelled; a copy of it the project keeps
-  ## stays the project's data and is shown in its place (`dropLeftOut`).
+  ## leaves the map here unless cancelled. Its report is completed after the restore,
+  ## or here when there is no project survey to restore.
   template j: untyped = state.survey.joining
   let showKept = state.dropLeftOut()
   let plan = state.planO(j)
   let keeping = not (j.auto or j.carried) and state.keepImport()
-  if showKept: state.showKeptCopies(keeping)
   var words = j.words
   if j.auto: words.add state.keptCopyUse()
   var flaggedStationRanges: seq[FlaggedStationRange] = @[]
@@ -584,19 +583,11 @@ proc finishImport*(state: var AppState) =
   state.survey.joinReports.publish(JoinReport(session: j.session, name: j.name, outcome: j.outcome,
     words: words, flaggedStationRanges: flaggedStationRanges, unmatched: unmatched,
     heldAtJoin: j.held), replacesImport = not (j.auto or j.carried))
+  if showKept: state.showKeptCopies(keeping)
   var made = plan
   made.options = j.options
   state.survey.joining = Joining()
   if made.sources.len > 0: state.makeO(made)
-
-func keptCountWords(name: string; store: StoreInfo; kinds: set[SurveyContent]): string =
-  ## The points the project holds of `kinds`, said as the kept copy of `name`'s.
-  var parts: seq[string] = @[]
-  if scSources in kinds: parts.add plural(store.sources, "source point")
-  if scReceivers in kinds: parts.add plural(store.receivers, "receiver point")
-  if scXRecords in kinds: parts.add plural(store.relations, "X record")
-  if scORecords in kinds: parts.add plural(store.receiverRelations, "O record")
-  if parts.len > 0: result = "The project's kept copy of " & name & ": " & parts.join(" and ") & "."
 
 proc keptCopyUse(state: AppState): seq[string] =
   ## What a match to the project's survey takes from the copies shown in place of files
@@ -615,41 +606,16 @@ proc keptCopyUse(state: AppState): seq[string] =
           copy.extractFilename & ", whose original the last import could not read."
 
 proc omitUnread(state: var AppState; path, reason: string) =
-  # Left out of this import. Its older layer goes when the import ends, not if it is
-  # cancelled; a copy the project keeps of it stays shown and used.
   template j: untyped = state.survey.joining
   j.files.keepItIf(it.path != path)
   if path notin j.leftOut: j.leftOut.add path
-  var said = cannotLoadWords(path, reason)
-  said.removeSuffix('.')
-  j.words.add said & (if state.copyAt(path) >= 0:
-    "; the project's kept copy of it is still shown and used." else:
-    "; its earlier points are no longer shown.")
+  j.words.add cannotLoadWords(path, reason)
 
-proc dropLeftOut(state: var AppState): bool =
-  # An import that ended (not a cancel) takes off the map each file it could not read,
-  # and counts the points of a copy of it the project keeps. The result says that the map
-  # is to show those copies as a reopen does (`showKeptCopies`). The user's import names
-  # them anew (`keptShown`).
-  template j: untyped = state.survey.joining
-  template p: untyped = state.project
-  if not (j.auto or j.carried): state.survey.keptShown.setLen 0
-  if j.outcome == joCancelled or j.leftOut.len == 0: return false
+proc dropFiles(state: var AppState; paths: seq[string]) =
   let wasKey = state.survey.checkKey
   var gone = false
-  for path in j.leftOut:
+  for path in paths:
     let i = state.survey.layers.findFile(path)
-    let c = state.copyAt(path)
-    if c >= 0:
-      let copy = p.dir.partOf(p.doc.survey[c].copy)
-      let shown = state.survey.layers.findFile(copy)
-      let kinds = if shown >= 0: state.survey.layers.layers[shown].contents
-                  elif i >= 0: state.survey.layers.layers[i].contents
-                  else: p.doc.survey[c].onlyKinds
-      let counted = keptCountWords(path.extractFilename, p.doc.store, kinds)
-      if counted.len > 0: j.words.add counted
-      state.survey.keptShown.add copy
-      result = true
     if i >= 0 and state.survey.layers.remove(state.survey.layers.layers[i].id):
       gone = true
   if not gone: return
@@ -658,6 +624,14 @@ proc dropLeftOut(state: var AppState): bool =
   if state.survey.checkKey != wasKey:
     for s in state.sessions:
       if state.joinedRelations(s.id) < 0: state.checkRecords(s)
+
+proc dropLeftOut(state: var AppState): bool =
+  template j: untyped = state.survey.joining
+  if not (j.auto or j.carried): state.survey.keptShown.setLen 0
+  if j.outcome == joCancelled or j.leftOut.len == 0: return false
+  state.dropFiles(j.leftOut)
+  state.survey.unread = move j.leftOut
+  result = true
 
 proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId; path = ""; error = "") =
   ## Finishes one load. A failed read excludes `path` from the import, reports
@@ -768,12 +742,38 @@ proc restoreSurvey*(state: var AppState; layers: bool; relationsOnly = false;
   state.survey.surveyDbJobs.add p.surveyJob
   inc p.revision
 
+proc reportUnread*(state: var AppState) =
+  ## Completes the import report and Messages from the final copies and their map layers.
+  template p: untyped = state.project
+  for path in state.survey.unread:
+    let name = path.extractFilename
+    var sentence = "Nothing from " & name & " is shown."
+    for c in p.doc.survey:
+      let copy = p.dir.partOf(c.copy)
+      let i = state.survey.layers.findFile(copy)
+      if i >= 0 and p.dir.copyOf(c, path):
+        sentence = "The project's kept copy of " & name & " is shown with " &
+          state.survey.layers.layers[i].summary & "."
+        state.survey.keptShown.add copy
+        break
+    state.log.add(sevInfo, "survey", sentence)
+    state.survey.joinReports.addImportWord(sentence)
+  state.survey.unread.setLen 0
+
 proc showKeptCopies(state: var AppState; keeping: bool) =
-  ## The map's layers are made again from what the project keeps, as a reopen makes them:
-  ## once the copy under way (`keeping`, or another) is kept, else now.
+  # A failed read can leave no files to copy. Restore the existing store in that case.
   template p: untyped = state.project
   if keeping or p.surveyJob != NoJob: p.layersAfterKeep = true
-  else: state.restoreSurvey(layers = true)
+  elif p.doc.hasStore: state.restoreSurvey(layers = true)
+  else: state.reportUnread()
+
+proc recoverImport*(state: var AppState) =
+  ## Removes the unsuccessful import's layers and reloads the previous survey, if any.
+  template p: untyped = state.project
+  state.dropFiles(p.doc.importing.mapIt(it.original.absolute))
+  p.doc.importing.setLen 0
+  state.projectChanged()
+  state.showKeptCopies(keeping = false)
 
 proc markImporting*(state: var AppState; files: seq[JoinFile])
   ## Writes the import to the project document at once (its files, as

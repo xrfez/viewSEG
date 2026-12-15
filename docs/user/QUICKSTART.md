@@ -1936,11 +1936,13 @@ survey files are read and matched to the traces while the plot goes on; only the
 the moment the keys change, the plot lets go of the file (it keeps its picture), and it
 shows the record again with the survey's values. Import reads each survey file again, even
 when it is on the map and the folder list has yet to show a change. The map shows the
-records just read. If a file cannot be read, Messages names it and says why. If the
-project keeps a copy of that file (it was imported before), the copy is still shown and
-used: the report counts its points, and the traces are matched again with them. If not,
-its earlier points are no longer shown. Either way the map then shows what a reopen of
-the project shows. Points you selected on a layer that leaves the map are no longer
+records just read. If a file cannot be read, Messages names it and says why. Its
+old layer leaves the map while the project finishes copying the readable files. Check
+Messages or the import report after the map reloads. For example, you might see
+"The project's kept copy of land.s is shown with 6 source points." If another file
+supplied those sources instead, you see "Nothing from land.s is shown." If copying
+fails, Messages tells you why and the map returns to the previously saved survey.
+Points you selected on a layer that leaves the map are no longer
 selected. The other readable files are still imported. If none can be read, the import
 fails.
 A map that showed all it had shows the whole survey then. A map you zoomed in stays

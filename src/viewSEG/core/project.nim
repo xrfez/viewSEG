@@ -467,6 +467,13 @@ proc placeOf*(dir, target: string): ProjectPath =
   except Exception:
     discard
 
+proc copyOf*(dir: string; c: SurveyCopy; path: string): bool =
+  ## Matches a survey copy by its own path or either recorded path of its original.
+  let original = placeOf(dir, path)
+  dir.partOf(c.copy) == path or
+    (original.path.len > 0 and original.path == c.original.path) or
+    (original.absolute.len > 0 and original.absolute == c.original.absolute)
+
 func ownPlaces(p: ProjectPath; dir: string): seq[string] =
   ## Where an export must not write over `p`: its path relative to the project
   ## folder `dir`, resolved there, and where it was last found. Not a file of
