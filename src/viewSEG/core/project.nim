@@ -60,6 +60,8 @@ type
     ## A survey file imported into the project: its copy, and the original
     ## as it was when copied.
     kind*: JoinFileKind
+      ## SEG P1 or SPS as the import told it from the file's bytes (the name only when
+      ## nothing was told); every later read of the copy reads it as this
     role*: CsvRole ## CSV: which stations its rows are
     onlyKinds*: set[SurveyContent]
       ## SPS kinds still accepted after a partial replacement. Empty means the whole copy.
@@ -83,7 +85,7 @@ type
   ImportFile* = object
     ## A survey file of an import that is being copied into the project: its
     ## original, until the copy is whole and a `SurveyCopy` takes its place.
-    kind*: JoinFileKind
+    kind*: JoinFileKind ## as the import told it (`SurveyCopy.kind`)
     role*: CsvRole
     original*: ProjectPath
     known*: bool ## the original's identity below was taken

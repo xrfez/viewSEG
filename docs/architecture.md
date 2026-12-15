@@ -1024,9 +1024,13 @@ door builds it once and passes it to the job that reads the file: a map load (Fi
 Open, a drop, Browse and the Load button, an agent's load), an import (its files as a
 `SurveyRequest`, in selection order), the project's copy, update and resumed copy (its
 files and its copies), the spreads' reread and the O file made from X records. Today
-every door asks for the same reading: the kind told from the file's first bytes,
-standard columns, the record letter in column one and no fixed header count. A job
-names the kind it found and its stage (`forMap`, `forCopy`, `forHead`), which sets only
+every door asks for the same columns: standard columns, the record letter in column one
+and no fixed header count. The kind differs by stage: a map load and an import's read tell
+it from the file's first bytes; a project's copy (keep, update, the store made again, a
+resumed copy) is read as the kind the import told and recorded (`SurveyCopy.kind`), and
+`writeStore` refuses a copy whose first bytes tell the other kind; the O file's header and
+picked H records are read as SPS. A job
+names the kind and its stage (`forMap`, `forCopy`, `forHead`), which sets only
 what is kept: a map, join or O file header omits raw records and numeric names, a join
 reusing mapped relations reads its header without raw records, and a project copy keeps
 names and skips binary lines. Both chunk readers (the parse threads of a map load or

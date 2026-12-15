@@ -808,10 +808,14 @@ proc keepImport(state: var AppState) =
       j.outcome notin {joJoined, joNothing, joMapOnly}:
     return
   # what the project keeps is what the map holds: a file whose kind another file took is
-  # left out
+  # left out; a kept file is SEG P1 or SPS as the map read it, whatever its name says
   var kept: seq[JoinFile] = @[]
   for f in j.files:
-    if f.kind == jkCsv or state.survey.layers.findFile(f.path) >= 0: kept.add f
+    let l = state.survey.layers.findFile(f.path)
+    if f.kind == jkCsv: kept.add f
+    elif l >= 0:
+      let told = state.survey.layers.layers[l].kind
+      kept.add JoinFile(path: f.path, kind: joinKindOf(told, f.kind), role: f.role)
     else:
       state.log.add(sevWarning, "project", f.path.extractFilename & " is not kept in the " &
         "project: it is not loaded" &

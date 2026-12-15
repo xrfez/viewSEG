@@ -43,6 +43,7 @@ import parseSEG
 import surveyread
 import processSEG/qc/record
 import coordreport, crsnames, session, stationindex, surveyunit, survey
+from filekinds import FileKind, SpsKinds, fkP1
 from records/jobqueries import JobReceiverRow
 
 export TraceMatch, surveyunit
@@ -194,6 +195,15 @@ type
       ## the lines and points the headers name
     headerRecords*: Extent
       ## the field record numbers the headers give
+
+func joinKindOf*(told: FileKind; guess: JoinFileKind): JoinFileKind =
+  ## The kind a survey file is imported and kept as: SEG P1 or SPS when its first bytes
+  ## told `told` so, else `guess`, the kind its name suggests (nothing was told yet).
+  ## A CSV table is chosen by the user, never told from bytes, and stays one.
+  if guess == jkCsv: jkCsv
+  elif told == fkP1: jkP1
+  elif told in SpsKinds: jkSps
+  else: guess
 
 func incl*(s: var Extent; x: float64) {.inline.} =
   if not x.isNaN:

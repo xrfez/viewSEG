@@ -165,6 +165,11 @@ For example, importing one SPS file containing S and X keeps the project's separ
 Importing S later replaces only the S records. The project keeps the earlier mixed file for
 its X records and records the accepted kinds in `project.nif`. Update refreshes those kinds
 from the original, and rebuilding `survey.bin` uses the same selection.
+A survey file is kept as SEG P1 or SPS as the import read it from its bytes, whatever its name
+(a P1 file named `.s` is kept as P1), and `project.nif` records that kind. Opening the project,
+rebuilding `survey.bin`, Update and an import taken up again read the copy as that kind. A copy
+or an updated original whose bytes are the other kind is refused with a message naming both
+kinds; it is never read as an empty file.
 Import survey, Update survey, Clear survey and opening a survey file on the map share
 one active operation. One Open can name
 several survey files. A second

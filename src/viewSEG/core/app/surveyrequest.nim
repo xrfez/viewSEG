@@ -30,8 +30,10 @@ func initSurveyFileSpec*(path = ""; kind = fkSps; options = SpsOptions();
     contents: set[SurveyContent] = {}; source = none(SourceCrs)): SurveyFileSpec {.inline.} =
   ## By default read SPS by letter, detecting revision and layout, with standard columns
   ## and no fixed header rows. Header probes keep raw text and names. P1 uses layout only.
-  ## A door that has not looked at the file yet passes `fkUnknown`: the job that reads
-  ## it tells the kind from its first bytes and names it with a stage below.
+  ## A door that has not looked at the file yet passes `fkUnknown`, and the job names the
+  ## kind with a stage below: a map load or a join tells it from the file's first bytes, a
+  ## project copy is read as the kind its import told (`SurveyCopy.kind`), and a header
+  ## (`forHead`) as SPS.
   SurveyFileSpec(path: path, kind: kind, contents: contents, options: options, source: source)
 
 func withPath*(spec: SurveyFileSpec; path: string): SurveyFileSpec {.inline.} =

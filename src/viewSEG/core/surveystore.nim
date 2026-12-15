@@ -312,8 +312,10 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[Sur
   ## Reads the copies `files` of the project in `dir`, each as `reads` in the same
   ## place describes it, and writes what they hold for their accepted kinds to its
   ## `survey.bin`. Returns the station
-  ## and relation counts, size and hash. Raises `IOError`
-  ## when a copy cannot be read or the store not written,
+  ## and relation counts, size and hash. Each copy is read as the kind it is kept
+  ## as (`SurveyCopy.kind`, told from its bytes at the import). Raises `IOError`
+  ## when a copy cannot be read, when its first bytes tell another kind than
+  ## that (SEG P1 for SPS, or SPS for SEG P1), or the store not written,
   ## `JobCancelledError` at a cancel. Worker-only. A copy is read from
   ## `sources[i]` when that names one (a copy not yet in place), else from
   ## its place in the project. With `commitJob`, a cancel is honored until
@@ -343,6 +345,9 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[Sur
       try: info = fs.getFileInfo(src)
       except OSError: raise newException(IOError, "the copy " & c.copy & " is not there")
       let fk = if c.kind == jkCsv: fkUnknown else: sniff(src)
+      if joinKindOf(fk, c.kind) != c.kind:
+        raise newException(IOError, "the copy " & c.copy & " holds " & $joinKindOf(fk, c.kind) &
+          " records but the project keeps it as " & $c.kind)
       var sf = StoredFile(copy: c.copy, name: fin.extractFilename, kind: c.kind, fileKind: fk,
         role: c.role, size: info.size, modified: info.lastWriteTime)
       ctx.setPhase "keeping " & sf.name
