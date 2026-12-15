@@ -336,7 +336,8 @@ export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
 # is also one of the names it passes on. Passed on are the names a window, remote or view
 # already named when they were this module's: the panel and file lookups, the analysis
 # windows' reads, their file reference and vibrator words, a vibrator plot's roles and
-# weights, and whether a panel can open them. No other name of this flow is passed on.
+# weights, whether a panel can open them, and the files a following window holds open. No
+# other name of this flow is passed on.
 import flows/plots as flowPlots
 export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
@@ -346,7 +347,7 @@ export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.vibProfileOf, flowPlots.vibConverter, flowPlots.vibRoleChoices, flowPlots.codeRoles,
   flowPlots.vibTraceNames, flowPlots.vibForceNote, flowPlots.vibSignature, flowPlots.vibWeights,
   flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine,
-  flowPlots.plotsCanOpen
+  flowPlots.plotsCanOpen, flowPlots.filesHeldByFollow, flowPlots.releaseFollowed
 import std/importutils
 
 privateAccess(AppState)
@@ -2597,7 +2598,6 @@ proc takeInspected(state: var AppState; m: sink Msg) =
     if state.answerGen >= state.inspectGen: state.inspect.waiting = false
     inc state.inspect.revision
 
-include stateplots
 
 proc showListedShot(state: var AppState; cmd: Command): bool
 

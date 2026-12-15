@@ -125,8 +125,8 @@ the map is in.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written.
-Plot and vibrator reads that call parseSEG's map readers are in `core/flows/plots.nim` and
-`core/stateplots.nim`, not in `core/reads/`: `core/reads/` and `core/flows/` are scanned as
+Plot and vibrator reads that call parseSEG's map readers are in `core/flows/plots.nim`, not
+in `core/reads/`: `core/reads/` and `core/flows/` are scanned as
 UI-thread code, and that scan forbids those calls but the ones it lists (`MapReadsOnUi` in
 `tests/tfilesystem.nim`: the `traceKeys` of `core/flows/plots.nim`).
 `core/state` passes each of those names on by a list, as it does for `appstate`, and does not export the read module itself.
@@ -227,20 +227,23 @@ being opened, `apply` waits for every command. A window command waits and runs o
 open is answered; an agent is answered "the project is opening" and is not queued. A
 cancel or a remove still runs, so the open can be stopped.
 
-`core/flows/plots.nim` holds the FFT windows and a panel's view asked again, above `base`,
-which it imports, and `survey`, whose `projectChanged` it calls when a vibrator plot's roles or
-weights kept in the project change. A panel's tiles are asked of its reader when its view, samples or order
-change (`requestView`, `refetch`, `resample`, `reorder`), and the pages around its record when
-what they show changed (`refreshAround`). The FFT windows are asked of the spectrum reader,
-opened, shown, followed, closed and answered (`openSpectrum` to `takeSpectrum`); the live one
-follows the main panel (`followLive`). It also holds the analysis windows' reads (`plots`,
-`findPlot`, `plotsWaiting`) and their file reference and vibrator words (`hasFileReference`,
-`vibReferencePlace`, `vibRefWords`, `vibratorOf`, `vibProfileOf`), a window asked of the
-analysis reader (`askPlot`), a vibrator plot's roles and weights (`codeRoles`,
-`vibWeights`, `vibRolesLine`), and a window opened and shown (`plotsCanOpen`, `openPlot`,
-`showPlot`). `core/state` imports it as
-`flowPlots` and passes on only the names a window, remote or view already named: `panel`,
-`session` and those reads, words, roles and weights.
+`core/flows/plots.nim` holds the FFT windows, the analysis windows (New plot) and a panel's
+view asked again, above `base`, which it imports, and `survey`, whose `projectChanged` it
+calls when a vibrator plot's roles or weights kept in the project change. A panel's tiles are
+asked of its reader when its view, samples or order change (`requestView`, `refetch`,
+`resample`, `reorder`), and the pages around its record when what they show changed
+(`refreshAround`). The FFT windows are asked of the spectrum reader, opened, shown, followed,
+closed and answered (`openSpectrum` to `takeSpectrum`); the live one follows the main panel
+(`followLive`). The analysis windows are read (`plots`, `findPlot`, `plotsWaiting`), with
+their file reference and vibrator words (`hasFileReference`, `vibReferencePlace`,
+`vibRefWords`, `vibratorOf`, `vibProfileOf`); a window is opened, asked of the analysis
+reader, shown, answered and closed (`plotsCanOpen`, `openPlot`, `askPlot`, `showPlot`,
+`takeAnalysis`, `closePlot`), a vibrator plot's roles and weights are kept and said
+(`codeRoles`, `vibWeights`, `vibRolesLine`), and each window follows the plot it came from
+(`followPlots`, `followSpectra`), with the files that keeps open said and let go
+(`filesHeldByFollow`, `releaseFollowed`). `core/state` imports it as `flowPlots` and passes on
+only the names a window, remote or view already named: `panel`, `session` and those reads,
+words, roles and weights.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
@@ -255,7 +258,7 @@ proof. It cannot see a write made by a callee, an alias, a state parameter under
 one-line proc, or a writer called without parentheses.
 `privateAccess` appears only in
 `core/state.nim`, `core/reads/` and `core/flows/`, nothing under `src/` imports `core/state`
-or `core/appstate` with `{.all.}`, and the one `include` in `core` is `stateplots`. Imports
+or `core/appstate` with `{.all.}`, and `core` has no `include`. Imports
 point down inside `core` too: a `core/app` module, `core/appstate.nim`, a read and a flow do
 not import `core/state`, `ui` or `remote`; a `core/app` module imports no read, flow,
 `core/appstate.nim` or other `core/app` module, `core/appstate.nim` no read or flow, a read

@@ -153,12 +153,13 @@ const
     ("core/flows/survey", "core/flows/base"),
     # the open cycle calls the shared writers (ignore, the log) below it
     ("core/flows/project", "core/flows/base"),
-    # the FFT windows and a panel's view call the shared writers below them (a panel shown,
-    # its reader, the log line of a refused command)
+    # the FFT and analysis windows and a panel's view call the shared writers below them (a
+    # panel shown, its reader, the log line of a refused command, an edit and the settings
+    # kept, the close of a file a following window let go)
     ("core/flows/plots", "core/flows/base"),
     # a vibrator plot's roles and weights kept in the project's document are written later
     ("core/flows/plots", "core/flows/survey")]
-  AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
+  AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 107),
@@ -174,8 +175,7 @@ const
     ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 297),
     ("drainInbox", 252)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
-  IncludedLong = [
-    ("core/stateplots.nim", "repick", 88)]
+  IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
     ("core/flows/base.nim", "newSource", 64),
@@ -191,7 +191,8 @@ const
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
     ("core/flows/plots.nim", "askPlot", 120),
     ("core/flows/plots.nim", "openPlot", 120),
-    ("core/flows/plots.nim", "showPlot", 185)]
+    ("core/flows/plots.nim", "showPlot", 185),
+    ("core/flows/plots.nim", "repick", 88)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",

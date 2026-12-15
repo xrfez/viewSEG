@@ -1,29 +1,35 @@
-## The FFT windows and a panel's view asked again, above `base`, which it imports. A panel's
-## tiles are asked of its reader when its view, its samples or its order change
+## The FFT windows, the analysis windows (New plot) and a panel's view asked again, above
+## `base`, which it imports, and `survey`, whose `projectChanged` it calls.
+##
+## A panel's tiles are asked of its reader when its view, its samples or its order change
 ## (`requestView`, `refetch`, `resample`, `reorder`), with the effective edits it was drawn
 ## with kept (`keepEffectiveOf`), and the pages around its record when what they show
-## changed (`refreshAround`). The FFT windows are asked of the spectrum reader, a thread
-## started when first needed (`askSpectrum`, `askAgain`), opened, shown, followed and closed
-## (`openSpectrum`, `showSpectrum`, `followSpectrum`, `closeSpectrum`), their answers taken
-## (`takeSpectrum`); the live one follows the main panel (`followLive`). A panel and an open
-## file are found by id (`panel`, `session`), which raise `KeyError` when there is none.
-## And the analysis windows (New plot) as the windows read them: the list and a window by id
-## (`plots`, `findPlot`), what waits for an answer (`analysisQueued`, `plotsWaiting`), a
-## window's traces named (`traceNames`); the file reference of a record and the words said of
-## it (`hasFileReference`, `fileReferenceName`, `vibReferencePlace`, `vibRefWords`), and a
+## changed (`refreshAround`). A panel and an open file are found by id (`panel`, `session`),
+## which raise `KeyError` when there is none.
+##
+## The FFT windows are asked of the spectrum reader, a thread started when first needed
+## (`askSpectrum`, `askAgain`), opened, shown, followed and closed (`openSpectrum`,
+## `showSpectrum`, `followSpectrum`, `closeSpectrum`), and their answers taken
+## (`takeSpectrum`); the live one follows the main panel (`followLive`).
+##
+## The analysis windows are read by the windows: the list and a window by id (`plots`,
+## `findPlot`), what waits for an answer (`analysisQueued`, `plotsWaiting`), a window's traces
+## named (`traceNames`); the file reference of a record and the words said of it
+## (`hasFileReference`, `fileReferenceName`, `vibReferencePlace`, `vibRefWords`), and a
 ## vibrator's identity, profile and converter (`vibTopKey`, `vibratorOf`, `vibProfileOf`,
-## `vibConverter`). A window's numbers are asked of the analysis reader, a thread started when
-## first needed (`askPlot`); a vibrator plot's roles and weights are chosen, kept and said
-## (`codeRoles`, `vibRoleChoices`, `vibTraceNames`, `vibWeights`, `vibWeightFindings`,
-## `vibChoiceNotes`, `vibRolesLine`), and those kept in the project's document are written
-## later (`projectChanged` of `flows/survey`). The reads of a record's trace identification
-## codes and sample intervals take a few traces from the file's map on this thread
-## (`traceKeys`, listed in tests/tfilesystem.nim); nothing else here reads a file: the
-## `vibChoiceNotes`, `vibRolesLine`), and those kept in the project's document are written
-## later (`projectChanged` of `flows/survey`). A window is opened on a panel's traces
-## (`plotsCanOpen`, `openPlot`) and shown again as its view or parameters change (`showPlot`).
-## The reads of a record's trace identification codes and sample intervals take a few traces
-## from the file's map on this thread (`traceKeys`, listed in tests/tfilesystem.nim); nothing
+## `vibConverter`). A window is opened on a panel's traces (`plotsCanOpen`, `openPlot`), its
+## numbers asked of the analysis reader, a thread started when first needed (`askPlot`),
+## shown again as its view or parameters change (`showPlot`), its cursor held
+## (`holdPlotCursor`), its answer taken (`takeAnalysis`), and closed (`closePlot`). A vibrator
+## plot's roles and weights are chosen, kept and said (`codeRoles`, `vibRoleChoices`,
+## `vibTraceNames`, `vibWeights`, `vibWeightFindings`, `vibChoiceNotes`, `vibRolesLine`);
+## those kept in the project's document are written later (`projectChanged`). Each window,
+## like an FFT window, follows the plot it came from: its traces, record and filters
+## (`followPlots`, `followSpectra`); the files a following window keeps open are said and let
+## go (`filesHeldByFollow`, `releaseFollowed`).
+##
+## The trace identification codes and sample intervals of a few traces of a record are read
+## from its file's map on this thread (`traceKeys`, listed in tests/tfilesystem.nim); nothing
 ## else here reads a file: the spectrum, analysis and panel readers do, on their threads.
 
 import std/[algorithm, hashes, importutils, math, monotimes, os, sequtils, sets, strutils, tables,
@@ -39,9 +45,9 @@ from ../reads/files import chosenReference, editsAt, effectiveKey, gatherOf, key
 from ../reads/panels import findSpectrum, gatherKind, joinedOf, shownBreaks, slowDrive, viewOfPanel
 from ../reads/settings import hasVibProfileInEffect, keeps, vibProfileInEffect
 from ../reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, pilotKeyOf,
-  sameFollow, shiftsOfTraces, spanOf, spectrumFilters, spread
-from survey as flowSurvey import projectChanged
+  sameFollow, shiftsOfTraces, spanOf, spectraUse, spectrumFilters, spread
 import base
+from survey as flowSurvey import projectChanged
 
 privateAccess(AppState)
 privateAccess(LiveKey)
@@ -327,7 +333,7 @@ proc ownOfTraces*(state: AppState; i: int; traces: openArray[int]): seq[FilterEn
 
 
 
-func killedOf*(state: AppState; i: int; e: FileEdits; traces: openArray[int]): seq[int] =
+func killedOf(state: AppState; i: int; e: FileEdits; traces: openArray[int]): seq[int] =
   ## Those of `traces` (file indices of `sessions[i]`) killed in `e` or by a project rule,
   ## in their order. `e` comes from `editsAt`, which finds a file's edits under any of its
   ## paths.
@@ -389,7 +395,7 @@ proc askAgain*(state: var AppState; w: int): bool =
 
 
 
-func killedNow*(state: AppState; sw: SpectrumWindow): (bool, seq[int], int) =
+func killedNow(state: AppState; sw: SpectrumWindow): (bool, seq[int], int) =
   ## Whether the kills among FFT window `sw`'s traces changed since it
   ## asked (its file's edits moved on); the killed ones now, ascending, and
   ## the edits' revision. Its file not open: unchanged.
@@ -462,7 +468,7 @@ proc followLive(state: var AppState) =
     state.liveKey = LiveKey(session: NoSession) # asked again once it can be held
 
 
-proc stampSpectrum*(state: var AppState; w, k, i: int)
+proc stampSpectrum(state: var AppState; w, k, i: int)
 
 
 proc openSpectrum*(state: var AppState; cmd: Command) =
@@ -681,7 +687,7 @@ proc refreshAround*(state: var AppState; k: int): bool =
   true
 
 
-proc stampSpectrum*(state: var AppState; w, k, i: int) =
+proc stampSpectrum(state: var AppState; w, k, i: int) =
   ## Remembers what chose FFT window `spectra[w]`'s traces, so a later
   ## change of the selection, the record, the file or the sort asks again.
   template sw: untyped = state.spectra[w]
@@ -750,7 +756,7 @@ func plotsUse*(state: AppState; file: SessionId): bool =
     if w.traces.len > 0 and w.traces[0] in s: return true
   false
 
-proc analysisReaderFor*(state: var AppState; path: string): lent AnalysisReader =
+proc analysisReaderFor(state: var AppState; path: string): lent AnalysisReader =
   ## The analysis reader, started when first needed; one stuck in a drive
   ## that does not answer is left to end on its own when `path` is another
   ## file.
@@ -762,7 +768,7 @@ proc analysisReaderFor*(state: var AppState; path: string): lent AnalysisReader 
     state.analysisReader = newAnalysisReader(state.inbox.poster, state.jobs.holdRelease)
   state.analysisReader
 
-const SweepTraceCode* = 6'i16 ## SEG-Y's trace identification code of a sweep: a pilot
+const SweepTraceCode = 6'i16 ## SEG-Y's trace identification code of a sweep: a pilot
 
 proc traceDtMs(s: Session; index: int): float64 =
   ## The sample interval of trace `index`, in ms; 0 when it has none.
@@ -772,7 +778,7 @@ proc traceDtMs(s: Session; index: int): float64 =
            else: s.filePtr[].sampleIntervalUs(index)
   if us > 0 and us < Inf: us / 1000 else: 0
 
-proc keptIntervalMs*(s: Session; traces, killed: openArray[int]): float64 =
+proc keptIntervalMs(s: Session; traces, killed: openArray[int]): float64 =
   ## The sample interval, in ms, of the first trace the analysis reader
   ## would keep: not killed, not dead, with an interval. 0 when it would
   ## keep none. The interval gate uses this, not `traces[0]`.
@@ -785,7 +791,7 @@ proc keptIntervalMs*(s: Session; traces, killed: openArray[int]): float64 =
   0.0
 
 const
-  MaxCodeScan* = 64 ## traces of a record whose identification codes are read on the UI thread
+  MaxCodeScan = 64 ## traces of a record whose identification codes are read on the UI thread
   NoFileReference* = "This record has no trace with trace identification code 21 " &
     "(the vibrator reference)."
 
@@ -796,7 +802,7 @@ func fileReferenceName*(words: string): string =
   ## reference" or "This record's aux reference", from `words` (`vibRefWords`).
   "This record's " & words[4 .. ^1]
 
-proc fileReferencePlace*(s: Session; g: int): int =
+proc fileReferencePlace(s: Session; g: int): int =
   ## The place, among the auxiliary traces of gather `g`, of its trace with the
   ## vibrator reference code (counted from 1); 0 when it has none.
   if g notin 0 ..< s.gathers.len or s.filePtr == nil: return 0
@@ -832,7 +838,7 @@ proc vibReferencePlace*(state: AppState; w: int): int =
     if result < 0 and local in 0 ..< s.filePtr[].len and
         s.filePtr[].traceKeys(local).traceCode == VibReferenceCode: result = n
 
-proc pilotFollowKey*(state: AppState; w: int): string =
+proc pilotFollowKey(state: AppState; w: int): string =
   ## "" unless window `plots[w]` is a correlation (or an envelope) against the chosen
   ## pilot of the record; else its trace and what changes it: a reversal, a kill, its
   ## own filter.
@@ -875,7 +881,7 @@ proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string)
   else: pw.goneNote = ""
   inc pw.revision
 
-proc correlationBlock*(state: AppState; dtMs: float64): tuple[problem, name: string] =
+proc correlationBlock(state: AppState; dtMs: float64): tuple[problem, name: string] =
   ## Why a correlation cannot use the chosen reference, and that reference's
   ## name when it has one. `problem` "" : it can, and `name` is it.
   if state.chosenRef.len == 0:
@@ -894,7 +900,7 @@ proc correlationBlock*(state: AppState; dtMs: float64): tuple[problem, name: str
       return (intervalRefusal(rdt, dtMs), e.name)
   ("", e.name)
 
-proc chosenReferenceFor*(state: var AppState; w: int; s: Session; dtMs: float64;
+proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     edits: FileEdits; a: var AnalysisAsk): tuple[problem, name: string] =
   ## Window `plots[w]`'s chosen reference, for a correlation and an envelope
   ## alike: `a` is told which (a trace of the record by the rule, or an archive
@@ -959,7 +965,7 @@ proc chosenReferenceFor*(state: var AppState; w: int; s: Session; dtMs: float64;
   pw.reference = e.name
   ("", e.name)
 
-proc recordCodes*(s: Session; g: int): seq[int16] =
+proc recordCodes(s: Session; g: int): seq[int16] =
   ## The identification codes of the traces of gather `g`, in order.
   if g notin 0 ..< s.gathers.len or s.filePtr == nil: return
   let span = s.gathers[g].traces
@@ -1004,7 +1010,7 @@ proc vibratorOf*(state: AppState; w: AnalysisWindow): int =
   let i = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
   if i >= 0: sigVibrator(state.sessions[i]) else: 0
 
-func seedHundred*(params: var AnalysisParams; p: VibQcProfile; fromProject = true) =
+func seedHundred(params: var AnalysisParams; p: VibQcProfile; fromProject = true) =
   ## The project's one 100 % force (`fromProject`, else the run's own), in the unit and set it
   ## was given in, as a window opens with it, whatever vibrator's sweep it shows (NaN when
   ## there is none: not judged on force).
@@ -1044,7 +1050,7 @@ proc vibProfileOf*(state: AppState; w: AnalysisWindow): VibQcProfile =
     p.forceHundredHow, p.forceHundredAtPct, p.forceHundredVibrator, p.forceHundredSetKnown,
     p.forceHundredFile)
 
-proc signatureAsk*(state: AppState; s: Session; p: AnalysisParams): SignatureAsk =
+proc signatureAsk(state: AppState; s: Session; p: AnalysisParams): SignatureAsk =
   ## What a signature file adds to the Vibrator window's ask: the user's force scale (the
   ## ground force in newtons, display and verdict only), the 100 % force the file itself
   ## gives, and the controller's QC record (a `.vib`'s through its pair).
@@ -1081,7 +1087,7 @@ proc vibConverter*(state: AppState; w: AnalysisWindow): bool =
       codes.add state.sessions[i].filePtr[].traceKeys(local).traceCode
   isConverterLayout(codes)
 
-proc holdsRecordedReference*(s: Session): bool =
+proc holdsRecordedReference(s: Session): bool =
   ## Whether the reference `s` holds is a recorded reference (a signature file, or a
   ## converter's SEG-Y by the codes of its first traces) and not an aux reference (a seismic
   ## record's auxiliary trace). Decided by the file, the same for every window of it.
@@ -1218,7 +1224,7 @@ proc askPlot*(state: var AppState; w: int): bool =
   pw.pilotKey = state.pilotFollowKey(w)
   true
 
-proc stampPick*(state: var AppState; w, k, i: int) =
+proc stampPick(state: var AppState; w, k, i: int) =
   ## Remembers what chose window `plots[w]`'s traces, so a later change of
   ## the selection, the record, the file or the sort asks again.
   template pw: untyped = state.plots[w]
@@ -1230,7 +1236,7 @@ proc stampPick*(state: var AppState; w, k, i: int) =
   pw.pickSource = p.sourceGen
   pw.pickShown = p.shown.len
 
-func pickChanged*(state: AppState; w, k, i: int): bool =
+func pickChanged(state: AppState; w, k, i: int): bool =
   ## Whether the plot's choice of traces moved on since window `plots[w]`
   ## last followed it.
   template pw: untyped = state.plots[w]
@@ -1240,7 +1246,7 @@ func pickChanged*(state: AppState; w, k, i: int): bool =
     pw.pickSelected != state.selection.selectedRevision or pw.pickOrder != p.orderGen or
     pw.pickSource != p.sourceGen or pw.pickShown != p.shown.len
 
-proc gatherOrder*(state: AppState; k, i: int): seq[int] =
+proc gatherOrder(state: AppState; k, i: int): seq[int] =
   ## File indices of the gather `panels[k]` shows, in the order shown once
   ## the reader has said, else the gather's own order.
   result = @[]
@@ -1252,7 +1258,7 @@ proc gatherOrder*(state: AppState; k, i: int): seq[int] =
   else:
     for t in s.gathers[g].traces: result.add t
 
-proc codeRolesIn*(s: Session; fileTraces: openArray[int]; roles: VibRoles;
+proc codeRolesIn(s: Session; fileTraces: openArray[int]; roles: VibRoles;
     accelSet = asB): (bool, VibRoles) =
   ## `roles` with the places the identification codes of `fileTraces` (indices in `s`'s
   ## file, the window's order) give, and whether they gave any. For a `.vib` judged on set A
@@ -1274,7 +1280,7 @@ proc codeRolesIn*(s: Session; fileTraces: openArray[int]; roles: VibRoles;
   let r = plain.withCodeRoles(codes, "")
   (r.source == rsCodes, r)
 
-proc shapeOpened*(state: AppState; view: AnalysisView; i: int; traces: var seq[int];
+proc shapeOpened(state: AppState; view: AnalysisView; i: int; traces: var seq[int];
     order: openArray[int] = []) =
   ## The traces a new window of `view` is opened on, from the ones chosen:
   ## an envelope or a phase spectrum keeps the first; a vibrator signature
@@ -1331,7 +1337,7 @@ proc shapeOpened*(state: AppState; view: AnalysisView; i: int; traces: var seq[i
     for j in evenly(traces.len, MaxPlotTraces): kept.add traces[j]
     traces = kept
 
-proc accelSetTraces*(s: Session; traces: seq[int]; accelSet: AccelSet): seq[int] =
+proc accelSetTraces(s: Session; traces: seq[int]; accelSet: AccelSet): seq[int] =
   ## The traces (indices in `s`'s file) of a `.vib`'s Vibrator window judging `accelSet`: for
   ## set B what it holds already; for set A the reference and the three traces of set A of the
   ## same record, in the file's order. Unchanged when a trace of the set is missing.
@@ -1346,7 +1352,7 @@ proc accelSetTraces*(s: Session; traces: seq[int]; accelSet: AccelSet): seq[int]
         VibSetABaseplateCode, VibSetAGroundForceCode]: found.add t
   if found.len == 4: result = found
 
-proc rolesOf*(state: AppState; s: Session; fileTraces: openArray[int]; roles: VibRoles;
+proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: VibRoles;
     file: string; accelSet = asB): VibRoles =
   ## `roles` of a vibrator signature on `fileTraces` (indices in `s`'s file, the
   ## window's order) of `file`. A choice made by hand on this file stays. Else a choice
@@ -1406,7 +1412,7 @@ func vibRoleChoices*(state: AppState): seq[string] =
   ## The vibrator signature's roles chosen by hand per file layout, in force (`choiceText`).
   state.vibLayouts
 
-proc vibWindowFile*(state: AppState; w: int): int =
+proc vibWindowFile(state: AppState; w: int): int =
   ## The index of the open file window `plots[w]` is of; -1 when none.
   if state.plots[w].traces.len == 0: -1 else: state.findTrace(state.plots[w].traces[0])
 
@@ -1464,7 +1470,7 @@ proc chooseLayout(state: var AppState; origin: CommandOrigin; key: string;
     value = next
     kfApplied)
 
-proc rememberRoles*(state: var AppState; w: int; roles: VibRoles; origin: CommandOrigin) =
+proc rememberRoles(state: var AppState; w: int; roles: VibRoles; origin: CommandOrigin) =
   ## The roles of window `plots[w]`, chosen by hand, are remembered for the layout of its
   ## record: in the project, else the settings, for every later file of that layout.
   let i = state.vibWindowFile(w)
@@ -1481,7 +1487,7 @@ proc rememberRoles*(state: var AppState; w: int; roles: VibRoles; origin: Comman
   state.chooseLayout(origin, layoutKey(s.recordCodes(g), s.gathers[g].traces.len), places,
     ChosenPolarity(gf: roles.groundForcePolarity, mb: roles.massPolarity, judge: roles.judge))
 
-proc rememberSigPolarity*(state: var AppState; w: int; polarity: Polarity; judge: JudgeOn;
+proc rememberSigPolarity(state: var AppState; w: int; polarity: Polarity; judge: JudgeOn;
     origin: CommandOrigin) =
   ## The ground force's polarity and the ground force switch chosen on a signature file's
   ## window are remembered for its layout (in the project, else the settings): the places are the codes' own, so the
@@ -1503,7 +1509,7 @@ proc rememberSigPolarity*(state: var AppState; w: int; polarity: Polarity; judge
   state.chooseLayout(origin, layoutKey(s.recordCodes(g), record.len), places,
     ChosenPolarity(gf: polarity, judge: judge))
 
-proc forgetRoles*(state: var AppState; w: int; origin: CommandOrigin) =
+proc forgetRoles(state: var AppState; w: int; origin: CommandOrigin) =
   ## The choice remembered for window `plots[w]`'s layout goes ("Roles from the codes").
   let i = state.vibWindowFile(w)
   if i < 0: return
@@ -1633,7 +1639,7 @@ func plotsCanOpen*(state: AppState; panel: PanelId): bool =
   let k = state.findPanel(panel)
   k >= 0 and state.shownFile(k) >= 0
 
-proc blockPlot*(state: var AppState; w, i: int; problem: string; awaiting = false)
+proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false)
 
 proc openEmptyPlot(state: var AppState; cmd: Command; k, i: int) =
   ## A new analysis window with no trace to show (none is selected or under the
@@ -2012,7 +2018,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
     state.reseedHundreds(w)
 
 
-proc blockPlot*(state: var AppState; w, i: int; problem: string; awaiting = false) =
+proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false) =
   ## The window stays open and says `problem`; nothing is asked. `awaiting`:
   ## it has no trace yet and `problem` says what to click (an empty state).
   template pw: untyped = state.plots[w]
@@ -2028,3 +2034,456 @@ proc blockPlot*(state: var AppState; w, i: int; problem: string; awaiting = fals
   pw.result = AnalysisResult(view: pw.view, problem: problem, awaiting: awaiting)
   pw.since = state.plotGen + 1
   inc pw.revision
+
+proc holdPlotCursor*(state: var AppState; cmd: Command) =
+  ## `ckPlotCursor`: where an analysis window's cursor is held (by its
+  ## keys, or an agent); let go (`held` false), it follows the pointer.
+  let w = state.findPlot(cmd.plot)
+  if w < 0:
+    state.ignore(cmd, "there is no plot window " & $cmd.plot)
+    return
+  state.plots[w].cursor = cmd.plotCursor
+  state.plots[w].cursorOn = cmd.plotCursorOn
+  inc state.plots[w].revision
+
+proc closePlot*(state: var AppState; cmd: Command) =
+  ## `ckClosePlot`: the window goes, its work with it.
+  let w = state.findPlot(cmd.plot)
+  if w < 0:
+    state.ignore(cmd, "there is no plot window " & $cmd.plot)
+    return
+  if not state.analysisReader.isNil: state.analysisReader.cancel(cmd.plot)
+  var files: seq[SessionId] = @[]
+  var mentioned: seq[int] = @[]
+  if state.plots[w].traces.len > 0: mentioned.add state.plots[w].traces[0]
+  for t in mentioned:
+    let i = state.findTrace(t)
+    if i >= 0: files.add state.sessions[i].id
+  state.plots.delete w
+  # a file kept open for it alone, which no plot shows, goes with it
+  for f in files:
+    if not state.panels.anyIt(it.layers.anyIt(it.shows(f))) and not state.plotsUse(f) and
+        not state.spectraUse(f):
+      let i = state.findSession(f)
+      if i >= 0: state.closeSession(i, quiet = true)
+
+proc takeAnalysis*(state: var AppState; m: sink Msg) =
+  ## Numbers for a window still open, newer than those it shows.
+  let w = state.findPlot(m.analysis.id)
+  if w >= 0 and m.analysis.gen >= state.plots[w].since and
+      m.analysis.gen <= state.plots[w].asked and m.analysis.gen > state.plots[w].result.gen:
+    template pw: untyped = state.plots[w]
+    pw.waiting = m.analysis.gen < pw.asked
+    pw.result = move m.analysis
+    inc pw.revision
+    if pw.result.warning.len > 0 and pw.result.problem.len == 0 and pw.traces.len > 0:
+      # said in Messages once for the file, not at every redraw of the window
+      let i = state.findTrace(pw.traces[0])
+      if i >= 0:
+        let key = state.sessions[i].path & "\n" & pw.result.warning
+        if key notin state.unmatched:
+          state.unmatched.incl key
+          state.log.add(sevWarning, state.sessions[i].name,
+            state.sessions[i].name & ": " & pw.result.warning.replace("\n", "; ") & ".")
+
+proc gatherFile(state: AppState; k, i: int): seq[int] =
+  ## The gather's traces in file order, auxiliary ones included.
+  result = @[]
+  if state.panels[k].layers.len == 0: return
+  let s = state.sessions[i]
+  let g = state.panels[k].layers[0].source.gather
+  if g in 0 ..< s.gathers.len:
+    for t in s.gathers[g].traces: result.add t
+
+func recordHasAux(state: AppState; k, i: int): bool =
+  ## Whether the record on show has an auxiliary trace (a pilot, a time break).
+  let s = state.sessions[i]
+  let f = s.filePtr
+  if state.panels[k].layers.len == 0: return false
+  let g = state.panels[k].layers[0].source.gather
+  if g notin 0 ..< s.gathers.len: return false
+  for t in s.gathers[g].traces:
+    if t in 0 ..< f[].len and not isSeismic(f[].index, t): return true
+  false
+
+proc firstSweep(state: AppState; k, i: int): int =
+  ## The record's sweep (trace code 6), else its first auxiliary trace; -1
+  ## for none. The keys are the file's, already read.
+  result = -1
+  let s = state.sessions[i]
+  let f = s.filePtr
+  if state.panels[k].layers.len == 0: return
+  let g = state.panels[k].layers[0].source.gather
+  if g notin 0 ..< s.gathers.len: return
+  var aux = -1
+  for t in s.gathers[g].traces:
+    if t in 0 ..< f[].len and not isSeismic(f[].index, t):
+      if aux < 0: aux = t
+      if f[].traceKeys(t).traceCode == SweepTraceCode: return t
+  result = aux
+
+proc selectedHere(state: AppState; i: int; order: openArray[int]): seq[int] =
+  ## Selected traces of the record `order` lists, in that order.
+  result = @[]
+  if not state.selection.anySelected: return
+  let base = state.sessions[i].base
+  for t in order:
+    if base + t in state.selection.selected: result.add t
+
+proc noReferenceWords(s: Session): string =
+  ## Which reference a record lacks: a signature file or a converter's SEG-Y has no recorded
+  ## reference, a seismic record has no aux reference.
+  "this record has no " & (if s.holdsRecordedReference: "recorded reference" else: "aux reference")
+
+proc defaultOf(state: AppState; view: AnalysisView; k, i: int; order: seq[int]):
+    (seq[int], string) =
+  ## What `view` shows of the record with no selection, and why it cannot
+  ## when the record has nothing for it.
+  case view
+  of avEnvelope, avPhase:
+    if order.len == 0: return (@[], "the plot shows no trace")
+    (@[order[0]], "")
+  of avSpectrogram, avCorrelation, avOrientation:
+    if order.len == 0: return (@[], "the plot shows no trace")
+    var traces = order
+    state.shapeOpened(view, i, traces)
+    (traces, "")
+  of avVibrator:
+    let pilot = state.firstSweep(k, i)
+    if pilot < 0: return (@[], noReferenceWords(state.sessions[i]))
+    var traces = @[pilot]
+    state.shapeOpened(avVibrator, i, traces)
+    (traces, "")
+  of avFk:
+    var seismic: seq[int] = @[]
+    let s = state.sessions[i]
+    let f = s.filePtr
+    let src = if order.len > 0: order else: state.gatherFile(k, i)
+    for t in src:
+      if t in 0 ..< f[].len and isSeismic(f[].index, t): seismic.add t
+    if seismic.len < MinFkTraces:
+      return (@[], "an f-k needs " & $MinFkTraces & " traces at least; this record has " &
+        $seismic.len)
+    if seismic.len > MaxPlotTraces: seismic.setLen MaxPlotTraces
+    (seismic, "")
+
+proc followFilters(state: var AppState; w, k: int) =
+  ## Window `plots[w]`, not frozen, follows the plot's filters and the kills
+  ## of the traces it already shows, and a reversal of one of them or
+  ## reverse-all. `sameFollow` is the spectrum windows' comparison. A
+  ## correlation's reference is the chosen one, followed in `followPlots`.
+  template pw: untyped = state.plots[w]
+  let i = state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1)
+  if i < 0 or state.panels[k].layers.len == 0: return
+  if pw.view in {avCorrelation, avEnvelope} and state.pilotFollowKey(w) != pw.pilotKey:
+    # the pilot of the record was reversed, killed or given a filter of its own
+    if state.askPlot(w): return
+  let pr = spectrumFilters(state.panels[k])
+  let s = state.sessions[i]
+  var fileTraces: seq[int] = @[]
+  for t in pw.traces:
+    if t in s: fileTraces.add t - s.base
+  let e = state.editsAt(s.path)
+  var killed = state.killedOf(i, e, fileTraces)
+  killed.sort()
+  let ownMoved = state.editsStamp(e) != pw.editsSeen and
+    ownKeyOf(e, fileTraces, state.rulesRevision) != pw.ownKey
+  let now = LiveKey(session: s.id, traces: fileTraces, processing: pr, killed: killed)
+  let was = LiveKey(session: s.id, traces: fileTraces, processing: pw.processing,
+    killed: pw.killed)
+  if not sameFollow(now, was) or ownMoved:
+    let kept = pw.processing
+    pw.processing = pr
+    if state.askPlot(w): pw.filters = filtersText(pr)
+    else: pw.processing = kept
+  elif state.editsStamp(e) != pw.editsSeen:
+    pw.editsSeen = state.editsStamp(e)
+
+proc repick(state: var AppState; w, k, i: int): bool =
+  ## Chooses window `plots[w]`'s traces again from the plot (the selection,
+  ## else what the view shows with none) and asks; true when that replaced
+  ## the filter follow. A record that cannot feed the view is said, and the
+  ## window stays open.
+  let view = state.plots[w].view
+  let order = state.gatherOrder(k, i)
+  var seed = if view == avOrientation: newSeq[int]() else: state.selectedHere(i, order)
+  var problem = ""
+  if seed.len == 0:
+    (seed, problem) = state.defaultOf(view, k, i, order)
+  else:
+    state.shapeOpened(view, i, seed)
+    if view == avVibrator and not state.recordHasAux(k, i):
+      problem = noReferenceWords(state.sessions[i])
+    elif view == avFk and seed.len < MinFkTraces:
+      problem = "an f-k needs " & $MinFkTraces & " traces at least; this record has " &
+        $seed.len
+  if problem.len > 0 or seed.len == 0:
+    if problem.len == 0: problem = "the plot shows no trace"
+    state.stampPick(w, k, i)
+    state.blockPlot(w, i, problem)
+    return true
+  let s = state.sessions[i]
+  if view == avVibrator:
+    # a `.vib` window judging set A keeps to it as it follows; any other file is set B's
+    if s.signature.kind != sgVib: state.plots[w].params.accelSet = asB
+    seed = s.accelSetTraces(seed, state.plots[w].params.accelSet)
+  var ids: seq[int] = @[]
+  for t in seed: ids.add t + s.base
+  template pw: untyped = state.plots[w]
+  let pr = spectrumFilters(state.panels[k])
+  if ids == pw.traces and pr == pw.processing:
+    state.stampPick(w, k, i)
+    return false
+  let kept = pw.processing
+  let oldTraces = pw.traces
+  let oldFirst = pw.first
+  let oldFile = pw.file
+  let oldRecord = pw.record
+  let oldRoles = pw.params.roles
+  let oldTyped = (pw.params.targetPct, pw.params.forceHundredPct, pw.params.forceHundredUnit)
+  let oldAt = if oldTraces.len > 0: state.findTrace(oldTraces[0]) else: -1
+  let wasSignature = oldAt >= 0 and state.sessions[oldAt].isSignature
+  pw.file = s.name
+  pw.record = s.recordText(seed[0])
+  pw.traces = ids
+  if view == avVibrator:
+    pw.params.roles = state.rolesOf(s, seed, oldRoles, s.name, pw.params.accelSet)
+    if s.isSignature != wasSignature:
+      # from another kind of file to a signature file, or back: the drive level and the 100 %
+      # force are those a window of the new kind opens with (a signature file's: none typed,
+      # then the one 100 % force of the project, else of this run)
+      let kind = state.settings.plotOptions.vibrator
+      pw.params.forceHundredPct = if s.isSignature: NaN else: kind.forceHundredPct
+      pw.params.forceHundredUnit = ""
+      pw.params.targetPct = if s.isSignature: NaN else: kind.targetPct
+      if s.isSignature and state.hasVibProfileInEffect:
+        pw.params.seedHundred(state.vibProfileInEffect)
+        pw.params.targetPct = state.vibProfileInEffect.targetPct
+      elif s.isSignature and not state.inProject:
+        pw.params.seedHundred(state.sessionHundreds, fromProject = false)
+    elif s.isSignature and oldAt >= 0:
+      # another sweep, of any vibrator: the one 100 % force of the project's profile, else of
+      # this run, whatever vibrator it was set on (it may have been set since the window opened)
+      if state.hasVibProfileInEffect:
+        pw.params.seedHundred(state.vibProfileInEffect)
+      elif not state.inProject:
+        pw.params.seedHundred(state.sessionHundreds, fromProject = false)
+  pw.first = seed[0]
+  pw.processing = pr
+  if state.askPlot(w):
+    pw.filters = filtersText(pr)
+    state.stampPick(w, k, i)
+    if oldRoles.source == rsHand and oldRoles.handFile != s.name and
+        pw.params.roles.source == rsCodes:
+      state.log.add(sevInfo, s.name, "The vibrator signature's roles are taken from this " &
+        "file's trace identification codes; the roles chosen on " & oldRoles.handFile &
+        " do not apply here.")
+    return true
+  pw.processing = kept
+  pw.traces = oldTraces
+  pw.first = oldFirst
+  pw.file = oldFile
+  pw.record = oldRecord
+  pw.params.roles = oldRoles
+  (pw.params.targetPct, pw.params.forceHundredPct, pw.params.forceHundredUnit) = oldTyped
+  false
+
+proc filesHeldByFollow*(state: AppState): seq[SessionId] =
+  ## Files an unfrozen window still shows, taken before it follows, so one
+  ## it follows away from can be closed.
+  result = @[]
+  for w in state.plots:
+    if not w.frozen and w.traces.len > 0:
+      let i = state.findTrace(w.traces[0])
+      if i >= 0: result.add state.sessions[i].id
+  for w in state.spectra:
+    if not w.frozen and w.traces.len > 0:
+      let i = state.findTrace(w.traces[0])
+      if i >= 0: result.add state.sessions[i].id
+
+proc releaseFollowed*(state: var AppState; before: seq[SessionId]) =
+  ## A file an unfrozen window has followed away from, which no panel shows
+  ## and no window still uses, is closed.
+  for id in before:
+    if state.findSession(id) >= 0 and not state.panels.anyIt(it.layers.anyIt(it.shows(id))) and
+        not state.plotsUse(id) and not state.spectraUse(id):
+      let i = state.findSession(id)
+      if i >= 0: state.closeSession(i, quiet = true)
+
+func spectrumMoved(state: AppState; w, k, i: int): bool =
+  ## Whether the plot's choice of traces moved on since FFT window
+  ## `spectra[w]` last followed it.
+  template sw: untyped = state.spectra[w]
+  template p: untyped = state.panels[k]
+  let gather = if p.layers.len > 0: p.layers[0].source.gather else: -1
+  sw.pickSession != int(state.sessions[i].id) or sw.pickGather != gather or
+    sw.pickSelected != state.selection.selectedRevision or sw.pickOrder != p.orderGen or
+    sw.pickSource != p.sourceGen or sw.pickShown != p.shown.len
+
+proc blockSpectrum(state: var AppState; w, i: int; problem: string) =
+  ## The FFT window stays open and says `problem`; nothing is asked.
+  template sw: untyped = state.spectra[w]
+  if not state.spectrumReader.isNil: state.spectrumReader.cancel(sw.id)
+  let name = if i >= 0: state.sessions[i].name else: ""
+  if sw.spectrum.problem == problem and sw.traces.len == 0 and not sw.waiting and sw.file == name:
+    return
+  sw.waiting = false
+  sw.traces.setLen 0
+  sw.file = name
+  sw.record = ""
+  sw.chosen = soNothing
+  sw.spectrum = Spectrum(problem: problem)
+  sw.since = state.spectrumGen + 1
+  inc sw.revision
+
+func timeNow(state: AppState; w, k: int): (float64, float64) =
+  ## The time window FFT window `spectra[w]` follows, when it shows the
+  ## plot's visible time; both NaN for the whole trace.
+  template sw: untyped = state.spectra[w]
+  let view = state.panels[k].view.timeMs
+  if sw.display.time == stVisible and view.hi > view.lo: (view.lo, view.hi)
+  else: (NaN, NaN)
+
+proc followSpectrumFilters(state: var AppState; w, k: int) =
+  ## FFT window `spectra[w]`, not frozen, follows the plot's filters and the
+  ## kills of the traces it already shows, and the plot's visible time when
+  ## that is what it shows. `sameFollow` is the comparison.
+  template sw: untyped = state.spectra[w]
+  if state.panels[k].layers.len == 0 or sw.traces.len == 0: return
+  let pr = spectrumFilters(state.panels[k])
+  let (_, _, revision) = state.killedNow(sw)
+  var ownMoved = false
+  var fileTraces: seq[int] = @[]
+  var killed: seq[int] = @[]
+  let i = state.findTrace(if sw.traces.len > 0: sw.traces[0] else: -1)
+  if i >= 0:
+    let s = state.sessions[i]
+    for t in sw.traces:
+      if t in s: fileTraces.add t - s.base
+    killed = state.killedOf(i, state.editsAt(s.path), fileTraces)
+    killed.sort()
+    if revision != sw.editsSeen:
+      ownMoved = ownKeyOf(state.editsAt(s.path), fileTraces, state.rulesRevision) != sw.ownKey
+  else:
+    killed = sw.killed
+  var timeMoved = false
+  let window = state.timeNow(w, k)
+  if not window[0].isNaN and (sw.visibleMs.lo != window[0] or sw.visibleMs.hi != window[1]):
+    sw.visibleMs = Span(lo: window[0], hi: window[1])
+    sw.axisT0Ms = state.axisT0Of(k)
+    timeMoved = true
+  let now = LiveKey(session: if i >= 0: state.sessions[i].id else: NoSession,
+    traces: fileTraces, processing: pr, killed: killed)
+  let was = LiveKey(session: now.session, traces: fileTraces, processing: sw.processing,
+    killed: sw.killed)
+  if not sameFollow(now, was) or ownMoved or timeMoved:
+    let kept = sw.processing
+    sw.processing = pr
+    if not state.askAgain(w): sw.processing = kept # `askSpectrum` says the filters
+  elif revision != sw.editsSeen:
+    sw.editsSeen = revision
+
+proc repickSpectrum(state: var AppState; w, k, i: int): bool =
+  ## Chooses FFT window `spectra[w]`'s traces again from the plot (the
+  ## selection in the record, else the traces in view) and asks; true when
+  ## that replaced the filter follow. A record with nothing to show is said,
+  ## and the window stays open.
+  let (fileTraces, chosen, count) = state.liveTraces(k, i)
+  if fileTraces.len == 0:
+    state.stampSpectrum(w, k, i)
+    state.blockSpectrum(w, i, "the plot shows no trace")
+    return true
+  let s = state.sessions[i]
+  var ids = newSeq[int](fileTraces.len)
+  for n, t in fileTraces: ids[n] = t + s.base
+  template sw: untyped = state.spectra[w]
+  let pr = spectrumFilters(state.panels[k])
+  let window = state.timeNow(w, k)
+  let timeSame = window[0].isNaN or
+    (sw.visibleMs.lo == window[0] and sw.visibleMs.hi == window[1])
+  if ids == sw.traces and pr == sw.processing and timeSame:
+    state.stampSpectrum(w, k, i)
+    return false
+  let kept = sw.processing
+  let oldTraces = sw.traces
+  let oldFirst = sw.first
+  let oldFile = sw.file
+  let oldRecord = sw.record
+  let oldChosen = sw.chosen
+  let oldCount = sw.chosenCount
+  let oldVisible = sw.visibleMs
+  sw.file = s.name
+  sw.record = s.recordText(fileTraces[0])
+  sw.traces = ids
+  sw.first = fileTraces[0]
+  sw.chosen = chosen
+  sw.chosenCount = count
+  sw.processing = pr
+  let oldAxis = sw.axisT0Ms
+  if not window[0].isNaN:
+    sw.visibleMs = Span(lo: window[0], hi: window[1])
+    sw.axisT0Ms = state.axisT0Of(k)
+  if state.askAgain(w):
+    state.stampSpectrum(w, k, i)
+    return true
+  sw.processing = kept
+  sw.traces = oldTraces
+  sw.first = oldFirst
+  sw.file = oldFile
+  sw.record = oldRecord
+  sw.chosen = oldChosen
+  sw.chosenCount = oldCount
+  sw.visibleMs = oldVisible
+  sw.axisT0Ms = oldAxis
+  false
+
+proc followSpectra(state: var AppState) =
+  ## After every change: each FFT window not frozen follows the Seismic plot
+  ## it was opened from, by the same pick as a New plot window. Opened on
+  ## chosen traces, it keeps those until that pick changes. Then the
+  ## selection in the record on show wins; with none, the traces in view.
+  ## Frozen, it keeps the traces and the file it had.
+  for w in 0 ..< state.spectra.len:
+    template sw: untyped = state.spectra[w]
+    if sw.id == LiveSpectrum or sw.frozen: continue
+    let k = state.findPanel(sw.panel)
+    if k < 0 or state.panels[k].layers.len == 0: continue
+    let i = state.shownFile(k)
+    if i < 0:
+      state.blockSpectrum(w, -1, "the plot shows no file")
+      continue
+    if sw.heldOpen and not state.spectrumMoved(w, k, i):
+      state.followSpectrumFilters(w, k)
+    else:
+      sw.heldOpen = false
+      if not state.repickSpectrum(w, k, i): state.followSpectrumFilters(w, k)
+
+proc followPlots*(state: var AppState) =
+  ## After every change: each New plot window not frozen follows the Seismic
+  ## plot it was opened from, by the spectrum windows' follow (`sameFollow`),
+  ## and each FFT window does the same (`followSpectra`). The selection in
+  ## the record on show wins; with none, the view's own traces of that
+  ## record. A new file is followed. Frozen, a window keeps the traces and
+  ## the file it had. Filters and kills of the traces it shows are followed
+  ## too, unless a repick already asked. A file followed away from is closed
+  ## by the caller (`releaseFollowed`), once both have followed.
+  state.followSpectra()
+  for w in 0 ..< state.plots.len:
+    template pw: untyped = state.plots[w]
+    if pw.frozen: continue
+    if pw.view in {avCorrelation, avEnvelope, avVibrator} and
+        (pw.archiveSeen != state.chosenRef or pw.archiveRev != state.refsRev):
+      # The file may already be closed: `askPlot` then cannot replace the
+      # picture, and the old curves must not remain.
+      if not state.askPlot(w) and pw.view == avCorrelation and not pw.result.awaiting and
+          state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1) < 0:
+        let blocked = state.correlationBlock(0.0)
+        state.showCorrelationProblem(w, blocked.problem, blocked.name)
+    let k = state.findPanel(pw.panel)
+    if k < 0 or state.panels[k].layers.len == 0: continue
+    let i = state.shownFile(k)
+    if i < 0: continue
+    if state.pickChanged(w, k, i):
+      if not state.repick(w, k, i): state.followFilters(w, k)
+    else:
+      state.followFilters(w, k)

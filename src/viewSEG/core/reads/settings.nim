@@ -135,7 +135,7 @@ func stores*(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.i
   ## Whether a command from `origin` writes what a save keeps, at `level`.
   ## A window always does. An agent does only when `admitsKept` says so, so a
   ## change never is, and a keep is only from keep up. The level does not
-  ## constrain the window. `core/state` and `core/stateplots` call it.
+  ## constrain the window. `core/state` and `core/flows/base` call it.
   origin == coWindow or admitsKept(level, need)
 
 func isMadePath*(state: AppState; path: string): bool
