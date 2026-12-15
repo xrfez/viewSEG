@@ -1743,6 +1743,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `core/projectjobs`, `ui/imgui/projectwindow`). `core/projectjobs/jobpost.nim` holds
   the posting and path helpers the project jobs share (`post`, `writeWhole`, `realPath`,
   `postResult`). `core/projectjobs` calls them and does not pass their names on.
+  `core/projectjobs/surveycopies.nim` copies survey files in, writes `survey.bin`
+  from the copies, clears them, and sweeps leftover temporaries. `core/projectjobs`
+  passes on `clearSurveyWork`, `ownCopy`, `keepSurveyWork` and `updateSurveyWork`,
+  and calls `sweepTemporaries` without passing that name on.
   A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
   An explicit project open or a user's project drop runs `inspectProjectWork` on the
