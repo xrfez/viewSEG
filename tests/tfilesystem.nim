@@ -152,6 +152,8 @@ const
     ("platform/winres.nim", "writeFile", "at compile time"),
     ("platform/crashfile.nim", "writeFile",
       "Win32 WriteFile on the crash file's own handle, only as the program dies"),
+    ("platform/faultline.nim", "writeFile",
+      "Win32 WriteFile of a fault's line to the handle opened at start, only as the program dies"),
     ("core/versions.nim", "fileExists", "the libraries' nimble files, at compile time"),
     ("platform/trayhost.nim", "getFileInfo",
       "the session bus's socket in $XDG_RUNTIME_DIR, a local in-memory folder"),
