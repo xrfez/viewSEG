@@ -140,6 +140,8 @@ The waveforms (stored spans, trace cuts, tapers, the check of a generated sweep 
 samples) are in `core/references/waveforms.nim`, above `refwords`; `core/references` re-exports them.
 The preview (the envelope and band a plot draws, the spectrum, and the assembly of a Generate
 preview) is in `core/references/preview.nim`, above `waveforms`; `core/references` re-exports it.
+The index document (the entries as text of the program's document format, and back) is in
+`core/references/indexdoc.nim`, above `refmodel`; `core/references` calls it and exports none of it.
 
 `core/flows/` holds the writers that several parts of `core/state` share or that tie parts of
 the state together. A flow imports `core/appstate`, the reads, `core/app` and the modules
