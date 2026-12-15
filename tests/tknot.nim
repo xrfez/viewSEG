@@ -13,6 +13,10 @@
 ## the derived `reopen` not calling `reopen` on the origin, "the origin was
 ## not opened again (opens 1)"; with the prepared session not adopted, "the
 ## prepared file was not shown".
+## With the default local mapping on Windows, injecting the failed read
+## stopped at "the file is not mapped" because the map had no guard slot.
+## Checking only for '/' left "List the files in" and a temporary Windows
+## path in the prepared file's job sequence.
 ##
 ## The sequences (swap, revive, reopen, changed on disk) compare the chosen file,
 ## `opening`, the jobs that ran and viewSEG's own words, once no job is left. A
@@ -76,10 +80,10 @@ proc showIt(st: var AppState; path: string) =
     st.panel(MainPanel).laidOut and st.jobsIdle), "not shown: " & path
 
 proc markReadFailed(s: Session) =
-  ## A mapped read that faulted, size unchanged: `readFailed` stays set.
+  ## Simulate a persistent mapped read failure in the source's tracking slot.
   let f = s.filePtr
   doAssert f != nil and f.map != nil and f.map.src != nil and f.map.src.guard != nil,
-    "the file is not mapped"
+    "the source has no read failure slot"
   f.map.src.guard.failed.store(true, moSequentiallyConsistent)
 
 proc letWatchGo(st: var AppState; path: string; c: OpenChoice): int =
@@ -111,7 +115,12 @@ proc correlated(st: var AppState; raw: string) =
   settings.files.prepareNext = false
   st.apply Command(kind: ckSettings, settings: settings)
   st.rememberFilesIn(raw.parentDir / "knot-config")
-  st.apply Command(kind: ckShowFile, panel: MainPanel, path: raw)
+  when mapsTracked:
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: raw)
+  else:
+    # Windows maps have no fault handler. The unmapped reader owns a slot
+    # where the test can set the same failure flag before Retry.
+    st.apply Command(kind: ckReopen, reopenPath: raw, openChoice: OpenChoice(access: acUnmapped))
   doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut), "not shown"
   doAssert st.settle(st.referencesLoaded), "the archive was not read"
   let trace = st.sessions[0].base
@@ -156,7 +165,7 @@ proc scene(st: AppState): string =
     if o.unwanted: result.add "/unwanted"
   result.add "\njobs"
   for j in st.jobs.list:
-    if j.state in {jsDone, jsFailed} and "/" notin j.spec.title:
+    if j.state in {jsDone, jsFailed} and DirSep notin j.spec.title:
       result.add "\n  " & j.spec.title
   result.add "\nnotices"
   for n in st.notices:
