@@ -88,7 +88,7 @@ proc detectWith*(cells: openArray[string]; epochLike: bool): string =
   ## after `strip` is skipped; none left is "". With `epochLike`, when every
   ## remaining cell is a plain number, whole microseconds in
   ## 946684800000000..4102444800000000 are epoch microseconds, else a whole
-  ## part in 946684800..410244480 is epoch seconds (both inclusive).
+  ## part in 946684800..4102444800 is epoch seconds (both inclusive).
   ## 915148800 is below that and is refused. Without `epochLike`, plain
   ## numbers are "".
   var vals: seq[string] = @[]
