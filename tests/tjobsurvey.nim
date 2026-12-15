@@ -589,7 +589,10 @@ proc main*() =
       joinFiles: @[JoinFile(path: Land & ".p1", kind: jkP1)])
     doAssert st.settle(st.joinReport.serial > before and st.project.survey == srLoaded and
       st.jobs.active.len == 0)
-    doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].kind == jkP1
+    # the P1 file supplies the sources: the R copy stays, the S copy goes
+    let copies = st.project.doc.survey.mapIt(it.copy.extractFilename & " " & $it.kind)
+    doAssert copies.len == 2 and "land.p1 SEG P1" in copies and "land.r SPS" in copies,
+      $copies
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 96
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
     discard st.shutdown()

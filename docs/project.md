@@ -161,7 +161,9 @@ Update writes the tables for changed files only. The tables for unchanged files 
 they are, including when empty. Each supplied R or S file replaces its preplot independently.
 An SPS station file with just its revision header clears its table. An omitted kind keeps
 its positions. SEG P1 leaves both preplots in place.
-An SPS or CSV import keeps the accepted copies of omitted SPS kinds and CSV roles.
+An SPS, SEG P1 or CSV import keeps the accepted copies of omitted SPS kinds and CSV roles.
+A SEG P1 file supplies sources: imported before or after an R file it leaves the R copy kept,
+and of an S file and a SEG P1 file the one imported later supplies the sources.
 For example, importing one SPS file containing S and X keeps the project's separate R copy.
 Importing S later replaces only the S records. The project keeps the earlier mixed file for
 its X records and records the accepted kinds in `project.nif`. Update refreshes those kinds

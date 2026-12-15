@@ -229,6 +229,8 @@ func generatedO(c: SurveyCopy): bool =
 proc surveyCopyKinds(ctx: JobContext; kind: JoinFileKind; input: SurveyFileSpec):
     set[SurveyContent] =
   # A head can hide a kind that occurs later. Use the same records the store keeps.
+  # SEG P1 records are read as sources only; `writeStore` refuses a copy without one.
+  if kind == jkP1: return {scSources}
   if kind != jkSps: return {}
   let path = input.path
   let domain = relationDomainOf(path)
@@ -256,9 +258,9 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
   ## `survey.bin` from the copies (each read as its door described it: a file of
   ## `files` as `request` in the same place, a copy of `existing` as `existingReads`) and posts both (`pnKept`); the copies come
   ## in place after `survey.bin` is written. Cancellation before publication
-  ## leaves the previous copies and store in place. With `mergeKinds`, an SPS
-  ## or CSV import keeps the omitted kinds, including when one file holds
-  ## several kinds. Copies still supplying a kind keep their original bytes and
+  ## leaves the previous copies and store in place. With `mergeKinds`, an SPS,
+  ## SEG P1 or CSV import keeps the omitted kinds, including when one file holds
+  ## several kinds (a SEG P1 file supplies sources). Copies still supplying a kind keep their original bytes and
   ## contribute only the kinds that remain accepted. Importing X also replaces
   ## its O. Old copies are removed after the new ones are in place.
   ## Abandoned survey backups and temporaries are swept before copying.

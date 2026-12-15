@@ -21,12 +21,17 @@
 ## code before), "renamed.s was kept as SPS (imported)" (its store held no source); with
 ## the check alone removed, "the original of the other kind was not refused".
 ## All six orders of R, S and X keep every file, including an X imported first.
+## A SEG P1 file (named `renamed.s` or `land.p1`) imported after or before land's R file
+## keeps the R copy and its 96 receivers, also after a reopen; of S and P1 the later one
+## supplies the sources. Seen to fail with the SEG P1 arm of `surveyCopyKinds` removed (a P1
+## file then supplied no kind, so the import replaced every copy): "land.r" was gone.
 ## Without the record check a fragment replaced the good copy and an empty copy
 ## rebuilt a survey with no points.
 
-import std/[assertions, os, sequtils, strutils]
+import std/[algorithm, assertions, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[coords, project, state]
+from viewSEG/core/flows/files import surveyBusy
 import utils/[fixtures, steps, waiting]
 
 const Land = "samples/land/land"
@@ -153,7 +158,7 @@ proc keepSps(order: string; seismic: bool) =
       st.apply Command(kind: ckJoin, joinFile: session,
         joinFiles: @[JoinFile(path: path, kind: jkSps)])
       doAssert st.settle(st.joinReport.serial > serial and not st.importing and
-        st.jobs.active.len == 0), st.story
+        not st.surveyBusy and st.jobs.active.len == 0), st.story
       supplied.incl kind
       let store = st.project.doc.store
       doAssert st.project.survey == srLoaded, order & ": " & st.story
@@ -163,6 +168,45 @@ proc keepSps(order: string; seismic: bool) =
     st.shutdown()
     var again = reopen(config, job)
     doAssert again.mapPoints == 102 and again.project.doc.store.relations == 12, again.story
+    again.shutdown()
+
+proc mergeP1(c: Case; order: string; seismic: bool) =
+  ## Imports, one at a time in `order`, land's R file (`r`), its S file (`s`) and the SEG P1
+  ## file of `c` (`p`), which supplies sources: a kind an import does not supply keeps its
+  ## copy and rows, and the later of S and P1 supplies the sources.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    writeFile(field / c.name, c.text)
+    for k in "rs": copyFile(Land & "." & k, field / "land." & k)
+    let job = fx.dir / "Job"
+    var want: seq[string] = @[]
+    if 'r' in order: want.add "land.r"
+    want.add(if order.rfind('s') > order.find('p'): "land.s" else: c.name)
+    let receivers = if 'r' in order: 96 else: 0
+    proc expectMerged(st: AppState; stage: string) =
+      let what = c.name & " " & order & " (" & stage & "): " & st.story
+      doAssert st.project.doc.survey.mapIt(it.copy.extractFilename).sorted == want.sorted, what
+      doAssert st.project.doc.store.sources == 6, what
+      doAssert st.project.doc.store.receivers == receivers, what
+      doAssert st.mapPoints == 6 + receivers, what
+    var st = newProject(config, job, field)
+    if seismic: st.openShots()
+    let session = if seismic: st.sessions[0].id else: NoSession
+    for k in order:
+      let (path, guess) =
+        if k == 'p': (field / c.name, c.guess) else: (field / "land." & k, jkSps)
+      let serial = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: session,
+        joinFiles: @[JoinFile(path: path, kind: guess)])
+      doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+        not st.surveyBusy and st.jobs.active.len == 0 and st.project.survey == srLoaded),
+        st.story
+    st.expectMerged("imported")
+    st.shutdown()
+    var again = reopen(config, job)
+    again.expectMerged("reopened")
     again.shutdown()
 
 proc main*() =
@@ -180,6 +224,10 @@ proc main*() =
   for order in ["rsx", "rxs", "srx", "sxr", "xrs", "xsr"]:
     for seismic in [false, true]:
       keepSps(order, seismic)
+  for c in [cases[0], Case(name: "land.p1", guess: jkP1, told: jkP1, text: p1, other: sps)]:
+    for order in ["rp", "pr", "rsp", "rps"]:
+      for seismic in [false, true]:
+        mergeP1(c, order, seismic)
   for c in cases:
     for seismic in [false, true]:
       refuseLoss(c, seismic)
