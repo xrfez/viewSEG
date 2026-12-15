@@ -918,7 +918,8 @@ it was made from). A million traces become a layer in about 0.1 s (land) to 0.25
 microseconds.
 
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
-`gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). A
+`gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's
+commands, dialog requests, and shared widgets live in `ui/imgui/mapoutput`. A
 `MapView` is the survey point at the plot's centre and the survey units per pixel, the
 same across and down, so the map is at equal aspect by construction; `core/mapview` moves
 it (zoom about a point, pan, drag, box zoom, fit, a new plot size) and keeps it within the

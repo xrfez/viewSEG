@@ -51,7 +51,6 @@
 ## point clicked last.
 
 import std/[bitops, math, monotimes, options, strutils]
-from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 import ../../core/app/mapcounts
 import ../../core/app/mapfold
@@ -61,10 +60,10 @@ import ../../core/[explain, foldactual, foldgrid, foldjobs, geometry, join, jobs
 import ../../gpu/mappoints
 from ../../gpu/plotimage import maxTextureSize
 import ../../view/[maplayers, theme]
-import explainmenu, focus, icons, mapunderlays, marks, style
+import explainmenu, focus, icons, mapoutput, mapunderlays, marks, style
 from windows import awMap, beginClosable
 
-export MapRenderer
+export MapRenderer, MapOutput
 
 const
   menuId = "##mapmenu"
@@ -251,19 +250,6 @@ type
     toleranceSet: bool
       ## why the last text typed in each box was refused (the setting keeps its last value)
 
-  MapOutput* = object
-    ## What the map window asks for.
-    commands*: seq[Command]
-    cursor*: string ## the pointer's coordinates for the status bar; "" off the map
-    needCatalog*: bool
-      ## the coordinate-system chooser wants the list of systems: ask the state for it
-    addUnderlay*: bool
-      ## the gear's "Add underlay..." was chosen: the app shows the file dialog and adds each
-      ## file chosen
-    findUnderlay*: string
-      ## a row's **Find...** was chosen: the underlay it names; the app shows the file dialog
-      ## and relinks it to the file chosen
-
 proc startGpu*(mu: var MapUi; maxTexture = 0): string =
   ## Makes the map's renderer, with the GL context current and the GL
   ## functions loaded (the plot's `startGpu`). "" when it can draw. The fold levels are
@@ -403,12 +389,6 @@ func spreadsShown*(mu: MapUi): (PlannedSpread, PlannedSpread) {.inline.} =
   ## pointer, as the map drew them last (for tests).
   (mu.spreadShown, mu.spreadHovered)
 
-proc tip(text: string) =
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igTextUnformatted(text.cstring, nil)
-    igEndTooltip()
-
 func receiverStationOf(sv: Survey; points: openArray[PointRef]): Option[Station] =
   ## The station of the first receiver point of `points` that has one.
   result = none(Station)
@@ -418,10 +398,6 @@ func receiverStationOf(sv: Survey; points: openArray[PointRef]): Option[Station]
         p.point in 0 ..< sv.layers[i].points[prReceiver].station.len:
       let s = sv.layers[i].points[prReceiver].station[p.point]
       if s.known: result = some(s)
-
-proc button(label: string; marks: var Marks; mark: string): bool =
-  result = igButton(label.cstring, ImVec2_c(x: 0, y: 0))
-  marks.mark(mark)
 
 proc burst(mu: var MapUi; g: MapGesture): bool =
   ## Whether a wheel turn or key press of kind `g` starts a new gesture (for
@@ -563,12 +539,6 @@ proc numberEntry(id: string; value: float64; format: string; typed: var float64)
   discard igInputDouble(id.cstring, addr v, 0, 0, format.cstring, 0)
   typed = float64(v)
   igIsItemDeactivatedAfterEdit()
-
-proc wrapped(text: string) =
-  ## Dim text, wrapped at the popover's width.
-  igPushTextWrapPos(igGetCursorPosX() + 34 * igGetFontSize())
-  igTextDisabled("%s", text.cstring)
-  igPopTextWrapPos()
 
 const TemplateLabel = "Template box: the spread planned for the shot"
 const templateTip = "Off by default. A box round the receivers the relation (X) records " &
@@ -764,34 +734,7 @@ proc foldWant(mu: var MapUi; st: AppState): FoldWant =
     else:
       result.stamp = -1 - result.why.len
 
-proc binBox(id: string; buf: var array[24, char]; hint: string): bool =
-  ## A text box for a bin size: true once the user has finished typing into it.
-  igSetNextItemWidth(round(igCalcTextSize("00000000", nil, false, -1).x +
-    2 * igGetStyle().FramePadding.x))
-  discard igInputTextWithHint(id.cstring, hint.cstring, cast[cstring](addr buf[0]),
-    csize_t(buf.len), 0, nil, nil)
-  igIsItemDeactivatedAfterEdit()
-
 func boxText(v: float64): string = (if v > 0: $v else: "")
-
-func numberText(v: float64): string =
-  ## `v` as a box shows it: "5", "0.5".
-  if v == round(v) and abs(v) < 1e15: $int64(v) else: $v
-
-proc fillBox(buf: var array[24, char]; text: string) =
-  for i in 0 ..< buf.len: buf[i] = '\0'
-  for i in 0 ..< min(text.len, buf.len - 1): buf[i] = text[i]
-
-proc boxValue(buf: array[24, char]): float64 =
-  var text = ""
-  for c in buf:
-    if c == '\0': break
-    text.add c
-  text = text.strip
-  if text.len == 0: return 0
-  try: result = toFloatGuarded(text)
-  except ValueError: result = -1
-  if not (result > 0 and result < 1e12): result = -1
 
 proc fillText(buf: var openArray[char]; text: string) =
   for i in 0 ..< buf.len: buf[i] = '\0'
@@ -1029,13 +972,13 @@ proc toleranceRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOut
   let unit = if g.ready and g.tolerance > 0: g.positionUnit else: st.surveyUnit
   let shown = positionTolerance(st.positionToleranceSetting, unit)
   if not mu.toleranceSet or mu.toleranceFor != shown:
-    mu.toleranceBuf.fillBox(numberText(shown))
+    mu.toleranceBuf.fillBox(mapoutput.numberText(shown))
     (mu.toleranceFor, mu.toleranceSet) = (shown, true)
   igIndent(0)
   igAlignTextToFramePadding()
   igTextUnformatted("more than", nil)
   igSameLine(0, -1)
-  if binBox("##positiontolerance", mu.toleranceBuf, numberText(positionTolerance(0, unit))):
+  if binBox("##positiontolerance", mu.toleranceBuf, mapoutput.numberText(positionTolerance(0, unit))):
     let v = boxValue(mu.toleranceBuf)
     if v == 0 or v in MinPositionTolerance .. MaxPositionTolerance:
       if st.inProject and st.project.doc.qcLimits.hasPositionTolerance:
@@ -1046,7 +989,7 @@ proc toleranceRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOut
         res.commands.add Command(kind: ckSettings, settings: s)
     mu.toleranceSet = false # (refused: the box shows the tolerance in force again)
   marks.mark("map.filter tolerance")
-  marks.mark("map.filter tolerance " & numberText(shown))
+  marks.mark("map.filter tolerance " & mapoutput.numberText(shown))
   tip("How far a trace's own header position may be from its station's position in force " &
     "(the survey's, or a station move's) before it is marked, in the survey's unit: from " &
     $MinPositionTolerance & " to " & $MaxPositionTolerance & ". Empty: " &
@@ -1136,9 +1079,6 @@ proc colourPick(id, mark, now: string; items, itemMarks: openArray[string]; pick
       if k < itemMarks.len: marks.mark(itemMarks[k])
     igEndCombo()
   marks.mark(mark)
-
-func colourRole(side: int): PointRole =
-  if side == 1: prSource else: prReceiver
 
 proc drawColourBy(st: AppState; marks: var Marks; res: var MapOutput) =
   ## Colour by stored faults or mean RMS, in the Layers list, before the groups.
