@@ -183,6 +183,14 @@ var
 initLock(pendingLock)
 events.initShellQueue()
 
+# Only a signal crosses SDL. The payload stays in the shell queue even
+# when SDL cannot accept more events and the loop must poll it anyway.
+let shellWake = SDL_RegisterEvents(1)
+
+proc wakeWindow() {.raises: [], gcsafe.} =
+  var event = SDL_Event(type_field: shellWake)
+  discard SDL_PushEvent(addr event)
+
 {.push stackTrace: off, checks: off.}
 proc enqueueResult(dialog: DialogKind; filelist: ptr UncheckedArray[cstring];
     errorText: cstring) {.raises: [], gcsafe.} =
@@ -221,6 +229,7 @@ proc enqueueResult(dialog: DialogKind; filelist: ptr UncheckedArray[cstring];
       else:
         pendingTail.next = p
       pendingTail = p
+    wakeWindow()
 
 proc onDialogResult(userdata: pointer; filelist: ptr cstring; filter: cint) {.cdecl.} =
   ## SDL's dialog callback. `filelist` is nil on error, empty when cancelled.
@@ -268,9 +277,10 @@ proc pollShellEvents*(): seq[ShellEvent] =
   events.drain()
 
 proc postShellEvent*(ev: sink ShellEvent) =
-  ## Queues `ev` as if the shell had produced it; safe from any Nim thread.
+  ## Queues `ev` and wakes the frame loop. Safe from any Nim thread.
   flushPending()
   events.push ev
+  wakeWindow()
 
 # ---------------------------------------------------------------- dialogs --
 

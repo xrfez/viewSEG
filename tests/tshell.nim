@@ -2,7 +2,11 @@
 ## dialog results arriving through the C-side callback from another thread,
 ## both drained on the main thread in order. No dialog is opened.
 
-import std/strutils
+## Without the wake signals neither the tray nor the dialog left an SDL
+## event for the waiting frame loop.
+
+import std/[assertions, strutils]
+import sdl3_nim
 import viewSEG/ui/imgui/shell {.all.}
 
 const
@@ -46,6 +50,22 @@ proc main*() =
       let (id, i) = (parseInt(parts[0]), parseInt(parts[1]))
       doAssert i == next[id], "producer " & $id & ": got " & $i & ", want " & $next[id]
       inc next[id]
+
+  block shellWakes:
+    doAssert SDL_Init(SDL_INIT_EVENTS)
+    defer: SDL_Quit_proc()
+    var event: SDL_Event
+    onTrayEntry(cast[pointer](taOpenFile.int), nil)
+    let tray = SDL_PollEvent(addr event)
+    while SDL_PollEvent(addr event): discard
+    let clicks = pollShellEvents()
+    doAssert clicks.len == 1 and clicks[0].action == taOpenFile
+    var t: Thread[int]
+    createThread(t, fakeDialogs, 0)
+    joinThread(t)
+    let dialog = SDL_PollEvent(addr event)
+    doAssert pollShellEvents().len == 3
+    doAssert tray and dialog, "tray " & $tray & ", dialog " & $dialog
 
   block dialogResultsFromAnotherThread:
     var t: Thread[int]

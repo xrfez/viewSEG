@@ -2854,6 +2854,7 @@ every theme readable. The seismic colour maps do not change with the theme.
 a second, the windows are drawn a few times a second instead of every refresh. A key, the
 pointer, a wheel, a window being moved or uncovered, a change of system theme, a job,
 a message, a remote command or an open menu brings the full rate back at once.
+A tray click or a file dialog's answer also wakes the windows.
 The quiet half second starts again after the change appears. Off draws every refresh.
 
 ## What viewSEG remembers
