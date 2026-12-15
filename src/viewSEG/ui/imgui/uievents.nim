@@ -1,6 +1,6 @@
 ## What the frontend does with an event: a menu action, a shell event (a file dialog's answer,
-## the system theme, the tray's menu), a quit, agent control turned on or off. An event
-## routine takes the frontend's `Ui` and turns the event into a command, a dialog or a
+## the system theme, the tray's menu), a quit, agent control or idle drawing turned on or off.
+## An event routine takes the frontend's `Ui` and turns the event into a command, a dialog or a
 ## change in one of its window states.
 
 import std/[math, os]
@@ -29,6 +29,16 @@ proc toggleAgent*(ui: var Ui) =
       find = proc (): string {.nimcall, gcsafe.} =
       {.cast(gcsafe).}: agentSocket())
     if ui.agent.running: ui.agentSocket = ui.agent.path
+
+proc drawMenuBar*(ui: var Ui; input: var MenuInput): MenuResult =
+  ## The menu bar for this frame. View > Draw less often when idle is filled
+  ## from the saved setting and, when clicked, applied for the session.
+  input.idleDraw = ui.core.settings.idleDraw
+  result = drawMainMenu(input, ui.marks)
+  if result.toggleIdleDraw:
+    var s = ui.core.settings
+    s.idleDraw = not s.idleDraw
+    ui.core.apply Command(kind: ckSettings, settings: s)
 
 proc say*(ui: var Ui; text: string; level = mlInfo) =
   ## Puts one of the frontend's own messages in the log.

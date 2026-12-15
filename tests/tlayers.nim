@@ -28,7 +28,8 @@
 
 ## LongRoutines records the wiring routines of 60 lines or more, from the declaration
 ## through the last indented line. Adding ten lines to drawUi, skipping the 60th line
-## and accepting a different list each failed the check.
+## and accepting a different list each failed the check. Listing `run` at 323 after it
+## measured 313 failed the check.
 
 import std/[algorithm, assertions, macros, os, sequtils, strutils]
 
@@ -170,7 +171,7 @@ proc stdFloatCalls(file, text: string): seq[string] =
 
 const
   LongRoutines = [
-    ("app.nim", "run", 323), ("uicontent.nim", "drawUi", 397),
+    ("app.nim", "run", 313), ("uicontent.nim", "drawUi", 397),
     ("uievents.nim", "onActions", 102), ("uievents.nim", "onShellEvent", 95)]
 
 type Routine = (string, string, int)

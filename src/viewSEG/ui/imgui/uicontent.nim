@@ -104,7 +104,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   let shownAt = ui.core.shownFile(ui.core.findPanel(MainPanel))
   template e: untyped = ui.core.editsOf(ui.core.findPanel(MainPanel))
   let gather = shownAt >= 0 and ui.core.sessions[shownAt].gathered # (its steps are its files')
-  let menuInput = MenuInput(
+  var menuInput = MenuInput(
     undo: (if gather: ui.core.gatherSteps(ui.core.sessions[shownAt].path).undo else: e.undoText),
     redo: (if gather: ui.core.gatherSteps(ui.core.sessions[shownAt].path).redo else: e.redoText),
     edited: not e.isEmpty, editedName: (if shownAt >= 0: ui.core.sessions[shownAt].name
@@ -134,7 +134,6 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     archiveShown: ui.refs.shown,
     compareShown: ui.core.compareOpen, firstBreaksOn: ui.core.breaksOn(MainPanel),
     templateOnlyOn: ui.core.templateView(ui.core.findPanel(MainPanel)).on,
-    idleDraw: ui.core.settings.idleDraw,
     templateAvailable: ui.core.templateView(ui.core.findPanel(MainPanel)).available,
     outputReady: ui.core.fileList.folder.len > 0,
     outputWhy: if ui.core.fileList.folder.len > 0: "" else: OutputNeedFolder,
@@ -143,7 +142,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     backupBusy: ui.core.backupRunning,
     importBusy: ui.core.importRunning,
     folderCopyWhy: ui.core.folderCopyWhy)
-  let menu = drawMainMenu(menuInput, ui.marks)
+  let menu = ui.drawMenuBar(menuInput)
   if menu.projectMenu: ui.core.refreshFolderCopy()
   if menu.newPlot:
     ui.core.apply Command(kind: ckOpenPlot, plotOf: MainPanel, plotView: menu.newPlotView)
@@ -158,10 +157,6 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   if menu.projectDatabases:
     if ui.projectDbs.shown: ui.projectDbs.shown = false else: ui.projectDbs.open()
   if menu.toggleAgent: ui.toggleAgent()
-  if menu.toggleIdleDraw:
-    var s = ui.core.settings
-    s.idleDraw = not s.idleDraw
-    ui.core.apply Command(kind: ckSettings, settings: s)
   if menu.toggleTrayIcon or menu.toggleTrayMinimize:
     var s = ui.core.settings
     if menu.toggleTrayIcon: s.tray.icon = not s.tray.icon
