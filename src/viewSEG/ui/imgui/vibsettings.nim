@@ -720,7 +720,8 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
   ## the settings wheel and Freeze at the right). Roles opens the roles
   ## table (the one place to reverse a polarity), the wheel the settings, in headed groups for
   ## the file shown, Limits... the limits of the verdict and the window they are judged in.
-  ## What is set here is kept as the project's vibrator QC profile as it is set.
+  ## What is set here is kept as the project's vibrator QC profile as it is set; with
+  ## no project open it holds for the session.
   let planeAt = st.findPlot(w.id)
   let forceNote = st.vibForceNote(planeAt)
   let kind = st.vibSignature(planeAt)
