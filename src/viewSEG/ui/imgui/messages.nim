@@ -29,7 +29,7 @@
 
 import std/[os, strutils, times]
 import imguin/cimgui
-import ../../core/[agentask, geometry, log, settings]
+import ../../core/[agentask, crashlogs, geometry, log, settings]
 import ../../view/[agentwords, theme]
 import focus, icons, marks, menus, style
 from windows import awMessages, beginClosable
@@ -243,6 +243,7 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
     t.roles[rlError]]
   result = LogOutput(view: settings, showTrace: -1, showRecord: -1)
   if beginClosable(awMessages, title.cstring):
+    noteCrashDrawn()
     view.focus.watch()
     marks.markWindow("messages")
     if asks.len > 0: banner(asks[0], asks.len, t, marks, result)

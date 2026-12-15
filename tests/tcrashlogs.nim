@@ -10,8 +10,11 @@
 ## failure lost its explanation. Marking the crash seen by renaming it at start
 ## lost the warning of a start that returned before its window opened.
 ## A failed frame capture wrote to stderr directly, bypassing writeDiagnostic.
+## A newer session log, or a later time in a name, hid a crash the user had
+## not been shown. Seen to fail: with the session log still marking the warning
+## shown, a drawn start did not rename the file and the next start was silent.
 
-import std/[assertions, os, strutils, tempfiles]
+import std/[assertions, os, strutils, tempfiles, times]
 from viewSEG/core/log import sevWarning
 from viewSEG/core/persist import Note
 import viewSEG/core/[crashlogs, filesystem]
@@ -33,16 +36,27 @@ const
 proc failOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foOpen: raise newException(OSError, "read denied")
 
+proc nilRedirect(path: string): CloseCrash {.nimcall.} = nil
+
 proc start(session: string): seq[Note] =
-  ## A start that returns before its window opens: it writes no session log.
-  result = startCrashLog(session, proc (path: string): CloseCrash {.nimcall.} = nil)
+  ## A start that returns before Messages is drawn.
+  result = startCrashLog(session, nilRedirect)
   finishCrashLog()
 
-proc opened(session: string): seq[Note] =
-  ## A start that opened its window: its session log, written after the
-  ## warning was reported, names the newest run from then on.
-  result = start(session)
-  writeFile(session, "The last run ended unexpectedly.\n")
+proc drawn(session: string): seq[Note] =
+  ## A start whose Messages body was drawn, then a normal return.
+  result = startCrashLog(session, nilRedirect)
+  noteCrashDrawn()
+  finishCrashLog()
+
+proc stamp(path: string; age: int) =
+  setLastModificationTime(path, getTime() - initDuration(hours = age))
+
+proc ageCrashes(dir: string) =
+  ## Later writes in this folder are the newest run, not a file stamped ahead.
+  for kind, path in walkDir(dir):
+    if kind == pcFile and path.endsWith(".crash") and not path.endsWith(".seen.crash"):
+      stamp(path, 1)
 
 proc main*() =
   ## Exercises startup on a prepared log folder.
@@ -55,6 +69,8 @@ proc main*() =
   writeFile(empty, "")
   writeFile(full, "failure")
   writeFile(other, "")
+  stamp(full, 2)
+  stamp(empty, 1)
   doAssert start(session).len == 0, "empty last run reported"
   doAssert not fileExists(empty), "empty crash kept"
   doAssert fileExists(full), "lost crash text"
@@ -64,7 +80,8 @@ proc main*() =
     for i in 1..7:
       writeFile(dir / ("viewSEG-20261214-09000" & $i & "-1.crash"), "error")
     writeFile(dir / "viewSEG-20261214-090008-1.log", "normal")
-    doAssert start(session).len == 0, "clean last run reported"
+    let kept = start(session)
+    doAssert kept.len == 1 and "090007" in kept[0].text, "session log hid the crash"
     doAssert not fileExists(dir / "viewSEG-20261214-090002-1.crash"), "sixth crash kept"
     doAssert fileExists(dir / "viewSEG-20261214-090003-1.crash"), "fifth crash removed"
     doAssert fileExists(other), "pruned unrelated file"
@@ -77,16 +94,55 @@ proc main*() =
     doAssert notes.len == 1, "missing warning"
     doAssert notes[0].severity == sevWarning
     let text = notes[0].text
-    doAssert "last run ended unexpectedly" in text and previous & ".crash" in text, text
+    doAssert "earlier run ended unexpectedly" in text and previous & ".crash" in text, text
     doAssert text.endsWith(" — Error: unhandled exception: forced frame failure [ValueError]"),
       "quoted the frame, not the error: " & text
-    doAssert opened(dir / "viewSEG-20261214-100000-14.log").len == 1, "early start lost the warning"
-    doAssert fileExists(previous & ".crash") and readFile(previous & ".crash") == ReleaseException,
-      "crash file changed"
-    doAssert start(session).len == 0, "warning repeated"
+    doAssert drawn(dir / "viewSEG-20261214-100000-14.log").len == 1, "drawn start lost the warning"
+    doAssert not fileExists(previous & ".crash"), "not renamed after Messages drew it"
+    doAssert readFile(previous & ".seen.crash") == ReleaseException, "crash text changed"
+    let again = start(session)
+    if again.len > 0:
+      doAssert previous notin again[0].text, "warning repeated: " & again[0].text
     writeFile(dir / "viewSEG-20261214-100001-13.crash", "out of memory")
     let early = start(session)
     doAssert early.len == 1 and "out of memory" in early[0].text, "lost early crash"
+    doAssert fileExists(dir / "viewSEG-20261214-100001-13.crash"), "renamed before Messages drew it"
+
+  block clockBack:
+    let namedLater = dir / "viewSEG-20990101-010101-1.crash"
+    let ranLater = dir / "viewSEG-20200101-010101-1.crash"
+    writeFile(namedLater, "named later")
+    writeFile(ranLater, "ran later")
+    stamp(namedLater, 2)
+    setLastModificationTime(ranLater, getTime() + initDuration(seconds = 30))
+    writeFile(dir / "viewSEG-20990102-010101-1.log", "later still")
+    let notes = start(session)
+    doAssert notes.len == 1 and ranLater in notes[0].text, $notes
+    doAssert namedLater notin notes[0].text, notes[0].text
+    doAssert fileExists(ranLater), "renamed before Messages drew it"
+
+  block twoEnds:
+    let older = dir / "viewSEG-20261215-010101-1.crash"
+    let newer = dir / "viewSEG-20261215-010102-1.crash"
+    writeFile(older, "first fault")
+    writeFile(newer, "second fault")
+    stamp(older, 1)
+    setLastModificationTime(newer, getTime() + initDuration(seconds = 30))
+    let notes = start(session)
+    doAssert notes.len == 1 and newer in notes[0].text and older notin notes[0].text, $notes
+    doAssert fileExists(older) and fileExists(newer)
+
+  block seenThenEnded:
+    let path = dir / "viewSEG-20261215-020202-1.crash"
+    writeFile(path, "ended outside")
+    setLastModificationTime(path, getTime() + initDuration(seconds = 30))
+    let notes = startCrashLog(session, nilRedirect)
+    doAssert notes.len == 1 and path in notes[0].text, $notes
+    noteCrashDrawn()
+    let again = start(session)
+    doAssert again.len == 1 and path in again[0].text, "a kill after the draw was taken as told"
+    doAssert fileExists(path) and not fileExists(path.changeFileExt(".seen.crash"))
+    ageCrashes(dir)
 
   block inaccessible:
     writeFile(dir / "viewSEG-20261214-100002-13.crash", "unreadable")

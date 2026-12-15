@@ -1,10 +1,10 @@
 ## Crash files beside the session logs. The main thread owns the platform's
 ## fatal error reporting from startup until normal return.
 
-import std/[algorithm, os, strutils]
+import std/[algorithm, os, strutils, times]
 import filesystem
 from log import sevWarning
-from persist import Note, SessionLogPrefix, SessionLogSuffix
+from persist import Note, SessionLogPrefix
 
 const
   KeptCrashes = 5
@@ -16,6 +16,8 @@ type CloseCrash* = proc () {.nimcall, raises: [].}
 var
   crashPath {.threadvar.}: string
   closeCrash {.threadvar.}: CloseCrash
+  reported {.threadvar.}: string ## the crash file this start warned about
+  drawn {.threadvar.}: bool      ## Messages drew its body this start
 
 proc writeDiagnostic*(text: string) {.raises: [].} =
   ## Writes `text` as a line on stderr, after "viewSEG: ", unless this thread
@@ -56,45 +58,71 @@ proc lastWords(path: string): string =
     fs.closeChecked(file, path)
   errorLine(text)
 
+proc modified(path: string): Time =
+  try:
+    fs.getLastModificationTime(path)
+  except OSError:
+    initTime(0, 0)
+
 proc previousRun(dir: string): seq[Note] =
+  ## The newest unrenamed nonempty crash file, by the time it was written,
+  ## not by the time in its name. An empty file of that newest run is removed
+  ## without a warning. Older empty files are removed. Seen files count toward
+  ## the five kept.
   result = @[]
   var crashes: seq[string] = @[]
-  var latest = ""
+  var seen: seq[string] = @[]
+  var newest = ""
+  var newestAt = initTime(0, 0)
   for kind, path in fs.walkDir(dir):
+    if kind != pcFile: continue
     let name = path.extractFilename
-    if kind == pcFile and name.startsWith(SessionLogPrefix):
-      case name.splitFile.ext
-      of SessionLogSuffix:
-        latest = max(latest, path.changeFileExt("crash"))
-      of ".crash":
-        latest = max(latest, path)
-        if fs.getFileSize(path) == 0:
-          discard fs.tryRemoveFile(path)
-        else:
-          crashes.add path
-      else:
-        discard
-  crashes.sort()
-  for i in 0 ..< crashes.len - KeptCrashes:
-    discard fs.tryRemoveFile(crashes[i])
+    if not name.startsWith(SessionLogPrefix): continue
+    if name.endsWith(".seen.crash"):
+      seen.add path
+    elif name.endsWith(".crash"):
+      crashes.add path
+      let at = modified(path)
+      if newest.len == 0 or at > newestAt or (at == newestAt and path > newest):
+        newest = path
+        newestAt = at
+  var keep: seq[string] = @[]
+  for path in crashes:
+    if path == newest: continue
+    if fs.getFileSize(path) == 0: discard fs.tryRemoveFile(path)
+    else: keep.add path
+  for path in seen: keep.add path
+  keep.sort()
+  let reserve = newest.len > 0 and fs.getFileSize(newest) > 0
+  let room = KeptCrashes - (if reserve: 1 else: 0)
+  if keep.len > room:
+    for i in 0 ..< keep.len - room:
+      discard fs.tryRemoveFile(keep[i])
+  if newest.len == 0: return
+  if fs.getFileSize(newest) == 0:
+    discard fs.tryRemoveFile(newest)
+  else:
+    reported = newest
+    result.add (sevWarning, "An earlier run ended unexpectedly. " & newest & " — " &
+      lastWords(newest))
 
-  # The newest run's log or crash file names the last run. A start that opened
-  # its window writes its session log after reporting the warning, so the
-  # warning is said once; a start that returned before has none, and the next
-  # start says it. A failure before the session log has only the crash file.
-  if latest in crashes:
-    result.add (sevWarning, "The last run ended unexpectedly. " & latest & " — " &
-      lastWords(latest))
+proc noteCrashDrawn*() {.raises: [].} =
+  ## Messages drew its body. The warning this start reported, if any, counts
+  ## as told when the run returns normally.
+  drawn = true
 
 proc startCrashLog*(session: string;
     redirect: proc (path: string): CloseCrash {.nimcall.}): seq[Note] =
-  ## Before starting the window, keep the newest five nonempty crash files and
-  ## return a warning when the latest run left one: the newest session log or
-  ## crash file in the folder names that run. The warning is said until a
-  ## start writes its session log `session`, which it does after reporting it.
-  ## Offer this session's crash file to the platform even if a previous file
-  ## could not be read. `redirect` returns a cleanup procedure on success
+  ## Before starting the window, keep the newest five crash files (seen files
+  ## included) and return a warning when the newest unrenamed run left a
+  ## nonempty crash file. The warning stays until Messages has drawn it and
+  ## this run returns normally (`finishCrashLog` renames that file
+  ## `.seen.crash`). A session log does not mark it, and no name's time is
+  ## read. Offer this session's crash file to the platform even if a previous
+  ## file could not be read. `redirect` returns a cleanup procedure on success
   ## and nil when the platform leaves its error reporting unchanged.
+  drawn = false
+  reported = ""
   result = @[]
   let dir = session.parentDir
   try:
@@ -109,10 +137,18 @@ proc startCrashLog*(session: string;
     closeCrash = close
 
 proc finishCrashLog*() =
-  ## Restores error reporting and removes the file after a normal return.
-  ## Never call during exception unwinding.
+  ## Restores error reporting. When Messages drew this start's warning, renames
+  ## the reported file to `.seen.crash`. Removes this run's crash file after a
+  ## normal return. Never call during exception unwinding.
+  if drawn and reported.len > 0:
+    try:
+      fs.moveFile(reported, reported.changeFileExt(".seen.crash"))
+    except OSError, IOError:
+      discard
   if crashPath.len > 0:
     closeCrash()
     closeCrash = nil
     discard fs.tryRemoveFile(crashPath)
     crashPath = ""
+  drawn = false
+  reported = ""
