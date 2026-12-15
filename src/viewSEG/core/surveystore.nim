@@ -219,14 +219,14 @@ func cutAt(text: string; layout: TextLayout): int =
 
 proc eachSpsChunk*(path: string; ctx: JobContext; done: var int64; total: int64;
     onPart: proc (part: SpsFile)) =
-  ## Reads the SPS file `path` a chunk at a time with parseSEG's `parseSps`
+  ## Reads the SPS file `path` a chunk at a time with `readSurvey`
   ## (the first chunk's revision and layout kept for the rest), handing each
   ## chunk's records to `onPart`; `done` of `total` bytes for the job's
   ## progress, which can cancel between chunks (`JobCancelledError`).
   var f: File
   if not fs.open(f, path): raise newException(IOError, "cannot open " & path)
   try:
-    var opts = SpsOptions(keepRaw: false, skipBinary: true)
+    var spec = initCopySpec(path)
     var buf = newString(SpsChunk)
     var carry = ""
     var layout = tlLines
@@ -245,13 +245,12 @@ proc eachSpsChunk*(path: string; ctx: JobContext; done: var int64; total: int64;
       carry = text[cut .. ^1]
       text.setLen cut
       if text.len > 0:
-        let part = parseSps(text, path, opts)
+        let part = spec.readSurvey(text).sps
         if first:
-          (opts.revision, opts.forceLayout, opts.layout) = (part.revision, true, part.layout)
+          spec.afterFirstChunk(part)
           first = false
         onPart(part)
-      if not ctx.progress(done, max(total, done)):
-        raise newException(JobCancelledError, "cancelled")
+      ctx.surveyProgress(done, total)
       if eof: break
   finally:
     close(f)
