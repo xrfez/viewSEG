@@ -30,6 +30,8 @@
 ## With the map-only table still attached, the agent import report contained
 ## the table heading. With the direct import table appended twice, the heading
 ## count was two.
+## Checking immediately after Import missed the map-only report while the worker
+## reread a loaded file or a restored project copy.
 ## With numeric station labels skipped in the short summaries, the direct report
 ## and the map-load warning showed slashes in place of line and point numbers.
 ## With the map-load pointer to Messages restored, the warning still promised
@@ -443,7 +445,9 @@ proc main*() =
               "Missing coordinate report after reopen"
             doAssert (reports[0].report.ballpark, reports[0].report.failed) == (13, 13)
             files[0].path = st.survey.layers[layer].path
+            let serial = st.joinReport.serial
             st.apply Command(kind: ckJoin, joinFiles: files)
+            doAssert st.settle(st.joinReport.serial > serial), st.story
             doAssert st.joinReport.outcome == joMapOnly and not st.importing, st.story
           of "loaded", "loading", "opening":
             let load = if mode == "opening": Command(kind: ckOpen, paths: @[path])
@@ -467,6 +471,7 @@ proc main*() =
             doAssert st.joinReport.serial == serial and not st.importing,
               mode & ": an import ran before it was requested on the loaded map"
             st.apply Command(kind: ckJoin, joinFiles: files)
+            doAssert st.settle(st.joinReport.serial > serial), st.story
             doAssert st.joinReport.outcome == joMapOnly and not st.importing, st.story
             let placed = st.survey.layers[st.layerNamed(path.extractFilename)].placed
             doAssert (placed.ballpark, placed.failed) == (13, 13), st.story
