@@ -1048,6 +1048,7 @@ convention (`guessMap`).
 public name of the new modules (the helpers `cellnumbers` exports only for `core/shotlog`
 itself, such as `parseNum` and `parseWhole`, are not passed on), so importers name what they
 always did, and
+keeps `ShotLog` itself, its edits, round trip, map application and typed rows.
 
 **A shot log's shots** (`core/shotmap`) are a survey layer of their own (`loShotLog`, sources only,
 one point a row with a position, each row found again from its point: `shotRows`). The layer is
