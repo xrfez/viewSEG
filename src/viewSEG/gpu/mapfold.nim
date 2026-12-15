@@ -111,7 +111,7 @@ proc setCells*(g: var FoldGpu; key, cols, rows: int; colours: openArray[uint32])
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GLint(GL_CLAMP_TO_EDGE))
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4)
   glTexImage2D(GL_TEXTURE_2D, 0, GLint(GL_RGBA8), GLsizei(cols), GLsizei(rows), 0, GL_RGBA,
-    GL_UNSIGNED_BYTE, unsafeAddr colours[0])
+    GL_UNSIGNED_BYTE, addr colours[0])
   glBindTexture(GL_TEXTURE_2D, GLuint(lastTex))
   glActiveTexture(GLenum(lastUnit))
   (g.key, g.texCols, g.texRows) = (key, cols, rows)

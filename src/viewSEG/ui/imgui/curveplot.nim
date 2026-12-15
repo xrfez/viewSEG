@@ -264,9 +264,9 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   if p.dense.count > 0 and ui.band.xs.len > 0 and p.curves.len > 0:
     let colour = p.curves[0].colour
     let b = addr ui.band
-    let xs = cast[ptr cdouble](unsafeAddr b.xs[0])
-    let lo = cast[ptr cdouble](unsafeAddr b.lo[0])
-    let hi = cast[ptr cdouble](unsafeAddr b.hi[0])
+    let xs = cast[ptr cdouble](addr b.xs[0])
+    let lo = cast[ptr cdouble](addr b.lo[0])
+    let hi = cast[ptr cdouble](addr b.hi[0])
     let n = cint(b.xs.len)
     # which way it is drawn, for the tests
     marks.markRect(id & (if b.exact: ".samples" else: ".band"), pos,
@@ -294,8 +294,8 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
         ImPlot_HideNextItem(primary == nil or not primary.Show, ImPlot_Cond_Always.cint)
       else:
         primaryLabel = label
-      let xs = cast[ptr cdouble](unsafeAddr cxs[from0])
-      let ys = cast[ptr cdouble](unsafeAddr c.ys[from0])
+      let xs = cast[ptr cdouble](addr cxs[from0])
+      let ys = cast[ptr cdouble](addr c.ys[from0])
       if not turned and not c.shadeTo.isNaN:
         ImPlot_SetNextFillStyle(vec4(c.colour), 0.16)
         ImPlot_PlotShaded_doublePtrdoublePtrInt(label.cstring, xs, ys, cint(n),

@@ -225,7 +225,7 @@ proc usable(w: ArchiveWriter) =
 
 proc emit(w: ArchiveWriter; data: openArray[byte]) =
   if data.len == 0: return
-  if fs.writeBuffer(w.f, w.tmp, unsafeAddr data[0], data.len) != data.len:
+  if fs.writeBuffer(w.f, w.tmp, addr data[0], data.len) != data.len:
     raise newException(IOError, "cannot write to " & w.tmp)
   w.pos += data.len
 
@@ -703,7 +703,7 @@ proc extract*(a: Archive; e: ArchiveEntry; toPath: string; chunkSize = DefaultCh
     made = true
     opened = true
     a.stream(e, chunkSize, progress, proc (data: openArray[byte]) =
-      if data.len > 0 and fs.writeBuffer(f, part, unsafeAddr data[0], data.len) != data.len:
+      if data.len > 0 and fs.writeBuffer(f, part, addr data[0], data.len) != data.len:
         raise newException(IOError, "cannot write to " & part))
     fs.syncChecked(f, part)
     opened = false # closed by the next call, whatever it says

@@ -273,7 +273,7 @@ proc fillReply(r: ptr PlaceReply; outcome: PlacedAs; error: string) =
     r.outcome = ord(outcome)
     let n = min(error.len, r.error.len)
     if n > 0:
-      copyMem(addr r.error[0], unsafeAddr error[0], n)
+      copyMem(addr r.error[0], addr error[0], n)
     r.errorLen = n
     r.done = true
     signal(r.cond)

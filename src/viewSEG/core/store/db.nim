@@ -334,7 +334,7 @@ proc bindBlob*(s: Statement; i: int; v: openArray[byte]) =
   if v.len == 0:
     s.check(sqlite3_bind_zeroblob(s.live, index(i), 0), "bind")
   else:
-    s.check(sqlite3_bind_blob(s.live, index(i), unsafeAddr v[0],
+    s.check(sqlite3_bind_blob(s.live, index(i), addr v[0],
       toCint(v.len, "bind"), SQLITE_TRANSIENT), "bind")
 
 proc bindNull*(s: Statement; i: int) =

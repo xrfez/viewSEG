@@ -299,7 +299,7 @@ proc fastCodes(src: openArray[byte]; rd: var Reader; dst: var openArray[byte]; o
   ## would write, none beyond them.
   if src.len < 8 or dst.len < 258:
     return
-  let sp = cast[ptr UncheckedArray[byte]](unsafeAddr src[0])
+  let sp = cast[ptr UncheckedArray[byte]](addr src[0])
   let dp = cast[ptr UncheckedArray[byte]](addr dst[0])
   let srcStop = src.len - 8
   let dstStop = dst.len - 258

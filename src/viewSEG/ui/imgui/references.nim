@@ -107,7 +107,7 @@ proc setBuf(buf: var string; text: string) =
   buf[n] = '\0'
 
 proc bufText(buf: string): string =
-  if buf.len == 0: "" else: $cast[cstring](unsafeAddr buf[0])
+  if buf.len == 0: "" else: $cast[cstring](addr buf[0])
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or

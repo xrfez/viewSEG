@@ -45,7 +45,7 @@ proc setText(buf: var openArray[char]; text: string) =
   for i in n ..< buf.len: buf[i] = '\0'
 
 proc bufText(buf: openArray[char]): string =
-  $cast[cstring](unsafeAddr buf[0])
+  $cast[cstring](addr buf[0])
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or

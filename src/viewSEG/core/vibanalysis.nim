@@ -940,7 +940,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   for i, r in rows:
     keys[i] = initTraceKeys()
     counts[i] = r.len
-    if r.len > 0: copyMem(addr work[i * cols], unsafeAddr r[0], r.len * sizeof(float32))
+    if r.len > 0: copyMem(addr work[i * cols], addr r[0], r.len * sizeof(float32))
   let scaled = sig.given and at[vsGroundForce] >= 0 and sig.gfToN > 0 and sig.gfToN < Inf
   if scaled:
     # the user's force scale, for the display and the verdict: the samples in memory stay

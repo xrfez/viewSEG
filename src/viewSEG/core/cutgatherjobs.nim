@@ -935,9 +935,9 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       let correlatedOver = if correlating and opts.standard == csSegy:
           @[headerOverride("trace.correlated", CorrelatedYes)]
         else: @[]
-      var cutter = CutterJob(pipe: pipe, file: file, source: source, plan: unsafeAddr plan,
-        shots: unsafeAddr held, opts: unsafeAddr opts, numbers: unsafeAddr numbered.numbers,
-        rows: unsafeAddr rows, written: addr written, vendors: unsafeAddr vendors,
+      var cutter = CutterJob(pipe: pipe, file: file, source: source, plan: addr plan,
+        shots: addr held, opts: addr opts, numbers: addr numbered.numbers,
+        rows: addr rows, written: addr written, vendors: addr vendors,
         report: addr sliceReport, carry: carry, startField: clock.fromHeaders,
         sweep: (if correlating: addr sweep else: nil), sweepDtMs: sweepDtMs, dtMs: dtMs,
         listen: listen)

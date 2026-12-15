@@ -99,7 +99,7 @@ proc setSourceFolder*(ui: var CutUi; folder: string) =
   ui.haveRan = false
 
 proc nameText(ui: CutUi): string =
-  $cast[cstring](unsafeAddr ui.nameBuf[0])
+  $cast[cstring](addr ui.nameBuf[0])
 
 proc setName(ui: var CutUi; name: string) =
   zeroMem(addr ui.nameBuf[0], ui.nameBuf.len)

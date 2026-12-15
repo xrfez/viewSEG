@@ -526,12 +526,12 @@ proc columnMeasurement(stmt: Statement): Measurement =
   result.weak = stmt.columnInt(12) != 0
 
 proc rowBytes(row: JobCountRow): array[sizeof(JobCountRow), byte] =
-  copyMem(addr result[0], unsafeAddr row, sizeof(row))
+  copyMem(addr result[0], addr row, sizeof(row))
 
 proc rowFrom(bytes: openArray[byte]): JobCountRow =
   if bytes.len != sizeof(result):
     raise newException(StoreError, "a spilled job row has the wrong size")
-  if bytes.len > 0: copyMem(addr result, unsafeAddr bytes[0], sizeof(result))
+  if bytes.len > 0: copyMem(addr result, addr bytes[0], sizeof(result))
 
 proc startSpill(dir: string): RowSpill =
   var db = openScratch(dir, "jobrows")

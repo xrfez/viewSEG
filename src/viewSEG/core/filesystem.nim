@@ -594,7 +594,7 @@ proc writeTextTemporary*(_: FileSystem; path, text: string): string {.
   var done = false
   try:
     try:
-      if text.len > 0 and fs.writeBuffer(f, result, unsafeAddr text[0], text.len) != text.len:
+      if text.len > 0 and fs.writeBuffer(f, result, addr text[0], text.len) != text.len:
         raise newException(IOError, notTaken(result))
       fs.syncChecked(f, result)
       opened = false # closed by the next call, whatever it says

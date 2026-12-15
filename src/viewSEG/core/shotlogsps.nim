@@ -382,7 +382,7 @@ proc writeBeside*(path, text: string; replace: bool): string {.raises: [].} =
       return "cannot write " & path
     try:
       if text.len > 0 and
-          fs.writeBuffer(f, tmp, unsafeAddr text[0], text.len) != text.len:
+          fs.writeBuffer(f, tmp, addr text[0], text.len) != text.len:
         raise newException(IOError, "the disk did not take " & path)
       flushFile(f)
     finally:

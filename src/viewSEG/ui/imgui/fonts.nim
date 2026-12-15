@@ -71,7 +71,7 @@ proc addFace(atlas: ptr ImFontAtlas; data: string; mergeInto: ptr ImFont): ptr I
   ## Adds `data` (a checked font file) to the atlas, as a new face or merged
   ## into `mergeInto`; nil if ImGui rejects it. ImGui owns the copy it is given.
   let buf = igMemAlloc(data.len.csize_t)
-  copyMem(buf, unsafeAddr data[0], data.len)
+  copyMem(buf, addr data[0], data.len)
   let cfg = ImFontConfig_ImFontConfig()
   cfg.FontDataOwnedByAtlas = true
   cfg.MergeMode = not mergeInto.isNil

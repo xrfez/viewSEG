@@ -304,7 +304,7 @@ proc tickedBytes(ui: OutputUi): int64 =
     if ui.ticks.getOrDefault(f.relative, false): result += f.size
 
 func filterOf(ui: OutputUi): string =
-  $cast[cstring](unsafeAddr ui.filterBuf[0])
+  $cast[cstring](addr ui.filterBuf[0])
 
 func nameMatches(rel, filt: string): bool =
   filt.len == 0 or leaf(rel).toLowerAscii.contains(filt.toLowerAscii)
@@ -355,11 +355,11 @@ proc refuseWork(source, dest: string; note: ptr RefuseNoteObj; gen: int): JobWor
 
 proc bufText(buf: openArray[char]): string =
   if buf.len == 0 or buf[0] == '\0': return ""
-  $cast[cstring](unsafeAddr buf[0])
+  $cast[cstring](addr buf[0])
 
 proc setBuf(buf: var openArray[char]; text: string) =
   let n = min(text.len, buf.high)
-  if n > 0: copyMem(addr buf[0], unsafeAddr text[0], n)
+  if n > 0: copyMem(addr buf[0], addr text[0], n)
   for i in n ..< buf.len: buf[i] = '\0'
 
 proc importWork(path: string; note: ptr ImportNoteObj; gen: int): JobWork {.jobMaker.} =

@@ -117,7 +117,7 @@ proc writeCsv(path, text: string) =
     raise newException(IOError, "cannot write " & tmp)
   try:
     if text.len > 0 and
-        fs.writeBuffer(f, tmp, unsafeAddr text[0], text.len) != text.len:
+        fs.writeBuffer(f, tmp, addr text[0], text.len) != text.len:
       raise newException(IOError, "the disk did not take " & tmp)
     flushFile(f)
   finally:

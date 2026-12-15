@@ -102,7 +102,7 @@ proc emit(w: var Writer; data: string) =
   if data.len == 0: return
   w.h.update data
   w.bytes += data.len
-  if fs.writeBuffer(w.f, w.path, unsafeAddr data[0], data.len) != data.len:
+  if fs.writeBuffer(w.f, w.path, addr data[0], data.len) != data.len:
     raise newException(IOError, "the disk did not take " & w.path.extractFilename &
       " (is it full?)")
 

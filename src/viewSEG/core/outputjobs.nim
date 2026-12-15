@@ -578,7 +578,7 @@ proc writePart(path: string; bytes: openArray[byte]) =
   if not fs.open(f, path, fmWrite):
     raise newException(IOError, extractFilename(path) & " cannot be written.")
   try:
-    if bytes.len > 0 and fs.writeBuffer(f, path, unsafeAddr bytes[0], bytes.len) != bytes.len:
+    if bytes.len > 0 and fs.writeBuffer(f, path, addr bytes[0], bytes.len) != bytes.len:
       raise newException(IOError, extractFilename(path) & " was not written whole.")
   finally:
     close(f)

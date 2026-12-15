@@ -127,13 +127,13 @@ proc upload*(t: Tile; maxSize: int; slots: array[256, uint8]; useSlots: bool): T
     glPixelStorei(GL_UNPACK_ROW_LENGTH, GLint(t.columns))
     result.data.add newTexture()
     glTexImage2D(GL_TEXTURE_2D, 0, GLint(GL_R32F), GLsizei(b.cols), GLsizei(b.rows), 0,
-      GL_RED, GL_FLOAT, unsafeAddr t.data[b.row * t.columns + b.col])
+      GL_RED, GL_FLOAT, addr t.data[b.row * t.columns + b.col])
     result.bytes += b.rows * b.cols * sizeof(float32)
     if envelope:
       glPixelStorei(GL_UNPACK_ROW_LENGTH, GLint(2 * t.columns))
       result.envelope.add newTexture()
       glTexImage2D(GL_TEXTURE_2D, 0, GLint(GL_R32F), GLsizei(2 * b.cols), GLsizei(b.rows), 0,
-        GL_RED, GL_FLOAT, unsafeAddr t.envelope[2 * (b.row * t.columns + b.col)])
+        GL_RED, GL_FLOAT, addr t.envelope[2 * (b.row * t.columns + b.col)])
       result.bytes += 2 * b.rows * b.cols * sizeof(float32)
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0)
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1)

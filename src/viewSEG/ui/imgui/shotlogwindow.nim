@@ -133,7 +133,7 @@ proc setText(buf: var openArray[char]; text: string) =
   for i in n ..< buf.len: buf[i] = '\0'
 
 proc bufText(buf: openArray[char]): string =
-  $cast[cstring](unsafeAddr buf[0])
+  $cast[cstring](addr buf[0])
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
@@ -324,7 +324,7 @@ proc beginEdit(ui: var ShotLogUi; row, col: int; text: string) =
 
 proc editText(ui: ShotLogUi): string =
   if ui.editBuf.len == 0: ""
-  else: $cast[cstring](unsafeAddr ui.editBuf[0])
+  else: $cast[cstring](addr ui.editBuf[0])
 
 proc selectEditedCell(data: ptr ImGuiInputTextCallbackData): cint {.cdecl, raises: [].} =
   ## A multiline box ignores AutoSelectAll. Select the cell once, as it is focused.
