@@ -18,7 +18,6 @@
 ## `ckClosePlot` when one is closed.
 
 import std/[math, sets, strutils, tables]
-from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 import ../../core/[colourmaps, explain, geometry, plotcursor, plotoptions, state, units,
   vibprofile]
@@ -26,6 +25,8 @@ import ../../view/[analysisview, axisfit, curveplot, theme, vibfolderwords]
 import chrome, curveplot as curves, explainmenu, fittext, overflow, icons, marks, placement,
     spectrumwindow,
   style
+import plotoutput
+export markName, PlotFreeze, PlotWindowsOutput
 
 const
   CorrelationWidth = 900'f32    ## a correlation of several traces: room for its table's columns
@@ -72,10 +73,6 @@ type
       ## the weights per vibrator, of the file list and so one for every window: keyed by its
       ## revision (bumped on every change of an entry or of the pairs) and sizes
 
-  PlotWindowsOutput* = object
-    commands*: seq[Command]
-    notes*: seq[string]   ## a value the boxes refused, in the unit the user typed
-    openReferences*: bool ## the References button was pressed
 
 const PeakFromMassesTip = "Judged on GF from M and B: the peak force formed from the masses " &
   "and the accelerations can read lower than the vibrator's own peak force figure (about " &
@@ -86,12 +83,6 @@ var forcedVibratorSize*: (float32, float32) = (0'f32, 0'f32)
   ## tests: a vibrator window is held at this size (points), as a dock pane would hold it;
   ## 0: the window keeps its own
 
-proc tip(text: string) =
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igTextUnformatted(text.cstring, nil)
-    igEndTooltip()
-
 const ResetTip = "Back to the built-in options for this kind of plot. They are then what a " &
   "new window of this kind opens with"
 
@@ -101,29 +92,6 @@ const PhaseAgainstTips = [
     "References",
   paSelf: "The trace's own instantaneous phase: it turns once per cycle, so it only shows " &
     "the frequency"]
-
-const PlotFreeze* = "keep these traces while the plot moves on"
-  ## The Freeze pin's sentence. The pin's tooltip is that, after "Freeze: ".
-
-proc follow(line: ControlLine; width: float32) =
-  ## The next control of `width` on this line when it fits before the Freeze
-  ## pin (or the window's right, once the line has wrapped), else the next.
-  if line.fitsBefore(width, igGetStyle().ItemSpacing.x):
-    igSameLine(0, -1)
-
-proc textBoxWidth(text: string; box: float32): float32 =
-  igCalcTextSize(text, nil, false, -1).x + igGetStyle().ItemSpacing.x + box
-
-proc checkWidth(label: string): float32 =
-  igGetFrameHeight() + igGetStyle().ItemInnerSpacing.x +
-    igCalcTextSize(label.cstring, nil, false, -1).x
-
-proc buttonWidth(text: string): float32 =
-  igCalcTextSize(text, nil, false, -1).x + 2 * igGetStyle().FramePadding.x
-
-func markName*(w: AnalysisWindow): string =
-  ## The window's mark (and screenshot target): "new plot 2".
-  "new plot " & $w.id
 
 func windowTitle*(w: AnalysisWindow): string =
   ## Its ImGui title: its name, then its identity, which a layout keeps.
@@ -143,45 +111,6 @@ proc keysNow(focused: bool): Keys =
   Keys(left: held(ImGui_Key_LeftArrow), right: held(ImGui_Key_RightArrow),
     up: held(ImGui_Key_UpArrow), down: held(ImGui_Key_DownArrow), home: once(ImGui_Key_Home),
     ending: once(ImGui_Key_End), escape: once(ImGui_Key_Escape))
-
-proc fitBoxWidth(text: cstring; width: float32): float32 =
-  ## The width of a number box: `width` at least, more when `text` needs it (a long number is
-  ## never cut off), up to the room left on the line.
-  let fit = round(igCalcTextSize(text, nil, false, -1).x + 2 * igGetStyle().FramePadding.x + 2)
-  min(max(width, fit), max(width, igGetContentRegionAvail().x))
-
-proc numberBox(id: string; value: float64; width: float32; typed: var float64): bool =
-  ## A box for a number: true once the user has finished typing into it.
-  var v = cdouble(value)
-  igSetNextItemWidth(fitBoxWidth(sensible(value).cstring, width))
-  discard igInputDouble(id.cstring, addr v, 0, 0, "%.9g", 0)
-  typed = float64(v)
-  igIsItemDeactivatedAfterEdit()
-
-type HeldBox = object
-  text: array[64, char]
-  active: bool ## the box had the keyboard last frame: its text is the user's
-
-var heldBoxes: Table[string, HeldBox]
-  ## A limit box's text while it is being edited. Refilling from the stored
-  ## value every frame wipes a number the user has not finished.
-
-proc limitBox(id: string; value: float64; width: float32; typed: var float64): bool =
-  ## A box for a limit, empty when it has none (NaN): true once the user
-  ## has finished typing into it; nothing typed (or not a number) is none.
-  if id notin heldBoxes: heldBoxes[id] = HeldBox()
-  if not heldBoxes[id].active:
-    zeroMem(addr heldBoxes[id].text[0], heldBoxes[id].text.len)
-    let text = if value.isNaN: "" else: sensible(value)
-    for i, c in text:
-      if i < heldBoxes[id].text.high: heldBoxes[id].text[i] = c
-  igSetNextItemWidth(fitBoxWidth(cast[cstring](addr heldBoxes[id].text[0]), width))
-  discard igInputText(id.cstring, cast[cstring](addr heldBoxes[id].text[0]),
-    csize_t(heldBoxes[id].text.len), ImGui_InputTextFlags_CharsScientific.cint, nil, nil)
-  heldBoxes[id].active = igIsItemActive()
-  let got = $cast[cstring](addr heldBoxes[id].text[0])
-  typed = try: toFloatGuarded(got.strip) except ValueError: NaN
-  igIsItemDeactivatedAfterEdit()
 
 proc drawReset(line: ControlLine; w: AnalysisWindow; name: string; marks: var Marks;
     p: var AnalysisParams; changed: var bool; signature = false) =
@@ -226,29 +155,6 @@ proc cachedWeightFindings(ui: var PlotWindowsUi; st: AppState): FleetWeights =
       ui.weights.entries != list.entries.len:
     ui.weights = (list.revision, list.pairs.len, list.entries.len, st.vibWeightFindings())
   ui.weights.found
-
-proc placePopover(left, top: float32; size: ImVec2_c) =
-  ## A popover's place: its left edge at `left`, its top at `top`, moved as far as needed to
-  ## stay inside the main window (past its edge it would be a window of the desktop's own),
-  ## and never larger than it.
-  let vp = igGetMainViewport()
-  let x = max(vp.WorkPos.x, min(left, vp.WorkPos.x + vp.WorkSize.x - size.x))
-  let y = max(vp.WorkPos.y, min(top, vp.WorkPos.y + vp.WorkSize.y - size.y))
-  igSetNextWindowPos(ImVec2_c(x: x, y: y), ImGui_Cond_Always.cint, ImVec2_c(x: 0, y: 0))
-  igSetNextWindowSizeConstraints(ImVec2_c(x: 0, y: 0), vp.WorkSize, nil, nil)
-
-proc group(title, name: string; marks: var Marks) =
-  ## A headed group of the settings wheel, marked `name`.group `title`.
-  igSeparatorText(title.cstring)
-  marks.mark(name & ".group " & title)
-
-proc wrapped(text: string; t: Theme; em = 30'f32; colour = rlTextDim) =
-  ## A paragraph of `em` font sizes' width in the muted (or another role's) colour.
-  igPushTextWrapPos(igGetCursorPos().x + em * igGetFontSize())
-  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[colour]))
-  igTextUnformatted(text.cstring, nil)
-  igPopStyleColor(1)
-  igPopTextWrapPos()
 
 func broken(text: string; cols = 70): string =
   ## `text` with a line break at a space near every `cols` characters, for a tooltip (which

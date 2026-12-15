@@ -535,6 +535,11 @@ draws all of them with `drawPopups`. The gear popover (its Look, Traces and Scal
 display header's fields, which the header's menu draws too) is `ui/imgui/plotgear`, with a
 state of its own (`PlotGearUi`); `tracestrip` opens and places it.
 
+The analysis windows (New plot) are `ui/imgui/plotwindows`. What one asks its caller for
+(`PlotWindowsOutput`), the Freeze sentence, a window's mark, and the number boxes, limit
+boxes and popover placement the windows share, live in `ui/imgui/plotoutput`. `plotwindows`
+re-exports `PlotWindowsOutput`, `PlotFreeze` and `markName`.
+
 ## Signature files
 
 A vibrator controller's `.dat` and `.vib` signature files open like any file (File > Open, the
