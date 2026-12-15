@@ -94,16 +94,17 @@ do, viewSEG opens `viewSEG-<start time>-<process id>.crash` beside the matching
 session log in `%LOCALAPPDATA%\viewSEG\logs` (the program's own `logs` folder in
 portable mode). `viewSEG --paths` shows the folder. A standard error stream given
 at start (a console, or one redirected to a file or a pipe) is left alone: the
-errors go there and no crash file is made. A console build keeps its standard
-error too.
+errors, and a fault's line (below), go there and no crash file is made. A
+console build keeps its standard error too.
 
 The file starts empty. viewSEG writes it through a handle of its own, not through
 the C runtime's standard error, which cannot be reopened in a process started
 without one. The runtime's error writer puts there an unhandled exception or
 Defect on any thread and a fault it catches (`SIGSEGV: Illegal storage access`);
 a failure to allocate memory writes `out of memory`. viewSEG's own diagnostics,
-all written on the main thread, are left out while the file is open. A fault that
-bypasses the runtime can leave it empty. A normal exit removes the file.
+all written on the main thread, are left out while the file is open. A fault
+the runtime does not see (on a worker thread) leaves the fault's line alone. A
+normal exit removes the file.
 At startup viewSEG takes the newest crash file by when it was written, not by the
 time in its name and not by a session log. It keeps five, counting files already
 renamed `.seen.crash`. Empty files older than the newest crash file are removed with no line.
@@ -112,8 +113,10 @@ If the newest nonempty file has not been renamed, **Messages** says that an
 earlier run ended unexpectedly. The warning quotes the line that names the error,
 read from the last 4096 bytes of the file: the runtime writes the frames first and
 the error last. It is the line starting `Error:`, else the signal line
-(`SIGSEGV: ...`) or `out of memory`, else the last line that is not blank. The
-warning also gives the path of the file. Open it for the frames. It counts as told
+(`SIGSEGV: ...`) or `out of memory`. A fault's line (`Fault: ...`, below; looked
+for in the file's first 512 bytes too) comes before it, joined by ` — `. With
+neither, it is the last line that is not blank. The warning also gives the path
+of the file. Open it for the frames. It counts as told
 only when the row that holds it is visible inside the list: a Messages filter that
 hides warnings, a row scrolled out of view (including one the list submits only
 to measure its height) or a closed window does not count. On that run's normal
@@ -124,6 +127,74 @@ shown) leaves the file, and the next start says it again.
 If the newest crash file is empty, Messages says once, as well, that the last run
 ended without a message, and the file is then removed. An older nonempty file is
 still named in its own line.
+
+#### A fault's line (`platform/faultline`)
+
+When a fault ends the program on Windows, viewSEG first writes one line about
+it where Nim's last words go (the crash file, or the standard error given at
+start), on the faulting thread, and then hands the fault on: Nim's own report
+and Windows' error reporting run as before. A fault here is a structured
+exception nobody handles, on any thread (an invalid memory access, an in-page
+error, a stack overflow, an illegal instruction, an arithmetic fault), or an
+`abort` or a raised signal, as a C library does. For example:
+
+```
+Fault: access violation writing address 0x0000000000000000 (exception 0xC0000005) at 0x00007FF6A1B21234, image base 0x00007FF6A1B20000, worker thread 4321
+```
+
+It gives the exception in words with its code (for an invalid access or an
+in-page error also whether it read, wrote or executed, and where; for an
+in-page error the status too), the address of the faulting instruction, the
+address the program was loaded at (the image base), whether the main thread
+or a worker faulted, and that thread's id. An in-page error means a file read
+through memory could not be read: its drive went away or failed. An abort or a
+raised signal names the signal instead and has no address. Nim writes its own
+line after it for a fault on the main thread (`SIGSEGV: Illegal storage
+access.`); for a worker thread's fault the line is all there is.
+
+Nothing is written while the program runs normally; no thread is made and no
+library loaded for it. The line is formatted in a buffer set aside at start
+and written with one call to the handle opened at start, because the program
+is broken at that moment (the faulting thread may hold the memory allocator's
+or the loader's lock, or have almost no stack left). Only the first fault
+writes: a second one, on another thread or inside the first's handling, writes
+nothing, so lines never mix. A fault while the run is returning normally and
+the crash file is being closed keeps the file and its line. A fault after the
+file was closed and removed (a job still running as the program ends) leaves
+no line. The line does not give the callers or the other threads: a crash dump
+would, and is deferred until it is proved on real Windows not to hang (D593).
+It was checked under wine only (`tests/tcrashfile.nim`).
+
+At the next start the warning in Messages quotes this line, and Nim's line
+after it when there is one.
+
+#### From the address to a place in the program
+
+Windows loads viewSEG at a different address each start, so the faulting
+address alone names nothing; the image base in the line undoes that. Subtract
+it: `0x00007FF6A1B21234 - 0x00007FF6A1B20000 = 0x1234` is the place in the
+program (its relative address). The executable's own preferred base is
+`0x140000000` (`objdump -p viewSEG.exe`, `ImageBase`), so in the build's own
+terms the place is `0x140000000 + 0x1234 = 0x140001234`. With the program
+database of that very build beside the executable:
+
+```
+llvm-symbolizer --obj=viewSEG.exe 0x140001234
+```
+
+prints the C function and the line of the generated C file. A function is
+named after the Nim procedure and its module (`nilStore_u0__tcrashfile` is
+`nilStore` in `tcrashfile.nim`). This was checked with llvm-symbolizer 14 on a
+cross-built test executable and its program database moved to another folder.
+A program database from another build names the wrong functions.
+
+What the Windows builds keep today: `nim winRelease` (zig's linker) writes
+`bin/viewSEG.pdb` beside `bin/viewSEG.exe`, with the function names and the
+generated C's line numbers. `nim package` copies only the executable into the
+release folder and the CI uploads only the zip, so the program database of a
+released build is kept nowhere and an address from a release cannot be named.
+Needed, not built: keep `viewSEG.pdb` with each released `viewSEG.exe` (beside
+the zip in the CI's uploads, or with the release, not in the zip users get).
 
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
 Messages entries throughout the run. The disk thread flushes each batch.
