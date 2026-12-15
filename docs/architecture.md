@@ -149,10 +149,14 @@ imports no other read. Three writers the survey's join shares with code that sta
 `core/state` are in `base` too: `followMap` (the map's limits follow the survey and the
 underlays that are drawn), `enqueueMoves` (an open file queued to take the project's station
 moves) and `putMoveBases` (the receiver fields a station move replaced, remembered for an
-open file). Its templates `change` and
-`commitKept` expand in `core/state`. `core/state` passes on `report`,
-`holdGeometry` and `holdRef`, and no other name of the module: the show group and those
-three writers were private to `core/state`. `report` is called by
+open file). The close cluster is in `base` too: `closeSession` (takes an open file out of
+every view, cancels the jobs that use it and queues its close), `dropMoveBases` (the receiver
+fields remembered for it), `choose` (the file the main panel shows), `watchOpen` (tells the
+folder's watch which files are open) and `folderWatch` (the watch, started when first needed).
+Its templates `change` and `commitKept` expand in `core/state`. `core/state` passes on
+`report`, `holdGeometry` and `holdRef`, and no other name of the module: the show group, those
+three writers and the close cluster were private to `core/state`; it keeps a private
+`folderWatch` of its own that calls the one in `base`. `report` is called by
 window and agent code (`ui/imgui/app`, `ui/imgui/lookstate`, `ui/imgui/crschooser`,
 `remote/control`) and by `core/agentask`. `holdGeometry` is called by `core/qualityjobs`
 and by tests, through `core/state`. `holdRef` is called by `ui/imgui/vibfolderwindow` and

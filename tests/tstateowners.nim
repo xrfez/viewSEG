@@ -155,7 +155,7 @@ const
   AllowedIncludes = [("core/state.nim", "core/stateplots.nim")]
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
-    ("shutdown", 107), ("requestView", 102), ("closeSession", 99),
+    ("shutdown", 107), ("requestView", 102),
     ("followInspect", 184), ("openSpectrum", 68), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
     ("carryOver", 70), ("startCorrelate", 63), ("adoptOpened", 142),
@@ -178,6 +178,7 @@ const
   FlowLong = [
     ("core/flows/base.nim", "newSource", 64),
     ("core/flows/base.nim", "show", 79),
+    ("core/flows/base.nim", "closeSession", 99),
     ("core/flows/survey.nim", "takeSurvey", 137),
     ("core/flows/survey.nim", "finishImport", 76),
     ("core/flows/survey.nim", "startJoin", 102),

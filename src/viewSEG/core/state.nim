@@ -318,8 +318,10 @@ export isMadePath
 # job) and `holdRef` (ui/imgui/vibfolderwindow, ui/imgui/outputwindow, core/qualityjobs,
 # core/reportrun and the tests that pin a job's sink). `export base` would pass the whole module on too. The show
 # group (show, newSource, followAux, reader, templatePending) is not passed on: each was
-# private to this module.
-import flows/base
+# private to this module, as are the close cluster (closeSession, dropMoveBases, choose,
+# watchOpen) and folderWatch, which the private forward below names.
+import flows/base except folderWatch
+from flows/base import nil
 export base.report, base.holdGeometry, base.holdRef
 # The survey's load side and its join, by an alias: `survey` and `reads/survey` have its name.
 # No name of it is passed on: each was private to this module, so no window, agent or view
@@ -453,9 +455,10 @@ const SaveDelay* = initDuration(seconds = 1)
   ## settings are saved this long after their last change (and at shutdown)
 
 proc folderWatch(state: var AppState): lent FolderWatch =
-  ## The folder's watch, started when first needed.
-  if state.watch.isNil: state.watch = newFolderWatch(state.inbox.poster, state.watchEvery)
-  state.watch
+  ## The folder's watch, started when first needed (the module's own name for
+  ## the one in `flows/base`, which tests that import this module with `{.all.}`
+  ## call).
+  base.folderWatch(state)
 
 proc logTo*(state: var AppState; dir: string) =
   ## From now on, writes the log to a new file in `dir`, this run's session
@@ -2205,9 +2208,6 @@ proc mailbox(state: AppState): Poster =
 # ---------------------------------------------------------------- helpers --
 
 
-proc dropMoveBases(state: var AppState; id: SessionId)
-
-
 func traceReversed(state: AppState; s: Session; t: int): bool =
   ## Whether trace `t` of `s` is reversed as the plot shows it: `reversedOwnOrRule`
   ## against reverse-all (`effectivelyReversed`'s rule).
@@ -2459,128 +2459,11 @@ proc settleGain(state: var AppState; k: int; by: CommandOrigin) =
         inc p.revision
   else: discard
 
-proc choose(state: var AppState; path: string) =
-  ## Marks `path` as the file the main panel shows (or is opening).
-  if state.files.chosen != path:
-    state.files.chosen = path
-    inc state.files.revision
-
 proc chooseShown(state: var AppState) =
   ## Marks the file the main panel shows as chosen again (an open for it
   ## failed or was cancelled).
   let i = state.shownFile(state.findPanel(MainPanel))
   state.choose(if i >= 0: state.sessions[i].diskPath else: "")
-
-proc watchOpen(state: var AppState) =
-  ## Tells the folder's watch which files are open now, or are to be shown
-  ## again once they stop changing.
-  var paths: seq[string]
-  for s in state.sessions:
-    let p = s.diskPath
-    if not s.gathered and p notin paths: paths.add p # (a gather is no file in a folder)
-  for r in state.reopens:
-    if r.path notin paths: paths.add r.path
-  if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths)
-
-proc closeSession(state: var AppState; i: int; quiet = false; keepLayers = false) =
-  ## Takes open file `i` out of every view at once, cancels the jobs that use
-  ## it, and closes it once none does (after its close job, on this thread);
-  ## `quiet` logs nothing when it is closed. With `keepLayers`, the panels
-  ## that showed it keep their layers (display, order, view) for the file
-  ## to be shown again, opened anew; they show nothing meanwhile.
-  var s = move state.sessions[i]
-  state.sessions.delete(i)
-  if s.gathered: # (its edits are its files', shown while it is open)
-    state.gatherSources.drop(s.path)
-    state.gatherEdits.drop(s.path)
-    state.edits.del state.keyOf(s.path)
-  state.dropMoveBases(s.id)
-  state.ownHeaders.keepItIf(it.session != s.id)
-  state.moveQueue.keepItIf(it != s.id)
-  state.leapQueue.keepItIf(it != s.id)
-  for job in state.jobs.list:
-    if job.state in {jsQueued, jsRunning} and
-        (s.path in job.spec.reads or s.path in job.spec.exclusive):
-      # A file changing on disk is let go of to be shown again. The reopen
-      # the user asked for is that showing: cancelling it and then attaching
-      # to the cancelled open would leave the file closed.
-      var kept = false
-      if keepLayers:
-        for o in state.opening:
-          if o.job == job.id and o.reopened and not o.unwanted: kept = true
-      if not kept:
-        if not state.correlate.isNil and state.correlate.job == job.id:
-          state.correlateRetired.add state.correlate
-          state.correlate = nil
-        discard state.jobs.cancel(job.id)
-  state.selection.forget(s.id, s.traceIds)
-  if not state.inspector.isNil: state.inspector.dropSession(int(s.id))
-  # the pilots taken from this file's records: the dialog's preview, and the windows of
-  # references (their reads were cancelled with the file's jobs; a late answer is dropped)
-  if state.pilotShown.key.startsWith(s.path & "|"):
-    inc state.pilotShown.gen
-    state.pilotShown = PilotPreview(key: "none", problem: NoFilePilot, gen: state.pilotShown.gen)
-  for w in state.refViews.mitems:
-    if w.pilot.trace > 0 and w.pilotTrace >= 0 and w.pilotTrace in s:
-      w = RefView(id: w.id, refId: w.refId, name: w.name, pilot: w.pilot, pilotTrace: -1,
-        note: NoFilePilot, noFile: true, revision: w.revision + 1)
-  # the analysis windows of the file: what is being worked out for them stops,
-  # and a window waiting for it says why and waits for nothing
-  for k in 0 ..< state.plots.len:
-    template pw: untyped = state.plots[k]
-    let ofFile = pw.traces.len > 0 and pw.traces[0] in s
-    if ofFile:
-      if not state.analysisReader.isNil: state.analysisReader.cancel(pw.id)
-      if not pw.frozen and pw.pilotKey.len > 0:
-        # taken against a pilot of this file's records: nothing of it is kept, and
-        # the window says there is no file (a frozen one keeps what it showed)
-        inc state.plotGen
-        pw.asked = state.plotGen
-        pw.result = AnalysisResult(view: pw.view, gen: state.plotGen, id: pw.id,
-          problem: NoFilePilot)
-        pw.pilotKey = ""
-        pw.since = state.plotGen
-        inc pw.revision
-      if pw.waiting:
-        pw.waiting = false
-        # A window that already has numbers keeps them (a frozen one, as a
-        # frozen spectrum window does). One still waiting for its first
-        # answer says why.
-        if pw.result.gen == 0:
-          pw.result.problem = "its file was closed"
-        inc pw.revision
-  for k in 0 ..< state.spectra.len:
-    template sw: untyped = state.spectra[k]
-    if sw.traces.len > 0 and sw.traces[0] in s:
-      if not state.spectrumReader.isNil: state.spectrumReader.cancel(sw.id)
-      if sw.waiting:
-        sw.waiting = false
-        if sw.spectrum.raw.len == 0:
-          sw.spectrum.problem = "its file was closed"
-        inc sw.revision
-  let joined = state.joinedOf(s.id)
-  if joined >= 0: state.survey.joins.delete(joined)
-  let positions = state.survey.layers.findTraces(s.id)
-  if positions >= 0: discard state.survey.layers.remove(state.survey.layers.layers[positions].id)
-  for k in 0 ..< state.panels.len:
-    if keepLayers:
-      if state.panels[k].layers.anyIt(it.shows(s.id)): state.newSource(k)
-    else:
-      let before = state.panels[k].layers.len
-      state.panels[k].layers.keepItIf(not it.shows(s.id))
-      if state.panels[k].layers.len != before:
-        state.newSource(k) # the reader lets go of the file, then the close may run
-  # Not cancellable: the file must not be released while a job still reads it.
-  let job = state.jobs.submit(JobSpec(title: "Close " & s.name, lane: jlInteractive,
-    exclusive: @[s.path], cancellable: false), closeWork())
-  if not keepLayers and state.files.chosen == s.diskPath and
-      state.shownFile(state.findPanel(MainPanel)) < 0:
-    state.choose("")
-  # A derived view was never the file the user opened. Deleting by its key
-  # would forget who opened the file on disk.
-  if not keepLayers and not s.derived: state.openedBy.del s.path
-  state.closing.add Pending(job: job, path: s.path, session: s, quiet: quiet)
-  state.watchOpen()
 
 func plotsUse(state: AppState; file: SessionId): bool
 
@@ -5498,10 +5381,6 @@ proc resumeMoveReaders(state: var AppState) =
 
 proc dropUnderlays(state: var AppState)
 proc loadProjectUnderlays(state: var AppState)
-
-proc dropMoveBases(state: var AppState; id: SessionId) =
-  ## Forgets the receiver fields remembered for open file `id`.
-  state.moveBases.keepItIf(it.session != id)
 
 proc drainProjectMoves(state: var AppState) =
   ## The project's survey will not be matched. Every file waiting for that
