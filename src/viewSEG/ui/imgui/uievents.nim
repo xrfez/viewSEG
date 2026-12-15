@@ -71,9 +71,9 @@ proc endRun*(ui: var Ui; why: QuitWhy) =
   ## Ends the run for `why`: one session-log line, flushed before the loop
   ## ends. A second call changes nothing. A stop a test asks for does not
   ## come here, and neither does a run ended from outside.
-  if ui.quitNoted: return
-  ui.quitNoted = true
-  ui.quitWhy = why
+  if ui.quit.noted: return
+  ui.quit.noted = true
+  ui.quit.why = why
   ui.say("Quit asked " & $why)
   ui.core.flushLog()
   ui.running = false
@@ -83,7 +83,7 @@ proc requestQuit*(ui: var Ui; why: QuitWhy) =
   ## Ctrl+C): at once, unless work they ordered is still writing; then the
   ## window comes forward and asks first. A quit from outside (SDL_EVENT_QUIT:
   ## SIGTERM, the system's) does not come here: it ends the run.
-  ui.quitWhy = why
+  ui.quit.why = why
   if ui.core.writingWork.len == 0:
     ui.endRun(why)
   else:

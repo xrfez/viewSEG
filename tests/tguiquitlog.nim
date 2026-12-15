@@ -108,9 +108,9 @@ proc never(f: FrameInfo): bool = false
 proc write(f: FrameInfo; dir: string) =
   discard f.core.jobs.submit(outputBatchSpec(BatchAsk(destRoot: dir / "out")),
     proc (ctx: JobContext) {.gcsafe.} =
-      while true:
-        ctx.checkCancelled()
-        sleep 1)
+    while true:
+      ctx.checkCancelled()
+      sleep 1)
 
 proc quitByClose(dir: string) =
   drive(dir, false, false, @[step("closing the window did not quit",

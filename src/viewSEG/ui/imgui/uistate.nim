@@ -63,6 +63,12 @@ type
     qwProject = "for a project change"
     qwAgent = "by an agent"
 
+  QuitNote* = object
+    ## How this run is ending, once a quit is asked, and whether the session
+    ## log already says so.
+    why*: QuitWhy ## which quit was asked
+    noted*: bool ## the session log already says so
+
   Ui* = object
     ## The frontend's own state between frames.
     window*: ptr SDL_Window           ## the program's main SDL window
@@ -87,8 +93,7 @@ type
     clearSurvey*: ClearSurveyUi       ## Clear survey's confirmation
     clearJobCounts*: ClearJobCountsUi ## Clear job counts' confirmation
     quitAsking*: bool                 ## a quit waits for the answer: work is still writing
-    quitWhy*: QuitWhy                 ## why, once the ask is answered or the quit goes on
-    quitNoted*: bool                  ## the session log already says how this run ended
+    quit*: QuitNote                   ## why, once the ask is answered, and that the log says so
     clearShotLog*: ClearShotLogUi     ## Clear shot log's confirmation
     importDb*: ImportDbUi             ## Import's confirmation
     memory*: MemoryUi                 ## the "File memory" window
