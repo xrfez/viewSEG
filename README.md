@@ -114,6 +114,8 @@ Download the archive for Linux or Windows from the
 It needs a 64-bit PC with AVX2 and OpenGL 3.3. Synthetic sample surveys are in [samples/](samples/), and the
 [quick start](docs/user/QUICKSTART.md) walks through them.
 
+On Windows, a sudden exit can leave a [crash file](docs/windows.md#crash-files) beside the session log.
+
 To build it yourself, see [docs/building.md](docs/building.md).
 
 ## What is coming

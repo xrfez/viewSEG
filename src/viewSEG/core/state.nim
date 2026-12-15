@@ -119,7 +119,7 @@ from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs, nif
 import agentlevels, analysis, analysisreader, breaknorm, closer, compare, comparejobs, components,
   correlatejobs,
-  coordreport, crsdef, crsrows,
+  coordreport, crashlogs, crsdef, crsrows,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
   filelist, filememory, filesystem, firstbreakjobs, firstbreaks, identity, inbox, inspector, jobs,
@@ -475,13 +475,13 @@ proc folderWatch(state: var AppState): lent FolderWatch {.inline.} =
   # call).
   base.folderWatch(state)
 
-proc logTo*(state: var AppState; dir: string) =
+proc logTo*(state: var AppState; dir: string; path = sessionLogPath(dir)) =
   ## From now on, writes the log to a new file in `dir`, this run's session
-  ## log (`sessionLogPath`), off this thread, entries logged so far first;
+  ## log at `path` (chosen at startup), off this thread, oldest entry first;
   ## removes the oldest session logs there, keeping `KeptSessionLogs`.
   assertUiThread()
   discard state.diskIo
-  state.logFile = sessionLogPath(dir)
+  state.logFile = path
   state.logged = state.log.nextSerial - state.log.len
   state.disk.prune(dir, SessionLogPrefix, SessionLogSuffix, KeptSessionLogs - 1,
     spare = state.logFile)
@@ -1076,10 +1076,7 @@ proc sayUnwritten(state: var AppState; names: seq[string]; whenWords: string;
       ": they may be lost."
     state.log.add(sevWarning, "file memory", text)
     if stderrToo:
-      try:
-        stderr.writeLine "viewSEG: ", text
-      except IOError:
-        discard # no standard error: the log has it
+      writeDiagnostic(text)
 
 proc sayProfileChange(state: var AppState; now: MonoTime; force: bool) =
   ## Tells the Messages window, once and in words, what changed in the project's
@@ -1168,8 +1165,8 @@ proc keepForStragglers(state: var AppState) =
 proc tellLateWarnings(state: var AppState; diskEnded: bool) =
   ## After the disk thread has stopped: what it posted since the last frame that is a warning
   ## (a save that failed at the quit) goes to the session log when it can still be written
-  ## (the thread's own last write is done; not when it is held), and always to standard
-  ## error, a line each, as the log has it. What else was posted goes back to the inbox. What
+  ## (the thread's own last write is done), and to the original stderr if available,
+  ## a line each. What else was posted goes back to the inbox. What
   ## the quit's hand-over of records held back (`heldMail`) comes first, in its order.
   var late = move state.heldMail
   var more: seq[Msg] = @[]
@@ -1197,10 +1194,7 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
     except IOError, OSError:
       discard # the disk that failed the save may fail this too: standard error has it
   for e in told:
-    try:
-      stderr.writeLine "viewSEG: ", e.text
-    except IOError:
-      discard # no standard error: the log has it
+    writeDiagnostic(e.text)
 
 var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
   ## Drops the ask book of this number on quit. Set by `core/agentask`.
@@ -1239,7 +1233,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   ## and each write the limit is `wait`, for all writes `diskLimit`, and for the file
   ## closer `CloseWait`.
   ## Stragglers keep what they can read. Unwritten saves are logged and sent
-  ## to stderr. `tick` draws while waiting. Destroying the state does this too.
+  ## to stderr if available. `tick` draws while waiting. Destroying the state does this too.
   assertUiThread()
   if not releaseAsks.isNil and state.askBook != 0:
     releaseAsks(state.askBook)
@@ -1298,10 +1292,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
       "): the edits handed to it may not all be written" & (if held.len > 0: " (it was on " &
       held & ")" else: "") & "."
     state.log.add(sevWarning, "files", text)
-    try:
-      stderr.writeLine "viewSEG: ", text
-    except IOError:
-      discard # no standard error: the log has it
+    writeDiagnostic(text)
   # The disk thread: as long as it goes on writing (what the user set must
   # not be lost to a slow disk or a loaded machine), but not on a write a
   # drive does not answer.
@@ -1319,10 +1310,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     let text = "Quit without waiting longer: " & why & (if held.len > 0: "; not written: " &
       held else: "") & "."
     state.log.add(sevWarning, "files", text)
-    try:
-      stderr.writeLine "viewSEG: ", text
-    except IOError:
-      discard # no standard error: the log has it
+    writeDiagnostic(text)
   state.tellLateWarnings(diskEnded)
   # A reader left earlier to end on its own (stuck in a drive: Retry, Stop,
   # another file) is none of `readers`, and an abandoned job's work may have

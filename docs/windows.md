@@ -89,6 +89,18 @@ default of the 32-pixel image scaled down by the shell.
   a minimize never hides the window: it is asked again at each minimize, so
   a bar that went away is noticed too.
 
+### Crash files
+
+When Windows starts viewSEG without standard error, viewSEG opens
+`viewSEG-<start time>-<process id>.crash` beside the matching session log in
+`%LOCALAPPDATA%\viewSEG\logs` (the program's own `logs` folder in portable mode).
+`viewSEG --paths` shows the folder. An inherited standard error stream, including
+one redirected to a file, stays open. A console build keeps its standard error too.
+
+Only the runtime writes to the file, when it reports an unhandled exception, a
+fault it catches or a failure to allocate memory. A normal exit removes the file.
+The next start removes empty files left by interrupted runs.
+
 ### The first window
 
 On a screen too small for the default window (1280 x 800 at the screen's

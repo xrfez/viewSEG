@@ -5,7 +5,7 @@
 
 import std/[sequtils, strutils, times, os, wordwrap]
 import sdl3_nim
-import ../../core/filesystem
+import ../../core/[crashlogs, filesystem]
 
 const
   failureLogName* = "startup-failure.log" ## in the log folder; the last failure only
@@ -67,14 +67,9 @@ proc writeFailureLog*(dir, text: string): string =
   except OSError, IOError:
     result = ""
 
-proc toStderr*(text: string) =
-  ## Writes `text` as a line on stderr if it can. A failed write raises, and a
-  ## program started from the desktop (on Windows, say) may have no usable
-  ## stderr.
-  try:
-    stderr.writeLine "viewSEG: ", text
-  except IOError:
-    discard
+proc toStderr*(text: string) {.inline.} =
+  ## Writes to the original stderr if available, leaving crash output to Nim.
+  writeDiagnostic(text)
 
 const InstanceLockName* = "instance.lock"
   ## The file in the user's data folder (`configDir`) a window start locks.

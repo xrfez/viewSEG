@@ -1523,7 +1523,13 @@ frame over budget (50 ms) with its parts, longest first.
 
 ### The program's own files
 
-Written by the disk thread (`core/diskio`), so the UI thread only hands text over.
+The disk thread (`core/diskio`) writes the session log, messages and settings.
+The UI thread only hands text over.
+
+- **Windows crash file.** Before the window opens, `core/crashlogs` gives
+  `platform/crashfile` the session log path with a `.crash` extension. It reopens
+  an absent standard error stream for the runtime. A normal return closes and removes
+  the file. Startup clears abandoned empty files. See [Windows](windows.md#crash-files).
 
 - **Session log.** One file per run in the log folder (`platform/paths.logDir`), named
   `viewSEG-<start time>-<process id>.log` (`core/persist`); the newest 20 are kept. Every

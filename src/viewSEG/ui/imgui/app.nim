@@ -38,7 +38,7 @@
 ## with what the frame was doing, at most once a second.
 ##
 ## A start-up step that fails (SDL, the window, OpenGL 3.3, either ImGui
-## backend, or opening a usable project) is reported in a message box, on stderr and in
+## backend, or opening a usable project) is reported in a message box, on stderr if open and in
 ## `<logs>/startup-failure.log`, and `run` returns 1. A second start on the
 ## same data folder is said the same way, in one sentence (`claimInstance`),
 ## and `run` is not called. In release builds a failed Dear ImGui check is
@@ -55,6 +55,9 @@ import ../../core/[agentask, explain, filesystem, geometry, leapfile, pickstrip,
 import ../../core/state except stopAsked
 from ../../core/vibfolderqc import FolderRow
 import ../../core/app/relaunch
+when defined(windows):
+  import ../../core/crashlogs
+  import ../../platform/crashfile
 import ../../platform/[diskspace, newcopy, paths, trayguard]
 import ../../remote/control
 import curveplot as curveplotui
@@ -798,7 +801,7 @@ proc defaultVendorFolders(ctx: PathContext; configDir: string): seq[VendorFolder
     result.add VendorFolder(dir: dir, origin: origin)
 
 proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
-    configDir: string): Ui =
+    configDir, session: string): Ui =
   ## The frontend's state: where its assets are, which theme, the fonts; the
   ## settings `loaded` (from `configDir`, saved there when `opts.persist`).
   let ctx = opts.pathContext.get(currentContext())
@@ -827,7 +830,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
   if opts.version.len > 0:
     result.say("viewSEG " & opts.version)
   if opts.persist:
-    result.core.logTo(if opts.logDir.isSome: opts.logDir.get else: ctx.logDir)
+    result.core.logTo(session.parentDir, session)
     result.say("Session log: " & result.core.logFile)
     result.core.logToProject()
     result.core.keepSettingsIn(configDir, loaded)
@@ -852,7 +855,7 @@ proc startNewCopy(exe: string; args: openArray[string]; project, logFile: string
     instead: proc (text: string) {.closure, raises: [].} = nil): int {.raises: [].} =
   ## Starts the new copy of a project change, the program `exe` with `args`, which opens
   ## the project folder `project` ("" for the default project); 0. When it cannot be
-  ## started, says what and why on stderr, in the session log `logFile` ("" for none) and
+  ## started, says why on stderr if open, in the session log `logFile` ("" for none) and
   ## in a message box (`instead` stands in for the box), and returns 1.
   let why = startCopy(exe, args)
   if why.len == 0: return 0
@@ -883,12 +886,7 @@ proc startAgain(ui: var Ui; carried: CarriedOn): int =
   startNewCopy(getAppFilename(), relaunchArgs(carried, project, ui.core.relaunchBy), project,
     ui.core.logFile)
 
-proc run*(opts = RunOptions()): int =
-  ## Opens the main window and runs the event loop until the window closes, the
-  ## user quits, or `opts.maxFrames` frames are drawn. Returns the process exit
-  ## code: 1 when a `StartupStep` fails, after reporting it (`onFailure`).
-  ## Free space of a write is read on the job, from the number this sets; the
-  ## UI thread does not ask the drive.
+proc runWindow(opts: RunOptions; session: string): int =
   setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
     freeSpace(folder))
   template tried(step: StartupStep; call: untyped): bool =
@@ -972,7 +970,7 @@ proc run*(opts = RunOptions()): int =
   let last = if opts.persist and not opts.resetWindows: loadLayoutFile(configDir /
       LayoutFileName) else: LoadedLayout()
   if ssProject in opts.simulate: return opts.fail(ssProject, "")
-  var ui = initUi(window, opts, loaded, configDir)
+  var ui = initUi(window, opts, loaded, configDir, session)
   ui.layout.noteStartReset(opts.resetWindows)
   ui.windows.installHandler() # before a layout is read: it says which windows are hidden
   if place.note.len > 0: ui.core.report(place.severity, "window", place.note)
@@ -1196,3 +1194,22 @@ proc run*(opts = RunOptions()): int =
     SDL_HideWindow(window)
     return ui.startAgain(carried)
   0
+
+proc run*(opts = RunOptions()): int =
+  ## Opens the main window and runs the event loop until the window closes, the
+  ## user quits, or `opts.maxFrames` frames are drawn. Returns the process exit
+  ## code: 1 when a `StartupStep` fails, after reporting it (`onFailure`).
+  ## Free space of a write is read on the job, from the number this sets; the
+  ## UI thread does not ask the drive.
+  ## A persistent Windows run reserves an otherwise absent stderr for Nim's
+  ## fatal diagnostics. Only normal return removes the crash file.
+  var session = ""
+  if opts.persist:
+    let dir = if opts.logDir.isSome: opts.logDir.get
+              else: opts.pathContext.get(currentContext()).logDir
+    session = sessionLogPath(dir)
+    when defined(windows):
+      startCrashLog(session, redirectCrash)
+  result = runWindow(opts, session)
+  when defined(windows):
+    finishCrashLog()
