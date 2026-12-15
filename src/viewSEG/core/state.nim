@@ -10573,6 +10573,7 @@ proc drainInbox*(state: var AppState): bool =
         state.takeSurvey(move m.layer, m.job)
     of mkChecked: state.takeChecked(move m)
     of mkJoining: state.takeJoinPlan(move m)
+    of mkUnreadSurvey: state.takeUnread(m)
     of mkWantsCrs: state.crs.wantCrs(m.wantsCrs)
     of mkJoined: state.takeJoined(m)
     of mkMoves: state.takeMoves(m)

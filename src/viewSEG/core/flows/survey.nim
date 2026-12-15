@@ -1168,7 +1168,8 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
   if j.loads.len == 0: state.finishImport()
 
 proc takeJoinPlan*(state: var AppState; m: sink Msg) =
-  ## Excludes unreadable files before applying the plan. When the join changes keys or
+  ## Applies the plan of the files read (those left out went as their reads failed:
+  ## `takeUnread`); none read fails the import. When the join changes keys or
   ## station moves wait, the readers let go of the file and `joinApplyWork` does
   ## it; else (or a carried rematch matching no trace) it ends here.
   template j: untyped = state.survey.joining
@@ -1182,7 +1183,6 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
     for r in j.reused: # (the one the read used, kept alive since)
       if l >= 0 and state.survey.layers.layers[l].relations == r: j.relations = r
     if j.relations.isNil and j.reused.len == 1: j.relations = j.reused[0]
-  for problem in m.unreadSurvey: state.omitUnread(problem.path, problem.reason)
   if j.files.len == 0:
     # Every file failed to read. Ending through the plan would say the survey
     # matched nothing. Finish as a failed import, which takes the older layers off.
@@ -1233,6 +1233,14 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
       joinApplyWork(s.filePtr, s.path, s.id, addr j.geometry[], j.plan.replace, tableOnly,
         state.jobs.holdRelease, state.inbox.poster, relations, moves, bases))
     j.step = jpJoining
+
+proc takeUnread*(state: var AppState; m: Msg) =
+  ## A file the import's read left out (`mkUnreadSurvey`): it leaves the import now,
+  ## before the plan comes or the job ends some other way, and its older layer goes when
+  ## the import ends (`dropLeftOut`).
+  template j: untyped = state.survey.joining
+  if m.job == j.job:
+    state.omitUnread(m.unreadSurvey.path, m.unreadSurvey.reason)
 
 proc takeJoined*(state: var AppState; m: Msg) =
   ## The join's second job did it (its end, `onFinished`, ends the join).

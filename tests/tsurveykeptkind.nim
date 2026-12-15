@@ -62,6 +62,11 @@
 ## Seen to fail with the earlier build that took every unread file's layer off: "the
 ## project's kept copy of it is still shown and used" was not said, and the map lost the
 ## six sources the store kept.
+## With shots.sgy open and EPSG:2278 set, the mapped land.r deleted and imported before a
+## SEG P1 file whose headers name no datum, land.r's failure is said and its layer goes
+## (or its kept copy stays), though the placement stops the job before the join is planned.
+## Seen to fail with the failures posted with the plan only: "shots.sgy is as it was, and
+## so is the map", land.r's failure lost.
 ## Removing the empty-line check in headAnd raised IndexDefect on the sample's last line.
 
 import std/[algorithm, assertions, os, sequtils, strutils, times]
@@ -769,6 +774,58 @@ proc leftOut(seismic, imported: bool; beside: int; how: ReadFail; badLast = fals
         setFilePermissions(path, {fpUserRead, fpUserWrite})
       if dropped: releaseDacRead(saved)
 
+proc refusedAfterUnread(imported: bool) =
+  # shots.sgy open, EPSG:2278 set, the mapped land.r deleted, then imported before a SEG P1
+  # file that names no datum: the placement refuses the P1 file before the join is planned.
+  # land.r's failure is still said, and its layer goes (or its kept copy stays shown).
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let path = canonical(field / "land.r")
+    copyFile(Land & ".r", path)
+    let bare = canonical(field / "bare.p1")
+    var lf = PLogicalFile(format: pfP1, header: @["H0100 angles and no datum"])
+    var r = initP1Record()
+    (r.lineName, r.pointName, r.point) = ("1", "1", 1.0)
+    (r.longitude, r.latitude) = (-97.5, 28.0)
+    lf.records.add r
+    doAssert writeP1(P1File(files: @[lf]), bare).len == 0
+    let config = fx.dir / "config"
+    let job = fx.dir / "Job"
+    let stage = if imported: "kept" else: "not kept"
+    var st = newProject(config, job, field)
+    st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2278")
+    doAssert st.settle(st.said("is now NAD83")), st.story
+    st.listField(field, path)
+    if imported: st.importMapped(path, jkSps, seismic = false)
+    else: st.loadMapped(path, 0, 96, 0)
+    st.openShots()
+    removeFile(path)
+    doAssert st.settle(st.fileList.find(path) < 0), st.story
+    let logged = st.log.len
+    let serial = st.joinReport.serial
+    st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+      joinFiles: @[JoinFile(path: path, kind: jkSps), JoinFile(path: bare, kind: jkP1)])
+    doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+      not st.surveyBusy and st.jobs.active.len == 0), st.story
+    let report = st.surveyImportReport.words.join(" ")
+    let clause = if imported: "the project's kept copy of it is still shown and used"
+                 else: "its earlier points are no longer shown"
+    doAssert st.surveyImportReport.outcome == joFailed, stage & ": " & st.story
+    doAssert "Cannot load " & path in report and clause in report, stage & ": " & report
+    doAssert st.saidSince(logged, "name no datum"), stage & ": " & st.story
+    doAssert st.onMap(path).id == 0, stage & ": the failed read left the previous display: " &
+      st.story
+    doAssert st.counts.r == (if imported: 96 else: 0), stage & ": " & st.story
+    let shown = st.counts
+    let stored = st.project.doc.hasStore
+    doAssert shown == st.storeCounts, stage & ": map " & $shown & " != store " &
+      $st.storeCounts & ": " & st.story
+    st.shutdown()
+    var again = if stored: reopen(config, job) else: reopenIdle(config, job)
+    doAssert again.counts == shown, stage & ": reopen map " & $again.counts & " != " & $shown
+    again.shutdown()
+
 proc mapShowsTheRewrite() =
   let sps = readFile(Land & ".s")
   let rec = readFile(Land & ".r")
@@ -800,6 +857,7 @@ proc main*() =
         leftOut(seismic, imported, beside = 1, how)
         leftOut(seismic, imported, beside = 2, how)
       leftOut(seismic, imported, beside = 1, rfMissing, badLast = true)
+  for imported in [true, false]: refusedAfterUnread(imported)
   mapShowsTheRewrite()
   doAssert readSps(Land & ".s").points.len == 6 and readP1(Land & ".p1").files.len == 1
   let sps = readFile(Land & ".s")

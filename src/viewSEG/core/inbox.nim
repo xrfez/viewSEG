@@ -38,6 +38,7 @@ type
     mkJoining        ## survey files read for a join, and what joining them does
     mkJoined         ## a join done
     mkWantsCrs       ## a join's survey files that name no datum, every one, before it fails
+    mkUnreadSurvey   ## a survey file an import left out: its read failed (sent then)
     mkMoves          ## station moves applied to an open file's keys
     mkLeap           ## an open file's keys read again after the leap-second table changed
     mkUnread         ## a panel's file cannot be read now (its drive went away, or fails), from its reader
@@ -139,25 +140,25 @@ type
 
   Msg* = object
     ## One message for the UI thread.
-    job*: JobId = NoJob               ## the job that sent it; `NoJob` for none
+    job*: JobId = NoJob                ## the job that sent it; `NoJob` for none
     case kind*: MsgKind
     of mkOpened: session*: Session
     of mkGathered:
-      gathered*: Session              ## nil when no listed file holds the station
-      gatherSaid*: string             ## what the gather came to, in plain words
+      gathered*: Session               ## nil when no listed file holds the station
+      gatherSaid*: string              ## what the gather came to, in plain words
       gatherLooks*: seq[SourceLook]
         ## per source file of the gather (`gatherSources`), what is remembered of it
     of mkLog: entry*: LogEntry
     of mkLayout:
       panel*: PanelId
-      sourceGen*: uint64              ## the panel's `sourceGen` it answers
+      sourceGen*: uint64               ## the panel's `sourceGen` it answers
       layout*: PanelLayout
-      known*: set[HeaderField]        ## the header fields the traces have values for
+      known*: set[HeaderField]         ## the header fields the traces have values for
       widest*: array[HeaderField, int]
         ## per field, its longest value as the header shows it, in characters
       components*: seq[uint8]
         ## distinct components before the component filter, in button order
-      componentCounts*: seq[int]      ## traces of each, before that filter
+      componentCounts*: seq[int]       ## traces of each, before that filter
       componentSensors*: seq[uint8]
         ## sensor type of each, when its traces agree; 0 when they do not,
         ## or the headers do not say (a SEG-Y trace)
@@ -242,8 +243,6 @@ type
         ## layer's relation records the join uses; -1 for none
       plan*: JoinPlan
         ## what joining them does
-      unreadSurvey*: seq[SurveyReadProblem]
-        ## Files excluded before matching the traces.
       joinSurvey*: JoinSurvey
         ## what they gave
     of mkJoined:
@@ -404,6 +403,8 @@ type
       surveyHead*: SurveyHead
     of mkWantsCrs:
       wantsCrs*: seq[string] ## their paths, in the join's order: they wait for one system
+    of mkUnreadSurvey:
+      unreadSurvey*: SurveyReadProblem ## the file, and why its read failed
     of mkUnderlayOpened:
       underlayId*: int ## the picture's number in the state
       underlayInfo*: UnderlayInfo ## what the file is

@@ -1232,7 +1232,9 @@ after the import's keep when there is one); the next match to the project's surv
 which of the copy's points it uses (`SurveyState.keptShown`). When it keeps none, the
 report says its earlier points are no longer shown. If no file can be read the import
 fails. With a seismic file open, the worker discards any partial geometry and starts
-again with the remaining files, including when the last one fails.
+again with the remaining files, including when the last one fails; it posts each file it
+leaves out when its read fails (`mkUnreadSurvey`, `takeUnread`), so that a placement
+refused later in the same job still ends with that failure said and applied.
 Cancelling the join leaves the map as it was. Failing the whole join restores the layers it replaced
 (`droppedLoads` discards late posts). A CSV table is joined, not drawn: it has no layer yet.
 Survey files (SPS S, R and X with parseSEG's `addSps`, SEG P1 with `addP1`, CSV tables of

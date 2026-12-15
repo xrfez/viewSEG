@@ -891,7 +891,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## for all of them (`noDatumWords`). A relation file has
   ## no points and is not placed. CSV tables are not transformed. A direct import
   ## (`direct`) formats the flagged-station tables before posting the result and
-  ## leaves unreadable files out of the match. A rematch still needs the whole set.
+  ## leaves unreadable files out of the match, each posted when its read fails
+  ## (`mkUnreadSurvey`). A rematch still needs the whole set.
   ## The posted reports keep the short names and any formatted table.
   ##
   ## A failed read can leave part of a file in the geometry. In that case the
@@ -906,8 +907,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## with the plan (`mkJoining.relations`, after the layer): one copy in
   ## memory, which the map and the join share. Two relation files are read
   ## once more into one geometry for the join.
-  proc readSelected(ctx: JobContext; selected: seq[int]; reading: var int;
-      problems: seq[SurveyReadProblem]) {.gcsafe.} =
+  proc readSelected(ctx: JobContext; selected: seq[int]; reading: var int) {.gcsafe.} =
     var g = new SurveyGeometry
     var names, unresolved, notes: seq[string] = @[]
     var heads: seq[SurveyHead] = @[] # what each file says of its unit, read here
@@ -1151,32 +1151,32 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     discard ctx.progress(1, 1)
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkJoining, planSession: session, geometry: move g,
-      relations: move rel, reusedAt: reusedAt, plan: move plan, joinSurvey: move survey,
-      unreadSurvey: problems)
+      relations: move rel, reusedAt: reusedAt, plan: move plan, joinSurvey: move survey)
 
   result = proc (ctx: JobContext) {.gcsafe.} =
     var selected = newSeq[int](files.len)
     for i in 0 ..< files.len: selected[i] = i
-    var problems: seq[SurveyReadProblem] = @[]
     while true:
       var reading = -1
       try:
-        readSelected(ctx, selected, reading, problems)
+        readSelected(ctx, selected, reading)
         return
       except IOError, OSError:
-        # Only an individual survey read can be left out of a direct import.
-        # The last file is left out too: raising would end the job before the
-        # import could take that file's older layer off the map.
+        # Only an individual survey read can be left out of a direct import. It is
+        # posted now, so that the import learns of it whatever ends the job later
+        # (a placement refused, a cancel). The last file is left out too: raising
+        # would end the job before the import could take that file's older layer off
+        # the map.
         if not direct or reading < 0: raise
         let path = files[reading].path
         let reason = getCurrentExceptionMsg()
         to.refuseLoad(ctx.id, path, reason)
-        problems.add SurveyReadProblem(path: path, reason: reason)
+        to.post Msg(job: ctx.id, kind: mkUnreadSurvey,
+          unreadSurvey: SurveyReadProblem(path: path, reason: reason))
         selected.delete(selected.find(reading))
         if selected.len == 0:
           clearCycleRoots()
-          to.post Msg(job: ctx.id, kind: mkJoining, planSession: session,
-            reusedAt: -1, unreadSurvey: problems)
+          to.post Msg(job: ctx.id, kind: mkJoining, planSession: session, reusedAt: -1)
           return
         ctx.checkCancelled()
 

@@ -555,7 +555,8 @@ the copy stays its data and its layer is shown from the copy, made as a reopen m
 ("the project's kept copy of it is still shown and used"); the import's report counts its
 points, and the match made again with the project's survey says which points of the copy
 it uses. When the project keeps no copy, the file's earlier points are no longer shown.
-Files of other kinds already kept by the project stay in place.
+Files of other kinds already kept by the project stay in place. A read failure is said
+even when another file then stops the import (a file whose headers name no datum).
 While a seismic file is open, each survey file is placed into the project's coordinate
 system as a file loaded on the map is (a file the project keeps, from the choice kept
 on its copy), before its points are matched, so the map, the
