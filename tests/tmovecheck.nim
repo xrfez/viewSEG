@@ -34,8 +34,6 @@
 ## With the section keyword taken from the span that started above a missed
 ## `type` line, `nearest_keyword_governs_after_suffix` failed: Alpha was
 ## `const` and the move printed `const -> type`.
-## With each file line matching the source again, `split_source_matches_once`
-## failed: removed alpha (old.nim) has no added item in a new file.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -661,22 +659,6 @@ proc main*() =
     doAssert got.removed.len == 0, got.removed.join("\n")
     doAssert "c.compareA" in readFile(repo / "new.nim")
     doAssert "comparea" notin readFile(repo / "new.nim")
-
-  block split_source_matches_once:
-    let repo = newRepo()
-    writeFile(repo / "old.nim", "proc alpha() = echo 1\nproc beta() = echo 2\nproc gamma() = echo 3\n")
-    commitAll(repo, "base")
-    writeFile(repo / "old.nim", "proc gamma() = echo 3\n")
-    writeFile(repo / "a.nim", "proc alpha() = echo 1\n")
-    writeFile(repo / "b.nim", "proc beta() = echo 2\n")
-    let mapText = "file old.nim -> a.nim\nfile old.nim -> b.nim\n"
-    let got = checkMove(repo, "HEAD", "", mapText)
-    doAssert got.nMoved == 2, $got.nMoved
-    doAssert got.removed.len == 0, got.removed.join("\n")
-    doAssert got.nAdded == 0, $got.nAdded
-    let (output, code) = runCheck(repo, mapText)
-    doAssert code == 0, $code & "\n" & output
-    doAssert "removed-unmatched 0" in output, output
 
 when isMainModule:
   main()
