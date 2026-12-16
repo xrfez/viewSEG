@@ -9,7 +9,8 @@ type
   SurveyPointKind* = enum ## The kind of held SPS record.
     spReceiver, spSource
 
-  SurveyPoint* = object            ## A parsed SPS point before coordinate placement or line mapping.
+  SurveyPoint* = object
+    ## A parsed SPS point before coordinate placement or line mapping.
     lineName*, pointName*: string  ## The names as read.
     line*, point*: Option[float64] ## Numeric fields when read as numbers.
     idx*: int = 1                  ## The point index, defaulting to 1 for a blank field.

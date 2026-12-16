@@ -19,8 +19,8 @@ proc point(line, point, easting: float64; n: int; lineName = "1001";
     n: n, lineName: lineName, code: code, idx: idx)
 
 proc addFile(db: Database; name: string): int64 =
-  let ins = db.prepare("INSERT INTO survey_file(state,kind,contents,name,path,imported_at,choices)" &
-    " VALUES(1,'sps','RS',?,?,0,'')")
+  let ins = db.prepare("INSERT INTO survey_file(state,kind,contents,name,path," &
+    "imported_at,choices) VALUES(1,'sps','RS',?,?,0,'')")
   ins.bindText(1, name)
   ins.bindText(2, name)
   discard ins.step()

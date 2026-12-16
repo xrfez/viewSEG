@@ -822,10 +822,13 @@ type
 
   SurveyPreplot* = object of RootObj
     ## A supplied kind contributes points to merge and may replace derived membership.
-    supplied*: set[PreplotKind]                        ## Kinds supplied by the import, including empty files.
+    supplied*: set[PreplotKind]
+      ## Kinds supplied by the import, including empty files.
     stations*: array[PreplotKind, seq[PreplotStation]] ## Input records in file order per kind.
-    csvReceiversSupplied*: bool                        ## An explicit receiver CSV was supplied, even if empty.
-    csvReceivers*: seq[JobReceiverRow]                 ## Receiver membership supplied by CSV tables.
+    csvReceiversSupplied*: bool
+      ## An explicit receiver CSV was supplied, even if empty.
+    csvReceivers*: seq[JobReceiverRow]
+      ## Receiver membership supplied by CSV tables.
 
 func hasReceiverStations*(preplot: SurveyPreplot): bool =
   ## Whether the fill replaces receiver membership. A CSV with a kind column
