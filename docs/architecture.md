@@ -1806,7 +1806,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   accept copies, the restore worker reads `survey.bin` and supplies SPS points in file
   order, skipping superseded files. The worker passes the input station fields and its
   placed coordinates. Each record keeps its input ordinal and links to `survey_file`.
-  The schema also provides `survey_header` and `survey_part`.
+  The schema also provides `survey_header` and `survey_part`. The packed store
+  (`core/records/surveyparts`) stages X and O relations and SEG P1 records in parts of at most
+  65,536 records. Each part has an XXH64 of its payload. A read returns one held
+  part and names the file and part if the hash fails. The loose store uses the same record codec.
   Opening a project uses the restore worker for the map and keeps the database rows
   as saved. A new database starts with empty project tables.
   One survey operation is active at a time. Import survey, Update survey, Clear survey and

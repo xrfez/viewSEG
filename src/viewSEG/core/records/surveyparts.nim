@@ -1,6 +1,10 @@
-## Packed survey record payloads shared with the loose survey store.
+## Packed survey records and their database storage. The loose survey store shares
+## the payload codec. Database operations run on the records connection's owner.
 
+import std/[options, strutils]
 import parseSEG
+import ../identity
+import ../store/db
 
 static: doAssert cpuEndian == littleEndian, "survey blocks are written little-endian"
 
@@ -234,3 +238,174 @@ proc readP1Block*(c: var BlockCursor): PLogicalFile =
     c.get x.northing
     c.get x.depthOrElevation
     result.records.add x
+
+type
+  SurveyFileFormat* = enum ## Disk formats represented by survey provenance.
+    sfSps = "sps"
+    sfP1 = "p1"
+
+  SurveyFileDraft* = object         ## Provenance and headers for one incoming survey file.
+    format*: SurveyFileFormat
+    contents*: string               ## The kinds held from the file, written with the letters R, S, X and O.
+    name*, path*: string            ## The display name and original path.
+    madeFrom*: string               ## Source file IDs of a generated file, when supplied.
+    size*, modified*: Option[int64] ## Original size in bytes and modification time in Unix ns.
+    quick*, full*: Option[uint64]   ## Quick identity and full hash of the original bytes.
+    importedAt*: int64              ## Import time in Unix ns.
+    revision*: string               ## Survey format revision, when supplied.
+    domain*: Option[RelationDomain] ## The domain of the relation records.
+    choices*, crs*: string          ## Reading choices and coordinate system used at import.
+    head*: string                   ## The original P1 file's leading text, when supplied.
+    headers*: seq[SpsHeader]        ## The SPS H records in original order.
+
+  SurveyPartKind* = enum    ## The record codec and the kind to replace.
+    spX = "x"               ## Source-domain SPS relations.
+    spO = "o"               ## Receiver-domain SPS relations.
+    spP1 = "p1"             ## SEG P1 shotpoints.
+    spP1Angles = "p1angles" ## Geographic coordinates paired with SEG P1 shotpoints.
+
+  SurveyPart* = object ## One packed payload with its record kind and count.
+    kind*: SurveyPartKind
+    records*: int
+    data*: string      ## Encoded block bytes.
+
+  SurveyPartPage* = object ## One held part at its ordinal in the file.
+    n*: int64
+    part*: SurveyPart
+
+proc packRelations*(rel: openArray[SpsRelation]; domain: RelationDomain): SurveyPart =
+  ## Packs the relations in their input order. Supply at most `PartRecords` per stored part.
+  result = SurveyPart(kind: if domain == rdSource: spX else: spO, records: rel.len)
+  result.data.putRelations(rel)
+
+proc packP1*(lf: PLogicalFile): SurveyPart =
+  ## Packs the logical file's shotpoints. Supply at most `PartRecords` per stored part.
+  result = SurveyPart(kind: spP1)
+  result.records = result.data.putP1(lf)
+
+proc packP1Angles*(lf: PLogicalFile): SurveyPart =
+  ## Packs the coordinates paired with the shotpoints written by `packP1`.
+  result = SurveyPart(kind: spP1Angles)
+  result.records = result.data.putP1Angles(lf)
+
+proc bindFileInt[T: int64 | uint64](s: Statement; i: int; value: Option[T]) =
+  if value.isSome: s.bindInt(i, cast[int64](value.get))
+  else: s.bindNull(i)
+
+proc beginSurveyFile*(db: Database; file: SurveyFileDraft): int64 =
+  ## Creates an incoming file with its headers in one transaction. Returns its ID.
+  db.transaction:
+    let s = db.prepare("""
+      INSERT INTO survey_file(state,kind,contents,made_from,name,path,size,modified,
+        quick,full,imported_at,revision,domain,choices,crs,head)
+      VALUES(0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      """)
+    s.bindText(1, $file.format)
+    s.bindText(2, file.contents)
+    s.bindText(3, file.madeFrom)
+    s.bindText(4, file.name)
+    s.bindText(5, file.path)
+    s.bindFileInt(6, file.size)
+    s.bindFileInt(7, file.modified)
+    s.bindFileInt(8, file.quick)
+    s.bindFileInt(9, file.full)
+    s.bindInt(10, file.importedAt)
+    s.bindText(11, file.revision)
+    if file.domain.isSome: s.bindInt(12, ord(file.domain.get))
+    else: s.bindNull(12)
+    s.bindText(13, file.choices)
+    s.bindText(14, file.crs)
+    s.bindText(15, file.head)
+    discard s.step()
+    result = db.lastInsertRowId
+    let header = db.prepare("""
+      INSERT INTO survey_header(file,n,code,description,data) VALUES(?,?,?,?,?)
+      """)
+    header.bindInt(1, result)
+    for i, row in file.headers:
+      header.bindInt(2, i)
+      header.bindText(3, row.code)
+      header.bindText(4, row.description)
+      header.bindText(5, row.data)
+      discard header.step()
+      header.reset()
+
+proc stageSurveyPart*(db: Database; file: int64; n: Natural; part: SurveyPart) =
+  ## Stages one part of an incoming file at ordinal `n`. Raises `StoreError` if the
+  ## count is outside 0..`PartRecords`, the ordinal exists, or the file is no longer incoming.
+  if part.records notin 0..PartRecords:
+    raise newException(StoreError, "Survey part " & $n & " has " & $part.records &
+      " records; the limit is " & $PartRecords)
+  let s = db.prepare("""
+    INSERT INTO survey_part(file,n,kind,records,hash,data)
+    SELECT id,?,?,?,?,? FROM survey_file WHERE id=? AND state=0
+    """)
+  s.bindInt(1, n)
+  s.bindText(2, $part.kind)
+  s.bindInt(3, part.records)
+  s.bindInt(4, cast[int64](xxh64(part.data)))
+  s.bindBlob(5, part.data.toOpenArrayByte(0, part.data.high))
+  s.bindInt(6, file)
+  discard s.step()
+  if db.changes == 0:
+    raise newException(StoreError, "Survey file " & $file & " is no longer incoming")
+
+proc holdSurveyFile*(db: Database; file: int64) =
+  ## Publishes an incoming file and all its parts. Call inside the import transaction.
+  ## Raises `StoreError` if the file is missing or already held.
+  let s = db.prepare("UPDATE survey_file SET state=1 WHERE id=? AND state=0")
+  s.bindInt(1, file)
+  discard s.step()
+  if db.changes == 0:
+    raise newException(StoreError, "Survey file " & $file & " is no longer incoming")
+
+proc surveyPartPage*(db: Database; file: int64; after = -1'i64): Option[SurveyPartPage] =
+  ## Reads and verifies the first held part of `file` after ordinal `after`.
+  ## Returns none when there is no further held part. A damaged part raises a
+  ## `StoreError` naming the survey file and ordinal.
+  let s = db.prepare("""
+    SELECT part.n,part.kind,coalesce(part.records,-1),part.hash,part.data,f.name
+    FROM survey_part AS part JOIN survey_file AS f ON f.id=part.file
+    WHERE part.file=? AND f.state=1 AND part.n>?
+    ORDER BY part.n LIMIT 1
+    """)
+  s.bindInt(1, file)
+  s.bindInt(2, after)
+  if s.step():
+    let n = s.columnInt(0)
+    let label = s.columnText(5) & ", part " & $n
+    let records = s.columnInt(2)
+    if records notin 0'i64..PartRecords.int64:
+      raise newException(StoreError, label & ": invalid survey record count")
+    let kind =
+      try: parseEnum[SurveyPartKind](s.columnText(1))
+      except ValueError:
+        raise newException(StoreError, label & ": unknown survey part kind")
+    let hash = cast[uint64](s.columnInt(3))
+    var data = ""
+    s.withColumnBlob(4, bytes):
+      if xxh64(bytes) != hash:
+        raise newException(StoreError, label & ": survey part hash does not match")
+      data = newString(bytes.len)
+      if bytes.len > 0:
+        copyMem(addr data[0], addr bytes[0], bytes.len)
+    result = some(SurveyPartPage(n: n,
+      part: SurveyPart(kind: kind, records: records.int, data: data)))
+
+proc clearSurveyParts*(db: Database; file: int64) =
+  ## Removes all parts of the specified file, retaining its provenance and headers.
+  let s = db.prepare("DELETE FROM survey_part WHERE file=?")
+  s.bindInt(1, file)
+  discard s.step()
+
+proc clearSurveyParts*(db: Database; kind: SurveyPartKind) =
+  ## Removes held parts of this kind. Incoming files and other kinds keep their parts.
+  let s = db.prepare("""
+    DELETE FROM survey_part WHERE kind=? AND file IN (SELECT id FROM survey_file WHERE state=1)
+    """)
+  s.bindText(1, $kind)
+  discard s.step()
+
+proc sweepSurveyParts*(db: Database) =
+  ## Removes incoming files and their headers and parts after an interrupted import.
+  db.exec "DELETE FROM survey_file WHERE state=0"
