@@ -298,7 +298,9 @@ share one value (same unit, same curve).
   value, and a value not above zero is refused and the previous value stays). A taper of
   another length, a phase that is not the
   plan's, or an end frequency 1 Hz off is over that, and the limits table shows the measured
-  difference against the limit.   Before that difference, the recorded reference is lined up
+  difference against the limit. The explanation and the limits row use the same displayed
+  percentages. A difference over the limit is shown as "just over" when rounding would make
+  the percentages read the same. Before that difference, the recorded reference is lined up
   with the project's reference by the delay the program measures, fractions of a sample
   included. On identical signals that start on time the measurement errs by
   less than 0.00001 samples, and a measured delay below 0.01 samples is said and judged as

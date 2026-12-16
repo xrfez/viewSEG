@@ -30,7 +30,8 @@ type
   PilotPlanResult* = object
     ## What `pilotMatchesPlan` found. `same` is false when the count, the rate, the delay
     ## or the difference fails. `judged` is false when lining up leaves fewer than half
-    ## the samples. The row shows `measuredText` against `boundText`.
+    ## the samples. The row shows `measuredText` against `boundText` and uses the
+    ## same wording for the sweep difference and limit as the explanation.
     same*, opposite*: bool
     judged*: bool = true
     delayFails*, diffFails*: bool
@@ -244,7 +245,11 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
     if delayOver: parts.add delayOverWords(shiftSamples, delayLimit)
   if over or compared.reversed:
     let (said, limitSaid) = percentsSaid(compared.share, limit)
-    parts.add "the difference is " & said & " % of the signal (limit " & limitSaid & " %)"
+    let bound = limitSaid & " %"
+    let measured = if over and said == limitSaid: "just over " & said else: said
+    result.measuredText = measured & " %"
+    result.boundText = "≤ " & bound
+    parts.add "the difference is " & result.measuredText & " of the signal (limit " & bound & ")"
   if (over or compared.reversed) and compared.phase == compared.phase and compared.phase <= 180:
     parts.add "the phase differs by " & plain(compared.phase, 0) & "° across the band"
   result.opposite = compared.reversed
@@ -256,8 +261,6 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   if over or compared.reversed:
     result.measured = compared.share
     result.bound = limit
-    result.measuredText = plain(compared.share, 1) & " %"
-    result.boundText = "≤ " & plain(limit, 1) & " %"
   elif delayOver:
     result.measured = abs(shiftSamples)
     result.bound = delayLimit
