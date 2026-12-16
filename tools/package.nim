@@ -7,7 +7,8 @@
 ## For each binary given it writes `<out>/viewSEG-<version>-<os>-x64/` (the layout
 ## of docs/building.md, "Packaging") and its archive next to it: `.tar.gz` for Linux,
 ## `.zip` for Windows. The Windows folder also holds `viewSEG.pdb`, taken from beside
-## the given `viewSEG.exe` (the build writes it there; a missing one is an error).
+## the given `viewSEG.exe`. A missing PDB stops Windows packaging before the previous
+## release folder or archive is replaced.
 ## `<out>` defaults to `<repo>/dist`; the version comes from
 ## viewSEG.nimble. An earlier folder or archive of the same name is replaced, so
 ## running it twice gives the same result.
@@ -358,16 +359,15 @@ proc archive(p: Packager; t: Target; name: string): string =
 proc package(p: Packager; t: Target): string =
   ## Writes the release folder of `t` and its archive; returns the archive.
   checkBinary(t)
+  let pdb = t.binary.changeFileExt("pdb")
+  if t.os == "windows":
+    requireFile(pdb, "program database of " & t.binary)
   let name = "viewSEG-" & p.version & "-" & t.os & "-" & Arch
   let dir = p.outDir / name
   removeDir(dir)
   createDir(dir)
   copyFile(t.binary, dir / t.exeName)
   if t.os == "windows":
-    # the program database the linker wrote beside the exe: without it an
-    # address from a crash on a user's machine cannot be named
-    let pdb = t.binary.changeFileExt("pdb")
-    requireFile(pdb, "program database of " & t.binary)
     copyFile(pdb, dir / t.exeName.changeFileExt("pdb"))
   if t.os != "windows":
     setFilePermissions(dir / t.exeName, {fpUserRead, fpUserWrite, fpUserExec,

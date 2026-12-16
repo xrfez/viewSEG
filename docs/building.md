@@ -68,7 +68,8 @@ dist/viewSEG-<version>-windows-x64/    and  dist/viewSEG-<version>-windows-x64.z
 ```
 
 The version comes from `viewSEG.nimble`. Running it again replaces the folders and
-archives. It never reaches the network: the Windows SDL3 build must exist (run
+archives. If the Windows PDB is missing, packaging leaves the previous Windows folder
+and archive intact. It never reaches the network: the Windows SDL3 build must exist (run
 `nim winRelease` once). `nim -d:packageTargets=linux package` (or `windows`) packages one
 OS; `nim packageTest` packages, then checks `dist/` and runs the packaged Linux binary
 (`tests/package/tpackage.nim`).
