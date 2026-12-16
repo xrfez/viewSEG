@@ -1021,7 +1021,9 @@ model, two sources of positions, each a `SurveyLayer`:
   pipe is never opened), is refused with a message.
 
 A `SurveyFileSpec` in `core/app/surveyrequest` describes how one survey file is read:
-its path, format, contents, parsing options and chosen source coordinate system. Each
+its path, format, contents, parsing options and chosen source coordinate system.
+`SpsChoices` groups the SPS revision, point and relation columns, header count and record
+kind rule. The parser detects the text layout separately. Each
 door builds it once and passes it to the job that reads the file: a map load (File >
 Open, a drop, Browse and the Load button, an agent's load), an import (its files as a
 `SurveyRequest`, in selection order), the project's copy, update and resumed copy (its

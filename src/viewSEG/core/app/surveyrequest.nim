@@ -1,13 +1,21 @@
 ## Inputs to survey reading. A file keeps its own column choices, even when several
 ## files are read together. Placement uses the chosen source system after parsing.
 
-from std/options import Option, none
-from parseSEG import SpsFile, SpsOptions
+import std/options
+from parseSEG import ColumnProblem, SpsFile, SpsOptions, SpsPointColumns, SpsReadAs,
+  SpsRelationColumns, SpsRevision, check, spsAuto, sraLetter
 from ../crsdef import SourceCrs
 from ../filekinds import FileKind, fkSps
 from ../survey import SurveyContent
 
 type
+  SpsChoices* = object ## How to read one SPS file. The default follows the specification.
+    revision: SpsRevision
+    pointColumns: Option[SpsPointColumns]
+    relationColumns: Option[SpsRelationColumns]
+    headerLines: int
+    readAs: SpsReadAs
+
   SurveyFileSpec* = object ## How to read one survey file or a prefix of it.
     path: string
     kind: FileKind
@@ -18,6 +26,40 @@ type
   SurveyRequest* = object ## Files in selection order for one read.
     files: seq[SurveyFileSpec]
 
+func initSpsChoices*(revision = spsAuto; pointColumns = none(SpsPointColumns);
+    relationColumns = none(SpsRelationColumns); headerLines: Natural = 0;
+    readAs = sraLetter): SpsChoices {.inline.} =
+  ## Describe a file independently of its layout and the records each stage retains.
+  ## Check any supplied maps with `problems` before using the choices.
+  SpsChoices(revision: revision, pointColumns: pointColumns, relationColumns: relationColumns,
+    headerLines: headerLines, readAs: readAs)
+
+func revision*(c: SpsChoices): SpsRevision {.inline.} =
+  ## The selected revision, or `spsAuto` to detect it at each read.
+  c.revision
+
+func pointColumns*(c: SpsChoices): lent Option[SpsPointColumns] {.inline.} =
+  ## The station ranges, absent for the revision's standard columns.
+  c.pointColumns
+
+func relationColumns*(c: SpsChoices): lent Option[SpsRelationColumns] {.inline.} =
+  ## The relation ranges, absent for the revision's standard columns.
+  c.relationColumns
+
+func headerLines*(c: SpsChoices): int {.inline.} =
+  ## Number of initial lines reserved for the header.
+  c.headerLines
+
+func readAs*(c: SpsChoices): SpsReadAs {.inline.} =
+  ## Use record letters or force one kind for every row after the fixed header.
+  c.readAs
+
+func problems*(c: SpsChoices): seq[ColumnProblem] =
+  ## All issues with the chosen ranges under this record rule. Empty means usable.
+  result = @[]
+  if c.pointColumns.isSome: result.add c.pointColumns.get.check(c.readAs)
+  if c.relationColumns.isSome: result.add c.relationColumns.get.check(c.readAs)
+
 func initSurveyRequest*(files: sink seq[SurveyFileSpec]): SurveyRequest {.inline.} =
   ## Keep each file's choices in the order supplied.
   SurveyRequest(files: files)
@@ -26,7 +68,7 @@ func files*(request: SurveyRequest): lent seq[SurveyFileSpec] {.inline.} =
   ## The inputs, including any repeated paths.
   request.files
 
-func initSurveyFileSpec*(path = ""; kind = fkSps; options = SpsOptions();
+func initSurveyFileSpec*(path = ""; kind = fkSps; choices = SpsChoices();
     contents: set[SurveyContent] = {}; source = none(SourceCrs)): SurveyFileSpec {.inline.} =
   ## By default read SPS by letter, detecting revision and layout, with standard columns
   ## and no fixed header rows. Header probes keep raw text and names. P1 uses layout only.
@@ -34,7 +76,18 @@ func initSurveyFileSpec*(path = ""; kind = fkSps; options = SpsOptions();
   ## kind with a stage below: a map load or a join tells it from the file's first bytes, a
   ## project copy is read as the kind its import told (`SurveyCopy.kind`), and a header
   ## (`forHead`) as SPS.
-  SurveyFileSpec(path: path, kind: kind, contents: contents, options: options, source: source)
+  let options = SpsOptions(revision: choices.revision, pointColumns: choices.pointColumns,
+    relationColumns: choices.relationColumns, headerLines: choices.headerLines,
+    readAs: choices.readAs)
+  result = SurveyFileSpec(path: path, kind: kind, contents: contents, options: options,
+      source: source)
+
+func choices*(spec: SurveyFileSpec): SpsChoices =
+  ## SPS choices without stage policy or detected layout. Use the initial spec before
+  ## later chunks inherit the first chunk's revision and skip the header.
+  let o = spec.options
+  result = initSpsChoices(revision = o.revision, pointColumns = o.pointColumns,
+    relationColumns = o.relationColumns, headerLines = o.headerLines, readAs = o.readAs)
 
 func withPath*(spec: SurveyFileSpec; path: string): SurveyFileSpec {.inline.} =
   ## The same choices, read from `path`: an import's original found again, a

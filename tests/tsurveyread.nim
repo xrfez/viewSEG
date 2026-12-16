@@ -1,3 +1,5 @@
+## Omitting either map from validation loses a column problem. Dropping a range
+## in either conversion breaks the round trip.
 ## Survey text read with the options of each file. Dropping the picked ranges, repeating
 ## the header on later chunks, accepting unknown data, a stage that drops a door's
 ## choices or ignoring a cancel breaks a check. A chunk reader that builds its own
@@ -48,9 +50,24 @@ proc writeChunked(path: string; rows: int) =
   writeFile(path, text)
 
 proc main*() =
+  block choices:
+    var points = specPointColumns(sps21)
+    var relations = specRelationColumns(sps21)
+    points[pfLine] = Columns(first: 1, last: 10)
+    relations[rfRecord] = Columns()
+    let c = initSpsChoices(revision = sps21, pointColumns = some(points),
+      relationColumns = some(relations), headerLines = 3)
+    doAssert initSurveyFileSpec(choices = c).forCopy(fkSps).choices == c, "lost choices"
+    doAssert c.problems == points.check() & relations.check(), "missing column problem"
+    let forced = initSpsChoices(c.revision, c.pointColumns, c.relationColumns,
+      c.headerLines, sraReceivers)
+    doAssert forced.readAs == sraReceivers and forced.problems == relations.check(sraReceivers),
+      "forced kind permits column one"
+    doAssert initSpsChoices().problems.len == 0
+
   block policies:
     let door = initSurveyFileSpec("map.r", fkUnknown,
-      SpsOptions(headerLines: 3, readAs: sraReceivers), {scReceivers})
+      initSpsChoices(headerLines = 3, readAs = sraReceivers), {scReceivers})
     let request = initSurveyRequest(@[door.forMap(fkSpsReceiver),
       door.withPath("copy.r").forCopy(fkSps), door.forHead, initSurveyFileSpec()])
     let files = request.files
@@ -71,7 +88,7 @@ proc main*() =
 
   block standardColumns:
     for rev in [sps10, sps21]:
-      let spec = initSurveyFileSpec("spread", options = SpsOptions(revision: rev))
+      let spec = initSurveyFileSpec("spread", choices = initSpsChoices(revision = rev))
       for kind in [pkReceiver, pkSource]:
         let f = spec.readSurvey(encodeSps(point(kind), rev) & "\n").sps
         doAssert f.revision == rev and f.name == "spread"
@@ -94,8 +111,8 @@ proc main*() =
     row.insert(" ", 46)
     row.setLen(80)
     row.add '\n'
-    let opts = SpsOptions(revision: sps21, pointColumns: some(cols), headerLines: 1,
-      readAs: sraReceivers)
+    let opts = initSpsChoices(revision = sps21, pointColumns = some(cols), headerLines = 1,
+      readAs = sraReceivers)
     let source = some(SourceCrs(def: CrsDef(code: "EPSG:32612")))
     var spec = initSurveyFileSpec("shifted.r", fkSpsReceiver, opts, {scReceivers}, source)
     doAssert spec.source == source and spec.contents == {scReceivers}
@@ -114,8 +131,8 @@ proc main*() =
     swap(cols[rfSrcLine], cols[rfRcvLine])
     var row = encodeSps(relation(), sps21)
     row[0] = ' '
-    let spec = initSurveyFileSpec(options = SpsOptions(revision: sps21,
-      relationColumns: some(cols), readAs: sraRelation))
+    let spec = initSurveyFileSpec(choices = initSpsChoices(revision = sps21,
+      relationColumns = some(cols), readAs = sraRelation))
     let f = spec.readSurvey(row & "\n").sps
     doAssert f.relations.len == 1 and f.relations[0].srcLine == 14
 
@@ -141,7 +158,7 @@ proc main*() =
       writeChunked(path, Rows)
       doAssert getFileSize(path) > 2 * SurveyChunk
       let door = initSurveyFileSpec(path, fkUnknown,
-        SpsOptions(headerLines: 3, readAs: sraReceivers))
+        initSpsChoices(headerLines = 3, readAs = sraReceivers))
       var points, heads: seq[int] = @[]
       var layer: SurveyLayer
       let (pp, ph, pl) = (addr points, addr heads, addr layer)
