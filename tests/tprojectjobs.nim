@@ -15,12 +15,16 @@
 ## Dropping a failed removal's warning leaves the refused backup unreported.
 ## Dropping reports for failed metadata checks or directory listings leaves the sweep failure unreported.
 ## With a second restore delayed after reopening and the wait bypassed,
-## the check before Update failed with "Update reached an unsettled survey restore".
-import std/[atomics, importutils, json, monotimes, options, os, sequtils, strutils, times]
+## and the wait taken on `project.surveyJob` alone (cleared when the restore's message
+## arrives, while its restore and fill jobs still run), the test failed with
+## "updating a survey did not sweep abandoned files" (or "no job named Update the project's
+## survey") when each job's end was delayed 150 ms; the wait is now on `surveyBusy`.
+import std/[atomics, json, monotimes, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
-import viewSEG/core/[filesystem, project, projectnif, state]
+import viewSEG/core/[filesystem, project, projectnif]
+import viewSEG/core/state {.all.}
 import viewSEG/remote/tools
 import viewSEG/view/joblist
 import utils/[faultyfs, fixtures, waiting]
@@ -48,8 +52,7 @@ template settle(st: var AppState; cond: untyped): bool =
     (discard st.drainInbox(); st.persist(); cond))
 
 proc waitForSurvey(st: var AppState) =
-  privateAccess(ProjectState)
-  doAssert st.settle(st.project.surveyJob == NoJob), "the survey job did not settle before Update"
+  doAssert st.settle(not st.surveyBusy), "the survey job did not settle before Update"
 
 proc latestJob(st: AppState; title: string): JobInfo =
   let found = st.jobs.list.filterIt(it.spec.title == title)

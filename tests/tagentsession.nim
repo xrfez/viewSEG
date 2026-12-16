@@ -803,7 +803,8 @@ proc main*() =
         "the trace quality run did not end over the agent's folder: " &
         $st.folderRun(frQuality).stage & " " & st.folderRun(frQuality).folder
       let receiverReport = QualitySink(st.folderRun(frQuality).sink).result.receivers
-      doAssert receiverReport.stations.len > 0, "the trace quality run returned no receiver stations"
+      doAssert receiverReport.stations.len > 0,
+        "the trace quality run returned no receiver stations"
       let countsAfter = storedJobMark(dir)
       doAssert countsAfter == countsBefore,
         "the trace quality run stored job counts: " & countsBefore & " -> " & countsAfter
