@@ -252,5 +252,8 @@ func lengthSaid*(index: ReferenceIndex; id: string): string =
       return ": " & lengthWords(e.samples, e.intervalUs / 1000)
 
 func intervalText*(e: ReferenceEntry): string =
+  ## The sample interval as the archive table shows it: "the record's" for a
+  ## rule taken from each record, otherwise the stored interval in milliseconds,
+  ## or "none" when the entry has none.
   if e.isPilot: return "the record's"
   if e.intervalUs > 0: numberText(e.intervalUs / 1000) & " ms" else: "none"

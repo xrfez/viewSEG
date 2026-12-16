@@ -8,10 +8,10 @@ import ../nif
 import ../reffilter
 
 const
-  ReferencesFolder* = "references"
-  ReferenceIndexName* = "index.nif"
-  ReferenceVersion* = 1
-  MaxReferenceName* = 120
+  ReferencesFolder* = "references"  ## The archive folder under a config or project folder.
+  ReferenceIndexName* = "index.nif" ## The index document in that folder.
+  ReferenceVersion* = 1             ## The version written here; a higher one is not overwritten.
+  MaxReferenceName* = 120           ## The longest name a reference may have, in characters.
   PerUserLockName* = "files.lock"
     ## the lock the other per-user documents use, beside their folder
 
@@ -129,7 +129,7 @@ type
     phaseDeg*: float64
       ## 0, or 180 (the polarity reversed) after the cut; a recorded trace takes no other
 
-  RefAct* = enum
+  RefAct* = enum ## What a reference job posts as `ReferenceNews.act`.
     raListed = "listed"
     raStored = "stored"
     raGenerated = "generated"
