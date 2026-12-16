@@ -162,9 +162,12 @@ stay in the survey. The later of an SPS source file and SEG P1 supplies the sour
 their formats differ. An X file replaces the X template as a whole. Its generated O
 follows it, and the import may supply an explicit O file alongside it.
 
-Opening a project rebuilds its map and match geometry from the database. An empty
-database has an empty survey. Bring a database backup or import the originals again
-when moving a project to another computer.
+Opening a project rebuilds its map and match geometry from the database. If a held
+SEG P1 file cannot be placed in the project's coordinate system, the other layers
+still appear and Messages explains which file was left out and why. Reopening and
+importing a held file use its saved coordinate-system choice. An empty database
+has an empty survey. Bring a database backup or import the originals again when moving
+a project to another computer.
 
 Import survey, Update survey, Clear survey and opening a survey file on the map share
 one active operation. An Open can name several files. A second request is refused with

@@ -1,7 +1,7 @@
 ## Restores the survey and map layers from the records database, and plans
 ## joins for newly opened files against the restored geometry.
 
-import std/[algorithm, json, jsonutils, math, monotimes, options, os, strutils, tables, times]
+import std/[algorithm, json, jsonutils, math, monotimes, options, strutils, tables, times]
 import parseSEG
 from ../coordreport import buildFlaggedStationTable, discardFlaggedInput
 from ../numbertext import toFloatGuarded
@@ -65,10 +65,11 @@ func fileKind(draft: SurveyFileDraft): FileKind =
   else: result = fkSps
 
 proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target: FilePlace;
-    places: Table[string, FilePlace]; layers: bool; ctx: JobContext;
-    detailed = false): ProjectNews =
+    layers: bool; ctx: JobContext;
+    refusePlacement: proc (path: string; error: ref CoordError); detailed = false): ProjectNews =
   ## Makes the held geometry and optional map layers for both import and reopen.
   ## Sources in the database are placed into the current project system here.
+  ## `refusePlacement` receives an unplaceable P1 file before the reader skips its layer.
   ctx.setPhase "making the survey kept in the project"
   let began = getMonoTime()
   result = ProjectNews(dir: dir, kind: pnSurvey)
@@ -97,10 +98,19 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     let header = if fmt == jkP1: draft.head else: headers
     heads.add SurveyHead(file: JoinFile(path: path, kind: fmt), done: true,
       head: headUnitOf(header, fmt, whole = fmt == jkSps or header.len == draft.size.get(0)))
-    var fp = places.getOrDefault(path, target)
+    var fp = target
     fp.name = draft.name
-    if fp.source.isNone and draft.crs.len > 0:
-      fp.source = parseJson(draft.crs).jsonTo(Option[SourceCrs])
+    fp.source = if draft.crs.len > 0: parseJson(draft.crs).jsonTo(Option[SourceCrs])
+                else: none(SourceCrs)
+    copyNames.add copyName(draft.name, copyNames)
+    var desc = SurveyCopy(kind: fmt, copy: SurveyCopies & "/" & copyNames[^1],
+      original: placeOf(dir, path), size: draft.size.get(0), modified: modified,
+      quick: draft.quick.get(0), full: draft.full.get(0), crs: fp.source)
+    if draft.choices.len > 0: desc.choices = parseJson(draft.choices).jsonTo(SpsChoices)
+    if draft.madeFrom.len > 0: desc.original.path = "survey/made/" & draft.name
+    for content in SurveyContent:
+      if ($content)[0] in draft.contents: desc.onlyKinds.incl content
+    result.heldFiles.add move desc
     var placing = Placing()
     var placed = false
     var builder = initSurveyFileBuilder(path, kind, draft.size.get(0), modified, naming,
@@ -154,8 +164,12 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
           p1.records[i].latitude = angle.lat
         pf.files.add move p1
     if pf.files.len > 0:
-      beginPlace(pf.anglesOnly)
-      placing.place(pf)
+      try:
+        beginPlace(pf.anglesOnly)
+        placing.place(pf)
+      except CoordError as e:
+        refusePlacement(path, e)
+        continue
       for lf in pf.files.mitems:
         if lf.format == pfP1:
           for r in lf.records.mitems:
@@ -180,15 +194,6 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
       else: layer.keepHeadOf(draft.headers)
       layer.withLevels()
       result.heldLayers.add move layer
-    copyNames.add copyName(draft.name, copyNames)
-    var desc = SurveyCopy(kind: fmt, copy: SurveyCopies & "/" & copyNames[^1],
-      original: placeOf(dir, path), size: draft.size.get(0), modified: modified,
-      quick: draft.quick.get(0), full: draft.full.get(0), crs: fp.source)
-    if draft.choices.len > 0: desc.choices = parseJson(draft.choices).jsonTo(SpsChoices)
-    if draft.madeFrom.len > 0: desc.original.path = "survey/made/" & draft.name
-    for content in SurveyContent:
-      if ($content)[0] in draft.contents: desc.onlyKinds.incl content
-    result.heldFiles.add move desc
   result.survey = surveyOf(g[], names)
   result.survey.heads = move heads
   result.survey.coords = move reports
@@ -199,18 +204,23 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
   result.restoreMs = float64((getMonoTime() - began).inMicroseconds) / 1000
 
 proc restoreWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; target: FilePlace;
-    places: Table[string, FilePlace]; layers: bool; to: Poster): JobWork {.jobMaker.} =
-  ## Makes the project's held survey on a worker. A failed read publishes no layers.
+    layers: bool; to: Poster): JobWork {.jobMaker.} =
+  ## Restores the held survey on a worker. An unplaceable P1 file fails the job
+  ## with its placement error and leaves the other layers usable.
   result = proc(ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnSurvey)
+    var refusals: seq[string] = @[]
+    proc refusePlacement(path: string; error: ref CoordError) =
+      refusals.add error.msg
+      refuseLoad(to, ctx.id, path, error.msg)
     {.cast(gcsafe).}:
       try:
-        news = readHeldSurvey(access, dir, doc, target, places, layers, ctx)
+        news = readHeldSurvey(access, dir, doc, target, layers, ctx, refusePlacement)
       except JobCancelledError: raise
       except CatchableError as e:
         news.surveyFailure = e.msg
-    let error = news.surveyFailure
-    to.postResult(ctx, move news, error)
+        refusals.add e.msg
+    to.postResult(ctx, move news, refusals.join("\n"))
 
 proc planWork*(file: ptr SeismicFile; session: SessionId; g: ptr SurveyGeometry;
     names, notes: seq[string]; opts: JoinOptions; to: Poster): JobWork {.jobMaker.} =

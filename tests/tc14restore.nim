@@ -21,7 +21,7 @@
 ##   agrees with that placing.
 ## - A choice made below keep, followed by a window import, leaves the choice the
 ##   window had saved.
-## - After reopen, loading the project's copy of the datum-less file places it.
+## - Reloading the original datum-less file uses its held system choice after reopen.
 ## - The way out of a wrong choice on a kept datum-less file is the refusal's
 ##   steps, in order: the change is refused in those words; unload does not
 ##   unlock; clear the survey, choose, then load again. That placing matches a
@@ -31,7 +31,10 @@
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
-## Seen to fail: with restore not placing a P1 file, the land.p1 reopen found no
+## When one unplaceable P1 file aborted restore, reopening lost the usable receiver layer.
+## Skipping that file during import marked a failed map rebuild as a successful import.
+## Taking the source from the session let a below-keep choice replace the held choice.
+## With restore not placing a P1 file, the land.p1 reopen found no
 ## station 2001.0/101.0 (the angles stayed off the map). With the choice kept only
 ## for the session, the same-session spread (the layers are the copies) was not
 ## generated (the copy was refused: headers name no datum), and project.nif held
@@ -249,7 +252,7 @@ proc main*() =
         (r.longitude, r.latitude) = (-97.5, 28.0)
         lf.records.add r
         doAssert writeP1(P1File(files: @[lf]), bare).len == 0
-        for withReceivers in [false, true]:
+        for withReceivers in [true, false]:
           let job = fx.dir / ("refused-" & $withReceivers)
           var st = start(config)
           st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
@@ -282,6 +285,13 @@ proc main*() =
             "the restore job ended " & $restore.state & " with error '" & restore.error & "'"
           doAssert st.log.countIt(restore.error in it.text) == 1, st.story
           doAssert not st.notices.anyIt(restore.error in it.text)
+          if withReceivers:
+            let serial = st.joinReport.serial
+            st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: rcv, kind: jkSps)])
+            doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
+            doAssert st.joinReport.outcome == joFailed and
+              "headers name no datum" in st.joinReport.words.join(" "), st.story
+            doAssert st.layerNamed("land.r") >= 0, "the failed rebuild removed the existing map"
           st.shutdown()
 
       block chosen:
@@ -520,6 +530,9 @@ proc main*() =
               st.jobs.active.len == 0):
             missed.add "reopen before the window import failed: " & st.story
           else:
+            let held = st.project.doc.survey[0].crs
+            doAssert held.isSome and held.get.def.code == "EPSG:4326",
+              "reopen used the below-keep choice instead of the held choice"
             st.agentLevel = alKeep
             st.apply Command(kind: ckJoin, origin: coWindow, joinFile: NoSession, joinFiles: @[
               JoinFile(path: bare, kind: jkP1)])
@@ -536,7 +549,7 @@ proc main*() =
                   code & ")"
         st.shutdown()
 
-      block copy_load:
+      block original_load:
         let bare = fx.dir / "reload.p1"
         withoutDatum(p1, bare)
         let job = fx.dir / "reload"
@@ -554,24 +567,25 @@ proc main*() =
         st.shutdown()
         st = openAgain(config, job)
         let at = st.layerNamed("reload.p1")
-        doAssert at >= 0, "the copy is not a layer: " & st.story
-        let copyPath = st.survey.layers[at].path
+        doAssert at >= 0, "the held file is not a layer: " & st.story
+        let original = st.survey.layers[at].path
+        doAssert original == bare
         let id = st.survey.layers[at].id
         let key = sources[0]
         let want = st.survey.layers[at].xyOf(prSource, key.line, key.point)
-        doAssert want.ok, "no station on the restored copy"
+        doAssert want.ok, "no station on the restored layer"
         st.apply Command(kind: ckUnloadSurvey, layer: id)
         doAssert st.layerNamed("reload.p1") < 0, "unload left the layer"
-        st.apply Command(kind: ckLoadSurvey, paths: @[copyPath])
+        st.apply Command(kind: ckLoadSurvey, paths: @[original])
         if not st.settle(st.jobs.active.len == 0):
-          missed.add "load of the copy did not finish: " & st.story
+          missed.add "load of the original did not finish: " & st.story
         elif st.said("headers name no datum") or st.layerNamed("reload.p1") < 0:
-          missed.add "load of the copy was refused: " & st.story
+          missed.add "load of the original was refused: " & st.story
         else:
           let got = st.survey.layers[st.layerNamed("reload.p1")].xyOf(prSource, key.line,
             key.point)
           if not got.ok or got.x != want.x or got.y != want.y:
-            missed.add "load of the copy moved the station"
+            missed.add "load of the original moved the station"
         st.shutdown()
 
       block way_out:

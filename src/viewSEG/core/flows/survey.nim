@@ -722,11 +722,6 @@ proc submitSurveyClear*(state: var AppState) =
     surveyClearWork(access, state.inbox.poster))
   state.survey.surveyDbJobs.add id
 
-proc surveyPlaces(state: AppState): Table[string, FilePlace] =
-  result = initTable[string, FilePlace]()
-  for c in state.project.doc.survey:
-    result[c.original.absolute] = state.placeOfSurvey(c.original.absolute)
-
 proc projectSurveyAccess(state: AppState): RecordsAccess =
   # The store's open request is enqueued before a restore can ask for its pages.
   if state.recordsPath == state.recordsWanted and state.recordsPath != state.userRecordsPath:
@@ -744,7 +739,7 @@ proc restoreSurvey*(state: var AppState; layers: bool) =
   p.survey = srLoading
   p.surveyJob = state.jobs.submit(JobSpec(title: "Load the project's survey",
     lane: jlBackground, exclusive: @[state.recordsPath], ordered: true, cancellable: false),
-    restoreWork(access, p.dir, p.doc, state.placeOfSurvey(""), state.surveyPlaces, layers,
+    restoreWork(access, p.dir, p.doc, state.placeOfSurvey(""), layers,
       state.inbox.poster))
   state.survey.surveyDbJobs.add p.surveyJob
   inc p.revision
@@ -1009,15 +1004,16 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
     state.ignore(cmd, "the project's records database is unavailable")
     return
   var specs: seq[SurveyFileSpec] = @[]
-  var places = state.surveyPlaces
+  var places = initTable[string, FilePlace]()
   var paths: seq[string] = @[]
   for file in files:
     if file.path in paths: continue
-    let place = state.placeOfSurvey(file.path)
-    places[file.path] = place
+    var place = state.placeOfSurvey(file.path)
     paths.add file.path
     let kept = state.copyAt(file.path)
     let choices = if kept >= 0: p.doc.survey[kept].choices else: SpsChoices()
+    if kept >= 0: place.source = p.doc.survey[kept].crs
+    places[file.path] = place
     specs.add initSurveyFileSpec(file.path, fkUnknown, file.choices.get(choices),
       source = place.source)
   let i = state.findSession(session)

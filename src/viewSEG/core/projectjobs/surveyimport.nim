@@ -152,7 +152,8 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
         var settings = doc
         settings.options = opts
         settings.units = units
-        news = readHeldSurvey(access, dir, settings, target, places, true, ctx,
+        proc refusePlacement(path: string; error: ref CoordError) = raise error
+        news = readHeldSurvey(access, dir, settings, target, true, ctx, refusePlacement,
           detailed = session != NoSession)
         news.importSentence = sentence(report, unread)
         news.importWarning = report.conflicts > 0

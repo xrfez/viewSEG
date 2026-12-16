@@ -1931,7 +1931,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   `core/projectjobs/dbtransfer.nim` holds the records database Backup and Import jobs.
   `core/projectjobs/surveyimport.nim` reads the originals and submits the database
   publication. `core/projectjobs/surveyrestore.nim` rebuilds survey layers and join
-  geometry from the database and plans joins for files opened in the project.
+  geometry from the database and plans joins for files opened in the project. On reopen,
+  a P1 placement refusal reaches Messages and Jobs while the usable layers are published.
   A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
   An explicit project open or a user's project drop runs `inspectProjectWork` on the
