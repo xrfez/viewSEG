@@ -117,17 +117,17 @@ const
   # fails, as does a routine with a `var` parameter that no line names.
   VarReads = [
     ("core/reads/project.nim", "readRow",
-      "core/state.nim:5036, 5128, 5162 pass `problems`, a local `var seq[string]`"),
+      "takeEditsWritten, takeMade and takeJoinedEdits pass their local `problems` lists"),
     ("core/reads/spectra.nim", "spread",
-      "core/state.nim:3725 passes `traces` and reads/spectra.nim:145 `list`, both locals"),
+      "openSpectrum passes its local `traces` and liveTraces passes its local `list`"),
     ("core/reads/panels.nim", "pointerQuery",
-      "core/state.nim:1518 passes `q`, the local `ShotQuery()` of the follow answer"),
+      "followAnswer passes its local `q`"),
     ("core/reads/panels.nim", "signatureQueryOf",
-      "core/state.nim:1519 passes the same local `q`"),
+      "followAnswer passes its local `q`"),
     ("core/reads/panels.nim", "fileQueryOf",
-      "core/state.nim:1520 passes the same local `q`"),
+      "followAnswer passes its local `q`"),
     ("core/reads/survey.nim", "copyKept",
-      "core/state.nim:8998 passes `r`, a local moved out of the underlay list")]
+      "underlayCommand passes `r`, a local moved out of the underlay list")]
   Question = "Could this live in the feature's module under core/app/?"
   # (importer, imported) let through the import rule. A pair that is gone fails.
   AllowedImports = [

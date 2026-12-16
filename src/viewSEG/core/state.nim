@@ -133,7 +133,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       tiles, traceids, tracerules,
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
-  vendormaps, vibprofile, watch, windowbook, zoom
+  vendormaps, vibprofile, viewport, watch, windowbook, zoom
 import records/[jobcountread, jobqueries, schema, storeprotocol, storethread, travelnames]
 import records/queries except JoinOutcome
 from writeest import sizeWords
@@ -180,7 +180,7 @@ from reads/panels import breakOffsetUnit, breakUnitFromSurvey, fileHasAuxiliary,
   sameView, shownBreaks
 from reads/linking import noPointNote, pointsOfTrace, stepsText
 from reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, pilotKeyOf,
-  sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces, spread,
+  sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces,
   spectrumAsked, shownKinds, filterReach
 from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilterRevision,
   breakFilterWords, chosenSignature, clearSurveyRefusal, copyKept, crsLocked, derivedCount,
@@ -195,7 +195,6 @@ from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilte
   shownRecord, shownSpread, spreadAt, stationMoves, stationWords, stillHangs,
   storesKept,
   surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads
-from viewport import SlowPer64, SlowChunkTraces
 from reads/project import agentMayChange, catalogHold, checkedOpen,
   defaultProjectDir, headerNamesOf, headerTooLong, lastFolderAfterRemove, lastFolderStart,
   lastFolderText, leaveRefusal, liveBinaries, livePatterns, liveTexts, memoryList, namePatternCap,
@@ -1498,7 +1497,6 @@ proc keepOwnHeaders(state: var AppState; session: SessionId; traces: Slice[int];
     total -= bytesOf(state.ownHeaders[0].own)
     state.ownHeaders.delete(0)
 
-
 func surveyHead*(state: AppState; path: string): int {.inline.} =
   ## The index in `heads` of what survey file `path`'s headers say (as `ckSurveyUnits` named
   ## it); -1 when it was never asked for.
@@ -1634,7 +1632,6 @@ func outputBinaryInEffect*(state: AppState): string =
   ## The binary header set chosen, in effect.
   if state.binaryOverlay.on: state.binaryOverlay.value.chosen
   else: state.project.doc.outputBinary
-
 
 func vibWeightsInEffect*(state: AppState): VibJobWeights =
   ## The vibrator weights in effect. A copy.
@@ -2118,7 +2115,6 @@ proc followHidden(state: var AppState) =
       if state.templatePending(k): continue # the check is made again: the plot stays as it is
       let want = state.hiddenOf(k, state.sessions[i].path, traces)
       if want != state.panels[k].hidden: state.newSource(k)
-
 
 proc timeRead(state: var AppState; t: Tile) =
   ## Takes in how long tile `t`'s read waited for the drive.
@@ -5948,7 +5944,6 @@ proc shotCallSource(state: AppState): ShotCallSource =
   ## worker reads nothing else of the survey.
   ShotCallSource(x: state.qcRelations(rdSource)[0], o: state.qcRelations(rdReceiver)[0],
     join: state.qualityJoin)
-
 
 proc breakKeyFor(state: AppState; i, gather: int): BreakKey {.inline.} =
   mapqc.breakKeyFor(state, i, gather)
