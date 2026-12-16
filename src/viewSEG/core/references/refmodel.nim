@@ -11,7 +11,7 @@ const
   ReferencesFolder* = "references"  ## The archive folder under a config or project folder.
   ReferenceIndexName* = "index.nif" ## The index document in that folder.
   ReferenceVersion* = 1             ## The version written here; a higher one is not overwritten.
-  MaxReferenceName* = 120           ## The longest name a reference may have, in characters.
+  MaxReferenceName* = 120           ## The longest name, in UTF-8 bytes after trimming whitespace.
   PerUserLockName* = "files.lock"
     ## the lock the other per-user documents use, beside their folder
 
