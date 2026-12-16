@@ -158,12 +158,21 @@ func fitLine(line: string; ch: var Changes): string =
     else:
       result.add r.toUTF8
 
+func isBlank(s: string): bool =
+  ## True when `s` holds no character that is not Unicode space; copies nothing.
+  var i = 0
+  var r: Rune
+  while i < s.len:
+    fastRuneAt(s, i, r)
+    if not r.isWhiteSpace: return false
+  true
+
 func plainLines(b: string): TextImport =
   var text = b
   if text.startsWith("\xEF\xBB\xBF"): text = text.substr(3)
   if validateUtf8(text) >= 0: text = latinToUtf8(text)
   var lines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
-  while lines.len > 0 and unicode.strip(lines[^1]).len == 0: lines.setLen(lines.len - 1)
+  while lines.len > 0 and lines[^1].isBlank: lines.setLen(lines.len - 1)
   if lines.len == 0: return TextImport(why: ImportEmpty)
   var dropped = 0
   if lines.len > MaxTextLines:

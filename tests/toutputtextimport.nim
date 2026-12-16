@@ -4,10 +4,9 @@
 ## header in EBCDIC and in ASCII, the start of a SEG-Y file, a file over the
 ## limit and a file that is not text.
 ##
-## Seen to fail: with the Unicode blank-line check changed to isEmptyOrWhitespace, a text
-## ending in an em-space line loses the checkmark card. With the cut left out,
-## "a long line was not cut"; with the
-## drop count wrong, the note said "4 lines after line 38"; with the EBCDIC
+## Seen to fail: with the Unicode blank-line check changed to an ASCII-only one, a text
+## ending in an em-space line gains a `?` line (the em-space is not dropped as blank). With the cut left
+## out, "a long line was not cut"; with the drop count wrong, the note said "4 lines after line 38"; with the EBCDIC
 ## header read as plain text, "the EBCDIC header was refused".
 
 import std/[os, strutils]
