@@ -306,6 +306,8 @@ proc foldTick(fu: var FoldUi; st: AppState; marks: var Marks; commands: var seq[
     commands.add Command(kind: ckSettings, settings: s)
   igEndDisabled()
   marks.mark(["map.fold", "map.fold actual", "map.fold difference"][ord(kind)])
+  # The tip can open its own window on mouse-down. Filtering that window's
+  # focus in frames keeps the tick active through release.
   tip(if reason.len > 0: reason else: [foldTip, actualTip, differenceTip][ord(kind)])
   if reason.len > 0 and not on and (kind == fkPreplot or st.survey.foldReason.len == 0):
     igIndent(0)

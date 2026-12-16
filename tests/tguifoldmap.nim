@@ -50,18 +50,14 @@
 ## Seen to fail: with the layers press dropped on "the popover without X", that step failed
 ## ("the popover without X: release seen false, effect false"), not a later "popover closed".
 ##
-## Seen to fail: without the platform focus filter, the Map gear's In metres tip
-## opened its own window on mouse-down. Dear ImGui followed keyboard focus to
-## that window on release and cleared the pressed item ("In metres: release seen
-## true, effect false").
-##
-## Seen to fail: a tip wider than the main window becomes its own window on the press
-## frame, and the tick is lost on release ("the tick turns it on: release seen true,
-## effect false"). A tip already shown does not lose it; one that opens as the pointer
-## arrives does. Keeping the initial aim across a resize from 1400 to 1500 pixels wide
-## missed the row altogether. At 1280 by 800 without room for the scrollbar, finishing
-## the count as Fold difference was pressed moved the popover into its own window and
-## lost that click too ("Fold difference ticked: release seen true, effect false").
+## Seen to fail: without the platform focus filter, the In metres tip and the
+## wrapped fold tip each opened a window on mouse-down. Dear ImGui followed
+## keyboard focus to it on release, clearing the pressed item (release seen
+## true, effect false). Hiding tips while held also fails the fold check for
+## a new tip window. Keeping the initial aim across a resize from 1400 to
+## 1500 pixels wide missed the row altogether. At 1280 by 800 without room for
+## the scrollbar, finishing the count as Fold difference was pressed moved the
+## popover into its own window and lost that click even with focus filtered.
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
@@ -136,14 +132,11 @@ proc expectNewTip(step: string) =
 proc tipLimit(): float32 =
   igGetFontSize() * TipWidth + 2 * igGetStyle().WindowPadding.x + 4
 
-proc tipStays(step: string) =
-  ## A shown tip stays in the main window and within the shared wrap. None is fine:
-  ## the map draws no tip while the left button is held.
+proc checkTipWidth(step: string) =
+  # Even a wrapped tip can cross the main window's edge.
   let w = tipWin()
   if w != nil:
-    doAssert not w.ViewportOwned and w.Size.x <= tipLimit(),
-      step & ": the tip is its own window or wider than the wrap (" & $w.Size.x &
-      ", owned " & $w.ViewportOwned & ")"
+    doAssert w.Size.x <= tipLimit(), step & " tip too wide (" & $w.Size.x & ")"
 
 proc tipShown(): bool =
   ## A tip is up, in the main window, and wrapped.
@@ -354,14 +347,16 @@ proc main*() =
           f.core.survey.foldReason == "")
       var tooltipFlags: ImGuiHoveredFlags
       step("the tick turns it on", proc (f: FrameInfo) =
-        # First hover shows the tip at once, so a tip too wide for the main window
-        # would become its own window on the press frame.
+        # Press the label so even the wrapped tip crosses the right edge.
+        # First hover measures the tip, then mouse-down opens its window.
         tooltipFlags = igGetStyle().HoverFlagsForTooltipMouse
         igGetStyle().HoverFlagsForTooltipMouse = ImGui_HoveredFlags_DelayNone.cint
         f.startTap(),
         proc (f: FrameInfo): bool =
-        tipStays("the tick turns it on")
-        let released = f.tapSeen("map.fold", true)
+        checkTipWidth("the tick turns it on")
+        if tap.phase == downQueued and mouseDown():
+          expectNewTip("the tick turns it on")
+        let released = f.tapSeen("map.fold")
         let on = f.core.settings.map.foldLayer and
           f.mapWindow.foldStatus in {fmComputing, fmReady}
         pressDid("the tick turns it on", released, on))
@@ -390,7 +385,7 @@ proc main*() =
         if row.size.x > 0: f.moveMouse(row.tick)
         tipShown())
       step("the template box ticked", startTap, proc (f: FrameInfo): bool =
-        tipStays("the template box ticked")
+        checkTipWidth("the template box ticked")
         let released = f.tapSeen("map.template", true)
         pressDid("the template box ticked", released, f.core.settings.map.templateBox))
       step("the popover seen", noop, proc (f: FrameInfo): bool =
@@ -402,7 +397,7 @@ proc main*() =
         # Arriving at once: the tip opens on the press, and the click still lands.
         igGetStyle().HoverFlagsForTooltipMouse = ImGui_HoveredFlags_DelayNone.cint
         f.startTap(), proc (f: FrameInfo): bool =
-        tipStays("the ruler turns on")
+        checkTipWidth("the ruler turns on")
         let released = f.tapSeen("map.ruler button")
         result = pressDid("the ruler turns on", released, f.mapWindow.rulerOn)
         if result: igGetStyle().HoverFlagsForTooltipMouse = tooltipFlags)
@@ -483,7 +478,7 @@ proc main*() =
       step("the popover for the layers", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold actual", "the popover for the layers"))
       proc actualCounted(f: FrameInfo): bool =
-        tipStays("Actual fold ticked")
+        checkTipWidth("Actual fold ticked")
         let released = f.tapSeen("map.fold actual", true)
         let m = f.core.settings.map
         let counted = m.foldActual and not m.foldLayer and not m.foldDifference and
@@ -538,7 +533,7 @@ proc main*() =
       step("the popover for the difference", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold difference", "the popover for the difference"))
       proc differenceCounted(f: FrameInfo): bool =
-        tipStays("Fold difference ticked")
+        checkTipWidth("Fold difference ticked")
         let released = f.tapSeen("map.fold difference", true)
         let m = f.core.settings.map
         let counted = m.foldDifference and not m.foldLayer and not m.foldActual and
@@ -594,7 +589,7 @@ proc main*() =
       step("the popover once more", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold", "the popover once more"))
       step("Pre-plot fold ticked again", startTap, proc (f: FrameInfo): bool =
-        tipStays("Pre-plot fold ticked again")
+        checkTipWidth("Pre-plot fold ticked again")
         let released = f.tapSeen("map.fold", true)
         let m = f.core.settings.map
         let back = m.foldLayer and not m.foldActual and not m.foldDifference and
@@ -738,12 +733,14 @@ proc main*() =
       steps.add Step(name: "the tick at 1920", act: proc (f: FrameInfo) =
         igGetStyle().HoverFlagsForTooltipMouse = ImGui_HoveredFlags_DelayNone.cint
         tap = Press(), done: proc (f: FrameInfo): bool =
-        tipStays("the tick at 1920")
+        checkTipWidth("the tick at 1920")
         let row = f.markOf("map.fold")
         if tap.phase == aim and row.size.x > 0 and tap.at != row.tick:
           tap.at = row.tick
           f.moveMouse(row.tick)
           return false
+        if tap.phase == downQueued and mouseDown():
+          doAssert tipShown(), "the wrapped fold tip should be inside on press"
         let released = f.pressRelease(row, tap)
         pressDid("the tick at 1920", released, not f.core.settings.map.foldLayer))
       steps.add Step(name: "the fold tip wraps at 1920", act: proc (f: FrameInfo) =

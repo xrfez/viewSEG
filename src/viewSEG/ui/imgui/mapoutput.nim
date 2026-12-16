@@ -22,10 +22,10 @@ type
       ## and relinks it to the file chosen
 
 proc tip*(text: string) =
-  ## The map's tooltip, wrapped at `TipWidth`, and not while the left button is
-  ## held. A tip wider than the main window becomes its own window on the press
-  ## frame and the click is lost; one at the window's edge can still spill.
-  if text.len == 0 or igIsMouseDown_Nil(ImGui_MouseButton_Left.cint): return
+  ## Wraps map help at `TipWidth`, including during a press. A tip near the
+  ## edge can still open its own window. The focus filter in `frames` keeps
+  ## Dear ImGui from clearing the pressed item when that window gets focus.
+  if text.len == 0: return
   if igBeginItemTooltip():
     igPushTextWrapPos(igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)

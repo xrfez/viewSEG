@@ -1586,8 +1586,9 @@ receiver. With no relation file loaded, give the template there (lines × statio
 distance box along and across the receiver lines): the spreads are generated from it and
 the box says **Generated**.
 
-In **Layers**, point at a control for help. The tip wraps. While you hold the left mouse
-button down, the tooltip waits until you release it.
+In **Layers**, point at a control for help. The tip wraps and can stay visible while
+you press. If it opens in its own window at the edge of the map, viewSEG ignores
+keyboard focus on that window so the control still gets your click.
 
 Under the Preplot, **Pre-plot fold** (off until you tick it; dim, with the reason, when the
 survey has no relation (X) records or no stations with coordinates) draws a heat map of the

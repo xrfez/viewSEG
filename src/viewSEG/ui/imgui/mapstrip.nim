@@ -517,8 +517,8 @@ proc widest(texts: openArray[string]): float32 =
 proc placePopover(at: ImVec2_c; width: float32) =
   ## Opens the next popup with its top-left corner at `at`, moved left as
   ## far as needed for a popup `width` wide (its widest line) to stay inside
-  ## the main window: past its edge it would become a window of its own,
-  ## which takes the keyboard focus.
+  ## the main window. Crossing the edge during a press can put the release
+  ## in a different window even when focus stays put.
   let vp = igGetMainViewport()
   let room = width + 2 * igGetStyle().WindowPadding.x + 3 * igGetFrameHeight()
   let x = max(vp.WorkPos.x, min(at.x, vp.WorkPos.x + vp.WorkSize.x - room))
