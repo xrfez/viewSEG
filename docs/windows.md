@@ -148,7 +148,24 @@ in-page error the status too), the address of the faulting instruction, the
 address the program was loaded at (the image base), whether the main thread
 or a worker faulted, and that thread's id. An in-page error means a file read
 through memory could not be read: its drive went away or failed. An abort or a
-raised signal names the signal instead and has no address. A fault on the main
+raised signal names the signal instead and has no address.
+
+A worker thread's stack overflow on Windows is usually an access violation,
+not exception `0xC00000FD`: the program's threads commit their whole stack
+when they start, which leaves no guard page at its end. An access that faults
+inside the faulting thread's own stack reserve can only be that end, so the
+line names it, with the code Windows gave:
+
+```
+Fault: stack overflow, access violation writing address 0x000000F29AC00980 in the thread's stack reserve (exception 0xC0000005) at 0x00007FF66C46CB36, image base 0x00007FF66C310000, worker thread 6744
+```
+
+A `SIGSEGV`, `SIGILL` or `SIGFPE` that a C library raises itself (`raise`) on a
+worker thread leaves no line: the C runtime keeps those signals' handlers per
+thread, a new thread starts with the defaults, and the default ends the program
+with exit code 3 before any handler runs. The crash file stays empty, and the
+next start says that the last run ended without a message. An `abort` on any
+thread has its line (`SIGABRT`'s handler is shared). A fault on the main
 thread gives the same line as on a worker, although the C runtime hands it to
 Nim as a signal: the program start-up code of some compilers (MinGW-w64's)
 calls the signal's handler without the exception, so viewSEG notes in memory
@@ -175,8 +192,14 @@ the crash file is being closed keeps the file and its line. A fault after the
 file was closed and removed (a job still running as the program ends) leaves
 no line. The line does not give the callers or the other threads: a crash dump
 would, and is deferred until it is proved on real Windows not to hang (D593).
-It was checked under wine only (`tests/tcrashfile.nim`, which imitates a
-start-up handler that calls the signal's handler without the exception).
+`tests/tcrashfile.nim` checks each kind of ending started three ways: without
+standard handles (as from Explorer; the crash file), with standard error a file
+(a redirected console) and with standard error a pipe (an agent's `--mcp-call`).
+It imitates a start-up handler that calls the signal's handler without the
+exception. Under wine every case gives its line. On Windows itself (CI's native
+job) a worker's stack overflow and a worker's raised signal end as described
+above; the stack overflow's wording there is checked under wine with a write
+raised by hand into a worker's stack reserve, and waits for a run on Windows.
 
 At the next start the warning in Messages quotes this line, and Nim's line
 after it when there is one.

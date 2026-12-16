@@ -18,6 +18,13 @@
 ## that was there before, so Nim and the system report and end the program as
 ## they would have. It never ends the process itself and nothing waits.
 ##
+## A worker thread whose whole stack was committed at its start (Nim's threads
+## ask for that) has no guard page left at its end, so Windows reports its
+## stack overflow as an access violation, not as exception 0xC00000FD. An
+## access that faults inside the faulting thread's own stack reserve can only
+## be that end: its line says "stack overflow, access violation ... in the
+## thread's stack reserve", with the code Windows gave.
+##
 ## Some start-up code (MinGW-w64's, where it does not ask the C runtime's own
 ## filter) calls the signal's handler itself, without the exception the
 ## runtime would otherwise keep for it. So a vectored handler, asked first
@@ -34,8 +41,9 @@
 ## formatted into a fixed buffer of this module (no allocation, no Nim string,
 ## no frame bookkeeping, no check that could raise), the handle, the image base
 ## and the main thread's id are taken at start, and the only calls are
-## `GetCurrentThreadId`, one `WriteFile` and the C runtime's pointer to the
-## signal's exception: none of them takes either lock or loads a library. The
+## `GetCurrentThreadId`, `GetCurrentThreadStackLimits` (looked up at start),
+## one `WriteFile` and the C runtime's pointer to the signal's exception: none
+## of them takes either lock or loads a library. The
 ## note is three words that only the main thread writes and reads. The first
 ## fault claims the buffer; a second one, on another thread or inside the
 ## first's writing, writes nothing and is handed on at once, so lines never
@@ -72,6 +80,9 @@ when defined(windows):
     importc: "SetUnhandledExceptionFilter", header: "<windows.h>", raises: [].}
   proc getCurrentThreadId(): uint32 {.stdcall, importc: "GetCurrentThreadId",
     header: "<windows.h>", raises: [].}
+  proc getCurrentThreadStackLimits(low, high: ptr uint) {.stdcall,
+    importc: "GetCurrentThreadStackLimits", dynlib: "kernel32", raises: [].}
+    ## The calling thread's stack reserve, from its own thread record.
   proc getModuleHandleW(name: pointer): pointer {.stdcall, importc: "GetModuleHandleW",
     header: "<windows.h>", raises: [].}
   proc addVectoredExceptionHandler(first: culong; handler: TopLevelFilter): pointer {.stdcall,
@@ -154,12 +165,27 @@ when defined(windows):
       else: add(" accessing address ")
       addAddress(r.ExceptionInformation[1])
 
+  proc inOwnStack(r: ExceptionRecord): bool =
+    ## Whether an access violation fell inside the stack reserve of the
+    ## thread it happened on, where only the end past the stack in use can
+    ## fault: a stack overflow with no guard page left.
+    result = false
+    if r.NumberParameters >= 2:
+      var low, high = 0'u
+      getCurrentThreadStackLimits(addr low, addr high)
+      result = r.ExceptionInformation[1] >= low and r.ExceptionInformation[1] < high
+
   proc addException(r: ExceptionRecord) =
     ## The exception in words, its code and the address of the instruction.
     case r.ExceptionCode
     of 0xC0000005'u32:
-      add("access violation")
-      addAccess(r)
+      if inOwnStack(r):
+        add("stack overflow, access violation")
+        addAccess(r)
+        add(" in the thread's stack reserve")
+      else:
+        add("access violation")
+        addAccess(r)
     of 0xC0000006'u32:
       add("in-page error (a mapped file could not be read)")
       addAccess(r)
@@ -235,7 +261,7 @@ when defined(windows):
         addSignal(sig)
       add(", image base ")
       addAddress(imageBase)
-      add(if thread == mainId: ", main thread " else: ", worker thread ")
+      if thread == mainId: add(", main thread ") else: add(", worker thread ")
       addDecimal(thread)
       add("\n")
       # A failed write cannot be reported now.

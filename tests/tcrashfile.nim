@@ -32,6 +32,16 @@
 ## worker gave a raise on the main thread the worker's live fault
 ## ("workernoted"); using the note on any thread gave a worker's raise the
 ## main thread's ("mainnoted").
+## Without the stack reserve rule a write that faulted in a worker's own stack
+## reserve, as real Windows reports a worker's stack overflow, said only
+## "access violation" ("stackreserve"); without its upper bound a write just
+## above the stack said "stack overflow" ("stacktop"), and without its lower
+## bound so did a worker's nil store ("fault unsaid", the inherited file).
+## Every mode runs in up to three forms: "desktop-" with no standard handles
+## (Explorer), "console-" with standard error a file (a redirected console),
+## and plain with standard error the pipe the test reads (an agent's
+## `--mcp-call`). Only the first makes a crash file; the others must leave the
+## same words in the standard error they were given.
 ## Every mode of the list runs and is checked, whatever the earlier ones did.
 ## A failed check is kept as one block of the failure list (the mode, what was
 ## expected, the exit code, the crash file whole or "no file", the child's
@@ -50,6 +60,12 @@ when defined(windows):
 const NilStore = "Fault: access violation writing address 0x0000000000000000 " &
   "(exception 0xC0000005) at 0x"
   ## the start of the line platform/faultline writes for a nil store
+
+const
+  StackOverflowCode = "(exception 0xC00000FD) at 0x"
+    ## a stack overflow as wine, and Windows with a guard page left, raise it
+  StackReserveWrite = " in the thread's stack reserve (exception 0xC0000005) at 0x"
+    ## a worker's stack overflow as real Windows reports it (no guard page left)
 
 const EndsWithin = 5_000'i32 ## ms a child has to end by itself, else the test ends it
 
@@ -108,6 +124,7 @@ proc report(mode, expected, path, exitText, output, problem: string): string =
 
 when defined(windows) and not defined(console):
   import system {.all.} # call the runtime's failure path without exhausting memory
+  from std/sequtils import keepItIf
   from std/winlean import STARTUPINFO, STARTF_USESTDHANDLES, PROCESS_INFORMATION, createProcessW,
     closeHandle, terminateProcess, waitForSingleObject, WAIT_OBJECT_0, getExitCodeProcess,
         getStdHandle, writeFile,
@@ -152,6 +169,16 @@ when defined(windows) and not defined(console):
   proc ldrLockLoaderLock(flags: uint32; state: pointer; cookie: ptr uint): int32 {.stdcall,
     dynlib: "ntdll", importc: "LdrLockLoaderLock".}
   proc sleepFor(ms: int32) {.stdcall, dynlib: "kernel32", importc: "Sleep".}
+  proc getCurrentThreadStackLimits(low, high: ptr uint) {.stdcall, dynlib: "kernel32",
+    importc: "GetCurrentThreadStackLimits".}
+  proc getModuleHandleA(name: cstring): Handle {.stdcall, dynlib: "kernel32",
+    importc: "GetModuleHandleA".}
+  proc getProcAddress(module: Handle; name: cstring): pointer {.stdcall, dynlib: "kernel32",
+    importc: "GetProcAddress".}
+
+  let underWine = getProcAddress(getModuleHandleA("ntdll.dll"), "wine_get_version") != nil
+    ## Wine keeps one signal table for all threads; real Windows' C runtime
+    ## keeps SIGSEGV, SIGILL and SIGFPE per thread (see `checkExit`).
 
   const
     SemNoFaultBox = 0x0002'u32 # SEM_NOGPFAULTERRORBOX: no system dialog to wait on
@@ -226,6 +253,23 @@ when defined(windows) and not defined(console):
     # Raised by hand: wine cannot pull a mapped file's drive away.
     var arguments = [0'u, 0x1000'u, 0xC000000E'u] # a read, its address, the status
     raiseException(0xC0000006'u32, 0, 3, addr arguments[0])
+
+  proc raiseWrite(address: uint) =
+    var arguments = [1'u, address] # a write, its address
+    raiseException(0xC0000005'u32, 0, 2, addr arguments[0])
+
+  proc stackReserveWorker() {.thread.} =
+    # Raised by hand: under wine a thread's stack keeps its guard page, and a
+    # worker's overflow is 0xC00000FD. Nim's threads commit their whole stack,
+    # so on real Windows it is a write to the reserve's uncommitted end.
+    var low, high = 0'u
+    getCurrentThreadStackLimits(addr low, addr high)
+    raiseWrite(low + 0x980)
+
+  proc stackTopWorker() {.thread.} =
+    var low, high = 0'u
+    getCurrentThreadStackLimits(addr low, addr high)
+    raiseWrite(high) # the first byte above the stack: not in it
 
   proc heapLockedWorker() {.thread.} =
     discard heapLock(getProcessHeap())
@@ -324,21 +368,37 @@ when defined(windows) and not defined(console):
     doAssert result.len > 0 and " image base 0x" in result and
       (result.endsWith(" thread " & result.split(' ')[^1])), "no whole line: " & text
 
-  proc checkExit(mode, path, expected: string; code: int) =
-    if expected.len > 0:
-      if mode.split('-')[^1] in ByNim:
+  proc checkExit(mode, path, expected: string; code: int; said = "") =
+    ## Checks one run of `mode`, whose crash file is `path`. A desktop- run has
+    ## no standard error and must leave its words in that file; any other run
+    ## keeps the standard error it was given, which received `said`.
+    let desktop = mode.startsWith("desktop-")
+    let base = mode.split('-')[^1]
+    var text = said
+    if desktop and fileExists(path): text = readFile(path)
+    if expected.len > 0 and base == "workersignal" and not underWine:
+      # Real Windows: the C runtime keeps the actions of SIGSEGV, SIGILL and
+      # SIGFPE per thread, and a new thread starts with the defaults, so a
+      # worker's raise ends the process with exit code 3 before any handler.
+      # Under wine the table is shared and the line names the signal.
+      doAssert code == 3, mode & ": exit " & $code
+      doAssert "Fault: " notin text, mode & ": " & text
+    elif expected.len > 0:
+      if base in ByNim:
         doAssert code == 1, "unexpected exit for " & mode & " " & $code
       else: # ended by the system
         doAssert code != 0, mode & " exited 0"
-      doAssert fileExists(path), "missing crash file for " & mode
-      let text = readFile(path)
-      doAssert expected in text and ("ordinary diagnostic" in text) == mode.startsWith("console-"),
+      doAssert fileExists(path) == desktop,
+        (if desktop: "missing crash file for " else: "redirected ") & mode
+      doAssert expected in text and ("ordinary diagnostic" in text) != desktop,
         "the file lacks the expected line or the diagnostic"
       if expected.startsWith("Fault: "):
         let line = lineOf(text)
-        let worker = mode.split('-')[^1] notin ["fault", "signal", "abort", "overflow",
+        let worker = base notin ["fault", "signal", "abort", "overflow",
           "jump", "translated", "handled", "workernoted"]
         doAssert (", worker thread " in line) == worker, mode & ": " & line
+        if line.startsWith("Fault: stack overflow"):
+          doAssert StackOverflowCode in line or StackReserveWrite in line, mode & ": " & line
     else:
       doAssert code == 0, mode & " child failed " & $code
       doAssert not fileExists(path), "crash file after a clean exit"
@@ -398,7 +458,7 @@ proc child(mode, session: string) =
       when not defined(console):
         for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]:
           if getStdHandle(stream) != 0: quit(4)
-    elif paramCount() != 3 and mode notin ["open", "inherited", "inheritedfault"]:
+    elif mode in ["latefilter", "latesignal"]: # no line may reach a standard error
       stderr.close()
       doAssert setStdHandle(STD_ERROR_HANDLE, 0) != 0
     let writer = errorMessageWriter
@@ -414,6 +474,8 @@ proc child(mode, session: string) =
       discard setUnhandledExceptionFilter(filter)
       let segv = c_signal(SIGSEGV, nil)
       discard c_signal(SIGSEGV, segv)
+  when defined(windows) and not defined(console):
+    let kept = getStdHandle(STD_ERROR_HANDLE) != 0 # the line's own for the process's life
   discard startCrashLog(session, redirectCrash)
   writeDiagnostic("ordinary diagnostic")
   if mode in ["main", "inherited"]:
@@ -455,6 +517,8 @@ proc child(mode, session: string) =
     of "workerfault", "inheritedfault", "nested": run(faultWorker)
     of "overflow": discard overflow(0)
     of "workeroverflow": run(overflowWorker)
+    of "stackreserve": run(stackReserveWorker)
+    of "stacktop": run(stackTopWorker)
     of "inpage": run(inPageWorker)
     of "heaplock": run(heapLockedWorker)
     of "loaderlock": run(loaderLockedWorker)
@@ -486,17 +550,17 @@ proc child(mode, session: string) =
       discard closeHandle(other)
     of "blocked":
       if errorMessageWriter != writer or outOfMemHook != memory: quit(5)
-    of "clean":
+    of "clean": # the crash file of a run without standard error is still empty
       let path = session.changeFileExt("crash")
-      if not fileExists(path): quit(2)
-      if getFileSize(path) != 0: quit(3)
+      if fileExists(path) != (errorMessageWriter != writer): quit(2)
+      if fileExists(path) and getFileSize(path) != 0: quit(3)
     else:
       discard
   finishCrashLog()
   when defined(windows):
     if errorMessageWriter != writer or outOfMemHook != memory: quit(6)
     when not defined(console):
-      if mode != "open": # a console run keeps the line's filter for the process's life
+      if not kept:
         let now = setUnhandledExceptionFilter(nil)
         discard setUnhandledExceptionFilter(now)
         let nowSegv = c_signal(SIGSEGV, nil)
@@ -545,10 +609,13 @@ proc main*() =
     except AssertionDefect as e:
       failures.add report(label, expect, path, exitText, output, e.msg)
   # The real faults first, the imitations last: see the header.
-  for (mode, expected) in [("fault", NilStore), ("workerfault", NilStore),
+  var modes = @[("fault", NilStore), ("workerfault", NilStore),
       ("jump", Jump), ("workerjump", Jump),
-      ("overflow", "Fault: stack overflow (exception 0xC00000FD) at 0x"),
-      ("workeroverflow", "Fault: stack overflow (exception 0xC00000FD) at 0x"),
+      ("overflow", "Fault: stack overflow " & StackOverflowCode),
+      # Either form of `checkExit`'s stack overflow line: wine and real Windows differ.
+      ("workeroverflow", "Fault: stack overflow"),
+      ("stackreserve", "Fault: stack overflow, access violation writing address 0x"),
+      ("stacktop", "Fault: access violation writing address 0x"),
       ("inpage", "Fault: in-page error (a mapped file could not be read) reading address " &
         "0x0000000000001000, status 0xC000000E (exception 0xC0000006) at 0x"),
       ("abort", Aborted), ("workerabort", Aborted),
@@ -558,7 +625,14 @@ proc main*() =
       ("open", ""), ("clean", ""),
       ("heaplock", NilStore), ("loaderlock", NilStore), ("together", NilStore),
       ("translated", NilStore), ("handled", Raised),
-      ("mainnoted", Raised), ("workernoted", Raised)]:
+      ("mainnoted", Raised), ("workernoted", Raised)]
+  when defined(windows) and not defined(console):
+    if not underWine:
+      # Real Windows: the worker's raise ends the process with exit code 3
+      # before any handler (`checkExit`), so whether it would take the main
+      # thread's note cannot be asked there.
+      modes.keepItIf(it[0] != "mainnoted")
+  for (mode, expected) in modes:
     let session = dir / (mode & ".log")
     let path = session.changeFileExt("crash")
     when defined(windows) and not defined(console):
@@ -583,8 +657,7 @@ proc main*() =
               doAssert setHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) != 0
               code = launch(mode, session, handle)
             exitText = $code
-            doAssert not fileExists(path), "redirected " & mode
-            checkExit("console-" & mode, destination, expected, code)
+            checkExit("console-" & mode, path, expected, code, readFile(destination))
     var exitText, output = "none"
     checked(mode, expected, path, exitText, output):
       let run = runChild(@[mode, session])
@@ -597,7 +670,7 @@ proc main*() =
         doAssert "still open" in output, "closed console"
         doAssert "Fault: " notin output, "a clean run said a fault"
       when defined(windows) and not defined(console):
-        checkExit(mode, path, expected, run.code)
+        checkExit(mode, path, expected, run.code, output)
       else:
         doAssert not fileExists(path), "redirected outside the Windows GUI"
         when not defined(windows):
