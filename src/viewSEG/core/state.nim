@@ -54,7 +54,7 @@
 ## changes (`relink`).
 ##
 ## **Settings.** The settings (`core/settings`) change only through
-## commands such as `ckSettings`, `ckMapFilters`, `ckReportOptions`, `ckNoiseOptions`,
+## commands such as `ckSettings`, `ckMapFilters`, `ckMapOptions`, `ckReportOptions`, `ckNoiseOptions`,
 ## `ckHeadersOptions`, `ckShotLogOptions` and `ckComponentColours`. A new
 ## plot starts with the current plot defaults. Opening a file adds it to the
 ## recent files. Given a folder (`keepSettingsIn`), settings are saved there by
@@ -66,9 +66,9 @@
 ## **What is saved, and who changed it.** Every command says where it came
 ## from (`Command.origin`): a window, or agent control. A change from
 ## either changes what the program shows and uses. The user's changes and
-## admitted map filter, report, noise, Headers, shot log and component colour commands are saved for the next
-## run. The state holds the settings in effect (`settings`) and those kept
-## (`keptSettings`, what is saved), and every change of the settings goes
+## admitted map filter, map options, report, noise, Headers, shot log and component colour
+## commands are saved for the next run. The state holds the settings in effect (`settings`) and
+## those kept (`keptSettings`, what is saved), and every change of the settings goes
 ## through one template (`change`) that makes it on the second only when
 ## `keeps` says so. What a command starts and a job finishes (an open's
 ## recent file, a listing's recent folder, an import) carries its
@@ -9673,7 +9673,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckView: state.applyCmdView(cmd)
   of ckBack: state.applyCmdBack(cmd)
   of ckSettings: state.applyCmdSettings(cmd)
-  of ckReportOptions, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions, ckComponentColours:
+  of ckMapOptions, ckReportOptions, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions,
+      ckComponentColours:
     if not state.refuseBelowKeep(cmd):
       let problem = cmd.optionProblem
       if problem.len > 0: state.ignore(cmd, problem)

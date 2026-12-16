@@ -3,7 +3,9 @@
 ## A `Command` is the only way the UI or an agent changes the state (`apply` in
 ## `core/state`); `CommandKind` names each one and `CommandOrigin` says who gave it.
 
+import std/options
 from processSEG/qc/amplitude import AmplitudeParams
+from mapkinds import ColourBy, TemplateShape
 import agentlevels, analysis, compare, components, crsdef, cutgather, displaypresets, edits,
   inspector, jobs,
   join, mapstate, mapview, noisearea, openchoice, outputbinary, outputnames, outputtext, panels,
@@ -13,6 +15,45 @@ import agentlevels, analysis, compare, components, crsdef, cutgather, displaypre
   viewport, windowbook
 
 type
+  TemplateEdit* = object                         ## Supplied values overlay the generated spread template.
+    shape*: Option[TemplateShape]                ## lines × channels or a distance box
+    lines*, channels*: Option[int]               ## patch size, bounded to the Map window's limits
+    inlineHalf*, crosslineHalf*: Option[float64] ## box half-widths in survey units
+
+  FoldLayerChoice* = enum ## The fold layer to select in the Map window.
+    flOff = "off"
+    flPreplot = "pre-plot"
+    flActual = "actual"
+    flDifference = "difference"
+
+  FoldEdit* = object                 ## Supplied values overlay the fold display settings.
+    layer*: Option[FoldLayerChoice]
+    stored*: Option[bool]            ## use the project's stored fold
+    along*, across*: Option[float64] ## bin sizes in survey units, or zero for natural bins
+    offsets*: Option[string]         ## ascending offset class edges, or empty for all offsets
+    offsetClass*: Option[int]        ## one-based class, or zero for all
+    sectors*: Option[int]            ## 2 to 36 azimuth sectors, or zero for none
+    sector*: Option[int]             ## one-based sector, or zero for all
+
+  MapColourSide* = enum ## The stations coloured by faults or mean RMS.
+    mcsReceivers = "receivers"
+    mcsSources = "sources"
+
+  MapColourComponent* = enum ## The traces counted in the map's station colours.
+    mccAll = "all traces"
+    mccHydrophone = "hydrophone"
+    mccVertical = "vertical"
+    mccInline = "inline"
+    mccCrossline = "crossline"
+
+  MapOptionEdit* = object      ## A partial edit of the Map window's saved options.
+    spreadTemplate*: TemplateEdit
+    fold*: FoldEdit
+    colourBy*: Option[ColourBy]
+    colourSide*: Option[MapColourSide]
+    colourComponent*: Option[MapColourComponent]
+    folderShots*: Option[bool] ## mark the survey's sources with a file in the listed folder
+
   ReportWindow* = enum ## Which window's report options to set.
     rwQuality = "quality"
     rwMissing = "missing"
@@ -121,6 +162,8 @@ type
     ckMapView = "map view"               ## what the map shows (zoom, pan, size)
     ckMapBack = "map back"               ## the map's view before the last gesture
     ckMapFilters = "map filters"         ## set and keep which filters the Map window shows
+    ckMapOptions = "map options"
+      ## set and keep the map's spread template, fold, station colours and folder shots
     ckNoiseOptions = "noise options"     ## set and keep the program's noise exclusion options
     ckHeadersOptions = "headers options" ## set and keep the Headers window's saved options
     ckShotLogOptions = "shot log options"
@@ -500,6 +543,11 @@ type
     of ckMapBack: discard
     of ckMapFilters:
       mapFilters*: set[MapFilter] ## the whole enabled set, by name, or [] to clear it
+    of ckMapOptions:
+      mapOptions*: MapOptionEdit
+        ## Optional spreadTemplate, fold, colourBy, colourSide, colourComponent and folderShots.
+        ## A nested object also keeps each field left out. Fold bins are 0 for natural, or
+        ## from 1e-6 to 1e12 in survey units. Use 0 for all offset classes or azimuth sectors.
     of ckNoiseOptions:
       noiseOptions*: NoiseOptions ## choice, edgeMs and radius (omitted fields stay)
     of ckHeadersOptions:
@@ -940,7 +988,7 @@ type
 
   CommandOrigin* = enum
     ## Where a command came from: what normally decides whether its changes
-    ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckReportOptions`,
+    ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckMapOptions`, `ckReportOptions`,
     ## `ckNoiseOptions`, `ckHeadersOptions`, `ckShotLogOptions` and
     ## `ckComponentColours` are saved like window changes, and an agent's trace edits, file
     ## auxiliary marks and Treat as are kept from level keep up.
@@ -948,5 +996,5 @@ type
       ## the user, in a window: saved as before
     coAgent = "agent control"
       ## an agent (`remote/tools`): usually for the session only. Keep-level `ckMapFilters`,
-      ## `ckReportOptions`, `ckNoiseOptions`, `ckHeadersOptions`,
+      ## `ckMapOptions`, `ckReportOptions`, `ckNoiseOptions`, `ckHeadersOptions`,
       ## `ckShotLogOptions` and `ckComponentColours` are saved like window changes.

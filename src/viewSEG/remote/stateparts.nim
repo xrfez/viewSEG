@@ -464,9 +464,10 @@ proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
   for o in state.layerDocs: options.add optionJson(o)
   result["options"] = options
   result["noiseOptions"] = toJson(state.settings.noise.noiseOptionsOf)
-  # The template box: the spread planned for the record on show.
-  var spread = %*{"shown": state.settings.map.templateBox}
-  if state.settings.map.templateBox:
+  let map = state.settings.map
+  var spread = toJson(map.spreadTemplate)
+  spread["shown"] = %map.templateBox
+  if map.templateBox:
     let sp = state.shownSpread
     spread["domain"] = %($sp.domain)
     spread["record"] = %sp.record
@@ -477,6 +478,15 @@ proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
     spread["from"] = %sp.source
     spread["made"] = %state.spreads.words
   result["template"] = spread
+  let layer = if map.foldDifference: flDifference
+              elif map.foldActual: flActual
+              elif map.foldLayer: flPreplot
+              else: flOff
+  result["fold"] = %*{"layer": $layer, "stored": map.foldStored, "along": map.foldAlong,
+    "across": map.foldAcross, "offsets": map.foldOffsets, "offsetClass": map.foldOffsetClass,
+    "sectors": map.foldSectors, "sector": map.foldSector}
+  result["colourBy"] = %*{"kind": $map.colourBy, "side": $MapColourSide(map.colourSide),
+    "component": $MapColourComponent(map.colourComponent + 1)}
   # The units the files name, and whether they disagree.
   var units = newJArray()
   for (what, u) in state.unitSources: units.add %*{"from": what, "unit": $u}

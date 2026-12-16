@@ -81,6 +81,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckMapView: nChange,
     ckMapBack: nChange,
     ckMapFilters: nKeep,
+    ckMapOptions: nKeep,
     ckNoiseOptions: nKeep,
     ckHeadersOptions: nKeep,
     ckShotLogOptions: nKeep,

@@ -1,7 +1,7 @@
 ## Settings edits shared by the keep-level option commands.
 
-import std/strutils
-import ../[command, geometry, noisearea, settings, tracetable]
+import std/[options, strutils]
+import ../[command, foldsplit, geometry, mapkinds, noisearea, settings, tracetable]
 from ../settingsnif import colourText
 
 func noiseOptionsOf*(noise: NoiseSettings): NoiseOptions =
@@ -45,11 +45,60 @@ func headersProblem(view: HeadersView): string =
     if name in view.tableFields.toOpenArray(0, i - 1):
       return "headersOptions.tableFields: " & name & " is given twice"
 
+func foldProblem(fold: FoldEdit): string =
+  for (name, value) in [("along", fold.along), ("across", fold.across)]:
+    let size = value.get(0.0)
+    if not (size == 0 or size in 1e-6..1e12):
+      return "mapOptions.fold." & name & " needs 0 for the natural bin size, or a number " &
+        "from 1e-6 to 1e12"
+  for (name, pick, cap) in [("offsetClass", fold.offsetClass, MaxClasses),
+      ("sector", fold.sector, MaxSectors)]:
+    if pick.get(0) notin 0..cap:
+      return "mapOptions.fold." & name & " needs a whole number from 0 to " & $cap
+  let sectors = parseSectors($fold.sectors.get(0))
+  if sectors.error.len > 0:
+    return "mapOptions.fold.sectors: " & sectors.error
+  let offsets = parseEdges(fold.offsets.get(""))
+  if offsets.error.len > 0:
+    return "mapOptions.fold.offsets: " & offsets.error
+  result = ""
+
+func offsetEdges(text: string): string =
+  # Use the canonical form of validated offset edges.
+  edgesText(parseEdges(text).edges)
+
+proc applyMapOptions(m: var MapOptions; edit: MapOptionEdit) =
+  let t = edit.spreadTemplate
+  let was = m.spreadTemplate
+  m.spreadTemplate = bounded(TemplateSpec(shape: t.shape.get(was.shape),
+    lines: t.lines.get(was.lines), channels: t.channels.get(was.channels),
+    inlineHalf: t.inlineHalf.get(was.inlineHalf), crosslineHalf: t.crosslineHalf.get(
+        was.crosslineHalf)))
+  let f = edit.fold
+  if f.layer.isSome:
+    let layer = f.layer.get
+    m.foldLayer = layer == flPreplot
+    m.foldActual = layer == flActual
+    m.foldDifference = layer == flDifference
+  m.foldStored = f.stored.get(m.foldStored)
+  m.foldAlong = f.along.get(m.foldAlong)
+  m.foldAcross = f.across.get(m.foldAcross)
+  m.foldOffsets = f.offsets.map(offsetEdges).get(m.foldOffsets)
+  m.foldOffsetClass = f.offsetClass.get(m.foldOffsetClass)
+  m.foldSectors = f.sectors.get(m.foldSectors)
+  m.foldSector = f.sector.get(m.foldSector)
+  m.colourBy = edit.colourBy.get(m.colourBy)
+  m.colourSide = ord(edit.colourSide.get(MapColourSide(m.colourSide)))
+  m.colourComponent = ord(edit.colourComponent.get(MapColourComponent(m.colourComponent + 1))) - 1
+  m.folderShots = edit.folderShots.get(m.folderShots)
+
 func optionProblem*(cmd: Command): string =
   ## An invalid value refuses the entire options edit. An empty string admits it.
   result = ""
   if cmd.kind == ckHeadersOptions:
     result = headersProblem(cmd.headersOptions)
+  elif cmd.kind == ckMapOptions:
+    result = foldProblem(cmd.mapOptions.fold)
   elif cmd.kind == ckComponentColours:
     result = componentColourProblem(cmd.componentColours)
   elif cmd.kind == ckNoiseOptions:
@@ -60,6 +109,8 @@ func optionProblem*(cmd: Command): string =
 proc applyOptions*(s: var Settings; cmd: Command) =
   ## Applies a validated option command to one copy of the settings.
   case cmd.kind
+  of ckMapOptions:
+    s.map.applyMapOptions(cmd.mapOptions)
   of ckNoiseOptions:
     let options = cmd.noiseOptions
     s.noise.choice = NoiseChoice(options.choice)

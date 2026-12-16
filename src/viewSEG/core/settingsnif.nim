@@ -1290,8 +1290,10 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
               if v.isTree("shape"): r.choice(v, TemplateShapeNames, t.shape)
               elif v.isTree("lines"): r.integer(v, 1, MaxTemplateLines, t.lines)
               elif v.isTree("channels"): r.integer(v, 1, MaxTemplateChannels, t.channels)
-              elif v.isTree("inline"): r.number(v, 1e-6, 1e12, t.inlineHalf)
-              elif v.isTree("crossline"): r.number(v, 1e-6, 1e12, t.crosslineHalf)
+              elif v.isTree("inline"):
+                r.number(v, 0.0, maximumPositiveValue(float64), t.inlineHalf, loOpen = true)
+              elif v.isTree("crossline"):
+                r.number(v, 0.0, maximumPositiveValue(float64), t.crosslineHalf, loOpen = true)
               else: r.unknown(v, "template")
           else: r.unknown(k, "map")
       of "noise":

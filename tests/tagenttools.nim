@@ -129,6 +129,14 @@
 ## accepted ..." names the value; without Description put back into a partial command, "a partial
 ## edit of a bare columns list"; without its level or core refusal, "headers options door" or
 ## "headers options core gate"; without the prefill, the omitted fields do not stay.
+## Before map options existed, "map options failed at keep" reported the missing command.
+## Without bounding the template, "map template was not bounded"; without keeping omitted
+## fields, "map options changed an omitted field" or "map fold state"; without accepting every
+## positive finite template half-width on reload, "map options did not survive reload".
+## Without a fold value check, "map options accepted invalid fold" names its field. Without
+## the keep admission or the direct command's guard, "map options door" or "map options core gate".
+## Without the fold layer's presence guard, the first partial edit raises UnpackDefect. Without
+## its readback branch, "map fold state" or "map fold layer state" gives the missing selection.
 ## Without the shot log options command, `ckShotLogOptions` is undeclared; without its level or
 ## core refusal, "shot log options door" or "shot log options core gate"; without the prefill,
 ## "shot log options changed an omitted field".
@@ -1297,6 +1305,80 @@ proc main*() =
       let repaired = st.runCommand(fe, command, applied)
       doAssert not repaired.isError, "a partial edit of a bare columns list: " & repaired
       doAssert st.settings.headers.columns == {hcDescription, hcName}
+
+  block mapOptions:
+    withFixtures fx:
+      let settingsPath = fx.dir / SettingsFileName
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, loadSettings(settingsPath))
+      let fe = Frontend()
+      let edit = %*{"kind": "map options", "mapOptions": {
+        "colourBy": "faults", "colourSide": "sources", "folderShots": false}}
+      var applied = false
+      let answer = st.runCommand(fe, $edit, applied)
+      doAssert applied and not answer.isError, "map options failed at keep: " & answer
+      let report = st.stateReport(fe, $(%*{"parts": ["map"]})).body["map"]
+      doAssert report["colourBy"]["kind"] == %"faults"
+      doAssert report["colourBy"]["side"] == %"sources"
+      doAssert report["folderShots"]["shown"] == %false
+      doAssert st.settings.map.colourSide == 1 and not st.settings.map.folderShots
+      let shape = %*{"kind": "map options", "mapOptions": {
+        "spreadTemplate": {"shape": "box", "lines": 0, "channels": 200_000,
+          "inlineHalf": 1.1e12, "crosslineHalf": 1.0e-7},
+        "fold": {"layer": "actual", "stored": true, "along": 25.0, "across": 30.0,
+          "offsets": "0 10 20", "offsetClass": 2, "sectors": 4, "sector": 0},
+        "colourComponent": "vertical"}}
+      doAssert not st.runCommand(fe, $shape, applied).isError
+      let settings = st.settings.map
+      doAssert settings.spreadTemplate.lines == 1 and settings.spreadTemplate.channels ==
+        MaxTemplateChannels, "map template was not bounded"
+      doAssert settings.colourSide == 1 and not settings.folderShots,
+        "map options changed an omitted field"
+      let partial = %*{"kind": "map options", "mapOptions": {
+        "spreadTemplate": {"lines": 6}, "fold": {"sector": 2}}}
+      doAssert not st.runCommand(fe, $partial, applied).isError
+      let back = st.stateReport(fe, $(%*{"parts": ["map"]})).body["map"]
+      let spread = back["template"]
+      doAssert spread["shown"] == %false and spread["shape"] == %"box" and
+        spread["lines"] == %6 and spread["channels"] == %MaxTemplateChannels and
+        spread["inlineHalf"] == %1.1e12 and spread["crosslineHalf"] == %1.0e-7,
+        "map template state: " & $spread
+      doAssert back["fold"] == %*{"layer": "actual", "stored": true, "along": 25.0, "across": 30.0,
+        "offsets": "0, 10, 20", "offsetClass": 2, "sectors": 4, "sector": 2},
+        "map fold state: " & $back["fold"]
+      doAssert back["colourBy"]["component"] == %"vertical"
+      for (field, value) in [("along", %(-1)), ("across", %1.0e20), ("offsetClass", %17),
+          ("sector", %37), ("sectors", %1), ("offsets", %"20 10")]:
+        let invalid = %*{"kind": "map options", "mapOptions": {"folderShots": true, "fold": {}}}
+        invalid["mapOptions"]["fold"][field] = value
+        let error = st.runCommand(fe, $invalid, applied)
+        doAssert error.isError and ("mapOptions.fold." & field) in error,
+          "map options accepted invalid fold " & field
+        doAssert not st.settings.map.folderShots, "refused map options partly applied"
+      for layer in ["pre-plot", "difference", "off", "actual"]:
+        let pick = %*{"kind": "map options", "mapOptions": {"fold": {"layer": layer}}}
+        doAssert not st.runCommand(fe, $pick, applied).isError
+        let back = st.stateReport(fe, $(%*{"parts": ["map"]})).body["map"]
+        doAssert back["fold"]["layer"] == %layer, "map fold layer state: " & layer
+      doAssert st.settings.map.foldActual and not st.settings.map.foldLayer and
+        not st.settings.map.foldDifference
+      st.flushFiles()
+      let saved = loadSettings(settingsPath).settings.map
+      doAssert saved == st.settings.map, "map options did not survive reload"
+      var s = st.settings
+      s.map.colourSide = 0
+      s.map.folderShots = true
+      st.apply Command(kind: ckSettings, settings: s)
+      st.useLiveAgentLevel(alLook)
+      applied = false
+      let refused = st.runCommand(fe, $edit, applied)
+      doAssert not applied and refused.isError and "needs keep" in refused and
+        "this run is at look" in refused, "map options door: " & refused
+      st.apply Command(kind: ckMapOptions, origin: coAgent,
+        mapOptions: MapOptionEdit(folderShots: some(false)))
+      doAssert st.settings.map.colourSide == 0 and st.settings.map.folderShots and
+        st.keptSettings.map.folderShots, "map options core gate"
 
   block shotLogOptions:
     withFixtures fx:

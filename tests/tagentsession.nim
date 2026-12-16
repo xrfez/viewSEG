@@ -130,13 +130,17 @@ const Reached = {
   "files.followLatest": "", "files.subfolders": "subfolders", "files.prepareNext": "",
   "files.listSignatureFiles": "",
   "map.info": "", "map.lengths": "",
-  "map.hiddenGroups": "", "map.templateBox": "", "map.spreadTemplate.shape": "",
-  "map.spreadTemplate.lines": "", "map.spreadTemplate.channels": "",
-  "map.spreadTemplate.inlineHalf": "", "map.spreadTemplate.crosslineHalf": "",
-  "map.folderShots": "", "map.filters": "", "map.foldLayer": "", "map.foldActual": "",
-  "map.foldDifference": "", "map.foldStored": "", "map.colourBy": "", "map.colourSide": "",
-  "map.colourComponent": "", "map.foldAlong": "", "map.foldAcross": "",
-  "map.foldOffsets": "", "map.foldOffsetClass": "", "map.foldSectors": "", "map.foldSector": "",
+  "map.hiddenGroups": "", "map.templateBox": "", "map.spreadTemplate.shape": "map options",
+  "map.spreadTemplate.lines": "map options", "map.spreadTemplate.channels": "map options",
+  "map.spreadTemplate.inlineHalf": "map options", "map.spreadTemplate.crosslineHalf": "map options",
+  "map.folderShots": "map options", "map.filters": "", "map.foldLayer": "map options",
+  "map.foldActual": "map options",
+  "map.foldDifference": "map options", "map.foldStored": "map options",
+  "map.colourBy": "map options", "map.colourSide": "map options",
+  "map.colourComponent": "map options", "map.foldAlong": "map options",
+  "map.foldAcross": "map options",
+  "map.foldOffsets": "map options", "map.foldOffsetClass": "map options",
+  "map.foldSectors": "map options", "map.foldSector": "map options",
   "map.positionTolerance": "",
   "join.trailingDigits": "", "join.multiComponent": "", "join.lineNames": "",
   "join.coordinates": "", "join.traceMatch": "",
@@ -168,7 +172,13 @@ const Reached = {
   # `plotOptions.<kind>.<field>`, each New plot kind's remembered options: all
   # reached by "plot display" (`reachedBy`), and all saved when a window sets them
 
-const KeepReached = ["map.filters", "missing.folder", "missing.subfolders", "missing.untold",
+const KeepReached = ["map.filters", "map.spreadTemplate.shape", "map.spreadTemplate.lines",
+  "map.spreadTemplate.channels", "map.spreadTemplate.inlineHalf",
+  "map.spreadTemplate.crosslineHalf",
+  "map.folderShots", "map.foldLayer", "map.foldActual", "map.foldDifference", "map.foldStored",
+  "map.colourBy", "map.colourSide", "map.colourComponent", "map.foldAlong", "map.foldAcross",
+  "map.foldOffsets", "map.foldOffsetClass", "map.foldSectors", "map.foldSector", "missing.folder",
+  "missing.subfolders", "missing.untold",
   "quality.folder", "quality.subfolders", "quality.untold", "noise.choice", "noise.edgeMs",
   "noise.radius", "headers.tab", "headers.traceTab", "headers.followPointer",
   "headers.asDisplayed", "headers.columns", "headers.tableFields", "headers.tableScope",
@@ -375,6 +385,11 @@ proc main*() =
       var d = st.panel(MainPanel).layers[0].display
       d.gain = dgNone
       st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+      # Older settings documents may contain more than one fold tick.
+      var cfg = st.settings
+      cfg.map.foldLayer = true
+      cfg.map.foldActual = true
+      st.apply Command(kind: ckSettings, settings: cfg)
       st.flushFiles()
       st.shutdown()
     doAssert fileExists(dir / SettingsFileName), "what the user did by hand was not saved"
@@ -777,6 +792,13 @@ proc main*() =
       st.agent(%*{"kind": "qc limits", "qcSetTolerance": true, "qcPositionTolerance": 12.5})
       st.useLiveAgentLevel(alKeep)
       st.agent(%*{"kind": "map filters", "mapFilters": ["noisy", "killed"]})
+      st.agent(%*{"kind": "map options", "mapOptions": {
+        "spreadTemplate": {"shape": "box", "lines": 3, "channels": 44,
+          "inlineHalf": 1800.0, "crosslineHalf": 700.0},
+        "fold": {"layer": "difference", "stored": true, "along": 20.0, "across": 40.0,
+          "offsets": "0, 10, 20", "offsetClass": 2, "sectors": 4, "sector": 2},
+        "colourBy": "faults", "colourSide": "sources", "colourComponent": "vertical",
+        "folderShots": false}})
       st.agent(%*{"kind": "noise options", "noiseOptions": {"choice": "radius", "edgeMs": 85,
         "radius": 50}})
       st.agent(%*{"kind": "headers options", "headersOptions": {"tab": "Trace table",
@@ -853,6 +875,7 @@ proc main*() =
       windowSettings.noise.radius = 100
       windowSettings.headers = HeadersView(tab: htTrace, followPointer: true,
         columns: {hcDescription, hcName}, tableFields: @["keys.record"])
+      windowSettings.map = MapOptions(foldLayer: true, foldActual: true)
       windowSettings.shotLog.followPlot = false
       windowSettings.componentColours = DefaultComponentColours
       st.apply Command(kind: ckSettings, settings: windowSettings)

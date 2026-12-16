@@ -100,6 +100,12 @@ proc runMain() =
     step("the Layers popover", proc (f: FrameInfo) =
       f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
       wait > 3 and f.markOf("map.template").size.x > 0)
+    step("folder shots off", proc (f: FrameInfo) =
+      f.click(f.markOf("map.shots").tick), proc (f: FrameInfo): bool =
+      not f.core.settings.map.folderShots)
+    step("folder shots on", proc (f: FrameInfo) =
+      f.click(f.markOf("map.shots").tick), proc (f: FrameInfo): bool =
+      f.core.settings.map.folderShots)
     step("ticked", proc (f: FrameInfo) =
       f.click(f.markOf("map.template").tick), proc (f: FrameInfo): bool =
       f.core.settings.map.templateBox)
