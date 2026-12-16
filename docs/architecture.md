@@ -1229,7 +1229,7 @@ and saves the unread paths in `SurveyState.unread`. For an import with unread fi
 the current store if there is nothing to copy. A failed keep (`keepFailed`) adds its
 failure to the import's report, removes the unsaved layers and restores the previous
 store (`recoverImport`); with no store before, it asks for the survey to be imported
-again. The restore does not refill
+again, unless the failure already ends with that advice. The restore does not refill
 the position tables on that path. With no store and no keep, including outside a
 project, the import itself settles the display.
 After the layers arrive, `takeRestored` calls `reportUnread`; a restore that fails, and
@@ -1240,7 +1240,7 @@ layer's counts or the absence of a layer to Messages and the direct import's rep
 The next match names the copies it uses (`SurveyState.keptShown`). Cancelling an
 import preserves that list. A load during an import skips the warning about losing other
 record kinds only when the project keeps a copy of the replaced file (`copyOf`): the
-restore brings those kinds back from it.
+copy may supply that kind.
 If no file can be read the import
 fails. With a seismic file open, the worker discards any partial geometry and starts
 again with the remaining files, including when the last one fails; it posts each file it

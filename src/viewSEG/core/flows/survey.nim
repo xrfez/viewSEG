@@ -368,7 +368,8 @@ proc keepsCopy(state: AppState; path: string): bool =
 proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
   ## A layer a job made: an open file's positions, kept while the file is
   ## open and its keys are as they were read; or a survey file, in place of
-  ## its layer from before; the project's kept copy of a replaced file supplies the kinds it lacks.
+  ## its layer from before; the project's kept copy of a replaced file may supply
+  ## the kinds it lacks.
   inc state.survey.loadSerial
   layer.order = state.survey.loadSerial # (a layer no ask made: now)
   for k in 0 ..< state.survey.joining.orders.len: # an import's read: when it was asked
@@ -781,15 +782,28 @@ proc recoverImport(state: var AppState) =
   state.projectChanged()
   state.showKeptCopies(keeping = false)
 
+func alreadyAsksAgain(why: string): bool =
+  # `why` already ends with the retry advice, apart from a final period or spaces.
+  const Advice = "import the survey again"
+  var n = why.len
+  while n > 0 and why[n - 1] in {'.', ' '}: dec n
+  result = n >= Advice.len and
+    cmpIgnoreCase(why.substr(n - Advice.len, n - 1), Advice) == 0
+
 proc keepFailed*(state: var AppState; why: string) =
   ## Says that the survey could not be kept in the project, and `why`. An import's
   ## report carries it, and its layers make way for the previous survey
   ## (`recoverImport`); after a first keep there is none, so the survey must be
-  ## imported again.
+  ## imported again. That advice is not repeated when `why` already ends with it.
   template p: untyped = state.project
   let imported = p.doc.hasImport
-  let sentence = "The survey could not be kept in the project " & p.doc.name & ": " & why &
-    (if imported and not p.doc.hasStore: ". Import the survey again." else: ".")
+  let sayAgain = imported and not p.doc.hasStore and not why.alreadyAsksAgain
+  let tail =
+    if sayAgain: ". Import the survey again."
+    elif imported and not p.doc.hasStore and why.len > 0 and why[^1] == '.': ""
+    else: "."
+  let sentence = "The survey could not be kept in the project " & p.doc.name & ": " &
+    why & tail
   state.log.add(sevError, "project", sentence) # (before the sentences it leads to)
   if imported:
     state.survey.joinReports.addImportWord(sentence)

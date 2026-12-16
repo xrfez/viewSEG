@@ -124,7 +124,7 @@ takes the place of the loaded file that holds the same kind of record, and Messa
 together, are all loaded; of two of one kind in one action, the later in the list stays.
 Loading the same file again replaces it as before. When that leaves a kind with no file (an
 R and S file, then an S file), Messages warns that no R file is loaded now. An import that
-replaces a file the project keeps a copy of skips that warning: the kept copy still supplies
+replaces a file the project keeps a copy of skips that warning: the kept copy may supply
 the missing kind. An import that
 names two files of one kind uses the later and keeps only that one in the project; a project
 saved earlier with two of a kind opens with the last and says the other is no longer used.

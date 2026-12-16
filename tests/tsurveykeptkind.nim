@@ -73,9 +73,13 @@
 ## logged after `recoverImport`: "closed before its cause".
 ## A restore after the keep that fails twice (survey.bin damaged, then the store made
 ## again from the copies damaged too, or its keep finding no copy of land.s) still closes
-## land.s in one sentence, and a later restore adds none. Seen to fail without
-## `reportUnread` on the failed restore's arm, and without it in `keepFailed` for a keep
-## of no import: "expected one closing sentence".
+## land.s in one sentence, and opening another prepared project (its directory, survey
+## loaded) adds none. Seen to fail without `reportUnread` on the failed restore's arm:
+## "expected one closing sentence". Without it in `keepFailed` for a keep of no import:
+## "expected one closing sentence".
+## Reopening an interrupted first import after its original is gone says to import the
+## survey again once. Seen to fail with the advice always appended in `keepFailed`:
+## "import the survey again. Import the survey again."
 ## A selected source of the layer that leaves the map leaves the selection; seen to fail
 ## without `forgetGoneLayers` in `relink`: "the selection kept a point of the layer that
 ## went".
@@ -1002,7 +1006,8 @@ proc restoreFails(seismic, keepFails: bool) =
   # land.s kept, deleted, then imported again beside land.r. The restore after the keep
   # finds survey.bin damaged and makes it again from the copies, which fails too: its
   # restore finds the new survey.bin damaged, or (keepFails) the keep finds no copy of
-  # land.s. land.s still gets one closing sentence, and a later restore adds none.
+  # land.s. land.s still gets one closing sentence. Opening another prepared project,
+  # whose survey loads, adds none.
   withFixtures fx:
     let field = fx.dir / "field"
     createDir(field)
@@ -1012,7 +1017,12 @@ proc restoreFails(seismic, keepFails: bool) =
     copyFile(Land & ".r", other)
     let config = fx.dir / "config"
     let job = fx.dir / "Job"
+    let otherJob = canonical(fx.dir / "Other")
     let store = job / "survey" / "survey.bin"
+    block prepared:
+      var prep = newProject(fx.dir / "other-config", otherJob, field)
+      prep.importMapped(other, jkSps, seismic = false)
+      prep.shutdown()
     let stage = (if keepFails: "the rebuild's keep fails" else: "the rebuild's restore fails") &
       (if seismic: " with shots.sgy" else: "")
     var st = newProject(config, job, field)
@@ -1052,12 +1062,58 @@ proc restoreFails(seismic, keepFails: bool) =
       doAssert closing[0].startsWith("Nothing from") == (st.onMap(copy).id == 0),
         stage & ": " & closing[0] & " is not what the map shows: " & st.story
     let later = st.log.len
-    st.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
+    let words = st.surveyImportReport.words.len
+    st.apply Command(kind: ckOpenProject, projectPath: otherJob)
+    doAssert st.settle(st.inProject and st.project.dir == otherJob and
+      st.project.survey == srLoaded and st.projectOpening.len == 0 and
       st.jobs.active.len == 0 and not st.surveyBusy), stage & ": " & st.story
-    doAssert st.surveyImportReport.words.countIt(it.closes("land.s")) <= 1 and
-      not st.saidSince(later, "land.s is shown"),
-      stage & ": a later restore spoke of land.s again: " & st.story
+    var added = 0
+    for k in later ..< st.log.len:
+      if st.log[k].text.closes("land.s"): inc added
+    if st.surveyImportReport.words.len > words:
+      for w in st.surveyImportReport.words[words ..< st.surveyImportReport.words.len]:
+        if w.closes("land.s"): inc added
+    doAssert added == 0, stage & ": a later restore spoke of land.s again: " & st.story
+    st.shutdown()
+
+proc resumeVanished() =
+  # A first import cut short, reopened after its original is gone, says to import the
+  # survey again once. The resume error already ends with that advice.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    let original = canonical(field / "land.s")
+    copyFile(Land & ".s", original)
+    let job = fx.dir / "Job"
+    let document = job / "project.nif"
+    let copying = "copying land.s into the project"
+    var interrupted = ""
+    block cutShort:
+      holdStep(copying)
+      var st = newProject(config, job, field)
+      st.apply Command(kind: ckJoin, joinFile: NoSession,
+        joinFiles: @[JoinFile(path: original, kind: jkSps)])
+      doAssert st.settle(inStep(copying).len == 1 and
+        st.project.doc.importing.allIt(it.known) and not st.project.doc.hasStore),
+        "the first copy did not begin: " & st.story
+      st.flushFiles()
+      interrupted = readFile(document)
+      st.shutdown(tick = proc () {.raises: [].} = releaseStep(copying))
+    removeDir(job / "survey")
+    writeFile(document, interrupted)
+    removeFile(original)
+    var st = start(config)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.project.survey == srFailed and
+      st.jobs.active.len == 0 and not st.surveyBusy),
+      "the vanished original was not refused: " & st.story
+    var failed = ""
+    for e in st.log:
+      if "could not be kept" in e.text: failed = e.text
+    doAssert failed.len > 0, "the keep's failure was not said: " & st.story
+    doAssert failed.toLowerAscii.count("import the survey again") == 1,
+      "the retry advice was said twice: " & failed
     st.shutdown()
 
 proc mapShowsTheRewrite() =
@@ -1084,6 +1140,7 @@ proc main*() =
     echo "tsurveykeptkind: no coordinate library; not run"
     return
   installSteps()
+  resumeVanished()
   for after in [false, true]: cancelledRead(after)
   for seismic in [false, true]:
     for moved in [false, true]: unreadAgain(seismic, moved)
