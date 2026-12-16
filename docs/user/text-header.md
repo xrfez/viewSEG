@@ -63,7 +63,7 @@ in use (or an empty one).
 
 If a template cannot be filled in for a file, Output writes the default header and says why
 in the result. Each other file in a batch is handled independently. The text header choice is
-for SEG-Y files written by Output.
+for SEG-Y files written by Output and by a slice by shot log.
 
 ## Tokens
 

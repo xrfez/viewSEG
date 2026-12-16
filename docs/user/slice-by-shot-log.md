@@ -267,7 +267,8 @@ choose the folder again.
   name, `{record}` the record numbers of the shots (the one number, or lowest-highest), `{srcLine}`
   and `{srcPoint}` the shots' source line and point, `{rcvLine}` and `{rcvPoint}` the receivers'
   line and point (each one value, or lowest-highest), `{time}` the shot time when there is one
-  shot, and `{date}` and `{clock}` the time of writing. A token with no value (the shot log has
+  shot, `{reference}` the name of the stored sweep of a correlated slice (none otherwise), `{edits}`
+  (always none: a slice applies no trace edits), and `{date}` and `{clock}` the time of writing. A token with no value (the shot log has
   no source line, the file has no index or serial) means the template is not used for the file:
   the header is the one without it and Messages says why, as the Output window does. The two
   lines about the slice are still written, on the cards after the template's last non-empty

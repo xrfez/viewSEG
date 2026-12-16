@@ -26,7 +26,7 @@ import std/[assertions, math, options, os, sequtils, strutils, sets]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
-import viewSEG/core/[cutcorrelate, cutfolderjobs, cutgather, cutgatherjobs, filesystem, jobs,
+import viewSEG/core/[cutcorrelate, cutfolderjobs, cutgather, cutgatherjobs, filesystem, outputtext, jobs,
   edits, outputjobs, references, shotlog, threads]
 import viewSEG/view/cutfolderwords
 import utils/waiting
@@ -241,6 +241,21 @@ proc main*() =
     let segy = standard == csSegy
     let ext = standardExt(standard)
     let tag = if segy: "segy" else: "segd"
+    block template_names_the_sweep:
+      # Broken to see it fail: sliceTextValues left `reference` empty ("REFERENCE: none").
+      if segy:
+        for corr in [true, false]:
+          var o = options(standard, corr)
+          o.headerText = some(OutputText(name: "T", encoding: teAscii,
+            lines: @["REFERENCE: {reference}", "EDITS: {edits}"]))
+          let path = outDir / ("tmpl-" & $corr & ext)
+          let got = runCut(jobs, src, recPath, path, shots, o)
+          doAssert got.st == jsDone, got.error & " / " & got.res.reason
+          var made = openSeismic(path, keys = true)
+          defer: made.close()
+          let want = if corr: "test sweep" else: "none"
+          doAssert "REFERENCE: " & want in made.textHeader, made.textHeader
+          doAssert "EDITS: none" in made.textHeader, made.textHeader
     block one_step_equals_two_steps:
       let one = outDir / ("one-" & tag & ext)
       let got = runCut(jobs, src, recPath, one, shots, options(standard, true))

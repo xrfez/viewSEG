@@ -769,7 +769,8 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         textName = t.name
         var rcvKeys: seq[TraceKeys] = @[]
         for r in 0 ..< comps: rcvKeys.add plan.receiverKeys(r)
-        let values = sliceTextValues(dest, numbered.numbers, held.shots, rcvKeys, nowUs())
+        let values = sliceTextValues(dest, numbered.numbers, held.shots, rcvKeys, nowUs(),
+          (if correlating: opts.sweepName else: ""))
         let why = renderProblem(t, values)
         if why.len > 0: headerNotes.add textNotUsed(textName, why)
         else:

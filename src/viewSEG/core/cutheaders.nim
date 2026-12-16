@@ -47,13 +47,16 @@ func partSpread(xs: openArray[float64]; zeroMissing: bool): Spread =
   else: result.value = NameValue(state: nvNumber, number: lo)
 
 func sliceTextValues*(dest: string; numbers: openArray[int]; shots: openArray[SliceShot];
-    receivers: openArray[TraceKeys]; writtenUs: int64): TextValues =
+    receivers: openArray[TraceKeys]; writtenUs: int64; reference = ""): TextValues =
   ## What the slice written to `dest` gives a template's tokens: its name (`{stem}`, `{file}`),
   ## the record numbers of its shots, the source line and point of the shots and the line and
   ## point of the receivers (one value, or `lowest-highest`), the time of the shots when
   ## there is one, and the day of writing. A SEG-Y file has no source or receiver index, and
-  ## the slice has no serial numbers, so those tokens have no value.
+  ## the slice has no serial numbers, so those tokens have no value. `reference` is the name
+  ## of the sweep the slice is correlated with ("" when it is not): `{reference}`. A slice
+  ## applies no trace edits, so `{edits}` is always none.
   result.source = dest
+  result.reference = reference
   result.writtenUs = writtenUs
   result.values[npStem] = NameValue(state: nvText, text: dest.extractFilename.changeFileExt(""))
   var nums, sl, sp, rl, rp = newSeq[float64]()
