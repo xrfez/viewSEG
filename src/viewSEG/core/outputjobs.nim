@@ -31,8 +31,9 @@
 ## words, with the system's reason.
 ##
 ## With no option on, samples are the source's decoded samples and headers
-## are the writer's template (`like:`). When a survey join or a station move
-## changed those keys, every path writes the session's positions
+## use the writer's template (`like:`), with the SEG-Y text header supplied
+## by the generated default or the project's template. When a survey join or
+## a station move changed those keys, every path writes the session's positions
 ## (`writeSessionPositions`, on unless the caller keeps the file's own).
 ## The note is written after the writer closes, and counts only traces that
 ## were written: all of them when every position was stored, the ones the

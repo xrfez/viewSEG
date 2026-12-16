@@ -7,13 +7,13 @@
 ## A template that cannot be filled in for a file uses that same default
 ## header and the result line says why; the batch goes on.
 ##
-## Seen to fail: with the default header's escape back to strutils.escape, a source named
-## O'Brien_L1.sgy was written as O\'Brien_L1.sgy; with `fullText` not passed on the like path, the header was
-## the source's ("C 1 {stem}" was not written); not passed on the keys path,
-## it was "WRITTEN BY parseSEG"; with the keys path's `textEncoding` left
-## EBCDIC, the ASCII template's file was EBCDIC; with `firstLast` not filled,
-## `{record}` of a file of records 5 and 9 failed instead of reading `5-9`;
-## with a failed render still written, the file with record 0 held "{record}".
+## Seen to fail with strutils.escape restored. It escaped the apostrophe in O'Brien_L1.sgy
+## and the double quotes and backslash in the reference name. Without `fullText`
+## on the like path, the header was the source's ("C 1 {stem}" was not written).
+## Without it on the keys path, the header was "WRITTEN BY parseSEG". With that path's
+## `textEncoding` left EBCDIC, the ASCII template's file was EBCDIC. With `firstLast`
+## empty, the `{record}` check for records 5 and 9 failed. It expected `5-9`.
+## With a failed render still written, the file with record 0 held "{record}".
 ##
 ## Without the generated default, the first card did not name the source.
 ## With empty `fullText` sent to the library, a blank template was replaced
@@ -162,13 +162,14 @@ proc main*() =
     doAssert said, $r2.lines
 
   block quotedName:
-    let quoted = inDir / "O'Brien \"L1\"\\x.sgy"
+    let quoted = inDir / "O'Brien_L1.sgy"
     copyFile(segy, quoted)
     let dest = dir / "quoted-out.sgy"
     let run = runOne(quoted, dest, OutputOptions(format: ofSegy))
     doAssert run.ok, $run.lines
-    doAssert cardsOf(dest)[0] == padded("C 1 SOURCE: " & quoted.extractFilename),
-      "printable quotes and backslashes are not escaped: " & cardsOf(dest)[0]
+    let card = cardsOf(dest)[0]
+    doAssert card == padded("C 1 SOURCE: " & quoted.extractFilename),
+      "the source name must keep its apostrophe. Card was " & card
 
   block blankTemplate:
     let dest = dir / "blank.sgy"
@@ -312,14 +313,15 @@ proc main*() =
     discard edits.change(teReversed, [0], true)
     let opts = OutputOptions(format: ofSegy, applyReversals: true,
       correlation: some(OutputCorrelation(reference: @[1.0'f32, 2.0'f32],
-        referenceDtMs: 2.0, referenceName: "First sweep")))
+        referenceDtMs: 2.0, referenceName: "First \"sweep\"\\x")))
     let dest = dir / "edited-correlated.sgy"
     doAssert runOne(source, dest, opts, edits).ok
     let cards = cardsOf(dest)
     doAssert cards[0][12..^1] & cards[1][4..^1].strip == source.extractFilename,
       "a wrapped source name was not readable"
     doAssert cards[2] == padded("C 3 EDITS: polarity reversals")
-    doAssert cards[3] == padded("C 4 REFERENCE: First sweep")
+    doAssert cards[3] == padded("C 4 REFERENCE: First \"sweep\"\\x"),
+      "the reference name must keep its quotes and backslash. Card was " & cards[3]
     doAssert cards[4] == padded("C 5 WRITTEN BY viewSEG " & ViewSEGVersion)
     var longName = opts
     var reference = opts.correlation.get
