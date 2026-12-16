@@ -235,7 +235,7 @@ export shottable
 export crsstate except placeOf
 
 import appstate, statewalk, flows/previewrequest
-export statewalk
+export statewalk, latestSurveyPreviewProblem
 # What ui/, remote/ and view/ named before, by name: `export appstate` would pass on the
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
@@ -10098,7 +10098,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkSurveyHead:
       let i = state.surveyHead(m.surveyHead.file.path)
       if i >= 0: state.crs.storeSurveyHead(i, move m.surveyHead)
-    of mkSurveyPreview: state.surveyPreview.store(m)
+    of mkSurveyPreview, mkSurveyPreviewStat: state.surveyPreview.store(state.jobs, state.inbox, m)
     of mkCrsCatalog:
       if m.job == state.crs.catalogJob:
         state.crs.takeCatalog(m.catalogProblem, m.catalogRetry, move m.catalogRows)

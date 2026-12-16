@@ -67,6 +67,8 @@ type
     fresh: bool              ## a new listing (or none) to take
     open: seq[string]
     openFresh: bool          ## new open files to take
+    previewPath: string      ## newest pending SPS preview metadata check
+    previewSerial: uint64
     lookNow: bool
     quit, ended: bool
     gaveUp: bool             ## `stop` waited `StopWait` in vain: the thread is left
@@ -272,16 +274,30 @@ proc take(w: var Watcher) =
       w.seen[f.path] = Seen(size: f.size, modified: f.modified, kind: f.kind, listed: true,
         unopened: f.unopened, unread: failed, readAt: if failed: getMonoTime() else: MonoTime())
 
+proc statSurveyPreview(poster: Poster; path: string; serial: uint64) =
+  var m = Msg(kind: mkSurveyPreviewStat, job: NoJob, spsStatSerial: serial, spsStatSize: -1)
+  try:
+    let info = fs.getFileInfo(path)
+    (m.spsStatSize, m.spsStatModified) = (info.size, info.lastWriteTime)
+  except OSError:
+    discard # the preview read reports why the file could not be opened
+  poster.post m
+
 proc run(p: ptr WatchObj) {.thread.} =
   markWorkerThread()
   var w = Watcher(p: p)
   var next = getMonoTime()
   while true:
     var quit, due: bool
+    var previewPath = ""
+    var previewSerial: uint64
     withLock p.lock:
       quit = p.quit
       due = p.fresh or p.openFresh or p.lookNow
+      previewPath = move p.previewPath
+      previewSerial = p.previewSerial
     if quit: break
+    if previewPath.len > 0: statSurveyPreview(p.poster, previewPath, previewSerial)
     if not due and getMonoTime() < next:
       sleep Nap
     else:
@@ -350,6 +366,15 @@ proc newFolderWatch*(poster: sink Poster; interval = WatchInterval): FolderWatch
   result = FolderWatch(p: p)
   createThread(p.thread, run, p)
   p.started = true
+
+proc checkSurveyPreview*(x: var FolderWatch; poster: Poster; interval: Duration;
+    path: string; serial: uint64) =
+  ## Queue a metadata check at `path` for the preview request `serial`, starting the
+  ## watch if needed. The newest check replaces any check still waiting.
+  if x.isNil: x = newFolderWatch(poster, interval)
+  withLock x.p.lock:
+    x.p.previewPath = path
+    x.p.previewSerial = serial
 
 proc watch*(x: FolderWatch; gen: uint64; paths: seq[string]; looked: sink seq[WatchedFile];
     recursive = false) =

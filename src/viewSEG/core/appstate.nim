@@ -952,6 +952,10 @@ func findTrace*(state: AppState; trace: int): int {.raises: [].} =
   -1
 
 func latestSurveyPreview*(state: AppState): lent Option[SpsPreview] {.inline.} =
-  ## The latest SPS preview after the inbox is drained. Absent until its job
-  ## posts a result. The request's job has the details of a failed read.
-  preview(state.surveyPreview)
+  ## The latest parsed SPS preview. Jobs reports file read errors.
+  ## See `latestSurveyPreviewProblem` for invalid columns.
+  result = preview(state.surveyPreview)
+
+func latestSurveyPreviewProblem*(state: AppState): lent string {.inline.} =
+  ## The latest SPS preview's column validation error, or an empty string.
+  result = problem(state.surveyPreview)
