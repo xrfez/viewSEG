@@ -224,13 +224,13 @@ named after the Nim procedure and its module (`nilStore_u0__tcrashfile` is
 cross-built test executable and its program database moved to another folder.
 A program database from another build names the wrong functions.
 
-What the Windows builds keep today: `nim winRelease` (zig's linker) writes
+What the Windows builds keep: `nim winRelease` (zig's linker) writes
 `bin/viewSEG.pdb` beside `bin/viewSEG.exe`, with the function names and the
-generated C's line numbers. `nim package` copies only the executable into the
-release folder and the CI uploads only the zip, so the program database of a
-released build is kept nowhere and an address from a release cannot be named.
-Needed, not built: keep `viewSEG.pdb` with each released `viewSEG.exe` (beside
-the zip in the CI's uploads, or with the release, not in the zip users get).
+generated C's line numbers. `nim package` copies it into the release folder
+beside `viewSEG.exe`, so `viewSEG-<version>-windows-x64.zip` holds `viewSEG.pdb`
+and CI's Windows package artefact carries it too. `nim package` stops when the
+file is missing. Keep the one that came with a release: a program database from
+another build names the wrong functions.
 
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
 Messages entries throughout the run. The disk thread flushes each batch.

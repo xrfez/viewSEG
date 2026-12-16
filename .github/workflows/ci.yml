@@ -224,9 +224,13 @@ jobs:
           fi
 
       # dist/viewSEG-<version>-windows-x64.zip around the same bin/viewSEG.exe
-      # (rebuilt from the warm cache); packageTest checks the folder and the zip.
+      # (rebuilt from the warm cache) and its viewSEG.pdb; packageTest checks the
+      # folder and the zip, the .pdb included.
       - name: Package (Windows)
         run: nim -d:packageTargets=windows packageTest
+
+      - name: Check the zip holds the program database
+        run: unzip -l dist/viewSEG-*-windows-x64.zip | grep -q 'viewSEG\.pdb'
 
       - name: Upload the Windows package
         uses: actions/upload-artifact@v4
