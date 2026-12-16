@@ -107,8 +107,6 @@ type
     mkGridCounts ## the counts and read failures from listing the grid folders
     mkGridCreated ## the project grid folder's path and any failure to create it
     mkSurveyPreview ## a preview of an SPS file's first lines for Import survey
-    mkSurveyPreviewStat
-      ## Metadata for verifying a kept SPS preview head.
 
   UnreadCause* = enum
     ## Why a panel's file is not read now (`mkUnread`): to the user, a drive
@@ -407,15 +405,6 @@ type
     of mkSurveyPreview:
       spsPreview*: Option[SpsPreview] ## Parsed lines when the choices are valid.
       spsProblem*: string ## Why the columns could not be used, or empty.
-      spsHead*: string ## the head text it was made from, trimmed to whole records
-      spsMore*: bool ## the file goes on past that head
-      spsLayout*: TextLayout ## Record layout used to clip the head to whole records.
-      spsSize*: int64 ## The file size when the job started reading.
-      spsModified*: Time ## The file's modification time when the job started reading.
-    of mkSurveyPreviewStat:
-      spsStatSerial*: uint64 ## Which preview request asked for the check.
-      spsStatSize*: int64 ## File size, or -1 when it could not be looked up.
-      spsStatModified*: Time ## File modification time when the check succeeded.
     of mkWantsCrs:
       wantsCrs*: seq[string] ## their paths, in the join's order: they wait for one system
     of mkUnreadSurvey:

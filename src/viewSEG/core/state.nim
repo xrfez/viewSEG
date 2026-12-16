@@ -10098,7 +10098,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkSurveyHead:
       let i = state.surveyHead(m.surveyHead.file.path)
       if i >= 0: state.crs.storeSurveyHead(i, move m.surveyHead)
-    of mkSurveyPreview, mkSurveyPreviewStat: state.surveyPreview.store(state.jobs, state.inbox, m)
+    of mkSurveyPreview: state.surveyPreview.store(m)
     of mkCrsCatalog:
       if m.job == state.crs.catalogJob:
         state.crs.takeCatalog(m.catalogProblem, m.catalogRetry, move m.catalogRows)

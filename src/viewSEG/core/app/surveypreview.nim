@@ -1,14 +1,12 @@
-## The latest SPS file preview. A peeks job reads the head and posts it to the inbox
-## with its preview. An edit parses the kept text in memory while the path, byte
-## limit, file size and modification time match. Invalid columns leave the head
-## available for correction.
+## The latest SPS file preview. Every request submits a peeks job, which reads the
+## head again and posts a preview or a column problem.
 
-import std/[options, os, streams, strutils, times]
+import std/[options, os, streams, strutils]
 from parseSEG/survey/cards import skipBom
-from parseSEG/survey/sps import SpsOptions, SpsPreview, TextLayout, previewSps, openLayout,
+from parseSEG/survey/sps import SpsOptions, SpsPreview, previewSps, openLayout,
   CardWidth, tlLines, tlFixed80, tlEbcdic80
 
-import ../[filesystem, inbox, jobs, watch]
+import ../[filesystem, inbox, jobs]
 
 const PreviewHeadBytes* = 256 * 1024 ## Default byte limit for the head of an SPS file.
 
@@ -17,19 +15,9 @@ type
     job: JobId = NoJob
     preview: Option[SpsPreview]
     problem: string
-    serial: uint64
-    options: SpsOptions
-    maxLines: Positive = 200
-    path: string
-    maxBytes: int
-    size: int64
-    modified: Time
-    head: string               # trimmed to whole records
-    more: bool                 # the file goes on past head
-    layout: TextLayout         # detected before clipping the head to whole records
-    headKept: bool             # the head came from the job of this request
 
-proc readHead(path: string; maxBytes: Positive; m: var Msg): StringStream =
+proc readPreview(path: string; opts: SpsOptions; maxLines, maxBytes: Positive;
+    problem: var string): Option[SpsPreview] =
   let info = fs.getFileInfo(path)
   if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
     raise newException(IOError, path & " is not a regular file")
@@ -43,97 +31,55 @@ proc readHead(path: string; maxBytes: Positive; m: var Msg): StringStream =
   finally:
     close(file)
 
-  (m.spsSize, m.spsModified) = (info.size, info.lastWriteTime)
-  m.spsMore = head.len == maxBytes and info.size > maxBytes.int64
-  result = newStringStream(head)
-  if m.spsMore:
-    result.skipBom()
-    let start = result.getPosition()
-    m.spsLayout = result.openLayout()
-    # A partial last record is outside this preview, even when its fields would read.
-    let last = case m.spsLayout
-      of tlLines: max(result.data.rfind('\n'), result.data.rfind('\r')) + 1
-      of tlFixed80, tlEbcdic80: result.data.len - (result.data.len - start) mod CardWidth
-    result.data.setLen(max(start, last))
-    result.setPosition(0)
-
-proc parsePreview(text: Stream; opts: SpsOptions; maxLines: Positive; more: bool;
-    layout: TextLayout; problem: var string): Option[SpsPreview] =
+  let more = head.len == maxBytes and info.size > maxBytes.int64
+  let text = newStringStream(head)
   var options = opts
   if more:
-    options.layout = layout
+    text.skipBom()
+    let start = text.getPosition()
+    options.layout = text.openLayout()
     options.forceLayout = true
+    # A partial last record is outside this preview, even when its fields would read.
+    let last = case options.layout
+      of tlLines: max(text.data.rfind('\n'), text.data.rfind('\r')) + 1
+      of tlFixed80, tlEbcdic80: text.data.len - (text.data.len - start) mod CardWidth
+    text.data.setLen(max(start, last))
+    text.setPosition(0)
   try:
     var preview = previewSps(text, options, maxLines)
     preview.truncated = preview.truncated or more
-    result = some(preview)
     problem = ""
+    result = some(preview)
   except ValueError as e:
-    result = none(SpsPreview)
     problem = e.msg
+    result = none(SpsPreview)
 
 proc previewWork(path: string; opts: SpsOptions; maxLines, maxBytes: Positive;
     to: Poster): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var m = Msg(kind: mkSurveyPreview, job: ctx.id)
-    let text = readHead(path, maxBytes, m)
-    m.spsPreview = parsePreview(text, opts, maxLines, m.spsMore, m.spsLayout, m.spsProblem)
+    var problem = ""
+    let preview = readPreview(path, opts, maxLines, maxBytes, problem)
     ctx.checkCancelled()
-    m.spsHead = move text.data
-    to.post m
+    to.post Msg(kind: mkSurveyPreview, job: ctx.id, spsPreview: preview,
+      spsProblem: problem)
 
-proc startRead(state: var SurveyPreviewState; jobs: Jobs; poster: Poster) =
-  discard jobs.cancel(state.job)
-  state.headKept = false
-  state.head = ""
-  state.job = jobs.submit(JobSpec(title: "Preview " & state.path.extractFilename,
-    lane: jlPeeks, reads: @[state.path], cancellable: true),
-    previewWork(state.path, state.options, state.maxLines, state.maxBytes, poster))
-
-proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox;
-    watch: var FolderWatch; interval: Duration; path: string;
-    opts: SpsOptions; maxLines, maxBytes: Positive; reread = false): JobId =
-  ## Replace the current request. For a kept head at the same path and byte limit,
-  ## check size and modification time on the watch thread and return the prior
-  ## read's job ID. A matching check reparses the head when the inbox is drained.
-  ## A changed file, a new path or limit, or `reread`, results in a new read.
+proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: string;
+    opts: SpsOptions; maxLines, maxBytes: Positive): JobId =
+  ## Replace the current request with a peeks job that reads the head again.
   ## Jobs reports file read errors. `problem` reports invalid column choices.
-  inc state.serial
-  state.options = opts
-  state.maxLines = maxLines
+  discard jobs.cancel(state.job)
   state.preview = none(SpsPreview)
   state.problem = ""
-  if state.headKept and not reread and state.path == path and state.maxBytes == maxBytes:
-    watch.checkSurveyPreview(inbox.poster, interval, path, state.serial)
-  else:
-    state.path = path
-    state.maxBytes = maxBytes
-    state.startRead(jobs, inbox.poster)
+  state.job = jobs.submit(JobSpec(title: "Preview " & path.extractFilename,
+    lane: jlPeeks, reads: @[path], cancellable: true),
+    previewWork(path, opts, maxLines, maxBytes, inbox.poster))
   result = state.job
 
-proc checked(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; m: Msg) =
-  ## Answer the latest request using the metadata from the watch thread.
-  if m.spsStatSerial == state.serial:
-    if m.spsStatSize == state.size and m.spsStatModified == state.modified:
-      state.preview = parsePreview(newStringStream(state.head), state.options, state.maxLines,
-        state.more, state.layout, state.problem)
-    else:
-      state.startRead(jobs, inbox.poster)
-
-proc store*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; m: var Msg) =
-  ## Apply a read or a metadata check only if the window still wants its request.
-  case m.kind
-  of mkSurveyPreview:
-    if m.job == state.job:
-      state.preview = move m.spsPreview
-      state.problem = move m.spsProblem
-      state.head = move m.spsHead
-      state.more = m.spsMore
-      state.layout = m.spsLayout
-      (state.size, state.modified) = (m.spsSize, m.spsModified)
-      state.headKept = true
-  of mkSurveyPreviewStat: state.checked(jobs, inbox, m)
-  else: discard
+proc store*(state: var SurveyPreviewState; m: var Msg) =
+  ## Apply a read only if the window still wants that job.
+  if m.job == state.job:
+    state.preview = move m.spsPreview
+    state.problem = move m.spsProblem
 
 func preview*(state: SurveyPreviewState): lent Option[SpsPreview] {.inline.} =
   ## Parsed lines from the current request, when available.

@@ -1208,11 +1208,6 @@ proc main*() =
     doAssert "initialPreviewChoices" notin routines,
       "appstate must not declare initialPreviewChoices"
 
-  block previewRequestUsesWatchLock:
-    let watch = readFile(srcDir / "core" / "watch.nim").replace("\r\n", "\n")
-    doAssert "  withLock x.p.lock:\n    x.p.previewPath = path\n    x.p.previewSerial = serial" in
-        watch, "the watch publishes the preview path and serial under one lock"
-
   block readsWriteNothing:
     var problems: seq[string] = @[]
     for (file, text) in sources:

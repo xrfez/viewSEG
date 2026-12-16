@@ -306,15 +306,13 @@ Vibrator analysis lives in these modules.
 ## The SPS preview
 
 `core/app/surveypreview.nim` submits a cancellable job on the peeks lane. The job reads
-up to 256 KiB and previews the first 200 lines by default. It posts the head text and
-parseSEG's results back to `AppState`. For the same path and byte limit, the request
-asks the folder watch to check size and modification time through the filesystem seam.
-When the reply arrives, it parses an unchanged head in memory or schedules a new read.
-Invalid columns report a validation message and keep the head available for correction.
-A preview cut short by either limit reports that more remains, including after editing
-the columns or Read as, so the caller can request a longer preview. The request uses
-explicit SPS choices when supplied, the project's choices for a kept file when available,
-or the specification. `view/columnbands.nim` turns the preview's columns into fixed-width
+up to 256 KiB and previews the first 200 lines by default, then posts a preview or a
+column problem. An edit submits the preview job again: choosing a file row, changing
+the columns, or changing Read as reads the head again. Invalid columns are that
+preview's problem, not a failed job. A preview cut short by either limit reports that
+more remains, so the caller can request a longer preview. The request uses explicit
+SPS choices when supplied, the project's choices for a kept file when available, or
+the specification. `view/columnbands.nim` turns the preview's columns into fixed-width
 ruler marks and field bands.
 
 ## Checking code moves
