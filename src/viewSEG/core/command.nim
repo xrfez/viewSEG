@@ -162,6 +162,8 @@ type
     ckMapView = "map view"               ## what the map shows (zoom, pan, size)
     ckMapBack = "map back"               ## the map's view before the last gesture
     ckMapFilters = "map filters"         ## set and keep which filters the Map window shows
+    ckFollowLatest = "follow latest"
+      ## set and keep Follow the latest file in the File menu and the Files window
     ckMapOptions = "map options"
       ## set and keep the map's spread template, fold, station colours and folder shots
     ckNoiseOptions = "noise options"     ## set and keep the program's noise exclusion options
@@ -543,6 +545,8 @@ type
     of ckMapBack: discard
     of ckMapFilters:
       mapFilters*: set[MapFilter] ## the whole enabled set, by name, or [] to clear it
+    of ckFollowLatest:
+      followLatest*: bool ## Required. True starts following the newest ready file at once.
     of ckMapOptions:
       mapOptions*: MapOptionEdit
         ## Optional spreadTemplate, fold, colourBy, colourSide, colourComponent and folderShots.
@@ -988,7 +992,8 @@ type
 
   CommandOrigin* = enum
     ## Where a command came from: what normally decides whether its changes
-    ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckMapOptions`, `ckReportOptions`,
+    ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckMapOptions`, `ckFollowLatest`,
+    ## `ckReportOptions`,
     ## `ckNoiseOptions`, `ckHeadersOptions`, `ckShotLogOptions` and
     ## `ckComponentColours` are saved like window changes, and an agent's trace edits, file
     ## auxiliary marks and Treat as are kept from level keep up.
@@ -996,5 +1001,5 @@ type
       ## the user, in a window: saved as before
     coAgent = "agent control"
       ## an agent (`remote/tools`): usually for the session only. Keep-level `ckMapFilters`,
-      ## `ckMapOptions`, `ckReportOptions`, `ckNoiseOptions`, `ckHeadersOptions`,
+      ## `ckMapOptions`, `ckFollowLatest`, `ckReportOptions`, `ckNoiseOptions`, `ckHeadersOptions`,
       ## `ckShotLogOptions` and `ckComponentColours` are saved like window changes.

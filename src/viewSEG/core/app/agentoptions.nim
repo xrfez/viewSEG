@@ -109,6 +109,8 @@ func optionProblem*(cmd: Command): string =
 proc applyOptions*(s: var Settings; cmd: Command) =
   ## Applies a validated option command to one copy of the settings.
   case cmd.kind
+  of ckFollowLatest:
+    s.files.followLatest = cmd.followLatest
   of ckMapOptions:
     s.map.applyMapOptions(cmd.mapOptions)
   of ckNoiseOptions:

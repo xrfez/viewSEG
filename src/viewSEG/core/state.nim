@@ -54,10 +54,10 @@
 ## changes (`relink`).
 ##
 ## **Settings.** The settings (`core/settings`) change only through
-## commands such as `ckSettings`, `ckMapFilters`, `ckMapOptions`, `ckReportOptions`, `ckNoiseOptions`,
-## `ckHeadersOptions`, `ckShotLogOptions` and `ckComponentColours`. A new
-## plot starts with the current plot defaults. Opening a file adds it to the
-## recent files. Given a folder (`keepSettingsIn`), settings are saved there by
+## commands such as `ckSettings`, `ckMapFilters`, `ckMapOptions`, `ckFollowLatest`,
+## `ckReportOptions`, `ckNoiseOptions`, `ckHeadersOptions`, `ckShotLogOptions` and
+## `ckComponentColours`. A new plot starts with the current plot defaults. Opening a file adds
+## it to the recent files. Given a folder (`keepSettingsIn`), settings are saved there by
 ## the disk thread a moment after they last changed (`SaveDelay`, `persist`)
 ## and at `shutdown`; `ckExportSettings` and `ckImportSettings` write and
 ## read a file of the user's, and `ckResetSettings` goes back to the
@@ -66,11 +66,10 @@
 ## **What is saved, and who changed it.** Every command says where it came
 ## from (`Command.origin`): a window, or agent control. A change from
 ## either changes what the program shows and uses. The user's changes and
-## admitted map filter, map options, report, noise, Headers, shot log and component colour
-## commands are saved for the next run. The state holds the settings in effect (`settings`) and
-## those kept (`keptSettings`, what is saved), and every change of the settings goes
-## through one template (`change`) that makes it on the second only when
-## `keeps` says so. What a command starts and a job finishes (an open's
+## admitted map filter, map options, Follow the latest file, report, noise, Headers, shot log
+## and component colour commands are saved for the next run. The state holds the settings in
+## effect (`settings`) and those kept (`keptSettings`). All edits go through `change`, which
+## updates the saved copy when `keeps` says so. What a command starts and a job finishes (an open's
 ## recent file, a listing's recent folder, an import) carries its
 ## command's origin until then. The window arrangement an agent reports is
 ## not saved either. What an agent does is still written to the log.
@@ -9673,6 +9672,12 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckView: state.applyCmdView(cmd)
   of ckBack: state.applyCmdBack(cmd)
   of ckSettings: state.applyCmdSettings(cmd)
+  of ckFollowLatest:
+    if not state.refuseBelowKeep(cmd):
+      let start = cmd.followLatest and not state.settings.files.followLatest
+      state.change(coWindow, s): s.applyOptions(cmd)
+      if start: state.followNewest()
+      state.prepareNext()
   of ckMapOptions, ckReportOptions, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions,
       ckComponentColours:
     if not state.refuseBelowKeep(cmd):

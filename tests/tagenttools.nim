@@ -137,6 +137,11 @@
 ## the keep admission or the direct command's guard, "map options door" or "map options core gate".
 ## Without the fold layer's presence guard, the first partial edit raises UnpackDefect. Without
 ## its readback branch, "map fold state" or "map fold layer state" gives the missing selection.
+## Before follow latest existed, "follow latest failed at keep" reported the missing command.
+## Without the required-value guard, "follow latest accepted a missing value". Without the
+## keep admission or the direct command's guard, "follow latest door" or "follow latest core gate".
+## Without starting the follow or checking the toggle's prior value, "follow latest did not
+## choose the waiting file at once" or "follow latest chose another file when already on".
 ## Without the shot log options command, `ckShotLogOptions` is undeclared; without its level or
 ## core refusal, "shot log options door" or "shot log options core gate"; without the prefill,
 ## "shot log options changed an omitted field".
@@ -1379,6 +1384,52 @@ proc main*() =
         mapOptions: MapOptionEdit(folderShots: some(false)))
       doAssert st.settings.map.colourSide == 0 and st.settings.map.folderShots and
         st.keptSettings.map.folderShots, "map options core gate"
+
+  block followLatest:
+    withFixtures fx:
+      let settingsPath = fx.dir / SettingsFileName
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, loadSettings(settingsPath))
+      let fe = Frontend()
+      var applied = false
+      privateAccess(AppState)
+      let newest = fx.surveySegy()
+      st.files.entries.add FileEntry(path: newest, kind: fkSegy, status: fsSteady, isNew: true,
+        modified: fromUnix(1))
+      let on = %*{"kind": "follow latest", "followLatest": true}
+      let answer = st.runCommand(fe, $on, applied)
+      doAssert applied and not answer.isError, "follow latest failed at keep: " & answer
+      doAssert st.fileList.chosen == newest, "follow latest did not choose the waiting file at once"
+      doAssert st.settings.files.followLatest and st.keptSettings.files.followLatest
+      let later = fx.longSpreadSegy()
+      st.files.entries.add FileEntry(path: later, kind: fkSegy, status: fsSteady, isNew: true,
+        modified: fromUnix(2))
+      doAssert not st.runCommand(fe, $on, applied).isError
+      doAssert st.fileList.chosen == newest, "follow latest chose another file when already on"
+      let report = st.stateReport(fe, $(%*{"parts": ["fileList"]})).body["fileList"]
+      doAssert report["followLatest"] == %true
+      st.flushFiles()
+      doAssert loadSettings(settingsPath).settings.files.followLatest
+      let off = %*{"kind": "follow latest", "followLatest": false}
+      st.useLiveAgentLevel(alLook)
+      applied = false
+      let refused = st.runCommand(fe, $off, applied)
+      doAssert not applied and refused.isError and "needs keep" in refused and
+        "this run is at look" in refused, "follow latest door: " & refused
+      st.apply Command(kind: ckFollowLatest, origin: coAgent, followLatest: false)
+      doAssert st.settings.files.followLatest and st.keptSettings.files.followLatest,
+        "follow latest core gate"
+      st.useLiveAgentLevel(alKeep)
+      doAssert not st.runCommand(fe, $off, applied).isError
+      doAssert not st.settings.files.followLatest and not st.keptSettings.files.followLatest
+      var settings = st.settings
+      settings.files.followLatest = true
+      st.apply Command(kind: ckSettings, settings: settings)
+      doAssert st.fileList.chosen == later, "the window did not choose the waiting file at once"
+      let missing = st.runCommand(fe, $(%*{"kind": "follow latest"}), applied)
+      doAssert missing.isError and "followLatest is required" in missing,
+        "follow latest accepted a missing value"
 
   block shotLogOptions:
     withFixtures fx:

@@ -409,6 +409,8 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   if why.len > 0: return refused([why])
   if kind == ckReportOptions and not n.hasKey("reportWindow"):
     return refused(["reportWindow is required for report options"])
+  if kind == ckFollowLatest and not n.hasKey("followLatest"):
+    return refused(["followLatest is required for follow latest"])
   var problems: seq[string]
   var first = newCommand(kind)
   decodeFields(n, first, problems)

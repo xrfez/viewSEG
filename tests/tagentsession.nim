@@ -127,7 +127,7 @@ const Reached = {
   "scale.speed": "",
   "calibrations": "", "readout": "", "sortPresets": "", "customOrder": "sort",
   "messages.autoScroll": "", "messages.hidden": "", "cursorLine": "",
-  "files.followLatest": "", "files.subfolders": "subfolders", "files.prepareNext": "",
+  "files.followLatest": "follow latest", "files.subfolders": "subfolders", "files.prepareNext": "",
   "files.listSignatureFiles": "",
   "map.info": "", "map.lengths": "",
   "map.hiddenGroups": "", "map.templateBox": "", "map.spreadTemplate.shape": "map options",
@@ -172,7 +172,8 @@ const Reached = {
   # `plotOptions.<kind>.<field>`, each New plot kind's remembered options: all
   # reached by "plot display" (`reachedBy`), and all saved when a window sets them
 
-const KeepReached = ["map.filters", "map.spreadTemplate.shape", "map.spreadTemplate.lines",
+const KeepReached = ["files.followLatest", "map.filters", "map.spreadTemplate.shape",
+  "map.spreadTemplate.lines",
   "map.spreadTemplate.channels", "map.spreadTemplate.inlineHalf",
   "map.spreadTemplate.crosslineHalf",
   "map.folderShots", "map.foldLayer", "map.foldActual", "map.foldDifference", "map.foldStored",
@@ -806,6 +807,7 @@ proc main*() =
         "columns": ["Description", "Offset"], "tableFields": ["keys.channel"],
         "tableScope": "file"}})
       st.agent(%*{"kind": "shot log options", "shotLogOptions": {"followPlot": true}})
+      st.agent(%*{"kind": "follow latest", "followLatest": true})
       st.agent(%*{"kind": "component colours", "componentColours": {"vertical": "#ff0000"}})
       st.agent(%*{"kind": "report options", "reportWindow": "missing",
         "reportOptions": {"folder": agentDir, "subfolders": true, "untold": "receiver"}})
@@ -876,6 +878,7 @@ proc main*() =
       windowSettings.headers = HeadersView(tab: htTrace, followPointer: true,
         columns: {hcDescription, hcName}, tableFields: @["keys.record"])
       windowSettings.map = MapOptions(foldLayer: true, foldActual: true)
+      windowSettings.files.followLatest = false
       windowSettings.shotLog.followPlot = false
       windowSettings.componentColours = DefaultComponentColours
       st.apply Command(kind: ckSettings, settings: windowSettings)

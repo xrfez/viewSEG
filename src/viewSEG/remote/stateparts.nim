@@ -397,6 +397,7 @@ proc fileListJson(state: AppState; limit: int): JsonNode =
     entries.add row
   result["entries"] = entries
   result["signatureFiles"] = %state.settings.files.listSignatureFiles
+  result["followLatest"] = %state.settings.files.followLatest
   result["pairs"] = %(l.pairs.len div 2)
 
 proc pointJson(state: AppState; p: PointRef): JsonNode =

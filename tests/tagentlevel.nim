@@ -39,7 +39,7 @@ const
     ckEdit, ckOwnFilter, ckTimeShift, ckUndoEdit, ckRedoEdit, ckClearEdits, ckFileMemory,
     ckLookDatabase, ckHover, ckSelect, ckClearSelection, ckLoadSurvey, ckUnloadSurvey, ckMapView,
     ckMapBack,
-    ckMapFilters, ckMapOptions, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions,
+    ckMapFilters, ckMapOptions, ckFollowLatest, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions,
     ckComponentColours,
     ckMapLayer, ckSelectPoints, ckHoverPoints,
     ckSelectShotRows,
@@ -124,7 +124,8 @@ proc main*() =
     const
       Looks = {ckInspect, ckSurveyUnits, ckFileMemory, ckLookDatabase, ckListReferences,
         ckOwnPosition, ckHover, ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
-      Keeps = {ckMapFilters, ckMapOptions, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions,
+      Keeps = {ckMapFilters, ckMapOptions, ckFollowLatest, ckNoiseOptions, ckHeadersOptions,
+        ckShotLogOptions,
         ckComponentColours, ckReportOptions, ckNamePattern,
         ckOutputText,
         ckOutputBinary,
@@ -155,7 +156,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 10 and counts[nKeep] == 40 and counts[nWrite] == 6 and
+    doAssert counts[nLook] == 10 and counts[nKeep] == 41 and counts[nWrite] == 6 and
       counts[nNever] == 18 and counts[nChange] == 75, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
