@@ -414,7 +414,8 @@ Omitted fields keep their current values, including fields inside `spreadTemplat
   (`inlineHalf` and `crosslineHalf`) use the survey's units, with the default for any supplied
   value that is zero, negative or non-finite. The template is used when no relation file is loaded.
 - `fold.layer` is `off`, `pre-plot`, `actual` or `difference`. Set `fold.stored` to use the
-  project's stored fold. `fold.along` and `fold.across` are bin sizes in survey units from
+  project's stored fold. Stored with no layer turns the recorded fold on. `fold.along` and
+  `fold.across` are bin sizes in survey units from
   0.000001 to 1,000,000,000,000, with zero selecting the natural bin size.
 - `fold.offsets` takes ascending offset class edges such as `"0, 1000, 2000"`. An empty string
   clears them. `fold.sectors` is 2–36 or zero for no sectors. `fold.offsetClass` and

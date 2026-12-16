@@ -141,7 +141,9 @@
 ## sector". Without zeroing the other pick, "map fold state" keeps the class beside the sector,
 ## or "a class pick left the sector set" or "a sector pick left the class set". Without
 ## the keep admission or the direct command's guard, "map options door" or "map options core gate".
-## Without the fold layer's presence guard, the first partial edit raises UnpackDefect. Without
+## Without turning the recorded fold on when stored is set and no layer is named, "stored fold
+## left every layer off". Without the fold layer's presence guard, the first partial edit raises
+## UnpackDefect. Without
 ## its readback branch, "map fold state" or "map fold layer state" gives the missing selection.
 ## Before follow latest existed, "follow latest failed at keep" reported the missing command.
 ## Without the required-value guard, "follow latest accepted a missing value". Without the
@@ -1420,6 +1422,17 @@ proc main*() =
         doAssert back["fold"]["layer"] == %layer, "map fold layer state: " & layer
       doAssert st.settings.map.foldActual and not st.settings.map.foldLayer and
         not st.settings.map.foldDifference
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "layer": "off", "stored": false}}}), applied).isError
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "stored": true}}}), applied).isError
+      doAssert st.settings.map.foldStored and st.settings.map.foldActual and
+        not st.settings.map.foldLayer and not st.settings.map.foldDifference,
+        "stored fold left every layer off"
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "layer": "off", "stored": true}}}), applied).isError
+      doAssert st.settings.map.foldStored and not st.settings.map.foldActual,
+        "an explicit off layer was turned on with stored fold"
       st.flushFiles()
       let saved = loadSettings(settingsPath).settings.map
       doAssert saved == st.settings.map, "map options did not survive reload"

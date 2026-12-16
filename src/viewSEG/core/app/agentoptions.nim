@@ -91,6 +91,9 @@ proc applyMapOptions(m: var MapOptions; edit: MapOptionEdit) =
     m.foldActual = layer == flActual
     m.foldDifference = layer == flDifference
   m.foldStored = f.stored.get(m.foldStored)
+  if f.stored.get(false) and not f.layer.isSome and
+      not (m.foldLayer or m.foldActual or m.foldDifference):
+    m.foldActual = true
   m.foldAlong = f.along.get(m.foldAlong)
   m.foldAcross = f.across.get(m.foldAcross)
   let oldOffsets = m.foldOffsets
