@@ -78,11 +78,12 @@
 
 ## Ignoring ordered work allowed Jobs to remove a queued survey restore.
 ## Omitting the ending on owner cancellation left the survey loading.
+## Committing a failed receiver write left the newly merged points behind.
 
 import std/[assertions, atomics, json, options, os, sequtils, sets, strutils, times]
 import parseSEG
 import viewSEG/core/[inbox, jobsurvey]
-import viewSEG/core/records/[jobqueries, schema, storeprotocol]
+import viewSEG/core/records/[jobqueries, schema, storeprotocol, surveypoints]
 from viewSEG/core/records/storethread import ask, jobAskMs, pauseGate, pauseHits,
   pauseRelease, send
 import viewSEG/core/state {.all.}
@@ -389,7 +390,8 @@ proc main*() =
     writeFile(changed, contents)
     st.joinAt(Shots, sps(changed))
     doAssert st.settle(st.jobs.active.len == 0 and not st.importing)
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 7
+    doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE line_key='UNKNOWN'") == 1
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
     doAssert st.said("conflicting positions in station rows 2 and 3")
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
@@ -421,7 +423,7 @@ proc main*() =
     writeFile(reduced, receivers)
     st.joinAt(Shots, sps(reduced))
     doAssert st.settle(st.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
     doAssert cell(db, "SELECT count(*) FROM job_receiver") == 1
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 1
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
@@ -667,7 +669,7 @@ proc main*() =
     doAssert st.settle(st.joinReport.serial > before and not st.importing and st.jobs.active.len == 0)
     doAssert st.joinReport.outcome == joMapOnly
     let db = st.recordsFile
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0, "empty R on copy"
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96, "empty R changed held points"
     doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
     st.flushFiles()
@@ -675,7 +677,7 @@ proc main*() =
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
     doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
     discard again.shutdown()
@@ -738,7 +740,7 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
     st.joinAt(Shots, sps(revised))
     doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1, "the new import did not write"
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6, "the import lost other stations"
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
     let savedDeadline = jobAskMs
     pauseHits.store(0)
@@ -764,20 +766,20 @@ proc main*() =
     discard st.jobs.release(db)
     doAssert st.settle(st.jobs.active.len == 0)
     let stale = cell(db, "SELECT count(*) FROM preplot_source")
-    doAssert stale == 1, "idle Jobs already saw the clear (" & $stale & ")"
+    doAssert stale == 6, "a source station was lost (" & $stale & ")"
     st.waitForQueuedFill()
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96, "queued R import"
-    let cleared = cell(db, "SELECT count(*) FROM preplot_source")
-    doAssert cleared == 0, "empty S import left " & $cleared & " sources"
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6,
+      "an empty source import removed stations"
     st.flushFiles()
     discard st.shutdown()
     block:
       let d = open(db, RecordsAppId, Migrations)
-      d.exec "INSERT INTO preplot_source(line,point) VALUES(-1,1)"
+      d.exec "UPDATE preplot_source SET elevation=-5"
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1,
+    doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE elevation=-5") == 6,
       "reopening an empty S changed the source table"
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
     discard again.shutdown()
@@ -1146,7 +1148,7 @@ proc main*() =
     fill(data)
     fill(SurveyPreplot())
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE elevation=81.5") == 1
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 2
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver WHERE easting=100") == 1
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 2
     data = SurveyPreplot(supplied: {ppReceiver})
@@ -1155,9 +1157,60 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 1
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE point=2") == 0
     fill(SurveyPreplot(supplied: {ppReceiver}))
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 2
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 2
     discard st.shutdown()
+
+  block heldPointsAndRollback:
+    let path = root / "held-survey.vsdb"
+    let d = open(path, RecordsAppId, Migrations)
+    proc row(point, easting: float64; fileName: string; code = "";
+        lineName = "1001"; n = 1): PreplotStation =
+      PreplotStation(line: 12, point: point, easting: some(9000.0), fileName: fileName,
+        record: some(SurveyPoint(lineName: lineName, line: some(1001.0), point: some(point),
+          easting: some(easting), code: code, n: n)))
+    proc fill(rows: seq[PreplotStation]) =
+      var data = SurveyPreplot(supplied: {ppReceiver})
+      data.stations[ppReceiver] = rows
+      d.replaceSurvey([JobReceiverRow(line: 12, point: 2001)], [], false, preplot = some(data))
+    fill(@[row(2001, 1, "a.r", "G1"), row(2001, 2, "a.r", "G2"), row(2002, 3, "a.r")])
+    let a = cell(path, "SELECT id FROM survey_file WHERE state=1 AND name='a.r'")
+    doAssert cell(path, "SELECT count(*) FROM survey_file WHERE state=1 AND name='a.r'") == 1,
+      "a.r has no held file row"
+    let b = @[row(2001, 4, "b.r", "G2"), row(2001, 5, "b.r", "G2", n = 2),
+      row(2003, 6, "b.r", lineName = "1001.0")]
+    fill(b)
+    let held = d.surveyPointPage(spReceiver, 10)
+    doAssert held.len == 3 and held[0].key.code == "G2", "the station kept stale codes"
+    doAssert held[0].point.easting == some(4.0) and held[0].point.line == some(1001.0),
+      "the held point was placed, mapped or overwritten by a repeat"
+    doAssert held[1].point.easting == some(3.0) and held[1].file == a, "a.r lost its other station"
+    doAssert held[2].key.line == held[0].key.line and held[2].file == held[0].file
+    doAssert cell(path, "SELECT count(*) FROM survey_file WHERE state=1 AND name='b.r'") == 1,
+      "b.r has no held file row"
+
+    d.exec """
+CREATE TRIGGER refuse_receiver BEFORE INSERT ON job_receiver BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM preplot_receiver p JOIN survey_file f ON p.file=f.id
+    WHERE f.name='c.r' AND p.easting=7
+  ) THEN RAISE(FAIL, 'expected to see the points before refusing the receiver') END;
+  SELECT RAISE(FAIL, 'receiver write refused after points');
+END;
+"""
+    var refused = false
+    try:
+      fill(@[row(2001, 7, "c.r"), row(2004, 8, "c.r")])
+    except StoreError as error:
+      refused = "receiver write refused after points" in error.msg
+    doAssert refused, "the failure after the point merge did not reach the caller"
+    doAssert d.surveyPointPage(spReceiver, 10) == held, "the failed import changed the points"
+    doAssert cell(path, "SELECT count(*) FROM survey_file WHERE name='c.r'") == 0,
+      "the failed import left its file row"
+    doAssert cell(path, "SELECT count(*) FROM job_receiver WHERE line=12 AND point=2001") == 1
+    d.clearSurveyRows()
+    doAssert d.surveyPointPage(spReceiver, 10).len == 0
+    doAssert cell(path, "SELECT count(*) FROM survey_file") == 0, "clear left survey files"
 
   block fill:
     let config = root / "config-fill"
@@ -1177,6 +1230,12 @@ proc main*() =
       "AND easting=2000000 AND northing=500000 AND elevation=820") == 1
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE line=2001 AND point=101 " &
       "AND easting=2002585 AND northing=499560 AND elevation=828.4") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver p JOIN survey_file f ON p.file=f.id " &
+      "WHERE f.name='land.r' AND f.state=1 AND f.contents='R'") == 96,
+      "imported receivers have no held file"
+    doAssert cell(db, "SELECT count(*) FROM preplot_source p JOIN survey_file f ON p.file=f.id " &
+      "WHERE f.name='land.s' AND f.state=1 AND f.contents='S'") == 6,
+      "imported sources have no held file"
     doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96,
       "the survey did not store 96 receivers"
     doAssert cell(db, "SELECT count(*) FROM job_source") == 0,
@@ -1224,10 +1283,6 @@ proc main*() =
       "reopening doubled the source rows"
     doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001 " &
       "AND shot_point = 101") == 96
-    block:
-      let d = open(db, RecordsAppId, Migrations)
-      d.exec "INSERT INTO preplot_receiver(line,point) VALUES(-1,1)"
-      d.exec "INSERT INTO preplot_source(line,point) VALUES(-2,1)"
     doAssert again.jobs.hold(db)
     let preplot = new SurveyPreplot
     preplot.supplied = {ppReceiver, ppSource}

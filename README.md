@@ -93,8 +93,8 @@ envelope and others.
 ![Spectrum and spectrogram of a trace carrying 60 Hz noise](docs/images/spectrum.png)
 
 **Keep a job in a project.** A project is always open, and holds the survey and the job's
-settings in one folder. Edits, the shot table and job counts are in a database on your
-computer: [Backup](docs/user/QUICKSTART.md#database-backup-and-import) copies it into the
+settings in one folder. Edits, SPS preplot points, the shot table and job counts are in a
+database on your computer: [Backup](docs/user/QUICKSTART.md#database-backup-and-import) copies it into the
 project folder, so it can travel with the job, and Import loads it on another computer. See
 [projects](docs/project.md) for locating moved data folders across Linux and Windows, how updates
 reuse survey files' reading options and how to maintain the database.

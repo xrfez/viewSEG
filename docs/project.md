@@ -151,18 +151,20 @@ and source count, RMS sum and count, field error, fold bin, owned link and reach
 and sets the counts unstarted. A commit read at an older generation is rejected and writes
 nothing. A clear can also set the project to count shot files or receiver files; a failure
 in that change rolls the clear back whole. Survey stations, the shot table and the preplots
-stay. A database written before the shot table was keyed
-by time is set aside once, as for any older version (below), and a new one starts. The two preplot tables,
-`preplot_receiver` and `preplot_source`, hold easting, northing and elevation keyed
-by line and point. Import survey and Update survey fill these tables from the copies they
-accept. Creating a project from the current map keeps its survey files for the map.
+stay. The two preplot tables, `preplot_receiver` and `preplot_source`, hold SPS point
+records. Import survey and Update survey merge the stations in each accepted receiver
+or source file. A station is identified by its line, point and index. Numeric spellings
+such as `1001` and `1001.0` identify the same line, and named lines use their trimmed
+text. An incoming station replaces its previous set of codes. If the same code appears
+twice at that station in one file, the first record is stored and conflicting positions
+are reported. A reference to `survey_file` identifies the copy that supplied a point.
+Creating a project from the current map keeps its survey files for the map.
 Import the survey in the new project to fill its database tables.
 Opening a project restores its survey for the map and leaves its database rows as saved.
 A new or missing database starts with empty tables. Import the files again to fill them.
-Update writes the tables for changed files only. The tables for unchanged files stay as
-they are, including when empty. Each supplied R or S file replaces its preplot independently.
-An SPS station file with just its revision header clears its table. An omitted kind keeps
-its positions. SEG P1 leaves both preplots in place.
+Update merges the changed files only. Stations a file omits stay in the database.
+A header-only file supplies no stations to merge. The two kinds merge independently.
+SEG P1 leaves both preplots in place.
 An SPS, SEG P1 or CSV import keeps the accepted copies of omitted SPS kinds and CSV roles.
 A SEG P1 file supplies sources: imported before or after an R file it leaves the R copy kept,
 and of an S file and a SEG P1 file the one imported later supplies the sources.
@@ -291,7 +293,8 @@ omits, even with the same X and no R file. A fill counts a generated O file only
 after the project accepts it. A later fill of the same survey with no O retains the
 stored counts for surviving receivers. A new survey with no O records clears the
 old counts even if it omits R.
-Clear survey deletes both preplots and those receiver rows in one transaction. Shot-log rows stay and their
+Clear survey deletes both preplots, their survey file rows and those receiver rows in one
+transaction. Shot-log rows stay and their
 template totals become NULL. A shot-log
 import committed while a survey is loaded sets `template_receivers` again after its merge;
 a cell edit does not. When there is no

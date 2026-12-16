@@ -1801,11 +1801,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   `job_meta.grid_id`, with the pre-plot fold's first inline and crossline, and a bin row
   names its inline and crossline numbers, so the map reads the stored fold on its own
   pre-plot grid; a later commit bins only on that stored grid. Clear leaves the grid.
-  The tables `preplot_receiver` and `preplot_source` each hold one placed position
-  per line and point. After Import survey and Update survey accept copies, the restore
-  worker reads `survey.bin` and captures placed SPS points in file order, skipping
-  superseded files. The store includes only the accepted kinds from each partly replaced
-  SPS copy. Each point keeps its input station ordinal for conflict messages.
+  The tables `preplot_receiver` and `preplot_source` hold SPS point records keyed by
+  canonical line, canonical point, index and code. After Import survey and Update survey
+  accept copies, the restore worker reads `survey.bin` and supplies SPS points in file
+  order, skipping superseded files. The worker passes the input station fields and its
+  placed coordinates. Each record keeps its input ordinal and links to `survey_file`.
+  The schema also provides `survey_header` and `survey_part`.
   Opening a project uses the restore worker for the map and keeps the database rows
   as saved. A new database starts with empty project tables.
   One survey operation is active at a time. Import survey, Update survey, Clear survey and
@@ -1813,12 +1814,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   also refuses them while a records-database Import runs. A copy hands its result to
   the restore worker, then the database write completes the operation. Close, quit and project
   switch wait for active survey work without a deadline.
-  Each fill replaces its supplied R or S preplot independently in the same transaction
-  as the receiver results and template counts. A supplied R or S with just its SPS revision
-  header clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both
-  preplots in place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
-  use the database's exclusive job resource. A partial fill preserves previously stored
-  kinds it omits.
+  Each fill merges its R and S points independently in the same transaction as its
+  file rows, receiver results and template counts. For each station named by a file, the
+  merge replaces its set of codes and keeps the first record of each code. Stations the
+  file omits stay, including when it has only a header. SEG P1 leaves both preplots in
+  place. A receiver CSV supplies receiver results even when it has only a header. Survey
+  writes use the database's exclusive job resource.
   Importing a shot log into a writable project with an id merges it into `job_source` by
   time through two store-thread requests: a plan that writes nothing (new times, the
    stored times the file lacks, duplicates, unreadable times, the table's revision), then the
@@ -1839,7 +1840,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   the X is unchanged and R is absent. A later fill of the same X without O keeps stored
   counts for surviving receivers. A new survey without O sets those counts to NULL even
   if it omits R. Clear survey uses the same exclusive database job resource. Its transaction
-  empties both preplots and the receiver results.
+  empties both preplots, the survey file rows and the receiver results.
   Shot-log rows stay and their template totals become NULL. A shot-log import
   committed while a survey is loaded sets `template_receivers` again after its merge. A project with no id and no project write nothing. The merge
   and clear of those rows is

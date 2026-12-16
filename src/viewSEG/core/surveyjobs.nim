@@ -40,6 +40,7 @@ import filejobs, filekinds, filesystem, inbox, jobs, join, log, mapkinds, relati
   signatures, stationmoves, survey, surveycrs, threads
 import coordreport, coords
 import records/jobqueries
+from records/surveypoints import SurveyPoint
 
 const
   SurveyChunk* = 4 * 1024 * 1024 ## bytes of an SPS file parsed at a time
@@ -768,20 +769,26 @@ proc supplyStations*(data: var SurveyPreplot; kind: FileKind) =
   else: discard
 
 proc addStations*(data: var SurveyPreplot; part: SpsFile; g: SurveyGeometry; ordinal: var int) =
-  ## Append placed R and S records before indexing. The join resolves their line
-  ## names. A missing SPS coordinate is stored as NULL. `ordinal` counts all
-  ## station records of the file, including those with no resolved station.
-  func coordinate(value: float64): Option[float64] =
+  ## Append the SPS keys and the positions supplied by the restore. Derived job
+  ## rows use the resolved line and require a numeric point. `ordinal` counts all
+  ## station records in the file.
+  func number(value: float64): Option[float64] {.nimcall.} =
     if value.isNaN: none(float64) else: some(value)
   for q in part.points:
     inc ordinal
     let kind = if q.kind == pkReceiver: ppReceiver else: ppSource
     data.supplied.incl kind
     let line = g.resolveLine(q.lineName, q.line)
+    let record = SurveyPoint(lineName: q.lineName, pointName: q.pointName,
+      line: number(q.line), point: number(q.point), idx: q.index, code: q.code, n: ordinal,
+      easting: number(q.easting), northing: number(q.northing), elevation: number(q.elevation))
+    var row = PreplotStation(line: line.get(NaN), point: q.point, ordinal: ordinal,
+      record: some(record), fileName: part.name)
     if line.isSome and not q.point.isNaN:
-      data.stations[kind].add PreplotStation(line: line.get, point: q.point,
-        easting: coordinate(q.easting), northing: coordinate(q.northing),
-        elevation: coordinate(q.elevation), ordinal: ordinal)
+      row.easting = record.easting
+      row.northing = record.northing
+      row.elevation = record.elevation
+    data.stations[kind].add row
 
 proc lineNamesOf(part: SpsFile; g: SurveyGeometry; names: var seq[string];
     records: var int) =

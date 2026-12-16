@@ -46,7 +46,8 @@
 import std/[atomics, importutils, json, locks, options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentask, agentlevel, inbox, jobs]
-import viewSEG/core/records/[schema, storeprotocol, travelnames]
+import viewSEG/core/records/[schema, storeprotocol, surveypoints, travelnames]
+import viewSEG/core/store/db
 from viewSEG/core/projectjobs import ClosedMeanwhile, EarlierCloseEnded, importCloseAskMs
 from viewSEG/core/app/surveycount import writtenGeometry
 from viewSEG/core/diskio import statCopies
@@ -213,12 +214,25 @@ proc main*() =
       st.showFile(a)
       st.kill 5
       discard st.drainInbox()
+      block:
+        let db = open(st.recordsFile, RecordsAppId, Migrations)
+        db.transaction:
+          db.exec "INSERT INTO survey_file(state,kind,contents,name,path,imported_at,choices) " &
+            "VALUES(1,'sps','R','a.r','a.r',0,'')"
+          let file = db.lastInsertRowId
+          discard db.mergeSurveyPoints(spReceiver, file,
+            [SurveyPoint(line: some(1001.0), point: some(2001.0), easting: some(500.0))])
       st.backup()
       namesReplaced(st.importQuestion())
       doAssert 5 in editsIn(copy, a).lists[teKilled], dumpOf(copy)
       st.kill 9
       discard st.drainInbox()
       doAssert st.settle(st.editsOf(0).has(teKilled, 9)), "kill B is not shown"
+      block:
+        let db = open(st.recordsFile, RecordsAppId, Migrations)
+        db.transaction:
+          db.clearSurveyPoints()
+          db.exec "DELETE FROM survey_file"
       let sid = st.sessions[0].id
       let serial = st.log.nextSerial
       st.doImport()
@@ -230,6 +244,14 @@ proc main*() =
       doAssert not st.editsOf(0).has(teKilled, 9), "kill B is still shown"
       doAssert 5 in editsIn(st.recordsFile, a).lists[teKilled], dumpOf(st.recordsFile)
       doAssert 9 notin editsIn(st.recordsFile, a).lists[teKilled], dumpOf(st.recordsFile)
+      readDb(st.recordsFile, proc (db: Database) =
+        let points = db.surveyPointPage(spReceiver, 10)
+        doAssert points.len == 1 and points[0].point.easting == some(500.0),
+          "Database Import did not restore the held point"
+        let file = db.prepare("SELECT name FROM survey_file WHERE id=?")
+        file.bindInt(1, points[0].file)
+        doAssert file.step() and file.columnText(0) == "a.r",
+          "Database Import did not restore the point's file")
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       doAssert not st.editsOf(0).has(teKilled, 9), "undo restored kill B"
       st.shutdown()

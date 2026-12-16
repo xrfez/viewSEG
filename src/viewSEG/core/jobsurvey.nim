@@ -11,6 +11,7 @@ import parseSEG
 import processSEG/stack/binning
 import inbox, jobs, log, relationcheck
 import records/[foldread, jobqueries, storeprotocol, storethread]
+from records/surveypoints import SurveyPointKey, surveyPointKey
 
 func finitePair(line, point: float64): bool {.inline.} =
   line == line and point == point and abs(line) != Inf and abs(point) != Inf
@@ -203,26 +204,26 @@ proc noteSurvey(to: Poster; job: JobId; text: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
     severity: sevError, source: "survey", text: text))
 
-func stationPosition(row: PreplotStation): tuple[easting, northing, elevation: Option[float64]] =
-  (row.easting, row.northing, row.elevation)
-
 proc reportConflicts(preplot: SurveyPreplot; to: Poster; ctx: JobContext) =
   for kind in preplot.supplied:
-    var first = initTable[(float64, float64), int]()
+    var first = initTable[(string, SurveyPointKey), int]()
     let file = if kind == ppReceiver: "R" else: "S"
     for i, row in preplot.stations[kind]:
       if i mod 256 == 0 and ctx.cancelled: return
-      let j = first.mgetOrPut((row.line, row.point), i)
+      let point = row.surveyPoint
+      let key = surveyPointKey(point)
+      let j = first.mgetOrPut((row.fileName, key), i)
       if j != i:
-        let kept = preplot.stations[kind][j]
-        if row.stationPosition != kept.stationPosition:
-          let firstRow = if kept.ordinal > 0: kept.ordinal else: j + 1
-          let otherRow = if row.ordinal > 0: row.ordinal else: i + 1
+        let kept = preplot.stations[kind][j].surveyPoint
+        let keptPosition = (kept.easting, kept.northing, kept.elevation)
+        let position = (point.easting, point.northing, point.elevation)
+        if position != keptPosition:
+          let firstRow = if kept.n > 0: kept.n else: j + 1
+          let otherRow = if point.n > 0: point.n else: i + 1
           to.post Msg(job: ctx.id, kind: mkLog, entry: LogEntry(time: getTime(),
-            severity: sevWarning, source: "survey", text: file & " station " & $row.line &
-            "/" & $row.point & " has conflicting positions in station rows " & $firstRow &
-            " and " & $otherRow & ". Kept " & $kept.stationPosition &
-            "; skipped " & $row.stationPosition & "."))
+            severity: sevWarning, source: "survey", text: file & " station " & key.line &
+            "/" & key.point & " has conflicting positions in station rows " & $firstRow &
+            " and " & $otherRow & ". Kept " & $keptPosition & "; skipped " & $position & "."))
 
 proc fillSurveySpec*(held: string): JobSpec =
   ## The job that writes the survey in memory into the job tables. It needs

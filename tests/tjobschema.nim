@@ -165,7 +165,6 @@ proc main*() =
       doAssert d.scalar("SELECT selection_files + selection_complete FROM job_meta") == 0
 
     block preplot:
-      let d = open(dir / "placed.vsdb", RecordsAppId, Migrations[0..<4])
       var data = SurveyPreplot(supplied: {ppReceiver, ppSource})
       let receiver = PreplotStation(line: 1.25, point: 9, easting: some(105.25))
       data.stations[ppReceiver] = @[receiver]
@@ -190,7 +189,7 @@ proc main*() =
           doAssert d.scalar("SELECT count(*) FROM preplot_source WHERE " & column & " IS NULL") == 1
       data = SurveyPreplot(supplied: {ppSource})
       d.replaceSurvey([], [], false, preplot = some(data))
-      doAssert d.scalar("SELECT count(*) FROM preplot_source") == 0
+      doAssert d.scalar("SELECT count(*) FROM preplot_source") == 1
       doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 1
       d.clearSurveyRows()
       doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 0

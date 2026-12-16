@@ -3,8 +3,8 @@
 ## Each exported proc is one transaction (`BEGIN IMMEDIATE`, then `COMMIT`; an exception
 ## rolls it back). Do not call one from inside a transaction. The UI does not call these:
 ## the caller holds the connection. They write only the job tables (`job_source`,
-## `shot_column`, `job_source_text`, `job_receiver`, `job_meta`) and the preplots. They
-## do not touch a file, another table, or `meta.changeSeq` (the content change sequence).
+## `shot_column`, `job_source_text`, `job_receiver`, `job_meta`) and the survey tables. They
+## do not touch a source file or `meta.changeSeq` (the content change sequence).
 ##
 ## The shot table holds one row per shot time. A shot-log file is merged into it in two
 ## steps: `planShotMerge` reads what the file would change and which stored times it
@@ -21,10 +21,11 @@
 ## `replaceSurvey` does that replace and sets `template_receivers` in the same
 ## transaction.
 
-import std/[algorithm, hashes, options, sets, tables]
+import std/[algorithm, hashes, options, sets, tables, times]
 import ../store/db
 import ../shotsort
-import ./[jobcountrelation, jobcountstatus]
+import ./[jobcountrelation, jobcountstatus, surveypoints]
+from ./queries import nsOf
 
 export jobcountrelation, jobcountstatus
 
@@ -809,18 +810,20 @@ type
     ppReceiver, ppSource
 
   PreplotStation* = object
-    ## A station's identity and placed survey coordinates.
-    line*: float64              ## Survey line number in the station key.
-    point*: float64             ## Point number on that line.
-    easting*: Option[float64]   ## Placed easting, when available.
-    northing*: Option[float64]  ## Placed northing, when available.
-    elevation*: Option[float64] ## Station elevation, when available.
-    ordinal*: int               ## One-based station record in the input file, or 0 if unknown.
+    ## A station's placed coordinates for the job tables and its backing record.
+    line*: float64               ## Survey line number in the station key.
+    point*: float64              ## Point number on that line.
+    easting*: Option[float64]    ## Placed easting, when available.
+    northing*: Option[float64]   ## Placed northing, when available.
+    elevation*: Option[float64]  ## Station elevation, when available.
+    ordinal*: int                ## One-based station record in the input file, or 0 if unknown.
+    record*: Option[SurveyPoint] ## The SPS record supplied by the reader, when available.
+    fileName*: string            ## The supplying survey file's name, when available.
 
   SurveyPreplot* = object of RootObj
-    ## Only a supplied kind is replaced. An empty supplied kind clears its table.
+    ## A supplied kind contributes points to merge and may replace derived membership.
     supplied*: set[PreplotKind]                        ## Kinds supplied by the import, including empty files.
-    stations*: array[PreplotKind, seq[PreplotStation]] ## Placed stations in input order.
+    stations*: array[PreplotKind, seq[PreplotStation]] ## Input records in file order per kind.
     csvReceiversSupplied*: bool                        ## An explicit receiver CSV was supplied, even if empty.
     csvReceivers*: seq[JobReceiverRow]                 ## Receiver membership supplied by CSV tables.
 
@@ -829,25 +832,34 @@ func hasReceiverStations*(preplot: SurveyPreplot): bool =
   ## supplies it when it has receiver rows.
   ppReceiver in preplot.supplied or preplot.csvReceiversSupplied or preplot.csvReceivers.len > 0
 
-const PreplotTables = [ppReceiver: "preplot_receiver", ppSource: "preplot_source"]
+func surveyPoint*(row: PreplotStation): SurveyPoint =
+  ## Returns the supplied SPS record or the numeric station from a caller with
+  ## derived positions alone.
+  if row.record.isSome: result = row.record.get
+  else:
+    result = SurveyPoint(line: some(row.line), point: some(row.point), n: row.ordinal,
+      easting: row.easting, northing: row.northing, elevation: row.elevation)
 
-proc writePreplot(db: Database; kind: PreplotKind; stations: openArray[PreplotStation]) =
-  let table = PreplotTables[kind]
-  db.exec "DELETE FROM " & table
-  let ins = db.prepare("INSERT INTO " & table &
-    "(line,point,easting,northing,elevation) VALUES(?,?,?,?,?) ON CONFLICT(line,point) DO NOTHING")
-  for row in stations:
-    needFinite("preplot line", row.line)
-    needFinite("preplot point", row.point)
-    if row.easting.isSome: needFinite("preplot easting", row.easting.get)
-    if row.northing.isSome: needFinite("preplot northing", row.northing.get)
-    if row.elevation.isSome: needFinite("preplot elevation", row.elevation.get)
-    ins.bindFloat(1, row.line)
-    ins.bindFloat(2, row.point)
-    ins.bindReal(3, row.easting)
-    ins.bindReal(4, row.northing)
-    ins.bindReal(5, row.elevation)
-    ins.once()
+proc writePreplot(db: Database; data: SurveyPreplot) =
+  var files = initOrderedTable[string, array[PreplotKind, seq[SurveyPoint]]]()
+  for kind in data.supplied:
+    for row in data.stations[kind]:
+      files.mgetOrPut(row.fileName, default(array[PreplotKind, seq[SurveyPoint]]))[kind]
+        .add row.surveyPoint
+  let addFile = db.prepare("INSERT INTO survey_file(state,kind,contents,name,path,imported_at," &
+    "choices) VALUES(1,'sps',?,?,'',?,'')")
+  let importedAt = nsOf(getTime())
+  for name, points in files.pairs:
+    var contents = ""
+    if points[ppReceiver].len > 0: contents.add 'R'
+    if points[ppSource].len > 0: contents.add 'S'
+    addFile.bindText(1, contents)
+    addFile.bindText(2, name)
+    addFile.bindInt(3, importedAt)
+    addFile.once()
+    let file = db.lastInsertRowId
+    discard db.mergeSurveyPoints(spReceiver, file, points[ppReceiver])
+    discard db.mergeSurveyPoints(spSource, file, points[ppSource])
 
 proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false;
@@ -856,9 +868,10 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
   ## In the same transaction, an accepted relation change (`relations`) charges the
   ## stored counts' errors before the new totals are written (`chargeRelations`).
-  ## Replaces each supplied preplot in the same transaction, keeping the first
-  ## position per station. Every supplied number must be finite. When the import
-  ## supplies neither R nor CSV receiver membership, only counts on existing receivers can change.
+  ## Merges each supplied file's points in the same transaction, keeping the first
+  ## record of each station, index and code in that file. Every supplied number must
+  ## be finite. Without R or CSV receiver membership, the import can change counts
+  ## on existing receivers.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
   ## In a partial fill, `hasReceiverTemplate` resets all existing receiver counts
   ## to zero before setting those supplied in `rows`. With no O counts, `keep`
@@ -875,9 +888,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
       needFinite("replaceSurvey: template point", total.point)
   db.alone "replaceSurvey":
     db.chargeRelations(relations)
-    if preplot.isSome:
-      for kind in preplot.get.supplied:
-        db.writePreplot(kind, preplot.get.stations[kind])
+    if preplot.isSome: db.writePreplot(preplot.get)
     if preplot.isNone or preplot.get.hasReceiverStations:
       db.writeReceivers(rows, keep)
     elif hasReceiverTemplate or rows.len > 0:
@@ -896,9 +907,10 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     db.writeTemplate(totals, hasTemplate)
 
 proc clearSurveyRows*(db: Database) =
-  ## Empties both preplots and the receiver results. Shot rows stay and their
-  ## template receiver counts become NULL.
+  ## Empties held points, survey files and receiver results. Shot rows stay and
+  ## their template receiver counts become NULL.
   db.alone "clearSurveyRows":
-    for table in PreplotTables: db.exec "DELETE FROM " & table
+    db.clearSurveyPoints()
+    db.exec "DELETE FROM survey_file"
     db.exec ClearReceiversSql
     db.exec ClearTemplateSql
