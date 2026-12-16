@@ -126,6 +126,14 @@ func samplesSaid(n: float64): string =
   while digits < 4 and plain(abs(n), digits) == "0": inc digits
   plain(abs(n), digits)
 
+func percentsSaid*(share, limit: float64): (string, string) =
+  ## Both percentages to one decimal, with more decimals (up to 4) while they read the same
+  ## but are not equal: 1.049 against a limit of 1 is not "1 % (limit 1 %)".
+  var digits = 1
+  while digits < 4 and share != limit and plain(share, digits) == plain(limit, digits):
+    inc digits
+  (plain(share, digits), plain(limit, digits))
+
 func delayOverWords(samples, limit: float64): string =
   let (a, b) = (samplesSaid(samples), samplesSaid(limit))
   "the delay is " & a & " " & sampleWord(a) & " (limit " & b & " " & sampleWord(b) & ")"
@@ -235,8 +243,8 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
     if drop > 0: parts.add leftOutWords(drop, shiftSamples >= 0)
     if delayOver: parts.add delayOverWords(shiftSamples, delayLimit)
   if over or compared.reversed:
-    parts.add "the difference is " & plain(compared.share, 1) & " % of the signal (limit " &
-      plain(limit, 1) & " %)"
+    let (said, limitSaid) = percentsSaid(compared.share, limit)
+    parts.add "the difference is " & said & " % of the signal (limit " & limitSaid & " %)"
   if (over or compared.reversed) and compared.phase == compared.phase and compared.phase <= 180:
     parts.add "the phase differs by " & plain(compared.phase, 0) & "° across the band"
   result.opposite = compared.reversed
