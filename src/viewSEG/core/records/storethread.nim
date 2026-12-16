@@ -18,8 +18,9 @@
 ## names the store it was made for: it is refused, not applied to another database,
 ## when that store is no longer open, the slot is read-only, or it is the user's
 ## own database. A bulk write is a list of chunks, each its own transaction; between
-## two chunks the thread takes every interactive request waiting, so a lookup waits
-## for at most one chunk. Interactive requests are answered in the order handed in,
+## two chunks the thread takes every interactive request waiting. Packed survey staging
+## and reading are also bulk, one part per request. A lookup waits for at most one bulk
+## chunk or part. Interactive requests are answered in the order handed in,
 ## and a read sees
 ## every write handed in before it (a run of consecutive writes is committed
 ## before the read that follows it). Bulk work may be overtaken by interactive
@@ -110,7 +111,7 @@ import ../[inbox, log, stationmoves, threads, timedwait, tracerules]
 import ../filesystem
 import ../store/db
 import ./[foldread, jobcountread, jobcountwrite, jobqueries, liststore, queries, schema,
-  storeprotocol, travelnames, travelstore]
+  storeprotocol, surveyparts, travelnames, travelstore]
 
 const
   StoreStopWait* = initDuration(seconds = 5)
@@ -143,6 +144,7 @@ var pauseRelease*: Atomic[int]
 const
   ClosingWrite = "the database is closing, so this write is not kept"
   UserJobWrite = "the user's own database does not hold job rows"
+  UserSurveyParts = "the user's own database does not hold a survey"
   UserCountRead = "the user's own database holds no job counts: they belong to a project"
   UserLists = "the user's own database does not hold station moves or trace rules"
 
@@ -310,10 +312,11 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
   of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr, rqFoldTiles, rqShots,
-      rqCounts, rqListsRead:
+      rqCounts, rqListsRead, rqSurveyPartPage:
     Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
-  of rqFence, rqOpen, rqClose, rqBackup, rqInspect, rqCompact, rqListsWrite:
+  of rqFence, rqOpen, rqClose, rqBackup, rqInspect, rqCompact, rqListsWrite,
+      rqBeginSurveyFile, rqStageSurveyPart, rqClearSurveyParts:
     Msg(kind: mkRecordsDone, recAnswer: ans)
 
 proc reply(d: ptr StoreObj; q: var Queued; ans: sink Answer) =
@@ -490,6 +493,7 @@ proc openStore(w: var Worker; q: Queued) =
       s.lastVersion = s.db.dataVersion
       s.lastSeq = s.db.currentSeq
       if s.state == ssReady and s.kind == skProject:
+        s.db.sweepSurveyParts()
         let read = s.db.readLists()
         moves = read.moves
         rules = read.rules
@@ -567,7 +571,7 @@ proc writesWaiting(w: Worker; id: StoreId): bool =
       if q.req.store == id and q.req.kind in {rqWrite, rqJob, rqBulkWrite, rqListsWrite}:
         return true
     for q in w.d.bulk:
-      if q.req.store == id and q.req.kind == rqBulkWrite:
+      if q.req.store == id and q.req.kind in {rqBulkWrite, rqBeginSurveyFile, rqStageSurveyPart}:
         return true
 
 proc answerHeldClose(w: var Worker; i: int) =
@@ -754,7 +758,7 @@ proc applyJob(db: Database; job: sink JobPayload; ans: var Answer) =
   of joTemplateReceivers: db.setTemplateReceivers(job.totals, job.hasTemplate)
   of joReplaceSurvey:
     db.replaceSurvey(job.receivers, job.totals, job.hasTemplate, job.keepSources, job.preplot,
-      job.hasReceiverTemplate, job.relations)
+      job.hasReceiverTemplate, job.relations, job.surveyParts)
   of joClearSurvey: db.clearSurveyRows()
   of joCommitFile: ans.jobFile = db.commitJobFile(job.fileCommit)
   of joRemoveFiles: ans.jobFiles = db.removeJobFiles(job.fileRemove)
@@ -886,6 +890,36 @@ proc writesTurn(w: var Worker; batch: var seq[Queued]; first, last: int) =
         ans.results = move results[n]
         w.d.reply(batch[members[n]], ans)
 
+proc surveyPartTurn(w: Worker; q: var Queued) =
+  let i = w.find(q.req.store)
+  let why = w.whyNot(q.req.store, i, q.req.kind != rqSurveyPartPage)
+  var ans = q.answerFor()
+  if why.len > 0:
+    ans = q.answerFor(akUnavailable, why)
+  elif w.slots[i].kind == skUser:
+    ans = q.answerFor(akUnavailable, UserSurveyParts)
+  else:
+    try:
+      template db: untyped = w.slots[i].db
+      case q.req.kind
+      of rqBeginSurveyFile:
+        ans.surveyFile = db.beginSurveyFile(q.req.surveyDraft)
+      of rqStageSurveyPart:
+        db.stageSurveyPart(q.req.surveyFile, q.req.partNumber, q.req.surveyPart)
+      of rqSurveyPartPage:
+        ans.surveyPart = db.surveyPartPage(q.req.surveyFile, q.req.afterPart)
+      of rqClearSurveyParts:
+        if q.req.clearPartKind.isSome:
+          db.clearSurveyParts(q.req.clearPartKind.get)
+        else:
+          db.clearSurveyParts(q.req.surveyFile)
+      else:
+        assert false, "not a survey part request"
+    except CatchableError as e:
+      ans = q.answerFor(akFailed, e.msg)
+  ans.final = true
+  w.d.reply(q, ans)
+
 proc chunkTurn(w: var Worker) =
   ## One chunk (or the whole of a page or plan) of the bulk request in hand.
   template q: untyped = w.active
@@ -918,6 +952,9 @@ proc chunkTurn(w: var Worker) =
       w.hasActive = false
   of rqPage, rqPlan:
     w.readFor(q)
+    w.hasActive = false
+  of rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage:
+    w.surveyPartTurn(q)
     w.hasActive = false
   else:
     w.hasActive = false
@@ -1018,6 +1055,9 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqListsWrite:
       w.listsWriteTurn(batch[i])
+      inc i
+    of rqClearSurveyParts:
+      w.surveyPartTurn(batch[i])
       inc i
     else:
       w.readFor(batch[i])

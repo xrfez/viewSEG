@@ -24,7 +24,7 @@
 import std/[algorithm, hashes, options, sets, tables, times]
 import ../store/db
 import ../shotsort
-import ./[jobcountrelation, jobcountstatus, surveypoints]
+import ./[jobcountrelation, jobcountstatus, surveyparts, surveypoints]
 from ./queries import nsOf
 
 export jobcountrelation, jobcountstatus
@@ -867,10 +867,11 @@ proc writePreplot(db: Database; data: SurveyPreplot) =
 proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false;
     preplot = none(SurveyPreplot); hasReceiverTemplate = false;
-    relations = RelationChange()) =
+    relations = RelationChange(); parts = SurveyPartCommit()) =
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
   ## In the same transaction, an accepted relation change (`relations`) charges the
   ## stored counts' errors before the new totals are written (`chargeRelations`).
+  ## Replaces the specified packed kinds and publishes incoming files in that transaction.
   ## Merges each supplied file's points in the same transaction, keeping the first
   ## record of each station, index and code in that file. Every supplied number must
   ## be finite. Without R or CSV receiver membership, the import can change counts
@@ -908,6 +909,10 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     elif not keep:
       db.exec "UPDATE job_receiver SET template_sources=NULL WHERE template_sources IS NOT NULL"
     db.writeTemplate(totals, hasTemplate)
+    for kind in parts.replace:
+      db.clearSurveyParts(kind)
+    for file in parts.files:
+      db.holdSurveyFile(file)
 
 proc clearSurveyRows*(db: Database) =
   ## Empties held points, survey files and receiver results. Shot rows stay and

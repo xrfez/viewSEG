@@ -264,6 +264,10 @@ type
     spP1 = "p1"             ## SEG P1 shotpoints.
     spP1Angles = "p1angles" ## Geographic coordinates paired with SEG P1 shotpoints.
 
+  SurveyPartCommit* = object      ## Packed changes made in the same transaction as the points.
+    files*: seq[int64]            ## Incoming files to publish in order.
+    replace*: set[SurveyPartKind] ## Previously held kinds to remove before publication.
+
   SurveyPart* = object ## One packed payload with its record kind and count.
     kind*: SurveyPartKind
     records*: int
