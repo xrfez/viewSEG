@@ -979,6 +979,22 @@ proc addHeldLayer*(state: var AppState; layer: sink SurveyLayer) =
   discard state.survey.layers.add(move layer, replaced, held = true)
   state.adoptMapFile(loSurveyFile, path)
 
+proc reportHeldCoordinates*(state: var AppState; mapOnly: bool) =
+  ## Logs placement results for held survey files. Only a direct match has a full report.
+  for c in state.project.joinSurvey.coords:
+    let name = c.path.extractFilename
+    for (severity, words) in coordWords(c.report, name, mapLoad = mapOnly):
+      state.log.add(severity, name, words)
+
+proc publishHeldMapImport*(state: var AppState; sentence: string) =
+  ## Publishes a map-only import with short station warnings from the rebuilt layers.
+  var words = @[sentence, "No seismic file is open, so no trace was matched."]
+  for c in state.project.joinSurvey.coords:
+    let warning = mapImportFlagWords(c.report, c.path.extractFilename)
+    if warning.len > 0: words.add warning
+  state.survey.joinReports.publish(JoinReport(outcome: joMapOnly, words: words),
+    replacesImport = true)
+
 proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy]) =
   ## Retains prior look results and marks newly read originals without opening them again.
   template p: untyped = state.project

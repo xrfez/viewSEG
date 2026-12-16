@@ -175,7 +175,8 @@ one active operation. An Open can name several files. A second request is refuse
 during Project > Database > Import. Close project, quit and project switching wait for
 active survey work. A map-only load or a session-only join leaves the project tables as
 they were.
-The same refresh runs with no seismic file open.
+The same refresh runs with no seismic file open. A map-only import summarizes
+coordinate warnings with station names and a count of any remaining stations.
 X and O relation geometry stays in memory. When sources share an X record number,
 a shot's template is resolved at its own source line, point and applicable index.
 When a recording omits the index, templates compete on present and missing station counts.

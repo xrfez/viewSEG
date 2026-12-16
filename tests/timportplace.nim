@@ -34,6 +34,8 @@
 ## reread a loaded file or a restored project copy.
 ## With numeric station labels skipped in the short summaries, the direct report
 ## and the map-load warning showed slashes in place of line and point numbers.
+## When the held map-only report omitted placement warnings it named no flagged stations.
+## Appending warning text for a clean placement added a blank line to the report.
 ## With the map-load pointer to Messages restored, the warning still promised
 ## the remaining stations even though it listed only ten per kind.
 ## After the project rebuilt the kept survey from survey.bin, checking for
@@ -574,13 +576,14 @@ proc main*() =
             st.checkNoFlaggedRows()
             doAssert "Flagged stations" notin summary, mode & ": " & summary
             doAssert "the Import survey report lists them all" notin summary, summary
-            if mode != "restored":
-              doAssert not st.said("and 3 more (the Messages list names them)"),
-                "Map-load warning points to Messages for unlisted stations"
-              let messages = st.story.replace(".00", ".0")
-              for point in ["10.0", "23.0"]:
-                doAssert "2050.0/" & point & " and 3 more." in messages,
-                  "Map-load warning missing numeric station 2050.0/" & point
+            doAssert not st.said("and 3 more (the Messages list names them)"),
+              "Map-load warning points to Messages for unlisted stations"
+            doAssert not st.said("and 3 more (the Import survey report lists them all)"),
+              "Map-only warning promises a full station list"
+            let messages = st.story.replace(".00", ".0")
+            for point in ["10.0", "23.0"]:
+              doAssert "2050.0/" & point & " and 3 more." in messages,
+                "Map-load warning missing numeric station 2050.0/" & point
             doAssert summary.count("and 3 more") == 2, summary
             let names = summary.replace(".00", ".0")
             doAssert "2050.0/10.0 and 3 more" in names, mode & ": " & summary
@@ -675,6 +678,8 @@ proc main*() =
         st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
           JoinFile(path: p1, kind: jkP1)], joinUnits: units)
         doAssert st.settle(st.layerNamed("land.p1") >= 0 and st.jobs.active.len == 0), st.story
+        doAssert st.joinReport.outcome == joMapOnly and st.joinReport.words.len == 2,
+          "A clean map-only report contains an empty warning"
         let mapOnly = st.survey.layers[st.layerNamed("land.p1")].stationsOf(prSource)
         doAssert mapOnly.len == sources.len, $mapOnly.len
         st.shutdown()

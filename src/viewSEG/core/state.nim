@@ -115,7 +115,7 @@ from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs, nif
 import agentlevels, analysis, analysisreader, breaknorm, closer, compare, comparejobs, components,
   correlatejobs,
-  coordreport, crashlogs, crsdef, crsrows,
+  crashlogs, crsdef, crsrows,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
   filelist, filememory, filesystem, firstbreaks, identity, inbox, inspector, jobs,
@@ -4965,9 +4965,8 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   state.pruneDerived()
   p.geometry = if news.heldFiles.len > 0: move news.geometry else: nil
   p.joinSurvey = move news.survey
-  for c in p.joinSurvey.coords:
-    for (severity, words) in coordWords(c.report, c.path.extractFilename):
-      state.log.add(severity, c.path.extractFilename, words)
+  let i = state.findSession(news.importSession)
+  state.reportHeldCoordinates(mapOnly = i < 0)
   p.surveyGrids = news.surveyGrids.get(p.surveyGrids)
   p.survey = if p.geometry.isNil: srNone else: srLoaded
   p.surveyNote = ""
@@ -4986,12 +4985,8 @@ proc takeRestored(state: var AppState; m: sink Msg) =
     p.doc.importing.setLen 0
     state.projectChanged()
     state.log.add(if news.importWarning: sevWarning else: sevInfo, "survey", news.importSentence)
-    let i = state.findSession(news.importSession)
     if i >= 0: state.startAutoJoin(i, news.importSentence)
-    else:
-      state.survey.joinReports.publish(JoinReport(outcome: joMapOnly,
-        words: @[news.importSentence, "No seismic file is open, so no trace was matched."]),
-        replacesImport = true)
+    else: state.publishHeldMapImport(news.importSentence)
   else:
     state.lookAtOriginals()
   state.followMap()
