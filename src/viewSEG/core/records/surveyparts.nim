@@ -313,43 +313,102 @@ proc partHash(kind: string; records: int64; data: openArray[byte]): uint64 =
   h.update(data)
   h.digest
 
-proc beginSurveyFile*(db: Database; file: SurveyFileDraft): int64 =
-  ## Creates an incoming file with its headers in one transaction. Returns its ID.
-  db.transaction:
-    let s = db.prepare("""
+proc writeDraft(db: Database; file: SurveyFileDraft; id: int64): int64 =
+  let s = if id == 0:
+    db.prepare("""
       INSERT INTO survey_file(state,kind,contents,made_from,name,path,size,modified,
         quick,full,imported_at,revision,domain,choices,crs,head)
       VALUES(0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       """)
-    s.bindText(1, $file.format)
-    s.bindText(2, file.contents)
-    s.bindText(3, file.madeFrom)
-    s.bindText(4, file.name)
-    s.bindText(5, file.path)
-    s.bindFileInt(6, file.size)
-    s.bindFileInt(7, file.modified)
-    s.bindFileInt(8, file.quick)
-    s.bindFileInt(9, file.full)
-    s.bindInt(10, file.importedAt)
-    s.bindText(11, file.revision)
-    if file.domain.isSome: s.bindInt(12, ord(file.domain.get))
-    else: s.bindNull(12)
-    s.bindText(13, file.choices)
-    s.bindText(14, file.crs)
-    s.bindText(15, file.head)
-    discard s.step()
-    result = db.lastInsertRowId
-    let header = db.prepare("""
-      INSERT INTO survey_header(file,n,code,description,data) VALUES(?,?,?,?,?)
+  else:
+    db.prepare("""
+      UPDATE survey_file SET kind=?,contents=?,made_from=?,name=?,path=?,size=?,modified=?,
+        quick=?,full=?,imported_at=?,revision=?,domain=?,choices=?,crs=?,head=?
+      WHERE id=? AND state=0
       """)
-    header.bindInt(1, result)
-    for i, row in file.headers:
-      header.bindInt(2, i)
-      header.bindText(3, row.code)
-      header.bindText(4, row.description)
-      header.bindText(5, row.data)
-      discard header.step()
-      header.reset()
+  s.bindText(1, $file.format)
+  s.bindText(2, file.contents)
+  s.bindText(3, file.madeFrom)
+  s.bindText(4, file.name)
+  s.bindText(5, file.path)
+  s.bindFileInt(6, file.size)
+  s.bindFileInt(7, file.modified)
+  s.bindFileInt(8, file.quick)
+  s.bindFileInt(9, file.full)
+  s.bindInt(10, file.importedAt)
+  s.bindText(11, file.revision)
+  if file.domain.isSome: s.bindInt(12, ord(file.domain.get))
+  else: s.bindNull(12)
+  s.bindText(13, file.choices)
+  s.bindText(14, file.crs)
+  s.bindText(15, file.head)
+  if id != 0: s.bindInt(16, id)
+  discard s.step()
+  if db.changes == 0:
+    raise newException(StoreError, "Survey file " & $id & " is no longer incoming")
+  result = if id == 0: db.lastInsertRowId else: id
+  let header = db.prepare("""
+    INSERT INTO survey_header(file,n,code,description,data) VALUES(?,?,?,?,?)
+    """)
+  header.bindInt(1, result)
+  for i, row in file.headers:
+    header.bindInt(2, i)
+    header.bindText(3, row.code)
+    header.bindText(4, row.description)
+    header.bindText(5, row.data)
+    discard header.step()
+    header.reset()
+
+proc beginSurveyFile*(db: Database; file: SurveyFileDraft): int64 =
+  ## Creates an incoming file with its headers in one transaction. Returns its ID.
+  db.transaction:
+    result = db.writeDraft(file, 0)
+
+proc finishSurveyDraft*(db: Database; id: int64; file: SurveyFileDraft) =
+  ## Adds the final identity and headers to a file staged without headers.
+  ## The caller publishes it within the same transaction.
+  discard db.writeDraft(file, id)
+
+type HeldSurveyFile* = object ## An imported file's provenance and headers.
+  id*: int64                  ## ID used when paging its points and parts.
+  draft*: SurveyFileDraft     ## The finalized file description.
+
+proc heldSurveyFiles*(db: Database): seq[HeldSurveyFile] =
+  ## Lists the published survey files in import order, with their headers.
+  let rows = db.prepare("""
+    SELECT id,kind,contents,made_from,name,path,size,modified,quick,full,
+      imported_at,revision,domain,choices,crs,head FROM survey_file WHERE state=1 ORDER BY id
+    """)
+  let headers = db.prepare("""
+    SELECT code,description,data FROM survey_header WHERE file=? ORDER BY n
+    """)
+  while rows.step():
+    let id = rows.columnInt(0)
+    var draft = SurveyFileDraft(format: parseEnum[SurveyFileFormat](rows.columnText(1)),
+      contents: rows.columnText(2), madeFrom: rows.columnText(3), name: rows.columnText(4),
+      path: rows.columnText(5), importedAt: rows.columnInt(10), revision: rows.columnText(11),
+      choices: rows.columnText(13), crs: rows.columnText(14), head: rows.columnText(15))
+    if not rows.columnIsNull(6): draft.size = some(rows.columnInt(6))
+    if not rows.columnIsNull(7): draft.modified = some(rows.columnInt(7))
+    if not rows.columnIsNull(8): draft.quick = some(cast[uint64](rows.columnInt(8)))
+    if not rows.columnIsNull(9): draft.full = some(cast[uint64](rows.columnInt(9)))
+    if not rows.columnIsNull(12):
+      let domain = rows.columnInt(12)
+      if domain notin ord(low(RelationDomain)).int64 .. ord(high(RelationDomain)).int64:
+        raise newException(StoreError, draft.name & ": unknown relation domain")
+      draft.domain = some(RelationDomain(domain))
+    headers.bindInt(1, id)
+    while headers.step():
+      draft.headers.add SpsHeader(code: headers.columnText(0), description: headers.columnText(1),
+        data: headers.columnText(2))
+    headers.reset()
+    result.add HeldSurveyFile(id: id, draft: draft)
+
+proc dropSurveyDraft*(db: Database; id: int64) =
+  ## Discards an unpublished file and its staged records.
+  let s = db.prepare("DELETE FROM survey_file WHERE id=? AND state=0")
+  s.bindInt(1, id)
+  discard s.step()
 
 proc stageSurveyPart*(db: Database; file: int64; n: Natural; part: SurveyPart) =
   ## Stages one part of an incoming file at ordinal `n`. Raises `StoreError` if the

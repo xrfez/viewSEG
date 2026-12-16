@@ -57,7 +57,7 @@ proc main*() =
         JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
         JoinFile(path: survey.x, kind: jkSps)])
       doAssert st.settle(st.joinReport.serial > before and not st.importing)
-      doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+      doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasSurvey and
         not st.oFileRunning), "the survey was not kept"
       let i = st.headOf("survey.s")
       doAssert i >= 0 and st.survey.layers[i].headCrs.datum == "NAD83",

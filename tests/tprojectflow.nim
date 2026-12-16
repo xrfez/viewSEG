@@ -3,7 +3,7 @@
 ## file):
 ##
 ## - New project with its data folder: a kill made, the survey imported into
-##   it (its files copied in, `survey.bin` written), the plot's filters and a
+##   its database, the plot's filters and a
 ##   display preset kept in it, the run ended;
 ## - opened again in a new run: the survey is on the map and the file opened
 ##   is matched to it **without the import and without a survey file read**
@@ -13,8 +13,8 @@
 ## - a second program opening it meanwhile is refused (the log says why) and writes
 ##   nothing into it;
 ## - an original that changed (an S file that grew) is said and offered, not
-##   taken; "Update from the original" copies it again and the map has the
-##   new source; an original gone is no problem: the copy stands for it;
+##   taken; "Update from the original" imports it again and the map has the
+##   new source; an original gone leaves its held source records available;
 ## - Close project: the user's presets and filters are back, and what is
 ##   remembered without a project is the program's own again;
 ## - Files can list a project folder without opening it. An explicit project
@@ -24,11 +24,7 @@
 ##
 ## Seen to fail: with New project taking `kept.displayPresets`, "New project did not take the
 ## presets in effect"; with `followProject` not called after the drained inbox,
-## "the file was not matched to the project's survey"; with the survey made
-## again from the copies instead of `survey.bin` at open, "the survey is not
-## on the map: 0" (the copies' new store, not their layers).
-## Without the hold on the survey folder while the store's fault is still in place, a rebuild
-## that starts before the release fails, and "the survey was not rebuilt from its copies" fails.
+## "the file was not matched to the project's survey".
 ## With the waiting-row check removed, waiting removal erased the finished New Project.
 ## With New Project offered removal in the window, its waiting row showed a trash button.
 ## Without the queue's waiting removal check, New Project did not stay queued.
@@ -690,12 +686,12 @@ proc main*() =
         JoinFile(path: survey.x, kind: jkSps)])
       doAssert st.settle(st.joinReport.serial > before and not st.importing)
       doAssert st.joinReport.outcome == joJoined, $st.joinReport.words
-      doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+      doAssert st.settle(st.project.survey == srLoaded and
         st.project.doc.survey.len == 4 and not st.oFileRunning),
         "the survey and its O file were not kept: " & $st.project.survey & " " &
         st.project.surveyNote
       for p in [survey.s, survey.r, survey.x]:
-        doAssert fileExists(job / "survey" / "files" / p.extractFilename), p
+        doAssert not fileExists(job / "survey" / "files" / p.extractFilename), p
       doAssert st.project.doc.survey[0].original.absolute == survey.s
       joined = st.sessions[0].file.index.keys[5]
       # the project's filters and a preset of its own
@@ -713,7 +709,7 @@ proc main*() =
     let text = readFile(job / "project.nif")
     doAssert "(f3 44.0)" in text and "\"Job look\"" in text and "survey.s" in text, text
 
-    block failedOpenAndRestore:
+    block failedOpenAndIgnoredLooseStore:
       var st = start(config)
       defer: discard st.shutdown()
       install()
@@ -732,24 +728,15 @@ proc main*() =
       let startup = st.jobs.list.filterIt(it.spec.title == "Open the startup project")[^1]
       releaseAll()
       let store = job / SurveyStoreName
-      # The rebuild writes into the survey folder before it opens the store's temporary
-      # file, so that write hangs until the store's fault is gone: the rebuild cannot
-      # meet the failing store.
-      let surveyDir = job / SurveyFolder
-      fault(surveyDir, fkHang, {foWrite})
+      writeFile(store, "obsolete survey data")
       fault(store, fkFail, {foOpen})
-      let before = st.log.nextSerial
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      proc rebuilding(st: AppState): bool =
-        for e in st.log.since(before):
-          if "could not be read" in e.text and "made again" in e.text: return true
-      doAssert waitUntil((discard st.drainInbox(); st.rebuilding()))
-      release(store)
-      release(surveyDir)
       doAssert st.settle(st.inProject and st.project.survey == srLoaded and st.jobs.active.len == 0),
-        "the survey was not rebuilt from its copies"
+        "the loose survey store prevented a database restore"
+      release(store)
+      doAssert readFile(store) == "obsolete survey data"
       let restored = st.jobs.list.filterIt(it.spec.title == "Load the project's survey")
-      doAssert restored.len == 2, $restored
+      doAssert restored.len == 1 and restored[0].state == jsDone, $restored
       doAssert st.jobs.list.filterIt(it.spec.title == openTitle)[^1].state == jsDone,
         "successful Open did not end done"
 
@@ -766,13 +753,11 @@ proc main*() =
       var wrong: seq[string] = @[]
       for (label, info, reason) in [("Open", direct, "cannot be read"),
           ("Startup Open", startup, "cannot be read"),
-          ("Open inspection", inspected, "cannot be read"),
-          ("Restore", restored[0], store.extractFilename)]:
+          ("Open inspection", inspected, "cannot be read")]:
         if info.state != jsFailed or reason notin info.error:
           wrong.add label & " ended " & $info.state & " with error '" & info.error & "'"
       doAssert wrong.len == 0, wrong.join("\n")
-      doAssert restored[1].state == jsDone
-      for info in [direct, startup, inspected, restored[0]]:
+      for info in [direct, startup, inspected]:
         let repeated = info.spec.title & " failed: " & info.error
         for entry in st.log:
           doAssert entry.text != repeated, "Messages repeated " & info.spec.title
@@ -860,7 +845,8 @@ proc main*() =
       var st = start(config)
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject and st.project.survey == srLoaded)
-      doAssert st.project.originals[0].state == osChanged and st.project.offer,
+      doAssert st.settle(st.project.offer and st.project.originals.anyIt(
+        it.path == survey.s and it.state == osChanged)),
         $st.project.originals
       let sources = st.project.doc.store.sources
       doAssert sources == Shots, "the change was taken without asking"
@@ -877,14 +863,16 @@ proc main*() =
       doAssert st.settle(st.project.survey == srLoaded and
         st.project.doc.store.sources == Shots + 1),
         "the update did not come: " & $st.project.doc.store.sources
-      doAssert st.settle(st.project.originals[0].state == osAsCopied and not st.project.offer)
-      # an original gone: the copy stands for it, nothing to update
+      doAssert st.settle(not st.project.offer and st.project.originals.anyIt(
+        it.path == survey.s and it.state == osAsCopied))
+      # The database supplies the geometry after the original disappears.
       removeFile(survey.r)
       st.shutdown()
       var again = start(config)
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.settle(again.inProject and again.project.survey == srLoaded)
-      doAssert again.project.originals[1].state == osNotFound and not again.project.offer
+      doAssert again.settle(again.project.originals.anyIt(it.state == osNotFound) and
+        not again.project.offer)
       doAssert again.settle(again.surveyLayers == 4 and not again.oFileRunning)
       # Close project: back to the user's own
       again.apply Command(kind: ckCloseProject)

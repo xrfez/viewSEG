@@ -218,9 +218,8 @@ func xIdentity*(state: AppState; l: SurveyLayer): string =
 proc planO*(state: AppState; j: Joining): AutoOPlan =
   ## The O file the import `j`, ending, is to make: it brought X records and none of the
   ## files chosen holds O records (an O file the program made is never one the user chose; no
-  ## source here when it did not). With a project the user has open and may write to it is
-  ## made into the project's folder, replacing the survey's O file; else none is made
-  ## (`why` says why).
+  ## source here when it did not). A session import uses X and `why` explains
+  ## why no receiver relation file was generated.
   if j.auto or j.carried or j.outcome notin {joJoined, joNothing, joMapOnly} or
       state.autoJob != NoJob: return
   var chosenO = false
@@ -238,16 +237,9 @@ proc planO*(state: AppState; j: Joining): AutoOPlan =
   if chosenO or result.sources.len == 0:
     reset(result)
     return
-  let first = result.sources[0].extractFilename
-  var name = result.sources[0].splitFile.name & OFileExt
-  if name == first: name = result.sources[0].splitFile.name & ".o" & OFileExt
-  let p = state.project
-  if p.dir.len > 0 and keeps(j.by):
-    result.staging = p.dir.madeIn / name
-    result.projectDir = p.dir
-  else:
-    result.why = if p.dir.len == 0: "no project is open"
-      else: "an agent's import writes no file"
+  result.why = if not state.inProject: "no project is open"
+    elif j.by == coAgent: "an agent's import writes no file"
+    else: "the import was kept for this session"
   for i in 0 ..< state.survey.layers.layers.len:
     template l: untyped = state.survey.layers.layers[i]
     if l.holdsO and result.previous.len == 0 and not j.files.anyIt(it.path == l.path):

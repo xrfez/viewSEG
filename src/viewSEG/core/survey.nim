@@ -131,6 +131,7 @@ type
     traces*: int          ## traces: the file's traces
     auxiliary*: int       ## traces: of those, not seismic (no position taken)
     auxLocated*: int      ## traces: of those, with a source or receiver coordinate in the headers
+    projectHeld: bool     ## rebuilt from the project's held records
     points*: array[PointRole, PointSet]
     counts*: array[PointRole, Positions]
     pointCodes*: seq[string]
@@ -784,7 +785,8 @@ func contentsOf*(kind: FileKind; domain: RelationDomain): set[SurveyContent] =
 func clashes*(old, layer: SurveyLayer): bool =
   ## Whether survey file layer `old` goes when `layer` is loaded: the same file, or one
   ## that holds a kind of record `layer` holds (one file of each kind is loaded).
-  old.origin == loSurveyFile and (old.path == layer.path or (old.contents * layer.contents) != {})
+  old.origin == loSurveyFile and not old.projectHeld and
+    (old.path == layer.path or (old.contents * layer.contents) != {})
 
 func supersededBy*(s: Survey; layer: SurveyLayer): int =
   ## The index of a loaded survey file's layer that was asked for after `layer` and holds
@@ -794,21 +796,23 @@ func supersededBy*(s: Survey; layer: SurveyLayer): int =
     if s.layers[i].order > layer.order and s.layers[i].clashes(layer): return i
   -1
 
-proc add*(s: var Survey; layer: sink SurveyLayer; replaced: var seq[SurveyLayer]): SurveyLayerId =
+proc add*(s: var Survey; layer: sink SurveyLayer; replaced: var seq[SurveyLayer];
+    held = false): SurveyLayerId =
   ## Adds `layer` under a new id, which it returns. It takes the place of the layer of the
   ## same open file's traces, and of every survey file's layer of the same file or holding
   ## a kind of record it holds (whole, whatever else that holds): the first at its place.
   ## The layers it replaces are moved into `replaced` (else empty), to be put back
-  ## (`putBack`).
+  ## (`putBack`). Held layers are already disjoint by station and code.
   replaced.setLen 0
   inc s.nextId
   result = SurveyLayerId(s.nextId)
   layer.id = result
+  layer.projectHeld = held
   var at = -1
   var k = 0
   while k < s.layers.len:
     let hit = case layer.origin
-      of loSurveyFile: s.layers[k].clashes(layer)
+      of loSurveyFile: not held and s.layers[k].clashes(layer)
       of loTraces: s.layers[k].origin == loTraces and s.layers[k].session == layer.session
       of loShotLog: s.layers[k].origin == loShotLog and s.layers[k].shotLog == layer.shotLog
     if hit:

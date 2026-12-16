@@ -414,7 +414,8 @@ proc copyAt*(state: AppState; path: string): int =
   result = -1
   if path.len == 0 or not state.inProject: return
   template p: untyped = state.project
-  for i, c in p.doc.survey:
+  for i in countdown(p.doc.survey.high, 0):
+    template c: untyped = p.doc.survey[i]
     if p.dir.partOf(c.copy) == path or c.original.absolute == path: return i
 
 proc surveyLoaded*(state: AppState; path: string): bool =

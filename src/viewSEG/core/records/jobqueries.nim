@@ -21,7 +21,8 @@
 ## `replaceSurvey` does that replace and sets `template_receivers` in the same
 ## transaction.
 
-import std/[algorithm, hashes, options, sets, tables, times]
+import std/[algorithm, hashes, options, sequtils, sets, tables, times]
+from parseSEG import initSurveyGeometry, mapLine, resolveLine
 import ../store/db
 import ../shotsort
 import ./[jobcountrelation, jobcountstatus, surveyparts, surveypoints]
@@ -864,6 +865,156 @@ proc writePreplot(db: Database; data: SurveyPreplot) =
     discard db.mergeSurveyPoints(spReceiver, file, points[ppReceiver])
     discard db.mergeSurveyPoints(spSource, file, points[ppSource])
 
+type
+  IncomingSurvey* = object                            ## Parsed records and staged packed parts of one file.
+    id*: int64                                        ## The corresponding unpublished file row.
+    draft*: SurveyFileDraft                           ## Metadata completed at publication.
+    points*: array[SurveyPointKind, seq[SurveyPoint]] ## As-read station records.
+
+  SurveyCommit* = object               ## Changes published with the derived job rows.
+    files*: seq[IncomingSurvey]        ## Incoming files in selection order.
+    replace*: set[SurveyPartKind]      ## Packed domains replaced by these files.
+    lineNames*: seq[(string, float64)] ## Resolves held receiver line names for job results.
+    trailingDigits*: bool              ## Resolve an unmapped line by its trailing digits.
+    overwrite*: bool                   ## Replace the entire held survey.
+
+  SurveyCommitReport* = object                              ## Outcome of publishing the held records.
+    added*, updated*, retained*, repeated*, conflicts*: int ## Point record totals.
+    examples*: seq[string]                                  ## Example conflicts by file and kind.
+    removed*: seq[string]                                   ## Files that no longer supply records.
+
+proc publishSurvey(db: Database; commit: SurveyCommit): SurveyCommitReport =
+  db.exec "DROP TABLE IF EXISTS temp.survey_suppliers"
+  db.exec """
+    CREATE TEMP TABLE survey_suppliers AS
+    SELECT file FROM preplot_receiver UNION SELECT file FROM preplot_source
+    UNION SELECT file FROM survey_part JOIN survey_file ON id=file WHERE state=1
+    """
+  if commit.overwrite:
+    db.clearSurveyPoints()
+    db.exec "DELETE FROM survey_part WHERE file IN (SELECT id FROM survey_file WHERE state=1)"
+    db.exec "DELETE FROM survey_file WHERE state=1 AND id NOT IN (SELECT file FROM survey_suppliers)"
+  for kind in commit.replace:
+    db.clearSurveyParts(kind)
+  var supplied: seq[int64] = @[]
+  for file in commit.files:
+    db.finishSurveyDraft(file.id, file.draft)
+    if 'O' in file.draft.contents: db.clearSurveyParts(spO)
+    if file.draft.format == sfP1:
+      db.clearSurveyParts(spP1)
+      db.clearSurveyParts(spP1Angles)
+      db.exec "DELETE FROM preplot_source"
+    elif file.points[spSource].len > 0:
+      db.clearSurveyParts(spP1)
+      db.clearSurveyParts(spP1Angles)
+    for kind, points in file.points:
+      if points.len > 0:
+        var report = SurveyPointMerge()
+        db.mergeSurveyPoints(kind, file.id, points, report)
+        result.added += report.added
+        result.updated += report.updated
+        result.repeated += report.repeated
+        result.conflicts += report.conflicts
+        if report.example.len > 0: result.examples.add file.draft.name & " " & report.example
+    # A new read of the same header-only original supersedes its earlier description.
+    let same = db.prepare("""
+      DELETE FROM survey_file WHERE state=1 AND path=? AND id NOT IN
+      (SELECT file FROM survey_suppliers)
+      AND id NOT IN (SELECT file FROM preplot_receiver UNION SELECT file FROM preplot_source
+        UNION SELECT file FROM survey_part)
+      """)
+    same.bindText(1, file.draft.path)
+    discard same.step()
+    db.holdSurveyFile(file.id)
+    if file.draft.format == sfP1 or file.points.anyIt(it.len > 0) or
+        file.draft.contents.anyIt(it in {'X', 'O'}):
+      supplied.add file.id
+  let mark = db.prepare("INSERT INTO survey_suppliers VALUES (?)")
+  for id in supplied:
+    mark.bindInt(1, id)
+    mark.once()
+  db.exec """
+    CREATE TEMP TABLE survey_active AS
+    SELECT file,'R' AS kind,count(*) AS records FROM preplot_receiver GROUP BY file
+    UNION ALL SELECT file,'S',count(*) FROM preplot_source GROUP BY file
+    UNION ALL SELECT file,CASE survey_part.kind WHEN 'x' THEN 'X' WHEN 'o' THEN 'O' ELSE 'S' END,0
+      FROM survey_part JOIN survey_file ON id=file WHERE state=1 GROUP BY file,2
+    """
+  db.exec "CREATE INDEX temp.survey_active_file ON survey_active(file)"
+  let gone = db.prepare("""
+    DELETE FROM survey_file WHERE id IN (SELECT file FROM survey_suppliers)
+    AND id NOT IN (SELECT file FROM survey_active) RETURNING name
+    """)
+  while gone.step(): result.removed.add gone.columnText(0)
+  db.exec """
+    UPDATE survey_file SET contents=(SELECT group_concat(kind,'') FROM survey_active WHERE file=id)
+    WHERE id IN (SELECT file FROM survey_suppliers)
+    """
+  let held = db.prepare("SELECT coalesce(sum(records),0) FROM survey_active")
+  discard held.step()
+  result.retained = int(held.columnInt(0))
+  held.reset()
+  let incomingCount = db.prepare("SELECT coalesce(sum(records),0) FROM survey_active WHERE file=?")
+  for id in supplied:
+    incomingCount.bindInt(1, id)
+    discard incomingCount.step()
+    result.retained -= int(incomingCount.columnInt(0))
+    incomingCount.reset()
+  db.exec "DROP TABLE temp.survey_active"
+  db.exec "DROP TABLE temp.survey_suppliers"
+
+proc heldReceiverRows(db: Database; commit: SurveyCommit; rows: openArray[JobReceiverRow];
+    hasReceiverTemplate: bool): seq[JobReceiverRow] =
+  var naming = initSurveyGeometry()
+  naming.trailingDigits = commit.trailingDigits
+  for (name, line) in commit.lineNames: naming.mapLine(name, line)
+  var counts = initTable[(float64, float64), Option[int64]]()
+  for row in rows: counts[(row.line, row.point)] = row.templateSources
+  let absent = if hasReceiverTemplate: some(0'i64) else: none(int64)
+  var seen = initHashSet[(float64, float64)]()
+  let stations = db.prepare("SELECT DISTINCT line_name,line,point FROM preplot_receiver " &
+    "WHERE point IS NOT NULL")
+  while stations.step():
+    let rawLine = if stations.columnIsNull(1): NaN else: stations.columnFloat(1)
+    let line = naming.resolveLine(stations.columnText(0), rawLine)
+    if line.isSome:
+      let key = (line.get, stations.columnFloat(2))
+      if not seen.containsOrIncl(key):
+        result.add JobReceiverRow(line: key[0], point: key[1],
+          templateSources: counts.getOrDefault(key, absent))
+
+proc writeSurveyResults(db: Database; rows: openArray[JobReceiverRow];
+    totals: openArray[TemplateReceivers]; hasTemplate, keep, replaceReceivers,
+    hasReceiverTemplate: bool) =
+  if replaceReceivers:
+    db.writeReceivers(rows, keep)
+  elif hasReceiverTemplate or rows.len > 0:
+    if hasReceiverTemplate or not keep:
+      db.exec "UPDATE job_receiver SET template_sources=0"
+    let update = db.prepare("UPDATE job_receiver SET template_sources=?3 " &
+      "WHERE line=?1 AND point=?2")
+    for row in rows:
+      if row.templateSources.isSome or (not keep and not hasReceiverTemplate):
+        update.bindFloat(1, row.line)
+        update.bindFloat(2, row.point)
+        update.bindOptInt(3, row.templateSources)
+        update.once()
+  elif not keep:
+    db.exec "UPDATE job_receiver SET template_sources=NULL WHERE template_sources IS NOT NULL"
+  db.writeTemplate(totals, hasTemplate)
+
+proc commitSurvey*(db: Database; commit: SurveyCommit; rows: openArray[JobReceiverRow];
+    totals: openArray[TemplateReceivers]; hasTemplate, hasReceiverTemplate, keep: bool;
+    relations: RelationChange): SurveyCommitReport =
+  ## Publishes points, parts and job rows atomically. Receiver membership is
+  ## built from the merged points while the same transaction still owns them.
+  db.alone "commitSurvey":
+    result = db.publishSurvey(commit)
+    db.chargeRelations(relations)
+    let replace = commit.overwrite or commit.files.anyIt('R' in it.draft.contents)
+    let members = if replace: db.heldReceiverRows(commit, rows, hasReceiverTemplate) else: @rows
+    db.writeSurveyResults(members, totals, hasTemplate, keep, replace, hasReceiverTemplate)
+
 proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false;
     preplot = none(SurveyPreplot); hasReceiverTemplate = false;
@@ -893,22 +1044,8 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
   db.alone "replaceSurvey":
     db.chargeRelations(relations)
     if preplot.isSome: db.writePreplot(preplot.get)
-    if preplot.isNone or preplot.get.hasReceiverStations:
-      db.writeReceivers(rows, keep)
-    elif hasReceiverTemplate or rows.len > 0:
-      if hasReceiverTemplate or not keep:
-        db.exec "UPDATE job_receiver SET template_sources=0"
-      let update = db.prepare("UPDATE job_receiver SET template_sources=?3 " &
-        "WHERE line=?1 AND point=?2")
-      for row in rows:
-        if row.templateSources.isSome or (not keep and not hasReceiverTemplate):
-          update.bindFloat(1, row.line)
-          update.bindFloat(2, row.point)
-          update.bindOptInt(3, row.templateSources)
-          update.once()
-    elif not keep:
-      db.exec "UPDATE job_receiver SET template_sources=NULL WHERE template_sources IS NOT NULL"
-    db.writeTemplate(totals, hasTemplate)
+    db.writeSurveyResults(rows, totals, hasTemplate, keep,
+      preplot.isNone or preplot.get.hasReceiverStations, hasReceiverTemplate)
     for kind in parts.replace:
       db.clearSurveyParts(kind)
     for file in parts.files:

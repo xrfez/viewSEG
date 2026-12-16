@@ -228,7 +228,7 @@ proc main*() =
         JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
         JoinFile(path: survey.x, kind: jkSps)])
     step("the survey imported is kept in the project", importSurvey, proc (f: FrameInfo): bool =
-      f.core.project.survey == srLoaded and f.core.project.doc.hasStore)
+      f.core.project.survey == srLoaded and f.core.project.doc.hasSurvey)
     proc inDefault(f: FrameInfo): bool = f.core.project.dir == f.core.defaultProjectDir
     menu("", "Close project", @[], proc (f: FrameInfo): bool =
       f.inDefault and f.windowTitle == "viewSEG - default")

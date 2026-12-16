@@ -19,6 +19,8 @@ import ../store/db
 import ../[edits, stationmoves, tracerules, treatas]
 import ./[foldread, jobcountread, jobcountwrite, jobqueries, queries, surveyparts]
 
+from surveypoints import SurveyPointKind, SurveyPointKey, HeldSurveyPoint
+
 type
   StoreId* = distinct int32
     ## One open database of the thread, named by the caller before it is open.
@@ -127,6 +129,7 @@ type
     joReplaceReceivers  ## `replaceReceivers` of `receivers`
     joTemplateReceivers ## `setTemplateReceivers` of `totals` when `hasTemplate`
     joReplaceSurvey     ## `replaceSurvey` of `receivers` and `totals`, one transaction
+    joCommitSurvey      ## Publishes a staged survey and its derived rows.
     joClearSurvey       ## `clearSurveyRows`
     joCommitFile        ## `commitJobFile` of `fileCommit`, one transaction
     joRemoveFiles       ## `removeJobFiles` of `fileRemove`, one transaction a file
@@ -150,6 +153,7 @@ type
       ## `joReplaceSurvey`: O records supply the counts, including zeros for omissions.
     keepSources*: bool ## `joReplaceSurvey`: preserve a station's count when rows bring none.
     relations*: RelationChange ## `joReplaceSurvey`.
+    surveyCommit*: SurveyCommit ## Staged files and point records for publication.
     surveyParts*: SurveyPartCommit ## `joReplaceSurvey`: packed kinds to replace and files to hold.
     fileCommit*: JobFileCommit ## `joCommitFile`
     fileRemove*: JobFileRemove ## `joRemoveFiles`
@@ -196,6 +200,9 @@ type
     rqBeginSurveyFile ## Creates an incoming file with its headers (bulk).
     rqStageSurveyPart ## Stages one packed part of an incoming file (bulk).
     rqSurveyPartPage ## Reads one packed part of a held file (bulk).
+    rqHeldSurveyFiles ## Lists held survey files and their headers (bulk).
+    rqSurveyPointPage ## Reads one page of held points (bulk).
+    rqDropSurveyDraft ## Discards a staged file (bulk).
     rqClearSurveyParts ## Clears parts of a file or a held kind (bulk, one part a turn).
 
   Request* = object
@@ -235,6 +242,8 @@ type
     partNumber*: Natural ## `rqStageSurveyPart`: ordinal of the incoming part.
     surveyPart*: SurveyPart ## `rqStageSurveyPart`: the packed records of one part.
     afterPart*: int64 ## `rqSurveyPartPage`: ordinal before the first part to take.
+    surveyPointKind*: SurveyPointKind ## Point kind for `rqSurveyPointPage`.
+    afterPoint*: Option[SurveyPointKey] ## Cursor for `rqSurveyPointPage`.
     clearPartKind*: Option[SurveyPartKind] ## `rqClearSurveyParts` by kind.
 
   Compacted* = object
@@ -290,6 +299,9 @@ type
     traceRules*: TraceRules ## `rqListsRead`
     projectId*: string ## `rqListsRead`: the project the request named
 
+    surveyFiles*: seq[HeldSurveyFile] ## Held survey provenance.
+    surveyPoints*: seq[HeldSurveyPoint] ## One page of held points.
+    surveyReport*: SurveyCommitReport ## The outcome of publication.
     surveyFile*: int64 ## `rqBeginSurveyFile`: ID of the incoming file.
     surveyPart*: Option[SurveyPartPage] ## `rqSurveyPartPage`: the next held part, if any.
 
@@ -307,7 +319,7 @@ proc `$`*(a: RequestId): string {.borrow.}
 func isBulk*(k: RequestKind): bool =
   ## Whether the thread runs a request of this kind only when no interactive one waits.
   k in {rqBulkWrite, rqPage, rqPlan, rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage,
-    rqClearSurveyParts}
+    rqClearSurveyParts, rqHeldSurveyFiles, rqSurveyPointPage, rqDropSurveyDraft}
 
 # --------------------------------------------------------------- writes ---
 
@@ -571,7 +583,7 @@ func whyJob(job: JobPayload): string =
       for total in job.totals:
         if notFinite(total.line) or notFinite(total.point):
           return "a template station is not finite"
-  of joReplaceSurvey:
+  of joReplaceSurvey, joCommitSurvey:
     for row in job.receivers:
       if notFinite(row.line) or notFinite(row.point):
         return "a receiver station is not finite"
@@ -632,7 +644,8 @@ func whyInvalid*(req: Request): string =
       return "a lists write names no store"
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
       rqPage, rqPlan, rqShots, rqCounts, rqCompact, rqListsRead, rqBeginSurveyFile,
-      rqStageSurveyPart, rqSurveyPartPage, rqClearSurveyParts:
+      rqStageSurveyPart, rqSurveyPartPage, rqClearSurveyParts, rqHeldSurveyFiles, rqSurveyPointPage,
+      rqDropSurveyDraft:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =

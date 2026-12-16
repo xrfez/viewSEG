@@ -67,6 +67,7 @@ type
       ## the match is over (or none): the end waits for `loads`
     outcome*: JoinOutcome
       ## how the match ended
+    direct: bool ## Matches the selected open file as the last step of a project import.
     words*: seq[string]
       ## what it did, in plain words
     path*, name*: string ## path of the file matched to; name is that file's, or "the map"
@@ -198,6 +199,14 @@ func shotTableOnMap*(survey: SurveyState): tuple[layers, points: int] =
     if l.origin != loShotLog: continue
     inc result.layers
     if l.shotLog == ShotTableLogId: result.points = l.points[prSource].len
+
+func fromHeldImport*(joining: Joining): bool {.inline.} =
+  ## Whether the match completes a project import for the selected open file.
+  joining.direct
+
+proc completesHeldImport*(joining: var Joining) {.inline.} =
+  ## Marks this match as the last step of a project import.
+  joining.direct = true
 
 func joins*(survey: SurveyState): lent seq[Joined] {.inline.} =
   ## The open files joined with survey files, and how.

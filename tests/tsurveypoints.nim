@@ -9,7 +9,17 @@
 ## table left by a merge that raised, the next merge in that transaction failed.
 ## Removing stale codes of every file, this one's too, lost a.r's own points.
 
-import std/[assertions, options, os, tempfiles]
+## Importing through the survey command used to strip point codes in survey.bin,
+## omit header-only files, hide held sources, and leave X provenance behind.
+## Allowing a second X file accepts the import and leaves its file rows.
+## Two .x names were refused before the worker ran, so its report never arrived.
+## A generic .sps name makes the worker detect the second set of X records.
+import std/[assertions, options, os, sequtils, strutils, tempfiles]
+import parseSEG
+import viewSEG/core/state {.all.}
+from utils/fixtures import withFixtures, surveySps, Fixtures
+from utils/records import readDb, recordsReady
+from utils/waiting import settle
 import viewSEG/core/records/[schema, surveypoints]
 import viewSEG/core/store/db
 
@@ -26,7 +36,127 @@ proc addFile(db: Database; name: string): int64 =
   discard ins.step()
   result = db.lastInsertRowId
 
+proc testImport() =
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let project = fx.dir / "project"
+    var st = initAppState()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckNewProject, projectPath: project)
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
+    proc importFiles(paths: varargs[string]) =
+      var files: seq[JoinFile] = @[]
+      for path in paths: files.add JoinFile(path: path, kind: jkSps)
+      let serial = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFiles: files)
+      doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+        st.jobs.active.len == 0)
+      doAssert st.joinReport.outcome != joFailed, st.joinReport.words.join(" ")
+    proc count(sql: string): int64 =
+      var found: int64
+      readDb(st.recordsFile, proc (db: Database) =
+        let q = db.prepare(sql)
+        doAssert q.step()
+        found = q.columnInt(0))
+      result = found
+    let headers = @[SpsHeader(code: "00", data: "SPS 2.1;")]
+    let a = fx.dir / "a.r"
+    let b = fx.dir / "header.r"
+    let s = fx.dir / "a.s"
+    let more = fx.dir / "b.s"
+    let survey = fx.surveySps()
+    var first = initSpsPoint()
+    (first.kind, first.line, first.point, first.index) = (pkReceiver, 1001.0, 101.0, 1)
+    (first.easting, first.northing, first.code) = (500_000.0, 2_000_000.0, "G1")
+    var second = first
+    second.code = "G2"
+    second.easting += 25
+    doAssert writeSps(SpsFile(headers: headers, points: @[first, second]), a).len == 0
+    doAssert writeSps(SpsFile(headers: headers), b).len == 0
+    var failures: seq[string] = @[]
+    template check(condition: untyped; message: string) =
+      if not (condition): failures.add message
+    let logStart = st.log.len
+    importFiles(a)
+    check(count("SELECT count(*) FROM preplot_receiver WHERE code IN ('G1','G2')") == 2,
+      "the two receiver codes did not reach the held table")
+    check(st.log.since(logStart).toSeq.allIt("conflicting positions" notin it.text),
+      "different point codes were reported as conflicting positions")
+    importFiles(b)
+    check(count("SELECT count(*) FROM survey_file WHERE state=1 AND name='header.r'") == 1,
+      "the header-only receiver file has no held row")
+    var source = first
+    source.kind = pkSource
+    doAssert writeSps(SpsFile(headers: headers, points: @[source]), s).len == 0
+    source.point += 1
+    doAssert writeSps(SpsFile(headers: headers, points: @[source]), more).len == 0
+    importFiles(s)
+    removeFile(s)
+    importFiles(more)
+    check(count("SELECT count(*) FROM preplot_source") == 2 and
+      st.projectSurvey()[].sourceCount == 2, "the map and held sources disagree")
+    importFiles(survey.x)
+    var duplicate = first
+    duplicate.easting += 1
+    let conflict = fx.dir / "conflict.r"
+    doAssert writeSps(SpsFile(headers: headers, points: @[first, duplicate]), conflict).len == 0
+    let beforeConflict = st.log.len
+    importFiles(conflict)
+    check(count("SELECT count(*) FROM preplot_receiver WHERE code='G1' AND easting=500000") == 1,
+      "a conflicting repeat replaced the first record")
+    check(st.log.since(beforeConflict).toSeq.countIt(it.severity == sevWarning and
+      "easting" in it.text and "northing" in it.text and "elevation" in it.text) == 1,
+      "the merge did not report one warning naming the position fields")
+    # Put both codes back before checking the reopened map.
+    importFiles(a)
+    let replacement = fx.dir / "replacement.sps"
+    writeFile(replacement, readFile(survey.x))
+    let serial = st.joinReport.serial
+    st.apply Command(kind: ckJoin, joinFiles: @[
+      JoinFile(path: survey.x, kind: jkSps), JoinFile(path: replacement, kind: jkSps)])
+    doAssert st.settle(st.joinReport.serial > serial and not st.importing and st.jobs.active.len == 0)
+    check(st.joinReport.outcome == joFailed and "Name one relation file" in
+      st.joinReport.words.join(" "), "a second X file was accepted")
+    check(count("SELECT count(*) FROM survey_file WHERE state=0 OR name='replacement.sps'") == 0,
+      "the refused import left staged or held files")
+    proc rejectFlip(enable: bool) =
+      var db = open(st.recordsFile, RecordsAppId, Migrations)
+      defer: db.close()
+      if enable:
+        db.exec "CREATE TRIGGER refuse_held BEFORE UPDATE OF state ON survey_file " &
+          "WHEN NEW.state=1 AND NEW.name='replacement.sps' " &
+          "BEGIN SELECT raise(ABORT,'refused survey flip'); END"
+      else:
+        db.exec "DROP TRIGGER refuse_held"
+    rejectFlip(true)
+    let beforeFlip = st.joinReport.serial
+    st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: replacement, kind: jkSps)])
+    doAssert st.settle(st.joinReport.serial > beforeFlip and st.jobs.active.len == 0)
+    check(st.joinReport.outcome == joFailed and "refused survey flip" in
+      st.joinReport.words.join(" "), "a refused flip did not fail the import")
+    check(count("SELECT count(*) FROM survey_file WHERE state=0 OR name='replacement.sps'") == 0 and
+      count("SELECT count(*) FROM survey_file WHERE state=1 AND name='survey.x'") == 1,
+      "a refused flip changed held provenance or left staging behind")
+    rejectFlip(false)
+    importFiles(replacement)
+    check(count("SELECT count(*) FROM survey_file WHERE state=1 AND name='survey.x'") == 0 and
+      count("SELECT count(*) FROM survey_file WHERE state=1 AND name='replacement.sps'") == 1,
+      "the held relation file was not replaced whole")
+    discard st.shutdown()
+    st = initAppState()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckOpenProject, projectPath: project)
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+    doAssert st.projectSurvey() != nil, st.project.surveyNote
+    for code in ["G1", "G2"]:
+      check(st.survey.layers.anyIt(code in it.pointCodes),
+        "receiver code " & code & " is missing from the reopened map")
+    check(st.projectSurvey()[].sourceCount == 2, "reopen lost the held sources")
+    discard st.shutdown()
+    doAssert failures.len == 0, failures.join("\n")
+
 proc main*() =
+  testImport()
   let dir = createTempDir("tsurveypoints-", "")
   defer: removeDir(dir)
   let db = open(dir / RecordsFile, RecordsAppId, Migrations)

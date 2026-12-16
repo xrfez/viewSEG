@@ -14,6 +14,7 @@
 
 import std/[importutils, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
+from ../agentlevels import knKeep
 import ../[command, coordreport, crsdef, filelist, inbox, jobs, join, jobsurvey, log, mapstate,
   ofile, panels, project, projectjobs, reader, records, session, settings, spread, stationmoves,
   survey, surveycrs, surveyjobs, viewport, windowbook]
@@ -22,13 +23,14 @@ import ../app/[crsstate, joinreports, surveycount, surveygrids, surveyrequest, s
   surveywork]
 import ../appstate
 from ../filekinds import fkP1, fkSps
+from ../projectjobs/surveyimport import importSurveyWork
 from ../reads/files import canonical, copyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
 from ../reads/helpers import onTheMap, plural
 from ../reads/panels import joinedOf, joinedRelations, surveyLoading
 from ../reads/project import contentsListed
 from ../reads/settings import isMadeCopy, isMadeO, isMadePath, keeps, keepsX, madeIn,
-  mapFileToken, planO
+  mapFileToken, planO, stores
 from ../reads/survey import earlierCopy, fileNames, gridFolders, importing, mapCrs, moveBasesOf,
   orphanText, placedAs, stationMoves, surveyXSource, wanted
 import base
@@ -505,7 +507,6 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
         elif state.joinedRelations(s.id) < 0: state.checkRecords(s)
     state.loaded(job, id)
 
-proc keepImport(state: var AppState): bool
 proc dropLeftOut(state: var AppState): bool
 proc showKeptCopies(state: var AppState; keeping: bool)
 proc keptCopyUse(state: AppState): seq[string]
@@ -517,19 +518,17 @@ proc makeO*(state: var AppState; plan: AutoOPlan)
 proc finishImport*(state: var AppState) =
   ## The import ends once its match and all its reads have finished. For successful files,
   ## what it did, the points on the map and the traces matched, is said in
-  ## the log and kept for the dialog. The user's import while a project is
-  ## open is kept in the project (`keepImport`). A file the import could not read
-  ## leaves the map here unless cancelled. Its report is completed after the restore,
-  ## or here when there is no project survey to restore.
+  ## the log and kept for the dialog. A file a map-only import could not read
+  ## leaves the map here unless cancelled. A project's match uses its held survey.
   template j: untyped = state.survey.joining
   let showKept = state.dropLeftOut()
   let plan = state.planO(j)
-  let keeping = not (j.auto or j.carried) and state.keepImport()
   var words = j.words
   if j.auto: words.add state.keptCopyUse()
   var flaggedStationRanges: seq[FlaggedStationRange] = @[]
   if j.outcome != joCancelled and j.outcome != joFailed and not j.auto:
     words.insert(state.onTheMap(j.files), 0)
+  let matchWords = if j.fromHeldImport and words.len > 0: words[0 ..< words.high] else: words
   let i = state.findSession(j.session)
   let unmatched = if j.outcome == joJoined: j.plan.unmatched.len else: 0
   case j.outcome
@@ -543,7 +542,7 @@ proc finishImport*(state: var AppState) =
           elif j.auto: "Matched " & s.name & " to the project's survey, without reading a " &
             "survey file"
           else: "Survey imported for " & s.name) & " (" & fileNames(j.files) & "): " &
-        words.join(" "))
+        matchWords.join(" "))
   of joMapOnly:
     state.log.add(sevInfo, "survey", "Survey imported (" & fileNames(j.files) & "): " &
       words.join(" "))
@@ -569,11 +568,11 @@ proc finishImport*(state: var AppState) =
       words.setLen 0
     of joMapOnly, joNone: discard
   # Placing lines, once a file, after the summary so it does not say them twice.
-  if j.outcome in {joJoined, joNothing} and not j.carried:
+  if j.outcome in {joJoined, joNothing} and not j.carried and (not j.auto or j.fromHeldImport):
     for c in j.survey.coords:
       let name = c.path.extractFilename
       for (severity, text) in coordWords(c.report, name):
-        state.log.add(severity, name, text)
+        if not j.auto: state.log.add(severity, name, text)
         words.add text
     for c in j.survey.coords.mitems:
       let first = words.len
@@ -589,8 +588,8 @@ proc finishImport*(state: var AppState) =
         if summary.len > 0: words.add summary
   state.survey.joinReports.publish(JoinReport(session: j.session, name: j.name, outcome: j.outcome,
     words: words, flaggedStationRanges: flaggedStationRanges, unmatched: unmatched,
-    heldAtJoin: j.held), replacesImport = not (j.auto or j.carried))
-  if showKept: state.showKeptCopies(keeping)
+    heldAtJoin: j.held), replacesImport = j.fromHeldImport or not (j.auto or j.carried))
+  if showKept: state.showKeptCopies(false)
   var made = plan
   made.options = j.options
   state.survey.joining = Joining()
@@ -674,7 +673,6 @@ proc projectChanged*(state: var AppState) =
   ## it now.
   template p: untyped = state.project
   if p.unused.len > 0:
-    let before = p.doc.survey
     var kept: seq[SurveyCopy] = @[]
     var looks: seq[OriginalLook] = @[]
     for n, c in p.doc.survey:
@@ -684,11 +682,6 @@ proc projectChanged*(state: var AppState) =
     p.doc.survey = kept
     p.originals = looks
     p.unused.setLen 0
-    # the survey store is written again from the copies that stay
-    var files: seq[JoinFile] = @[]
-    for c in kept: files.add c.joinFile(p.dir)
-    if files.len > 0 and p.survey == srLoaded:
-      state.keepSurvey(files, before = before, mapOnly = true)
   inc state.project.docRev
   inc state.project.revision
   state.project.changedAt = getMonoTime()
@@ -729,24 +722,30 @@ proc submitSurveyClear*(state: var AppState) =
     surveyClearWork(access, state.inbox.poster))
   state.survey.surveyDbJobs.add id
 
-proc surveyPlaces(state: AppState): seq[FilePlace] =
-  ## One `FilePlace` a kept survey file, for `restoreWork`: the map's system, and a source
-  ## the user chose for the copy or its original, else the system kept on the copy. The job
-  ## fills a missing source from the header text the store kept. No file is read.
-  template p: untyped = state.project
-  for c in p.doc.survey:
-    result.add state.placeOfSurvey(p.dir.partOf(c.copy))
+proc surveyPlaces(state: AppState): Table[string, FilePlace] =
+  result = initTable[string, FilePlace]()
+  for c in state.project.doc.survey:
+    result[c.original.absolute] = state.placeOfSurvey(c.original.absolute)
 
-proc restoreSurvey*(state: var AppState; layers: bool; relationsOnly = false;
-    stationCopies: seq[string] = @[]; collectRows = false) =
-  ## Restores kept geometry, and optionally placed map layers and import rows, on a
-  ## background job (`restoreWork`); the project's survey is loading until it ends.
+proc projectSurveyAccess(state: AppState): RecordsAccess =
+  # The store's open request is enqueued before a restore can ask for its pages.
+  if state.recordsPath == state.recordsWanted and state.recordsPath != state.userRecordsPath:
+    result = RecordsAccess(link: state.records.link, store: state.recordsStore)
+
+proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool
+
+proc restoreSurvey*(state: var AppState; layers: bool) =
+  ## Reads the held survey for this project on a background job.
   template p: untyped = state.project
+  let access = state.projectSurveyAccess
+  if access.isNone: return
+  # Report invalid inputs in an interrupted import without replaying it.
+  discard state.refuseProjectImport(SurveyKeep(resume: p.doc.importing))
   p.survey = srLoading
   p.surveyJob = state.jobs.submit(JobSpec(title: "Load the project's survey",
-    lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)], ordered: true),
-    restoreWork(p.dir, p.doc, layers, state.surveyPlaces, state.inbox.poster, relationsOnly,
-        stationCopies, collectRows))
+    lane: jlBackground, exclusive: @[state.recordsPath], ordered: true, cancellable: false),
+    restoreWork(access, p.dir, p.doc, state.placeOfSurvey(""), state.surveyPlaces, layers,
+      state.inbox.poster))
   state.survey.surveyDbJobs.add p.surveyJob
   inc p.revision
 
@@ -866,13 +865,14 @@ proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool =
   result = problem.len > 0
   if result:
     state.log.add(sevWarning, "commands", problem)
+
+proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
+  template p: untyped = state.project
+  if state.refuseProjectImport(request):
     if request.resume.len > 0:
       p.layersAfterKeep = false
       state.showKeptCopies(keeping = false)
-
-proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
-  if state.refuseProjectImport(request): return
-  template p: untyped = state.project
+    return
   var files = request.files
   var pendingO: seq[string] = @[]
   if state.autoPlan.staging.len > 0: pendingO.add state.autoPlan.staging
@@ -947,7 +947,6 @@ proc makeO*(state: var AppState; plan: AutoOPlan) =
   ## Starts the job that makes the O file of `plan` (`autoOWork`); its end loads the file and
   ## the project keeps it (`finishAutoO`). The O file made before is off the map at once, also
   ## when none is made (no project to keep it in, an agent's import).
-  state.dropMadeLayers()
   if plan.staging.len == 0:
     let said = "No O file is made (" & plan.why & "): receiver gathers and the receiver-side " &
       "reports take the receivers' shots from the X records."
@@ -955,6 +954,7 @@ proc makeO*(state: var AppState; plan: AutoOPlan) =
     state.oPath = ""
     state.log.add(sevInfo, "O file", said)
     return
+  state.dropMadeLayers()
   state.autoSink = AutoOSink(sources: plan.sources, targets: @[plan.staging])
   state.autoPlan = plan
   state.oOutcome = ""
@@ -975,38 +975,64 @@ proc keepMadeO*(state: var AppState; path: string; sources: seq[string]; mapOnly
   if p.dir.len == 0 or not path.startsWith(p.dir.madeIn & DirSep): return
   state.startSurveyCopy SurveyKeep(madePath: path, sources: sources, mapOnly: mapOnly)
 
-proc keepImport(state: var AppState): bool =
-  ## The import ending now, the user's, kept in the project open: its files
-  ## copied in, its options and units; its geometry joins the files opened
-  ## next. The result says the copy was started.
-  template j: untyped = state.survey.joining
+proc addHeldLayer*(state: var AppState; layer: sink SurveyLayer) =
+  ## Places a layer rebuilt from the held survey in the map's load order.
+  inc state.survey.loadSerial
+  layer.order = state.survey.loadSerial
+  let path = layer.path
+  var replaced: seq[SurveyLayer] = @[]
+  discard state.survey.layers.add(move layer, replaced, held = true)
+  state.adoptMapFile(loSurveyFile, path)
+
+proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy]) =
+  ## Retains prior look results and marks newly read originals without opening them again.
   template p: untyped = state.project
-  if p.dir.len == 0 or not keeps(j.by) or
-      j.outcome notin {joJoined, joNothing, joMapOnly}:
-    return false
-  # what the project keeps is what the map holds: a file whose kind another file took is
-  # left out; the keep tells a kept file's kind from its bytes (not from its layer, which
-  # may be of an earlier read of the same path)
-  var kept: seq[JoinFile] = @[]
-  for f in j.files:
-    if f.kind == jkCsv or state.survey.layers.findFile(f.path) >= 0: kept.add f
-    else:
-      state.log.add(sevWarning, "project", f.path.extractFilename & " is not kept in the " &
-        "project: it is not loaded" &
-        (if state.contentsListed(f.path) * state.survey.layers.held != {}: ", another file holds " &
-          "its kind of record." else: "."))
-  if kept.len == 0: return false
-  j.files = kept
-  var grids = SurveyGrids()
-  if j.outcome == joMapOnly:
-    grids.replaceFrom(state.survey.layers, j.files.mapIt(it.path))
-  else:
-    grids.replaceFrom(j.survey, j.files.mapIt(it.path))
-  state.keepSurvey(j.files, importData = some(SurveyImport(options: j.options,
-    units: j.units, notes: j.survey.notes)), grids = some(move grids))
-  state.log.add(sevInfo, "project", "The survey (" & fileNames(j.files) & ") is being copied " &
-    "into the project " & p.doc.name & ".")
-  result = true
+  if p.originalsJob != NoJob: discard state.jobs.cancel(p.originalsJob)
+  p.originalsJob = NoJob
+  var looked = initTable[(string, uint64), OriginalLook]()
+  for i in 0 ..< min(p.doc.survey.len, p.originals.len):
+    let c = p.doc.survey[i]
+    if p.originals[i].state != osLooking:
+      looked[(c.original.absolute, c.full)] = p.originals[i]
+  p.originals = newSeqOfCap[OriginalLook](files.len)
+  for c in files:
+    let path = c.original.absolute
+    p.originals.add looked.getOrDefault((path, c.full),
+      OriginalLook(state: osAsCopied, path: path, size: c.size, modified: c.modified))
+  p.offer = p.originals.anyIt(it.state == osChanged)
+
+proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; session: SessionId) =
+  ## Imports selected originals on a project job and publishes them after the database restore.
+  template p: untyped = state.project
+  let access = state.projectSurveyAccess
+  if access.isNone:
+    state.ignore(cmd, "the project's records database is unavailable")
+    return
+  var specs: seq[SurveyFileSpec] = @[]
+  var places = state.surveyPlaces
+  var paths: seq[string] = @[]
+  for file in files:
+    if file.path in paths: continue
+    let place = state.placeOfSurvey(file.path)
+    places[file.path] = place
+    paths.add file.path
+    let kept = state.copyAt(file.path)
+    let choices = if kept >= 0: p.doc.survey[kept].choices else: SpsChoices()
+    specs.add initSurveyFileSpec(file.path, fkUnknown, file.choices.get(choices),
+      source = place.source)
+  let i = state.findSession(session)
+  let title = if i < 0: "Import the survey" else: "Import the survey for " & state.sessions[i].name
+  let fileUnit = if i < 0: suNotGiven else: headerUnitOf(state.sessions[i].crs)
+  let old = if p.geometry.isNil: nil else: addr p.geometry[]
+  p.survey = srKeeping
+  p.surveyJob = state.jobs.submit(JobSpec(title: title, lane: jlBackground,
+    reads: paths, exclusive: @[state.recordsPath], ordered: true, cancellable: false,
+        userWrite: true),
+    importSurveyWork(access, p.dir, p.doc, initSurveyRequest(specs), cmd.joinOptions, cmd.joinUnits,
+      fileUnit, session, old, state.placeOfSurvey(""), places, state.inbox.poster))
+  state.holdGeometry(p.surveyJob, p.geometry)
+  state.survey.surveyDbJobs.add p.surveyJob
+  inc p.revision
 
 # ------------------------------------------------------------------ join --
 
@@ -1045,6 +1071,22 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   let problem = state.fileReads(files).relationProblem
   if problem.len > 0:
     state.log.add(sevWarning, "commands", problem)
+    return
+  if not carried and state.inProject and stores(cmd.origin, knKeep, state.agentLevel) and
+      files.allIt(it.kind != jkCsv):
+    for f in files:
+      if state.knownDatumless(f.path):
+        let sentence = onMapDatumWords(f.path.extractFilename)
+        state.log.add(sevError, f.path.extractFilename, cannotLoadWords(f.path, sentence))
+        state.survey.joinReports.publish(JoinReport(session: cmd.joinFile,
+          outcome: joFailed, words: @[sentence]), replacesImport = true)
+        return
+    state.startHeldImport(files, cmd, if i >= 0: state.sessions[i].id else: NoSession)
+    return
+  if carried and not state.project.geometry.isNil and
+      files.allIt(state.copyAt(it.path) >= 0):
+    let id = state.sessions[i].id
+    if id notin state.project.queue: state.project.queue.add id
     return
   # one file of each kind: of two the list names, the later is used (as far as the file list
   # says what a file holds; the rest is decided as their layers come)
@@ -1271,19 +1313,10 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
     state.finishImport()
     return
   j.plan = move m.plan
-  j.survey = move m.joinSurvey
+  if not j.auto: j.survey = move m.joinSurvey
   state.survey.layers.rememberJoinGridWays(j.survey)
   # The units not chosen: what the headers say, as the import read them.
-  j.units = j.units.resolved(j.survey.heads, headerUnitOf(state.sessions[i].crs))
-  # Placed into a project system: the survey's unit is that system's, when it is a length.
-  var placed = suNotGiven
-  for c in j.survey.coords:
-    if not c.report.noTarget and c.report.placedUnit in {suMetres, suFeet, suUsFeet}:
-      placed = c.report.placedUnit
-      break
-  if placed in {suMetres, suFeet, suUsFeet} and j.units.survey != placed:
-    j.units.survey = placed
-    j.units.surveyFromHeaders = false
+  j.units = j.units.resolved(j.survey, headerUnitOf(state.sessions[i].crs))
   # A carried rematch that matches no seismic trace is dropped, not applied:
   # filling stations the headers lack still counts as a key change, so
   # `changes` alone would keep a join that matched nothing.
@@ -1346,7 +1379,16 @@ proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
   if not state.inProject: state.ignore(cmd, "no project is open")
   elif not p.originals.anyIt(it.state == osChanged):
     state.ignore(cmd, "no survey file of the project changed since it was copied in")
-  else: state.startSurveyCopy SurveyKeep(update: true)
+  else:
+    if state.refuseProjectImport(SurveyKeep(update: true)): return
+    var files: seq[JoinFile] = @[]
+    for i, original in p.originals:
+      if original.state == osChanged and i < p.doc.survey.len:
+        let file = p.doc.survey[i]
+        files.add JoinFile(path: original.path, kind: file.kind, choices: some(file.choices))
+    let request = Command(kind: ckJoin, origin: cmd.origin, joinOptions: p.doc.options,
+      joinUnits: p.doc.units)
+    state.startHeldImport(files, request, NoSession)
 
 proc applyCmdJoin*(state: var AppState; cmd: Command) =
   ## `ckJoin`: the survey files `cmd` names are imported for open file `cmd.joinFile`, or put

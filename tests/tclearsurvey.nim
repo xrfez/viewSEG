@@ -6,8 +6,8 @@
 ##   survey files are off the map, no file is joined, no survey is in effect,
 ##   and the file on disk is the same bytes; a fresh session opening the file
 ##   has none either; with nothing imported the command is ignored;
-## - in a project: the project's document, its copies and `survey.bin` lose
-##   the survey, and it does not come back when the project is closed and
+## - in a project: the held survey is removed from the records database and the
+##   project's document. Old survey files stay on disk. The survey stays cleared when
 ##   opened again (the file opened there has its own keys); an agent's clear
 ##   of what the project keeps applies;
 ## - while an import reads its files, and while its step changes the keys: the
@@ -120,18 +120,23 @@ proc main*() =
         st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
         doAssert st.settle(st.inProject and st.projectOpening.len == 0)
         st.join(sps(survey.s, survey.r, survey.x))
-        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasSurvey and
           st.jobs.active.len == 0),
           "the survey was not kept"
-        doAssert fileExists(job / "survey" / "survey.bin")
+        let loose = job / "survey" / "files" / "survey.s"
+        let looseStore = job / "survey" / "survey.bin"
+        doAssert not fileExists(looseStore) and not fileExists(loose)
+        createDir(loose.parentDir)
+        writeFile(loose, "old copy")
+        writeFile(looseStore, "old store")
         # an agent's clear of what the project keeps is a keep, and applies
         st.apply Command(kind: ckClearSurvey, origin: coAgent)
         doAssert st.cleared(record), "an agent did not clear the kept survey"
         doAssert not st.project.doc.hasSurvey and st.project.survey == srNone,
           "the project keeps the survey"
         doAssert st.surveyFiles == 0 and st.keys(5).rcvX == own.rcvX
-        doAssert st.settle(not fileExists(job / "survey" / "survey.bin") and
-          not dirExists(job / "survey" / "files")), "the copies are still in the project"
+        doAssert readFile(loose) == "old copy" and readFile(looseStore) == "old store",
+          "Clear touched the old survey files"
         st.flushFiles()
         st.shutdown()
       doAssert "survey.s" notin readFile(job / "project.nif"), "the document names the survey"

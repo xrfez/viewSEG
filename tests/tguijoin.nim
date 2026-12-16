@@ -42,13 +42,14 @@
 ## (`join-land-1.png`: the record beside its map, a trace hovered;
 ## `join-land-2.png`: the window with what the join did).
 
-import std/[math, monotimes, options, os, strutils]
+import std/[math, monotimes, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state]
+import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
 import privatefiles
-import utils/[fixtures, waiting]
+import utils/[fixtures, records, waiting]
 
 type
   Step = object
@@ -75,7 +76,7 @@ proc focused(f: FrameInfo): string =
   ""
 
 proc drive(steps: seq[Step]; paths: seq[string]; dir: string; size = (1400, 1000);
-    dialogs: DialogHook = nil) =
+    dialogs: DialogHook = nil; persist = false) =
   var at = 0
   var started = false
   var wait = 0 # frames since the step began, at `since`
@@ -101,7 +102,8 @@ proc drive(steps: seq[Step]; paths: seq[string]; dir: string; size = (1400, 1000
         f.stop()
   let code = run(RunOptions(openPaths: paths, windowSize: size,
     theme: forceDark, userThemeDir: some(dir / "no-user-themes"),
-    indexCacheDir: some(dir / "cache"), dialogs: dialogs, onFrame: onFrame))
+    indexCacheDir: some(dir / "cache"), dialogs: dialogs, onFrame: onFrame,
+    persist: persist, configDir: some(dir / "config")))
   doAssert code == 0, "run() exit code " & $code
   doAssert failed.len == 0, failed
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
@@ -315,6 +317,52 @@ proc refuseTwoRelations() =
       result = false)
     drive(steps, @[], fx.dir, dialogs = answer)
 
+proc importPointCodes() =
+  ## The import window used to drop the distinct codes of one receiver station.
+  withFixtures fx:
+    var first = initSpsPoint()
+    (first.kind, first.line, first.point, first.index) = (pkReceiver, 1001.0, 101.0, 1)
+    (first.easting, first.northing, first.code) = (500_000.0, 2_000_000.0, "G1")
+    var second = first
+    second.code = "G2"
+    second.easting += 25
+    let path = fx.dir / "codes.r"
+    let project = fx.dir / "Codes"
+    let headers = @[SpsHeader(code: "00", data: "SPS 2.1;")]
+    doAssert writeSps(SpsFile(headers: headers, points: @[first, second]), path).len == 0
+    var steps: seq[Step] = @[]
+    proc make(f: FrameInfo) = f.apply Command(kind: ckNewProject, projectPath: project)
+    proc ready(f: FrameInfo): bool =
+      f.core.inProject and f.core.recordsReady and f.core.jobs.active.len == 0
+    steps.add Step(name: "open the default project", act: proc (f: FrameInfo) = discard, done: ready)
+    proc made(f: FrameInfo): bool = ready(f) and f.core.project.dir == project
+    steps.add Step(name: "make the project", act: make, done: made)
+    importSteps(steps, "Import two receiver codes", proc (f: FrameInfo): bool =
+      result = f.core.joinReport.serial > 0 and not f.core.importing
+      if result:
+        doAssert f.core.joinReport.outcome == joMapOnly, f.core.joinReport.words.join(" ")
+        var count = -1'i64
+        readDb(f.core.recordsFile, proc (db: Database) =
+          let q = db.prepare("SELECT count(*) FROM preplot_receiver WHERE " &
+            "(code='G1' AND easting=500000) OR (code='G2' AND easting=500025)")
+          doAssert q.step()
+          count = q.columnInt(0))
+        doAssert count == 2, "the import window lost the separate receiver codes"
+        doAssert f.core.survey.layers.anyIt("G1" in it.pointCodes and "G2" in it.pointCodes)
+        doAssert f.core.joinReport.words.allIt("conflicting positions" notin it))
+    proc closeProject(f: FrameInfo) = f.apply Command(kind: ckCloseProject)
+    proc closed(f: FrameInfo): bool = ready(f) and f.core.project.dir != project
+    steps.add Step(name: "close the project", act: closeProject, done: closed)
+    proc reopen(f: FrameInfo) = f.apply Command(kind: ckOpenProject, projectPath: project)
+    proc reopened(f: FrameInfo): bool =
+      result = made(f) and f.core.project.survey == srLoaded
+      if result:
+        doAssert f.core.survey.layers.anyIt("G1" in it.pointCodes and "G2" in it.pointCodes)
+    steps.add Step(name: "reopen the two receiver codes", act: reopen, done: reopened)
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[path] else: @[]
+    drive(steps, @[], fx.dir, dialogs = answer, persist = true)
+
 # ------------------------------------------------- land survey: shots --
 # With `VIEWSEG_SCREENSHOTS=<dir>` and the private files present (local
 # only): the land record in the "Plot and map" layout, its S, R and X
@@ -396,6 +444,7 @@ proc main*() =
   importAdded()
   importNoFile()
   refuseTwoRelations()
+  importPointCodes()
 
   if shots.len > 0 and privateFile("landSegd").len > 0 and
       privateFiles("landSps", "landRps", "landXps").len == 3:

@@ -232,6 +232,7 @@ proc main*() =
       st.apply Command(kind: ckCloseProject)
       doAssert st.settled(st.inProject and st.project.dir == home),
         "Close did not land in the default: " & st.project.dir
+      doAssert st.settled(st.jobs.active.len == 0)
       doAssert st.settings.lastProject.len == 0, st.settings.lastProject
       let revision = st.project.revision
       st.apply Command(kind: ckCloseProject, origin: coAgent)

@@ -17,7 +17,7 @@ type
     code*: string                  ## The SPS point code.
     n*: int                        ## The record's order in its file.
     easting*, northing*, elevation*: Option[float64]
-      ## The coordinates as supplied: the restore places them before an import writes them.
+      ## The coordinates in the supplying file, before placement.
 
   SurveyPointKey* = object ## A held record's key within its kind, also used to resume a page.
     line*, point*: string  ## Canonical numeric text or the trimmed name.
@@ -65,10 +65,13 @@ proc bindReal(st: Statement; i: int; v: Option[float64]; field: string) =
 proc readReal(st: Statement; i: int): Option[float64] =
   if st.columnIsNull(i): none(float64) else: some(st.columnFloat(i))
 
+type SurveyPointMerge* = object                ## Record totals for one point kind in an import.
+  added*, updated*, repeated*, conflicts*: int ## Distinct keys added or updated and repeats.
+  example*: string                             ## One conflicting repeat, if the file had one.
+
 proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;
-    points: openArray[SurveyPoint]): int =
-  ## Merges one file and returns the number of repeated keys with different
-  ## coordinates. The file's records are staged; one statement writes them over
+    points: openArray[SurveyPoint]; report: var SurveyPointMerge) =
+  ## Merges one file and records the outcome in `report`. The file's records are staged; one statement writes them over
   ## the held records of the same keys, and one removes the held codes the file
   ## does not supply for the stations it names. Of a repeated key the first in the
   ## file is kept, identical repeats too. The caller must hold a transaction and
@@ -90,6 +93,12 @@ proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;
     stage.bindReal(12, point.elevation, "elevation")
     discard stage.step()
     stage.reset()
+  let prior = db.prepare("SELECT count(*) FROM " & table &
+    " WHERE (line_key,point_key,idx,code) IN " &
+    "(SELECT line_key,point_key,idx,code FROM temp.survey_stage)")
+  discard prior.step()
+  report.updated = int(prior.columnInt(0))
+  prior.reset()
   # The staging order is the file's order: a later record of a key finds the
   # file's own first record and changes nothing.
   let write = db.prepare("INSERT INTO " & table & "(" & PointColumns & ") SELECT " &
@@ -106,14 +115,32 @@ proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;
     " (+line_key,point_key,idx) IN (SELECT line_key,point_key,idx FROM temp.survey_stage)")
   stale.bindInt(1, file)
   discard stale.step()
-  result = 0
-  if written < points.len:
-    let conflicts = db.prepare("SELECT count(*) FROM temp.survey_stage s JOIN " & table &
+  report.added = written - report.updated
+  report.repeated = points.len - written
+  if report.repeated > 0:
+    let conflicts = db.prepare("SELECT s.line_key,s.point_key,s.n,t.n," &
+      "s.easting,s.northing,s.elevation,t.easting,t.northing,t.elevation" &
+      " FROM temp.survey_stage s JOIN " & table &
       " t USING(line_key,point_key,idx,code) WHERE s.easting IS NOT t.easting OR" &
       " s.northing IS NOT t.northing OR s.elevation IS NOT t.elevation")
-    discard conflicts.step()
-    result = int(conflicts.columnInt(0))
+    while conflicts.step():
+      inc report.conflicts
+      if report.example.len == 0:
+        let kept = (easting: conflicts.readReal(7), northing: conflicts.readReal(8),
+          elevation: conflicts.readReal(9))
+        let skipped = (easting: conflicts.readReal(4), northing: conflicts.readReal(5),
+          elevation: conflicts.readReal(6))
+        report.example = "station " & conflicts.columnText(0) & "/" & conflicts.columnText(1) &
+          " has conflicting positions in station rows " & $conflicts.columnInt(3) & " and " &
+          $conflicts.columnInt(2) & ", kept " & $kept & ", skipped " & $skipped
   db.exec "DROP TABLE temp.survey_stage"
+
+proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;
+    points: openArray[SurveyPoint]): int =
+  ## Merges one file and returns the number of conflicting repeats.
+  var report = SurveyPointMerge()
+  db.mergeSurveyPoints(kind, file, points, report)
+  result = report.conflicts
 
 proc surveyPointPage*(db: Database; kind: SurveyPointKind; limit: Positive;
     after = none(SurveyPointKey)): seq[HeldSurveyPoint] =

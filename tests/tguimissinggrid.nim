@@ -27,9 +27,10 @@
 ## Needs a display: the tester provides Xvfb on Linux.
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 
-import std/[importutils, math, monotimes, options, os, strutils, times]
+import std/[importutils, math, monotimes, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[coords, crsdef, geometry, state, survey]
+from viewSEG/platform/paths import assetDirs, currentContext
 import viewSEG/ui/imgui/[app, projectwindow]
 import utils/[fixtures, steps, waiting]
 
@@ -105,8 +106,12 @@ proc checkImport(withSeismic: bool) =
     var openFrom = 0
     var importSerial = 0
     let deadline = getMonoTime() + initDuration(seconds = 120)
+    let assets = assetDirs()
+    var paths = currentContext()
+    paths.appDir = fx.dir / "bin"
     var opts = RunOptions(windowSize: (1280, 900), indexCacheDir: some(fx.dir),
-      agentLevel: some(alKeep))
+      agentLevel: some(alKeep), persist: true, configDir: some(fx.dir / "config"),
+      assetDirs: some(assets), logDir: some(fx.dir / "logs"), pathContext: some(paths))
     opts.onFrame = proc (f: FrameInfo) =
       if getMonoTime() > deadline:
         for e in f.core.log:
@@ -151,7 +156,8 @@ proc checkImport(withSeismic: bool) =
           for e in f.core.log:
             if e.text.startsWith("Grid not found: " & GridName) and GridUrl in e.text:
               inc reports
-          doAssert reports == 2, "both survey files should report the missing grid"
+          doAssert reports == 2, "expected a missing grid report for each survey file, got " &
+            $reports & "\n" & f.core.log.toSeq.mapIt(it.text).join("\n")
           doAssert f.markOf(Warning).size.x > 0,
             "the project chooser did not draw the missing grids and their URLs once"
           inc step
@@ -190,7 +196,7 @@ proc checkImport(withSeismic: bool) =
           f.apply Command(kind: ckCloseProject)
           inc step
       of 11:
-        if not f.core.inProject and f.core.jobs.active.len == 0:
+        if f.core.project.dir != project and f.core.jobs.active.len == 0:
           doAssert f.core.surveyMissingGrids.len == 0, "closing a project should forget its grids"
           if not withSeismic:
             var src = readSps(files[0].path)
@@ -298,6 +304,7 @@ proc checkGeometryRestore() =
     writeTexasPoint(sources, pkSource)
     writeTexasPoint(receivers, pkReceiver)
     var st = initAppState()
+    st.rememberFilesIn(fx.dir / "config")
     defer: st.shutdown()
     st.apply Command(kind: ckNewProject, projectPath: project)
     doAssert st.settle(st.project.dir == project)
@@ -339,6 +346,7 @@ proc checkKeptFiles() =
       createDir(path.parentDir)
       writeTexasPoint(path, pkSource)
     var st = initAppState()
+    st.rememberFilesIn(fx.dir / "config")
     defer: st.shutdown()
     st.apply Command(kind: ckNewProject, projectPath: project)
     doAssert st.settle(st.project.dir == project)
@@ -359,7 +367,7 @@ proc checkKeptFiles() =
     var gridReported = false
     for entry in st.log:
       if entry.text.startsWith("Grid not found: " & GridName): gridReported = true
-    doAssert gridReported, "the first source file should need a grid"
+    doAssert not gridReported, "the discarded source contributed a grid report"
     doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].original.absolute == kept,
       "the project should keep the second source file"
     doAssert st.surveyMissingGrids.len == 0, "a discarded source file added missing grids"
@@ -372,6 +380,7 @@ proc checkFailedReplacement() =
     writeTexasPoint(original, pkSource)
     writeTexasPoint(replacement, pkSource)
     var st = initAppState()
+    st.rememberFilesIn(fx.dir / "config")
     defer: st.shutdown()
     st.apply Command(kind: ckNewProject, projectPath: project)
     doAssert st.settle(st.project.dir == project)
@@ -390,25 +399,25 @@ proc checkFailedReplacement() =
     st.apply Command(kind: ckLoadSurvey, paths: @[replacement])
     doAssert st.settle(st.survey.findFile(replacement) >= 0 and st.surveyIdle)
     doAssert st.survey.layers[st.survey.findFile(replacement)].placed.better.len == 0
-    let copying = "copying " & replacement.extractFilename & " into the project"
+    let reading = "Reading " & replacement.extractFilename
     installSteps()
-    holdStep(copying)
+    holdStep(reading)
     try:
       st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: replacement, kind: jkSps)])
-      doAssert st.settle(inStep(copying).len == 1), "the replacement copy did not start"
+      doAssert st.settle(inStep(reading).len == 1), "the replacement read did not start"
       doAssert st.project.survey == srKeeping and st.surveyMissingGrids.len == 2,
-        "the original's warnings should stay visible during the replacement copy"
+        "the original's warnings should stay visible during the replacement read"
       removeFile(replacement)
     finally:
-      releaseStep(copying)
+      releaseStep(reading)
     doAssert st.settle(st.surveyIdle)
     doAssert st.project.survey == srLoaded, "saved survey not loaded after failed replacement"
-    doAssert st.survey.findFile(project / "survey" / "files" / "original.s") >= 0 and
-      st.survey.findFile(replacement) < 0, "failed replacement left the wrong layer on the map"
-    doAssert st.joinReport.outcome == joMapOnly and st.project.surveyNote.len > 0
+    doAssert st.survey.findFile(original) >= 0 and st.survey.findFile(replacement) >= 0,
+      "failed replacement changed the map"
+    doAssert st.joinReport.outcome == joFailed and st.project.surveyNote.len > 0
     doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].original.absolute ==
-      original, "the failed copy should leave the original in the project"
-    doAssert st.surveyMissingGrids.len == 2, "the failed copy cleared the kept survey's grid list"
+      original, "the failed import should leave the original in the project"
+    doAssert st.surveyMissingGrids.len == 2, "the failed import cleared the held grid list"
 
     let receivers = fx.dir / "receivers.r"
     writeTexasPoint(receivers, pkReceiver)

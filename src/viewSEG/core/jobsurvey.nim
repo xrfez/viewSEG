@@ -11,7 +11,6 @@ import parseSEG
 import processSEG/stack/binning
 import inbox, jobs, log, relationcheck
 import records/[foldread, jobqueries, storeprotocol, storethread]
-from records/surveypoints import SurveyPointKey, surveyPointKey
 
 func finitePair(line, point: float64): bool {.inline.} =
   line == line and point == point and abs(line) != Inf and abs(point) != Inf
@@ -51,6 +50,11 @@ proc receiverRows(g, sources: ptr SurveyGeometry; preplot: ptr SurveyPreplot;
         row.templateSources = some(int64(sources[].jobReceiverSources(receiver).len))
       result.rows.add row
   if ctx.cancelled: return (newSeq[JobReceiverRow](), true)
+
+proc surveyReceiverCounts*(g: var SurveyGeometry; ctx: JobContext): seq[JobReceiverRow] =
+  ## Template source counts of the receivers called by the held O records.
+  var membership = SurveyPreplot()
+  result = receiverRows(addr g, addr g, addr membership, ctx).rows
 
 proc templateOf*(g: ptr SurveyGeometry; ctx: JobContext): tuple[
     totals: seq[TemplateReceivers]; hasTemplate: bool; stopped: bool] {.gcsafe.} =
@@ -204,27 +208,6 @@ proc noteSurvey(to: Poster; job: JobId; text: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
     severity: sevError, source: "survey", text: text))
 
-proc reportConflicts(preplot: SurveyPreplot; to: Poster; ctx: JobContext) =
-  for kind in preplot.supplied:
-    var first = initTable[(string, SurveyPointKey), int]()
-    let file = if kind == ppReceiver: "R" else: "S"
-    for i, row in preplot.stations[kind]:
-      if i mod 256 == 0 and ctx.cancelled: return
-      let point = row.surveyPoint
-      let key = surveyPointKey(point)
-      let j = first.mgetOrPut((row.fileName, key), i)
-      if j != i:
-        let kept = preplot.stations[kind][j].surveyPoint
-        let keptPosition = (kept.easting, kept.northing, kept.elevation)
-        let position = (point.easting, point.northing, point.elevation)
-        if position != keptPosition:
-          let firstRow = if kept.n > 0: kept.n else: j + 1
-          let otherRow = if point.n > 0: point.n else: i + 1
-          to.post Msg(job: ctx.id, kind: mkLog, entry: LogEntry(time: getTime(),
-            severity: sevWarning, source: "survey", text: file & " station " & key.line &
-            "/" & key.point & " has conflicting positions in station rows " & $firstRow &
-            " and " & $otherRow & ". Kept " & $keptPosition & "; skipped " & $position & "."))
-
 proc fillSurveySpec*(held: string): JobSpec =
   ## The job that writes the survey in memory into the job tables. It needs
   ## `held` (the records database) to itself, so a hold on that file keeps it queued.
@@ -282,8 +265,6 @@ proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
     if totals.stopped or ctx.cancelled: return
     var stations = none(SurveyPreplot)
     if preplot != nil:
-      reportConflicts(preplot[], to, ctx)
-      if ctx.cancelled: return
       stations = some(preplot[])
     let g = storedGrid(access)
     let pos = positionsOf(preplot)

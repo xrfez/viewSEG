@@ -183,14 +183,14 @@ const
     ("shutdown", 101),
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
-    ("takeOpened", 213),
-    ("takeProject", 62), ("underlayCommand", 99), ("takeUnderlay", 64), ("followRecordQc", 87),
+    ("takeOpened", 178), ("takeRestored", 68),
+    ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("onFinished", 192),
-    ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 112),
+    ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
     ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 305),
-    ("drainInbox", 254)]
+    ("drainInbox", 246)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
@@ -199,10 +199,9 @@ const
     ("core/flows/base.nim", "show", 79),
     ("core/flows/base.nim", "closeSession", 101),
     ("core/flows/survey.nim", "takeSurvey", 138),
-    ("core/flows/survey.nim", "finishImport", 81),
-    ("core/flows/survey.nim", "startJoin", 98),
+    ("core/flows/survey.nim", "finishImport", 79),
+    ("core/flows/survey.nim", "startJoin", 114),
     ("core/flows/survey.nim", "endJoin", 87),
-    ("core/flows/survey.nim", "takeJoinPlan", 66),
     ("core/flows/plots.nim", "requestView", 102),
     ("core/flows/plots.nim", "openSpectrum", 70),
     ("core/flows/plots.nim", "refreshAround", 61),

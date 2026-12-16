@@ -310,7 +310,7 @@ func mapCrs*(state: AppState): Option[CrsDef] =
 func importing*(state: AppState): bool {.inline.} =
   ## Whether a survey import is under way: its match, or the loads of its
   ## files onto the map.
-  state.survey.importing
+  state.survey.importing or state.project.survey == srKeeping
 
 
 func clearSurveyRefusal*(state: AppState; origin: CommandOrigin): string =

@@ -359,9 +359,9 @@ proc main*() =
       applied)
     doAssert applied and not parseJson(kept)["isError"].getBool, kept
     doAssert st.settle(st.joinReport.serial > before and not st.importing and st.jobs.active.len == 0)
-    doAssert not st.project.doc.hasSurvey
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0
+    doAssert st.project.doc.hasSurvey, "the keep-level import left no held survey"
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") > 0
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") > 0
     discard st.shutdown()
 
   block partialImports:

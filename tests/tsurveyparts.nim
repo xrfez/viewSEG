@@ -297,7 +297,8 @@ proc checkStoreRequests(path: string) =
           surveyParts = parts)
     result = th.ask(jobRequest(project, payload), AskMs)
 
-  doAssert replace(100, 4).kind == akOk
+  let first = replace(100, 4)
+  doAssert first.kind == akOk, first.why
   let incoming = stageFile("new.x")
   let bad = stageFile("bad.x")
   let before = inspect.surveySnapshot()

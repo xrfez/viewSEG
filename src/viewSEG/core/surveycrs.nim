@@ -399,11 +399,10 @@ proc place*(p: var Placing; part: var SpsFile) =
     let r = addr pts[][at[][k]]
     r.lineName & "/" & r.pointName
   let tableLabel = proc (k: int): string =
-    # The streaming SPS reader keeps numeric line and point values without their text.
     let r = addr pts[][at[][k]]
-    if r.lineName.len == 0 or r.pointName.len == 0:
-      let line = if r.lineName.len == 0: $r.line else: r.lineName
-      let point = if r.pointName.len == 0: $r.point else: r.pointName
+    if not r.line.isNaN or not r.point.isNaN:
+      let line = if r.line.isNaN: r.lineName else: $r.line
+      let point = if r.point.isNaN: r.pointName else: $r.point
       result = line & "/" & point
   p.run(label, tableLabel)
   if p.mode == pmPlacer:

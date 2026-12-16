@@ -601,6 +601,17 @@ func resolved*(u: JoinUnits; heads: openArray[SurveyHead]; headers: SurveyUnit):
   if u.surveyFromHeaders: result.survey = surveyUnitsSaid(heads).unit
   if u.fileFromHeaders: result.file = fileUnitOf(headers, result.survey).unit
 
+func resolved*(u: JoinUnits; survey: JoinSurvey; headers: SurveyUnit): JoinUnits =
+  ## Resolves the header units and uses the project length unit for placed survey positions.
+  result = u.resolved(survey.heads, headers)
+  for entry in survey.coords:
+    let report = entry.report
+    if not report.noTarget and report.placedUnit in {suMetres, suFeet, suUsFeet}:
+      if result.survey != report.placedUnit:
+        result.survey = report.placedUnit
+        result.surveyFromHeaders = false
+      break
+
 proc choose*(u: var ImportUnits; c: UnitChoice) =
   ## Keeps the user's choice `c`, in place of one for the same survey or
   ## file; takes it away when `c` is back to the headers (`byHand` false).

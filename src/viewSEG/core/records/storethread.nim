@@ -148,6 +148,8 @@ const
   UserCountRead = "the user's own database holds no job counts: they belong to a project"
   UserLists = "the user's own database does not hold station moves or trace rules"
 
+from surveypoints import surveyPointPage
+
 type
   Waiter = object
     lock: Lock
@@ -278,14 +280,17 @@ proc deliver(w: ptr Waiter; ans: sink Answer) =
 proc ceilMs(d: Duration): int =
   int(clamp((d.inNanoseconds + 999_999) div 1_000_000, 0, int64(int32.high)))
 
-proc await(w: ptr Waiter; deadline: MonoTime; late: sink Answer): Answer =
+proc await(w: ptr Waiter; deadline: MonoTime; late: sink Answer;
+    waitUntilAnswered = false): Answer =
   ## The asker's: the answer, or `late` (a timeout) at `deadline`.
   withLock w.lock:
     while w.state == 0:
-      let left = deadline - getMonoTime()
-      if left <= DurationZero:
-        break
-      waitFor(w.ready, w.lock, ceilMs(left))
+      if waitUntilAnswered:
+        wait(w.ready, w.lock)
+      else:
+        let left = deadline - getMonoTime()
+        if left <= DurationZero: break
+        waitFor(w.ready, w.lock, ceilMs(left))
     if w.state == 1:
       result = move w.answer
     else:
@@ -312,11 +317,11 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
   of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr, rqFoldTiles, rqShots,
-      rqCounts, rqListsRead, rqSurveyPartPage:
+      rqCounts, rqListsRead, rqSurveyPartPage, rqHeldSurveyFiles, rqSurveyPointPage:
     Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
   of rqFence, rqOpen, rqClose, rqBackup, rqInspect, rqCompact, rqListsWrite,
-      rqBeginSurveyFile, rqStageSurveyPart, rqClearSurveyParts:
+      rqBeginSurveyFile, rqStageSurveyPart, rqClearSurveyParts, rqDropSurveyDraft:
     Msg(kind: mkRecordsDone, recAnswer: ans)
 
 proc reply(d: ptr StoreObj; q: var Queued; ans: sink Answer) =
@@ -576,7 +581,7 @@ proc writesWaiting(w: Worker; id: StoreId): bool =
         return true
     for q in w.d.bulk:
       if q.req.store == id and q.req.kind in {rqBulkWrite, rqBeginSurveyFile, rqStageSurveyPart,
-          rqClearSurveyParts}:
+          rqClearSurveyParts, rqDropSurveyDraft}:
         return true
 
 proc answerHeldClose(w: var Worker; i: int) =
@@ -764,6 +769,9 @@ proc applyJob(db: Database; job: sink JobPayload; ans: var Answer) =
   of joReplaceSurvey:
     db.replaceSurvey(job.receivers, job.totals, job.hasTemplate, job.keepSources, job.preplot,
       job.hasReceiverTemplate, job.relations, job.surveyParts)
+  of joCommitSurvey:
+    ans.surveyReport = db.commitSurvey(job.surveyCommit, job.receivers, job.totals,
+      job.hasTemplate, job.hasReceiverTemplate, job.keepSources, job.relations)
   of joClearSurvey: db.clearSurveyRows()
   of joCommitFile: ans.jobFile = db.commitJobFile(job.fileCommit)
   of joRemoveFiles: ans.jobFiles = db.removeJobFiles(job.fileRemove)
@@ -899,7 +907,8 @@ proc surveyPartTurn(w: Worker; q: var Queued): bool =
   ## One turn of a survey part request. True while a clear has removed a part and stays in
   ## hand for the next one; it is answered once no part is left.
   let i = w.find(q.req.store)
-  let why = w.whyNot(q.req.store, i, q.req.kind != rqSurveyPartPage)
+  let why = w.whyNot(q.req.store, i, q.req.kind notin {rqSurveyPartPage, rqHeldSurveyFiles,
+      rqSurveyPointPage})
   var ans = q.answerFor()
   if why.len > 0:
     ans = q.answerFor(akUnavailable, why)
@@ -915,6 +924,12 @@ proc surveyPartTurn(w: Worker; q: var Queued): bool =
         db.stageSurveyPart(q.req.surveyFile, q.req.partNumber, q.req.surveyPart)
       of rqSurveyPartPage:
         ans.surveyPart = db.surveyPartPage(q.req.surveyFile, q.req.afterPart)
+      of rqHeldSurveyFiles:
+        ans.surveyFiles = db.heldSurveyFiles()
+      of rqSurveyPointPage:
+        ans.surveyPoints = db.surveyPointPage(q.req.surveyPointKind, PartRecords, q.req.afterPoint)
+      of rqDropSurveyDraft:
+        db.dropSurveyDraft(q.req.surveyFile)
       of rqClearSurveyParts:
         result = if q.req.clearPartKind.isSome: db.dropSurveyPart(q.req.clearPartKind.get)
           else: db.dropSurveyPart(q.req.surveyFile)
@@ -959,7 +974,8 @@ proc chunkTurn(w: var Worker) =
   of rqPage, rqPlan:
     w.readFor(q)
     w.hasActive = false
-  of rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage, rqClearSurveyParts:
+  of rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage, rqClearSurveyParts, rqHeldSurveyFiles,
+      rqSurveyPointPage, rqDropSurveyDraft:
     w.hasActive = w.surveyPartTurn(q)
     if w.hasActive: inc w.cursor # (a clear: the parts removed)
   else:
@@ -1301,7 +1317,7 @@ proc askOn(p: ptr StoreObj; req: sink Request; deadlineMs: int): Answer =
   else:
     result = await(wt, started + initDuration(milliseconds = max(deadlineMs, 0)),
       Answer(store: store, request: id, kind: akTimeout,
-        why: "no answer within " & $deadlineMs & " ms"))
+        why: "no answer within " & $deadlineMs & " ms"), waitUntilAnswered = deadlineMs < 0)
 
 proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
   ## A job thread's request, answered here: the same queue as `send`, so the answer
@@ -1313,7 +1329,8 @@ proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
   askOn(x.p, req, deadlineMs)
 
 proc ask*(x: StoreLink; req: sink Request; deadlineMs: int): Answer =
-  ## `ask` through a link (a job's thread).
+  ## `ask` through a link (a job's thread). A negative deadline waits for the
+  ## definitive outcome of the request, including a held write.
   askOn(x.p, req, deadlineMs)
 
 proc stop*(x: StoreThread; deadline = getMonoTime() + StoreStopWait): bool {.discardable.} =

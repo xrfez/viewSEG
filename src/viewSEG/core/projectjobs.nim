@@ -14,9 +14,8 @@
 ##   `updateSurveyWork` copies the originals that changed again.
 ## - `clearSurveyWork` (background lane) takes the survey's copies and
 ##   `survey.bin` out of the project folder again (Clear survey).
-## - `restoreWork` (background lane) makes the survey from `survey.bin`: the
-##   map's layers (`mkSurvey`, one per file) and the joins' geometry
-##   (`pnSurvey`), placed into the project's system, without reading a survey file.
+## - `restoreWork` (background lane) places the held survey from its records
+##   database, making the map layers and match geometry in one result (`pnSurvey`).
 ## - `planWork` (interactive lane) works out a file's join with the project's
 ##   survey as the import does, from the geometry already made
 ##   (`mkJoining`): every file opened in a project is matched without the
@@ -64,9 +63,9 @@ proc lookPlace*(p: ProjectPath; dir: string): PlaceLook =
 proc lookOriginal*(c: SurveyCopy; dir: string;
     progress: proc (done, total: int64): bool {.gcsafe.} = nil): OriginalLook =
   ## Where survey file `c`'s original is now, and whether its content
-  ## changed since it was copied into the project in `dir`: by its size and
+  ## changed since it was imported into the project in `dir`: by its size and
   ## the hash of its first and last 64 KiB, and, when those agree but its
-  ## modification time moved, by the hash of every byte against the copy's
+  ## modification time moved, by the hash of every byte against its held hash
   ## (read with `progress`, which may raise to stop). A file touched, renamed
   ## or copied with its content as it was has not changed (`confirmed` when
   ## its time moved: the new time is then the one to record); one whose
@@ -332,9 +331,6 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           since: getTime())))
       except CatchableError:
         discard # a note only
-      var inputs: seq[string] = @[]
-      for f in result.doc.importing: inputs.add f.original.candidates(dir)
-      sweepTemporaries(dir, result.doc.survey, result.problems, inputs)
       let layout = dir / ProjectLayoutName
       if fs.fileExists(layout):
         let l = loadLayoutFile(layout)
@@ -345,9 +341,6 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         for n in l.notes: result.problems.add n.text
       ctx.setPhase "looking at its folders"
       looks(result.doc, dir, result.folders, result.originals)
-      let store = dir.partOf(SurveyStoreName)
-      result.storeThere = result.doc.hasStore and fs.fileExists(store) and
-        fs.getFileSize(store) == result.doc.store.bytes
     except JobCancelledError:
       if result.lock.locked: fs.unlock(result.lock)
       raise
@@ -467,7 +460,7 @@ proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
 proc originalsWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job (the lane of hashes) that looks at the survey
   ## originals of the project in `dir` (`pnOriginals`): their size and ends,
-  ## and, when their time moved, every byte against the copy's, with
+  ## and, when their time moved, every byte against the held hash, with
   ## progress; a cancel stops it between files and within a file.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnOriginals)

@@ -53,8 +53,8 @@
 ## without "ftUS".
 ## Using Jobs to cancel the ordered import reader left the import running.
 ## Without the request's relation-file check, two X files start an import.
-## Without the project request check, Update starts a job and reopening a
-## legacy interrupted import fails to restore the survey that was already kept.
+## Without the project request check, Update starts a job for two X files. Skipping
+## the check on reopen leaves the interrupted import without its refusal message.
 
 import std/[assertions, importutils, json, math, os, sequtils, strutils, tables, times]
 import parseSEG

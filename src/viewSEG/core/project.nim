@@ -26,6 +26,7 @@ import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputb
     outputtext, processing, shotlayout, shotlog,
   qclimits, sensors, stationmoves, survey, tracerules, underlays, vendormaps, vibprofile, windowbook
 from records/jobqueries import SurveyPreplot
+from session import SessionId
 from records/travelnames import FolderCopyName
 from app/surveygrids import SurveyGrids
 from app/surveyrequest import SpsChoices
@@ -289,8 +290,7 @@ type
     ## What a project's job posts (`mkProject`).
     pnOpened    ## a project opened (or made): its document, its lock, where its parts are
     pnInspected ## a project's document, lock availability and folder writability checked
-    pnSurvey    ## its survey made from `survey.bin`: the joins' geometry (the map's
-                ## layers come as `mkSurvey`, one a file)
+    pnSurvey    ## Held survey geometry and map layers restored from the records database.
     pnKept      ## survey files copied into it and `survey.bin` written
     pnImporting ## the identity of the originals an import began to copy
     pnLooked    ## its data folders looked at again
@@ -326,6 +326,15 @@ type
     of pnInspected:
       openProblem*: string               ## the startup refusal sentence, or "" when usable
     of pnSurvey:
+      heldLayers*: seq[SurveyLayer]      ## Map layers of the held files, in import order.
+      heldFiles*: seq[SurveyCopy]        ## Descriptions of the held originals.
+      importOptions*: JoinOptions        ## Options from the successful import.
+      importUnits*: JoinUnits            ## Units from the successful import.
+      importSentence*: string            ## Completed import summary, including any conflicts.
+      importWarning*: bool               ## The import reported conflicting positions.
+      importSession*: SessionId          ## File selected for matching at import.
+      missingDatum*: seq[string]         ## Originals waiting for a coordinate system.
+      refusedCrsPaths*: seq[string]      ## Originals sharing the choice that was refused.
       geometry*: ref SurveyGeometry      ## moved, never shared; nil when it failed
       survey*: JoinSurvey
       preplot*: ref SurveyPreplot        ## Placed stations from an import or update, nil for a map restore.

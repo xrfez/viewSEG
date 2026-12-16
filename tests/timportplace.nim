@@ -84,7 +84,7 @@ proc setNow(st: var AppState; code, words: string) =
   doAssert st.settle(st.said(words)), "no answer for " & code & ": " & st.story
 
 proc kept(st: var AppState; files: int): bool =
-  st.project.survey == srLoaded and st.project.doc.hasStore and
+  st.project.survey == srLoaded and st.project.doc.hasSurvey and
     st.project.doc.survey.len == files and st.jobs.active.len == 0
 
 proc layerNamed(st: AppState; name: string): int =
@@ -254,8 +254,8 @@ proc main*() =
         st.importFor(@[JoinFile(path: p1, kind: jkP1), JoinFile(path: rcv, kind: jkSps)])
         doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
         doAssert st.settle(st.kept(2)), "the files were not kept: " & st.story
-        doAssert fileExists(st.keptCopy(p1)), "The project lost the imported P1 copy or its path"
-        doAssert fileExists(st.keptCopy(rcv)), "The project lost the imported SPS copy or its path"
+        doAssert st.keptCopy(p1).len > 0, "The project lost the imported P1 provenance"
+        doAssert st.keptCopy(rcv).len > 0, "The project lost the imported SPS provenance"
         let at = st.layerNamed("land.p1")
         doAssert at >= 0, "land.p1 is not a layer: " & st.story
         var worst = 0.0
@@ -489,11 +489,11 @@ proc main*() =
           if mode == "join":
             doAssert st.settle(st.kept(files.len)), st.story
             for file in files:
-              doAssert fileExists(st.keptCopy(file.path)), "Missing kept copy of " & file.path
+              doAssert st.keptCopy(file.path).len > 0, "Missing provenance for " & file.path
             let reports = st.project.joinSurvey.coords
             doAssert reports.len == files.len, "Missing kept coordinate reports"
-            doAssert reports.mapIt(it.path) == files.mapIt(st.keptCopy(it.path)),
-              "The kept reports are not the kept copies': " & $reports.mapIt(it.path)
+            doAssert reports.mapIt(it.path) == files.mapIt(it.path),
+              "The held reports lost their original paths: " & $reports.mapIt(it.path)
             doAssert reports.mapIt(it.name) == reports.mapIt(it.path.extractFilename),
               $reports.mapIt(it.name)
             for c in reports:
@@ -735,7 +735,7 @@ proc main*() =
         let want = st.survey.layers[at].stationsOf(prSource)
         doAssert want.len == sources.len, "restore placed " & $want.len
         let copy = st.keptCopy(bare)
-        doAssert copy.len > 0 and fileExists(copy), "no copy of the chosen file"
+        doAssert copy.len > 0 and not fileExists(copy), "the chosen file was copied"
         st.shutdown()
 
         proc placed(st: AppState; how: string) =
@@ -754,29 +754,15 @@ proc main*() =
         st.shutdown()
 
         st = openAgain(config, job)
-        st.openSeismic(sgy)
-        st.importFor(@[JoinFile(path: copy, kind: jkP1)])
-        doAssert st.joinReport.outcome != joFailed, "import of the copy failed: " & st.story
-        doAssert st.settle(st.jobs.active.len == 0 and not st.importing), st.story
-        placed(st, "import of the copy")
-        st.shutdown()
-
-        st = openAgain(config, job)
         st.apply Command(kind: ckOpen, paths: @[bare])
         doAssert st.settle(st.jobs.active.len == 0), st.story
         placed(st, "Open of the original")
         st.shutdown()
 
+        removeFile(bare)
         st = openAgain(config, job)
-        st.apply Command(kind: ckOpen, paths: @[copy])
         doAssert st.settle(st.jobs.active.len == 0), st.story
-        placed(st, "Open of the copy")
-        st.shutdown()
-
-        st = openAgain(config, job)
-        st.apply Command(kind: ckShowFile, panel: MainPanel, path: copy)
-        doAssert st.settle(st.jobs.active.len == 0), st.story
-        placed(st, "Open of an unlisted copy")
+        placed(st, "reopen after removing the original")
         st.shutdown()
 
     echo "timportplace: placed, identical, refused, chosen, no system, kept after reopen"
