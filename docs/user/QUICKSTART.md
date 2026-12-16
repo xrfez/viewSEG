@@ -697,7 +697,7 @@ from mass and baseplate**, the Ground force switch of the Vibrator window when y
 profile** (docs/user/signature-files.md, "Which ground force the window uses"). The profile keeps
 the masses and the 100 % force that choice needs. Made from mass and baseplate judges a `.dat` on
 the plain sum of its channels, a `.vib` on its header's weights and the external converter's
-SEG-Y files (traces coded 21, 19, 18, 20, which the list shows as **converted SEG-Y**) on the
+SEG-Y files (exactly four traces coded 21, 19, 18, 20, shown as **converted SEG-Y**) on the
 profile's masses, typed as the converter's reaction-mass and baseplate weights; the run applies
 them to the trace that is that channel (code 19 is the reaction mass's: the Vibrator window opens
 on such a file with the reaction mass on the code-19 trace, so no swap is needed). A file that cannot follow

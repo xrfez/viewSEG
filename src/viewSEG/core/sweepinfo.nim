@@ -18,7 +18,8 @@ proc convertedSegy*(path: string): bool =
   ## Whether the SEG-Y file at `path` is laid out as the external converter writes a signature
   ## file: exactly four traces, coded 21, 19, 18, 20 (`isConverterLayout`). Reads the binary
   ## header and four trace headers (big-endian files, fixed trace length) and nothing else.
-  ## Raises nothing: a file that cannot be read is not one.
+  ## Raises nothing. An unreadable file or a trace code outside the converter's
+  ## four codes yields false.
   var f: File
   let readable = try: fs.open(f, path, fmRead) except IOError: false # (a database file)
   if not readable: return false
@@ -46,7 +47,9 @@ proc convertedSegy*(path: string): bool =
     for k in 0 ..< 4:
       f.readAt(path, first + int64(k) * step, 240, h)
       if h.len < 240: return false
-      codes.add int16(be16(h, 28))
+      let code = be16(h, 28)
+      if code > int16.high.int: return false
+      codes.add int16(code)
     result = isConverterLayout(codes)
   except IOError, OSError:
     result = false

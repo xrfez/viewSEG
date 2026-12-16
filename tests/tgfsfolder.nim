@@ -26,8 +26,9 @@
 ## the note added per row, the run said it twice; with the first profile made of the four made
 ## fields alone, it held the built-in phase limit, not the 3° the window showed; with each weight
 ## merged on its own, the profile kept a pair neither window showed.
+## With the trace code range check removed, a code of 32768 raises RangeDefect.
 
-import std/[math, os, strutils]
+import std/[assertions, math, os, strutils]
 import viewSEG/core/[analysis, jobs, nif, project, projectnif, settings, signatures, sigtypes,
   state, sweepinfo, threads, vibanalysis, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/view/vibfolderwords
@@ -136,7 +137,7 @@ proc main*() =
     # sample widths of the formats beyond the four-byte ones are read right (format 11 is two
     # bytes, 7 three), and a record of more than four traces is not the converter's
     withFixtures fx:
-      proc file(name: string; format, samples, traces: int): string =
+      proc file(name: string; format, samples, traces: int; firstCode = 21): string =
         var b = newSeq[byte](3600)
         (b[3220], b[3221]) = (byte(samples shr 8), byte(samples and 255))
         (b[3224], b[3225]) = (byte(format shr 8), byte(format and 255))
@@ -147,7 +148,8 @@ proc main*() =
           else: 4
         for t in 0 ..< traces:
           var h = newSeq[byte](240)
-          (h[28], h[29]) = (0'u8, byte([21, 19, 18, 20, 5][t mod 5]))
+          let code = [firstCode, 19, 18, 20, 5][t mod 5]
+          (h[28], h[29]) = (byte(code shr 8), byte(code and 255))
           b.add h
           b.add newSeq[byte](samples * width)
         result = fx.dir / name
@@ -155,6 +157,8 @@ proc main*() =
       for (format, name) in [(1, "f1"), (3, "f3"), (5, "f5"), (7, "f7"), (8, "f8"), (11, "f11")]:
         doAssert convertedSegy(file(name & ".sgy", format, 50, 4)), name
         doAssert not convertedSegy(file(name & "x.sgy", format, 50, 5)), name & " with 5 traces"
+      doAssert not convertedSegy(file("large-code.sgy", 5, 50, 4, firstCode = 32768)),
+        "a high trace code matched the converter layout"
 
   block mixedFolder:
     withFixtures fx:
