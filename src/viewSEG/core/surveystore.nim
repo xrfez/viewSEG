@@ -33,25 +33,16 @@ when defined(posix):
   from std/posix import fsync
 import parseSEG
 import app/surveyrequest
+import records/surveyparts
+export PartRecords
 import surveyread
 import filejobs, filekinds, filesystem, identity, jobs, join, project, survey
 
 const
   StoreMagic* = "viewSEG survey\0\0"
   StoreFormat* = 1
-  PartRecords* = 65_536 ## records of one kind in a block, at most
   SpsChunk = 4 * 1024 * 1024
-  MaxStoreString = 64 * 1024 * 1024
   MaxBlockBytes = 1024'i64 * 1024 * 1024
-  # The least a record takes in format 1 (its fields as the writer puts them,
-  # a name as its length word and text): a count read from a block is
-  # checked against them before anything is sized by it.
-  PointMinBytes = 1 + 4 + 4 + 8 + 8 + 4 + 8 + 8 + 8
-  RelationMinBytes = 1 + 4 + 8 + 4 + 1 + 4 + 4 + 8 + 8 + 4 + 8 + 8 + 4 + 4 + 4 + 4 + 8 + 8 + 8 + 4
-  P1MinBytes = 4 + 4 + 8 + 1 + 8 + 8 + 8
-  AngleMinBytes = 8 + 8
-
-static: doAssert cpuEndian == littleEndian, "survey.bin is written little-endian"
 
 type
   BlockKind = enum
@@ -91,15 +82,6 @@ type
 
 # ----------------------------------------------------------------- writing --
 
-proc raw[T](s: var string; x: T) {.inline.} =
-  let at = s.len
-  s.setLen at + sizeof(T)
-  copyMem(addr s[at], addr x, sizeof(T))
-
-proc str(s: var string; x: string) =
-  s.raw uint32(x.len)
-  s.add x
-
 proc emit(w: var Writer; data: string) =
   if data.len == 0: return
   w.h.update data
@@ -131,66 +113,20 @@ proc fileBlock(w: var Writer; f: StoredFile; domain: RelationDomain; revision: S
   w.flushBlock(bkFile, 1)
 
 proc headersBlock(w: var Writer; headers: openArray[SpsHeader]) =
-  for h in headers:
-    w.buf.str h.code
-    w.buf.str h.description
-    w.buf.str h.data
+  w.buf.putHeaders(headers)
   w.flushBlock(bkHeaders, headers.len)
 
 proc pointsBlock(w: var Writer; points: openArray[SpsPoint]) =
-  for p in points:
-    w.buf.raw uint8(ord(p.kind))
-    w.buf.str p.lineName
-    w.buf.str p.pointName
-    w.buf.raw p.line
-    w.buf.raw p.point
-    w.buf.raw int32(p.index)
-    w.buf.raw p.easting
-    w.buf.raw p.northing
-    w.buf.raw p.elevation
+  w.buf.putPoints(points)
   w.flushBlock(bkPoints, points.len)
 
 proc relationsBlock(w: var Writer; rel: openArray[SpsRelation]) =
-  for r in rel:
-    w.buf.raw r.recordType
-    w.buf.str r.fieldTape
-    w.buf.raw r.fieldRecord
-    w.buf.raw int32(r.recordIncrement)
-    w.buf.raw r.instrumentCode
-    w.buf.str r.srcLineName
-    w.buf.str r.srcPointName
-    w.buf.raw r.srcLine
-    w.buf.raw r.srcPoint
-    w.buf.raw int32(r.srcIndex)
-    w.buf.raw r.fromChannel
-    w.buf.raw r.toChannel
-    w.buf.raw int32(r.channelIncrement)
-    w.buf.str r.rcvLineName
-    w.buf.str r.fromReceiverName
-    w.buf.str r.toReceiverName
-    w.buf.raw r.rcvLine
-    w.buf.raw r.fromReceiver
-    w.buf.raw r.toReceiver
-    w.buf.raw int32(r.rcvIndex)
+  w.buf.putRelations(rel)
   w.flushBlock(bkRelations, rel.len)
 
 proc p1Block(w: var Writer; lf: PLogicalFile): int =
-  w.buf.raw uint8(ord(lf.format))
-  var n = 0
-  for r in lf.records:
-    if r.lineName.len > 0 or not r.point.isNaN: inc n
-  w.buf.raw uint32(n)
-  for r in lf.records:
-    if r.lineName.len > 0 or not r.point.isNaN:
-      w.buf.str r.lineName
-      w.buf.str r.pointName
-      w.buf.raw r.point
-      w.buf.raw r.reshoot
-      w.buf.raw r.easting
-      w.buf.raw r.northing
-      w.buf.raw r.depthOrElevation
-  w.flushBlock(bkP1, n)
-  result = n
+  result = w.buf.putP1(lf)
+  w.flushBlock(bkP1, result)
 
 proc fileHeadBlock(w: var Writer; text: string) =
   ## The first `HeadBytes` of a P1 file's text, so a later open can read its datum
@@ -200,15 +136,8 @@ proc fileHeadBlock(w: var Writer; text: string) =
   w.flushBlock(bkFileHead, 1)
 
 proc p1AnglesBlock(w: var Writer; lf: PLogicalFile) =
-  ## Longitude and latitude of the records `p1Block` writes, in that order, before it.
-  var n = 0
-  for r in lf.records:
-    if r.lineName.len > 0 or not r.point.isNaN: inc n
-  for r in lf.records:
-    if r.lineName.len > 0 or not r.point.isNaN:
-      w.buf.raw r.longitude
-      w.buf.raw r.latitude
-  w.flushBlock(bkP1Angles, n)
+  let count = w.buf.putP1Angles(lf)
+  w.flushBlock(bkP1Angles, count)
 
 func cutAt(text: string; layout: TextLayout): int =
   ## Where a chunk of an SPS file is cut: after its last line end (a whole
@@ -423,38 +352,6 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; reads: openArray[Sur
 
 # ----------------------------------------------------------------- reading --
 
-type Cursor = object
-  s: string
-  at: int
-
-proc need(c: var Cursor; n: int) {.inline.} =
-  if n < 0 or c.at + n > c.s.len: raise newException(IOError, "survey.bin is damaged")
-
-proc needRecords(c: var Cursor; count: uint32; minBytes: int) =
-  ## Fails when `count` records of at least `minBytes` each cannot be in the
-  ## bytes left in the block.
-  if int64(count) * int64(minBytes) > int64(c.s.len - c.at):
-    raise newException(IOError, "survey.bin is damaged")
-
-proc get[T](c: var Cursor; x: var T) {.inline.} =
-  c.need sizeof(T)
-  copyMem(addr x, addr c.s[c.at], sizeof(T))
-  c.at += sizeof(T)
-
-proc getStr(c: var Cursor): string =
-  var n = 0'u32
-  c.get n
-  if n > MaxStoreString: raise newException(IOError, "survey.bin is damaged")
-  c.need int(n)
-  result = c.s[c.at ..< c.at + int(n)]
-  c.at += int(n)
-
-proc read8[T: enum](c: var Cursor; lo, hi: T): T =
-  var b = 0'u8
-  c.get b
-  if int(b) < ord(lo) or int(b) > ord(hi): raise newException(IOError, "survey.bin is damaged")
-  T(b)
-
 proc readExact(f: File; path: string; buf: var string; n: int; h: var Hasher) =
   buf.setLen n
   if n > 0:
@@ -504,7 +401,7 @@ proc storeFiles*(path: string): seq[StoredFile] =
     while true:
       readExact(f, path, buf, 13, h)
       at += 13
-      var c = Cursor(s: move buf)
+      var c = initBlockCursor(move buf)
       let kind = c.read8(bkNone, bkEnd)
       var count = 0'u32
       c.get count
@@ -512,18 +409,18 @@ proc storeFiles*(path: string): seq[StoredFile] =
       c.get bytes
       if bytes < 0 or bytes > MaxBlockBytes or at + bytes > size:
         raise newException(IOError, "survey.bin is damaged")
-      buf = move c.s
+      buf = c.takeBuffer()
       case kind
       of bkFile:
         readExact(f, path, buf, int(bytes), h)
-        c = Cursor(s: move buf)
+        c = initBlockCursor(move buf)
         var s = StoredFile(copy: c.getStr, name: c.getStr)
         s.kind = c.read8(jkSps, jkCsv)
         s.fileKind = c.read8(low(FileKind), high(FileKind))
         s.role = c.read8(low(CsvRole), high(CsvRole))
         s.domain = c.read8(rdSource, rdReceiver)
         result.add s
-        buf = move c.s
+        buf = c.takeBuffer()
       of bkEnd: break
       else: f.setFilePos(at + bytes)
       at += bytes
@@ -568,22 +465,22 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
         $StoreFormat)
     var current = StoredFile()
     var headers: seq[SpsHeader] = @[]
-    var angles: seq[tuple[lon, lat: float64]] = @[]
+    var angles: seq[P1Angle] = @[]
     var revision = sps21
     var open = false
     let size = fs.getFileSize(path)
     while true:
       readExact(f, path, buf, 13, h)
-      var c = Cursor(s: move buf)
+      var c = initBlockCursor(move buf)
       let kind = c.read8(bkNone, bkEnd)
       var count = 0'u32
       c.get count
       var bytes = 0'i64
       c.get bytes
       if bytes < 0 or bytes > MaxBlockBytes: raise newException(IOError, "survey.bin is damaged")
-      buf = move c.s
+      buf = c.takeBuffer()
       readExact(f, path, buf, int(bytes), h)
-      c = Cursor(s: move buf)
+      c = initBlockCursor(move buf)
       case kind
       of bkFile:
         if open and not r.onEnd.isNil: r.onEnd(current)
@@ -609,87 +506,20 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
       of bkPoints:
         var part = SpsFile(name: current.copy.extractFilename, revision: revision,
           headers: headers)
-        c.needRecords(count, PointMinBytes)
-        part.points = newSeqOfCap[SpsPoint](int(count))
-        for i in 0 ..< int(count):
-          var p = SpsPoint()
-          p.kind = c.read8(pkReceiver, pkSource)
-          p.lineName = c.getStr
-          p.pointName = c.getStr
-          c.get p.line
-          c.get p.point
-          var idx = 0'i32
-          c.get idx
-          p.index = idx
-          c.get p.easting
-          c.get p.northing
-          c.get p.elevation
-          part.points.add p
+        part.points = c.readPoints(count)
         if not r.onSps.isNil: r.onSps(current, part)
       of bkRelations:
         var part = SpsFile(name: current.copy.extractFilename, revision: revision,
           headers: headers)
-        c.needRecords(count, RelationMinBytes)
-        part.relations = newSeqOfCap[SpsRelation](int(count))
-        for i in 0 ..< int(count):
-          var x = SpsRelation()
-          c.get x.recordType
-          x.fieldTape = c.getStr
-          c.get x.fieldRecord
-          var v = 0'i32
-          c.get v
-          x.recordIncrement = v
-          c.get x.instrumentCode
-          x.srcLineName = c.getStr
-          x.srcPointName = c.getStr
-          c.get x.srcLine
-          c.get x.srcPoint
-          c.get v
-          x.srcIndex = v
-          c.get x.fromChannel
-          c.get x.toChannel
-          c.get v
-          x.channelIncrement = v
-          x.rcvLineName = c.getStr
-          x.fromReceiverName = c.getStr
-          x.toReceiverName = c.getStr
-          c.get x.rcvLine
-          c.get x.fromReceiver
-          c.get x.toReceiver
-          c.get v
-          x.rcvIndex = v
-          part.relations.add x
+        part.relations = c.readRelations(count)
         if not r.onSps.isNil: r.onSps(current, part)
       of bkP1Angles:
-        c.needRecords(count, AngleMinBytes)
-        angles.setLen 0
-        for i in 0 ..< int(count):
-          var lon, lat: float64
-          c.get lon
-          c.get lat
-          angles.add (lon: lon, lat: lat)
+        c.readP1Angles(count, angles)
       of bkFileHead:
         let text = c.getStr
         if not r.onHead.isNil: r.onHead(current, text)
       of bkP1:
-        var lf = PLogicalFile()
-        lf.format = c.read8(low(PFormat), high(PFormat))
-        var n = 0'u32
-        c.get n
-        c.needRecords(n, P1MinBytes)
-        lf.records = newSeqOfCap[P1Record](int(n))
-        for i in 0 ..< int(n):
-          var x = P1Record()
-          x.longitude = NaN
-          x.latitude = NaN
-          x.lineName = c.getStr
-          x.pointName = c.getStr
-          c.get x.point
-          c.get x.reshoot
-          c.get x.easting
-          c.get x.northing
-          c.get x.depthOrElevation
-          lf.records.add x
+        var lf = c.readP1Block()
         let nAngles = min(angles.len, lf.records.len)
         for i in 0 ..< nAngles:
           lf.records[i].longitude = angles[i].lon
@@ -704,7 +534,7 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
         if open and not r.onEnd.isNil: r.onEnd(current)
         break
       of bkNone: raise newException(IOError, "survey.bin is damaged")
-      buf = move c.s
+      buf = c.takeBuffer()
       if not ctx.progress(f.getFilePos, size):
         raise newException(JobCancelledError, "cancelled")
   finally:
