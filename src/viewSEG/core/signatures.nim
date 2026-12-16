@@ -205,21 +205,16 @@ func signatureOpened*(name: string; f: SignatureFacts; traces: int): string =
       timeText(f.info.triggerNs, 0) & " UTC, " & trig & ", decoded in memory."
   of sgNone: "Opened " & name & "."
 
-func weightText(weight: float64): string =
-  if weight.classify in {fcNan, fcInf, fcNegInf}:
-    result = "unavailable"
-  else:
-    let rounded = formatFloat(round(weight) + 0.0, ffDecimal, 0)
-    result = rounded.strip(leading = false, chars = {'.'}) & " lb"
-
 func signatureForceNote*(f: SignatureFacts): string =
-  ## What the Vibrator window says of a signature file's ground force: trace 4 is it, and no
-  ## typed mass is applied. A non-finite header weight is shown as unavailable.
+  ## Describes the ground force on trace 4 of an open signature file and the
+  ## header weights used to compute it for a `.vib`.
   case f.kind
   of sgDat:
     "M and B are forces already (the controller's mass-weighted channels): no masses are applied"
   of sgVib:
+    let (baseplate, mass, _) = f.masses
     "M and B are accelerations of set B (counts); the ground force (trace 4) is computed from " &
-      "them with the file's weights (baseplate " & weightText(f.masses.baseplateLb) &
-      ", reaction mass " & weightText(f.masses.massLb) & "): no typed masses are applied"
+      "them with the file's weights (baseplate " &
+      judgedWeightText(baseplate, $int64(round(baseplate))) & ", reaction mass " &
+      judgedWeightText(mass, $int64(round(mass))) & "): no typed masses are applied"
   of sgNone: ""

@@ -403,9 +403,14 @@ share one value (same unit, same curve).
   weights the vibrators state and lists each with its vibrators, naming none as odd. A difference
   in the accelerometer sensitivities alone is told in the same way, as sensitivities. Sweeps whose
   vibrator is not known are listed and not compared. It is a finding only: nothing is corrected
-  or rescaled.
-- **The force note.** The ground-force analysis describes the baseplate and reaction-mass
-  weights in pounds, using “unavailable” for any weight without a finite value.
+  or rescaled. The settings wheel, fleet lines and Properties show non-finite weights and
+  weights too large to format as “unavailable”. Folder QC uses the same wording when it
+  reports a weight mismatch. Properties and agent reads preserve the precision of usable
+  weights. The file table, its clipboard and File headers > Vendor show the raw values.
+- **The force note.** The ground-force analysis describes the header weights used to compute
+  the ground force. Weights too large to format read “unavailable”. If the baseplate or
+  reaction-mass weight is non-finite, zero or negative, the open is refused and the error
+  quotes the header's weights.
 - **A typed 100 % force** keeps the unit it was typed in (counts, pound-counts or newtons) and
   belongs to its window. It is converted only from the file's own unit (counts for a `.dat`,
   pound-counts for a `.vib`) to newtons when a scale is given. A value in pound-counts belongs to

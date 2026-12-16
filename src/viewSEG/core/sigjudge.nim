@@ -216,9 +216,9 @@ func controllerNote*(s: SignatureAsk): string =
 # ---------------------------------------------------------------- weights --
 
 func massesText(w: VibWeights): string =
-  ## "Hold-down 12 000 lb, baseplate 4 000 lb, reaction mass 9 000 lb".
-  "Hold-down " & weightLbText(w.holdDownLb) & ", baseplate " & weightLbText(w.baseplateLb) &
-    ", reaction mass " & weightLbText(w.massLb)
+  "Hold-down " & judgedWeightText(w.holdDownLb, groupDigits(int64(round(w.holdDownLb)))) &
+    ", baseplate " & judgedWeightText(w.baseplateLb, groupDigits(int64(round(w.baseplateLb)))) &
+    ", reaction mass " & judgedWeightText(w.massLb, groupDigits(int64(round(w.massLb))))
 
 func sensitivitiesText(w: VibWeights): string =
   ## "accelerometer sensitivities 10.200 and 10.200".
@@ -228,6 +228,7 @@ func sensitivitiesText(w: VibWeights): string =
 func weightsText*(w: VibWeights): string =
   ## "Hold-down 12 000 lb, baseplate 4 000 lb, reaction mass 9 000 lb; accelerometer
   ## sensitivities 10.200 and 10.200 (which sensor is not known)".
+  ## Unusable header weights read "unavailable".
   massesText(w) & "; " & sensitivitiesText(w) & " (which sensor is not known)"
 
 const WeightsDepend* = "The reference scaled to a force is the counts times the header's " &

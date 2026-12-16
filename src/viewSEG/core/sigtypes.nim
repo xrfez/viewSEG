@@ -316,11 +316,12 @@ func groupDigits*(n: int64): string =
     result.add c
   if n < 0: result = "-" & result
 
-func weightLbText*(x: float64): string =
-  ## A `.vib` header weight in pounds, "24 800 lb"; "unavailable" when it is not a finite
-  ## number (NaN, infinite), or too large to be a weight.
-  if x.classify in {fcNormal, fcSubnormal, fcZero, fcNegZero} and abs(x) < 9.0e18:
-    groupDigits(int64(round(x))) & " lb"
+template judgedWeightText*(lb: float64; numberText: string): string =
+  ## Appends " lb" to the caller's number text. Evaluates `numberText` only when
+  ## the magnitude of `lb` is below 9e18, so rounding to int64 is safe.
+  ## Otherwise returns "unavailable", including for NaN and infinities.
+  if abs(lb) < 9.0e18:
+    numberText & " lb"
   else: "unavailable"
 
 func headerName*(label: string): string =

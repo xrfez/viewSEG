@@ -215,6 +215,7 @@ func signatureLines*(f: SignatureFacts; pairText = ""): seq[SummaryLine] =
   ## file (`f.kind` not `sgNone`); nothing for any other. The same words reach the agent's
   ## `properties`. `pairText` is what the list knows of the other file of the sweep
   ## (`AppState.pairText`); it gives the Pair line.
+  ## Usable `.vib` weights keep their exact number text. Others read "unavailable".
   if f.kind == sgNone: return
   let i = f.info
   result.heading "Signature file"
@@ -276,9 +277,10 @@ func signatureLines*(f: SignatureFacts; pairText = ""): seq[SummaryLine] =
       result.add "File counter", $i.fileNumber &
         " (the controller's count of .vib files, not the .dat file number)"
     let m = f.masses
-    result.add "From the header", "hold-down weight " & weightLbText(m.holdDownLb) &
-      ", baseplate weight " & weightLbText(m.baseplateLb) & ", reaction-mass weight " &
-      weightLbText(m.massLb)
+    result.add "From the header", "hold-down weight " &
+      judgedWeightText(m.holdDownLb, exactText(m.holdDownLb)) & ", baseplate weight " &
+      judgedWeightText(m.baseplateLb, exactText(m.baseplateLb)) & ", reaction-mass weight " &
+      judgedWeightText(m.massLb, exactText(m.massLb))
     result.add "", "accelerometer sensitivity " & exactText(f.sensitivities.first) & " and " &
       exactText(f.sensitivities.second) & " (which sensor each belongs to is not known)"
     result.add "", "valve calibration " & exactText(f.calibrations.valve) &

@@ -4,7 +4,7 @@
 ## are `view/vibfolderwords`.
 
 import std/[algorithm, math, options, os, strutils, tables]
-from sigtypes import SignatureKind, SweepInfo, VibWeights, weightLbText
+from sigtypes import SignatureKind, SweepInfo, VibWeights, groupDigits, judgedWeightText
 import shotfollow, shotfollowtarget, shotlog, sigjudge, units, vibjudge
 
 const
@@ -155,14 +155,15 @@ func closeLb(headerLb, jobKg: float64): bool =
 
 func weightBit(name: string; headerLb, jobKg: float64): string =
   if closeLb(headerLb, jobKg): return ""
-  name & " " & weightLbText(headerLb) & ", the job's " &
-    sensible(jobKg) & " kg"
+  result = name & " " & judgedWeightText(headerLb, groupDigits(int64(round(headerLb)))) &
+    ", the job's " & sensible(jobKg) & " kg"
 
 func weightFindings*(header: VibWeights; holdDownKg, baseplateKg,
     reactionKg: float64): seq[string] =
   ## Where a `.vib` header's weights are not the job's. Words only: nothing
   ## is corrected or rescaled. Empty when the header states none, or the job
   ## set none, or they agree.
+  ## An unusable weight in a reported mismatch reads "unavailable".
   if header.holdDownLb.isNaN and header.baseplateLb.isNaN and header.massLb.isNaN:
     return
   var bits: seq[string] = @[]

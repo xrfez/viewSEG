@@ -21,12 +21,15 @@
 ## with the keys' status not set to auxiliary at the open, `layout` found trace 5 seismic; with `vibratorOf`
 ## ignoring `forceNote`, the masses made a GF (M, B); with the shot block not added to the
 ## in-memory SEG-Y, `shotBlock` found no block for the shipped maps to decode.
+## With the shared weight check removed, `headerWeights` raises OverflowDefect on an infinite
+## weight read from a .vib header.
 
-import std/[json, os, sequtils, strutils]
+import std/[assertions, json, os, sequtils, strutils]
 import parseSEG
 import parseSSVIB
 import parseSEG/model/indexwalk
-import viewSEG/core/[filejobs, filekinds, properties, readout, sigtypes, state, vendormaps]
+import viewSEG/core/[filejobs, filekinds, properties, signatures, sigjudge, sigtypes,
+  state, sweepinfo, vendormaps, vibfolderqc]
 import viewSEG/remote/tools
 import utils/[chosenref, faultyfs, fixtures, sigfiles, waiting]
 
@@ -275,6 +278,74 @@ proc main*() =
       let q = st.panel(MainPanel)
       doAssert q.layers[0].display.gain == dgAuto and q.header.auto, "a SEG-Y file was changed"
       st.shutdown()
+
+  block headerWeights:
+    withFixtures fx:
+      let original = vibFile(fx.dir, "0001.VIB")
+      let baseline = readSweepInfo(original, sgVib, getFileSize(original))
+      for (weight, grouped, exact, whole, qcShowsWeight) in [
+          (Inf, "unavailable", "unavailable", "unavailable", false),
+          (NaN, "unavailable", "unavailable", "unavailable", false),
+          (NegInf, "unavailable", "unavailable", "unavailable", false),
+          (1e30, "unavailable", "unavailable", "unavailable", true),
+          (0.0, "0 lb", "0 lb", "0 lb", true),
+          (-5.0, "-5 lb", "-5 lb", "-5 lb", true),
+          (1800.5, "1 801 lb", "1800.5 lb", "1801 lb", true)]:
+        for field, name in ["hold-down", "baseplate", "reaction mass"]:
+          let context = name & " weight " & $weight
+          var synth = SynthVib()
+          case field
+          of 0: synth.header.holdDownLb = float32(weight)
+          of 1: synth.header.baseplateLb = float32(weight)
+          else: synth.header.massLb = float32(weight)
+          let path = vibFile(fx.dir, "0002.VIB", synth)
+          let listed = readSweepInfo(path, sgVib, getFileSize(path))
+          doAssert listed.kind == sgVib and listed.problem.len == 0, context & ": " & listed.problem
+
+          var groups = ["40 000 lb", "6 000 lb", "4 000 lb"]
+          groups[field] = grouped
+          let settings = "Hold-down " & groups[0] & ", baseplate " & groups[1] &
+            ", reaction mass " & groups[2]
+          let fleet = perVibrator([(1, listed.weights), (2, baseline.weights)])
+          doAssert "Vibrator 1: " & settings in setsWords(fleet), context & ": fleet sets"
+          let vibrator = vibratorWords(fleet.vibrators[0])
+          doAssert vibrator.startsWith("Vibrator 1 (1 sweep): " & settings & ";"), vibrator
+          var job = [NaN, NaN, NaN]
+          job[field] = 10000
+          let qc = weightFindings(listed.weights, job[0], job[1], job[2])
+          if qcShowsWeight:
+            doAssert qc.len == 1 and name & " " & grouped & ", the job's" in qc[0], $qc
+          else:
+            doAssert qc.len == 0, context & ": " & $qc
+
+          var st = initAppState(indexCache = fx.dir / "cache")
+          defer: st.shutdown()
+          if field == 0 or (weight > 0 and weight < Inf):
+            doAssert st.openIt(path), context
+            let s = st.sessions[0]
+            let wheel = weightsText(s.signature.info.weights)
+            doAssert wheel.startsWith(settings & ";"), context & ": " & wheel
+            var force = ["6000 lb", "4000 lb"]
+            if field > 0:
+              force[field - 1] = whole
+            let note = signatureForceNote(s.signature)
+            doAssert "baseplate " & force[0] & ", reaction mass " & force[1] & ")" in note, note
+            var pounds = ["40000 lb", "6000 lb", "4000 lb"]
+            pounds[field] = exact
+            let header = "hold-down weight " & pounds[0] & ", baseplate weight " & pounds[1] &
+              ", reaction-mass weight " & pounds[2]
+            let summary = summaryText(summaryLines(s, 0))
+            doAssert "From the header\t" & header & "\n" in summary, summary
+            let props = st.stateReport(Frontend(), """{"parts":["properties"]}""").body["properties"]
+            doAssert toSeq(props["sections"].items).anyIt(
+              toSeq(it["lines"].items).anyIt(it["value"].getStr == header)), $props
+          else:
+            let h = synth.header
+            let rawWeights = "the header's weights are " & $float64(h.baseplateLb) & " and " &
+              $float64(h.massLb) & " lb"
+            st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+            doAssert st.settle(st.log.has(rawWeights, sevError)), context & ": " & rawWeights
+            doAssert st.sessions.len == 0, context & " opened"
 
   block nothingIsWritten:
     withFixtures fx:

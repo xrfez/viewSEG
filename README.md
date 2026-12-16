@@ -58,8 +58,9 @@ band, a late start or reversed polarity fails, and the verdict says which. A sig
 stops while the sweep still runs is a warning: the file passes on the part recorded, or is
 not judged when under half.
 See [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder), the
-[sweep comparison](docs/user/signature-files.md#the-vibrator-window-on-a-signature-file) and
-[vibrator signature files](docs/user/signature-files.md).
+[sweep comparison](docs/user/signature-files.md#the-vibrator-window-on-a-signature-file) and the
+[vibrator signature files guide](docs/user/signature-files.md) for header weights and how they
+are displayed.
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
 
