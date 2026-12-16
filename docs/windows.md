@@ -176,16 +176,6 @@ line uses that note while the exception is still being handled. Nim writes its
 own line after it for a fault on the main thread (`SIGSEGV: Illegal storage
 access.`); for a worker thread's fault the line is all there is.
 
-### Windows file mapping
-
-With **Automatic**, viewSEG maps a file only on a fixed drive that reports a known bus
-and that neither the disk nor its media can be unplugged. It reads without mapping
-on network shares and USB, FireWire, SD and MMC drives. It also reads without mapping
-for cloud placeholders or when a drive query fails. If you choose **Mapped** and the
-drive goes away, viewSEG can still close when a read needs the drive. On the next
-start, **Messages** quotes the fault's line if it was saved in a crash file. For an
-unmapped file, **Retry** reads again once the drive is back.
-
 Nothing is written while the program runs normally; no thread is made and no
 library loaded for it. The line is formatted in a buffer set aside at start
 and written with one call to the handle opened at start, because the program
@@ -243,6 +233,16 @@ The last lines say what asked viewSEG to quit unless the drive stalled or you
 forced it to stop, for example by pressing Ctrl+C again at the prompt.
 Startup keeps the newest 20 session logs including the current one. There is no
 size limit on an individual session log.
+
+### Windows file mapping
+
+With **Automatic**, viewSEG maps a file only on a fixed drive that reports a known bus
+and that neither the disk nor its media can be unplugged. It reads without mapping
+on network shares and USB, FireWire, SD and MMC drives. It also reads without mapping
+for cloud placeholders or when a drive query fails. If you choose **Mapped** and the
+drive goes away, viewSEG can still close when a read needs the drive. On the next
+start, **Messages** quotes the fault's line if it was saved in a crash file. For an
+unmapped file, **Retry** reads again once the drive is back.
 
 ### The first window
 
