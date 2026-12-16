@@ -1586,6 +1586,9 @@ receiver. With no relation file loaded, give the template there (lines × statio
 distance box along and across the receiver lines): the spreads are generated from it and
 the box says **Generated**.
 
+In **Layers**, point at a fold tick or a class or sector control for help. While you hold
+the left mouse button down, the tooltip waits until you release it.
+
 Under the Preplot, **Pre-plot fold** (off until you tick it; dim, with the reason, when the
 survey has no relation (X) records or no stations with coordinates) draws a heat map of the
 fold the survey planned: for each bin of a grid laid on the midpoints of the source and receiver

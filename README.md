@@ -37,8 +37,9 @@ and keep each window on its record.
 
 **Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
 SEG P1) to link the plot and [the map](docs/user/QUICKSTART.md#the-map).
-Click a trace to see its station or a station to see its traces. The map shows planned and recorded fold, missing shots and
-receivers, and stations that are not where the survey says. Choose the project's
+Click a trace to see its station or a station to see its traces. Use **Layers** to switch
+between planned fold, recorded fold and their difference. The map also shows missing shots
+and receivers and stations that are not where the survey says. Choose the project's
 [coordinate system](docs/user/QUICKSTART.md#the-projects-coordinate-system) to transform survey
 files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
 [underlays](docs/plot-window.md#underlays).

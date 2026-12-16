@@ -50,11 +50,17 @@
 ## Seen to fail: with the layers press dropped on "the popover without X", that step failed
 ## ("the popover without X: release seen false, effect false"), not a later "popover closed".
 ##
+## Seen to fail: opening the fold tooltip's own window on mouse-down lost the tick on
+## release ("the tick turns it on: release seen true, effect false"). Keeping the initial
+## aim across a resize from 1400 to 1500 pixels wide missed the row altogether.
+## At 1280 by 800 without room for the scrollbar, finishing the count as Fold difference
+## was pressed moved the popover into its own window and lost that click too.
+##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
 ## the bins are not single. `VIEWSEG_SCREENSHOTS=<dir>` saves map-fold-*.png there.
 
-import std/[math, monotimes, options, os, strformat, strutils, tables]
+import std/[assertions, math, monotimes, options, os, strformat, strutils, tables]
 import parseSEG
 import viewSEG/core/[colourmaps, foldgrid, foldjobs, geometry, state]
 import viewSEG/ui/imgui/app
@@ -254,12 +260,17 @@ proc main*() =
         steps.add Step(name: name, act: act, done: done)
       proc noop(f: FrameInfo) = discard
       var tap = Press()
-      proc aim(f: FrameInfo; mark: string; tick = false) =
-        let r = f.markOf(mark)
-        tap = Press(at: if tick: r.tick else: r.centre)
-      proc tapSeen(f: FrameInfo; mark: string): bool =
-        ## One observed press on `mark` (aimed first); nothing is sent again.
-        f.pressRelease(f.markOf(mark), tap)
+      proc startTap(f: FrameInfo) = tap = Press()
+      proc tapSeen(f: FrameInfo; mark: string; tick = false): bool =
+        # Aim from the current row until two consecutive frames agree. Once down
+        # is queued, keep its point through release even if the popup changes.
+        let row = f.markOf(mark)
+        let target = if tick: row.tick else: row.centre
+        if tap.phase == aim and tap.at != target:
+          tap.at = target
+          f.moveMouse(target)
+          return false
+        result = f.pressRelease(row, tap)
       proc shot(f: FrameInfo; name: string) =
         if shots.len > 0:
           createDir(shots)
@@ -298,16 +309,23 @@ proc main*() =
           doAssert f.mapWindow.foldStatus == fmOff and f.mapWindow.foldResult.isNil
           result = true)
       step("the X file loaded", proc (f: FrameInfo) =
+        f.moveMouse(vec2(4, 4))
         f.apply(Command(kind: ckLoadSurvey, paths: @[xFile])), proc (f: FrameInfo): bool =
         f.core.survey.layers.len == 3 and f.core.jobs.active.len == 0 and
           f.core.survey.foldReason == "")
-      step("the tick turns it on", proc (f: FrameInfo) = f.aim("map.fold", true),
+      var tooltipFlags: ImGuiHoveredFlags
+      step("the tick turns it on", proc (f: FrameInfo) =
+        # Measure the tooltip on first hover so its window opens on mouse-down.
+        tooltipFlags = igGetStyle().HoverFlagsForTooltipMouse
+        igGetStyle().HoverFlagsForTooltipMouse = ImGui_HoveredFlags_DelayNone.cint
+        f.startTap(),
         proc (f: FrameInfo): bool =
-        let released = f.tapSeen("map.fold")
+        let released = f.tapSeen("map.fold", true)
         let on = f.core.settings.map.foldLayer and
           f.mapWindow.foldStatus in {fmComputing, fmReady}
         pressDid("the tick turns it on", released, on))
-      step("counted", noop, proc (f: FrameInfo): bool =
+      step("counted", proc (f: FrameInfo) =
+        igGetStyle().HoverFlagsForTooltipMouse = tooltipFlags, proc (f: FrameInfo): bool =
         result = f.mapWindow.foldStatus == fmReady and "max fold" in f.mapWindow.foldLayerLine
         if result:
           let r = f.mapWindow.foldResult
@@ -399,9 +417,8 @@ proc main*() =
         f.seismicListed == 6 and not f.core.fileList.scanning)
       step("the popover for the layers", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold actual", "the popover for the layers"))
-      proc tickActual(f: FrameInfo) = f.aim("map.fold actual", true)
       proc actualCounted(f: FrameInfo): bool =
-        let released = f.tapSeen("map.fold actual")
+        let released = f.tapSeen("map.fold actual", true)
         let m = f.core.settings.map
         let counted = m.foldActual and not m.foldLayer and not m.foldDifference and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkActual
@@ -412,7 +429,7 @@ proc main*() =
           let r = f.mapWindow.foldResult
           doAssert r.files == 6 and r.traces == 576 and r.binned == 576 and r.unplaced == 0,
             "the shots were not all counted: " & $(r.files, r.traces, r.binned, r.unplaced)
-      step("Actual fold ticked", tickActual, actualCounted)
+      step("Actual fold ticked", startTap, actualCounted)
       step("the popover closed", closePopover, proc (f: FrameInfo): bool =
         wait > 4 and f.markOf("map.fold").size.x == 0)
       proc actualDrawn(f: FrameInfo): bool =
@@ -454,9 +471,8 @@ proc main*() =
         f.seismicListed == 5 and not f.core.fileList.scanning)
       step("the popover for the difference", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold difference", "the popover for the difference"))
-      proc tickDifference(f: FrameInfo) = f.aim("map.fold difference", true)
       proc differenceCounted(f: FrameInfo): bool =
-        let released = f.tapSeen("map.fold difference")
+        let released = f.tapSeen("map.fold difference", true)
         let m = f.core.settings.map
         let counted = m.foldDifference and not m.foldLayer and not m.foldActual and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkDifference and
@@ -465,7 +481,7 @@ proc main*() =
         if result:
           doAssert "largest" in f.mapWindow.foldLayerLine(fkDifference),
             f.mapWindow.foldLayerLine(fkDifference)
-      step("Fold difference ticked", tickDifference, differenceCounted)
+      step("Fold difference ticked", startTap, differenceCounted)
       step("the popover closed again", closePopover, proc (f: FrameInfo): bool =
         wait > 4 and f.markOf("map.fold").size.x == 0)
       proc differenceDrawn(f: FrameInfo): bool =
@@ -510,9 +526,8 @@ proc main*() =
       step("hover on the difference", hoverDifference, differenceHovered)
       step("the popover once more", openLayers, proc (f: FrameInfo): bool =
         f.popoverOpen("map.fold", "the popover once more"))
-      proc tickPreplot(f: FrameInfo) = f.aim("map.fold", true)
-      step("Pre-plot fold ticked again", tickPreplot, proc (f: FrameInfo): bool =
-        let released = f.tapSeen("map.fold")
+      step("Pre-plot fold ticked again", startTap, proc (f: FrameInfo): bool =
+        let released = f.tapSeen("map.fold", true)
         let m = f.core.settings.map
         let back = m.foldLayer and not m.foldActual and not m.foldDifference and
           f.mapWindow.foldStatus == fmReady and f.mapWindow.foldResult.kind == fkPreplot and
@@ -535,13 +550,11 @@ proc main*() =
         f.typeWhenFocused("map.fold offsets", "0, 1000, 2000", box))
       step("edges entered", enter, proc (f: FrameInfo): bool =
         f.core.settings.map.foldOffsets == "0, 1000, 2000")
-      step("the choice of class", proc (f: FrameInfo) =
-        f.aim("map.fold offsets pick"), proc (f: FrameInfo): bool =
+      step("the choice of class", startTap, proc (f: FrameInfo): bool =
         let released = f.tapSeen("map.fold offsets pick")
         pressDid("the choice of class", released,
           f.markOf("map.fold offsets pick 2").size.x > 0))
-      step("the second class picked", proc (f: FrameInfo) =
-        f.aim("map.fold offsets pick 2"), proc (f: FrameInfo): bool =
+      step("the second class picked", startTap, proc (f: FrameInfo): bool =
         let released = f.tapSeen("map.fold offsets pick 2")
         let r = f.mapWindow.foldResult
         let picked = f.core.settings.map.foldOffsetClass == 2 and
@@ -597,13 +610,11 @@ proc main*() =
       step("sectors entered", enter, proc (f: FrameInfo): bool =
         f.core.settings.map.foldSectors == 8 and
         f.markOf("map.fold sectors pick").size.x > 0)
-      step("the choice of sector", proc (f: FrameInfo) =
-        f.aim("map.fold sectors pick"), proc (f: FrameInfo): bool =
+      step("the choice of sector", startTap, proc (f: FrameInfo): bool =
         let released = f.tapSeen("map.fold sectors pick")
         pressDid("the choice of sector", released,
           f.markOf("map.fold sectors pick 2").size.x > 0))
-      step("the second sector picked", proc (f: FrameInfo) =
-        f.aim("map.fold sectors pick 2"), proc (f: FrameInfo): bool =
+      step("the second sector picked", startTap, proc (f: FrameInfo): bool =
         let released = f.tapSeen("map.fold sectors pick 2")
         let r = f.mapWindow.foldResult
         let m = f.core.settings.map

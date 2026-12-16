@@ -528,7 +528,9 @@ proc placePopover(at: ImVec2_c; width: float32) =
     y: max(igGetFrameHeight() * 4, vp.WorkPos.y + vp.WorkSize.y - at.y - 8)), nil, nil)
 
 proc layersWidth(layers: openArray[MapLayerView]; words: openArray[string]): float32 =
-  ## The widest line of the Layers popover.
+  # Reserve the scrollbar too. Fold totals can make the popover scroll during
+  # a click, when spilling into a separate window would lose the press.
+  let style = igGetStyle()
   var lines = @[$mgPreplot & ": the survey files", TemplateLabel,
     $mgUnderlays & ": GeoTIFF files under the map",
     "Shots in the folder: 10000 of 10000 sources have a file",
@@ -538,7 +540,7 @@ proc layersWidth(layers: openArray[MapLayerView]; words: openArray[string]): flo
     "Pre-plot fold: max fold 99999", "Bin along the receiver lines:  natural  US survey ft"]
   for l in layers: lines.add l.name & "  (" & $l.points & ")"
   max(widest(lines), min(widest(words), NoiseWrapEm * igGetFontSize())) +
-    igGetStyle().IndentSpacing + scaleWidth() + igGetStyle().ItemSpacing.x
+    style.IndentSpacing + scaleWidth() + style.ItemSpacing.x + style.ScrollbarSize
 
 proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView];
     hits: array[MapFilter, FilterHits]; rulerOn: bool; t: Theme; folds: var FoldUi;
