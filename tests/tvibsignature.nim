@@ -16,10 +16,12 @@
 ## failed; with every sweep read as sweep 5, the check "sweep 5 mean
 ## phase against sweep 1" failed (12.0 against 12.0); with the GF and B roles
 ## swapped, it failed too (12.0 against 10.0, the baseplate's, not the force's).
+## The old conversion reported `-9223372036854775808 lb` for NaN.
+## Removing the weight check lets NaN through to the formatter.
 
-import std/[math, os, strutils]
+import std/[assertions, math, os, strutils]
 import parseSEG
-import viewSEG/core/[analysis, vibanalysis]
+import viewSEG/core/[analysis, signatures, vibanalysis]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -54,6 +56,21 @@ proc sweepOf(f: var SeismicFile; s: int): Sweep =
   doAssert seen.len == 5, "signals " & $seen
 
 proc main*() =
+  block header_weights:
+    for weight in [NaN, Inf, NegInf]:
+      let baseplate = signatureForceNote(SignatureFacts(kind: sgVib,
+        masses: (weight, 3600.0, 6000.0)))
+      doAssert "baseplate unavailable, reaction mass 3600 lb" in baseplate, baseplate
+      let reaction = signatureForceNote(SignatureFacts(kind: sgVib,
+        masses: (1800.0, weight, 6000.0)))
+      doAssert "baseplate 1800 lb, reaction mass unavailable" in reaction, reaction
+    let finite = signatureForceNote(SignatureFacts(kind: sgVib,
+      masses: (1800.5, 3600.25, 6000.0)))
+    doAssert "baseplate 1801 lb, reaction mass 3600 lb" in finite, finite
+    let large = signatureForceNote(SignatureFacts(kind: sgVib,
+      masses: (9223372036854775808.0, 3600.0, 6000.0)))
+    doAssert "baseplate 9223372036854775808 lb" in large, large
+
   let path = root / "samples" / "vib" / "vib_signature.sgd"
   doAssert fileExists(path), "missing " & path.relativePath(root)
   var f = openSeismic(path, keys = true)

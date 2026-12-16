@@ -404,6 +404,8 @@ share one value (same unit, same curve).
   in the accelerometer sensitivities alone is told in the same way, as sensitivities. Sweeps whose
   vibrator is not known are listed and not compared. It is a finding only: nothing is corrected
   or rescaled.
+- **The force note.** The ground-force analysis describes the baseplate and reaction-mass
+  weights in pounds, using “unavailable” for any weight without a finite value.
 - **A typed 100 % force** keeps the unit it was typed in (counts, pound-counts or newtons) and
   belongs to its window. It is converted only from the file's own unit (counts for a `.dat`,
   pound-counts for a `.vib`) to newtons when a scale is given. A value in pound-counts belongs to
