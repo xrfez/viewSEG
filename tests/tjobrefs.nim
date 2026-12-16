@@ -41,6 +41,8 @@
 ## same: `write_owner_dropped` holds it at "writing", drops the owner's sink and lets the
 ## job end. Seen to fail: the pin removed, "the state did not hold the write's sink while
 ## it wrote"; on the maker as it was (given the sink's `ref`), "the write holds its sink".
+## The phase hook holds only the selected kind of job. Without the phase filter,
+## `batch_replaced` fails with "the phase hook held an unrelated job".
 ## The phase hold waits on the gate alone. Seen to fail: that wait removed, `batch_replaced`
 ## ("the running output batch was not asked to stop"): the job had ended before cancel.
 ## The window's five notes (the list, the
@@ -589,13 +591,29 @@ func pinProblems(files: openArray[(string, string)]): seq[string] =
       result.add file & ": `" & name & "`, a pinned sink, is not `{.acyclic.}` on its " &
         "object type (`XObj {.acyclic.} = object`)"
 
+type
+  HeldJob = enum
+    hjBlocker, hjVibratorList, hjBatch, hjVibratorQc, hjShotImport, hjShotAsk, hjWrite
+
+# The hook reports the phase text. Each job kind is held at this fixture's first phase.
+const FirstPhase = [
+  hjBlocker: "hold",
+  hjVibratorList: ListingPhase,
+  hjBatch: "file 1 of 1: gone.sgy",
+  hjVibratorQc: "judging 1 file",
+  hjShotImport: "reading",
+  hjShotAsk: "comparing the shot log with the shot table",
+  hjWrite: "writing"
+]
+
 var
   gate: Gate
   arm: Atomic[bool]
+  heldJob: Atomic[HeldJob]
   seen: Atomic[int]
 
 proc holdPhase(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
-  if back or phase.len == 0 or not arm.load: return
+  if back or not arm.load or phase != FirstPhase[heldJob.load]: return
   arm.store(false)
   seen.store(seen.load + 1)
   while not gate.isOpen:
@@ -609,15 +627,16 @@ proc holdWork(): JobWork =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase("hold")
 
-proc armHook() =
+proc armHook(kind: HeldJob) =
   gate.close()
   seen.store(0)
+  heldJob.store(kind)
   arm.store(true)
   setJobHook(holdPhase)
 
 proc holdLane(jobs: Jobs) =
   ## Holds the background lane with a job of the test: what is queued behind it waits.
-  armHook()
+  armHook(hjBlocker)
   discard jobs.submit(JobSpec(title: "hold", lane: jlBackground), holdWork())
   doAssert waitUntil(seen.load == 1), "the background lane was not held"
 
@@ -810,7 +829,7 @@ proc main*() =
     # the window's listing (`submitList`): a new choice replaces its sink while it runs
     var st = openState(config)
     defer: finish(st)
-    armHook()
+    armHook(hjVibratorList)
     var sink = FolderListSink()
     let job = st.jobs.submit(folderListSpec(choice), folderListWork(choice, addr sink[]))
     st.holdRef(job, sink)
@@ -835,7 +854,10 @@ proc main*() =
     createDir(source)
     let ask = BatchAsk(root: source, destRoot: root / "written",
       items: @[BatchItem(source: source / "gone.sgy", relative: "gone.sgy")])
-    armHook()
+    armHook(hjBatch)
+    let other = st.jobs.submit(JobSpec(title: "hold", lane: jlInteractive), holdWork())
+    doAssert waitUntil(st.jobs.ended(other) or seen.load == 1) and st.jobs.ended(other),
+      "the phase hook held an unrelated job"
     var sink = BatchSink()
     let job = st.jobs.submit(outputBatchSpec(ask),
       outputBatchWork(ask, st.recordsAccess, @[], addr sink[]))
@@ -883,7 +905,7 @@ proc main*() =
   block qc_replaced:
     var st = openState(config)
     defer: finish(st)
-    armHook()
+    armHook(hjVibratorQc)
     let files = @[FolderListed(path: missing)]
     var first = st.judgeFiles(VibQcConfig(), files, FolderChoice())
     let job = st.folderRun(frVibrator).job
@@ -903,7 +925,7 @@ proc main*() =
     defer: finish(st)
     privateAccess(typeof(st.vibProfileOverlay))
     st.vibProfileOverlay.on = true
-    armHook()
+    armHook(hjVibratorList)
     st.apply Command(kind: ckRunVibratorQc, vibFolder: root)
     let job = st.folderRun(frVibrator).listJob
     doAssert job != NoJob, "the agent's run did not list"
@@ -924,7 +946,7 @@ proc main*() =
     var st = openState(config)
     defer: finish(st)
     privateAccess(typeof(st.shotWork[0]))
-    armHook()
+    armHook(hjShotImport)
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
     doAssert waitUntil(seen.load == 1), "the import command did not reach reading"
     var first = st.shotWork[0].sink
@@ -984,7 +1006,7 @@ proc main*() =
     doAssert st.shotWork.len == 1, "the import was not submitted"
     let read = st.shotWork[0].job
     doAssert waitUntil(st.jobs.ended(read)), "the import did not end"
-    armHook()
+    armHook(hjShotAsk)
     doAssert waitUntil((discard st.drainInbox(); seen.load == 1)),
       "the ask did not reach its phase"
     privateAccess(ShotImport)
@@ -1014,7 +1036,7 @@ proc main*() =
     var f = openSeismic(Shots, keys = true)
     defer: f.close()
     let dest = root / "written.sgy"
-    armHook()
+    armHook(hjWrite)
     var sink = OutputSink()
     let wrote = outputWork(addr f, Shots, dest, OutputOptions(), FileEdits(), @[Shots],
       addr sink[])
