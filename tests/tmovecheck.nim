@@ -60,6 +60,16 @@
 ## proc alpha() = echo b.left / proc alpha() = echo c.left.
 ## With nameless removals printed by name, `nameless_removals_show_code`
 ## failed with two identical `removed  (one.nim)` diagnostics.
+## With `except` ignored, `drift_import_except_the_operator_fails` passed with
+## no drift. With only the first parameter read, `drift_operator_on_ref_and_second_parameter`
+## reported nothing. With a bracket group read as a bare prefix,
+## `drift_bracket_group_import_reaches` reported "which it does not import".
+## With only the first `import` statement read, `drift_second_import_statement_reaches` did the
+## same. With every word after the statement read as a module,
+## `drift_code_word_is_not_an_import` passed with no drift. With the split's
+## destinations not compared, `drift_split_destination_needs_import` found no drift.
+## With the arrival's name printed, `nameless_arrival_shows_code` printed
+## "differs from  (a.nim)".
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -694,6 +704,64 @@ proc main*() =
     doAssert got.removed.len == 0, got.removed.join("\n")
     doAssert "c.compareA" in readFile(repo / "new.nim")
     doAssert "comparea" notin readFile(repo / "new.nim")
+
+  block drift_import_except_the_operator_fails:
+    for spelling in ["import defs except `==`", "import defs except ==, hash"]:
+      let repo = driftRepo(spelling & "\nproc alpha(u: Unit) =\n  discard u == u\n")
+      let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+      doAssert got.drift.len == 1, spelling & ": " & got.drift.join("\n")
+      doAssert "except ==" in got.drift[0], got.drift[0]
+    let other = driftRepo("import defs except hash\nproc alpha(u: Unit) =\n  discard u == u\n")
+    doAssert checkMove(other, "HEAD", "", "file old.nim -> new.nim\n", other).drift.len == 0
+
+  block drift_operator_on_ref_and_second_parameter:
+    for header in ["type Unit = ref object\n  n: int\nproc `==`*(a, b: ref Unit): bool =\n  true\n",
+        "type Unit = object\n  n: int\nproc `==`*(a: int, b: Unit): bool =\n  true\n"]:
+      let repo = driftRepo("proc alpha(u: Unit) =\n  discard u == u\n")
+      writeFile(repo / "defs.nim", header)
+      let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+      doAssert got.drift.len == 1, header & got.drift.join("\n")
+
+  block drift_bracket_group_import_reaches:
+    let repo = driftRepo("import std/[strutils, os], ./[defs, other]\n" &
+      "proc alpha(u: Unit) =\n  discard u == u\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert got.drift.len == 0, got.drift.join("\n")
+    let nested = driftRepo("import std/os,\n  strutils,\n  defs # the types\n" &
+      "proc alpha(u: Unit) =\n  discard u == u\n")
+    doAssert checkMove(nested, "HEAD", "", "file old.nim -> new.nim\n", nested).drift.len == 0
+    let deep = driftRepo("import sub/[strutils, defs]\nproc alpha(u: Unit) =\n  discard u == u\n")
+    createDir(deep / "sub")
+    moveFile(deep / "defs.nim", deep / "sub" / "defs.nim")
+    doAssert checkMove(deep, "HEAD", "", "file old.nim -> new.nim\n", deep).drift.len == 0
+    let wrong = driftRepo("import std/[strutils, os]\nproc alpha(u: Unit) =\n  discard u == u\n")
+    doAssert checkMove(wrong, "HEAD", "", "file old.nim -> new.nim\n", wrong).drift.len == 1
+
+  block drift_second_import_statement_reaches:
+    let repo = driftRepo("import std/os\nimport defs\nproc alpha(u: Unit) =\n" &
+      "  discard u == u\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert got.drift.len == 0, got.drift.join("\n")
+
+  block drift_code_word_is_not_an_import:
+    let repo = driftRepo("import std/os\nproc alpha(u: Unit, defs: int) =\n" &
+      "  discard u == u\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert got.drift.len == 1, got.drift.join("\n")
+
+  block drift_split_destination_needs_import:
+    let one = "type Unit = object\n  n: int\nproc `==`*(a, b: Unit): bool =\n  a.n == b.n\n" &
+      "proc alpha(u: Unit) =\n  discard u == u\n"
+    let a = "type Unit = object\n  n: int\nproc `==`*(a, b: Unit): bool =\n  a.n == b.n\n"
+    let splitMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\n"
+    let bare = filesRepo({"one.nim": one},
+      {"one.nim": "", "a.nim": a, "b.nim": "proc alpha(u: Unit) =\n  discard u == u\n"})
+    let got = checkMove(bare, "HEAD", "", splitMap, bare)
+    doAssert got.drift.len == 1, got.drift.join("\n")
+    doAssert "b.nim" in got.drift[0] and "a.nim" in got.drift[0], got.drift[0]
+    let joined = filesRepo({"one.nim": one}, {"one.nim": "", "a.nim": a,
+      "b.nim": "import a\nproc alpha(u: Unit) =\n  discard u == u\n"})
+    doAssert checkMove(joined, "HEAD", "", splitMap, joined).drift.len == 0
 
   block split_into_two_destinations_passes:
     let repo = filesRepo(

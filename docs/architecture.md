@@ -308,6 +308,15 @@ Every item removed from a source has one unchanged arrival among that source's
 destinations, or is named. For an item without a name, `removed` shows its first
 code line, source file and line number.
 
+The checker also reports drift: a new file that mentions a type whose `==`, `<`, `<=`,
+`$`, `cmp` or `hash` is defined in a module the file does not reach. An operator counts
+for every type in its parameter list (`ref Unit`, a second parameter). A file reaches a
+module through `import` or `export` (comma lists, `lib/[a, b]` groups, any number of
+statements, re-exports), but not through `from m import x`, and not for an operator the
+statement leaves out with `import m except ==`. A split is checked the same way: a
+destination that mentions a type must reach the module that defines its operator, even
+when that module is another destination.
+
 - The move comparison looks for arrivals among additions to a destination.
   The checker also reports a change to an existing destination entry's
   governing section keyword when the entry's text is identical.

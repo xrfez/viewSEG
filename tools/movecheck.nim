@@ -36,6 +36,12 @@
 ## - A pair whose keyword and body both changed shows the keyword only.
 ## - An identical pair with a changed keyword is counted under moved.
 ## - A surplus copy is printed only, under `surplus copy of`.
+## - Drift (check d): a destination that mentions a type must reach, through
+##   `import` or `export` (lists, `lib/[a, b]` groups, any number of statements,
+##   re-exports), every module that defines `==`, `<`, `<=`, `$`, `cmp` or `hash`
+##   for it. A type anywhere in the operator's parameters counts. `except`
+##   removes the named operator from what a statement reaches. A split's
+##   destinations are checked against each other the same way.
 ##
 ## Paths are normalised before grouping. Each source and destination is
 ## checked once, even when several `file` lines split or combine files.
@@ -1211,89 +1217,137 @@ proc underRoot(root, repo, path: string): string =
   else:
     result = cleanRel(path)
 
-proc firstParamType(text: string): string =
+const paramNoise = ["var", "lent", "sink", "owned", "out", "ref", "ptr", "seq", "array",
+  "set", "openArray", "varargs", "static", "typedesc", "tuple", "distinct", "object"]
+
+proc paramTypes(text: string): seq[string] =
+  ## The type names in the parameter list of a routine, in order: every
+  ## identifier of a parameter's type, so `ref Unit` and a second parameter
+  ## count, and a modifier or a container word does not.
+  result = @[]
   let eq = findBodyEq(text)
   let sig = if eq >= 0: text[0 ..< eq] else: text
-  let open = sig.find('(')
-  if open < 0:
+  var i = sig.find('(')
+  if i < 0:
     return
-  var i = open + 1
-  while i < sig.len and sig[i] != ')' and sig[i] != ':':
-    inc i
-  if i >= sig.len or sig[i] != ':':
-    return
-  inc i
-  skipSpace(sig, i)
-  while true:
-    let save = i
-    let word = readIdent(sig, i)
-    if word in ["var", "lent", "sink", "owned", "out"]:
-      skipSpace(sig, i)
+  var depth = 0
+  var inType = false
+  while i < sig.len:
+    let ch = sig[i]
+    if ch in {'(', '['}:
+      inc depth
+      inc i
+    elif ch in {')', ']'}:
+      dec depth
+      inc i
+      if depth <= 0:
+        break
+    elif depth == 1 and ch == ':':
+      inType = true
+      inc i
+    elif depth == 1 and ch in {',', ';', '='}:
+      inType = false
+      inc i
+    elif inType and (isIdentStart(ch) or ch == '`'):
+      let word = readIdent(sig, i)
+      if word.len == 0:
+        inc i
+      elif word notin paramNoise and word notin result:
+        result.add word
     else:
-      i = save
-      break
-  result = readIdent(sig, i)
+      inc i
 
-proc specsOf(kind, text: string): seq[string] =
+type Spec = object
+  ## One module a statement names, and the names it keeps out with `except`.
+  name: string
+  blocked: seq[string] ## normalised
+
+proc statementBodies(kind, text: string): seq[string] =
+  ## The text after `kind` of each statement that starts a line (indented or
+  ## not), comments dropped, continuation lines joined with a space.
   result = @[]
   let lines = text.splitLines
-  var start = -1
-  for n, line in lines:
-    let s = line.strip
-    if s == kind or s.startsWith(kind & " ") or s.startsWith(kind & "\t"):
-      start = n
-      break
-  if start < 0:
-    return
-  var body = lines[start]
-  for n in start + 1 ..< lines.len:
-    body.add '\n'
-    body.add lines[n]
-  var i = 0
-  discard readIdent(body, i)
-  while i < body.len:
-    while i < body.len and body[i] in {' ', '\t', '\n', '\r', ','}:
-      inc i
-    if i >= body.len:
-      break
-    if body[i] == '#':
-      while i < body.len and body[i] != '\n':
-        inc i
-      continue
-    if body[i] == '{':
-      skipBrace(body, i)
-      continue
-    if body[i] != '`' and body[i] != '.' and not isIdentStart(body[i]):
-      inc i
-      continue
-    let specStart = i
-    if body[i] == '`':
-      let close = body.find('`', i + 1)
-      if close < 0:
-        break
-      i = close + 1
-    else:
-      inc i
-      while i < body.len and (isIdentChar(body[i]) or body[i] in {'/', '.', '\\'}):
-        inc i
-    if i == specStart:
-      continue
-    result.add body[specStart ..< i]
-    skipSpace(body, i)
-    let save = i
-    let word = readIdent(body, i)
-    if word == "as":
-      discard readIdent(body, i)
-    elif word == "except":
+  var n = 0
+  while n < lines.len:
+    let s = lines[n].strip
+    if s.startsWith(kind) and s.len > kind.len and s[kind.len] in {' ', '\t'}:
+      var body = ""
       var depth = 0
-      while i < body.len and body[i] != '\n' and not (body[i] == ',' and depth == 0):
-        if body[i] == '(':
-          inc depth
-        elif body[i] == ')' and depth > 0:
-          dec depth
-        inc i
+      var more = true
+      while more and n < lines.len:
+        var line = lines[n].strip
+        if n > 0 and body.len > 0 and line.startsWith("#"):
+          line = ""
+        let hash = line.find('#')
+        if hash >= 0:
+          line = line[0 ..< hash].strip
+        body.add ' '
+        body.add (if body.len == 1: line[kind.len .. ^1] else: line)
+        for ch in line:
+          if ch == '[':
+            inc depth
+          elif ch == ']':
+            dec depth
+        more = depth > 0 or line.endsWith(",")
+        inc n
+      result.add body
     else:
-      i = save
+      inc n
+
+proc readPath(body: string, i: var int): string =
+  skipSpace(body, i)
+  let start = i
+  if i < body.len and body[i] == '`':
+    let close = body.find('`', i + 1)
+    if close >= 0:
+      i = close + 1
+  else:
+    while i < body.len and (isIdentChar(body[i]) or body[i] in {'/', '.', '\\'}):
+      inc i
+  result = body[start ..< i]
+
+proc specsOf(kind, text: string): seq[Spec] =
+  ## The modules named by every `kind` statement of `text` (`import` or
+  ## `export`): comma lists, `lib/[a, b]` groups, `as` and `except`.
+  result = @[]
+  for body in statementBodies(kind, text):
+    var i = 0
+    var first = result.len
+    while i < body.len:
+      while i < body.len and body[i] in {' ', ',', '\t'}:
+        inc i
+      if i >= body.len:
+        break
+      let path = readPath(body, i)
+      if path.len == 0:
+        inc i
+      elif i < body.len and body[i] == '[' and path.endsWith("/"):
+        let close = body.find(']', i)
+        let stop = if close < 0: body.len else: close
+        for member in body[i + 1 ..< stop].split(','):
+          let name = member.strip.split(' ')[0]
+          if name.len > 0:
+            result.add Spec(name: path & name)
+        i = stop + 1
+      else:
+        result.add Spec(name: path)
+      skipSpace(body, i)
+      let save = i
+      let word = readIdent(body, i)
+      if word == "as":
+        discard readIdent(body, i)
+      elif word == "except":
+        var blocked: seq[string] = @[]
+        for part in body[i .. ^1].split({',', ' '}):
+          let name = part.strip(chars = {' ', '`'})
+          if name.len > 0:
+            blocked.add normIdent(name)
+        for k in first ..< result.len:
+          result[k].blocked = blocked
+        i = body.len
+      else:
+        i = save
+      first = result.len
 
 proc resolveSpec(fromRel, spec: string, known: HashSet[string]): string =
   var spec = spec.replace('\\', '/')
@@ -1322,33 +1376,44 @@ proc mentionsType(text, typeName: string): bool =
     if normIdent(id) == key:
       return true
 
-proc reachedModules(newRel, newText: string, known: HashSet[string],
-    exportOf: Table[string, seq[string]]): HashSet[string] =
+type Edge = object
+  ## A module that another one exports, and the names its `export` keeps out.
+  id: string
+  blocked: seq[string]
+
+proc narrow(a, b: HashSet[string]): HashSet[string] =
+  ## The names in both sets.
   result = initHashSet[string]()
+  for name in a:
+    if name in b:
+      result.incl name
+
+proc reachedModules(newRel, newText: string, known: HashSet[string],
+    exportOf: Table[string, seq[Edge]]): Table[string, HashSet[string]] =
+  ## Every module whose names `newText` sees. The value holds the names that
+  ## every path to the module keeps out (`import m except op`); empty means all.
+  result = initTable[string, HashSet[string]]()
   let own = moduleId(newRel)
   if own in known:
-    result.incl own
-  var stack: seq[string] = @[]
+    result[own] = initHashSet[string]()
+  var stack: seq[(string, HashSet[string])] = @[]
   for kind in ["import", "export"]:
     for spec in specsOf(kind, newText):
-      let id = resolveSpec(newRel, spec, known)
+      let id = resolveSpec(newRel, spec.name, known)
       if id.len > 0:
-        stack.add id
-  var seen: HashSet[string]
+        stack.add (id, spec.blocked.toHashSet)
   while stack.len > 0:
-    let cur = stack.pop
-    if cur in seen:
-      continue
-    seen.incl cur
-    result.incl cur
-    if cur in exportOf:
-      for exp in exportOf[cur]:
-        if exp notin seen:
-          stack.add exp
+    let (cur, blocked) = stack.pop
+    let before = result.getOrDefault(cur)
+    let now = if cur in result: narrow(before, blocked) else: blocked
+    if cur notin result or now.len < before.len:
+      result[cur] = now
+      for edge in exportOf.getOrDefault(cur):
+        stack.add (edge.id, now + edge.blocked.toHashSet)
 
 type SrcMod = object
   rel: string
-  exports: seq[string]
+  exports: seq[Spec]
   ops: seq[tuple[op, typeName: string]]
 
 proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: MapFile,
@@ -1365,26 +1430,24 @@ proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: 
   for rel in listNim(repo, headRev, root):
     known.incl moduleId(rel)
     let text = readNim(repo, headRev, root, rel)
-    var exports: seq[string] = @[]
+    var exports: seq[Spec] = @[]
     var ops: seq[tuple[op, typeName: string]] = @[]
     for it in splitItems(text):
       if it.kind == "export":
-        for spec in specsOf("export", it.text):
-          exports.add spec
+        exports.add specsOf("export", it.text)
       elif it.kind in routineKinds and normIdent(it.name) in driftOps:
-        let ty = firstParamType(it.text)
-        if ty.len > 0:
+        for ty in paramTypes(it.text):
           ops.add (it.name, ty)
     mods.add SrcMod(rel: rel, exports: exports, ops: ops)
-  var exportOf: Table[string, seq[string]]
+  var exportOf: Table[string, seq[Edge]]
   for m in mods:
     let id = moduleId(m.rel)
-    var ids: seq[string] = @[]
+    var edges: seq[Edge] = @[]
     for spec in m.exports:
-      let got = resolveSpec(m.rel, spec, known)
+      let got = resolveSpec(m.rel, spec.name, known)
       if got.len > 0 and got != id:
-        ids.add got
-    exportOf[id] = ids
+        edges.add Edge(id: got, blocked: spec.blocked)
+    exportOf[id] = edges
   var moved: Table[string, string]
   for ad in added:
     if ad.path notin moved:
@@ -1405,14 +1468,16 @@ proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: 
           continue
         if not mentionsType(moved[pair.newPath], op.typeName):
           continue
-        if id in reached:
+        if id in reached and normIdent(op.op) notin reached[id]:
           continue
         let key = pair.newPath & "\0" & normIdent(op.typeName) & "\0" & id
         if key in reported:
           continue
         reported.incl key
+        let how = if id in reached: ", which it imports except " & op.op
+          else: ", which it does not import"
         report.drift.add "drift: " & pair.newPath & " mentions " & op.typeName &
-          ", whose " & op.op & " is defined in " & m.rel & ", which it does not import"
+          ", whose " & op.op & " is defined in " & m.rel & how
 
 proc cmdCheck(baseRev, headRev, srcDir, mapPath: string) =
   if not fileExists(mapPath):
