@@ -27,8 +27,8 @@
 ## leaves a dangling entry in the first. A worker therefore calls
 ## `clearCycleRoots` after making what it hands over and before handing it
 ## over (the open job does, before it posts its file), and the job runners
-## call it after every job. The UI thread closes the files itself, so a
-## file's objects are never released on a worker.
+## call it after every job. The UI thread also clears its cycle roots before
+## handing a file to the closer, whose worker thread releases it.
 
 type
   ThreadRole* = enum
