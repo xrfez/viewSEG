@@ -88,10 +88,15 @@ proc kept(st: AppState; names: int): bool =
 
 proc dialogFiles(st: AppState; extra: varargs[string]): seq[JoinFile] =
   ## What the Import survey window sends: every loaded survey file ticked but the O file the
-  ## program made (it is listed without a box), then the files added.
+  ## program made (it is listed without a box), then the files added. A loaded X file is
+  ## unticked when an X is added: two relation files in one import are refused.
+  var addsX = false
+  for e in extra:
+    if e.splitFile.ext.toLowerAscii == ".x": addsX = true
   for i in 0 ..< st.survey.layers.len:
     template l: untyped = st.survey.layers[i]
-    if l.origin == loSurveyFile and not st.isMadePath(l.path):
+    if l.origin == loSurveyFile and not st.isMadePath(l.path) and
+        not (addsX and l.path.splitFile.ext.toLowerAscii == ".x"):
       result.add JoinFile(path: l.path, kind: jkSps)
   for e in extra: result.add JoinFile(path: e, kind: jkSps)
 
@@ -169,7 +174,15 @@ proc main*() =
       st.importAll(sps(one.s, one.r, one.x))
       doAssert st.settle(st.kept(4) and st.layerWith(true))
       doAssert copies(job) == @["one.ops", "one.r", "one.s", "one.x"], $copies(job)
-      # as the Import survey window does it: the loaded files ticked, the new X added
+      # both X files ticked: refused with D611's sentence, nothing is taken in
+      let refused = st.times("both hold relations")
+      st.apply Command(kind: ckJoin, joinFile: NoSession,
+        joinFiles: sps(one.s, one.r, one.x) & sps(two.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.times("Name one relation file: one.x and two.x both hold relations") ==
+        refused + 1, "the two-X import was not refused"
+      doAssert copies(job) == @["one.ops", "one.r", "one.s", "one.x"], $copies(job)
+      # as the Import survey window does it after the refusal: the old X unticked, the new added
       st.importAll(st.dialogFiles(two.x))
       doAssert st.settle(st.kept(4) and
         copies(job) == @["one.r", "one.s", "two.ops", "two.x"]),
