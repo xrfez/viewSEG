@@ -1,0 +1,2 @@
+# std/times' per-thread utcInstance is never freed; suppress only its constructor allocation.
+leak:newTimezone
