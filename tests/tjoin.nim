@@ -52,10 +52,14 @@
 ## taken when none was confirmed, `distancesSayTheirUnit` found the distance
 ## without "ftUS".
 ## Using Jobs to cancel the ordered import reader left the import running.
+## Without the request's relation-file check, two X files start an import.
+## Without the project request check, Update starts a job and reopening a
+## legacy interrupted import fails to restore the survey that was already kept.
 
-import std/[math, os, sequtils, strutils, tables, times]
+import std/[assertions, importutils, json, math, os, sequtils, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[filesystem, state]
+import viewSEG/core/[filesystem, projectnif, state]
+from viewSEG/remote/tools import Frontend, runCommand
 import viewSEG/view/maplayers
 import utils/[fixtures, steps, waiting]
 
@@ -169,6 +173,81 @@ proc main*() =
       doAssert "No seismic file is open, so no trace was matched" in st.words, st.words
       doAssert st.words.startsWith("On the map: " & $Shots & " source points"), st.words
       echo "tjoin: no file open: ", st.words
+
+  block twoRelationFiles:
+    withFixtures fx:
+      let survey = fx.surveySps()
+      let (a, b) = (fx.dir / "a.x", fx.dir / "b.x")
+      copyFile(survey.x, a)
+      copyFile(survey.x, b)
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckLoadSurvey, paths: @[survey.r])
+      doAssert st.settle(st.surveyFiles == 1 and st.jobs.active.len == 0)
+      st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      let before = st.log.len
+      var applied = false
+      let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "joinFiles": [
+        {"path": survey.s, "kind": "SPS"}, {"path": a, "kind": "SPS"},
+        {"path": b, "kind": "SPS"}]}), applied)
+      doAssert not st.importing, "two X files started an import"
+      doAssert st.jobs.active.len == 0, "two X files started a job"
+      doAssert st.surveyFiles == 1 and st.survey.findFile(survey.r) >= 0
+      doAssert applied and parseJson(answer)["isError"].getBool, answer
+      doAssert st.log.len == before + 1 and
+        st.log[before].text == "Name one relation file: a.x and b.x both hold relations"
+      let o = fx.dir / "gathers.ops"
+      copyFile(survey.x, o)
+      st.apply Command(kind: ckJoin, joinFiles: sps(a, o))
+      doAssert st.settle(st.joinReport.serial > 0 and not st.importing)
+      doAssert st.survey.findFile(a) >= 0 and st.survey.findFile(o) >= 0,
+        "one X file and one O file were not imported together"
+
+  block projectRelationRequests:
+    withFixtures fx:
+      let survey = fx.surveySps()
+      let config = fx.dir / "config"
+      let folder = fx.dir / "Project"
+      let (a, b) = (folder / "a.x", folder / "b.x")
+      let refusal = "Name one relation file: a.x and b.x both hold relations"
+      var doc = ProjectDoc()
+      block update:
+        privateAccess(AppState)
+        privateAccess(ProjectState)
+        var st = initAppState()
+        defer: st.shutdown()
+        st.rememberFilesIn(config)
+        st.apply Command(kind: ckNewProject, projectPath: folder)
+        doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+        st.apply Command(kind: ckJoin, joinFiles: sps(survey.s, survey.r))
+        doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+        doc = st.project.doc
+        let layers = st.surveyFiles
+        # Both originals were found again under X names.
+        st.project.originals = @[OriginalLook(path: a, state: osChanged),
+          OriginalLook(path: b, state: osChanged)]
+        st.apply Command(kind: ckUpdateSurvey)
+        doAssert st.jobs.active.len == 0, "Update started a job for two X files"
+        doAssert st.project.doc.survey == doc.survey and st.surveyFiles == layers
+        doAssert st.log.countIt(it.text == refusal) == 1, "Update did not refuse two X files once"
+        copyFile(survey.s, a)
+        st.project.originals[1].state = osAsCopied
+        st.apply Command(kind: ckUpdateSurvey)
+        doAssert st.jobs.active.len > 0, "Update counted an unchanged original"
+        doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+        doc = st.project.doc
+      block resume:
+        doc.importing = @[ImportFile(original: ProjectPath(absolute: a)),
+          ImportFile(original: ProjectPath(absolute: b))]
+        writeFile(folder / ProjectFileName, projectDocument(doc))
+        var st = initAppState()
+        defer: st.shutdown()
+        st.rememberFilesIn(config)
+        st.apply Command(kind: ckOpenProject, projectPath: folder)
+        doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+        doAssert st.log.countIt(it.text == refusal) == 1, "resume did not refuse two X files once"
+        doAssert st.project.survey == srLoaded and st.surveyFiles == 2 and
+          st.project.doc.survey == doc.survey, "resuming two X files changed the kept survey"
 
   block stationsJoined:
     withFixtures fx:

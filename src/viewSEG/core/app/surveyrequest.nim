@@ -1,11 +1,12 @@
 ## Inputs to survey reading. A file keeps its own column choices, even when several
 ## files are read together. Placement uses the chosen source system after parsing.
 
-import std/options
+import std/[options, os, strutils]
 from parseSEG import ColumnProblem, SpsFile, SpsOptions, SpsPointColumns, SpsReadAs,
-  SpsRelationColumns, SpsRevision, check, spsAuto, sraLetter
+  SpsRelationColumns, SpsRevision, check, rdSource, relationDomainOf, spsAuto, sraLetter,
+  sraReceivers, sraRelation, sraSources
 from ../crsdef import SourceCrs
-from ../filekinds import FileKind, fkSps
+from ../filekinds import FileKind, fkSps, fkSpsRelation, spsByName
 from ../survey import SurveyContent
 
 type
@@ -67,6 +68,27 @@ func initSurveyRequest*(files: sink seq[SurveyFileSpec]): SurveyRequest {.inline
 func files*(request: SurveyRequest): lent seq[SurveyFileSpec] {.inline.} =
   ## The inputs, including any repeated paths.
   request.files
+
+func namesXRecords(spec: SurveyFileSpec): bool =
+  result = false
+  if spec.kind == fkSps and relationDomainOf(spec.path) == rdSource:
+    case spec.options.readAs
+    of sraLetter: result = spsByName(spec.path) == fkSpsRelation
+    of sraRelation: result = spec.path.splitFile.ext.toLowerAscii != ".o"
+    of sraReceivers, sraSources: discard
+
+func relationProblem*(request: SurveyRequest): string =
+  ## The refusal for the first two files known to supply X records, or an empty string.
+  ## Uses only the SPS kind, filename and chosen read-as. Receiver-domain files can
+  ## accompany an X file.
+  result = ""
+  var first = ""
+  for spec in request.files:
+    if spec.namesXRecords:
+      let name = spec.path.extractFilename
+      if first.len > 0:
+        return "Name one relation file: " & first & " and " & name & " both hold relations"
+      first = name
 
 func initSurveyFileSpec*(path = ""; kind = fkSps; choices = SpsChoices();
     contents: set[SurveyContent] = {}; source = none(SourceCrs)): SurveyFileSpec {.inline.} =

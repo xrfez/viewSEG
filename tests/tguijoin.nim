@@ -34,6 +34,7 @@
 ## files not loaded onto the map (`loadSurvey` left out of `startJoin`), "the
 ## S file is not on the map"; with Import disabled while no file is open (as
 ## before), "Import, no file open did not happen".
+## Without the relation-file check, Import starts when two X files are selected.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png there, and with the example
@@ -296,6 +297,24 @@ proc importNoFile() =
     drive(steps, @[], fx.dir, dialogs = answer)
     echo "tguijoin: no file open, ", steps.len, " steps"
 
+proc refuseTwoRelations() =
+  withFixtures fx:
+    let sps = fx.surveySps()
+    let (a, b) = (fx.dir / "a.x", fx.dir / "b.x")
+    copyFile(sps.x, a)
+    copyFile(sps.x, b)
+    var steps: seq[Step] = @[]
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[a, b] else: @[]
+    importSteps(steps, "refuse two relation files", proc (f: FrameInfo): bool =
+      doAssert not f.core.importing and f.core.joinReport.serial == 0,
+        "the window started an import of two X files"
+      doAssert f.core.survey.layers.len == 0, "the refused import changed the map"
+      for e in f.core.log:
+        if e.text == "Name one relation file: a.x and b.x both hold relations": return true
+      result = false)
+    drive(steps, @[], fx.dir, dialogs = answer)
+
 # ------------------------------------------------- land survey: shots --
 # With `VIEWSEG_SCREENSHOTS=<dir>` and the private files present (local
 # only): the land record in the "Plot and map" layout, its S, R and X
@@ -376,6 +395,7 @@ proc main*() =
   joinWindow()
   importAdded()
   importNoFile()
+  refuseTwoRelations()
 
   if shots.len > 0 and privateFile("landSegd").len > 0 and
       privateFiles("landSps", "landRps", "landXps").len == 3:

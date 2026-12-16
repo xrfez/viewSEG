@@ -6,6 +6,7 @@
 ## description, or gives the header rows to every chunk, fails `chunkReaders`: seen
 ## with eachSpsChunk reading `initSurveyFileSpec(path).forCopy(fkSps)`, readSurveyFile
 ## reading `initSurveyFileSpec(path)`, and afterFirstChunk keeping `headerLines`.
+## Without checking the declared kinds, request validation counts the wrong X files.
 
 import std/[assertions, options, os]
 import parseSEG
@@ -50,6 +51,23 @@ proc writeChunked(path: string; rows: int) =
   writeFile(path, text)
 
 proc main*() =
+  block relationFiles:
+    let a = initSurveyFileSpec("a.XPS")
+    let b = initSurveyFileSpec("b.rel")
+    let forcedX = initSurveyFileSpec("forced.txt", choices = initSpsChoices(readAs = sraRelation))
+    let forcedR = initSurveyFileSpec("receiver.x", choices = initSpsChoices(readAs = sraReceivers))
+    for second in [b, forcedX]:
+      let request = initSurveyRequest(@[initSurveyFileSpec("stations.r"), a, second])
+      doAssert request.relationProblem ==
+        "Name one relation file: a.XPS and " & second.path & " both hold relations",
+        "request accepted two X files"
+    let forcedO = initSurveyFileSpec("gathers.O", choices = initSpsChoices(readAs = sraRelation))
+    for other in [initSurveyFileSpec("gathers.ops"), forcedO,
+        initSurveyFileSpec("p1.x", fkP1), initSurveyFileSpec("table.x", fkUnknown),
+        forcedR, initSurveyFileSpec("unknown.txt")]:
+      doAssert initSurveyRequest(@[a, other]).relationProblem == "",
+        "request counted " & other.path & " as a second X file"
+
   block choices:
     var points = specPointColumns(sps21)
     var relations = specRelationColumns(sps21)

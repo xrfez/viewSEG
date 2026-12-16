@@ -21,6 +21,7 @@ import ../records/[jobqueries, storeprotocol, storethread, travelnames]
 import ../app/[crsstate, joinreports, surveycount, surveygrids, surveyrequest, surveystate,
   surveywork]
 import ../appstate
+from ../filekinds import fkP1, fkSps
 from ../reads/files import canonical, copyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
 from ../reads/helpers import onTheMap, plural
@@ -818,11 +819,15 @@ proc dropMadeLayers*(state: var AppState)
   ## The O file made before is taken off the map: its X file is not the survey's any more.
 
 func fileReads(files: openArray[JoinFile]; places: openArray[FilePlace] = []): SurveyRequest =
-  # Each file supplies its own SPS choices. Its bytes tell SPS from SEG P1.
+  # The door's kind is for request validation. The worker checks the file's bytes.
   var specs: seq[SurveyFileSpec] = @[]
   for k, f in files:
     let source = if k < places.len: places[k].source else: none(SourceCrs)
-    specs.add initSurveyFileSpec(f.path, fkUnknown, f.choices.get(SpsChoices()), source = source)
+    let kind = case f.kind
+      of jkSps: fkSps
+      of jkP1: fkP1
+      of jkCsv: fkUnknown
+    specs.add initSurveyFileSpec(f.path, kind, f.choices.get(SpsChoices()), source = source)
   initSurveyRequest(specs)
 
 func copyReads(dir: string; copies: openArray[SurveyCopy]): SurveyRequest =
@@ -832,7 +837,32 @@ func copyReads(dir: string; copies: openArray[SurveyCopy]): SurveyRequest =
     specs.add initSurveyFileSpec(dir.partOf(c.copy), fkUnknown, c.choices, source = c.crs)
   initSurveyRequest(specs)
 
+proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool =
+  # Only new inputs count. An unchanged copy can be read while rebuilding the store.
+  template p: untyped = state.project
+  var inputs: seq[JoinFile] = @[]
+  if request.update:
+    for i in 0..<min(p.doc.survey.len, p.originals.len):
+      let original = p.originals[i]
+      if original.state == osChanged:
+        var file = p.doc.survey[i].joinFile(p.dir)
+        file.path = original.path
+        inputs.add file
+  else:
+    for entry in request.resume:
+      var file = entry.joinFile
+      file.path = entry.original.displayName
+      inputs.add file
+  let problem = fileReads(inputs).relationProblem
+  result = problem.len > 0
+  if result:
+    state.log.add(sevWarning, "commands", problem)
+    if request.resume.len > 0:
+      p.layersAfterKeep = false
+      state.showKeptCopies(keeping = false)
+
 proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
+  if state.refuseProjectImport(request): return
   template p: untyped = state.project
   var files = request.files
   var pendingO: seq[string] = @[]
@@ -988,6 +1018,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   ## `i` is the open file's index in `sessions`, or -1 when none is open. `carried` is the
   ## match made again for a file that was opened again: its job can be cancelled, is not a
   ## write the user asked for, and its report does not replace the import's.
+  ## A request with two known X files is refused before submitting any read.
   var files: seq[JoinFile]
   var reads = if i >= 0: @[state.sessions[i].path] else: @[]
   for f in cmd.joinFiles:
@@ -1000,6 +1031,10 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
         files.add c
   if files.len == 0:
     state.ignore(cmd, "no survey file was named")
+    return
+  let problem = fileReads(files).relationProblem
+  if problem.len > 0:
+    state.log.add(sevWarning, "commands", problem)
     return
   # one file of each kind: of two the list names, the later is used (as far as the file list
   # says what a file holds; the rest is decided as their layers come)
