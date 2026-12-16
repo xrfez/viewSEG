@@ -1,25 +1,23 @@
-## Kept SPS choices for a copy and an interrupted import. Omitting the choices
+## Saving the requested SPS choices before checking the detected format left them on P1.
+## Kept SPS choices in the project document and the held survey. Omitting the choices
 ## changes the file lines. Accepting a broken field or skipping the range check
 ## leaves a partial description or loses the warning. Writing absent ranges as
 ## numbers changes the entry, and ignoring kind leaves SPS choices on SEG P1.
 ## A forced receiver import alone stored one point. Without choices on Update
-## it stored zero after a second row was added. Omitting them on resume or
-## rebuild also loses those stations.
+## it stored zero after a second row was added. Waiting for a loose copy stalled
+## even after the database import finished.
 ## Exposing the internal choices through the command codec fails to build
-## a JSON form for the maps. Dropping the copy's choices also breaks the
-## rewrite that keeps generated O records and the one removing unused copies.
+## a JSON form for the maps. Dropping a file's choices breaks X replacement.
 ## Without the import request's kept-choice fallback, an agent's join puts a
 ## station read with standard columns at the wrong easting.
-from std/importutils import privateAccess
 import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[join, project, projectnif, spatial, surveystore]
+import viewSEG/core/[join, project, projectnif, spatial]
+import viewSEG/core/app/surveyrequest
 import viewSEG/core/state {.all.}
-from viewSEG/core/flows/survey import projectChanged
 from viewSEG/remote/schema import decode, schemaOf, toJson
 from viewSEG/remote/tools import Frontend, runCommand
-import utils/[fixtures, steps, waiting]
-import viewSEG/core/app/surveyrequest
+import utils/[fixtures, waiting]
 
 const
   DefaultLine =
@@ -130,11 +128,11 @@ proc start(config, job, field: string; reopen = false): AppState =
   doAssert result.settle(result.inProject and result.projectOpening.len == 0 and
     result.jobs.active.len == 0 and not result.surveyBusy), result.messages
 
-proc expect(st: AppState; sample: Sample; count: int; choices: SpsChoices; stage: string) =
+proc expect(st: AppState; sample: Sample; count: int; choices: SpsChoices; stage: string; files = 1) =
   let d = st.project.doc
-  doAssert st.project.survey == srLoaded and d.survey.len == 1 and not d.hasImport,
+  doAssert st.project.survey == srLoaded and d.survey.len == files and not d.hasImport,
     stage & st.messages
-  doAssert d.survey[0].choices == choices, stage & " lost choices"
+  doAssert d.survey[^1].choices == choices, stage & " lost choices"
   let role = if sample == smP1: prSource else: prReceiver
   if sample == smP1:
     doAssert d.survey[0].kind == jkP1 and d.store.sources == count, stage & st.messages
@@ -142,7 +140,7 @@ proc expect(st: AppState; sample: Sample; count: int; choices: SpsChoices; stage
     doAssert d.survey[0].kind == jkSps and d.store.receivers == count, stage & st.messages
   var shown = 0
   for layer in st.survey.layers:
-    if layer.origin == loSurveyFile:
+    if layer.origin == loSurveyFile and d.survey.anyIt(it.original.absolute == layer.path):
       let points = layer.points[role]
       shown += points.len
       if sample != smP1:
@@ -156,38 +154,19 @@ proc checkReads(sample: Sample) =
     let field = fx.dir / "field"
     let job = fx.dir / "Job"
     let document = job / "project.nif"
-    let store = job / "survey" / "survey.bin"
     createDir(field)
     let path = field / "north.r"
     let text = (if sample == smP1: "H0100 P1/90\nH1500 Geodetic datum as plotted WGS 84\n" else: Headers) &
         sample.station(1)
     writeFile(path, text)
     let choices = if sample == smP1: SpsChoices() else: sample.supplied.get(SpsChoices())
-    let copying = "copying north.r into the project"
-    var interrupted = ""
     block first:
       var st = start(config, job, field)
       defer: st.shutdown()
-      holdStep(copying)
-      try:
-        st.apply Command(kind: ckJoin, joinFile: NoSession,
-          joinFiles: @[JoinFile(path: path, kind: jkSps, choices: sample.supplied)])
-        doAssert st.settle(inStep(copying).len == 1 and st.project.doc.importing.len == 1 and
-          st.project.doc.importing[0].known), st.messages
-        doAssert st.project.doc.importing[0].choices == choices, "noted import lost choices"
-        st.flushFiles()
-        interrupted = readFile(document)
-        doAssert "(importing" in interrupted, "missing interrupted import"
-      finally:
-        releaseStep(copying)
+      st.apply Command(kind: ckJoin, joinFile: NoSession,
+        joinFiles: @[JoinFile(path: path, kind: jkSps, choices: sample.supplied)])
       doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
       st.expect(sample, 1, choices, "Import")
-    removeDir(job / "survey")
-    writeFile(document, interrupted)
-    block resume:
-      var st = start(config, job, field, reopen = true)
-      defer: st.shutdown()
-      st.expect(sample, 1, choices, "Resume")
     rewriteFile(path, text & sample.station(2))
     block update:
       var st = start(config, job, field, reopen = true)
@@ -198,22 +177,14 @@ proc checkReads(sample: Sample) =
       st.apply Command(kind: ckUpdateSurvey)
       doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
       st.expect(sample, 2, choices, "Update")
-    for damaged in [false, true]:
-      if damaged: rewriteFile(store, "broken")
-      else: removeFile(store)
-      var st = start(config, job, field, reopen = true)
-      defer: st.shutdown()
-      st.expect(sample, 2, choices, "Rebuild")
     block reimport:
       if sample == smPicked:
         var st = start(config, job, field, reopen = true)
         defer: st.shutdown()
         st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
-        let copy = job.partOf(st.project.doc.survey[0].copy)
         let separate = field / "separate.r"
         writeFile(separate, Headers & station(smStandard, 1))
         for (input, count, failure) in [(path, 2, "agent import did not read with the kept columns"),
-            (copy, 2, "agent import of a copy did not read with the kept columns"),
             (separate, 1, "agent import of a new file used another file's kept columns")]:
           var applied = false
           let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry",
@@ -229,16 +200,20 @@ proc checkReads(sample: Sample) =
         st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[JoinFile(path: path)])
         doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
         st.expect(sample, 2, choices, "Window reimport")
+    var kept = choices
+    let files = if sample == smForced: 2 else: 1
     if sample == smForced:
       var st = start(config, job, field, reopen = true)
       defer: st.shutdown()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: "samples/land/shots.sgy")
       doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
-      let changed = initSpsChoices(readAs = sraReceivers, headerLines = 4)
+      # Skipping the first station leaves its earlier file row and choices in the survey.
+      kept = initSpsChoices(readAs = sraReceivers, headerLines = 4)
       st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
-        joinFiles: @[JoinFile(path: path, kind: jkSps, choices: some(changed))])
+        joinFiles: @[JoinFile(path: path, kind: jkSps, choices: some(kept))])
       doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
-      st.expect(sample, 1, changed, "New choices")
+      st.expect(sample, 2, kept, "New choices", files)
+      doAssert st.project.doc.survey[0].choices == choices
     let saved = readFile(document)
     let broken = saved.replace("(copy \"survey/files/north.r\")",
       "(points (line 2 11)) (copy \"survey/files/north.r\")")
@@ -246,7 +221,7 @@ proc checkReads(sample: Sample) =
     rewriteFile(document, broken)
     var st = start(config, job, field, reopen = true)
     defer: st.shutdown()
-    doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].choices == SpsChoices()
+    st.expect(sample, 2, kept, "Held choices", files)
     doAssert st.log.countIt("columns kept for north.r" in it.text) == 1, st.messages
 
 proc checkRewrites() =
@@ -266,14 +241,12 @@ proc checkRewrites() =
     doAssert st.project.doc.survey.len == 4, st.messages
     doAssert st.project.doc.survey[1].choices == receivers and
       st.project.doc.survey[2].choices == relations, "generated O lost choices"
-    # Simulate the restore flagging an older duplicate for removal at the next save.
-    privateAccess(AppState)
-    privateAccess(typeof(st.project))
-    st.project.unused.add st.project.doc.survey[0].copy
-    st.projectChanged()
+    st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: files.x)])
     doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
-    doAssert st.project.doc.survey.len == 3 and st.project.doc.survey[0].choices == receivers and
-      st.project.doc.survey[1].choices == relations, "removing an unused copy lost choices"
+    doAssert st.project.doc.survey.len == 4 and
+      st.project.doc.survey.anyIt(it.original.absolute == files.r and it.choices == receivers) and
+      st.project.doc.survey.anyIt(it.original.absolute == files.x and it.choices == relations),
+      "replacing the X file lost choices"
 
 proc checkCommand() =
   var file = JoinFile(path: "north.r", choices: smForced.supplied)
@@ -287,7 +260,6 @@ proc main*() =
   ## Checks SPS descriptions in the project document.
   checkCommand()
   checkDocument()
-  installSteps()
   checkRewrites()
   for sample in Sample: checkReads(sample)
 
