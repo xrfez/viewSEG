@@ -6,6 +6,8 @@
 ## an item moved to another menu, or within its menu, fails here. Every
 ## item's tooltip and every doc names its place, so a move is a change to
 ## make on purpose.
+## A click on View > Draw less often when idle flips the setting, saves it and closes
+## the menu; with the click's result dropped in `uicontent`, "idle clicked" failed.
 ## Ending View at Light / dark failed when the idle drawing row followed it.
 ##
 ## Seen to fail: with Settings... and its three kin back in Tools (not in Project), "Project shows
@@ -113,6 +115,14 @@ proc main*() =
         f.shown.len == 0)
     for (menu, items) in Items:
       menuSteps(menu, items)
+    const IdleItem = "Draw less often when idle"
+    step("idle item", proc (f: FrameInfo) =
+      doAssert f.core.settings.idleDraw, "idle drawing starts off"
+      f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
+      f.shown.len > 0 and IdleItem in f.shown)
+    step("idle clicked", proc (f: FrameInfo) =
+      f.click(f.markOf("menu." & IdleItem).centre), proc (f: FrameInfo): bool =
+      result = not f.core.settings.idleDraw and f.shown.len == 0)
 
     var at = 0
     var started = false
@@ -139,6 +149,8 @@ proc main*() =
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    let saved = readFile(config / SettingsFileName)
+    doAssert "(idleDraw false" in saved, saved
 
 when isMainModule:
   main()

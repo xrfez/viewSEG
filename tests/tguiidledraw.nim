@@ -9,7 +9,8 @@
 
 import std/[assertions, monotimes, options, os, strutils, times]
 import sdl3_nim
-import viewSEG/core/[geometry, jobs, state]
+import viewSEG/core/[geometry, inbox, jobs, log]
+import viewSEG/core/state {.all.}
 import viewSEG/remote/control
 import viewSEG/ui/imgui/[app, shell, siminput]
 import viewSEG/ui/imgui/framepace {.all.}
@@ -96,7 +97,8 @@ proc main*() =
       if probes != 2 or step in {sMain, sApart}: return
       injected = true
       case step
-      of sNote: core.postNote("idle worker note")
+      of sNote: core.mailbox.post(inbox.Msg(job: NoJob, kind: mkLog, entry: LogEntry(time: getTime(),
+        severity: sevInfo, source: "note", text: "idle worker note")))
       of sJob:
         job = core.jobs.submit(JobSpec(title: "Idle progress", lane: jlBackground), pacingJob)
         doAssert waitUntil(core.jobs.info(job).get.progress.done == 1), "no job progress"

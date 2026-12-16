@@ -30,15 +30,12 @@ proc toggleAgent*(ui: var Ui) =
       {.cast(gcsafe).}: agentSocket())
     if ui.agent.running: ui.agentSocket = ui.agent.path
 
-proc drawMenuBar*(ui: var Ui; input: var MenuInput): MenuResult =
-  ## The menu bar for this frame. View > Draw less often when idle is filled
-  ## from the saved setting and, when clicked, applied for the session.
-  input.idleDraw = ui.core.settings.idleDraw
-  result = drawMainMenu(input, ui.marks)
-  if result.toggleIdleDraw:
-    var s = ui.core.settings
-    s.idleDraw = not s.idleDraw
-    ui.core.apply Command(kind: ckSettings, settings: s)
+proc toggleIdleDraw*(ui: var Ui) =
+  ## View > Draw less often when idle was clicked: flips the saved setting, which
+  ## applies at once.
+  var s = ui.core.settings
+  s.idleDraw = not s.idleDraw
+  ui.core.apply Command(kind: ckSettings, settings: s)
 
 proc say*(ui: var Ui; text: string; level = mlInfo) =
   ## Puts one of the frontend's own messages in the log.

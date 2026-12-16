@@ -62,10 +62,8 @@ import ../../view/[breakbars, breakpaint, plotink]
 import agentshot, chrome, dpi, filelist, frames, genpreview, headerswindow, joindialog,
   cutgatherdialog, mapwindow, messages, vibfolderwindow, plotwindows, projectwindow,
   references, reopendialog, shell, spectrumwindow, style, tracepanel, windows
-import dropzone, layoutflow, lookstate, mainwindow, quitflow, siminput, startup, trayflow
+import dropzone, framepace, layoutflow, lookstate, mainwindow, quitflow, siminput, startup, trayflow
 import uistate, uievents, uicontent
-const HasFramePace = fileExists(currentSourcePath().parentDir / "framepace.nim")
-when HasFramePace: import framepace
 
 # What an importer of app named before, by name: `export startup` would pass the
 # module on too, and `startup.writeFailureLog` would reach a name that was private.
@@ -170,8 +168,7 @@ type
       ## again in the chosen project (`core/app/relaunch`); the program sets it, tests
       ## choose (without it the project changes inside the window). A quit asked by the
       ## frame in which the new start is asked for wins: the program does not start again
-    when HasFramePace:
-      keepPace*: bool ## keep the real wait under a frame hook
+    keepPace*: bool ## keep the real wait under a frame hook
     simulate: set[StartupStep] ## tests: these steps fail without being tried
 
 proc readPixel*(frame: FrameInfo; x, y: int): Rgba =
@@ -364,13 +361,6 @@ proc moveMainWindow*(frame: FrameInfo; x, y: int) =
 proc stop*(frame: FrameInfo) =
   ## Ends the run after this frame, without the question a quit by the user asks.
   frame.ui.running = false
-
-proc postNote*(frame: FrameInfo; text: string) =
-  ## Posts `text` through the inbox, as a worker would (for tests).
-  frame.ui.core.postNote(text)
-proc runJob*(frame: FrameInfo; work: JobWork) =
-  ## Starts `work` on the background lane (for tests).
-  discard frame.ui.core.jobs.submit(JobSpec(title: "Pace", lane: jlBackground), work)
 
 proc sayClosed*(frame: FrameInfo) =
   ## Tells the frame loop the user closed the main window, as the desktop does.
@@ -985,19 +975,18 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     event: SDL_Event
     startsAgain = false # the loop ended for a project change alone
   let frameSleep = frameSleepMs()
-  when HasFramePace:
-    var pace: PaceClock
-    let driven = (opts.onFrame != nil or opts.maxFrames > 0) and not opts.keepPace
+  var pace: PaceClock
+  let driven = (opts.onFrame != nil or opts.maxFrames > 0) and not opts.keepPace
   while ui.running:
     if frameSleep > 0: sleep frameSleep
     ui.sim.deliverInput()
-    when HasFramePace: pace.holdPace(ui.core, ui.agent, window, driven or openingStart)
+    pace.holdPace(ui.core, ui.agent, window, driven or openingStart)
     when FrameWatchdogOn:
       ui.dog.beginFrame()
     ui.mark "events"
     while SDL_PollEvent(addr event):
       discard ImGui_ImplSDL3_ProcessEvent(addr event)
-      when HasFramePace: pace.delivered()
+      pace.delivered()
       noteSdlEvent(event.type_field)
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
       if event.type_field == SDL_EVENT_DISPLAY_REMOVED.uint32: ui.layout.noteDisplayGone()
@@ -1041,13 +1030,13 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.core.openStartupProject(opts.project, opts.projectBy, startPaths)
       awaitingStart = false
     for ev in pollShellEvents():
-      when HasFramePace: pace.delivered()
+      pace.delivered()
       ui.onShellEvent(ev)
     if stopAsked.load and not ui.quit.asking: ui.requestQuit(qwSystem)
     if frame > 0: ui.tray.followTray(ui.window, ui.core) # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
     let received = ui.core.drainInbox()
-    when HasFramePace: pace.delivered(received)
+    pace.delivered(received)
     ui.project.pollGridFolders(ui.core)
     ui.map.pollGridFolders(ui.core)
     ui.files.pollGridFolders(ui.core)

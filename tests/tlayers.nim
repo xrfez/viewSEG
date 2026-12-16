@@ -171,7 +171,7 @@ proc stdFloatCalls(file, text: string): seq[string] =
 
 const
   LongRoutines = [
-    ("app.nim", "runWindow", 309), ("uicontent.nim", "drawUi", 397),
+    ("app.nim", "runWindow", 308), ("uicontent.nim", "drawUi", 398),
     ("uievents.nim", "onActions", 102), ("uievents.nim", "onShellEvent", 95)]
 
 type Routine = (string, string, int)

@@ -1,9 +1,9 @@
 ## How long the frame loop waits when nothing is changing.
 ##
-## Delete this file to build the ordinary poll-and-draw loop. The app checks
-## for the file at compile time. The saved setting then has no effect. The
-## independent test delay lives in `siminput`. The two tests specific to
-## this module are `tframepace` and `tguiidledraw`.
+## The frame loop calls `holdPace` once per frame; View > Draw less often when
+## idle (the saved setting) turns the waiting off. The independent test delay
+## lives in `siminput`. The two tests specific to this module are `tframepace`
+## and `tguiidledraw`.
 
 import std/[monotimes, times]
 import sdl3_nim

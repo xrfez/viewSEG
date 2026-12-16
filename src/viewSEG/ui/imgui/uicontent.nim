@@ -131,7 +131,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     vendorMaps: ui.core.vendorLoad.maps.mapIt(it.name),
     vendorChoice: ui.core.vendorChoice.choiceWords,
     projectShown: ui.project.shown, projectDbsShown: ui.projectDbs.shown,
-    archiveShown: ui.refs.shown,
+    archiveShown: ui.refs.shown, idleDraw: ui.core.settings.idleDraw,
     compareShown: ui.core.compareOpen, firstBreaksOn: ui.core.breaksOn(MainPanel),
     templateOnlyOn: ui.core.templateView(ui.core.findPanel(MainPanel)).on,
     templateAvailable: ui.core.templateView(ui.core.findPanel(MainPanel)).available,
@@ -142,7 +142,8 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     backupBusy: ui.core.backupRunning,
     importBusy: ui.core.importRunning,
     folderCopyWhy: ui.core.folderCopyWhy)
-  let menu = ui.drawMenuBar(menuInput)
+  let menu = drawMainMenu(menuInput, ui.marks)
+  if menu.toggleIdleDraw: ui.toggleIdleDraw()
   if menu.projectMenu: ui.core.refreshFolderCopy()
   if menu.newPlot:
     ui.core.apply Command(kind: ckOpenPlot, plotOf: MainPanel, plotView: menu.newPlotView)
