@@ -49,16 +49,17 @@
 ## that is not there, "the trace quality run did not end over the agent's
 ## folder: done"; with a project's stored counts_started raised before the run,
 ## "the trace quality run stored job counts". Clearing the completed run's receiver rows
-## fails with "the trace quality run returned no receiver stations".
+## fails with "the trace quality run returned no receiver stations". With the held-back Close
+## not saying so, "@[]" for the reply's messages (block aHeldBackCloseSaysSo).
 
-import std/[json, math, options, os, sequtils, strutils, tables]
+import std/[importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/[analysis, breakmodel, colourmaps, components, coords, crsdef, edits, geometry,
   nif, noisearea,
   stationmoves,
   outputtext,
   phasepicture,
-  plotoptions, project, qualityjobs, recordingkind, state, tracerules, treatas]
+  jobs, plotoptions, project, qualityjobs, recordingkind, state, tracerules, treatas]
 import viewSEG/core/records/[schema, travelnames]
 import viewSEG/core/store/db
 import viewSEG/remote/[schema, tools]
@@ -1021,6 +1022,35 @@ proc main*() =
         if "Ignored \"headers shown\": 8000 columns asked" in e.text: said = true
       doAssert said, "the refusal was not said"
       st.shutdown()
+
+    block aHeldBackCloseSaysSo:
+      # A Close given while survey work runs is held until it ends: its reply carries the
+      # line, and Messages holds it once.
+      let dir = fx.dir / "heldClose"
+      let job = fx.dir / "heldJob"
+      var st = appIn(dir)
+      st.logToProject(fromUnix(1_700_000_000))
+      st.agentLevel = alKeep
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+      let held = st.jobs.submit(JobSpec(title: "hold", lane: jlBackground),
+        proc (ctx: JobContext) {.gcsafe.} =
+        while true:
+          ctx.checkCancelled()
+          sleep 1)
+      privateAccess(AppState)
+      privateAccess(ProjectState)
+      st.project.surveyJob = held
+      var applied = false
+      let reply = parseJson(parseJson(st.runCommand(fe, """{"kind": "close project"}""",
+        applied))["content"][0]["text"].getStr)
+      doAssert applied, $reply
+      let texts = reply["messages"].mapIt(it["text"].getStr)
+      doAssert texts.count("Closes once survey work ends") == 1, $texts
+      doAssert st.project.dir == job, "the held Close closed the project"
+      st.project.surveyJob = NoJob
+      discard st.jobs.cancel(held)
+      discard st.shutdown()
 
     doAssert (readFile(mine), getLastModificationTime(mine)) == fixtures, "a fixture changed"
     echo "tagentsession: ok"

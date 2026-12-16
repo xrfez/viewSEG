@@ -9766,6 +9766,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     elif state.holdsLeave(cmd): discard
     elif state.surveyBusy:
       state.survey.surveyLeave.deferClose(cmd)
+      state.log.add(sevInfo, "project", "Closes once survey work ends") # D531
     elif state.relaunch.on: # a new start opens the default project (D344, D368)
       if state.relaunch.request("", cmd.origin, state.log):
         state.change(cmd.origin, s): s.lastProject = ""
