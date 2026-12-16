@@ -38,6 +38,12 @@ type
   P1Angle* = object     ## Geographic coordinates paired with one P1 shotpoint.
     lon*, lat*: float64 ## Longitude and latitude as read from the file.
 
+  DamagedPartError* = object of IOError ## A packed payload does not decode.
+                                        ## Its message is "survey part is damaged": the caller names the file and part.
+
+proc damaged() {.noinline, noreturn.} =
+  raise newException(DamagedPartError, "survey part is damaged")
+
 proc initBlockCursor*(data: sink string): BlockCursor =
   ## Starts a cursor at the first byte of `data`.
   BlockCursor(s: data)
@@ -48,34 +54,34 @@ proc takeBuffer*(c: var BlockCursor): string =
   c.at = 0
 
 proc need(c: var BlockCursor; n: int) {.inline.} =
-  if n < 0 or c.at + n > c.s.len: raise newException(IOError, "survey.bin is damaged")
+  if n < 0 or c.at + n > c.s.len: damaged()
 
 proc needRecords(c: var BlockCursor; count: uint32; minBytes: int) =
   ## Fails when `count` records of at least `minBytes` each cannot be in the
   ## bytes left in the block.
   if int64(count) * int64(minBytes) > int64(c.s.len - c.at):
-    raise newException(IOError, "survey.bin is damaged")
+    damaged()
 
 proc get*[T](c: var BlockCursor; x: var T) {.inline.} =
-  ## Reads a fixed-width field or raises `IOError` for a short block.
+  ## Reads a fixed-width field or raises `DamagedPartError` for a short block.
   c.need sizeof(T)
   copyMem(addr x, addr c.s[c.at], sizeof(T))
   c.at += sizeof(T)
 
 proc getStr*(c: var BlockCursor): string =
-  ## Reads a length-prefixed string or raises `IOError` for an invalid length.
+  ## Reads a length-prefixed string or raises `DamagedPartError` for an invalid length.
   var n = 0'u32
   c.get n
-  if n > MaxStoreString: raise newException(IOError, "survey.bin is damaged")
+  if n > MaxStoreString: damaged()
   c.need int(n)
   result = c.s[c.at ..< c.at + int(n)]
   c.at += int(n)
 
 proc read8*[T: enum](c: var BlockCursor; lo, hi: T): T =
-  ## Reads a byte enum in the supplied range or raises `IOError`.
+  ## Reads a byte enum in the supplied range or raises `DamagedPartError`.
   var b = 0'u8
   c.get b
-  if int(b) < ord(lo) or int(b) > ord(hi): raise newException(IOError, "survey.bin is damaged")
+  if int(b) < ord(lo) or int(b) > ord(hi): damaged()
   T(b)
 
 proc putHeaders*(buf: var string; headers: openArray[SpsHeader]) =
@@ -157,7 +163,7 @@ proc putP1Angles*(buf: var string; lf: PLogicalFile): int =
   result = n
 
 proc readPoints*(c: var BlockCursor; count: uint32): seq[SpsPoint] =
-  ## Reads the legacy point payload. Raises `IOError` for damaged data.
+  ## Reads the legacy point payload. Raises `DamagedPartError` for damaged data.
   c.needRecords(count, PointMinBytes)
   result = newSeqOfCap[SpsPoint](int(count))
   for i in 0 ..< int(count):
@@ -176,7 +182,7 @@ proc readPoints*(c: var BlockCursor; count: uint32): seq[SpsPoint] =
     result.add p
 
 proc readRelations*(c: var BlockCursor; count: uint32): seq[SpsRelation] =
-  ## Reads the relation payload. Raises `IOError` for damaged data.
+  ## Reads the relation payload. Raises `DamagedPartError` for damaged data.
   c.needRecords(count, RelationMinBytes)
   result = newSeqOfCap[SpsRelation](int(count))
   for i in 0 ..< int(count):
@@ -209,7 +215,7 @@ proc readRelations*(c: var BlockCursor; count: uint32): seq[SpsRelation] =
     result.add x
 
 proc readP1Angles*(c: var BlockCursor; count: uint32; angles: var seq[P1Angle]) =
-  ## Replaces the longitude and latitude list. Raises `IOError` for damaged data.
+  ## Replaces the longitude and latitude list. Raises `DamagedPartError` for damaged data.
   c.needRecords(count, AngleMinBytes)
   angles.setLen 0
   for i in 0 ..< int(count):
@@ -219,7 +225,7 @@ proc readP1Angles*(c: var BlockCursor; count: uint32; angles: var seq[P1Angle]) 
     angles.add P1Angle(lon: lon, lat: lat)
 
 proc readP1Block*(c: var BlockCursor): PLogicalFile =
-  ## Reads a P1 logical file payload. Raises `IOError` for damaged data.
+  ## Reads a P1 logical file payload. Raises `DamagedPartError` for damaged data.
   result = PLogicalFile()
   result.format = c.read8(low(PFormat), high(PFormat))
   var n = 0'u32

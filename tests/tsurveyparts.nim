@@ -117,6 +117,13 @@ proc checkPackedParts(path: string) =
     expectError(proc () = db.holdSurveyFile(-1), "no longer incoming")
 
   block damage:
+    var cut = initBlockCursor(x.data[0 ..< 4])
+    var why = ""
+    try:
+      discard cut.readRelations(1)
+    except DamagedPartError as e:
+      why = e.msg
+    doAssert why == "survey part is damaged", "a cut payload was not refused as a part: " & why
     let rewrite = db.prepare("UPDATE survey_part SET data=? WHERE file=? AND n=0")
     var damaged = x.data
     damaged[0] = 'O'

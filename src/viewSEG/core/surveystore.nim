@@ -424,6 +424,8 @@ proc storeFiles*(path: string): seq[StoredFile] =
       of bkEnd: break
       else: f.setFilePos(at + bytes)
       at += bytes
+  except DamagedPartError:
+    raise newException(IOError, "survey.bin is damaged") # (the codec names no file)
   finally:
     close(f)
 
@@ -537,5 +539,7 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
       buf = c.takeBuffer()
       if not ctx.progress(f.getFilePos, size):
         raise newException(JobCancelledError, "cancelled")
+  except DamagedPartError:
+    raise newException(IOError, "survey.bin is damaged") # (the codec names no file)
   finally:
     close(f)
