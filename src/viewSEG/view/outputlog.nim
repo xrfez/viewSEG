@@ -74,7 +74,7 @@ func logText*(rec: RunRecord; r: BatchResult; sizes: openArray[int64]): string =
   lines.add FileNamesLabel & ": " & (if rec.pattern.len > 0: rec.pattern else: AsSourceFile)
   if rec.format == ofSegy:
     lines.add TextRowLabel & ": " & (if rec.textName.len > 0: rec.textName
-      else: TextAsSource)
+      else: TextDefaultName)
     lines.add BinaryRowLabel & ": " & (if rec.binaryName.len > 0: rec.binaryName
       else: BinaryAsSource)
   lines.add summaryLine(r.written, r.failed, r.skipped, r.correlatedWith)

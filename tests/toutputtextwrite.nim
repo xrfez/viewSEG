@@ -7,7 +7,8 @@
 ## A template that cannot be filled in for a file uses that same default
 ## header and the result line says why; the batch goes on.
 ##
-## Seen to fail: with `fullText` not passed on the like path, the header was
+## Seen to fail: with the default header's escape back to strutils.escape, a source named
+## O'Brien_L1.sgy was written as O\'Brien_L1.sgy; with `fullText` not passed on the like path, the header was
 ## the source's ("C 1 {stem}" was not written); not passed on the keys path,
 ## it was "WRITTEN BY parseSEG"; with the keys path's `textEncoding` left
 ## EBCDIC, the ASCII template's file was EBCDIC; with `firstLast` not filled,
@@ -159,6 +160,15 @@ proc main*() =
     for l in r2.lines:
       if "own character set (ASCII)" in l: said = true
     doAssert said, $r2.lines
+
+  block quotedName:
+    let quoted = inDir / "O'Brien \"L1\"\\x.sgy"
+    copyFile(segy, quoted)
+    let dest = dir / "quoted-out.sgy"
+    let run = runOne(quoted, dest, OutputOptions(format: ofSegy))
+    doAssert run.ok, $run.lines
+    doAssert cardsOf(dest)[0] == padded("C 1 SOURCE: " & quoted.extractFilename),
+      "printable quotes and backslashes are not escaped: " & cardsOf(dest)[0]
 
   block blankTemplate:
     let dest = dir / "blank.sgy"

@@ -1467,14 +1467,14 @@ proc drawTextRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Out
   ## that opens the editor.
   let why = textWhy(st)
   let chosen = chosenTextOf(st)
-  let shown = if chosen.isSome: chosen.get.name else: TextAsSource
+  let shown = if chosen.isSome: chosen.get.name else: TextDefaultName
   igTextUnformatted(TextRowLabel.cstring, nil)
   igSameLine(0, -1)
   igBeginDisabled(why.len > 0)
   let style = igGetStyle()
   let room = igGetContentRegionAvail().x - textWidth(TextEditButton) -
     style.FramePadding.x * 2 - style.ItemSpacing.x
-  igSetNextItemWidth(max(igGetFontSize() * 8, min(room, textWidth(TextAsSource) +
+  igSetNextItemWidth(max(igGetFontSize() * 8, min(room, textWidth(TextDefaultName) +
     style.FramePadding.x * 2 + igGetFrameHeight())))
   let open = igBeginCombo("##output.text", shown.cstring, 0)
   if not open:
@@ -1489,11 +1489,11 @@ proc drawTextRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Out
           outp.commands.add Command(kind: ckOutputText, textAction: otaChoose,
             textTemplate: OutputText(name: tp.name))
         marks.mark("output.text.item " & tp.name)
-    if igSelectable_Bool((TextAsSource & "##src").cstring, chosen.isNone, 0,
+    if igSelectable_Bool((TextDefaultName & "##src").cstring, chosen.isNone, 0,
         ImVec2_c(x: 0, y: 0)):
       outp.commands.add Command(kind: ckOutputText, textAction: otaChoose,
         textTemplate: OutputText())
-    marks.mark("output.text.item " & TextAsSource)
+    marks.mark("output.text.item " & TextDefaultName)
     igEndCombo()
   igEndDisabled()
   tip(if why.len > 0: why else: TextRowTip)

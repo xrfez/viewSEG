@@ -725,14 +725,18 @@ func pendingTextEdits(opts: OutputOptions; edits: FileEdits): set[OutputTraceEdi
     if enabled and hasEdits: result.incl edit
   if opts.applyProcessing and opts.processing.filtering: result.incl otePlotFilter
 
+type PlotFilterAt = object
+  ## Whether the Seismic window's filters build a pipeline at the sample interval last asked.
+  dtMs: float64
+  runs: bool
+
 proc findTextEdits(pending: var set[OutputTraceEdit]; opts: OutputOptions; edits: FileEdits;
-    file: ptr SeismicFile; i: int; correlationDt: float64;
-    plotAtInterval: var tuple[dtMs: float64; runs: bool]) =
+    file: var SeismicFile; i: int; correlationDt: float64; plotAt: var PlotFilterAt) =
   # Only edits that reach a retained, live trace are described.
-  let keys = file[].traceKeys(i)
+  let keys = file.traceKeys(i)
   if keys.status == tsDead: return
   if oteReversal in pending and edits.effectivelyReversed(i): pending.excl oteReversal
-  template interval(): float64 = (if correlationDt > 0: correlationDt else: traceDt(file, i))
+  template interval(): float64 = (if correlationDt > 0: correlationDt else: traceDt(addr file, i))
   if oteShift in pending and keys.isSeismic and
       wholeShiftSamples(edits.shiftOf(i), interval()) > 0:
     pending.excl oteShift
@@ -743,9 +747,9 @@ proc findTextEdits(pending: var set[OutputTraceEdit]; opts: OutputOptions; edits
     if otePlotFilter in pending and own.place != fpInstead and not edits.has(teExcluded, i) and
         (keys.isSeismic or opts.processing.aux):
       let dtMs = interval()
-      if dtMs != plotAtInterval.dtMs:
-        plotAtInterval = (dtMs, opts.processing.filterPipeline(dtMs).len > 0)
-      if plotAtInterval.runs: pending.excl otePlotFilter
+      if dtMs != plotAt.dtMs:
+        plotAt = PlotFilterAt(dtMs: dtMs, runs: opts.processing.filterPipeline(dtMs).len > 0)
+      if plotAt.runs: pending.excl otePlotFilter
 
 func referenceForText(correlation: Option[OutputCorrelation]): string =
   if correlation.isSome:
@@ -759,6 +763,13 @@ func referenceForText(correlation: Option[OutputCorrelation]): string =
     else:
       result = "loaded sweep"
 
+func escapedText(s: string): string =
+  ## `s` with each byte outside ' '..'~' as \xHH; the printable ones, quotes and
+  ## backslashes included, stay as they are.
+  for c in s:
+    if c in {' ' .. '~'}: result.add c
+    else: result.add "\\x" & toHex(ord(c), 2)
+
 proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): seq[string] =
   const lines = OutputText(lines: @["SOURCE: {file}", "EDITS: {edits}",
     "REFERENCE: {reference}", "WRITTEN BY viewSEG {version}"])
@@ -767,7 +778,7 @@ proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): se
   const maxFieldBytes = 8 * contentWidth
   result = @[]
   for line in render(lines, values):
-    let escaped = escape(line, "", "")
+    let escaped = escapedText(line)
     let content =
       if escaped.len <= maxFieldBytes: escaped
       else: escaped.substr(0, maxFieldBytes - 4) & "..."
@@ -1004,7 +1015,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       let splitRecords = outKind == skSegd
       let wantedEdits = if segdOut: {} else: pendingTextEdits(opts, edits)
       var pendingEdits = wantedEdits
-      var plotAtInterval = (dtMs: NaN, runs: false)
+      var plotAtInterval = PlotFilterAt(dtMs: NaN)
       if not file[].hasKeys and
           (opts.sortKeys.len > 0 or (splitRecords and not byEntry) or wantedEdits != {}):
         if not file[].inMemory: fs.mappedRead(source, headers = true)
@@ -1025,7 +1036,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           continue
         if firstKept < 0: firstKept = i
         if pendingEdits != {}:
-          findTextEdits(pendingEdits, opts, edits, file, i, corrDtMs, plotAtInterval)
+          findTextEdits(pendingEdits, opts, edits, file[], i, corrDtMs, plotAtInterval)
         if segdOut:
           let r = boundary(file[], i, byEntry, true)
           if records == 0 or r != rec:
