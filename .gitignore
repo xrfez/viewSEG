@@ -19,7 +19,7 @@ deps/*
 /tools/tlanif/
 
 # Seismic sample data stays local: it is large and not redistributable.
-/exampleFiles/
+/exampleFiles
 # Throwaway spikes
 /spikes/
 

@@ -6,20 +6,18 @@
 ## the break view those picks are shown as, and the picks as that panel's overlay
 ## shows them, are read here too. Writers stay in `core/state`.
 
-import std/importutils
-import std/[math, options, sequtils, sets, tables]
+import std/[importutils, math, options, sequtils, sets, strutils, tables]
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 from ../shotfollow import ShotQuery
 import ../[compare, coordreport, filelist, firstbreaks, inspector, jobs, join, log, mapstate,
   pathlist, project, qclimits, recordqc, selection, session, settings,
   shotfollowtarget, shotlayout, shotlog, shots, spectra, spectrumreader, spread, stationmoves,
-  survey, tracerules, watch, panels]
+  panels, survey, tracerules, watch]
 import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
   surveystate]
 from ../shotselect import ShotRows, rowsAtPoint
 import ../appstate
-import std/strutils
 
 import ../breakmodel
 import ../geometryqc

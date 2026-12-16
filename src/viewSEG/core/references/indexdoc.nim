@@ -4,8 +4,7 @@
 
 import std/[math, strutils]
 import processSEG/vibroseis/taper
-import ../nif
-import ../reffilter
+import ../[nif, reffilter]
 import refmodel
 
 

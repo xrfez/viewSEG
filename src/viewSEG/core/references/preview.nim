@@ -3,10 +3,9 @@
 ## writes a file. `core/references` re-exports every name.
 
 import std/math
-import processSEG/fft/spectrum
 import processSEG/core/workspace
-import ../wiggle
-import ../reffilter
+import processSEG/fft/spectrum
+import ../[reffilter, wiggle]
 import refmodel, waveforms
 
 

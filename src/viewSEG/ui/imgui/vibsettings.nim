@@ -1,9 +1,7 @@
 ## The vibrator signature window's settings: the roles table, the settings
 ## wheel and the findings those hold, kept between frames.
 
-import std/math
-import std/strutils
-import std/tables
+import std/[math, strutils, tables]
 import imguin/cimgui
 import ../../core/plotoptions
 import ../../core/state
@@ -12,8 +10,7 @@ import ../../core/vibprofile
 import ../../view/analysisview
 import ../../view/theme
 import ../../view/vibfolderwords
-import chrome, icons, marks, style
-import plotoutput
+import chrome, icons, marks, plotoutput, style
 
 type
   VibSettingsUi* = object
