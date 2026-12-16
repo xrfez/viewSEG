@@ -186,11 +186,18 @@ events.initShellQueue()
 # when SDL cannot accept more events and the loop must poll it anyway.
 let shellWake = SDL_RegisterEvents(1)
 
-proc wakeWindow() {.raises: [], gcsafe.} =
-  var event = SDL_Event(type_field: shellWake)
-  discard SDL_PushEvent(addr event)
+var wakeWanted: Atomic[bool]
+wakeWanted.store(true)
 
 {.push stackTrace: off, checks: off.}
+proc wakeWindow() {.raises: [], gcsafe.} =
+  ## Wakes the frame loop's wait. It runs on threads Nim does not know (a dialog
+  ## callback), so it is in this block with its caller. Nothing is pushed
+  ## while `wakeWanted` is off: no wait is there to wake.
+  if wakeWanted.load:
+    var event = SDL_Event(type_field: shellWake)
+    discard SDL_PushEvent(addr event)
+
 proc enqueueResult(dialog: DialogKind; filelist: ptr UncheckedArray[cstring];
     errorText: cstring) {.raises: [], gcsafe.} =
   ## Copies a dialog result into C memory and links it into the pending list.
@@ -274,6 +281,11 @@ proc pollShellEvents*(): seq[ShellEvent] =
   ## on the main thread.
   flushPending()
   events.drain()
+
+proc wakeWhenWaiting*(wanted: bool) =
+  ## Whether a shell event also wakes the frame loop's wait. The loop turns it
+  ## off when it never waits (idle drawing off, or a test drives the frames).
+  wakeWanted.store(wanted)
 
 proc postShellEvent*(ev: sink ShellEvent) =
   ## Queues `ev` and wakes the frame loop. Safe from any Nim thread.

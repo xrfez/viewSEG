@@ -10,6 +10,7 @@ import sdl3_nim
 import imguin/cimgui
 import ../../core/state
 import ../../remote/control
+import shell
 
 const
   IdleBeforeSlow* = 500 ## quiet for this long, in milliseconds, before drawing slows
@@ -115,6 +116,7 @@ proc holdPace*(clock: var PaceClock; core: var AppState; agent: var AgentControl
   ## Waits before the next frame when nothing is changing, unless `driven`
   ## (a test hook runs the frames). A minimized or hidden window is left to
   ## the loop's own short delay. Off skips all window and queue probes.
+  wakeWhenWaiting(core.settings.idleDraw and not driven)
   if not core.settings.idleDraw or driven:
     clock = PaceClock()
     return

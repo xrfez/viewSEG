@@ -3,7 +3,9 @@
 ## both drained on the main thread in order. No dialog is opened.
 
 ## Without the wake signals neither the tray nor the dialog left an SDL
-## event for the waiting frame loop.
+## event for the waiting frame loop. With the wake switched off (idle drawing
+## off) the posted event pushed an SDL event all the same; the check was
+## removed from `wakeWindow` to see `wakeOnlyWhenWanted` fail.
 
 import std/[assertions, strutils]
 import sdl3_nim
@@ -66,6 +68,23 @@ proc main*() =
     let dialog = SDL_PollEvent(addr event)
     doAssert pollShellEvents().len == 3
     doAssert tray and dialog, "tray " & $tray & ", dialog " & $dialog
+
+  block wakeOnlyWhenWanted:
+    # The loop turns the wake off when it never waits (idle drawing off): a
+    # posted event then pushes nothing into SDL's queue.
+    doAssert SDL_Init(SDL_INIT_EVENTS)
+    defer: SDL_Quit_proc()
+    var event: SDL_Event
+    while SDL_PollEvent(addr event): discard
+    wakeWhenWaiting(false)
+    defer: wakeWhenWaiting(true)
+    postShellEvent ShellEvent(kind: seThemeChanged, theme: stLight)
+    doAssert not SDL_PollEvent(addr event), "a wake was pushed with the wake off"
+    doAssert pollShellEvents().len == 1 # the event itself is queued as ever
+    wakeWhenWaiting(true)
+    postShellEvent ShellEvent(kind: seThemeChanged, theme: stLight)
+    doAssert SDL_PollEvent(addr event), "no wake with the wake on"
+    doAssert pollShellEvents().len == 1
 
   block dialogResultsFromAnotherThread:
     var t: Thread[int]
