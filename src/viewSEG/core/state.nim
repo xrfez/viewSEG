@@ -217,7 +217,7 @@ export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks,
     settings,
   shots, spectra, spread, survey, threads, tiles, traceids, underlays, underlaystate,
   vendorfieldlist, vendormaps, zoom
-export project except choicesFor, joinFile
+export project except choicesFor, joinFile, localProjectPath, relocateDataFolder
 export CutOptions, CutOrder, CutStandard, initCutOptions
 export InspectPart, ChosenBy, Chosen, Inspection, MaxInspected, MaxInspectedValues, MaxTableRows
 export tracetable
@@ -5394,15 +5394,7 @@ proc projectFolder(state: var AppState; cmd: Command) =
     if p.dir.isInside(path) or path.isInside(p.dir):
       state.ignore(cmd, "a project's data folder cannot hold the project, nor be inside it")
       return
-    let old = p.doc.data[at].absolute
-    p.doc.data[at] = placeOf(p.dir, path)
-    var moved = 0
-    if old.len > 0:
-      for i, d in p.doc.data.mpairs:
-        if i != at and (i >= p.folders.len or p.folders[i].state != psFound) and
-            d.absolute.isInside(old.parentDir):
-          d = placeOf(p.dir, d.moved(old.parentDir, path.parentDir).absolute)
-          inc moved
+    let moved = p.doc.relocateDataFolder(p.folders, at, p.dir, path)
     state.log.add(sevInfo, "project", p.doc.data[at].displayName & " is at " & path & " now" &
       (if moved > 0: "; " & $moved & " more data " & (if moved == 1: "folder that was" else:
         "folders that were") & " beside it " & (if moved == 1: "is" else: "are") &

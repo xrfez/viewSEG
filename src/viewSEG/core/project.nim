@@ -420,13 +420,16 @@ func joinFile*(f: ImportFile): JoinFile {.inline.} =
   ## Resume a noted import. Its worker resolves the original's path and verifies its identity.
   JoinFile(kind: f.kind, role: f.role, choices: some(f.choices))
 
+func folderSpelling(path: string): string =
+  result = path.replace('\\', '/')
+  while result.len > 1 and result[^1] == '/': result.setLen(result.len - 1)
+
 func folderKey*(path: string): string =
   ## What identifies a data folder's row, whichever system wrote it: the path with both
   ## separators read as one and none left at the end, a drive letter kept as the text it
   ## is ("C:/Survey/Day1"), folded to lower case on Windows. For comparing only: a stored
   ## path is never rewritten.
-  result = path.replace('\\', '/')
-  while result.len > 1 and result[^1] == '/': result.setLen(result.len - 1)
+  result = path.folderSpelling
   when defined(windows): result = result.toLowerAscii
 
 func sameFolder*(a, b: string): bool =
@@ -434,10 +437,10 @@ func sameFolder*(a, b: string): bool =
   a.len > 0 and b.len > 0 and a.folderKey == b.folderKey
 
 func lastPart*(path: string): string =
-  ## The last part of `path`, split at both separators (so "C:\\Survey\\Day1" is "Day1" on
-  ## Linux too); the whole path when it has no other part ("/" or "C:").
-  let s = path.folderKey
-  result = s[s.rfind('/') + 1 .. ^1]
+  ## The last part of `path` in its original case, split at both separators; the
+  ## whole path when it has no other part ("/" or "C:").
+  let s = path.folderSpelling
+  result = s.substr(s.rfind('/') + 1)
   if result.len == 0: result = s
 
 func isInside*(path, folder: string): bool =
@@ -508,18 +511,22 @@ proc copyOf*(dir: string; c: SurveyCopy; path: string): bool =
     (original.path.len > 0 and original.path == c.original.path) or
     (original.absolute.len > 0 and original.absolute == c.original.absolute)
 
+func localProjectPath*(path: string): string =
+  ## Use the host's separators in a temporary path for a project lookup. Preserves case.
+  when defined(windows): path.replace('/', '\\')
+  else: path.replace('\\', '/')
+
 func ownPlaces(p: ProjectPath; dir: string): seq[string] =
   ## Where an export must not write over `p`: its path relative to the project
   ## folder `dir`, resolved there, and where it was last found. Not a file of
   ## the same name beside the project (`candidates` keeps that guess for opening).
   result = @[]
-  if p.path.len > 0: result.add normalizedPath(dir / p.path.replace('/', DirSep))
+  if p.path.len > 0: result.add(normalizedPath(dir / p.path.localProjectPath))
   if p.absolute.len > 0 and p.absolute notin result: result.add p.absolute
 
 func candidates*(p: ProjectPath; dir: string): seq[string] =
-  ## Where `p` is looked for, in order: relative to the project folder `dir`,
-  ## where it was last found, then a folder or file of the same name beside
-  ## the project folder (a project handed over with its data beside it).
+  ## The lookup order starts with `p` relative to `dir` using either separator, then its
+  ## last found path, then a path of the same name beside the project folder.
   result = p.ownPlaces(dir)
   let name = (if p.absolute.len > 0: p.absolute else: p.path).lastPart
   if name.len > 0:
@@ -527,16 +534,16 @@ func candidates*(p: ProjectPath; dir: string): seq[string] =
     if beside notin result: result.add beside
 
 func displayName*(p: ProjectPath): string =
-  ## What a folder or file is called: its last part.
+  ## What a folder or file is called: its last part in the stored case.
   (if p.absolute.len > 0: p.absolute else: p.path).lastPart
 
 func locateFolder*(doc: ProjectDoc; was: string): int =
-  ## The first data folder of `doc` that Locate's `was` names: by its absolute or relative
-  ## path (`sameFolder`), else by its name alone. The first, as Remove takes it, so one
-  ## row answers to one string whatever the order the others were added in. -1 when none.
+  ## The first data folder in document order whose absolute path, relative path or
+  ## name matches `was` by `sameFolder`. Returns -1 if no row matches.
+  result = -1
   for i, d in doc.data:
-    if was.sameFolder(d.absolute) or was.sameFolder(d.path) or d.displayName == was: return i
-  -1
+    if was.sameFolder(d.absolute) or was.sameFolder(d.path) or was.sameFolder(d.displayName):
+      return i
 
 func windowsDeviceName(name: string): bool =
   ## Whether `name` (with or without an extension) is a name Windows keeps
@@ -587,12 +594,26 @@ func copyName*(name: string; taken: openArray[string]): string =
 
 func moved*(p: ProjectPath; fromDir, toDir: string): ProjectPath =
   ## `p` re-pointed when the folder `fromDir` it was under is now `toDir`
-  ## (a drive mounted elsewhere): its absolute place moves with it.
+  ## (a drive mounted elsewhere). Its absolute suffix can use either separator.
   result = p
   if p.absolute.isInside(fromDir):
-    result.absolute = toDir / p.absolute[fromDir.strip(leading = false,
-      chars = {DirSep, AltSep}).len .. ^1].strip(trailing = false, chars = {DirSep, AltSep})
-    result.absolute = result.absolute.normalizedPath
+    let prefix = fromDir.strip(leading = false, chars = {'/', '\\'})
+    let suffix = p.absolute.substr(prefix.len).strip(trailing = false, chars = {'/', '\\'})
+    result.absolute = normalizedPath(toDir / suffix.localProjectPath)
+
+proc relocateDataFolder*(doc: var ProjectDoc; found: seq[PlaceLook]; at: int;
+    dir, path: string): int =
+  ## Re-points row `at` to `path` in the project at `dir`. Returns the number of
+  ## additional missing rows re-pointed from its old parent to its new parent.
+  result = 0
+  let oldParent = doc.data[at].absolute.localProjectPath.parentDir
+  let newParent = path.parentDir
+  for i, folder in doc.data.mpairs:
+    if i != at and (i >= found.len or found[i].state != psFound) and
+        folder.absolute.isInside(oldParent):
+      folder = placeOf(dir, folder.moved(oldParent, newParent).absolute)
+      inc result
+  doc.data[at] = placeOf(dir, path)
 
 func projectNameProblem*(name: string): string =
   ## Why `name` cannot name a project folder ("" when it can).
@@ -609,5 +630,5 @@ func projectNameProblem*(name: string): string =
     bad
 
 func untitled*(dir: string): string =
-  ## A project's name when its document gives none: its folder's.
+  ## A project's name when its document gives none: its folder's original spelling.
   dir.lastPart

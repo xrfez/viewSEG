@@ -74,7 +74,10 @@ proc startNew*(ui: var ProjectUi; place, folder: string) =
     if i < ui.name.high: ui.name[i] = c
 
 proc addData*(ui: var ProjectUi; folder: string) =
-  if folder notin ui.data: ui.data.add folder
+  ## Keeps the first spelling of each data folder in the New project window.
+  for path in ui.data:
+    if path.sameFolder(folder): return
+  ui.data.add(folder)
 
 proc placeAgain*(ui: var ProjectUi) = ui.placeAgain = true
 

@@ -17,7 +17,11 @@
 ##   with a stored log's map, and a hostile node is left out.
 ##
 ## Seen to fail: with `lastPart` not reading both separators or `isInside` comparing as given,
-## the Windows-path assertions after the `isInside` check; with the folder's copy of the
+## the Windows-path assertions after the `isInside` check. With `lastPart` using the folded key,
+## Windows loses the case of the stored name. With exact spelling for Locate's name match,
+## the name with a trailing separator misses its row. With the lookup bounds check removed,
+## Locate reads past the available lookup results.
+## With the folder's copy of the
 ## database, the survey files' originals or the
 ## shot logs' copies left out of `ownFiles`, that file "is not among the project's files";
 ## with `ownFiles` adding `candidates` for a survey original, "/jobs/plan.csv is among
@@ -59,7 +63,7 @@
 ## of `utf8` was kept; with the text choice not checked, "Nope" stayed chosen.
 ## With the id left out of the writer, the document held no `(id`.
 
-import std/[options, os, sequtils, strutils, times]
+import std/[assertions, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[jobs, join, nif, outputnames, outputtext, processing, project, projectjobs,
   projectnif, shotlog,
@@ -368,6 +372,13 @@ proc main*() =
       lastPart("/a/b/") == "b" and lastPart("C:") == "C:" and lastPart("") == ""
     doAssert ProjectPath(absolute: "C:\\Survey\\Day1").displayName == "Day1"
     doAssert untitled("C:\\Survey\\Day1") == "Day1"
+    let foreign = ProjectPath(absolute: r"C:\Survey\Day1")
+    var doc = ProjectDoc(data: @[foreign, ProjectPath(absolute: r"C:\Survey\Day2")])
+    doAssert doc.locateFolder("Day1\\") == 0, "Locate missed the folder's name"
+    when defined(windows):
+      doAssert doc.locateFolder("day1") == 0, "Locate is case-sensitive on Windows"
+    doAssert relocateDataFolder(doc, @[], 0, dir, h"/new/Day1") == 1 and
+      doc.data[1].absolute == h"/new/Day2", "Locate missed a sibling without a lookup result"
     doAssert isInside("C:\\Survey\\Day1\\raw", "C:/Survey") and
       not isInside("C:\\Survey2", "C:/Survey")
     doAssert ProjectPath(path: "Day1\\raw").candidates(h"/media/usb/P")[^1] == h"/media/usb/raw",

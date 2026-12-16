@@ -4,7 +4,7 @@
 ## project a start opens, is set here. The carry-out of an open that has finished
 ## stays in `core/state`.
 
-import std/[importutils, options, strutils]
+import std/[importutils, options, sequtils, strutils]
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, threads]
 import ../app/lifecycle
 from ../reads/files import canonical
@@ -95,7 +95,7 @@ proc openDefault*(state: var AppState; by: CommandOrigin) =
 
 proc newProject*(state: var AppState; cmd: Command) =
   ## `ckNewProject`: the folder made, with its document, and opened; the
-  ## session's files stay open and are its own.
+  ## session's files stay open and are its own. Keeps the first entry for each data folder.
   if cmd.projectPath.len == 0:
     state.ignore(cmd, "no folder was named for the project")
     return
@@ -107,7 +107,9 @@ proc newProject*(state: var AppState; cmd: Command) =
     return
   var data: seq[string] = @[]
   for d in cmd.dataFolders:
-    if d.len > 0 and canonical(d) notin data: data.add canonical(d)
+    if d.len > 0:
+      let path = canonical(d)
+      if not data.anyIt(it.sameFolder(path)): data.add(path)
   if data.len == 0 and state.files.folder.len > 0: data.add state.files.folder
   for d in data:
     if dir.isInside(d):

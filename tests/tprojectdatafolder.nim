@@ -26,9 +26,14 @@
 ## a path removed a data folder"; with the last match kept, "the later row went, not the
 ## first"; with the canonical path left out, "the folder named by a path not canonical
 ## stayed". With `folderKey` not reading both separators, "the star did not see the row by
-## the other separator"; with `locateFolder` keeping the last match, "the first match, not the last".
-import std/[os, strutils]
+## the other separator". With the found path left out of `isDataFolder`, the star misses the
+## relocated folder. Keeping the last match in `locateFolder` moves the wrong row on the command.
+## Using host separators alone for the old parent or moved suffix leaves the sibling behind.
+## Dropping the selected-row, found-row or parent check counts or moves an extra row.
+## Comparing exact strings at creation keeps both spellings of the first data folder.
+import std/[assertions, json, os, strutils]
 import viewSEG/core/[project, projectnif, state]
+from viewSEG/remote/tools import Frontend, stateReport
 import utils/[faultyfs, fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -132,33 +137,73 @@ proc main*() =
     block windowsRowsOnAnySystem:
       # a document made on Windows, opened here: its rows are one identity whichever
       # separator names them, and nothing stored is rewritten
-      const (abs1, rel1, abs2) = ("C:\\Survey\\Day1", "Day1\\raw", "C:\\Survey\\Day2")
+      const (abs1, rel1, abs2) = (r"C:\Survey\Day1", r"Day1\raw", r"C:/Survey\Day2\RaW")
       let job = fx.dir / "Winmade"
+      let moved = fx.dir / "new" / "Day1"
+      let sibling = fx.dir / "new" / "Day2" / "RaW"
+      let retained = fx.dir / "retained"
+      for dir in [moved, sibling, retained]: createDir(dir)
       var st = start(config)
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject)
       st.shutdown()
       var problems: seq[string] = @[]
       var doc = readProject(readFile(documentOf(job)), "Winmade", problems)
+      let stillFound = ProjectPath(absolute: r"C:\Survey\Kept", path: "../retained")
+      let outside = ProjectPath(absolute: r"C:\SurveyOther\RaW")
       doc.data = @[ProjectPath(absolute: abs1, path: rel1), ProjectPath(absolute: abs2),
-        ProjectPath(path: "Day1/raw")]
+        ProjectPath(path: "Day1/raw"), stillFound, outside]
       writeFile(documentOf(job), projectDocument(doc))
       st = start(config)
       st.apply Command(kind: ckOpenProject, projectPath: job)
       template p: untyped = st.project
-      doAssert st.settle(st.inProject and p.folders.len == 3)
+      doAssert st.settle(st.inProject and p.folders.len == 5 and p.folders[3].state == psFound)
+      doAssert p.doc.isDataFolder(p.folders, retained), "the star missed the relocated folder"
+      doAssert "already" in st.addFolderRefusal(retained), "Add allowed the relocated folder"
       doAssert p.doc.isDataFolder(p.folders, "C:/Survey/Day1"),
         "the star did not see the row by the other separator"
       doAssert p.doc.data[0].displayName == "Day1" and p.doc.data[0].path == rel1,
         "the name was not the last part, or the stored path was rewritten"
       doAssert p.doc.data[0].absolute == abs1, "a stored path was rewritten"
-      # Locate: the first row that answers, by either separator
-      doAssert p.doc.locateFolder("Day1/raw") == 0 and p.doc.locateFolder("C:/Survey/Day2") == 1
-      doAssert p.doc.locateFolder("Day1\\raw") == 0, "the first match, not the last"
+      let report = parseJson(st.stateReport(Frontend(), """{"parts":["project"]}"""))
+      let rows = parseJson(report["content"][0]["text"].getStr)["project"]["dataFolders"]
+      doAssert rows[0]["name"].getStr == "Day1" and rows[0]["path"].getStr == rel1 and
+        rows[0]["absolute"].getStr == abs1 and rows[3]["foundAt"].getStr == retained,
+        "the project report lost a folder's name or path"
       st.apply Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: "C:/Survey/Day1")
-      doAssert p.doc.data.len == 2 and p.doc.data[0].absolute == abs2,
+      doAssert p.doc.data.len == 4 and p.doc.data[0].absolute == abs2,
         "Remove did not find the row " & abs1
       st.shutdown()
+      writeFile(documentOf(job), projectDocument(doc))
+      st = start(config)
+      st.apply(Command(kind: ckOpenProject, projectPath: job))
+      doAssert st.settle(st.inProject and p.folders.len == 5 and p.folders[3].state == psFound)
+      # Both row 0 and row 2 match the request. Locate must update row 0 and its missing sibling.
+      st.apply(Command(kind: ckProjectFolder, folderAction: faLocate, folderWas: "Day1/raw",
+        folderPath: moved))
+      doAssert p.doc.data[0].absolute == moved,
+        "Locate did not move the first matching row"
+      doAssert p.doc.data[2] == doc.data[2], "Locate rewrote the other matching row"
+      doAssert p.doc.data[1].absolute == sibling, "Locate missed the sibling's moved suffix"
+      doAssert p.doc.data[3] == stillFound, "Locate moved a folder that was already found"
+      doAssert p.doc.data[4] == outside, "Locate moved a folder under a different parent"
+      doAssert st.said("1 more data folder that was beside it"),
+        "Locate counted the selected row among the moved siblings"
+      doAssert st.settle(p.folders[1] == PlaceLook(state: psFound, path: sibling)),
+        "Locate did not look for the sibling at its new place"
+      st.shutdown()
+    block duplicateAtCreation:
+      let job = fx.dir / "Duplicates"
+      let data = fx.dir / "Survey" / "Day1"
+      let alias = when defined(windows): fx.dir / "survey" / "Day1"
+                  else: fx.dir / r"Survey\Day1"
+      createDir(data)
+      var st = start(config)
+      defer: st.shutdown()
+      st.apply(Command(kind: ckNewProject, projectPath: job, dataFolders: @[data, alias]))
+      doAssert st.settle(st.inProject)
+      doAssert st.project.doc.data == @[placeOf(job, data)],
+        "New project kept both spellings of one data folder"
     block fileManagerFiles:
       # a folder holding only what a file manager leaves (.DS_Store, desktop.ini,
       # Thumbs.db) is empty: a project is made there, and those files stay

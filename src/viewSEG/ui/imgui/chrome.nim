@@ -13,7 +13,7 @@
 ## Each piece records where it drew its named parts in `Marks`, so tests can
 ## look at the right pixels.
 
-import std/[algorithm, math, os, strutils, unicode]
+import std/[algorithm, math, strutils, unicode]
 import imguin/cimgui
 import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors]
 from ../../core/project import lastPart

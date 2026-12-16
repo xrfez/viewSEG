@@ -76,23 +76,26 @@ func settingsGridFolder*(state: AppState): string {.inline.} =
 
 proc lastFolderText*(p: ProjectState; folder: string): string =
   ## `folder` as the project keeps its last folder: "N|rest", under the found data folder
-  ## N; "" when it lies under none (a string check, no file system).
+  ## N; "" when it lies under none. Keeps the stored spelling when it names the same folder.
   for i, f in p.folders:
     if f.state == psFound and f.path.len > 0:
       if folder == f.path: return $i & "|"
-      if folder.startsWith(f.path & DirSep): return $i & "|" & folder[f.path.len + 1 .. ^1]
+      if folder.startsWith(f.path & DirSep):
+        let text = $i & "|" & folder.substr(f.path.len + 1)
+        return if text.sameFolder(p.doc.lastFolder): p.doc.lastFolder else: text
 
 
 proc lastFolderStart*(p: ProjectState; first: string): string =
   ## The folder a project opens listing: its last one when it lies under a data folder that
-  ## was found, else `first`, the first data folder found.
+  ## was found, else `first`, the first data folder found. Uses either separator in the
+  ## stored suffix.
   result = first
   let at = p.doc.lastFolder.find('|')
   if at > 0:
     try:
       let i = parseInt(p.doc.lastFolder[0 ..< at])
       if i in 0 ..< p.folders.len and p.folders[i].state == psFound:
-        let rest = p.doc.lastFolder[at + 1 .. ^1]
+        let rest = p.doc.lastFolder.substr(at + 1).localProjectPath
         result = if rest.len == 0: p.folders[i].path else: p.folders[i].path / rest
     except ValueError:
       discard

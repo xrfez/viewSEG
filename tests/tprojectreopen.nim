@@ -8,11 +8,13 @@
 ##
 ## Seen to fail: with the open not letting a staged release go (`letGo` in `openProjectWork`
 ## left out), the second program's open is refused.
+## With a Windows last folder joined as written, Linux misses the nested folder. With
+## the stored spelling ignored when remembering it again, the reopen rewrites that path.
 ##
 ## Quick; headless.
 
-import std/[os, strutils]
-import viewSEG/core/[jobs, project, state]
+import std/[assertions, os]
+import viewSEG/core/[jobs, project, projectnif, state]
 import utils/[fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -25,6 +27,30 @@ proc start(config: string): AppState =
   result.rememberFilesIn(config)
 
 proc main*() =
+  block foreignLastFolder:
+    withFixtures fx:
+      let job = fx.dir / "Remembered"
+      let data = fx.dir / "data"
+      let nested = data / "Day1" / "raw"
+      let config = fx.dir / "config"
+      createDir(nested)
+      var st = start(config)
+      st.apply(Command(kind: ckNewProject, projectPath: job, dataFolders: @[data]))
+      doAssert st.settle(st.inProject)
+      st.shutdown()
+      var problems: seq[string] = @[]
+      var doc = readProject(readFile(documentOf(job)), "Remembered", problems)
+      doAssert problems.len == 0, $problems
+      doc.lastFolder = r"0|Day1\raw"
+      writeFile(documentOf(job), projectDocument(doc))
+      st = start(config)
+      defer: st.shutdown()
+      st.apply(Command(kind: ckOpenProject, projectPath: job))
+      doAssert st.settle(st.inProject and st.fileList.folder.len > 0 and not st.fileList.scanning)
+      doAssert st.fileList.folder == nested, "reopen missed the remembered nested data folder"
+      doAssert st.project.doc.lastFolder == doc.lastFolder,
+        "reopen rewrote the remembered folder's spelling"
+
   withFixtures fx:
     let job = fx.dir / "Job"
     let config = fx.dir / "config"

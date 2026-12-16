@@ -557,20 +557,22 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   the project folder (`path`) and as it was when last found (`absolute`). It is looked for
   relative first, then absolute, then as a folder of the same name beside the project
   folder: a project copied together with its data finds them where they now are, and a
-  project copied alone still finds data that did not move. Where no relative path exists
-  (another drive on Windows), only the absolute one is kept.
+  project copied alone still finds data that did not move. The relative lookup reads either
+  separator before trying the absolute path or the name beside the project. Where no
+  relative path exists (another drive on Windows), only the absolute one is kept.
 - **One identity on either system.** A data folder's row is the same row whether a path
   is written with `\` or `/` and whatever system wrote it ("C:\Survey\Day1" read on Linux
   is "C:/Survey/Day1": the drive letter stays text). The star in the file list, Remove,
-  Locate..., the add refusal and "inside the project" compare rows this way, and the names
-  in the title and the Project window are the last part split at both separators. A
-  stored path is compared and shown, never rewritten. Locate... takes the first row that
-  answers to the folder it was asked for.
+  Locate..., the add refusal, New project and "inside the project" compare paths this way.
+  On Windows, comparisons ignore ASCII case. The name in the title or Project window keeps its
+  original case and uses the last part after either separator. Looking for a data folder
+  preserves its stored spelling. Locate... takes the first row that answers to the folder
+  it was asked for.
 - **Re-pointing what is missing.** A data folder found at none of its places is shown as
   missing in the Project window, with **Locate...**. When one is located, the other missing
-  folders that were beside it are looked for beside it at its new place. A data file's own
-  edits never depend on its path (they are kept by its identity), so re-pointing a folder
-  loses nothing.
+  folders that were beside it on either system are looked for beside it at its new place.
+  A data file's edits are kept by its identity, so they follow the file when the folder
+  is re-pointed.
 - **Robust to a crash mid-write.** The document, the project's layout and the file
   documents are written by the disk thread (`core/diskio`) as the settings are: a second
   after a change and at the quit, to a temporary file that is flushed and then renamed
@@ -909,7 +911,8 @@ display presets* (the presets in effect at that moment, copied into the project)
 too. A project is open at every moment (the default project at least, below), so the project
 is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
 open and the survey loaded now are not taken along (import the survey again in the new
-project). If New is refused, one sentence says why and the current project stays open.
+project). A data folder selected twice is kept once, with its first spelling. If New is
+refused, one sentence says why and the current project stays open.
 New checks the folder first (it must be empty apart from the lock and file manager files,
 and hold no project), then takes the destination lock, checks again, and writes the project
 document and vendor notes.
@@ -958,7 +961,8 @@ If the new copy cannot start, the message box and the session log name the progr
 the first line of the system's reason. Start viewSEG again after resolving the error.
 
 Opening a project reads its document, takes its lock, checks its data folders and survey
-originals, lists the first available data folder, restores the survey from `survey.bin`, and
+originals, lists the folder remembered under a found data folder using either separator, or
+the first available data folder, restores the survey from `survey.bin`, and
 loads the saved window arrangement. Disk reads run on jobs. Changes are saved as they happen.
 
 **The default project.** The folder `default` lives in the settings folder (beside the program

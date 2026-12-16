@@ -19,12 +19,15 @@
 ## arrives, while its restore and fill jobs still run), the test failed with
 ## "updating a survey did not sweep abandoned files" (or "no job named Update the project's
 ## survey") when each job's end was delayed 150 ms; the wait is now on `surveyBusy`.
+## With host-only separators in the relative lookup, the folder of the same name beside
+## the project wins over the existing nested data folder.
 import std/[atomics, json, monotimes, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
 import viewSEG/core/[filesystem, project, projectnif]
 import viewSEG/core/state {.all.}
+from viewSEG/core/projectjobs import lookPlace
 import viewSEG/remote/tools
 import viewSEG/view/joblist
 import utils/[faultyfs, fixtures, waiting]
@@ -212,6 +215,16 @@ proc checkSurveySweep(root: string) =
 
 ## Checks project open's abandoned survey-file sweep and failed copy-flush reporting.
 proc main*() =
+  block foreignRelativePlace:
+    withFixtures fx:
+      let job = fx.dir / "Job"
+      let nested = fx.dir / "Day1" / "RaW"
+      let beside = fx.dir / "RaW"
+      for dir in [job, nested, beside]: createDir(dir)
+      let place = ProjectPath(path: r"..\Day1\RaW")
+      doAssert lookPlace(place, job) == PlaceLook(state: psFound, path: nested),
+        "the relative data folder lost to the folder of the same name beside the project"
+
   withFixtures sweep:
     checkSurveySweep(sweep.dir)
   withFixtures fx:

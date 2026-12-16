@@ -21,12 +21,18 @@
 ## and no project label, "no project shows No project" did not happen. With
 ## the older Open project button still on the left, "the toolbar has 2
 ## project buttons" failed.
+## With host-only splitting in the unnamed toolbar label, Linux shows the whole Windows
+## path. Comparing exact strings in the New project window keeps two spellings of one folder.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
+import imguin/cimgui
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
+from viewSEG/ui/imgui/chrome import Marks, ProjectBar, drawToolbar
+from viewSEG/ui/imgui/menus import MenuInput
+from viewSEG/ui/imgui/projectwindow import ProjectUi, addData
 import viewSEG/view/theme
 import utils/[fixtures, waiting]
 
@@ -126,6 +132,31 @@ proc runSteps(steps: seq[Step]; opts: RunOptions) =
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 
 proc main*() =
+  block unnamedToolbar:
+    let ctx = igCreateContext(nil)
+    defer: igDestroyContext(ctx)
+    let io = igGetIO_Nil()
+    io.IniFilename = nil
+    io.DisplaySize = ImVec2_c(x: 1400, y: 400)
+    io.DeltaTime = 1.0 / 60
+    io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
+    var marks: Marks = @[]
+    igNewFrame()
+    discard drawToolbar(EverforestDark, marks, MenuInput(),
+      ProjectBar(open: true, path: r"C:\Survey\Day1"))
+    igRender()
+    var label = ""
+    for (name, _) in marks:
+      if name.startsWith(LabelPrefix): label = name.substr(LabelPrefix.len)
+    doAssert label == "Day1", "unnamed toolbar did not show Day1: " & label
+
+  block duplicateDataFolder:
+    let folder = r"C:\Survey\Day1"
+    let alias = when defined(windows): r"C:\survey\Day1" else: "C:/Survey/Day1"
+    var ui = ProjectUi(data: @[folder])
+    ui.addData(alias)
+    doAssert ui.data == @[folder], "New project window kept both spellings of one data folder"
+
   var jobsX = -1'f32
 
   if getEnv("SDL_VIDEO_DRIVER") notin ["", "x11"]:
