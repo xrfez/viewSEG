@@ -3,7 +3,6 @@
 ## its module under `core/app/`; `core/appstate.nim`, `core/reads/` and `core/flows/` are the
 ## places the rest of `state.nim` may go to. The rules, each with its list here:
 ## Putting either survey preview request helper back in appstate fails the declaration check.
-## Removing the watch lock around the preview path and serial fails the source check.
 ## - `OwnerOf` names every loose field of `AppState` (one whose type is not declared under
 ##   `core/app/`) with the group of fields it belongs to. A new field has a type from
 ##   `core/app/`. A listed field that is gone, or has such a type now, fails too: the list
