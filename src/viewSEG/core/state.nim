@@ -155,7 +155,7 @@ import app/mapcounts
 import app/mapfold
 import app/[gathersources, gatheredits, layoutreads]
 import app/[joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
-  surveyrequest, surveywork]
+  surveypreview, surveyrequest, surveywork]
 import app/refindexask
 import app/relaunch
 import app/shotimport
@@ -239,7 +239,7 @@ export statewalk
 # What ui/, remote/ and view/ named before, by name: `export appstate` would pass on the
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
-export RecordState, shownFile, SurveyRestore, VendorState
+export latestSurveyPreview, RecordState, requestSurveyPreview, shownFile, SurveyRestore, VendorState
 # What ui/, remote/ and view/ named before, by name: exporting the read module would
 # pass that module on too.
 export readSettings.messagesFile, readSettings.startedAt, readSettings.logFile,
@@ -10098,6 +10098,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkSurveyHead:
       let i = state.surveyHead(m.surveyHead.file.path)
       if i >= 0: state.crs.storeSurveyHead(i, move m.surveyHead)
+    of mkSurveyPreview: state.surveyPreview.store(m.job, move m.spsPreview)
     of mkCrsCatalog:
       if m.job == state.crs.catalogJob:
         state.crs.takeCatalog(m.catalogProblem, m.catalogRetry, move m.catalogRows)

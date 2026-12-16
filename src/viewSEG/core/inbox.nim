@@ -106,6 +106,7 @@ type
                 ## (`treatWork`)
     mkGridCounts ## the counts and read failures from listing the grid folders
     mkGridCreated ## the project grid folder's path and any failure to create it
+    mkSurveyPreview ## a preview of an SPS file's first lines for Import survey
 
   UnreadCause* = enum
     ## Why a panel's file is not read now (`mkUnread`): to the user, a drive
@@ -401,6 +402,8 @@ type
       analysis*: AnalysisResult ## moved, never shared
     of mkSurveyHead:
       surveyHead*: SurveyHead
+    of mkSurveyPreview:
+      spsPreview*: SpsPreview ## The preview moved from the peeks job.
     of mkWantsCrs:
       wantsCrs*: seq[string] ## their paths, in the join's order: they wait for one system
     of mkUnreadSurvey:

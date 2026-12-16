@@ -303,6 +303,16 @@ Vibrator analysis lives in these modules.
 | `core/vibanalysis/sweepfacts.nim` | Sweep envelope and phase measurements and sweep-shape tolerances. |
 | `core/vibanalysis/planmatch.nim` | Plan comparison by sample count, rate, alignment and signal difference. |
 
+## The SPS preview
+
+`core/app/surveypreview.nim` submits a cancellable job on the peeks lane. The job reads
+up to 256 KiB and previews the first 200 lines by default. It posts parseSEG's counts and
+per-field values and problems back to `AppState`. A preview cut short by either limit
+reports that more remains, so the caller can request a longer preview. The request uses
+explicit SPS choices when supplied, the project's choices for a kept file when available,
+or the specification. `view/columnbands.nim` turns the preview's columns into fixed-width
+ruler marks and field bands.
+
 ## Checking code moves
 
 Run `nim r tools/movecheck.nim check --base:REV moves.txt` from the repository root.

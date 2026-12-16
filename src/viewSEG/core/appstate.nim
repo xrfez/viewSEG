@@ -1,5 +1,5 @@
 ## `AppState`: one run's open files, panels, project and the rest, the types
-## its fields need, and the lookups that read only those fields.
+## its fields need, and the entry points that combine those fields.
 
 import std/[math, monotimes, options, sets, tables, times]
 import parseSEG
@@ -21,7 +21,7 @@ import command
 import app/[browsedrop, comparestate, crsstate, defaultproject, gatheredits, gathersources,
   jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
-  surveystate]
+  surveypreview, surveyrequest, surveystate]
 
 type
   Notice* = object
@@ -547,6 +547,7 @@ type
     earlierSaid: HashSet[string]
       ## the keys of earlier outputs said in the log, once each
     crs: CrsState
+    surveyPreview: SurveyPreviewState
     underlays: seq[UnderlayRow]
       ## the pictures under the map, the top one first (`ckUnderlay`)
     underlayNext: int ## the number the next picture gets
@@ -949,3 +950,23 @@ func findTrace*(state: AppState; trace: int): int {.raises: [].} =
   for i, s in state.sessions:
     if trace in s: return i
   -1
+
+proc initialPreviewChoices(project: ProjectState; path: string): SpsChoices =
+  for copy in project.doc.survey:
+    if copyOf(project.dir, copy, path):
+      return choicesFor(copy.kind, copy.choices)
+  result = SpsChoices()
+
+proc requestSurveyPreview*(state: var AppState; path: string; choices = none(SpsChoices);
+    maxLines: Positive = 200; maxBytes: Positive = PreviewHeadBytes): JobId =
+  ## Queue a preview of the SPS file at absolute `path`, replacing the previous request.
+  ## With no explicit choices, use the project's choices for that file, or the
+  ## specification for a new file. Use larger limits for a longer preview.
+  let selected = if choices.isSome: choices.get else: initialPreviewChoices(state.project, path)
+  let spec = initSurveyFileSpec(path, choices = selected)
+  state.surveyPreview.request(state.jobs, state.inbox, path, spec.options, maxLines, maxBytes)
+
+func latestSurveyPreview*(state: AppState): lent Option[SpsPreview] {.inline.} =
+  ## The latest SPS preview after the inbox is drained. Absent until its job
+  ## posts a result. The request's job has the details of a failed read.
+  preview(state.surveyPreview)

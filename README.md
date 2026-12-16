@@ -146,7 +146,8 @@ viewSEG is released often. Later:
 - [Architecture](docs/architecture.md), including [core layers](docs/architecture.md#layers),
   [job row reduction](docs/architecture.md#job-row-reduction),
   [checking moved code and its operator imports](docs/architecture.md#checking-code-moves), and
-  [building](docs/building.md)
+  [building](docs/building.md). The architecture also describes the
+  [SPS preview reader and column ruler](docs/architecture.md#the-sps-preview).
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
   spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).
 
