@@ -2,6 +2,7 @@
 ## `platform/chrome` on the main window and on every window Dear ImGui's
 ## SDL3 backend opens for a viewport (a framed panel dragged out of the main
 ## window or a frameless menu, tooltip or popup past its edge).
+## Focus queries ignore non-focusable windows, even if the OS activates them.
 ## The backend's `Platform_CreateWindow`
 ## is wrapped (`installFrames`), so each such window gets the look before it
 ## is first shown; `dressWindows` gives every open window a new look (a
@@ -42,6 +43,7 @@ var
   version = UnknownVersion
   mainWindowId: SDL_WindowID
   backendCreate: proc (vp: ptr ImGuiViewport) {.cdecl.}
+  backendFocus: proc (vp: ptr ImGuiViewport): bool {.cdecl.}
   dressed*: int              ## windows given a look since the start (tests)
   opened*: seq[OpenedWindow] ## every window the backend opened for a viewport (tests)
   mainFocusLost*: int        ## focus-lost events seen on the main window (tests)
@@ -77,7 +79,7 @@ proc keepFocusOffPopups(vp: ptr ImGuiViewport) =
   ## SDL3 backend only honours the first, and only when it shows the window: the
   ## window manager may still activate it, and a compositor that dims inactive
   ## windows dims the one the pointer is working in. Such a window is made
-  ## non-focusable, so the parent stays the active window. Dialogs and windows
+  ## non-focusable so the parent can stay active. Dialogs and windows
   ## dragged out carry no such flag and take focus as before.
   let window = windowOf(vp)
   let noFocus = (ImGui_ViewportFlags_NoFocusOnAppearing.cint or
@@ -96,8 +98,14 @@ proc onCreateWindow(vp: ptr ImGuiViewport) {.cdecl.} =
   if haveLook:
     dress(windowOf(vp), kindOf(vp), redraw = false)
 
+proc onGetWindowFocus(vp: ptr ImGuiViewport): bool {.cdecl.} =
+  # On a display without a window manager even a non-focusable tip can get
+  # keyboard focus. Following it on release clears the item pressed underneath.
+  backendFocus(vp) and (SDL_GetWindowFlags(windowOf(vp)) and SDL_WINDOW_NOT_FOCUSABLE) == 0
+
 proc installFrames*(mainWindow: ptr SDL_Window) =
-  ## Wraps the backend's window creation. Call once, after
+  ## Wraps window creation and focus queries so only focusable windows can
+  ## take Dear ImGui's platform focus. Call once, after
   ## `ImGui_ImplSDL3_InitForOpenGL` and before any viewport window is made:
   ## the backend's start opens none, and Dear ImGui reads this flag when a
   ## window's viewport is updated. Detached panels get a system frame. Dear
@@ -109,6 +117,8 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
   if pio.Platform_CreateWindow != nil and pio.Platform_CreateWindow != onCreateWindow:
     backendCreate = pio.Platform_CreateWindow
     pio.Platform_CreateWindow = onCreateWindow
+    backendFocus = pio.Platform_GetWindowFocus
+    pio.Platform_GetWindowFocus = onGetWindowFocus
 
 proc dressWindows*(l: ChromeLook) =
   ## Gives the main window and every open viewport window the look `l`, and

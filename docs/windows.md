@@ -32,7 +32,10 @@ viewSEG themes native frames through DWM window attributes on each window's `HWN
   while viewSEG applies the theme and opens the startup project.
 - **Every window** gets its look before it is shown. The main window and detached
   panels get themed Windows frames. Menus, tooltips and popups that spill into
-  their own windows stay frameless with square corners.
+  their own windows stay frameless with square corners. On displays without a
+  window manager, even a non-focusable tip can receive keyboard focus. viewSEG
+  ignores that focus change so releasing the mouse still activates the control
+  you pressed. Detached panels still follow the desktop's focus.
 - **Again when the theme changes** (also while View > Theme previews one).
   A shown window is told to redraw its frame at once (`SWP_FRAMECHANGED`):
   Windows 10 repaints a changed title bar only then.

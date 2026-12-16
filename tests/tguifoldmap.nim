@@ -50,6 +50,11 @@
 ## Seen to fail: with the layers press dropped on "the popover without X", that step failed
 ## ("the popover without X: release seen false, effect false"), not a later "popover closed".
 ##
+## Seen to fail: without the platform focus filter, the Map gear's In metres tip
+## opened its own window on mouse-down. Dear ImGui followed keyboard focus to
+## that window on release and cleared the pressed item ("In metres: release seen
+## true, effect false").
+##
 ## Seen to fail: a tip wider than the main window becomes its own window on the press
 ## frame, and the tick is lost on release ("the tick turns it on: release seen true,
 ## effect false"). A tip already shown does not lose it; one that opens as the pointer
@@ -115,12 +120,18 @@ proc pressDid(step: string; released, effect: bool): bool =
     pressMiss = step & ": release seen " & $released & ", effect " & $effect
 
 proc tipWin(): ptr ImGuiWindow =
-  ## The tooltip drawn this frame, or nil. A tip too wide for the main window is
-  ## `ViewportOwned`: its own window, created on the press frame, loses the click.
+  # The tooltip drawn this frame, or nil.
   for i in 0 .. 3:
     let w = igFindWindowByName(("##Tooltip_0" & $i).cstring)
     if w != nil and w.Active and (w.Flags and ImGui_WindowFlags_Tooltip.cint) != 0:
       return w
+
+proc expectNewTip(step: string) =
+  # onFrame runs just before the backend creates the viewport's window.
+  let w = tipWin()
+  doAssert w != nil and w.ViewportOwned and
+    not w.Viewport.internal_ImGuiViewport.PlatformWindowCreated,
+    step & " needs its own tip window on press"
 
 proc tipLimit(): float32 =
   igGetFontSize() * TipWidth + 2 * igGetStyle().WindowPadding.x + 4
@@ -771,6 +782,28 @@ proc main*() =
             createDir(shots)
             discard f.savePng(shots / "foldcells.png"))
       runStages(fx, config, @[sFile, rFile, xFile], steps, texture = 4)
+
+    block lengthUnits:
+      var steps: seq[Step] = @[]
+      var gear, metres: Press
+      steps.add Step(name: "survey units", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+        f.core.survey.layers.len == 2 and f.mapWindow.mapImagesDrawn > 0 and
+          f.core.settings.map.lengths == dlSurvey)
+      steps.add Step(name: "Map gear", act: proc (f: FrameInfo) =
+        gear = Press(at: f.markOf("map.more").centre),
+        done: proc (f: FrameInfo): bool =
+        let seen = f.pressRelease(f.markOf("map.more"), gear)
+        pressDid("Map gear", seen, f.markOf("map.more.metres").size.x > 0))
+      steps.add Step(name: "In metres", act: proc (f: FrameInfo) =
+        igGetStyle().HoverFlagsForTooltipMouse = ImGui_HoveredFlags_DelayNone.cint
+        metres = Press(at: f.markOf("map.more.metres").centre),
+        done: proc (f: FrameInfo): bool =
+        if metres.phase == downQueued and mouseDown():
+          expectNewTip("In metres")
+        let seen = f.pressRelease(f.markOf("map.more.metres"), metres)
+        pressDid("In metres", seen, f.core.settings.map.lengths == dlMetres))
+      runStages(fx, fx.dir / "units", @[sFile, rFile], steps, size = (1280, 800))
 
     block narrow:
       # 1280x800: without the scrollbar allowance the difference click is lost when the
