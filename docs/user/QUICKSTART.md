@@ -334,10 +334,9 @@ in the background, so the window stays responsive however slow the drive is.
   the plot keeps the picture and Messages says once that the drive is not answering.
   Once the drive is back, **Retry**, or moving the plot, reads an unmapped file again.
   On Linux and macOS, Retry reopens a mapped file after a failed read. With **Automatic**, files on network
-  shares are read unmapped on all platforms. On Windows, Automatic maps only files on
-  internal disks that report they cannot be unplugged. Files on USB disks, other
-  disks that can be unplugged, or disks that do not report whether they can be
-  unplugged are read unmapped. The Headers window identifies any trace or record it
+  shares are read unmapped on all platforms. Windows checks whether the drive or its
+  media can be unplugged before mapping a file. See [Windows file mapping](../windows.md#a-faults-line-platformfaultline).
+  The Headers window identifies any trace or record it
   could not read. If the file opens without its own headers, the Summary says why.
   Output of that file stops, says that it
   cannot be read now because its drive went away or fails, and removes the part it
@@ -2746,7 +2745,7 @@ holds, read-only, in four tabs:
   detection says), whether its index came from the cache, from a sample of 64 headers (a
   fixed-length SEG-Y file) or from every header, whether it is read mapped or unmapped,
   and the options it was reopened with. **Automatic** reads files on shares unmapped.
-  On Windows it maps only files on internal disks that report they cannot be unplugged.
+  Windows checks whether the drive or its media can be unplugged before mapping a file.
   The Summary also shows a **Precision** line when its samples hold more digits than
   viewSEG shows, then the record shown (what tells it apart: FFID,
   source, receiver) with its counts (traces, seismic, auxiliary, dead, missing: the
@@ -2832,9 +2831,9 @@ every trace header** (slower; reports headers that disagree with the binary head
 **Two's-complement mantissas** (SEG-D format 8015, SEG-2 format 3), how it is **Read**
 (**Automatic**, **Mapped** or **Unmapped**) and the folder of a multiplexed SEG-D file's
 demultiplexed copy. **Automatic** reads files on network shares unmapped. On Linux and
-macOS it maps other files, except those on a FUSE mount (sshfs and the like). On Windows it maps only files on internal disks that
-report they cannot be unplugged. USB disks and other disks that can be unplugged are
-read unmapped. Point at each option for what it does. **Reopen** reads the file again
+macOS it maps other files, except those on a FUSE mount (sshfs and the like). Windows checks
+whether the drive or its media can be unplugged before mapping a file. USB disks are read
+unmapped. Point at each option for what it does. **Reopen** reads the file again
 in the windows that show it, at the record they show; its kills and polarity
 reversals stay, and so do the selection, the FFT and plot windows of its traces, and the
 survey join, when the file has as many traces as before (the join is matched again:

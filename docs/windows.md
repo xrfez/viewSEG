@@ -76,10 +76,10 @@ default of the 32-pixel image scaled down by the shell.
   icon before the rest of shutdown. In a console build the first Ctrl+C asks for
   a clean quit and the second ends the program immediately. Both remove the icon.
   On Windows `platform/trayguard` also removes it on an unhandled Nim exception
-  on any thread, or on a fatal signal that reaches its handler. A worker's access
-  violation can bypass both handlers. Then there is no tray cleanup or visible
-  message, and the icon may stay until the pointer passes over it. Ending the
-  process in Task Manager can also leave the icon behind.
+  on any thread, or on a fatal signal that reaches its handler. A worker's
+  access violation can leave the icon behind until the pointer passes over it.
+  The [fault line](#a-faults-line-platformfaultline) records the error even in
+  that case. Ending the process in Task Manager can also leave the icon behind.
 - On Linux the same tray uses AppIndicator (libayatana-appindicator3 through
   GTK), shown by bars with a StatusNotifier host (waybar, KDE, GNOME with
   the AppIndicator extension). SDL makes its tray whether or not anything
@@ -177,12 +177,13 @@ line uses that note while the exception is still being handled. Nim writes its
 own line after it for a fault on the main thread (`SIGSEGV: Illegal storage
 access.`); for a worker thread's fault the line is all there is.
 
-With **Automatic**, viewSEG maps files only on internal disks that report they
-cannot be unplugged. Files on network shares, USB disks, other disks that can be
-unplugged, and disks that do not report whether they can be unplugged are read
-unmapped. If you choose **Mapped** and the drive goes away, viewSEG can close
-without a message when a read needs the drive. On the next start, **Messages** quotes the
-fault's line. For an unmapped file, **Retry** reads again once the drive is back.
+With **Automatic**, viewSEG maps a file only on a fixed drive that reports a known bus
+and that neither the disk nor its media can be unplugged. It reads without mapping
+on network shares and USB, FireWire, SD and MMC drives. It also reads without mapping
+for cloud placeholders or when a drive query fails. If you choose **Mapped** and the
+drive goes away, viewSEG can still close when a read needs the drive. On the next
+start, **Messages** quotes the fault's line if it was saved in a crash file. For an
+unmapped file, **Retry** reads again once the drive is back.
 
 Nothing is written while the program runs normally; no thread is made and no
 library loaded for it. The line is formatted in a buffer set aside at start
