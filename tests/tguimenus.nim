@@ -171,7 +171,7 @@ proc main*() =
       step(name & ": point", proc (f: FrameInfo) =
         # Keep the menu in the framebuffer read by tick. The click that
         # reverses the traces still opens it lower, across the window edge.
-        q = f.pointAt(position, tMs = 602)
+        q = f.pointAt(position, tMs = 240)
         f.moveMouse(q), proc (f: FrameInfo): bool = true)
       step(name & ": the menu opens", proc (f: FrameInfo) =
         f.click(q, button = 3), proc (f: FrameInfo): bool =
@@ -212,13 +212,19 @@ proc main*() =
     rightClickStep("a selected trace", 8, "3 selected traces")
     rightClickStep("a trace not selected", 10, "Trace 11")
     # Reverse polarity of all traces, from the menu
-    var q: Vec2
+    var sample, popup: Vec2
     step("point at a trace", proc (f: FrameInfo) =
-      q = f.pointAt(15)
-      f.moveMouse(q), proc (f: FrameInfo): bool =
+      # The fixture's direct arrival gives a nonzero sample at 240 ms.
+      sample = f.pointAt(15, tMs = 240)
+      f.moveMouse(sample), proc (f: FrameInfo): bool =
       result = f.pick.found and wait > 3
-      if result: amplitude = f.pick.amplitude)
-    step("the menu opens", proc (f: FrameInfo) = f.click(q, button = 3),
+      if result:
+        amplitude = f.pick.amplitude
+        doAssert amplitude != 0, "the sample chosen for the reversal has zero amplitude")
+    step("point where the menu crosses the window edge", proc (f: FrameInfo) =
+      popup = f.pointAt(15)
+      f.moveMouse(popup), proc (f: FrameInfo): bool = true)
+    step("the menu opens", proc (f: FrameInfo) = f.click(popup, button = 3),
       proc (f: FrameInfo): bool = f.markOf("plot.menu.reverse all").size.x > 0 and wait > 3)
     var item: Vec2
     step("point at Reverse polarity of all traces", proc (f: FrameInfo) =
@@ -226,7 +232,8 @@ proc main*() =
       f.moveMouse(item), proc (f: FrameInfo): bool = true)
     step("click it", proc (f: FrameInfo) = f.click(item), proc (f: FrameInfo): bool =
       f.panel.layers[0].reversed and f.markOf("plot.menu").size.x == 0)
-    step("back over the trace", proc (f: FrameInfo) = f.moveMouse(q), proc (f: FrameInfo): bool =
+    step("back over the trace", proc (f: FrameInfo) =
+      f.moveMouse(sample), proc (f: FrameInfo): bool =
       result = f.answered and f.pick.found and wait > 3
       if result:
         doAssert f.pick.amplitude == -amplitude, "the readout says " & $f.pick.amplitude &
