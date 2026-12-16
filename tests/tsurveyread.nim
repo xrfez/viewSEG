@@ -8,12 +8,16 @@
 ## reading `initSurveyFileSpec(path)`, and afterFirstChunk keeping `headerLines`.
 ## Without checking the declared kinds, request validation counts the wrong X files.
 ## Preferring the kept layout replaces an explicit choice of standard columns.
+## Clearing the producer's point codes loses G1 and G2. Removing its header-only
+## handling refuses header.r despite its SPS headers.
 
 import std/[assertions, options, os]
 import parseSEG
 import viewSEG/core/[crsdef, filekinds, inbox, jobs, survey, surveyjobs, surveyread,
   surveystore]
 import viewSEG/core/app/surveyrequest
+from viewSEG/core/records/surveyparts import SurveyPart, spX
+from viewSEG/core/records/surveypoints import spReceiver
 import utils/[fixtures, waiting]
 
 func point(kind: SpsPointKind): SpsPoint =
@@ -204,6 +208,41 @@ proc main*() =
       doAssert layer.points[prReceiver].len == Rows, "parse threads: " &
         $layer.points[prReceiver].len & " stations"
       doAssert layer.points[prSource].len == 0
+
+  block heldImportReader:
+    withFixtures fx:
+      let points = fx.dir / "codes.r"
+      let headers = fx.dir / "header.r"
+      let relations = fx.dir / "template.x"
+      let head = @[SpsHeader(code: "00", data: "SPS 2.1;")]
+      var first = point(pkReceiver)
+      first.code = "G1"
+      var second = first
+      second.code = "G2"
+      second.easting += 25
+      doAssert writeSps(SpsFile(headers: head, points: @[first, second]), points).len == 0
+      doAssert writeSps(SpsFile(headers: head), headers).len == 0
+      doAssert writeSps(SpsFile(headers: head, relations: @[relation()]), relations).len == 0
+      let box = initInbox()
+      let poster = box.poster
+      let jobs = initJobs()
+      let id = jobs.submit(JobSpec(title: "Read the survey originals"),
+        proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}:
+          var runs = 0
+          proc stage(part: sink SurveyPart; rows: openArray[SpsRelation]) =
+            doAssert part.kind == spX and part.records == rows.len
+            runs += rows.len
+          let rx = readImportFile(initSurveyFileSpec(points, fkUnknown), ctx, poster, stage)
+          let held = rx.points[spReceiver]
+          doAssert held.len == 2 and held[0].code == "G1" and held[1].code == "G2"
+          doAssert held[0].easting == some(400000.5) and held[1].easting == some(400025.5)
+          let h = readImportFile(initSurveyFileSpec(headers, fkUnknown), ctx, poster, stage)
+          doAssert h.draft.contents == "R" and h.draft.headers.len == 1
+          let x = readImportFile(initSurveyFileSpec(relations, fkUnknown), ctx, poster, stage)
+          doAssert x.draft.contents == "X" and runs == 1)
+      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+      doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
 
   block cancelled:
     let jobs = initJobs()

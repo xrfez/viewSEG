@@ -36,11 +36,13 @@ import parseSEG
 import app/surveyrequest
 import surveyread
 import processSEG/qc/record
-import filejobs, filekinds, filesystem, inbox, jobs, join, log, mapkinds, relationcheck, session,
+import filejobs, filekinds, filesystem, identity, inbox, jobs, join, log, mapkinds, relationcheck, session,
   signatures, stationmoves, survey, surveycrs, threads
 import coordreport, coords
 import records/jobqueries
-from records/surveypoints import SurveyPoint
+from filelist import SniffBytes
+from records/queries import nsOf
+import records/[surveyparts, surveypoints]
 
 const
   SurveyChunk* = 4 * 1024 * 1024 ## bytes of an SPS file parsed at a time
@@ -161,6 +163,7 @@ type
     read: int64
     layout: TextLayout
     eof, first: bool
+    onBytes: proc (bytes: openArray[char])
 
 proc parseChunk(c: var Chunk; spec: SurveyFileSpec) =
   ## Blanks the binary lines of chunk `c` and parses it (on a thread of its
@@ -216,6 +219,7 @@ proc next(r: var ChunkReader; c: var Chunk): bool =
   ## false at the end of the file.
   if r.eof: return false
   let got = fs.readBuffer(r.f, r.path, addr r.buf[0], SurveyChunk)
+  if r.onBytes != nil: r.onBytes(r.buf.toOpenArray(0, got - 1))
   r.read += got
   r.eof = got < SurveyChunk
   var text = move r.carry
@@ -231,7 +235,8 @@ proc next(r: var ChunkReader; c: var Chunk): bool =
   true
 
 proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p: var Problems;
-    onPart: proc (part: var SpsFile)) =
+    onPart: proc (part: var SpsFile); prefix = "";
+    onBytes: proc (bytes: openArray[char]) = nil) =
   ## Reads the SPS file `input.path` (open as `f`, `size` bytes) a chunk at a time
   ## and hands each chunk's records to `onPart`, in the file's order, as
   ## `readSurvey` reads them (the first chunk's revision and layout
@@ -240,7 +245,8 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
   ## the first are parsed by `ParseAtOnce` workers while those before them
   ## are handed on: the parse is most of a read.
   var spec = input
-  var r = ChunkReader(path: input.path, f: f, buf: newString(SurveyChunk), first: true)
+  var r = ChunkReader(path: input.path, f: f, buf: newString(SurveyChunk), first: true,
+    carry: prefix, read: prefix.len, onBytes: onBytes)
   var (lineBase, junk, binary) = (0, 0, 0)
   var stopped = -1'i64
   proc take(c: var Chunk; ctx: JobContext; p: var Problems): bool =
@@ -326,6 +332,8 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
     p.say(sevWarning, (if binary == 1: "1 line of " & p.name & " holds" else: $binary &
       " lines of " & p.name & " hold") & " binary data (bytes no text holds), passed by.")
   if stopped >= 0:
+    if onBytes != nil:
+      raise newException(IOError, p.name & " turns into other data at byte " & $stopped)
     p.say(sevWarning, p.name & " turns into other data (" &
       $(JunkChunks * SurveyChunk div (1024 * 1024)) & " MiB with no SPS records), so it " &
       "was read up to byte " & $stopped & " only.")
@@ -837,6 +845,119 @@ proc pointsOnly(g: var SurveyGeometry; part: var SpsFile) =
   var relations = move part.relations
   try: g.addSps(part)
   finally: part.relations = move relations
+
+type
+  ParsedSurveyFile* = object                          ## One original file parsed for a project import.
+    anglesOnly*: bool                                 ## P1 gives positions only in angles.
+    draft*: SurveyFileDraft                           ## Original identity, headers and kinds actually supplied.
+    points*: array[SurveyPointKind, seq[SurveyPoint]] ## Points in file order, before placement.
+    unread*: int                                      ## Lines with no recognized survey record.
+
+func readNumber(value: float64): Option[float64] {.inline.} =
+  if value.isNaN: none(float64) else: some(value)
+
+func heldPoint(q: SpsPoint; ordinal: int): SurveyPoint {.inline.} =
+  SurveyPoint(lineName: q.lineName, pointName: q.pointName, line: readNumber(q.line),
+    point: readNumber(q.point), idx: q.index, code: q.code, n: ordinal,
+    easting: readNumber(q.easting), northing: readNumber(q.northing),
+    elevation: readNumber(q.elevation))
+
+proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
+    stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): ParsedSurveyFile =
+  ## Reads one regular SPS or P1 file in order on a worker. Delivers packed parts
+  ## to `stage` as they are parsed and returns the original identities and points.
+  ## Raises on a failed or incomplete read. The caller owns rollback of staged parts.
+  assertWorkerThread()
+  let path = spec.path
+  let name = path.extractFilename
+  var f: File
+  let info = checkedOpen(path, f)
+  defer: close(f)
+  var full = initHasher()
+  var quick = initHasher()
+  var offset = 0'i64
+  let front = min(info.size, QuickSpan)
+  let back = max(front, info.size - QuickSpan)
+  proc hashBytes(bytes: openArray[char]) =
+    let last = offset + bytes.len
+    if bytes.len > 0:
+      template data: untyped = bytes.toOpenArrayByte(0, bytes.high)
+      full.update(data)
+      if offset < front: quick.update(data.toOpenArray(0, int(min(last, front) - offset) - 1))
+      if last > back: quick.update(data.toOpenArray(int(max(back - offset, 0)), data.high))
+    offset = last
+  var prefix = newString(min(info.size, SniffBytes))
+  if prefix.len > 0: prefix.setLen fs.readBuffer(f, path, addr prefix[0], prefix.len)
+  hashBytes(prefix)
+  let kind = fileKindOf(prefix.toOpenArrayByte(0, prefix.high), name, whole = offset == info.size)
+  var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path,
+    size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
+  var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
+  ctx.setPhase "Reading " & name
+  if kind == fkP1:
+    if info.size > MaxP1Bytes:
+      raise newException(IOError, name & " exceeds the limit for SEG P1 files")
+    prefix.setLen info.size
+    let remaining = prefix.len - int(offset)
+    if remaining > 0:
+      let got = fs.readBuffer(f, path, addr prefix[offset.int], remaining)
+      hashBytes(prefix.toOpenArray(offset.int, offset.int + got - 1))
+    if offset == info.size:
+      let p1 = spec.forCopy(kind).readSurvey(prefix).p1
+      parsed.anglesOnly = p1.anglesOnly
+      parsed.draft.format = sfP1
+      parsed.draft.head = prefix.headOf
+      parsed.draft.contents = "S"
+      for lf in p1.files:
+        for start in countup(0, lf.records.high, PartRecords):
+          let stop = min(start + PartRecords, lf.records.len)
+          let part = PLogicalFile(format: lf.format, records: lf.records[start ..< stop])
+          stage(part.packP1(), [])
+          stage(part.packP1Angles(), [])
+  elif kind in SpsKinds or spec.choices.readAs != sraLetter:
+    let domain = relationDomainOf(path)
+    parsed.draft.domain = some(domain)
+    var ordinal = 0
+    var contents: set[SurveyContent] = {}
+    proc takePart(part: var SpsFile) =
+      parsed.draft.revision = $part.revision
+      parsed.draft.headers.add part.headers
+      parsed.unread += part.others.len
+      for q in part.points:
+        inc ordinal
+        let role = if q.kind == pkReceiver: spReceiver else: spSource
+        contents.incl(if role == spReceiver: scReceivers else: scSources)
+        parsed.points[role].add heldPoint(q, ordinal)
+      if part.relations.len > 0:
+        var start = 0
+        while start < part.relations.len:
+          let section = if part.relations[start].recordType == 'O': rdReceiver else: domain
+          var stop = start + 1
+          while stop < min(start + PartRecords, part.relations.len) and
+              (if part.relations[stop].recordType == 'O': rdReceiver else: domain) == section:
+            inc stop
+          contents.incl(if section == rdSource: scXRecords else: scORecords)
+          template records: untyped = part.relations.toOpenArray(start, stop - 1)
+          stage(packRelations(records, section), records)
+          start = stop
+    let input = spec.forCopy(if kind in SpsKinds: kind else: fkSps)
+    eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes)
+    if contents == {} and parsed.draft.headers.len > 0:
+      let named = spsByName(name)
+      if named == fkSpsReceiver: contents.incl scReceivers
+      elif named == fkSpsSource: contents.incl scSources
+    if contents == {}:
+      raise newException(IOError, name & " has no survey records")
+    for content in contents: parsed.draft.contents.add $content
+  else:
+    raise newException(IOError, name & " is not an SPS or SEG P1 survey file")
+  let after = fs.getFileInfo(path)
+  if offset != info.size or after.id != info.id or after.size != info.size or
+      after.lastWriteTime != info.lastWriteTime:
+    raise newException(IOError, name & " changed while it was read")
+  parsed.draft.full = some(full.digest)
+  parsed.draft.quick = some(quick.digest)
+  result = parsed
 
 proc noteHeaders(part: SpsFile; path: string; role: CsvRole; heads: var seq[SurveyHead];
     notes: var seq[string]) =
