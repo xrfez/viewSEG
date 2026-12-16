@@ -569,8 +569,10 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   preserves its stored spelling. Locate... takes the first row that answers to the folder
   it was asked for.
 - **Re-pointing what is missing.** A data folder found at none of its places is shown as
-  missing in the Project window, with **Locate...**. When one is located, the other missing
-  folders that were beside it on either system are looked for beside it at its new place.
+  missing in the Project window, with **Locate...**. When one is located, other missing
+  folders under its old parent are looked for under its new parent. Locate reads the old
+  parent from the stored path using either separator, including paths on a network share.
+  Locating a folder stored directly under the POSIX root, such as `/data`, moves only that row.
   A data file's edits are kept by its identity, so they follow the file when the folder
   is re-pointed.
 - **Robust to a crash mid-write.** The document, the project's layout and the file

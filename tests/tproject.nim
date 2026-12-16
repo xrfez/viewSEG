@@ -21,6 +21,8 @@
 ## Windows loses the case of the stored name. With exact spelling for Locate's name match,
 ## the name with a trailing separator misses its row. With the lookup bounds check removed,
 ## Locate reads past the available lookup results.
+## With `localProjectPath.parentDir` taking the stored Locate parent, UNC and doubled-separator
+## paths miss their siblings and locating `/data` re-points `/other`.
 ## With the folder's copy of the
 ## database, the survey files' originals or the
 ## shot logs' copies left out of `ownFiles`, that file "is not among the project's files";
@@ -393,6 +395,33 @@ proc main*() =
     doAssert copyName("lpt9", []) == "lpt9-2"
     doAssert copyName("end.", []) == "end" and copyName("end ", []) == "end"
 
+  block locateStoredParent:
+    let dir = h"/jobs/Land 2026"
+    let target = h"/new/Day1"
+    var failures: seq[string]
+    for (stored, other, destination) in [
+      (r"\\server\share\Day1", r"\\server\share\Day2", h"/new/Day2"),
+      ("//server/share/Day1", "//server/share/Day2", h"/new/Day2"),
+      (r"\\server\share\Survey\Day1", r"\\server\share\Survey\Day2", h"/new/Day2"),
+      (r"\\server/share\Day1/", r"//server\share/Day2", h"/new/Day2"),
+      (r"\\server\share\Day1", r"\\server\share2\Day2", ""),
+      ("//server/share/Day1", "//other/share/Day2", ""),
+      ("/a//b/Day1", "/a//b/Day2", h"/new/Day2"),
+      ("/a/b//Day1", "/a/b//Day2", h"/new/Day2"),
+      ("/a/b/Day1", "/a/b/Day2", h"/new/Day2"),
+      ("/a/b/Day1", "/a/b/2025/Day2", h"/new/2025/Day2"),
+      ("/data", "/other", ""),
+      (r"C:\Survey\Day1", r"C:\Survey\Day2", h"/new/Day2"),
+      (r"C:\Day1", r"C:\Day2", h"/new/Day2"),
+      (r"C:/Survey\Day1/", r"C:\Survey/Day2", h"/new/Day2")]:
+      let original = ProjectPath(path: "../Day2", absolute: other)
+      var doc = ProjectDoc(data: @[ProjectPath(absolute: stored), original])
+      let moved = doc.relocateDataFolder(@[], 0, dir, target)
+      doAssert doc.data[0] == placeOf(dir, target), "Locate missed the selected row: " & stored
+      let expected = if destination.len > 0: placeOf(dir, destination) else: original
+      if moved != ord(destination.len > 0) or doc.data[1] != expected:
+        failures.add stored & " with " & other & " moved " & $moved & " to " & doc.data[1].absolute
+    doAssert failures.len == 0, "Locate used the wrong stored parent:\n" & failures.join("\n")
 
   block ownFiles:
     # the files an export never writes over: each is asked for by its own name

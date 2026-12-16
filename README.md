@@ -91,7 +91,7 @@ envelope and others.
 settings in one folder. Edits, the shot table and job counts are in a database on your
 computer: [Backup](docs/user/QUICKSTART.md#database-backup-and-import) copies it into the
 project folder, so it can travel with the job, and Import loads it on another computer. See
-[projects](docs/project.md) for how data folders move between Linux and Windows, how updates
+[projects](docs/project.md) for locating moved data folders across Linux and Windows, how updates
 reuse survey files' reading options and how to maintain the database.
 
 **Work across screens.** Panels dragged out of the main window get system

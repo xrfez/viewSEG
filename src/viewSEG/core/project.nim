@@ -443,6 +443,10 @@ func lastPart*(path: string): string =
   result = s.substr(s.rfind('/') + 1)
   if result.len == 0: result = s
 
+func parentPart(path: string): string =
+  let s = path.folderSpelling
+  result = s.substr(0, s.rfind('/') - 1)
+
 func isInside*(path, folder: string): bool =
   ## Whether `path` is `folder` or inside it (absolute and normalized, in either system's
   ## separators).
@@ -604,9 +608,11 @@ func moved*(p: ProjectPath; fromDir, toDir: string): ProjectPath =
 proc relocateDataFolder*(doc: var ProjectDoc; found: seq[PlaceLook]; at: int;
     dir, path: string): int =
   ## Re-points row `at` to `path` in the project at `dir`. Returns the number of
-  ## additional missing rows re-pointed from its old parent to its new parent.
+  ## additional missing rows re-pointed from its stored parent to its new parent.
+  ## The stored parent is read using both separators and keeps its share or drive prefix.
+  ## A root-level POSIX path supplies no parent for this lookup.
   result = 0
-  let oldParent = doc.data[at].absolute.localProjectPath.parentDir
+  let oldParent = doc.data[at].absolute.parentPart
   let newParent = path.parentDir
   for i, folder in doc.data.mpairs:
     if i != at and (i >= found.len or found[i].state != psFound) and
