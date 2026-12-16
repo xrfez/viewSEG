@@ -37,10 +37,8 @@ and keep each window on its record.
 
 **Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
 SEG P1) to link the plot and [the map](docs/user/QUICKSTART.md#the-map).
-Click a trace to see its station or a station to see its traces. Use **Layers** to switch
-between planned fold, recorded fold and their difference. Layer tips stay available while
-you press a control. The map also shows missing shots and receivers and stations that
-are not where the survey says. Choose the project's
+Click a trace to see its station or a station to see its traces. The map shows planned and recorded fold, missing shots and
+receivers, and stations that are not where the survey says. Choose the project's
 [coordinate system](docs/user/QUICKSTART.md#the-projects-coordinate-system) to transform survey
 files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
 [underlays](docs/plot-window.md#underlays).
@@ -94,8 +92,8 @@ project folder, so it can travel with the job, and Import loads it on another co
 to maintain the database.
 
 **Work across screens.** Panels dragged out of the main window get system
-[window frames](docs/windows.md) on Windows and X11 and follow the desktop's focus.
-When a monitor disconnects, viewSEG brings stranded panels back to the main window's screen.
+frames on Windows and X11. When a monitor disconnects, viewSEG brings stranded panels
+back to the main window's screen. See [window frames](docs/windows.md).
 
 **Agent control.** An AI assistant can operate the program while you watch. It is off by
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or
