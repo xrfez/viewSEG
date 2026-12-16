@@ -49,6 +49,7 @@
 ## "a plan with no file older than the limit was offered"; with a look by hand offered too,
 ## "a look by hand was offered". Moving the planned IDs into the request before taking
 ## their length fails with "the compaction did not report the spared plan entry".
+## Looking for the wrong spared count also fails here and shows the Messages log.
 
 import std/[monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, identity, jobs, state]
@@ -305,7 +306,7 @@ proc main*() =
         doAssert st.settle(st.recordsPage.compactions == 1 and not st.recordsPage.looking)
         doAssert st.said("0 files forgotten"), $st.log.mapIt(it.text)
         doAssert st.said("1 of the plan stayed"),
-          "the compaction did not report the spared plan entry"
+          "the compaction did not report the spared plan entry: " & $st.log.mapIt(it.text)
       finally:
         releaseStep(hashing)
       doAssert st.settle(st.recordState(path) == rsConfirmed and st.jobs.active.len == 0),

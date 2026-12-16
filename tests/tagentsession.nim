@@ -48,7 +48,8 @@
 ## started: missing done, vibrator none"; with trace quality aimed at a folder
 ## that is not there, "the trace quality run did not end over the agent's
 ## folder: done"; with a project's stored counts_started raised before the run,
-## "the trace quality run stored job counts".
+## "the trace quality run stored job counts". Clearing the completed run's receiver rows
+## fails with "the trace quality run returned no receiver stations".
 
 import std/[json, math, options, os, sequtils, strutils, tables]
 import parseSEG
@@ -57,7 +58,7 @@ import viewSEG/core/[analysis, breakmodel, colourmaps, components, coords, crsde
   stationmoves,
   outputtext,
   phasepicture,
-  plotoptions, project, recordingkind, state, tracerules, treatas]
+  plotoptions, project, qualityjobs, recordingkind, state, tracerules, treatas]
 import viewSEG/core/records/[schema, travelnames]
 import viewSEG/core/store/db
 import viewSEG/remote/[schema, tools]
@@ -801,6 +802,8 @@ proc main*() =
         st.folderRun(frQuality).folder == agentDir,
         "the trace quality run did not end over the agent's folder: " &
         $st.folderRun(frQuality).stage & " " & st.folderRun(frQuality).folder
+      let receiverReport = QualitySink(st.folderRun(frQuality).sink).result.receivers
+      doAssert receiverReport.stations.len > 0, "the trace quality run returned no receiver stations"
       let countsAfter = storedJobMark(dir)
       doAssert countsAfter == countsBefore,
         "the trace quality run stored job counts: " & countsBefore & " -> " & countsAfter
