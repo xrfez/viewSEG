@@ -970,7 +970,7 @@ proc keepMadeO*(state: var AppState; path: string; sources: seq[string]; mapOnly
   if p.dir.len == 0 or not path.startsWith(p.dir.madeIn & DirSep): return
   state.startSurveyCopy SurveyKeep(madePath: path, sources: sources, mapOnly: mapOnly)
 
-proc addHeldLayer*(state: var AppState; layer: sink SurveyLayer) =
+proc addHeldLayer(state: var AppState; layer: sink SurveyLayer) =
   ## Places a layer rebuilt from the held survey in the map's load order.
   inc state.survey.loadSerial
   layer.order = state.survey.loadSerial
@@ -978,6 +978,19 @@ proc addHeldLayer*(state: var AppState; layer: sink SurveyLayer) =
   var replaced: seq[SurveyLayer] = @[]
   discard state.survey.layers.add(move layer, replaced, held = true)
   state.adoptMapFile(loSurveyFile, path)
+
+proc replaceHeldLayers*(state: var AppState; layers: var seq[SurveyLayer]) =
+  ## Replaces the previous survey layers with the ones read from the held set.
+  var previous = initHashSet[string]()
+  for f in state.project.doc.survey: previous.incl f.original.absolute
+  for l in layers: previous.incl l.path
+  for path in previous:
+    var i = state.survey.layers.findFile(path)
+    while i >= 0:
+      discard state.survey.layers.remove(state.survey.layers.layers[i].id)
+      i = state.survey.layers.findFile(path)
+  for layer in layers.mitems: state.addHeldLayer(move layer)
+  state.pruneDerived()
 
 proc reportHeldCoordinates*(state: var AppState; mapOnly: bool) =
   ## Logs placement results for held survey files. Only a direct match has a full report.

@@ -4953,16 +4953,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
         replacesImport = true)
     state.drainProjectMoves()
     return
-  var previous = initHashSet[string]()
-  for f in p.doc.survey: previous.incl f.original.absolute
-  for l in news.heldLayers: previous.incl l.path
-  for path in previous:
-    var i = state.survey.layers.findFile(path)
-    while i >= 0:
-      discard state.survey.layers.remove(state.survey.layers.layers[i].id)
-      i = state.survey.layers.findFile(path)
-  for layer in news.heldLayers.mitems: state.addHeldLayer(move layer)
-  state.pruneDerived()
+  state.replaceHeldLayers(news.heldLayers)
   p.geometry = if news.heldFiles.len > 0: move news.geometry else: nil
   p.joinSurvey = move news.survey
   let i = state.findSession(news.importSession)
