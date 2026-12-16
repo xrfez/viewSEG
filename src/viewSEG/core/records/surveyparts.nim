@@ -251,7 +251,7 @@ type
     sfP1 = "p1"
 
   SurveyFileDraft* = object         ## Provenance and headers for one incoming survey file.
-    format*: SurveyFileFormat
+    format*: SurveyFileFormat       ## The disk format the file was read as.
     contents*: string               ## The kinds held from the file, written with the letters R, S, X and O.
     name*, path*: string            ## The display name and original path.
     madeFrom*: string               ## Source file IDs of a generated file, when supplied.
@@ -274,14 +274,14 @@ type
     files*: seq[int64]            ## Incoming files to publish in order.
     replace*: set[SurveyPartKind] ## Previously held kinds to remove before publication.
 
-  SurveyPart* = object ## One packed payload with its record kind and count.
-    kind*: SurveyPartKind
-    records*: int
-    data*: string      ## Encoded block bytes.
+  SurveyPart* = object    ## One packed payload with its record kind and count.
+    kind*: SurveyPartKind ## The codec of `data` and the kind a replace clears.
+    records*: int         ## How many records `data` holds, at most `PartRecords`.
+    data*: string         ## Encoded block bytes.
 
   SurveyPartPage* = object ## One held part at its ordinal in the file.
-    n*: int64
-    part*: SurveyPart
+    n*: int64              ## The part's ordinal in its file; pass it as `after` for the next.
+    part*: SurveyPart      ## The part's records, its hash checked.
 
 proc packRelations*(rel: openArray[SpsRelation]; domain: RelationDomain): SurveyPart =
   ## Packs the relations in their input order. Supply at most `PartRecords` per stored part.
