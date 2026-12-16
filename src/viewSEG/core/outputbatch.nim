@@ -133,7 +133,7 @@ type
     ## found in each file written.
     on*: bool
     name*: string
-      ## The reference's name, for the run summary. "" when `on` is false.
+      ## The reference's name for the run summary and the SEG-Y text header. "" when `on` is false.
     path*: string
       ## The archive sweep's SEG-Y.
     pilot*: Option[PilotRule]
@@ -854,8 +854,11 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
           if not file[].hasKeys:
             if not file[].inMemory: fs.mappedRead(item.source, headers = true)
             file[].ensureKeys()
+          let refName = if writing.correlate.name.len > 0: writing.correlate.name
+            else: writing.correlate.path.extractFilename
           opts.correlation = some(OutputCorrelation(reference: refSamples,
-            referenceDtMs: refDt, projectMarks: writing.correlate.projectMarks,
+            referenceDtMs: refDt, referenceName: refName,
+            projectMarks: writing.correlate.projectMarks,
             pilot: writing.correlate.pilot))
       let report = proc (done, total: int): bool {.gcsafe.} =
         ctx.progress(int64(doneFiles) * BatchScale + shareOf(int64(done), int64(total)),

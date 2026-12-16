@@ -524,8 +524,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   32 templates are kept. The one in use is the text header of each SEG-Y file Output writes,
   filled in for that file (a copy of a SEG-Y file keeps the source's character set); a file the
   template cannot be filled in for keeps the header it would have had, and the result says why.
-  Absent, the writer's own text is used, and a document without the
-  nodes reads with no problem. An encoding that is not one of the two, an unknown word in
+  With no chosen template, Output uses the [viewSEG default text header](user/text-header.md).
+  A document without the nodes reads with no problem. An encoding that is not one of the two, an unknown word in
   braces, more than 38 lines, a line past 80 characters, a character the character set cannot
   hold, a name given twice (without regard to case) or a template that cannot be used is said
   and left out; the rest of the document still reads. A chosen name that names no template

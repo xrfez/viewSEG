@@ -10,11 +10,11 @@ import ../core/[edits, outputnames, outputnamevalues, outputtext, sigtypes, vend
 
 const
   TextRowLabel* = "Text header"
-  TextAsSource* = "From the source or library default"
+  TextAsSource* = "viewSEG default" ## The generated provenance header.
   TextEditButton* = "Edit..."
   TextRowTip* = "The SEG-Y text header of each file written: a template of the project, " &
-    "filled in for that file. None: a copy of a SEG-Y file keeps its own text header and " &
-    "a new file gets the library's own."
+    "filled in for that file. The default names the source, edits, reference and version."
+    ## Help for the Output window's text header choice.
   TextEditTip* = "Make or change a text header template of the project."
   TextWindowTitle* = "Text header template###output.text"
   TextNameHint* = "Name of this template"
@@ -46,8 +46,8 @@ const
   TextNeedProject* = "Open or make a writable project to keep text header templates."
   NameTaken* = "A template of this name is kept already; Save replaces it."
   NothingToDelete* = "No template of this name is kept."
-  PreviewLimit* = 200_000 ## traces of a shown file read to fill the preview in
-  TextCapacity* = 12288   ## characters the lines box holds
+  PreviewLimit* = 200_000           ## traces of a shown file read to fill the preview in
+  TextCapacity* = 12288             ## characters the lines box holds
 
 type
   TextEdit* = object

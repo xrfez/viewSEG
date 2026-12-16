@@ -81,7 +81,8 @@ their neighbours, on shot records and receiver gathers.
 
 **Write it out.** [Output](docs/user/QUICKSTART.md#output) writes a folder's files as SEG-Y
 or SEG-D with your edits and trace rules applied, and
-[correlates vibroseis records](docs/user/correlate.md) when asked.
+[correlates vibroseis records](docs/user/correlate.md) when asked. SEG-Y files get a
+[provenance text header](docs/user/text-header.md) by default.
 
 **Spectra and analysis.** [Amplitude spectra](docs/user/QUICKSTART.md#spectra) of any window
 of traces, live as you move, and [more plots](docs/user/plots.md): spectrogram, f-k,

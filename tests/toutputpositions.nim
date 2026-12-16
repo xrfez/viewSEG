@@ -1,7 +1,8 @@
 ## The like path writes survey-join and station-move positions into the output
 ## headers, and says so. The option off keeps the source headers and says the
-## session's positions were not written. Nothing joined or moved stays the
-## template writer, byte for byte, for SEG-Y and SEG-D. A value with no slot
+## session's positions were not written. With nothing joined or moved, the
+## SEG-Y binary header and traces and all SEG-D bytes match the template
+## writer. A value with no slot
 ## is counted in the result lines, and the sentence is what was stored, after
 ## the writer closed. The keys path (another format, or a dropped trace) honours
 ## the same tick: off writes the session's positions and says so; on writes the
@@ -244,7 +245,8 @@ proc runCases(fx: Fixtures; outDir: string) =
     let got = runWrite(plain, segy, copied, OutputOptions(format: ofSegy))
     doAssert got.st == jsDone, got.error
     likeCopy(plain, twin)
-    doAssert readFile(copied) == readFile(twin), "SEG-Y with no join was not the template writer"
+    doAssert readFile(copied)[TextHeaderSize..^1] == readFile(twin)[TextHeaderSize..^1],
+      "SEG-Y with no join changed the binary or trace bytes"
     plain.close()
 
     let segd = tinySegd(fx.dir)

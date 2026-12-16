@@ -96,7 +96,7 @@ type
     otaDelete = "delete"
       ## forget the template named
     otaChoose = "choose"
-      ## use the template named; an empty name is the writer's own text
+      ## use the template named; an empty name uses the viewSEG default
 
   OutputBinaryAction* = enum
     ## What an output-binary command does.
@@ -221,7 +221,7 @@ type
       ## or choose one (an empty label is today's naming)
     ckOutputText = "output text"
       ## save a SEG-Y text header template into the project, delete one by its
-      ## name, or choose one (an empty name is the writer's own text)
+      ## name, or choose one (an empty name uses the viewSEG default)
     ckOutputBinary = "output binary"
       ## save a SEG-Y binary header set into the project, delete one by its
       ## name, or choose one (an empty name sets no binary header value)
@@ -960,7 +960,7 @@ type
         ## case ignored), delete by name, or choose by name
       textTemplate*: OutputText
         ## ckOutputText: the template to save; for delete and choose, `name`
-        ## is the name (empty chooses the writer's own text). A line may hold
+        ## is the name (empty chooses the viewSEG default). A line may hold
         ## `{vendor:NAME}`, a vendor map's field by name
     of ckOutputBinary:
       binaryAction*: OutputBinaryAction

@@ -9,7 +9,8 @@
 ##
 ## (a) Output with the option matches Output of the correlate-button result,
 ## every sample and the sample count, for SEG-Y and SEG-D.
-## (b) with no option, the bytes match the template writer.
+## (b) with no option, the SEG-Y binary header and traces match the template
+## writer, as do all SEG-D bytes.
 ## (c) an interval that differs refuses and leaves no file.
 ## (d) a record that is not longer than the sweep refuses the same way.
 ## (e) a dead seismic trace is written dead, as zeros, equal to the button.
@@ -22,7 +23,8 @@
 ## rule) is read from each file written and equals the button's sample for
 ## sample; two files each use their own pilot; the records of one file each
 ## use theirs; a file without the auxiliary trace fails with a sentence and
-## leaves no file; a stored sweep's bytes are the same as before pilots.
+## leaves no file; a stored sweep matches the earlier writer's checksum once
+## the new SEG-Y text header is replaced by the original text.
 ## Seen to fail (h): with every record given the first record's plan, record 2's
 ## trace 0 differed from its own pilot's output (`record 2 trace 0`).
 ##
@@ -479,7 +481,8 @@ proc main*() =
     let got = runWrite(file, path, copied, OutputOptions(format: ofSegy))
     doAssert got.st == jsDone, got.error
     likeCopy(file, twin)
-    doAssert readFile(copied) == readFile(twin), "SEG-Y with no option was not the template writer"
+    doAssert readFile(copied)[TextHeaderSize..^1] == readFile(twin)[TextHeaderSize..^1],
+      "SEG-Y with no option changed the binary or trace bytes"
     let segd = srcDir / "raw.sgd"
     writeSegd(segd, sweep)
     var sd = openSeismic(segd, keys = true)
@@ -729,7 +732,8 @@ proc main*() =
     let off = runWrite(src, intPath, plain, OutputOptions(format: ofSegy))
     doAssert off.st == jsDone, off.error
     likeCopy(src, twin)
-    doAssert readFile(plain) == readFile(twin), "option off did not keep the int16 bytes"
+    doAssert readFile(plain)[TextHeaderSize..^1] == readFile(twin)[TextHeaderSize..^1],
+      "option off did not keep the int16 bytes"
     let made = correlate(src, intPath, scaled)
     var opened = made.opened.filePtr
     let fromButton = outDir / "int16-button.sgy"
@@ -1439,12 +1443,13 @@ proc main*() =
       doAssert peakTime(o, RefAux) == 0.0, "peak at " & $peakTime(o, RefAux)
 
   block storedBytesUnchanged:
-    ## (d) The stored-sweep Output is as it was before pilots existed.
+    ## The stored-sweep binary and trace bytes match the existing checksum.
+    ## Supply the source cards in place of the provenance cards for that comparison.
     let dest = outDir / "stored-hash.sgy"
     let got = runWrite(file, path, dest, option(sweep, ofSegy))
     doAssert got.st == jsDone, got.error
-    doAssert hash(readFile(dest)) == StoredHash, "stored-sweep bytes changed: " &
-      $hash(readFile(dest))
+    let checked = readFile(path)[0..<TextHeaderSize] & readFile(dest)[TextHeaderSize..^1]
+    doAssert hash(checked) == StoredHash, "stored-sweep bytes changed: " & $hash(checked)
 
 when isMainModule:
   main()

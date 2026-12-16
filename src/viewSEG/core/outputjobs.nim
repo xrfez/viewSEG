@@ -170,6 +170,7 @@ type
     ## it is written today.
     reference*: seq[float32]
     referenceDtMs*: float64
+    referenceName*: string ## Name of the loaded sweep for the text header.
     projectMarks*: seq[AuxMarkEntry]
       ## The project's auxiliary positions marked for correlation. The file's own
       ## marks are in the edits the write is given, and win over these.
@@ -204,9 +205,9 @@ type
       ## A survey join or a station move is written into the headers, on every
       ## path. Off: the file's own positions are written, and the result says so.
     headerText*: Option[OutputText]
-      ## Set: a SEG-Y file's text header is this template rendered for the file
-      ## (the project's chosen one). None: the header written today. SEG-D is
-      ## not touched.
+      ## For SEG-Y output. Set to render the project's chosen template for the file.
+      ## None uses the default header with the source, applied trace edits,
+      ## correlation reference and version.
     headerBinary*: Option[OutputBinary]
       ## Set: the fields of this set are written into a SEG-Y file's binary
       ## file header, and nothing else of it changes. None: the header
@@ -708,6 +709,85 @@ func recordName(load: CorrelateLoad; at: int): string =
   ## The record as a sentence names it mid-way: "FFID 5", else "record 3".
   if load.record.len > 0: load.record else: "record " & $(at + 1)
 
+type
+  OutputTraceEdit = enum
+    oteReversal = "polarity reversals"
+    oteShift = "time shifts"
+    oteKill = "killed traces omitted"
+    oteOwnFilter = "trace filters"
+    otePlotFilter = "Seismic window filters"
+
+func pendingTextEdits(opts: OutputOptions; edits: FileEdits): set[OutputTraceEdit] =
+  # Dropped traces are counted separately by the writer.
+  let hasEdits = not edits.isEmpty
+  for (enabled, edit) in [(opts.applyReversals, oteReversal), (opts.applyShifts, oteShift),
+      (opts.applyOwnFilters, oteOwnFilter)]:
+    if enabled and hasEdits: result.incl edit
+  if opts.applyProcessing and opts.processing.filtering: result.incl otePlotFilter
+
+proc findTextEdits(pending: var set[OutputTraceEdit]; opts: OutputOptions; edits: FileEdits;
+    file: ptr SeismicFile; i: int; correlationDt: float64;
+    plotAtInterval: var tuple[dtMs: float64; runs: bool]) =
+  # Only edits that reach a retained, live trace are described.
+  let keys = file[].traceKeys(i)
+  if keys.status == tsDead: return
+  if oteReversal in pending and edits.effectivelyReversed(i): pending.excl oteReversal
+  template interval(): float64 = (if correlationDt > 0: correlationDt else: traceDt(file, i))
+  if oteShift in pending and keys.isSeismic and
+      wholeShiftSamples(edits.shiftOf(i), interval()) > 0:
+    pending.excl oteShift
+  if pending * {oteOwnFilter, otePlotFilter} != {}:
+    let own = edits.ownOf(i).filter
+    if oteOwnFilter in pending and own.spec.hasFilters and own.ownPipeline(interval()).len > 0:
+      pending.excl oteOwnFilter
+    if otePlotFilter in pending and own.place != fpInstead and not edits.has(teExcluded, i) and
+        (keys.isSeismic or opts.processing.aux):
+      let dtMs = interval()
+      if dtMs != plotAtInterval.dtMs:
+        plotAtInterval = (dtMs, opts.processing.filterPipeline(dtMs).len > 0)
+      if plotAtInterval.runs: pending.excl otePlotFilter
+
+func referenceForText(correlation: Option[OutputCorrelation]): string =
+  if correlation.isSome:
+    let loaded = correlation.get
+    if loaded.pilot.isSome:
+      let pilot = loaded.pilot.get
+      let trace = (if pilot.aux: "auxiliary trace " else: "trace ") & $pilot.trace
+      result = "record pilot (" & trace & "): " & pilot.name
+    elif loaded.referenceName.len > 0:
+      result = loaded.referenceName
+    else:
+      result = "loaded sweep"
+
+proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): seq[string] =
+  const lines = OutputText(lines: @["SOURCE: {file}", "EDITS: {edits}",
+    "REFERENCE: {reference}", "WRITTEN BY viewSEG {version}"])
+  const contentWidth = MaxTextLine - 4
+  # Give each field up to eight cards, leaving space for the record and source.
+  const maxFieldBytes = 8 * contentWidth
+  result = @[]
+  for line in render(lines, values):
+    let escaped = escape(line, "", "")
+    let content =
+      if escaped.len <= maxFieldBytes: escaped
+      else: escaped.substr(0, maxFieldBytes - 4) & "..."
+    for at in countup(0, content.high, contentWidth):
+      result.add cardPrefix(result.len + 1) & content.substr(at, at + contentWidth - 1)
+  if file.hasKeys:
+    let record = recordKey(file, firstKept)
+    if record != 0:
+      result.add cardPrefix(result.len + 1) & "FIRST SOURCE RECORD: " & $record
+  if file.kind == skSegy:
+    let text = file.index.segy.text
+    let allowed = if text.encoding == teAscii: {' '..'~'} else: {' '..'~', '\xa0'..'\xff'}
+    for n in 1..MaxTextLines:
+      if result.len == MaxTextLines: break
+      var original = text.card(n)
+      for c in original.mitems:
+        if c notin allowed: c = ' '
+      if not original.isEmptyOrWhitespace and original.strip != cardPrefix(n).strip:
+        result.add original
+
 proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     opts: OutputOptions; fileEdits: FileEdits; openPaths: seq[string]; sink: ptr OutputSinkObj;
     report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts();
@@ -922,7 +1002,11 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         else: none(SegyRevision)
       let byEntry = srcKind == skSegd
       let splitRecords = outKind == skSegd
-      if not file[].hasKeys and (opts.sortKeys.len > 0 or (splitRecords and not byEntry)):
+      let wantedEdits = if segdOut: {} else: pendingTextEdits(opts, edits)
+      var pendingEdits = wantedEdits
+      var plotAtInterval = (dtMs: NaN, runs: false)
+      if not file[].hasKeys and
+          (opts.sortKeys.len > 0 or (splitRecords and not byEntry) or wantedEdits != {}):
         if not file[].inMemory: fs.mappedRead(source, headers = true)
         file[].ensureKeys()
       var dropped = 0
@@ -940,6 +1024,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           if ruleKilled.binarySearch(i) >= 0: inc ruleDropped
           continue
         if firstKept < 0: firstKept = i
+        if pendingEdits != {}:
+          findTextEdits(pendingEdits, opts, edits, file, i, corrDtMs, plotAtInterval)
         if segdOut:
           let r = boundary(file[], i, byEntry, true)
           if records == 0 or r != rec:
@@ -1067,8 +1153,17 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       var correlatedOver: seq[HeaderOverride] = @[]
       if correlating and not segdOut:
         correlatedOver = @[headerOverride("trace.correlated", CorrelatedYes)]
-      var cards: seq[string] = @[] ## the rendered text header; empty: the writer's own
-      var cardsEncoding = teEbcdic
+      var appliedEdits = wantedEdits - pendingEdits
+      if dropped > 0: appliedEdits.incl oteKill
+      var editNames: seq[string] = @[]
+      for edit in appliedEdits: editNames.add $edit
+      let provenance = TextValues(source: source, edits: editNames.join(", "),
+        reference: referenceForText(opts.correlation))
+      let defaultCards = if segdOut: @[] else: defaultTextCards(file[], provenance, firstKept)
+      let defaultEncoding = if like and not segdOut: file[].index.segy.text.encoding else: teEbcdic
+      var cards = defaultCards
+      var cardsEncoding = defaultEncoding
+      var usingTemplate = false
       var textName = ""
       var recoded = false ## the template is written in the source's own character set
       if opts.headerText.isSome and not segdOut:
@@ -1088,9 +1183,11 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           # The headers keep the file's own positions: so do the values.
           headerKeys = openHeaderKeys(file[], source)
           ownForText = true
-        let values = textValuesOf(file[], source, signature, edits, opts.dropKilled,
+        var values = textValuesOf(file[], source, signature, edits, opts.dropKilled,
           nowUs(), if openedHeader or ownForText: addr headerKeys else: nil, wanted,
           currentVendors(), vendorFieldsOf(t))
+        values.edits = provenance.edits
+        values.reference = provenance.reference
         let why = renderProblem(t, values)
         if why.len > 0:
           if recoded and renderProblem(asChosen, values).len == 0:
@@ -1099,7 +1196,9 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           else: lines.add textNotUsed(textName, why)
         else:
           cards = cardsOf(t, values)
+          if cards.len == 0: cards.add "" # fullText uses an empty sequence for its own header
           cardsEncoding = t.encoding
+          usingTemplate = true
       var binOver: seq[HeaderOverride] = @[] ## the set's fields as the writer takes them
       var binNotes: seq[string] = @[]
       var binName = ""
@@ -1160,24 +1259,24 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             w = openSeismicWriter(part, o)
         var textWhy = ""
         var binWhy = ""
-        template dropCards() =
-          cards.setLen 0
-          cardsEncoding = teEbcdic
-          recoded = false
+        template useDefaultText() =
+          cards = defaultCards
+          cardsEncoding = defaultEncoding
+          usingTemplate = false
         try: openWriter()
         except ValueError as e:
-          if cards.len == 0 and binOver.len == 0: raise
+          if not usingTemplate and binOver.len == 0: raise
           # Which of the two the library refused is told by opening without
           # one: the set first (a refusal of it is about `binary.` names).
           let kept = binOver
-          if binOver.len > 0 and cards.len > 0:
+          if binOver.len > 0 and usingTemplate:
             binOver.setLen 0
             try:
               openWriter()
               binWhy = e.msg
             except ValueError as second:
               textWhy = second.msg
-              dropCards()
+              useDefaultText()
               binOver = kept
               try: openWriter()
               except ValueError as third:
@@ -1190,14 +1289,14 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             openWriter()
           else:
             textWhy = e.msg
-            dropCards()
+            useDefaultText()
             openWriter()
         if textWhy.len > 0: lines.add textNotUsed(textName, textWhy)
         if binWhy.len > 0: lines.add binaryNotUsed(binName, binWhy)
         elif binUsable:
           lines.add binaryUsed(binName, binOver.len)
           lines.add binNotes
-        if cards.len > 0:
+        if usingTemplate:
           lines.add textUsed(textName)
           if recoded: lines.add textKeptSet(textName, cardsEncoding)
         var readLog: DiagLog

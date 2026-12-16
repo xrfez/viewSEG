@@ -3,12 +3,17 @@
 A SEG-Y file starts with a text header of 40 lines (cards) of 80 characters. The **Output**
 window (File > Output...) can write the header of each SEG-Y file from a **template** of the
 project, filled in for that file: the survey, the file's name, its record numbers, the day
-it was written. With no template, a copy of a SEG-Y file keeps the text header of its source
-and a file built from header keys gets the library's own one-line header.
+it was written. The **viewSEG default** records the source filename, the trace edits applied,
+the reference used for correlation and the viewSEG version. It also gives the first retained
+source record number when available. For a SEG-Y source it preserves the character set and
+carries the source's text cards in order as space permits. Source and reference names
+that span several cards continue on the next card. The generated text uses ASCII escapes
+for bytes outside the printable range. A field that needs more than eight cards ends in
+an ellipsis.
 
 The right pane of the Output window has a **Text header** row, shown while **Format** is
-SEG-Y. Its drop-down lists the templates of the project and **From the source (the library's
-own for a new file)**, which is the choice when no template is in use. The result lines of a
+SEG-Y. Its drop-down lists the templates of the project and **viewSEG default**, the
+choice when no template is in use. The result lines of a
 write say "Text header: template 'NAME'." for each file written with one.
 
 A template belongs to the project: templates are kept only while a writable project is
@@ -47,7 +52,8 @@ in use (or an empty one).
   refused with a sentence. **Undo import** puts back the lines that were there
   before.
 - **Preview** shows the lines filled in for the file the Seismic window shows, or with
-  sample values when none is shown (it says which). A problem is shown in the warning colour
+  sample values when none is shown (it says which). The preview shows `none` for edits and
+  reference because those values come from the write. A problem is shown in the warning colour
   under it: a token the file has no value for, a line too long once filled in, or a
   character the character set cannot hold.
 - **Save** keeps the template in the project and uses it. **Save as new** does the same for
@@ -55,9 +61,9 @@ in use (or an empty one).
   close button leave the project as it was. Ctrl+Enter saves. While the template has a problem
   Save is dim, its tooltip gives the reason, and the reason is under the preview.
 
-A file the template cannot be filled in for is written with the header it would have had
-without a template, and the result line says why; the other files of a batch are written.
-SEG-D files and the files of **Slice by shot log** are not affected.
+If a template cannot be filled in for a file, Output writes the default header and says why
+in the result. Each other file in a batch is handled independently. The text header choice is
+for SEG-Y files written by Output.
 
 ## Tokens
 
@@ -96,7 +102,7 @@ with no single value is a problem.
 | `{sensorSerial}` | serial of the unit that recorded the traces |
 | `{vendor:NAME}` | a vendor field by name; lowest-highest when a number differs |
 
-The tokens come from the same values as the parts of a [name pattern](output-file-names.md).
+Record and geometry tokens share values with [name patterns](output-file-names.md).
 
 `{vendor:NAME}` writes a field of a vendor header map (see Vendor header maps) over the traces
 that go into the file. `NAME` is the name a display line lists for the field: the bare name

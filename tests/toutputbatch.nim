@@ -50,6 +50,7 @@ import parseSEG/model/traceindex
 import processSEG/core/basic
 import viewSEG/core/[edits, filesystem, identity, jobs, outputbatch, outputjobs, outputnames,
   panels, signatures, sigtypes, state, threads, vendormaps]
+from viewSEG/core/references import PilotRule
 import viewSEG/core/records/storethread
 import utils/[faultyfs, records, sensorfiles, sigfiles, vendorfile, waiting]
 
@@ -954,7 +955,8 @@ proc main*() =
 
   block correlated:
     ## Seen to fail: with the correlation left off the write, `x.len == listen`
-    ## was "trace 0 64 vs 48".
+    ## was "trace 0 64 vs 48". Without the generated default, the batch
+    ## header did not name its stored sweep.
     let src = dir / "corr-src"
     let dest = dir / "corr-out"
     let alone = dir / "corr-alone"
@@ -982,11 +984,38 @@ proc main*() =
     doAssert got.wrote.referenceLoads == 1, "loaded " & $got.wrote.referenceLoads
     doAssert refMaps == 1, "the reference was mapped " & $refMaps & " times"
     doAssert got.wrote.correlatedWith == "sweep"
+    for name in ["a.sgy", "b.sgy"]:
+      var written = openSeismic(dest / name, keys = false)
+      doAssert "REFERENCE: sweep" in written.textHeader, "batch header lost the sweep name"
+      written.close()
     createDir(alone)
     writeSame(a, alone / "a.sgy", sweep, 2.0)
     writeSame(b, alone / "b.sgy", sweep, 2.0)
     sameFile(dest / "a.sgy", alone / "a.sgy", 48)
     sameFile(dest / "b.sgy", alone / "b.sgy", 48)
+    var direct = openSeismic(alone / "a.sgy", keys = false)
+    doAssert "REFERENCE: loaded sweep" in direct.textHeader, "unnamed loaded reference was lost"
+    direct.close()
+
+    var unnamed = ask
+    unnamed.destRoot = dir / "corr-unnamed"
+    unnamed.correlate.name = ""
+    let unnamedRun = runBatch(unnamed, RecordsAccess(), @[])
+    doAssert unnamedRun.wrote.written == 2, unnamedRun.error
+    var unnamedFile = openSeismic(unnamed.destRoot / "a.sgy", keys = false)
+    doAssert "REFERENCE: ref.sgy" in unnamedFile.textHeader, "unnamed sweep lost its filename"
+    unnamedFile.close()
+
+    var pilot = ask
+    pilot.destRoot = dir / "corr-pilot"
+    pilot.correlate = BatchCorrelate(on: true, name: "First auxiliary",
+      pilot: some(PilotRule(name: "First auxiliary", aux: true, trace: 1, spanMs: 32.0)))
+    let pilotRun = runBatch(pilot, RecordsAccess(), @[])
+    doAssert pilotRun.wrote.written == 2, pilotRun.error & " " & $pilotRun.wrote.items
+    var pilotFile = openSeismic(pilot.destRoot / "a.sgy", keys = false)
+    doAssert "REFERENCE: record pilot (auxiliary trace 1): First auxiliary" in
+      pilotFile.textHeader, "record pilot provenance was lost"
+    pilotFile.close()
 
   block intervalMismatch:
     ## Seen to fail: with the correlation left off the write, the other interval

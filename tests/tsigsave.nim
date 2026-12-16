@@ -2,7 +2,8 @@
 ##
 ## A `.vib` or `.dat` is a SEG-Y image in memory. Written as SEG-Y and reopened,
 ## it has the same trace count, sample counts, interval and samples, the same
-## text cards, the same header rows, and the library's shot block (the shipped
+## source text cards after the generated header's provenance, the same header
+## rows, and the library's shot block (the shipped
 ## maps decode the same named values). Written as SEG-D with no option that
 ## changes samples or which traces are written, it is written by the library's
 ## SEG-D writer: the same samples, the shot block's named values, the library's
@@ -141,7 +142,6 @@ proc sampleGap(mem, disk: SeismicFile): string =
 proc segyGap(mem, disk: SeismicFile; memFacts: FileFacts; reg: VendorRegistry): string =
   result = sampleGap(mem, disk)
   let back = fileFacts(disk)
-  result.add pairDiff("text cards", memFacts.text, back.text)
   result.add pairDiff("header rows", rowLines(memFacts.rows), rowLines(back.rows))
   var memStanza, diskStanza: seq[string] = @[]
   for s in memFacts.stanzas: memStanza.add $s.kind & " " & s.name & " " & $s.size
@@ -153,7 +153,9 @@ proc segyGap(mem, disk: SeismicFile; memFacts: FileFacts; reg: VendorRegistry): 
 proc diskGap(left, right: string; reg: VendorRegistry): string =
   var a = openSeismic(left, keys = true)
   var b = openSeismic(right, keys = true)
-  result = segyGap(a, b, fileFacts(a), reg)
+  let facts = fileFacts(a)
+  result = segyGap(a, b, facts, reg)
+  result.add pairDiff("text cards", facts.text, fileFacts(b).text)
   a.close()
   b.close()
 
@@ -186,8 +188,15 @@ proc main*() =
         doAssert dest.splitFile.ext == ".sgy", dest
         var back = openSeismic(dest, keys = true)
         let gap = segyGap(s.file, back, s.facts, reg)
+        let cards = back.textHeader.split('\n')
         back.close()
         doAssert gap.len == 0, path.extractFilename & "\n" & gap
+        doAssert cards[0].strip == "C 1 SOURCE: " & path.extractFilename, cards[0]
+        var sourceCards: seq[string] = @[]
+        for card in s.facts.text[0..<38]:
+          if not card[4..^1].isEmptyOrWhitespace: sourceCards.add card
+        doAssert sourceCards.len > 0 and cards[5..<5 + sourceCards.len] == sourceCards,
+          "the useful source text cards were not carried"
         st.shutdown()
 
   block segd:

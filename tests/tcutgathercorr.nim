@@ -177,10 +177,9 @@ proc same(one, two: string; segy: bool; traces, listen: int; what: string) =
       let fa = a.traceField(t, "trace.correlated")
       doAssert fa.kind == fvInt and fa.intVal == 2, what & " correlated flag of trace " & $t
   block fileLevel:
-    # Before the first trace the files differ only by the one line the one-step file adds to
-    # the provenance. SEG-Y: card 4 of the text header (bytes 240..319). SEG-D: the external
-    # header is three 32-byte blocks longer in each record, and the general headers that say
-    # how long it is (bytes 31, 79, 87, 90 and 91) say so.
+    # SEG-Y has different text for the slice and for the file Output writes from it.
+    # SEG-D's external header is three 32-byte blocks longer in each one-step record,
+    # as indicated by the general headers at bytes 31, 79, 87, 90 and 91.
     let ba = readFile(one)
     let bb = readFile(two)
     let first = int(a.traceEntry(0).offset)
@@ -190,7 +189,9 @@ proc same(one, two: string; segy: bool; traces, listen: int; what: string) =
       if ba[i] != bb[i]: d.add i
     if segy:
       doAssert first == firstTwo and ba.len == bb.len, what & " sizes"
-      doAssert d.len > 0 and d.allIt(it in 240 .. 319), what & " text header bytes " & $d
+      doAssert d.len > 0 and d.allIt(it < TextHeaderSize), what & " header bytes " & $d
+      doAssert b.textHeader.startsWith("C 1 SOURCE: ") and
+        "REFERENCE: loaded sweep" in b.textHeader, what & " Output provenance"
     else:
       doAssert d == @[31, 79, 87, 90, 91], what & " general header bytes " & $d
       doAssert first - firstTwo == 96 and ba.len - bb.len == 96 * 5, what & " sizes " &

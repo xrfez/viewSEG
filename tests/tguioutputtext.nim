@@ -2,7 +2,8 @@
 ## it, "Edit..." opens the template editor; a name, a line and a token inserted from the list give a
 ## preview filled in for the shown file; a token that does not exist shows the problem and Save is
 ## dim; Save keeps the template in the project and chooses it, and a write then holds that template
-## as the first card of the file written.
+## as the first card of the file written. Choosing the empty template name
+## through the output text command restores the generated header for the next write.
 ##
 ## Seen to fail: with `headerText` left out of the run's options the written file
 ## kept the source's first card ("the first card is ..."). The cursor position of
@@ -57,9 +58,12 @@ proc main*() =
   withFixtures fx:
     let field = fx.dir / "data"
     let dest = fx.dir / "written"
+    let defaultDest = fx.dir / "default"
+    var outputFolder = dest
     let job = fx.dir / "job"
     createDir(field)
     createDir(dest)
+    createDir(defaultDest)
     createDir(fx.dir / "config")
     createDir(fx.dir / "logs")
     createDir(fx.dir / "cache")
@@ -111,7 +115,7 @@ proc main*() =
     step("Output is open, the row alive", openOutput, outputUp)
 
     proc rowShot(f: FrameInfo): bool =
-      if f.markOf("output.text From the source or library default").size.x == 0:
+      if f.markOf("output.text viewSEG default").size.x == 0:
         return false
       f.shot "output-text-row.png"
       true
@@ -200,11 +204,11 @@ proc main*() =
     step("shots.sgy is ticked", tickAll, ticked)
 
     proc setDest(f: FrameInfo): bool =
-      answer = @[dest]
+      answer = @[outputFolder]
       if not reveal(f, "output.changeDest"): return false
       clickWhen(f, "output.changeDest")
     proc destReady(f: FrameInfo): bool =
-      f.markOf("output.destination " & dest).size.x > 0 and f.markOf("output.run").size.x > 0
+      f.markOf("output.destination " & outputFolder).size.x > 0 and f.markOf("output.run").size.x > 0
     step("the destination is set", setDest, destReady)
 
     proc run(f: FrameInfo): bool =
@@ -213,8 +217,16 @@ proc main*() =
     proc wrote(f: FrameInfo): bool =
       if f.markOf("output.summary 0 1 0").size.x > 0:
         doAssert false, "the write failed: " & $f.markNames("output.row")
-      fileExists(dest / "shots.sgy") and f.markOf("output.summary 1 0 0").size.x > 0
+      fileExists(outputFolder / "shots.sgy") and f.markOf("output.summary 1 0 0").size.x > 0
     step("Run writes the file", run, wrote)
+
+    proc chooseDefault(f: FrameInfo): bool =
+      f.apply Command(kind: ckOutputText, textAction: otaChoose, textTemplate: OutputText())
+      outputFolder = defaultDest
+      result = true
+    step("the command selects the default header", chooseDefault, rowShot)
+    step("the default run has its own destination", setDest, destReady)
+    step("Run writes the default header", run, wrote)
 
     proc segd(f: FrameInfo): bool =
       if not reveal(f, "output.format SEG-D"): return false
@@ -265,6 +277,9 @@ proc main*() =
     back.close()
     doAssert cards[0] == padded("C 1 FROM shots"), "the first card is " & cards[0]
     doAssert "END TEXTUAL HEADER" in cards[39]
+    var generated = openSeismic(defaultDest / "shots.sgy", keys = false)
+    doAssert generated.textHeader.startsWith("C 1 SOURCE: shots.sgy"), generated.textHeader
+    generated.close()
     echo "tguioutputtext: ", steps.len, " steps"
 
 when isMainModule:

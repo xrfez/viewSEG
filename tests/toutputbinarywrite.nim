@@ -127,7 +127,8 @@ proc main*() =
           headerBinary: none(OutputBinary))).ok
         doAssert readFile(plain) == readFile(again)
     let same = readFile(dir / "plain-shots.sgy-same.sgy")
-    doAssert same[0 ..< 3200] == readFile(segy)[0 ..< 3200], "the like text header changed"
+    doAssert same[0 ..< 3200] != readFile(segy)[0 ..< 3200],
+      "the default provenance header was not written"
 
   block everyRevision:
     for source in [segy, segd]:

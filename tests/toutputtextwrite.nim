@@ -3,9 +3,9 @@
 ## the source's headers, and the keys path, built from header keys): the
 ## template rendered for that file, in the template's character set (the
 ## source's own on the like path). Cards 39 and 40 stay the library's. With
-## no template the header is what it was; a template that cannot be filled in
-## for a file leaves that file with that header and the result line says why,
-## and the batch goes on.
+## no template, the header names the source, trace edits, reference and version.
+## A template that cannot be filled in for a file uses that same default
+## header and the result line says why; the batch goes on.
 ##
 ## Seen to fail: with `fullText` not passed on the like path, the header was
 ## the source's ("C 1 {stem}" was not written); not passed on the keys path,
@@ -14,13 +14,24 @@
 ## `{record}` of a file of records 5 and 9 failed instead of reading `5-9`;
 ## with a failed render still written, the file with record 0 held "{record}".
 ##
+## Without the generated default, the first card did not name the source.
+## With empty `fullText` sent to the library, a blank template was replaced
+## by the source header.
+## The edit fixtures distinguish enabled edits, applied edits and enabled filters
+## that a trace excludes. The first interval check failed with filters above
+## Nyquist reported as applied. The output text command reaches the generated
+## header through the same dispatcher the client uses.
+##
 ## Runs on a copy of samples/land/shots.sgy and samples/land/shots.sgd and on
 ## small files written here.
 
-import std/[options, os, strutils]
+import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
 import parseSEG/model/traceindex
-import viewSEG/core/[edits, jobs, outputbatch, outputjobs, outputtext, state, vendormaps]
+import viewSEG/core/[edits, jobs, outputbatch, outputjobs, outputtext, processing, state,
+  vendormaps]
+from viewSEG/core/versions import ViewSEGVersion
+import viewSEG/remote/tools
 import utils/[vendorfile, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -30,12 +41,13 @@ proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
 proc tpl(encoding: TextEncoding; lines: varargs[string]): Option[OutputText] =
   some(OutputText(name: "Survey", encoding: encoding, lines: @lines))
 
-proc runOne(source, dest: string; opts: OutputOptions): OutputResult =
-  var file = openSeismic(source, keys = true)
+proc runOne(source, dest: string; opts: OutputOptions; edits = FileEdits();
+    keys = true): OutputResult =
+  var file = openSeismic(source, keys = keys)
   let jobs = initJobs()
   let sink = OutputSink()
   let id = jobs.submit(outputSpec(source, dest),
-    outputWork(addr file, source, dest, opts, FileEdits(), @[source], addr sink[]))
+    outputWork(addr file, source, dest, opts, edits, @[source], addr sink[]))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}), "the write did not finish"
   doAssert jobs.state(id) == jsDone, jobs.info(id).get.error & " / " & sink.result.reason
   file.close()
@@ -53,19 +65,24 @@ proc encodingOf(path: string): TextEncoding =
   result = f.index.segy.text.encoding
   f.close()
 
-proc writeSmall(path: string; encoding: TextEncoding; records: openArray[float64]) =
-  ## Two samples a trace, one trace a record number.
+proc writeSmall(path: string; encoding: TextEncoding; records: openArray[float64];
+    dead = -1; aux = -1; text = @["SMALL SOURCE"]) =
+  ## One trace per record number.
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1,
-    textEncoding: encoding, text: @["SMALL SOURCE"]))
+    textEncoding: encoding, text: text))
   for i, r in records:
     var k = initTraceKeys()
     k.record = r
     k.srcPoint = 103.0
     k.channel = float64(i + 1)
     k.intervalUs = 2000.0
-    k.traceCode = 1
-    k.status = tsLive
-    w.writeTrace(k, @[float32(i), 1.0'f32])
+    if i == dead: (k.traceCode, k.status) = (2'i16, tsDead)
+    elif i == aux: (k.traceCode, k.status) = (5'i16, tsAuxiliary)
+    else: (k.traceCode, k.status) = (1'i16, tsLive)
+    var samples: array[16, float32]
+    samples[0] = float32(i)
+    samples[1] = 1.0
+    w.writeTrace(k, samples)
   doAssert w.close().len == 0
 
 proc main*() =
@@ -143,13 +160,28 @@ proc main*() =
       if "own character set (ASCII)" in l: said = true
     doAssert said, $r2.lines
 
-  block noTemplateUnchanged:
+  block blankTemplate:
+    let dest = dir / "blank.sgy"
+    let run = runOne(segy, dest, OutputOptions(format: ofSegy, headerText: tpl(teEbcdic)))
+    doAssert run.ok and "Text header: template 'Survey'." in run.lines, $run.lines
+    let cards = cardsOf(dest)
+    doAssert cards[0..<38] == newSeqWith(38, padded("")),
+      "a blank template was replaced by the source header"
+    doAssert "END TEXTUAL HEADER" in cards[39]
+
+  block defaultHeader:
     for source in [segy, segd]:
       let plain = dir / "plain-" & source.extractFilename & ".sgy"
       let templated = dir / "templated-" & source.extractFilename & ".sgy"
       let a = runOne(source, plain, OutputOptions(format: ofSegy))
       doAssert a.ok
       for l in a.lines: doAssert not l.startsWith("Text header"), l
+      let cards = cardsOf(plain)
+      doAssert cards[0] == padded("C 1 SOURCE: " & source.extractFilename),
+        "default header does not name the source: " & cards[0]
+      doAssert cards[1] == padded("C 2 EDITS: none")
+      doAssert cards[2] == padded("C 3 REFERENCE: none")
+      doAssert cards[3] == padded("C 4 WRITTEN BY viewSEG " & ViewSEGVersion)
       let b = runOne(source, templated, OutputOptions(format: ofSegy,
         headerText: tpl(teEbcdic, "C 1 CHANGED")))
       doAssert b.ok
@@ -158,8 +190,166 @@ proc main*() =
       doAssert x.len == y.len
       doAssert x[0 ..< 3200] != y[0 ..< 3200], "the template did not change the header"
       doAssert x[3200 .. ^1] == y[3200 .. ^1], "more than the text header changed"
-    # The header with no template is the source's own on the like path.
-    doAssert readFile(dir / "plain-shots.sgy.sgy")[0 ..< 3200] == readFile(segy)[0 ..< 3200]
+  block defaultEdits:
+    let source = inDir / "edited.sgy"
+    writeSmall(source, teAscii, [5.0, 5.0, 9.0])
+    var edits: FileEdits
+    discard edits.change(teReversed, [0], true)
+    discard edits.change(teKilled, [1], true)
+    discard edits.setTimeShifts([0], 2.0, 2.0)
+    let dest = dir / "edited-out.sgy"
+    let opts = OutputOptions(format: ofSegy, applyReversals: true, applyShifts: true,
+      dropKilled: true)
+    let r = runOne(source, dest, opts, edits, keys = false)
+    doAssert r.ok and r.written == 2 and r.dropped == 1, r.reason
+    doAssert encodingOf(dest) == teAscii
+    let cards = cardsOf(dest)
+    doAssert cards[1] == padded("C 2 EDITS: polarity reversals, time shifts, killed traces omitted"),
+      cards[1]
+    doAssert "FIRST SOURCE RECORD: 5" in cards[4], "default header lost the first field record"
+    doAssert padded("C 1 SMALL SOURCE") in cards, "default header lost the source card"
+    let noKeys = dir / "edited-without-keys.sgy"
+    doAssert runOne(source, noKeys, OutputOptions(format: ofSegy), keys = false).ok,
+      "default header needs to work on a source opened without keys"
+    let ignored = dir / "edited-ignored.sgy"
+    doAssert runOne(source, ignored, OutputOptions(format: ofSegy), edits).ok
+    doAssert cardsOf(ignored)[1] == padded("C 2 EDITS: none"), "disabled edits were reported"
+    let custom = dir / "edited-custom.sgy"
+    var chosen = opts
+    chosen.headerText = tpl(teAscii, "C 1 {edits}", "C 2 {reference}", "C 3 {version}")
+    doAssert runOne(source, custom, chosen, edits).ok
+    doAssert cardsOf(custom)[0] == padded("C 1 polarity reversals, time shifts, killed traces omitted")
+    doAssert cardsOf(custom)[1] == padded("C 2 none")
+    doAssert cardsOf(custom)[2] == padded("C 3 " & ViewSEGVersion)
+
+  block agentChoosesDefault:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(base / "config")
+    st.apply Command(kind: ckNewProject, projectPath: base / "project", dataFolders: @[inDir])
+    doAssert waitUntil((discard st.drainInbox(); st.inProject and st.projectOpening.len == 0)),
+      "the project for the output text command was not made"
+    st.apply Command(kind: ckOutputText, textAction: otaSave, textTemplate: ebcdic.get)
+    st.apply Command(kind: ckOutputText, textAction: otaChoose, textTemplate: ebcdic.get)
+    doAssert st.outputTextInEffect == "Survey"
+    st.useLiveAgentLevel(alKeep)
+    let args = %*{"kind": "output text", "textAction": "choose", "textTemplate": {"name": ""}}
+    var applied = false
+    let answer = parseJson(st.runCommand(Frontend(), $args, applied))
+    doAssert applied and not answer{"isError"}.getBool, $answer
+    let chosen = chosenText(st.outputTextsInEffect, st.outputTextInEffect)
+    let dest = dir / "agent-default.sgy"
+    doAssert runOne(segy, dest, OutputOptions(format: ofSegy, headerText: chosen)).ok
+    doAssert cardsOf(dest)[0] == padded("C 1 SOURCE: shots.sgy"),
+      "the output text command did not restore the generated header"
+
+  block editsOnlyOnWrittenTraces:
+    let source = inDir / "dead-and-dropped.sgy"
+    writeSmall(source, teEbcdic, [5.0, 5.0, 5.0], dead = 0, aux = 2)
+    var edits: FileEdits
+    discard edits.change(teReversed, [0, 1], true)
+    discard edits.change(teKilled, [1], true)
+    discard edits.setTimeShifts([2], 2.0, 2.0)
+    let opts = OutputOptions(format: ofSegy, applyReversals: true, applyShifts: true,
+      dropKilled: true, applyOwnFilters: true)
+    let dest = dir / "dead-and-dropped-out.sgy"
+    doAssert runOne(source, dest, opts, edits).ok
+    doAssert cardsOf(dest)[1] == padded("C 2 EDITS: killed traces omitted"),
+      "an edit on a dead or dropped trace, or a shift on an auxiliary trace, was reported"
+
+  block filterProvenance:
+    let source = inDir / "filters.sgy"
+    writeSmall(source, teEbcdic, [5.0, 5.0])
+    let filter = bounded(Processing(band: pbBandPass, f1: 8, f2: 12, f3: 40, f4: 50))
+    var edits: FileEdits
+    discard edits.setOwnFilters([0], OwnFilter(spec: filter))
+    let dest = dir / "filters-out.sgy"
+    let opts = OutputOptions(format: ofSegy, applyOwnFilters: true,
+      applyProcessing: true, processing: filter)
+    doAssert runOne(source, dest, opts, edits).ok
+    doAssert cardsOf(dest)[1] == padded("C 2 EDITS: trace filters, Seismic window filters"),
+      "the applied filters were not reported"
+    discard edits.setOwnFilters([0], OwnFilter(spec: filter, place: fpInstead))
+    discard edits.change(teExcluded, [1], true)
+    let excluded = dir / "plot-excluded.sgy"
+    doAssert runOne(source, excluded, opts, edits).ok
+    doAssert cardsOf(excluded)[1] == padded("C 2 EDITS: trace filters"),
+      "the excluded Seismic window filters were reported"
+
+  block editsSkippedAtTheSampleInterval:
+    let source = inDir / "sample-interval.sgy"
+    writeSmall(source, teEbcdic, [5.0])
+    let filter = bounded(Processing(notches: @[NotchFilter(on: true, hz: 300, widthHz: 4)]))
+    var edits: FileEdits
+    discard edits.setOwnFilters([0], OwnFilter(spec: filter))
+    let filterOpts = OutputOptions(format: ofSegy, applyOwnFilters: true,
+      applyProcessing: true, processing: filter)
+    let filterDest = dir / "no-filter-at-interval.sgy"
+    doAssert runOne(source, filterDest, filterOpts, edits).ok
+    doAssert cardsOf(filterDest)[1] == padded("C 2 EDITS: none"),
+      "filters above Nyquist were reported"
+    discard edits.setTimeShifts([0], 0.5, 0.5)
+    let shiftDest = dir / "no-shift-at-interval.sgy"
+    let shiftOpts = OutputOptions(format: ofSegy, applyShifts: true)
+    doAssert runOne(source, shiftDest, shiftOpts, edits).ok
+    doAssert cardsOf(shiftDest)[1] == padded("C 2 EDITS: none"),
+      "a shift that rounded to zero was reported"
+
+  block editsWithReference:
+    let source = inDir / (repeat('x', 90) & ".sgy")
+    writeSmall(source, teAscii, [5.0])
+    var edits: FileEdits
+    discard edits.change(teReversed, [0], true)
+    let opts = OutputOptions(format: ofSegy, applyReversals: true,
+      correlation: some(OutputCorrelation(reference: @[1.0'f32, 2.0'f32],
+        referenceDtMs: 2.0, referenceName: "First sweep")))
+    let dest = dir / "edited-correlated.sgy"
+    doAssert runOne(source, dest, opts, edits).ok
+    let cards = cardsOf(dest)
+    doAssert cards[0][12..^1] & cards[1][4..^1].strip == source.extractFilename,
+      "a wrapped source name was not readable"
+    doAssert cards[2] == padded("C 3 EDITS: polarity reversals")
+    doAssert cards[3] == padded("C 4 REFERENCE: First sweep")
+    doAssert cards[4] == padded("C 5 WRITTEN BY viewSEG " & ViewSEGVersion)
+    var longName = opts
+    var reference = opts.correlation.get
+    reference.referenceName = repeat('x', 700)
+    longName.correlation = some(reference)
+    let longDest = dir / "long-reference.sgy"
+    doAssert runOne(source, longDest, longName).ok
+    let bounded = cardsOf(longDest)
+    doAssert bounded[10].endsWith("..."), "a long reference must fit in eight cards"
+    doAssert bounded[11] == padded("C12 WRITTEN BY viewSEG " & ViewSEGVersion)
+
+  block sourceCardsFit:
+    var text = newSeq[string](38)
+    let source = inDir / "source-cards.sgy"
+    let dest = dir / "source-cards-out.sgy"
+    text[0] = "FIRST SOURCE CARD"
+    text[37] = "LAST SOURCE CARD"
+    writeSmall(source, teAscii, [5.0], text = text)
+    doAssert runOne(source, dest, OutputOptions(format: ofSegy)).ok
+    let sparse = cardsOf(dest)
+    doAssert "FIRST SOURCE CARD" in sparse[5] and "LAST SOURCE CARD" in sparse[6],
+      "blank source cards displaced source text"
+
+    var sourceBytes = readFile(source)
+    sourceBytes[4] = '\x80'
+    writeFile(source, sourceBytes)
+    let cleanedDest = dir / "source-cards-cleaned.sgy"
+    doAssert runOne(source, cleanedDest, OutputOptions(format: ofSegy)).ok,
+      "an invalid source character prevented the output"
+    doAssert cardsOf(cleanedDest)[5] == padded("C 1  IRST SOURCE CARD")
+
+    for i in 0..<text.len: text[i] = "Original card " & $(i + 1)
+    let denseSource = inDir / "dense-source.sgy"
+    let denseDest = dir / "dense-out.sgy"
+    writeSmall(denseSource, teEbcdic, [5.0], text = text)
+    doAssert runOne(denseSource, denseDest, OutputOptions(format: ofSegy)).ok,
+      "a full source text header overflowed the output cards"
+    let dense = cardsOf(denseDest)
+    doAssert "Original card 1" in dense[5] and "Original card 33" in dense[37]
+    doAssert dense[38].startsWith("C39") and "END TEXTUAL HEADER" in dense[39]
 
   block firstLastRecords:
     let small = inDir / "two-records.sgy"
@@ -249,8 +439,10 @@ proc main*() =
     doAssert got.written == 3 and got.failed == 0, $got.written & "/" & $got.failed
     doAssert cardsOf(outDir / "one.sgy")[0] == padded("C 1 one REC 5")
     doAssert cardsOf(outDir / "three.sgy")[0] == padded("C 1 three REC 7")
-    doAssert cardsOf(outDir / "zero.sgy")[0] == padded("C 1 SMALL SOURCE"),
-      "the file the template cannot fill kept its header"
+    let zero = cardsOf(outDir / "zero.sgy")
+    doAssert zero[0] == padded("C 1 SOURCE: zero.sgy"),
+      "the file the template cannot fill uses the default header"
+    doAssert "FIRST SOURCE RECORD" notin zero[4], "a missing record number was stamped"
     var said: seq[string] = @[]
     for it in got.items:
       for l in it.lines:
