@@ -1,7 +1,7 @@
 ## The schema of the records database (`records/records.vsdb`): what viewSEG
 ## remembers about files, by their content rather than by where they sit, and the
 ## job tables: the project's one shot table keyed by shot time, the receiver
-## stations, the preplots and the stored job counts. One schema serves
+## stations, the survey and the stored job counts. One schema serves
 ## a project's database and the program's own (no project); the `meta` table says
 ## which kind a file is.
 ##
@@ -373,6 +373,65 @@ CREATE TABLE trace_rule_notch(
   on_notch INTEGER NOT NULL CHECK(on_notch IN (0, 1)),
   PRIMARY KEY(rule_n, n)
 ) STRICT, WITHOUT ROWID;
+""",
+  """
+CREATE TABLE survey_file(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  state INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  contents TEXT NOT NULL,
+  made_from TEXT,
+  name TEXT NOT NULL,
+  path TEXT NOT NULL,
+  size INTEGER,
+  modified INTEGER,
+  quick INTEGER,
+  full INTEGER,
+  imported_at INTEGER NOT NULL,
+  revision TEXT,
+  domain INTEGER,
+  choices TEXT NOT NULL,
+  crs TEXT,
+  head TEXT
+) STRICT;
+
+CREATE TABLE survey_header(
+  file INTEGER NOT NULL REFERENCES survey_file(id) ON DELETE CASCADE,
+  n INTEGER NOT NULL,
+  code TEXT,
+  description TEXT,
+  data TEXT NOT NULL,
+  PRIMARY KEY(file, n)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE survey_part(
+  file INTEGER NOT NULL REFERENCES survey_file(id) ON DELETE CASCADE,
+  n INTEGER NOT NULL,
+  kind TEXT,
+  records INTEGER,
+  hash INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY(file, n)
+) STRICT, WITHOUT ROWID;
+
+DROP TABLE preplot_receiver;
+DROP TABLE preplot_source;
+
+CREATE TABLE preplot_receiver(
+  line_key TEXT, point_key TEXT, idx INTEGER, code TEXT,
+  n INTEGER, line_name TEXT, point_name TEXT,
+  line REAL, point REAL, easting REAL, northing REAL, elevation REAL,
+  file INTEGER NOT NULL REFERENCES survey_file(id),
+  PRIMARY KEY(line_key, point_key, idx, code)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE preplot_source(
+  line_key TEXT, point_key TEXT, idx INTEGER, code TEXT,
+  n INTEGER, line_name TEXT, point_name TEXT,
+  line REAL, point REAL, easting REAL, northing REAL, elevation REAL,
+  file INTEGER NOT NULL REFERENCES survey_file(id),
+  PRIMARY KEY(line_key, point_key, idx, code)
+) STRICT, WITHOUT ROWID;
 """]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -423,7 +482,10 @@ CREATE TABLE trace_rule_notch(
   ## total, `selection_complete` 1 once every file of it is committed; a rebuild cut
   ## off part way is 0), the grid counted on and the grid shown. `station_move` is
   ## one corrected receiver position, `trace_rule` one trace rule and
-  ## `trace_rule_notch` a notch of a filter rule (`liststore`). A database from
-  ## before step 4, or one of step 4 that lacks a table, column, index or trigger
-  ## of it (these three included), is set aside whole on its first writable open
-  ## (`storethread`), never migrated.
+  ## `trace_rule_notch` a notch of a filter rule (`liststore`).
+  ##
+  ## Step 5 adds survey file provenance, headers and packed parts. The preplot
+  ## tables become held points keyed by canonical line and point, index and code.
+  ## Each row refers to the survey file that supplied it. A database from before
+  ## the current step or missing a required table, column, index or trigger is
+  ## set aside whole on its first writable open (`storethread`).

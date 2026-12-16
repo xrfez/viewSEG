@@ -1,7 +1,7 @@
 ## The job tables of the records database (`core/records/schema`): a new file
 ## holds the shot table keyed by time (`job_source`, `shot_column`,
 ## `job_source_text`), `job_receiver`, the per-component parts, the fold grid and
-## its bins, `job_meta` and the preplots, and `user_version` is 4. The checks on
+## its bins, `job_meta` and the survey tables, and `user_version` is 5. The checks on
 ## `valid`, a component and `job_meta` refuse what is outside them. The unique keys
 ## refuse a duplicate time, role, name or station. Deleting a shot removes its
 ## cells and parts; deleting a catalogued column removes its cells; deleting a grid
@@ -23,8 +23,10 @@
 ## check of `schemaGaps`, "a missing column was not named". Without the trigger on
 ## `job_source`, "a cleared shot table left its shots' file links"; without the one on
 ## `job_receiver`, "a removed receiver left its file links".
+## Without the survey schema step, "survey_file is absent or not strict with the
+## expected row storage".
 
-import std/[options, os, strutils]
+import std/[assertions, options, os, strutils]
 import viewSEG/core/store/db
 import viewSEG/core/records/[jobqueries, schema]
 
@@ -108,6 +110,35 @@ proc main*() =
   let dir = tempFolder()
   try:
     let d = open(dir / "new.vsdb", RecordsAppId, Migrations)
+    block heldSurvey:
+      for (table, withoutRowid) in [("survey_file", 0), ("survey_header", 1),
+          ("survey_part", 1), ("preplot_receiver", 1), ("preplot_source", 1)]:
+        doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
+          table & "' AND strict = 1 AND wr = " & $withoutRowid) == 1,
+          table & " is absent or not strict with the expected row storage"
+      doAssert d.columns("survey_file") == @["id", "state", "kind", "contents", "made_from",
+        "name", "path", "size", "modified", "quick", "full", "imported_at", "revision", "domain",
+        "choices", "crs", "head"]
+      doAssert d.columns("survey_header") == @["file", "n", "code", "description", "data"]
+      doAssert d.columns("survey_part") == @["file", "n", "kind", "records", "hash", "data"]
+      d.exec "INSERT INTO survey_file(state,kind,contents,name,path,imported_at,choices) " &
+        "VALUES(1,'sps','RS','a.sps','a.sps',0,'')"
+      let file = $d.lastInsertRowId
+      for table in ["preplot_receiver", "preplot_source"]:
+        doAssert d.columns(table) == @["line_key", "point_key", "idx", "code", "n", "line_name",
+          "point_name", "line", "point", "easting", "northing", "elevation", "file"]
+        let insert = "INSERT INTO " & table & "(line_key,point_key,idx,code,n,file) VALUES"
+        doAssert d.refused(insert & "('A','B',1,'G1',1,-1)"), table & " accepted a missing file"
+        d.exec insert & "('A','B',1,'G1',1," & file & "),('A','B',1,'G2',2," & file &
+          "),('A','B',2,'G1',3," & file & ")"
+        doAssert d.refused(insert & "('A','B',1,'G1',4," & file & ")"),
+          table & " accepted a duplicate point key"
+        d.exec "DELETE FROM " & table
+      d.exec "INSERT INTO survey_header(file,n,data) VALUES(" & file & ",1,'H00')"
+      d.exec "INSERT INTO survey_part(file,n,hash,data) VALUES(" & file & ",1,0,X'01')"
+      d.exec "DELETE FROM survey_file WHERE id=" & file
+      doAssert d.scalar("SELECT count(*) FROM survey_header") == 0, "a deleted file kept its header"
+      doAssert d.scalar("SELECT count(*) FROM survey_part") == 0, "a deleted file kept its part"
     block present:
       for table in ["job_source", "job_source_text", "shot_column", "job_receiver",
           "job_source_part", "job_receiver_part", "job_grid", "job_bin", "job_meta",
@@ -115,13 +146,7 @@ proc main*() =
           "trace_rule_notch"]:
         doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
           table & "' AND strict = 1") == 1, table & " is absent or not strict"
-      for table in ["preplot_receiver", "preplot_source"]:
-        doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
-          table & "' AND wr = 1 AND strict = 1") == 1, table
-        doAssert d.columns(table) == @["line", "point", "easting", "northing", "elevation"]
-        d.exec "INSERT INTO " & table & "(line,point) VALUES(1.5,2.5)"
-        doAssert d.refused("INSERT INTO " & table & "(line,point) VALUES(1.5,2.5)")
-      doAssert d.scalar("PRAGMA user_version") == 4
+      doAssert d.scalar("PRAGMA user_version") == 5
       doAssert d.columns("job_source") == SourceCols, $d.columns("job_source")
       doAssert d.columns("job_source_text") == @TextCols
       doAssert d.columns("shot_column") == @ColumnCols
@@ -140,6 +165,7 @@ proc main*() =
       doAssert d.scalar("SELECT selection_files + selection_complete FROM job_meta") == 0
 
     block preplot:
+      let d = open(dir / "placed.vsdb", RecordsAppId, Migrations[0..<4])
       var data = SurveyPreplot(supplied: {ppReceiver, ppSource})
       let receiver = PreplotStation(line: 1.25, point: 9, easting: some(105.25))
       data.stations[ppReceiver] = @[receiver]

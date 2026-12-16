@@ -128,8 +128,12 @@ proc main*() =
       d.exec "INSERT INTO shot_column(name) VALUES('note')"
       d.exec "INSERT INTO job_source_text(source_id, column_id, value) " &
         "VALUES(1, 1, 'kept')"
-      d.exec "INSERT INTO preplot_receiver(line, point, easting) VALUES(1.5, 2.5, 9)"
-      d.exec "INSERT INTO preplot_source(line, point) VALUES(4, 5)"
+      d.exec "INSERT INTO survey_file(state,kind,contents,name,path,imported_at,choices) " &
+        "VALUES(1,'sps','RS','survey.sps','survey.sps',0,'')"
+      d.exec "INSERT INTO preplot_receiver(line_key,point_key,idx,code,line,point,easting,file)" &
+        " VALUES('1.5','2.5',1,'',1.5,2.5,9,1)"
+      d.exec "INSERT INTO preplot_source(line_key,point_key,idx,code,line,point,file)" &
+        " VALUES('4.0','5.0',1,'',4,5,1)"
       d.exec "UPDATE job_source SET template_receivers = 12"
       let ans = d.commitJobFile(fileOf(1, a, g, 0))
       doAssert ans.status == jfsApplied, $ans

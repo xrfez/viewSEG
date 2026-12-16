@@ -294,8 +294,12 @@ proc main*() =
       # the job tables left out of `counts`: "job rows: 0"
       let d = newDb(dir, "jobs.vsdb")
       let made = d.counts.jobRows # (rows a new database is made with, as job_meta's)
-      d.exec "INSERT INTO preplot_receiver(line, point) VALUES(1, 1), (1, 2), (2, 1)"
-      d.exec "INSERT INTO preplot_source(line, point) VALUES(5, 5)"
+      d.exec "INSERT INTO survey_file(state,kind,contents,name,path,imported_at,choices) " &
+        "VALUES(1,'sps','RS','survey.sps','survey.sps',0,'')"
+      d.exec "INSERT INTO preplot_receiver(line_key,point_key,idx,code,line,point,file) " &
+        "VALUES('1.0','1.0',1,'',1,1,1), ('1.0','2.0',1,'',1,2,1), ('2.0','1.0',1,'',2,1,1)"
+      d.exec "INSERT INTO preplot_source(line_key,point_key,idx,code,line,point,file) " &
+        "VALUES('5.0','5.0',1,'',5,5,1)"
       let c = d.counts
       doAssert c.jobRows == made + 4, "job rows: " & $(c.jobRows - made)
       doAssert c.rows == Counts(), $c
