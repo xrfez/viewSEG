@@ -25,6 +25,10 @@
 ## nothing (no `igOpenPopup` on its button), "the header's values: the
 ## header's menu opens did not happen".
 ##
+## Seen to fail at 702 ms on a 1920 by 1080 display. The menu extended
+## seven pixels below the main window and got its own viewport. Reading
+## the main framebuffer counted plot pixels as a tick before the reversal.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, times]
@@ -134,8 +138,8 @@ proc main*() =
 
     proc noop(f: FrameInfo) = discard
 
-    proc pointAt(f: FrameInfo; position: int): Vec2 =
-      let v = f.panel.view.screenAt(plot, DataPoint(x: float64(position), tMs: 702))
+    proc pointAt(f: FrameInfo; position: int; tMs = 702.0): Vec2 =
+      let v = f.panel.view.screenAt(plot, DataPoint(x: float64(position), tMs: tMs))
       vec2(round(v.x), round(v.y))
 
     proc click(f: FrameInfo; q: Vec2; button = 1) =
@@ -165,7 +169,9 @@ proc main*() =
     proc rightClickStep(name: string; position: int; target: string) =
       var q: Vec2
       step(name & ": point", proc (f: FrameInfo) =
-        q = f.pointAt(position)
+        # Keep the menu in the framebuffer read by tick. The click that
+        # reverses the traces still opens it lower, across the window edge.
+        q = f.pointAt(position, tMs = 602)
         f.moveMouse(q), proc (f: FrameInfo): bool = true)
       step(name & ": the menu opens", proc (f: FrameInfo) =
         f.click(q, button = 3), proc (f: FrameInfo): bool =

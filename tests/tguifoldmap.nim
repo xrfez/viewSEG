@@ -59,6 +59,9 @@
 ## the scrollbar, finishing the count as Fold difference was pressed moved the
 ## popover into its own window and lost that click even with focus filtered.
 ##
+## The second In metres press rests on the control first. Without moving
+## the window to the right edge of the test display, its tip spilled outside.
+##
 ## With a fixed 350 ms job delay and 100 ms frames, Fold difference failed
 ## because the count finished before the press.
 ##
@@ -784,10 +787,13 @@ proc main*() =
             discard f.savePng(shots / "foldcells.png"))
       runStages(fx, config, @[sFile, rFile, xFile], steps, texture = 4)
 
-    block lengthUnits:
+    for size in [(1280, 800), (1920, 1080)]:
+      let inside = size[0] == 1920
       var steps: seq[Step] = @[]
       var gear, metres: Press
-      steps.add Step(name: "survey units", act: proc (f: FrameInfo) = discard,
+      steps.add Step(name: "survey units", act: proc (f: FrameInfo) =
+        # At the right edge of the display, the desktop bounds keep the tip inside.
+        if inside: f.moveMainWindow(1920 - f.width, 0),
         done: proc (f: FrameInfo): bool =
         f.core.survey.layers.len == 2 and f.mapWindow.mapImagesDrawn > 0 and
           f.core.settings.map.lengths == dlSurvey)
@@ -798,13 +804,17 @@ proc main*() =
         pressDid("Map gear", seen, f.markOf("map.more.metres").size.x > 0))
       steps.add Step(name: "In metres", act: proc (f: FrameInfo) =
         igGetStyle().HoverFlagsForTooltipMouse = ImGui_HoveredFlags_DelayNone.cint
-        metres = Press(at: f.markOf("map.more.metres").centre),
+        metres = Press(at: f.markOf("map.more.metres").centre)
+        if inside: f.moveMouse(metres.at),
         done: proc (f: FrameInfo): bool =
         if metres.phase == downQueued and mouseDown():
-          expectNewTip("In metres")
+          if inside:
+            doAssert tipShown(), "In metres needs its tip inside on press"
+          else:
+            expectNewTip("In metres")
         let seen = f.pressRelease(f.markOf("map.more.metres"), metres)
         pressDid("In metres", seen, f.core.settings.map.lengths == dlMetres))
-      runStages(fx, fx.dir / "units", @[sFile, rFile], steps, size = (1280, 800))
+      runStages(fx, fx.dir / ("units-" & $inside), @[sFile, rFile], steps, size = size)
 
     block narrow:
       # Allow time to aim and press even with slow frames. The release waits

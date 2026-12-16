@@ -2,6 +2,11 @@
 ## Seen to fail with ConfigViewportsNoDecoration left at Dear ImGui's default:
 ## "detached Map viewport has NoDecoration".
 ## Under bare Xvfb the test checks the requested frame through the creation flags.
+## Click the Map's own title bar and switch windows with Ctrl+Tab. With no
+## window manager, showing a window again supplies the platform focus
+## change a system title click would produce, without an ImGui mouse event.
+## Seen to fail with platform focus following disabled, when Map gained
+## keyboard focus but Dear ImGui stayed in the main window.
 ## SDL move and resize events update the Map geometry and the saved layout restores it.
 ## Theme changes redress the open windows. The backend's minimized report suppresses
 ## viewport rendering until restored. SDL close events hide the Map or quit the application.
@@ -41,8 +46,19 @@ proc main*() =
     let finish = vec2(930, 250)
     let expected = Rect(pos: vec2(1080, 200), size: vec2(440, 330))
     var mapId: SDL_WindowID
+    var title: Vec2
     var beforeDress, beforeRender: int
     var quitFrame = -1
+    proc mapFocused(): bool {.inline, nimcall.} =
+      igIsInNavFocusRoute(igFindWindowByName("###map").ID)
+    proc windowOf(vp: ptr ImGuiViewport): ptr SDL_Window {.inline, nimcall.} =
+      SDL_GetWindowFromID(SDL_WindowID(cast[uint](vp.PlatformHandle)))
+    proc showAgain(vp: ptr ImGuiViewport) {.nimcall.} =
+      let window = windowOf(vp)
+      doAssert SDL_HideWindow(window)
+      doAssert SDL_ShowWindow(window)
+      doAssert SDL_RaiseWindow(window)
+      doAssert SDL_SyncWindow(window)
     proc onFrame(f: FrameInfo) =
       if f.markOf("saving").size.x == 0: quitFrame = f.index
       case f.index
@@ -102,13 +118,47 @@ proc main*() =
       of 68:
         doAssert (mapViewport().Flags and ImGui_ViewportFlags_IsMinimized.cint) == 0 and
           renders > beforeRender, "the restored Map did not resume rendering"
+        # Put navigation in Files before clicking Map's own title.
+        igSetWindowFocus_Str("###files")
+      of 72:
+        doAssert not mapFocused(), "Map still has focus before the title click"
+        let origin = igGetMainViewport().Pos
+        title = vec2(expected.pos.x + 100 - origin.x, expected.pos.y +
+          igFindWindowByName("###map").TitleBarHeight / 2 - origin.y)
+        f.moveMouse(title)
+      of 76: f.pressMouse(title, true)
+      of 78: f.pressMouse(title, false)
+      of 82:
+        doAssert mapFocused(), "clicking the detached title did not focus Map"
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.pressKey(skTab, true, {smCtrl})
+      of 84, 94:
+        f.pressKey(skTab, false, {smCtrl})
+        f.pressKey(skCtrl, false)
+      of 92:
+        doAssert not mapFocused(), "Ctrl+Tab did not switch away from Map"
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.pressKey(skTab, true, {smCtrl})
+      of 98:
+        doAssert mapFocused(), "Ctrl+Tab did not switch back to Map"
+        showAgain(igGetMainViewport())
+      of 102:
+        doAssert not mapFocused(), "keyboard focus did not return to the main window"
+        doAssert SDL_GetKeyboardFocus() == windowOf(igGetMainViewport())
+        showAgain(mapViewport())
+      of 106:
+        doAssert SDL_GetKeyboardFocus() == SDL_GetWindowFromID(mapId),
+          "the detached Map did not receive keyboard focus"
+        doAssert (mapViewport().Flags and ImGui_ViewportFlags_IsFocused.cint) != 0,
+          "Dear ImGui missed platform focus on Map"
+        doAssert mapFocused(), "keyboard focus did not move navigation to Map"
         f.sayClosed()
       else: discard
     var opts = RunOptions(windowSize: (800, 600), persist: true,
       configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
-      onFrame: onFrame, maxFrames: 90)
-    doAssert run(opts) == 0 and quitFrame == 69,
+      onFrame: onFrame, maxFrames: 120)
+    doAssert run(opts) == 0 and quitFrame == 107,
       "closing the main window did not quit after its last frame: " & $quitFrame
     doAssert SDL_GetWindowFromID(mapId) == nil, "the detached Map survived main window close"
 
