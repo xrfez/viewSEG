@@ -351,14 +351,14 @@ proc main*() =
         result = wait > 90 and f.shown("headers.sets st1cs577.channelType 0")))],
       fx.dir / "cache")
 
-    # The Summary's picked line goes when another record is shown (its lines
-    # are another record's).
+    # Pick the Summary's first row. A long folder path can wrap onto
+    # several lines and push later rows below the scroll area's edge.
     runSteps(fx.surveySegy(), [
       ("shown", Step(proc (f: FrameInfo; wait: int): bool =
-        f.laidOut and f.shown("headers.summary Standard") and wait > 3)),
+        f.laidOut and f.shown("headers.summary Name") and wait > 3)),
       ("a line picked", Step(proc (f: FrameInfo; wait: int): bool =
         # (twice: the first click only brings the window forward)
-        f.clickAt(wait, f.markOf("headers.summary Standard").centre, twice = true)
+        f.clickAt(wait, f.markOf("headers.summary Name").centre, twice = true)
         result = wait > 12 and f.headersWindow.summaryPicked >= 0)),
       ("another record", Step(proc (f: FrameInfo; wait: int): bool =
         if wait == 1: f.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
