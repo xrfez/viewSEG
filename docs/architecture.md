@@ -259,6 +259,12 @@ read positions, check records and restore a join when a replacement has the same
 `core/state` imports it as `flowFiles` and passes on `MaxNotices`, `openChoiceOf`,
 `partnerOf`, `surveyInEffect`, `indexCache`, `adoptDerived` and `watchRecording`.
 
+`core/flows/mapqc.nim` coordinates the first-break picks used by the plot overlay, the
+record's noise check and the map filters. It starts and cancels pick jobs, takes their
+results, and keeps track of the results and guides each panel uses. It calls `plots` to
+refresh and resample panels that scale traces around the expected first break.
+`core/state` dispatches to the flow and passes on none of its names.
+
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
 belongs to, and a new field has such a type. The exported fields of the object types in

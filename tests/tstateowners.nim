@@ -90,6 +90,8 @@
 ## `importsPointDown` failed: "core/flows/project imports core/flows/base".
 ## With backslashes in the source prefix, Windows counted every long routine of
 ## core/state.nim under IncludedLong and reported it missing from LongRoutines.
+## Without the mapqc-to-plots pair, the import rule refused the calls that refresh and
+## resample panels when the first-break model changes.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -165,7 +167,9 @@ const
     ("core/flows/files", "core/flows/base"),
     ("core/flows/files", "core/flows/plots"),
     # Opening a survey file loads it. A replacement can restore the survey join.
-    ("core/flows/files", "core/flows/survey")]
+    ("core/flows/files", "core/flows/survey"),
+    # First-break model changes can refresh and resample a panel.
+    ("core/flows/mapqc", "core/flows/plots")]
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
@@ -174,7 +178,7 @@ const
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
     ("takeOpened", 213),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
-    ("filterHits", 71), ("followFirstBreaks", 86), ("onFinished", 194),
+    ("filterHits", 71), ("onFinished", 194),
     ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
@@ -203,7 +207,8 @@ const
     ("core/flows/files.nim", "startCorrelate", 63),
     ("core/flows/files.nim", "carryOver", 70),
     ("core/flows/files.nim", "adoptOpened", 142),
-    ("core/flows/files.nim", "showPath", 65)]
+    ("core/flows/files.nim", "showPath", 65),
+    ("core/flows/mapqc.nim", "followFirstBreaks", 86)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",
