@@ -196,7 +196,7 @@ type
     rqBeginSurveyFile ## Creates an incoming file with its headers (bulk).
     rqStageSurveyPart ## Stages one packed part of an incoming file (bulk).
     rqSurveyPartPage ## Reads one packed part of a held file (bulk).
-    rqClearSurveyParts ## Clears parts of a file or a held kind (interactive).
+    rqClearSurveyParts ## Clears parts of a file or a held kind (bulk, one part a turn).
 
   Request* = object
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
@@ -306,7 +306,8 @@ proc `$`*(a: RequestId): string {.borrow.}
 
 func isBulk*(k: RequestKind): bool =
   ## Whether the thread runs a request of this kind only when no interactive one waits.
-  k in {rqBulkWrite, rqPage, rqPlan, rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage}
+  k in {rqBulkWrite, rqPage, rqPlan, rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage,
+    rqClearSurveyParts}
 
 # --------------------------------------------------------------- writes ---
 
@@ -477,11 +478,12 @@ func surveyPartPageRequest*(store: StoreId; file: int64; after = -1'i64): Reques
   Request(store: store, kind: rqSurveyPartPage, surveyFile: file, afterPart: after)
 
 func clearSurveyPartsRequest*(store: StoreId; file: int64): Request =
-  ## Clears the parts of a file, retaining its provenance and headers.
+  ## Clears the parts of a file, retaining its provenance and headers. The thread removes
+  ## one part a turn, so an interactive request waits for one part at most.
   Request(store: store, kind: rqClearSurveyParts, surveyFile: file)
 
 func clearSurveyPartsRequest*(store: StoreId; kind: SurveyPartKind): Request =
-  ## Clears held parts of the specified kind.
+  ## Clears held parts of the specified kind, one part a turn.
   Request(store: store, kind: rqClearSurveyParts, clearPartKind: some(kind))
 
 func clearSurveyPayload*(): JobPayload =

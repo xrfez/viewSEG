@@ -423,6 +423,28 @@ proc clearSurveyParts*(db: Database; kind: SurveyPartKind) =
   s.bindText(1, $kind)
   discard s.step()
 
+proc dropSurveyPart*(db: Database; file: int64): bool =
+  ## Removes the first part of `file`, retaining its provenance and headers. False when
+  ## it has none left. Clearing a file part by part keeps each write to one part.
+  let s = db.prepare("""
+    DELETE FROM survey_part WHERE file=?1 AND n=(SELECT min(n) FROM survey_part WHERE file=?1)
+    """)
+  s.bindInt(1, file)
+  discard s.step()
+  db.changes > 0
+
+proc dropSurveyPart*(db: Database; kind: SurveyPartKind): bool =
+  ## Removes one held part of this kind. False when none is left. Incoming files and
+  ## other kinds keep their parts.
+  let s = db.prepare("""
+    DELETE FROM survey_part WHERE (file,n)=(
+      SELECT part.file,part.n FROM survey_part AS part JOIN survey_file AS f ON f.id=part.file
+      WHERE part.kind=? AND f.state=1 LIMIT 1)
+    """)
+  s.bindText(1, $kind)
+  discard s.step()
+  db.changes > 0
+
 proc sweepSurveyParts*(db: Database) =
   ## Removes incoming files and their headers and parts after an interrupted import.
   db.exec "DELETE FROM survey_file WHERE state=0"

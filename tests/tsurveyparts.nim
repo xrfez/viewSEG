@@ -6,6 +6,10 @@
 ## With the hash over the payload alone, a part whose kind or count was changed was
 ## paged back ("survey part hash does not match" expected).
 ## Removing a queued survey write from the close check let the close overtake it.
+## A clear is a bulk request that removes one part a turn: left out of `isBulk`, "clear by
+## file left a part"; with the clear in hand, or a queued clear, left out of the close check,
+## "close overtook a queued survey write"; with a drop removing every part, "a drop by file
+## removed other than its first part".
 import std/[assertions, atomics, options, os, strutils, tempfiles]
 import parseSEG
 import viewSEG/core/inbox
@@ -155,6 +159,20 @@ proc checkPackedParts(path: string) =
     doAssert db.surveyPartPage(p1).isSome, "sweep removed a held file"
     doAssert db.rows("SELECT count(*) FROM survey_part") == 2, "sweep left an incoming part"
     doAssert db.rows("SELECT count(*) FROM survey_header") == 2, "sweep left an incoming header"
+
+  block dropOne:
+    let file = db.beginSurveyFile(draft("drop.x"))
+    for n in 0..2: db.stageSurveyPart(file, n, x)
+    db.holdSurveyFile(file)
+    doAssert db.dropSurveyPart(file), "a drop by file found no part"
+    let rest = db.surveyPartPage(file)
+    doAssert rest.isSome and rest.get.n == 1, "a drop by file removed other than its first part"
+    doAssert db.dropSurveyPart(spX) and
+      db.rows("SELECT count(*) FROM survey_part WHERE file=" & $file) == 1,
+      "a drop by kind removed other than one part"
+    doAssert db.dropSurveyPart(file) and not db.dropSurveyPart(file) and
+      not db.dropSurveyPart(spX), "a drop found a part that is not there"
+    doAssert db.rows("SELECT count(*) FROM survey_part") == 2, "a drop removed another file's part"
 
 
 const AskMs = 10_000
@@ -339,6 +357,12 @@ proc checkStoreRequests(path: string) =
   let another = th.openStore(path & ".queued", skProject)
   discard th.askOk(fenceRequest(another))
   closeWhileQueued(another, beginSurveyFileRequest(another, draft("queued.x")))
+  let clearing = th.openStore(path & ".clear", skProject)
+  let cleared = th.askOk(beginSurveyFileRequest(clearing, draft("cleared.x"))).surveyFile
+  for n in 0..1: discard th.askOk(stageSurveyPartRequest(clearing, cleared, n, x))
+  closeWhileQueued(clearing, clearSurveyPartsRequest(clearing, cleared))
+  doAssert open(path & ".clear", RecordsAppId, Migrations).rows(
+    "SELECT count(*) FROM survey_part") == 0, "a clear behind a close left a part"
 
 proc main*() =
   let dir = createTempDir("tsurveyparts-", "")

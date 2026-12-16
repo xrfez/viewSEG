@@ -207,7 +207,7 @@ type
     nextPoll: MonoTime
     active: Queued       ## the bulk request in hand, when `hasActive`
     hasActive: bool
-    cursor: int          ## its next chunk
+    cursor: int          ## its next chunk; for a survey clear, the parts removed
     failedWhy: string    ## the first chunk of the request in hand that failed
     closed: seq[StoreId] ## a close removed this id; a later write still says it is closing
 
@@ -567,15 +567,16 @@ proc closeStore(w: var Worker; q: var Queued) =
 
 proc writesWaiting(w: Worker; id: StoreId): bool =
   ## A write for `id` is queued, or a bulk write of it still has a chunk to run.
-  if w.hasActive and w.active.req.store == id and w.active.req.kind == rqBulkWrite and
-      w.cursor < w.active.req.chunks.len:
+  if w.hasActive and w.active.req.store == id and (w.active.req.kind == rqClearSurveyParts or
+      (w.active.req.kind == rqBulkWrite and w.cursor < w.active.req.chunks.len)):
     return true
   withLock w.d.lock:
     for q in w.d.inter:
       if q.req.store == id and q.req.kind in {rqWrite, rqJob, rqBulkWrite, rqListsWrite}:
         return true
     for q in w.d.bulk:
-      if q.req.store == id and q.req.kind in {rqBulkWrite, rqBeginSurveyFile, rqStageSurveyPart}:
+      if q.req.store == id and q.req.kind in {rqBulkWrite, rqBeginSurveyFile, rqStageSurveyPart,
+          rqClearSurveyParts}:
         return true
 
 proc answerHeldClose(w: var Worker; i: int) =
@@ -894,7 +895,9 @@ proc writesTurn(w: var Worker; batch: var seq[Queued]; first, last: int) =
         ans.results = move results[n]
         w.d.reply(batch[members[n]], ans)
 
-proc surveyPartTurn(w: Worker; q: var Queued) =
+proc surveyPartTurn(w: Worker; q: var Queued): bool =
+  ## One turn of a survey part request. True while a clear has removed a part and stays in
+  ## hand for the next one; it is answered once no part is left.
   let i = w.find(q.req.store)
   let why = w.whyNot(q.req.store, i, q.req.kind != rqSurveyPartPage)
   var ans = q.answerFor()
@@ -913,16 +916,15 @@ proc surveyPartTurn(w: Worker; q: var Queued) =
       of rqSurveyPartPage:
         ans.surveyPart = db.surveyPartPage(q.req.surveyFile, q.req.afterPart)
       of rqClearSurveyParts:
-        if q.req.clearPartKind.isSome:
-          db.clearSurveyParts(q.req.clearPartKind.get)
-        else:
-          db.clearSurveyParts(q.req.surveyFile)
+        result = if q.req.clearPartKind.isSome: db.dropSurveyPart(q.req.clearPartKind.get)
+          else: db.dropSurveyPart(q.req.surveyFile)
       else:
         assert false, "not a survey part request"
     except CatchableError as e:
       ans = q.answerFor(akFailed, e.msg)
-  ans.final = true
-  w.d.reply(q, ans)
+  if not result:
+    ans.final = true
+    w.d.reply(q, ans)
 
 proc chunkTurn(w: var Worker) =
   ## One chunk (or the whole of a page or plan) of the bulk request in hand.
@@ -957,9 +959,9 @@ proc chunkTurn(w: var Worker) =
   of rqPage, rqPlan:
     w.readFor(q)
     w.hasActive = false
-  of rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage:
-    w.surveyPartTurn(q)
-    w.hasActive = false
+  of rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage, rqClearSurveyParts:
+    w.hasActive = w.surveyPartTurn(q)
+    if w.hasActive: inc w.cursor # (a clear: the parts removed)
   else:
     w.hasActive = false
   if not w.hasActive:
@@ -1060,9 +1062,6 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
     of rqListsWrite:
       w.listsWriteTurn(batch[i])
       inc i
-    of rqClearSurveyParts:
-      w.surveyPartTurn(batch[i])
-      inc i
     else:
       w.readFor(batch[i])
       inc i
@@ -1070,8 +1069,12 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
 proc dropBulk(w: var Worker; rest: var seq[Queued]) =
   ## At the stop: the bulk request in hand and those waiting are answered dropped.
   if w.hasActive:
-    var ans = w.active.answerFor(akDropped, "stopped after " & $w.cursor & " of " &
-      $w.active.req.chunks.len & " chunks")
+    let why =
+      if w.active.req.kind == rqClearSurveyParts:
+        "stopped after " & $w.cursor & " parts were removed"
+      else:
+        "stopped after " & $w.cursor & " of " & $w.active.req.chunks.len & " chunks"
+    var ans = w.active.answerFor(akDropped, why)
     ans.final = true
     ans.chunk = w.cursor
     w.d.reply(w.active, ans)
