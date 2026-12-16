@@ -2,7 +2,9 @@
 ## Seen to fail with empty bands, ruler or job result. Individual guard removals
 ## covered assigned columns, hit ranges, ruler tens, explicit and kept choices,
 ## regular files, open failure, empty buffers, the byte limit and record trimming,
-## stale mail, cancelled work and replacement of a running request.
+## stale mail, cancelled work and replacement of a running request, and the kept head:
+## reads counted when the columns change, the limit differs, the file differs, the head
+## has not arrived, or the file changed on disk.
 import std/[assertions, importutils, options, os, strutils, tempfiles]
 import parseSEG/survey/sps
 import viewSEG/core/[jobs, join, project, state]
@@ -113,6 +115,64 @@ proc main*() =
     doAssert state.latestSurveyPreview.get.dataLines == 3, "a new file uses the specification"
     state.project.dir = ""
     state.project.doc.survey = @[]
+
+  block keptHead:
+    # Broken: `request` without the kept-head branch reads the file again on each edit.
+    faultyfs.install()
+    defer:
+      setFsHook(nil)
+      setIoHook(nil)
+    let path = dir / "kept-head.r"
+    writeFile(path, rows)
+    resetCounts()
+    let first = state.requestSurveyPreview(path)
+    doAssert state.waitFor(first).state == jsDone
+    doAssert calls(foOpen, path) == 1, "the first preview reads the file once"
+    var cols = specPointColumns(sps21)
+    let before = state.latestSurveyPreview.get.lines[1][pfEasting]
+    cols[pfEasting] = cols[pfElevation]
+    cols[pfElevation] = Columns()
+    let edit = initSpsChoices(pointColumns = some(cols), headerLines = 1, readAs = sraReceivers)
+    let second = state.requestSurveyPreview(path, some(edit))
+    doAssert state.jobs.info(second).get.state == jsDone
+    let after = state.latestSurveyPreview.get.lines[1][pfEasting]
+    doAssert calls(foOpen, path) == 1 and calls(foRead, path) == 1,
+      "a change of the columns reads no file again"
+    doAssert after.columns == cols[pfEasting] and after.columns != before.columns,
+      "the easting follows the new columns"
+    doAssert second == first, "no job was submitted"
+    let bad = specPointColumns(sps21)
+    var none = bad
+    none[pfEasting] = Columns()
+    let failed = state.requestSurveyPreview(path, some(initSpsChoices(pointColumns = some(none))))
+    doAssert failed != first and state.waitFor(failed).state == jsFailed,
+      "choices that do not parse are reported by a job"
+    doAssert calls(foOpen, path) == 2
+    let again = state.requestSurveyPreview(path)
+    doAssert state.waitFor(again).state == jsDone
+    let before3 = calls(foOpen, path)
+    let kept = state.requestSurveyPreview(path, maxLines = 2)
+    doAssert state.latestSurveyPreview.get.truncated and calls(foOpen, path) == before3,
+      "a shorter preview is parsed from the kept head"
+    let changed = state.requestSurveyPreview(path, reread = true)
+    doAssert state.waitFor(changed).state == jsDone and calls(foOpen, path) == before3 + 1,
+      "a file changed on disk is read again"
+    let opens = calls(foOpen, path)
+    let wider = state.requestSurveyPreview(path, maxBytes = 300_000)
+    doAssert state.waitFor(wider).state == jsDone and calls(foOpen, path) == opens + 1,
+      "another byte limit reads the file again"
+    let sibling = dir / "kept-sibling.r"
+    writeFile(sibling, "Title\n" & rows)
+    let named = state.requestSurveyPreview(sibling)
+    doAssert state.waitFor(named).state == jsDone and calls(foOpen, sibling) == 1,
+      "another file is read"
+    doAssert state.latestSurveyPreview.get.lines.len == 6, "and its own text is shown"
+    let pending = state.requestSurveyPreview(path)
+    let edited = state.requestSurveyPreview(path, some(edit))
+    doAssert edited != pending, "a request whose head has not arrived submits its own job"
+    doAssert state.waitFor(edited).state == jsDone
+    doAssert state.latestSurveyPreview.get.lines[1][pfEasting].columns == cols[pfEasting]
+    doAssert uiCalls().len == 0
 
   block forcedKind:
     let first = rows.find('\n') + 1

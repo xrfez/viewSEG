@@ -404,6 +404,8 @@ type
       surveyHead*: SurveyHead
     of mkSurveyPreview:
       spsPreview*: SpsPreview ## The preview moved from the peeks job.
+      spsHead*: string ## the head text it was made from, trimmed to whole records
+      spsMore*: bool ## the file goes on past that head
     of mkWantsCrs:
       wantsCrs*: seq[string] ## their paths, in the join's order: they wait for one system
     of mkUnreadSurvey:
