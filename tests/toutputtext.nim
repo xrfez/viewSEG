@@ -10,10 +10,13 @@
 ## check skipped, the ASCII template with an accented letter was kept; with
 ## a token's mixed value always refused, `{record}` of a file with records 5
 ## and 9 did not say `5-9`.
+## Without the provenance tokens, {edits} was rejected as an unknown token.
+## Without either empty-value fallback, the template's line ended at its label.
 
-import std/[strutils]
+import std/[assertions, strutils]
 import parseSEG
 import viewSEG/core/[outputnames, outputtext]
+from viewSEG/core/versions import ViewSEGVersion
 
 proc tx(lines: varargs[string]): OutputText =
   OutputText(name: "Survey", encoding: teEbcdic, lines: @lines)
@@ -74,6 +77,21 @@ proc main*() =
     for t in TextTokens:
       doAssert t.about.len > 0 and t.word.len > 0
       doAssert textProblem(tx("{" & t.word & "}")) == "", t.word
+
+  block provenanceTokens:
+    let templateText = tx("Edits: {edits}", "Reference: {reference}", "viewSEG {version}")
+    doAssert textProblem(templateText) == "", textProblem(templateText)
+    let empty = render(templateText, values())
+    doAssert empty[0] == "Edits: none", "missing edits must read none"
+    doAssert empty[1] == "Reference: none", "missing reference must read none"
+    doAssert empty[2] == "viewSEG " & ViewSEGVersion
+    var v = values()
+    v.edits = "polarity reversals, killed traces omitted"
+    v.reference = "Near sweep"
+    doAssert render(templateText, v) == @["Edits: polarity reversals, killed traces omitted",
+      "Reference: Near sweep", "viewSEG " & ViewSEGVersion]
+    for token in ["edits", "reference", "version"]:
+      doAssert textProblem(tx("{" & token & ":3}")) == "Line 1: {" & token & "} takes no width."
 
   block characters:
     # Latin-1 as UTF-8 is one character a column; EBCDIC holds all of Latin-1.

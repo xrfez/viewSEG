@@ -16,6 +16,7 @@
 import std/[math, options, os, strutils, times, unicode]
 import parseSEG
 import outputnames
+from versions import ViewSEGVersion
 from panels import usableLineName
 
 const
@@ -34,12 +35,15 @@ type
       ## by name (the name a display line lists: bare when unique, else `block.name`)
 
   TextTokenKind* = enum
-    ttStem   ## the source file's name without its extension
-    ttFile   ## the source file's name with its extension
-    ttDate   ## the day of writing, UTC
-    ttClock  ## the time of day of writing, UTC
-    ttPart   ## a value of the name pattern's kind `TextTokenInfo.part`
-    ttVendor ## a vendor field by name, `{vendor:NAME}`
+    ttStem      ## the source file's name without its extension
+    ttFile      ## the source file's name with its extension
+    ttDate      ## the day of writing, UTC
+    ttClock     ## the time of day of writing, UTC
+    ttPart      ## a value of the name pattern's kind `TextTokenInfo.part`
+    ttEdits     ## the write's trace edits
+    ttReference ## the reference used to correlate the output
+    ttVersion   ## viewSEG's version
+    ttVendor    ## a vendor field by name, `{vendor:NAME}`
 
   TextTokenInfo* = object
     word*: string       ## what is written between the braces
@@ -57,6 +61,8 @@ type
     vendor*: seq[VendorFieldValue] ## the file's value of each `{vendor:NAME}` the template uses
     source*: string ## the source file's name or path
     writtenUs*: int64 ## UTC microseconds since 1970 when the file is written
+    edits*: string ## summary of the applied trace edits
+    reference*: string ## name or description of the correlation reference
 
 func part(word, about: string; kind: NamePartKind): TextTokenInfo =
   TextTokenInfo(word: word, about: about, kind: ttPart, part: kind, width: kind != npTime and
@@ -74,6 +80,11 @@ const TextTokens*: seq[TextTokenInfo] = @[
     kind: ttDate),
   TextTokenInfo(word: "clock", about: "the time of writing, UTC, as 10:15:00",
     kind: ttClock),
+  TextTokenInfo(word: "edits", about: "the trace edits applied when writing, or none",
+    kind: ttEdits),
+  TextTokenInfo(word: "reference", about: "the reference used to correlate the output, or none",
+    kind: ttReference),
+  TextTokenInfo(word: "version", about: "the version of viewSEG", kind: ttVersion),
   part("record", "record number (FFID, or the SEG-D file number); lowest-highest when it differs",
     npRecord),
   part("srcLine", "source line", npSrcLine),
@@ -286,6 +297,9 @@ proc tokenText(info: TextTokenInfo; pad: int; v: TextValues;
   of ttDate, ttClock:
     let t = fromUnix(floorDiv(v.writtenUs, 1_000_000)).utc
     result.text = t.format(if info.kind == ttDate: "yyyy-MM-dd" else: "HH:mm:ss")
+  of ttEdits: result.text = if v.edits.len > 0: v.edits else: "none"
+  of ttReference: result.text = if v.reference.len > 0: v.reference else: "none"
+  of ttVersion: result.text = ViewSEGVersion
   of ttVendor: result = vendorToken(field, v)
   of ttPart:
     let one = pieceOf(v.values[info.part], pad, info.word)

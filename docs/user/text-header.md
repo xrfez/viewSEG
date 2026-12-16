@@ -74,6 +74,9 @@ with no single value is a problem.
 | `{file}` | the source file's name with its extension |
 | `{date}` | the day of writing, UTC, as 2026-11-24 |
 | `{clock}` | the time of writing, UTC, as 10:15:00 |
+| `{edits}` | the trace edits applied when writing, or none |
+| `{reference}` | the reference used to correlate the output, or none |
+| `{version}` | the version of viewSEG |
 | `{record}` (takes a width) | record number (FFID, or the SEG-D file number); lowest-highest when it differs |
 | `{srcLine}` (takes a width) | source line |
 | `{srcPoint}` (takes a width) | source point |
