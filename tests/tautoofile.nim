@@ -8,7 +8,7 @@
 ##   one more layer and kept among its survey files (4 copies), with one import (one "Importing"
 ##   and one "Survey imported" line, S, R and X read once);
 ## - another X imported, also from the Import window's file list (which sends every loaded file
-##   but the made O): the O file is made again and replaces the old one; an O file chosen stays,
+##   but the made O, with the loaded X unticked by the user: two X files are refused): the O file is made again and replaces the old one; an O file chosen stays,
 ##   and a later X without one replaces it;
 ## - a cancel while the job writes, a quit during it, a folder link in the way, a gather with
 ##   more traces than the columns hold: the project holds the new S, R and X and no O, the

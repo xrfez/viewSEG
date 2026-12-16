@@ -126,7 +126,9 @@ Loading the same file again replaces it as before. When that leaves a kind with 
 R and S file, then an S file), Messages warns that no R file is loaded now. An import that
 replaces a file the project keeps a copy of skips that warning: the kept copy may supply
 the missing kind. An import that
-names two files of one kind uses the later and keeps only that one in the project; a project
+names two files of one kind uses the later and keeps only that one in the project, except
+relation (X) files: an import that names two of them is refused, so untick the loaded X before
+importing its replacement; a project
 saved earlier with two of a kind opens with the last and says the other is no longer used.
 While a project import runs, a file of a kind it reads is not loaded. Messages tells you to
 wait for the import to finish before loading the file.
