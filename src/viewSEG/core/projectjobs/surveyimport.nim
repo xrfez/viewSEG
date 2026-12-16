@@ -30,7 +30,8 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
     old: ptr SurveyGeometry;
     target: FilePlace; places: Table[string, FilePlace]; to: Poster): JobWork {.jobMaker.} =
   ## Reads and stages each original on a worker, publishes the import, and
-  ## posts the same layer result as a reopen. Refused imports keep the prior survey.
+  ## rebuilds the layers from the committed survey. If the rebuild fails, reports that the
+  ## survey was saved and the previous map stays visible until reopen.
   result = proc(ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnSurvey)
     var incoming: seq[int64] = @[]
@@ -163,6 +164,10 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
       except JobCancelledError: raise
       except CatchableError as e:
         news.surveyFailure = e.msg
+        if published:
+          news.importSentence = "The survey was saved, and a map rebuild failure (" &
+            e.msg.splitLines.join(" ") &
+            ") keeps the previous map visible until you reopen the project."
       finally:
         if not published:
           for id in incoming:

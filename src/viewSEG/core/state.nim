@@ -4942,7 +4942,8 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   if news.surveyFailure.len > 0:
     p.survey = if not p.geometry.isNil: srLoaded else: srFailed
     p.surveyNote = news.surveyFailure
-    let words = if imported: "The survey import failed: " & news.surveyFailure
+    let words = if news.importSentence.len > 0: news.importSentence
+                elif imported: "The survey import failed: " & news.surveyFailure
                 else: "The project's survey could not be read: " & news.surveyFailure
     state.log.add(sevError, "survey", words)
     if imported:

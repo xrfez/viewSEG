@@ -579,7 +579,9 @@ provenance leaves the held set when its last record is replaced. The map and ope
 file matches use geometry rebuilt from the committed records. The import then
 reports how many points were added, updated or kept, unread and repeated records,
 and the files that left the survey. A read refusal leaves the previous held survey
-in place. Jobs and Messages show the reason.
+in place. Jobs and Messages show the reason. If the survey is saved and the map
+rebuild fails, Messages explains that the previous map stays visible until the
+project is reopened.
 
 Each file's stored coordinates are placed in the project's coordinate system when
 its layer and match geometry are built. Placement uses the system chosen for that

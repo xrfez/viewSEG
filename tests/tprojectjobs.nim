@@ -3,6 +3,9 @@
 ## Announcing an already-reported job failure again produced duplicate Messages entries.
 ## With host-only separators in the relative lookup, the folder of the same name beside
 ## the project wins over the existing nested data folder.
+## When a committed part failed its hash check, the import error left the old map
+## visible without telling the user that the survey had been saved.
+
 import std/[json, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[filesystem, state]
 from viewSEG/core/projectjobs import lookPlace
@@ -100,6 +103,7 @@ proc main*() =
         if failed.error in entry.text: inc reports
       doAssert reports == 1, "the import failure was reported " & $reports & " times"
       doAssert not st.notices.anyIt(failed.error in it.text)
+      doAssert not st.log.toSeq.anyIt("The survey was saved" in it.text)
       block:
         let db = open(st.recordsFile, RecordsAppId, Migrations)
         let query = db.prepare("SELECT count(*) FROM survey_file")
@@ -108,6 +112,59 @@ proc main*() =
       st.apply importSurvey
       doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
       doAssert st.latestJob("Import the survey").state == jsDone
+      discard st.shutdown()
+
+    block rebuildAfterCommit:
+      let job = fx.dir / "Rebuild"
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "rebuild-config")
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
+      st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: survey.r, kind: jkSps)])
+      doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+      let receivers = st.survey.findFile(survey.r)
+      doAssert receivers >= 0 and st.survey.findFile(survey.x) < 0
+      let previous = st.survey.layers[receivers].id
+      let path = st.recordsFile
+      block:
+        let db = open(path, RecordsAppId, Migrations)
+        db.exec """
+          CREATE TRIGGER break_rebuild AFTER UPDATE OF state ON survey_file
+          WHEN NEW.state=1 AND NEW.name='survey.x'
+          BEGIN UPDATE survey_part SET hash=~hash WHERE file=NEW.id; END
+          """
+      let serial = st.joinReport.serial
+      st.apply importSurvey
+      doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
+      let failed = st.latestJob("Import the survey")
+      doAssert failed.state == jsFailed and "survey part hash does not match" in failed.error
+      doAssert st.project.survey == srLoaded and st.survey.findFile(survey.x) < 0
+      doAssert st.survey.layers[st.survey.findFile(survey.r)].id == previous
+      let messages = st.log.toSeq.filterIt(failed.error in it.text)
+      doAssert messages.len == 1, $messages
+      let message = messages[0].text
+      doAssert "The survey was saved" in message and
+        "keeps the previous map visible until you reopen the project" in message and
+        message.splitLines.len == 1, message
+      block:
+        let db = open(path, RecordsAppId, Migrations)
+        let query = db.prepare("""
+          SELECT count(*) FROM survey_part p JOIN survey_file f ON p.file=f.id
+          WHERE f.state=1 AND f.name='survey.x' AND p.kind='x'
+          """)
+        doAssert query.step() and query.columnInt(0) == 1, "the X part was not committed"
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      block:
+        let db = open(path, RecordsAppId, Migrations)
+        db.exec "DROP TRIGGER break_rebuild"
+        db.exec """
+          UPDATE survey_part SET hash=~hash
+          WHERE file IN (SELECT id FROM survey_file WHERE name='survey.x')
+          """
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+      doAssert st.survey.findFile(survey.x) >= 0, "reopen did not show the committed X"
       discard st.shutdown()
 
 when isMainModule:

@@ -1933,6 +1933,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   publication. `core/projectjobs/surveyrestore.nim` rebuilds survey layers and join
   geometry from the database and plans joins for files opened in the project. On reopen,
   a P1 placement refusal reaches Messages and Jobs while the usable layers are published.
+  When an import commits and the layer rebuild fails, the state keeps displaying the
+  previous map and reports the saved survey and the need to reopen in Messages.
   A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
   An explicit project open or a user's project drop runs `inspectProjectWork` on the

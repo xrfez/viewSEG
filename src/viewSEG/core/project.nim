@@ -330,7 +330,7 @@ type
       heldFiles*: seq[SurveyCopy]        ## Descriptions of the held originals.
       importOptions*: JoinOptions        ## Options from the successful import.
       importUnits*: JoinUnits            ## Units from the successful import.
-      importSentence*: string            ## Completed import summary, including any conflicts.
+      importSentence*: string            ## Import summary or a warning that the saved map needs reopening.
       importWarning*: bool               ## The import reported conflicting positions.
       importSession*: SessionId          ## File selected for matching at import.
       missingDatum*: seq[string]         ## Originals waiting for a coordinate system.
