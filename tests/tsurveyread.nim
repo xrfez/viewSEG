@@ -7,6 +7,7 @@
 ## with eachSpsChunk reading `initSurveyFileSpec(path).forCopy(fkSps)`, readSurveyFile
 ## reading `initSurveyFileSpec(path)`, and afterFirstChunk keeping `headerLines`.
 ## Without checking the declared kinds, request validation counts the wrong X files.
+## Preferring the kept layout replaces an explicit choice of standard columns.
 
 import std/[assertions, options, os]
 import parseSEG
@@ -76,6 +77,8 @@ proc main*() =
     let c = initSpsChoices(revision = sps21, pointColumns = some(points),
       relationColumns = some(relations), headerLines = 3)
     doAssert initSurveyFileSpec(choices = c).forCopy(fkSps).choices == c, "lost choices"
+    doAssert importChoices(some(SpsChoices()), c) == SpsChoices(),
+      "explicit standard choices were replaced"
     doAssert c.problems == points.check() & relations.check(), "missing column problem"
     let forced = initSpsChoices(c.revision, c.pointColumns, c.relationColumns,
       c.headerLines, sraReceivers)

@@ -1873,9 +1873,12 @@ changed**. The **Import survey** window goes in the order of the work:
   0.3048 international feet); SEG P1: H2000; a CSV table: a comment before its first row
   (`# units: US survey feet`) or a unit in brackets in a column's name (`x (ftUS)`,
   `Easting [m]`). "The SPS headers say ..." is written under the box; files that say
-  different units are named in a warning, and the first is taken. Name one X relation file
-  per import. When the filename or selected record type identifies two X files, the import
-  stops before reading the survey data and leaves the map and project as they were.
+  different units are named in a warning, and the first is taken. For an SPS file already
+  kept in the project, Import uses its saved reading choices when no new choices are given.
+  Update uses the file's saved choices, and a resumed import uses the choices saved when it
+  began. A file with no reading choices uses the SPS specification.
+  Name one X relation file per import. When names or reading choices identify two X files,
+  the import stops before reading the survey data and leaves the map and project as they were.
   X records (field records,
   the source domain: shot gathers) and O records (receiver gathers, the receiver domain)
   can be imported together: the Project window and Messages count them apart ("96 sources,

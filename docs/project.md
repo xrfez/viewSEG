@@ -436,6 +436,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   keeps the copy and falls back to the specification for that file. SEG P1 and CSV
   files use their own readers and keep no SPS choices.
 
+  Import survey and `join geometry` use the SPS choices recorded with each copy
+  when the request supplies no choices for its original or copy.
   Update and a rebuild of `survey.bin` use the SPS choices recorded with each copy.
   An interrupted import resumes with the choices in `importing`. Opening an intact
   store restores its records directly.

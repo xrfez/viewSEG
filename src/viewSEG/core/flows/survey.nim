@@ -818,16 +818,25 @@ proc markImporting*(state: var AppState; files: seq[JoinFile])
 proc dropMadeLayers*(state: var AppState)
   ## The O file made before is taken off the map: its X file is not the survey's any more.
 
-func fileReads(files: openArray[JoinFile]; places: openArray[FilePlace] = []): SurveyRequest =
+proc keptChoices(state: AppState; path: string): SpsChoices =
+  template p: untyped = state.project
+  result = SpsChoices()
+  for copy in p.doc.survey:
+    if p.dir.copyOf(copy, path): return copy.choices
+
+proc fileReads(state: AppState; files: var openArray[JoinFile];
+    places: openArray[FilePlace] = []): SurveyRequest =
   # The door's kind is for request validation. The worker checks the file's bytes.
   var specs: seq[SurveyFileSpec] = @[]
-  for k, f in files:
+  for k, f in files.mpairs:
     let source = if k < places.len: places[k].source else: none(SourceCrs)
     let kind = case f.kind
       of jkSps: fkSps
       of jkP1: fkP1
       of jkCsv: fkUnknown
-    specs.add initSurveyFileSpec(f.path, kind, f.choices.get(SpsChoices()), source = source)
+    let choices = importChoices(f.choices, state.keptChoices(f.path))
+    f.choices = some(choices)
+    specs.add initSurveyFileSpec(f.path, kind, choices, source = source)
   initSurveyRequest(specs)
 
 func copyReads(dir: string; copies: openArray[SurveyCopy]): SurveyRequest =
@@ -853,7 +862,7 @@ proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool =
       var file = entry.joinFile
       file.path = entry.original.displayName
       inputs.add file
-  let problem = fileReads(inputs).relationProblem
+  let problem = state.fileReads(inputs).relationProblem
   result = problem.len > 0
   if result:
     state.log.add(sevWarning, "commands", problem)
@@ -899,10 +908,11 @@ proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
   else:
     let found = p.folders.filterIt(it.state == psFound).mapIt(it.path)
     let existing = if request.before.len > 0: request.before else: p.doc.survey
+    let reads = state.fileReads(files)
     p.surveyJob = state.jobs.submit(JobSpec(title: "Keep the survey in the project",
       lane: jlBackground, exclusive: resource, ordered: true, cancellable: false,
       userWrite: not request.mapOnly),
-      keepSurveyWork(p.dir, files, fileReads(files), existing, copyReads(p.dir, existing),
+      keepSurveyWork(p.dir, files, reads, existing, copyReads(p.dir, existing),
         state.inbox.poster, request.resume, found, relationsOnly = made,
         mergeKinds = request.importData.isSome or request.resume.len > 0, pendingO = pendingO,
         mapOnly = request.mapOnly, grids = request.grids))
@@ -1018,7 +1028,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   ## `i` is the open file's index in `sessions`, or -1 when none is open. `carried` is the
   ## match made again for a file that was opened again: its job can be cancelled, is not a
   ## write the user asked for, and its report does not replace the import's.
-  ## A request with two known X files is refused before submitting any read.
+  ## Resolves the SPS choices and refuses two known X files before submitting a read.
   var files: seq[JoinFile]
   var reads = if i >= 0: @[state.sessions[i].path] else: @[]
   for f in cmd.joinFiles:
@@ -1032,7 +1042,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   if files.len == 0:
     state.ignore(cmd, "no survey file was named")
     return
-  let problem = fileReads(files).relationProblem
+  let problem = state.fileReads(files).relationProblem
   if problem.len > 0:
     state.log.add(sevWarning, "commands", problem)
     return
@@ -1098,10 +1108,11 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
           words: @[sentence]), replacesImport = not carried)
         return
     let s = state.sessions[i]
+    let request = state.fileReads(files, places)
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, reads: reads, ordered: not carried,
       cancellable: carried or not state.inProject, userWrite: not carried),
-      joinReadWork(s.filePtr, s.id, files, fileReads(files, places), cmd.joinOptions,
+      joinReadWork(s.filePtr, s.id, files, request, cmd.joinOptions,
         state.inbox.poster, layers, reuse, places, direct = not carried))
     state.survey.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
       name: s.name, files: files, options: cmd.joinOptions, units: cmd.joinUnits, loads: loads,

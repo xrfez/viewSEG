@@ -69,6 +69,13 @@ func files*(request: SurveyRequest): lent seq[SurveyFileSpec] {.inline.} =
   ## The inputs, including any repeated paths.
   request.files
 
+template importChoices*(chosen: Option[SpsChoices]; kept: SpsChoices): SpsChoices =
+  ## Use supplied choices, including explicit standard choices. Evaluate the project's
+  ## lookup only for an input with no choices; the lookup defaults to the specification.
+  block:
+    let supplied = chosen
+    if supplied.isSome: supplied.get else: kept
+
 func namesXRecords(spec: SurveyFileSpec): bool =
   result = false
   if spec.kind == fkSps and relationDomainOf(spec.path) == rdSource:

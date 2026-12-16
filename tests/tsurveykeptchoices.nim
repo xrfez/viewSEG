@@ -8,6 +8,8 @@
 ## Exposing the internal choices through the command codec fails to build
 ## a JSON form for the maps. Dropping the copy's choices also breaks the
 ## rewrite that keeps generated O records and the one removing unused copies.
+## Without the import request's kept-choice fallback, an agent's join puts a
+## station read with standard columns at the wrong easting.
 from std/importutils import privateAccess
 import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
@@ -15,6 +17,7 @@ import viewSEG/core/[join, project, projectnif, spatial, surveystore]
 import viewSEG/core/state {.all.}
 from viewSEG/core/flows/survey import projectChanged
 from viewSEG/remote/schema import decode, schemaOf, toJson
+from viewSEG/remote/tools import Frontend, runCommand
 import utils/[fixtures, steps, waiting]
 import viewSEG/core/app/surveyrequest
 
@@ -201,6 +204,31 @@ proc checkReads(sample: Sample) =
       var st = start(config, job, field, reopen = true)
       defer: st.shutdown()
       st.expect(sample, 2, choices, "Rebuild")
+    block reimport:
+      if sample == smPicked:
+        var st = start(config, job, field, reopen = true)
+        defer: st.shutdown()
+        st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+        let copy = job.partOf(st.project.doc.survey[0].copy)
+        let separate = field / "separate.r"
+        writeFile(separate, Headers & station(smStandard, 1))
+        for (input, count, failure) in [(path, 2, "agent import did not read with the kept columns"),
+            (copy, 2, "agent import of a copy did not read with the kept columns"),
+            (separate, 1, "agent import of a new file used another file's kept columns")]:
+          var applied = false
+          let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry",
+            "joinFiles": [{"path": input, "kind": "SPS"}]}), applied)
+          doAssert applied and not parseJson(answer)["isError"].getBool, answer
+          doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
+          let layer = st.survey.findFile(input)
+          doAssert layer >= 0, st.messages
+          let points = st.survey.layers[layer].points[prReceiver]
+          doAssert points.len == count and points.index.x(0) == 400000.5, failure
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: "samples/land/shots.sgy")
+        doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
+        st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[JoinFile(path: path)])
+        doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
+        st.expect(sample, 2, choices, "Window reimport")
     if sample == smForced:
       var st = start(config, job, field, reopen = true)
       defer: st.shutdown()
