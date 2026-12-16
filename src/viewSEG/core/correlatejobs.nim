@@ -40,12 +40,12 @@
 ## external header. The job still writes the copy; `fitsInMemory` is how a
 ## caller decides whether it fits.
 
-import std/[algorithm, cpuinfo, formatfloat, math, options, sets, strutils, tables]
+import std/[algorithm, cpuinfo, math, options, sets, strutils, tables]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
 import cutfile, correlateview, edits, filesystem, jobs, processing, references, session, threads,
-  traceids, tracerules
+  tracerules
 
 const
   BlockTraces = 64

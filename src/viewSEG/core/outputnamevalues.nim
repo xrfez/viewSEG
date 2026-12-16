@@ -6,7 +6,7 @@
 
 import std/[atomics, math, options, os, sequtils, sets]
 import parseSEG
-import edits, outputnames, outputtext, recordtime, sigtypes, unitserial, vendormaps
+import edits, outputnames, outputtext, recordtime, sigtypes, unitserial
 
 const KeyChunk = 64 ## traces whose keys are compared together
 

@@ -50,7 +50,7 @@ import asserts # before imguin: Nim keys its cache of imguin's C++ objects on th
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
-import ../../core/[agentask, crashlogs, explain, filesystem, geometry, leapfile, pickstrip,
+import ../../core/[agentask, crashlogs, explain, geometry, leapfile, pickstrip,
   watchdog, writeest]
 import ../../core/state except stopAsked
 from ../../core/vibfolderqc import FolderRow

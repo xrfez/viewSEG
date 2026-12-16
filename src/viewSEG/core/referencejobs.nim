@@ -4,7 +4,7 @@
 
 import std/[os, strutils]
 import parseSEG
-import analysis, analysisreader, filesystem, inbox, jobs, processing, references, threads
+import inbox, jobs, processing, references, threads
 
 proc post(to: Poster; job: JobId; news: ReferenceNews) =
   clearCycleRoots()

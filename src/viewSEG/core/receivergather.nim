@@ -83,7 +83,7 @@
 ## ends the job with no session. Nothing is written to disk, and no source file is opened for
 ## writing.
 
-import std/[algorithm, atomics, math, options, os, sequtils, sets, strutils, times]
+import std/[algorithm, atomics, math, options, os, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows

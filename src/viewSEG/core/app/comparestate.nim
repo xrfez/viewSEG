@@ -2,7 +2,7 @@
 ## aligned, the picture of both, and the jobs that copy the slots. Session
 ## only, not saved.
 
-import std/[algorithm, math]
+import std/[math]
 import ../command, ../compare, ../comparejobs, ../inbox, ../jobs, ../log
 
 type

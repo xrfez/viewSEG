@@ -6,7 +6,7 @@
 
 import std/[options, strutils]
 import parseSEG
-import edits, jobs, outputnames, outputnamevalues, sigtypes, tracerules, vendormaps
+import edits, jobs, outputnames, outputnamevalues, sigtypes, tracerules
 
 const PreviewTraceLimit* = 200_000
   ## traces of the shown file the example reads vendor values over; a longer file is not read

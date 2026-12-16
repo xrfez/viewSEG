@@ -11,7 +11,7 @@ import std/[math, strutils]
 import parseSEG
 import processSEG/core/[basic, rows, types, workspace]
 import processSEG/pipeline
-import compare, filesystem, inbox, jobs, processing, references, threads
+import compare, inbox, jobs, processing, references, threads
 from editmarks import shiftWords
 
 proc post(to: Poster; job: JobId; news: CompareNews) =

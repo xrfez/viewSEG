@@ -42,7 +42,7 @@
 import std/[math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
-import correlatejobs, edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
+import edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
   join, outputjobs, outputnames, outputnamevalues, references, session, signatures,
   sigtypes, stationmoves, surveyjobs, sweepinfo, sweeppairs, threads, tracerules, vendormaps
 import records/[queries, storeprotocol, storethread]

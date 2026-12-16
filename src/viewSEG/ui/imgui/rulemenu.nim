@@ -9,7 +9,7 @@
 import std/options
 import imguin/cimgui
 import parseSEG
-import ../../core/[processing, state, stationindex, tracerules]
+import ../../core/[processing, state, tracerules]
 import marks, menurows
 
 proc tip(text: string) =

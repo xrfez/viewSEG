@@ -2,7 +2,7 @@
 ## the frontend; this module holds the sentences.
 
 import std/strutils
-import ../core/[missingjobs, missingreport, reportdocs, reportside, settings]
+import ../core/[missingreport, reportdocs, reportside]
 export reportdocs.ReceiversOption, reportdocs.SourcesOption, reportdocs.UntoldLabel,
   reportdocs.UntoldTip, reportdocs.UntoldNames
 

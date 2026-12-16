@@ -4,7 +4,7 @@
 ## `core/cutgather` (the slice job says them too), exported here.
 
 import std/[math, strutils]
-import ../core/[cutgather, shotlog, writeest]
+import ../core/[cutgather, writeest]
 export cutRefusal, standardExt, defaultName
 import processSEG/continuous/slice
 

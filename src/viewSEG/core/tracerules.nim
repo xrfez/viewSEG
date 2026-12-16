@@ -27,7 +27,7 @@
 ## Everything here is plain data and pure functions, so a copy of the list can go to a
 ## job's thread.
 
-import std/[algorithm, math, options, sequtils]
+import std/[math, options, sequtils]
 import parseSEG
 import parseSEG/model/traceindex
 import edits, processing, stationindex

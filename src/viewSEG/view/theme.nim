@@ -28,7 +28,7 @@
 ## twenty colours is a whole theme. Data colours are not chrome colours: the
 ## greyscale density map stays neutral whatever the theme.
 
-import std/[algorithm, math, os, parseutils, strutils, times]
+import std/[algorithm, math, os, strutils, times]
 from ../core/numbertext import parseFloatGuarded
 when defined(posix):
   from std/posix import Stat, stat, S_ISREG

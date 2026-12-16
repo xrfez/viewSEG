@@ -6,7 +6,7 @@
 ## of the add that hold it. Only files it asks are numbered. Shots come from the
 ## table the store holds, not from a loaded log. It does not touch the program state.
 
-import std/[options, os, tables, times]
+import std/[options, tables, times]
 import processSEG/stack/binning
 import ../filejobs
 import ../jobs

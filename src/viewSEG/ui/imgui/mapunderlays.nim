@@ -12,7 +12,7 @@
 
 import std/[hashes, monotimes, os, strutils, tables, times]
 import imguin/cimgui
-import ../../core/[geometry, mapview, spatial, state, underlaystate, underlayplace, underlays]
+import ../../core/[mapview, spatial, state, underlaystate, underlayplace, underlays]
 import ../../core/underlaytracker except CommandKind
 import ../../gpu/mapunderlay
 import ../../view/[theme, underlayrows]

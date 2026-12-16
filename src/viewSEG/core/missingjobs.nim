@@ -55,7 +55,6 @@
 import std/[atomics, bitops, math, options, os, sets, strutils, tables]
 import parseSEG
 import processSEG/qc/record
-import processSEG/survey/relwalk
 import filejobs, filesystem, jobs, missingreport, recordingkind, settings,
   relationcheck, reportside, session, threads
 

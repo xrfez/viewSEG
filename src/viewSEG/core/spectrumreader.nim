@@ -45,7 +45,7 @@
 ##   window's reader. A correlated view is read through `readListenTraces`;
 ##   its virtual path is not mapped.
 
-import std/[algorithm, locks, monotimes, os, strutils, tables, times]
+import std/[algorithm, locks, monotimes, os, tables, times]
 import parseSEG
 import processSEG/pipeline
 import processSEG/core/[rows, types, workspace]

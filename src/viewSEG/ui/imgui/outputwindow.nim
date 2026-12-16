@@ -16,7 +16,7 @@ from parseSEG import SeismicFile, TextEncoding, teEbcdic, teAscii
 import sdl3_nim
 import imguin/cimgui
 import ../../core/[edits, filejobs, filekinds, filesystem, jobs, outputbatch,
-  namepreviewjobs, outputbinary, outputjobs, outputtext, panels, processing, references,
+  namepreviewjobs, outputbinary, outputjobs, outputtext, panels, processing,
   settings, state, vendormaps, windowbook]
 import ../../view/[filetable, outputbinaryedit, outputlog, outputtextedit, outputtextimport,
   outputwords, theme]

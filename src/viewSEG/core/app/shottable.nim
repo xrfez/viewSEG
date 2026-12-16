@@ -27,7 +27,7 @@
 ## found, by the time of their row, shown on the table's row of that time (`problems`).
 
 import std/[algorithm, math, options, strutils, tables, times]
-import ../[inbox, jobrows, jobs, log, shotfollow, shotlayout, shotlog, shotlogjobs, shotmap,
+import ../[jobrows, jobs, log, shotfollow, shotlayout, shotlog, shotlogjobs, shotmap,
   shotsort, survey]
 import ../records/[jobqueries, storeprotocol, storethread]
 import shotcalls

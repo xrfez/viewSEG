@@ -27,7 +27,7 @@
 ## `Messages` collects what the frontend's own parts (theme, fonts) say
 ## before it goes into the log.
 
-import std/[os, strutils, times]
+import std/[os, strutils]
 import imguin/cimgui
 import ../../core/[agentask, crashlogs, geometry, log, settings]
 import ../../view/[agentwords, theme]

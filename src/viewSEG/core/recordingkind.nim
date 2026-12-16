@@ -75,7 +75,7 @@ import std/[algorithm, math, sequtils, tables]
 import parseSEG
 import processSEG
 import processSEG/continuous/slice
-import ./[components, cutcarry, filesystem, jobs, segmentclock, traceorder, vendormaps]
+import ./[components, cutcarry, filesystem, jobs, segmentclock, traceorder]
 
 export traceorder
 

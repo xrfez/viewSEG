@@ -8,7 +8,7 @@
 
 import std/[algorithm, math, strutils, tables]
 import imguin/cimgui
-import ../../core/[breakmodel, firstbreaks, geometry, join, orientation, panels, viewport]
+import ../../core/[breakmodel, firstbreaks, geometry, join, orientation, panels]
 import ../../view/[areabands, breakbars, plotink, theme]
 import icons, marks, style
 

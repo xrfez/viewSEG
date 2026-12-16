@@ -34,7 +34,7 @@
 ## others, the index of the facts it was lent; `take` makes the next `KnownFacts` from
 ## them on the UI thread, sharing the unchanged entries without copying them.
 
-import std/[algorithm, math, options, os, sequtils, strutils, tables, times]
+import std/[math, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import processSEG/continuous/slice
 import cutcorrelate, cutfile, cutgather, cutgatherjobs, filejobs, filelist, filesystem, jobs,

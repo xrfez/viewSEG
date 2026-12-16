@@ -18,7 +18,6 @@ import imguin/cimgui
 import ../../core/[edits, exporttaken, filesystem, jobs, qualityjobs, qualityreport, reportrun,
   settings, state]
 import ../../core/app/jobcountexport
-import ../../core/records as filerecs
 import ../../view/[jobcountwords, qualitywords]
 import focus, icons, jobcountbutton, jobcountpages, marks, overflow, windows
 

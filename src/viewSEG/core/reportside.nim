@@ -15,7 +15,7 @@
 
 import std/[math, options, os, strutils]
 import parseSEG
-import correlatejobs, jobs, recordingkind, relationside, session, settings, vendormaps
+import correlatejobs, jobs, recordingkind, relationside, session, vendormaps
 
 type
   ReportSide* = enum

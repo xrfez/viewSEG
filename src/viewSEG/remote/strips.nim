@@ -8,8 +8,8 @@
 ##
 ## Read only: nothing here changes the state.
 
-import std/[algorithm, json, math, strutils]
-import ../core/[edits, firstbreaks, pickstrip, state]
+import std/[algorithm, json, math]
+import ../core/[firstbreaks, pickstrip, state]
 import protocol, tools
 
 const

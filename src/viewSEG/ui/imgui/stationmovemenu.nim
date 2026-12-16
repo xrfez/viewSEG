@@ -10,7 +10,7 @@ import std/[math, options, sequtils, strutils]
 from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
 import parseSEG
-import ../../core/[join, state, stationindex, stationmoves]
+import ../../core/[join, state, stationmoves]
 import marks, menurows, placement
 
 const

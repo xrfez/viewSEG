@@ -5,7 +5,7 @@
 ## about itself follow the template's last non-empty line, in cards the template leaves
 ## free.
 
-import std/[math, options, os, strutils, times]
+import std/[math, os, strutils, times]
 import parseSEG
 import processSEG/continuous/slice
 import ./[cutfills, outputnames, outputtext]

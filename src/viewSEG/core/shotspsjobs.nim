@@ -3,7 +3,7 @@
 ## (`spsSentences`). The file is new: an existing file or
 ## folder is never replaced.
 
-import std/[os, strutils]
+import std/[os]
 import jobs, shotlog, shotlogsps
 
 type
