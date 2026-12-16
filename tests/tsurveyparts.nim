@@ -3,6 +3,8 @@
 ## checks were removed individually and the corresponding assertions failed.
 ## Publishing parts outside the import transaction left changes after a rejected flip.
 ## Removing the sweep at open left the abandoned file and its packed parts.
+## With the hash over the payload alone, a part whose kind or count was changed was
+## paged back ("survey part hash does not match" expected).
 ## Removing a queued survey write from the close check let the close overtake it.
 import std/[assertions, atomics, options, os, strutils, tempfiles]
 import parseSEG
@@ -122,6 +124,12 @@ proc checkPackedParts(path: string) =
     rewrite.reset()
     rewrite.bindBlob(1, x.data.toOpenArrayByte(0, x.data.high))
     discard rewrite.step()
+    for change in ["kind='o'", "records=0"]:
+      db.exec "UPDATE survey_part SET " & change & " WHERE file=" & $xFile & " AND n=0"
+      expectError(proc () = discard db.surveyPartPage(xFile),
+        "first.x, part 0: survey part hash does not match")
+      db.exec "UPDATE survey_part SET kind='x',records=1 WHERE file=" & $xFile & " AND n=0"
+    doAssert db.surveyPartPage(xFile).get.part == x, "the restored part was refused"
     db.exec "UPDATE survey_part SET records=-1 WHERE n=0 AND kind='x'"
     expectError(proc () = discard db.surveyPartPage(xFile),
       "first.x, part 0: invalid survey record count")

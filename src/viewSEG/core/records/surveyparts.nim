@@ -296,6 +296,17 @@ proc bindFileInt[T: int64 | uint64](s: Statement; i: int; value: Option[T]) =
   if value.isSome: s.bindInt(i, cast[int64](value.get))
   else: s.bindNull(i)
 
+proc partHash(kind: string; records: int64; data: openArray[byte]): uint64 =
+  # XXH64 of the row's kind, a zero byte, its count (8 bytes, little-endian) and its
+  # payload: a change to any of the three is refused.
+  var head: array[9, byte]
+  for i in 0..7: head[i + 1] = byte((records shr (8 * i)) and 0xff)
+  var h = initHasher()
+  h.update(kind)
+  h.update(head)
+  h.update(data)
+  h.digest
+
 proc beginSurveyFile*(db: Database; file: SurveyFileDraft): int64 =
   ## Creates an incoming file with its headers in one transaction. Returns its ID.
   db.transaction:
@@ -347,7 +358,8 @@ proc stageSurveyPart*(db: Database; file: int64; n: Natural; part: SurveyPart) =
   s.bindInt(1, n)
   s.bindText(2, $part.kind)
   s.bindInt(3, part.records)
-  s.bindInt(4, cast[int64](xxh64(part.data)))
+  s.bindInt(4, cast[int64](partHash($part.kind, part.records,
+    part.data.toOpenArrayByte(0, part.data.high))))
   s.bindBlob(5, part.data.toOpenArrayByte(0, part.data.high))
   s.bindInt(6, file)
   discard s.step()
@@ -381,14 +393,15 @@ proc surveyPartPage*(db: Database; file: int64; after = -1'i64): Option[SurveyPa
     let records = s.columnInt(2)
     if records notin 0'i64..PartRecords.int64:
       raise newException(StoreError, label & ": invalid survey record count")
+    let kindText = s.columnText(1)
     let kind =
-      try: parseEnum[SurveyPartKind](s.columnText(1))
+      try: parseEnum[SurveyPartKind](kindText)
       except ValueError:
         raise newException(StoreError, label & ": unknown survey part kind")
     let hash = cast[uint64](s.columnInt(3))
     var data = ""
     s.withColumnBlob(4, bytes):
-      if xxh64(bytes) != hash:
+      if partHash(kindText, records, bytes) != hash:
         raise newException(StoreError, label & ": survey part hash does not match")
       data = newString(bytes.len)
       if bytes.len > 0:
