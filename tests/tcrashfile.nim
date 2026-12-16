@@ -34,6 +34,11 @@
 ## crash file was removed under the fault ("quitfault: exit 8", "piped
 ## quitfault: exit 8"); without the quit's wait for the dump the line saying
 ## it is missing was never written ("quitlocked: no dump").
+## Without the faulting thread ending the process after a dump not finished
+## in time, a worker faulting while another thread holds the heap lock was
+## handed on to the system and never ended ("heapheld did not end by itself").
+## Windows' own job runs this test too: the "heapheld" and "quitlocked" runs
+## are the check that the dump cannot leave the program hanging there.
 ## Without the main thread's note of its exception, a signal handler called
 ## directly during a nil store, as MinGW-w64's start-up code does, said
 ## "translated: Fault: signal SIGSEGV raised". Without the note's checksum a
@@ -286,6 +291,11 @@ when defined(windows) and not defined(console):
   proc heapLockedWorker() {.thread.} =
     discard heapLock(getProcessHeap())
     nilStore()
+
+  proc heapHolder() {.thread.} =
+    discard heapLock(getProcessHeap())
+    discard setEvent(arrived)
+    sleepFor(60_000) # holds it until the process ends
 
   proc loaderLockedWorker() {.thread.} =
     var cookie = 0'u
@@ -649,6 +659,13 @@ proc child(mode, session: string) =
       sleepFor(1000)
       finishCrashLog()
       quit(11)
+    of "heapheld": # a worker faults while another thread holds the heap lock
+      var worker, holder: Thread[void]
+      createThread(worker, gatedWorker) # made first: a new thread needs the heap
+      createThread(holder, heapHolder)
+      if waitForSingleObject(arrived, EndsWithin) != WAIT_OBJECT_0: quit(7)
+      discard setEvent(gate)
+      joinThread(worker)
     of "quitfault":
       var thread: Thread[void]
       createThread(thread, faultWorker)
@@ -710,6 +727,7 @@ proc main*() =
     doAssert launch("blocked", blocked) == 0, "failed open changed the runtime hooks"
     checkHeld(dir)
     checkEnds(dir, "quitlocked", QuitEndsWithin)
+    checkEnds(dir, "heapheld", EndsWithin div 1000)
     checkLate(dir)
     checkWarning(dir)
   block hang:
