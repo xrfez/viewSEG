@@ -58,6 +58,7 @@ says what each key needs), and skips them otherwise.
 dist/viewSEG-<version>-linux-x64/      and  dist/viewSEG-<version>-linux-x64.tar.gz
 dist/viewSEG-<version>-windows-x64/    and  dist/viewSEG-<version>-windows-x64.zip
   viewSEG | viewSEG.exe
+  viewSEG.pdb   debug symbols for viewSEG.exe (Windows only)
   vendormaps/   vendor header maps (*.nif): parseSEG's and this repository's vendormaps/
   config/       settings; its presence makes the release portable
   assets/       themes, fonts (this repository's assets/)
