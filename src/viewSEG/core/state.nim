@@ -215,10 +215,11 @@ export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks,
     jobs, join, joinedsurvey, listsync,
     shotfollowtarget, shotselect,
     layouts, log, windowbook,
-  mapstate, panels, persist, pick, project, outputnames, recordqc, references, selection, session,
+  mapstate, panels, persist, pick, outputnames, recordqc, references, selection, session,
     settings,
   shots, spectra, spread, survey, threads, tiles, traceids, underlays, underlaystate,
   vendorfieldlist, vendormaps, zoom
+export project except choicesFor, joinFile
 export CutOptions, CutOrder, CutStandard, initCutOptions
 export InspectPart, ChosenBy, Chosen, Inspection, MaxInspected, MaxInspectedValues, MaxTableRows
 export tracetable
