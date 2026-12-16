@@ -1,9 +1,7 @@
 ## A loaded file is never changed: every fixture (the survey and each of its
 ## planted defects, the SPS files, the six SEG-D records, the pilot,
 ## parseSEG's demo files, and two damaged files) is opened, joined with the
-## survey's S, R and X files and the SEG-D records' X file (File > Join
-## geometry: in memory only; the survey's SEG-Y files and two of the SEG-D
-## records join), shown gather by
+## survey's S and R files and the X file for the seismic format, shown gather by
 ## gather, zoomed, panned, box-zoomed, sent back, given every display gain,
 ## reversed polarity and other header rows, given an edited panel (traces
 ## killed and reversed, one change undone; the panel then sorted with them,
@@ -15,7 +13,8 @@
 ## user's own, read to the newest tile, closed, and then opened again from
 ## the index cache. Each file's bytes and modification time are then as they
 ## were, and its folder holds the same files, of the same sizes, and nothing
-## else.
+## else. The join is in memory. The survey's SEG-Y files and two SEG-D records
+## join in each round.
 ##
 ## Seen to fail: with the open job marking the seismic file used instead of
 ## its index cache (`setLastModificationTime(path, ...)` in `openWork`), the
@@ -25,6 +24,9 @@
 ## end and the frame that takes its file, so the next file was opened
 ## beside it and worked as the first (`settle` looks twice now; 8 of 48
 ## runs, six at once, failed before, none after).
+## With both X files in one request, the first join was refused and
+## `survey-clean.sgy: the join never ended` failed.
+## Using the SEG-Y X file for both formats reduced the join count to 18.
 
 import std/[algorithm, os, strutils, times]
 import parseSEG
@@ -146,9 +148,9 @@ proc drive(st: var AppState) =
   st.apply Command(kind: ckClearEdits, panel: MainPanel)
   doAssert st.settle(st.answered)
 
-proc showAll(st: var AppState; path: string; survey: seq[JoinFile]) =
-  ## Opens `path`, joins `survey` to it, shows each of its gathers and works
-  ## with it, then closes it.
+proc showAll(st: var AppState; path: string; segySurvey, segdSurvey: seq[JoinFile]) =
+  # Opens `path`, joins it with the survey for its format, shows and works
+  # with each of its gathers, then closes it.
   let name = path.extractFilename
   st.apply Command(kind: ckOpen, paths: @[path])
   doAssert st.settle(st.jobs.active.len == 0), "the open of " & name & " never ended"
@@ -156,6 +158,7 @@ proc showAll(st: var AppState; path: string; survey: seq[JoinFile]) =
   let s = st.sessions[0]
   if s.file.hasKeys:
     let before = st.joinReport.serial
+    let survey = if s.file.kind == skSegd: segdSurvey else: segySurvey
     st.apply Command(kind: ckJoin, joinFile: s.id, joinFiles: survey)
     doAssert st.settle(st.joinReport.serial > before and st.joinUnderWay.job == NoJob),
       name & ": the join never ended"
@@ -181,8 +184,9 @@ proc main*() =
       fx.recordOnlySegd(), fx.areasSegd(), fx.pilotSegy()]
     let relation = fx.segdRelation()
     files.add relation
-    var survey: seq[JoinFile]
-    for p in [sps.s, sps.r, sps.x, relation]: survey.add JoinFile(path: p, kind: jkSps)
+    let points = @[JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps)]
+    let segySurvey = points & @[JoinFile(path: sps.x, kind: jkSps)]
+    let segdSurvey = points & @[JoinFile(path: relation, kind: jkSps)]
     for name in demoFileNames:
       files.add fx.demoFile(name)
     let cut = fx.dir / "cut.sgy"
@@ -203,7 +207,7 @@ proc main*() =
     var st = initAppState(indexCache = cache)
     for round in 1 .. 2: # the second opens from the index cache
       for f in files:
-        st.showAll(f, survey)
+        st.showAll(f, segySurvey, segdSurvey)
       for i, f in files:
         let now = snapshot(f)
         doAssert now.bytes == before[i].bytes, "round " & $round & ": " & f.extractFilename &

@@ -2,9 +2,11 @@
 ## X (shot to receivers) and O (receiver to shots). A file loaded takes the place of every
 ## loaded file that holds a kind it holds, whole (also what else that holds), and the log says
 ## which went; the same file loaded again replaces itself silently. Files loaded in one
-## action load all when their kinds differ; of two of one kind the later in the list stays
-## (whichever is read first). A project document naming several files of one kind opens
-## with the last. What a load replaced is put back as it was (`putBack`).
+## Open action load all when their kinds differ; of two of one kind the later in the list
+## stays (whichever is read first). Import survey refuses two X files whether they are
+## listed or unlisted. Retrying with one X keeps it in the project. A project document
+## naming several files of one kind opens with the last. What a load replaced is put back
+## as it was (`putBack`).
 ##
 ## Seen to fail: with `Survey.add` taking the place of the same file only (the old rule),
 ## `twoX` found two layers; with `clashes` comparing the kinds of a layer whole (not the
@@ -13,6 +15,9 @@
 ## listed in some runs (the reversed list found the other); with `putBack` placing only one
 ## layer, `putBack` found the second one lost.
 ## Expecting a refusal by record kind failed against the shared survey-work message.
+## Expecting a two-X import to keep the later file failed at `not imported`. With
+## `startJoin`'s two-X check removed, `assertTwoXRefused` fails at `the two-X import
+## was not refused`.
 
 import std/[atomics, os, sequtils, strutils, times]
 import parseSEG
@@ -53,6 +58,15 @@ proc surveyFiles(st: AppState): seq[string] =
     if l.origin == loSurveyFile: result.add l.name
 
 proc idle(st: var AppState): bool = st.settle(st.jobs.active.len == 0)
+
+proc assertTwoXRefused(st: AppState; before: int) =
+  doAssert st.log.len == before + 1 and
+    st.log[before].text == "Name one relation file: a.x and b.x both hold relations",
+    "the two-X import was not refused"
+  doAssert not st.importing and st.jobs.active.len == 0, "the two-X import started work"
+  doAssert st.surveyFiles.len == 0 and st.project.doc.survey.len == 0 and
+    not (st.project.doc.hasStore or st.project.doc.hasImport),
+    "the refused import changed the survey"
 
 const SurveyBusy = "Survey work is running: try again when it ends"
 
@@ -165,9 +179,8 @@ proc main*() =
     doAssert s.putBack(idb, move replaced).len == 0
     doAssert s.find(ida) == 0 and s.find(idb) < 0 and s.layers.len == 2
 
-  block oldProject:
-    # an import naming two X files the file list does not know: the later is loaded and kept
-    # in the project, the earlier is left out of both and Messages says so
+  block unlistedImport:
+    # Refuse two unlisted X files alongside an R file, then retry with one X.
     let config = dir / "config"
     let job = dir & "-project" / "Old project"
     createDir(config)
@@ -175,17 +188,20 @@ proc main*() =
     st.rememberFilesIn(config)
     st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[dir])
     doAssert st.keepSettled(st.inProject and st.projectOpening.len == 0)
+    doAssert not st.fileList.entries.anyIt(it.path == ax or it.path == bx)
+    let files = @[JoinFile(path: rf, kind: jkSps), JoinFile(path: bx, kind: jkSps)]
+    let before = st.log.len
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
-      JoinFile(path: ax, kind: jkSps), JoinFile(path: rf, kind: jkSps),
-      JoinFile(path: bx, kind: jkSps)])
+      JoinFile(path: ax, kind: jkSps)] & files)
+    st.assertTwoXRefused(before)
+    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
     doAssert st.keepSettled(st.project.survey == srLoaded and st.project.doc.hasStore and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
     # (the O file made from the X records is the third file)
     doAssert st.keepSettled(st.surveyFiles.len == 3 and "b.ops" in st.surveyFiles and
-      "b.x" in st.surveyFiles), $st.surveyFiles
-    doAssert st.said("a.x is not kept in the project"), "the left-out file is not said"
+      "b.x" in st.surveyFiles and "c.r" in st.surveyFiles), $st.surveyFiles
     st.flushFiles()
-    doAssert "a.x" notin readFile(job / "project.nif"), "the project names the left-out file"
+    doAssert "a.x" notin readFile(job / "project.nif"), "the project names the refused X file"
     st.shutdown()
     var again = initAppState()
     again.rememberFilesIn(config)
@@ -194,7 +210,8 @@ proc main*() =
       again.surveyFiles.len == 3), $again.surveyFiles
     doAssert again.project.doc.survey.len == 3, "the project names " &
       $again.project.doc.survey.len & " files"
-    doAssert "b.x" in again.surveyFiles and "a.x" notin again.surveyFiles, $again.surveyFiles
+    doAssert "b.x" in again.surveyFiles and "c.r" in again.surveyFiles and
+      "a.x" notin again.surveyFiles, $again.surveyFiles
     again.shutdown()
 
   block refusedDuringImport:
@@ -256,8 +273,8 @@ proc main*() =
       doAssert "e.x" notin st.surveyFiles
       st.shutdown()
 
-  block importLeavesOutEarlier:
-    # an import naming two X files uses the later, and keeps only that one in the project
+  block listedImport:
+    # Refuse two X files even when both appear in the file list.
     let config = dir / "config2"
     createDir(config)
     let job = dir & "-project" / "Import two"
@@ -266,16 +283,20 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[dir])
     doAssert st.keepSettled(st.inProject and st.projectOpening.len == 0)
     st.apply Command(kind: ckBrowse, paths: @[dir])
-    doAssert st.keepSettled(not st.fileList.scanning and st.fileList.entries.len > 0)
+    doAssert st.keepSettled(not st.fileList.scanning and
+      st.fileList.entries.anyIt(it.path == ax) and st.fileList.entries.anyIt(it.path == bx))
+    let xFile = JoinFile(path: bx, kind: jkSps)
+    let before = st.log.len
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
-      JoinFile(path: ax, kind: jkSps), JoinFile(path: bx, kind: jkSps)])
+      JoinFile(path: ax, kind: jkSps), xFile])
+    st.assertTwoXRefused(before)
+    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[xFile])
     doAssert st.keepSettled(st.project.survey == srLoaded and st.project.doc.hasStore and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
     # (and the O file made from it)
     doAssert st.keepSettled(st.surveyFiles == @["b.x", "b.ops"]), $st.surveyFiles
     doAssert st.keepSettled(st.project.doc.survey.len == 2), "the project keeps " &
       $st.project.doc.survey.len & " files"
-    doAssert st.said("a.x is left out of the import"), "left-out file not said"
     st.shutdown()
 
   block autoMatchRefusesLoad:
