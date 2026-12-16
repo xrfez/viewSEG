@@ -13,8 +13,9 @@ const
 
 type CloseCrash* = proc () {.nimcall, raises: [].}
   ## Restores the runtime hooks, removes a fault's filter, ends the crash
-  ## dump's thread and closes this run's crash file (left open while a fault
-  ## writes its line and its dump).
+  ## dump's thread and closes this run's crash file. When a fault is already
+  ## under way it does not return: it waits a bounded time for that fault's
+  ## dump and ends the process with exit code 1, the file kept with its line.
 
 var
   crashPath {.threadvar.}: string
@@ -207,7 +208,9 @@ proc startCrashLog*(session: string;
 proc finishCrashLog*() =
   ## Restores error reporting. When the Messages list showed this start's warning, renames
   ## the reported file to `.seen.crash`. Removes this run's crash file after a
-  ## normal return. Never call during exception unwinding.
+  ## normal return; when a fault is already under way, the platform's cleanup
+  ## ends the process instead and the file stays (`CloseCrash`). Never call
+  ## during exception unwinding.
   if drawn and reported.len > 0:
     try:
       fs.moveFile(reported, reported.changeFileExt(".seen.crash"))

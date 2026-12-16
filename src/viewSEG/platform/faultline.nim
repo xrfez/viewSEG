@@ -16,9 +16,13 @@
 ##
 ## (one line in the file). The thread that wrote it then has the crash dump
 ## written (`crashdump`) and any other faulting thread waits for that dump,
-## each a bounded time. Then the fault goes on to the filter or handler that
-## was there before, so Nim and the system report and end the program as they
-## would have. It never ends the process itself.
+## each a bounded time. A dump not written gets a second line from the same
+## thread, such as `No crash dump: not finished within 10 s`. A dump not
+## finished is stuck on a lock that the handlers after it would wait for too
+## (under wine the system's handler then never ended), so that thread ends the
+## process itself, with the exception's code (1 for a signal). Else the fault
+## goes on to the filter or handler that was there before, so Nim and the
+## system report and end the program as they would have.
 ##
 ## A worker thread whose whole stack was committed at its start (Nim's threads
 ## ask for that) has no guard page left at its end, so Windows reports its
@@ -54,8 +58,9 @@
 
 when defined(windows):
   import std/atomics
-  from std/winlean import Handle, INVALID_HANDLE_VALUE, writeFile
-  from crashdump import dumpFault, awaitDump
+  from std/winlean import Handle, INVALID_HANDLE_VALUE, writeFile, terminateProcess,
+    getCurrentProcess
+  from crashdump import DumpEnd, dumpFault, awaitDump
 
   type
     ExceptionRecord {.importc: "EXCEPTION_RECORD", header: "<windows.h>",
@@ -283,12 +288,30 @@ when defined(windows):
       var written: int32
       discard writeFile(lineHandle, addr line[0], int32(lineLen), addr written, nil)
 
+  proc writeNoDump(why: DumpEnd) =
+    ## The second line, after the fault's own, when its dump was not written.
+    lineLen = 0
+    add("No crash dump: ")
+    case why
+    of dumpFailed: add("dbghelp could not write it")
+    of dumpLate: add("not finished within 10 s")
+    of dumpOff: add("none was readied at start")
+    of dumpWritten: discard
+    add("\n")
+    var written: int32
+    discard writeFile(lineHandle, addr line[0], int32(lineLen), addr written, nil)
+
   proc report(info: ptr ExceptionPointers; sig: cint) =
     ## Writes the line of the fault `info` (nil for a signal `sig` with no
     ## exception), then has its dump written, or waits for the dump of the
     ## fault that has the line. Nothing after the disarm.
     case writeLine(if info != nil: info.ExceptionRecord else: nil, sig)
-    of wroteLine: dumpFault(info)
+    of wroteLine:
+      let ended = dumpFault(info)
+      if ended != dumpWritten: writeNoDump(ended)
+      if ended == dumpLate:
+        let code = if info != nil: info.ExceptionRecord.ExceptionCode else: 1'u32
+        discard terminateProcess(getCurrentProcess(), int(code))
     of lineTaken: awaitDump()
     of lineClosed: discard
 
@@ -337,16 +360,23 @@ when defined(windows):
       installed = true
       result = true
 
+  proc faultUnderWay*(): bool {.raises: [].} =
+    ## Whether a fault has the line: it may still be writing it and its dump.
+    ## Any thread.
+    result = state.load == claimed
+
   proc disarmFaultLine*(): bool {.raises: [].} =
     ## Puts back the filter and the signal handlers `armFaultLine` replaced,
     ## unless another was installed over them since (that one keeps calling
     ## through, and nothing is written), and removes the note taker. Returns
-    ## false when a fault has claimed the line, which may still be writing to
-    ## the handle: the caller must leave the handle open then. True when not
+    ## false, with everything left in place, when a fault has claimed the line:
+    ## it may still be writing to the handle and may hold the heap's lock,
+    ## which removing the note taker takes, so the caller must leave the handle
+    ## open and end the process (`crashdump.endAfterFault`). True when not
     ## armed. Main thread.
     var expected = armed
     result = not installed or state.compareExchange(expected, closed)
-    if installed:
+    if installed and result:
       let filter = setUnhandledExceptionFilter(previousFilter)
       if filter != onFault: discard setUnhandledExceptionFilter(filter)
       for (s, handler) in previousSignals:

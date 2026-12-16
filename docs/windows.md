@@ -185,14 +185,16 @@ unmapped. If you choose **Mapped** and the drive goes away, viewSEG can close
 without a message when a read needs the drive. On the next start, **Messages** quotes the
 fault's line. For an unmapped file, **Retry** reads again once the drive is back.
 
-Nothing is written while the program runs normally; no thread is made and no
-library loaded for it. The line is formatted in a buffer set aside at start
+Nothing is written while the program runs normally; for the line itself no
+thread is made and no library loaded (the dump's thread and `dbghelp.dll` are,
+below). The line is formatted in a buffer set aside at start
 and written with one call to the handle opened at start, because the program
 is broken at that moment (the faulting thread may hold the memory allocator's
 or the loader's lock, or have almost no stack left). Only the first fault
 writes: a second one, on another thread or inside the first's handling, writes
 nothing, so lines never mix. A fault while the run is returning normally and
-the crash file is being closed keeps the file and its line. A fault after the
+the crash file is being closed keeps the file and its line, and the program
+then ends with exit code 1 (see [Crash dumps](#crash-dumps)). A fault after the
 file was closed and removed (a job still running as the program ends) leaves
 no line. The line does not give the callers or the other threads: the
 [crash dump](#crash-dumps) does.
@@ -248,8 +250,27 @@ already names it.
 The program is broken when this runs, so it was all prepared at start: the
 dump's path, the dump function of `dbghelp.dll`, and an idle thread that waits
 for the fault. The faulting thread writes its line, then only wakes that thread
-and waits for it, for at most 30 seconds; if the dump cannot be written by then
-(the fault holds a lock the dump needs), the program ends without it.
+and waits for it, for at most 10 seconds; a second faulting thread waits for the
+same dump. Then the fault goes on to Nim's and Windows' own handling. A dump not
+written says so on the next line of the crash file, for example
+
+```
+No crash dump: not finished within 10 s
+```
+
+(or `dbghelp could not write it`). A dump not finished in time is stuck on a
+lock that the fault, or another thread, holds and that Windows' own handling
+would wait for too, so the faulting thread then ends the program itself, with
+the exception's code: the program never hangs on its dump.
+
+If the fault comes while the program is quitting normally, the quit does not
+finish as a clean exit: it waits for that dump (at most 10 seconds) and 2
+seconds more for Windows' own handling, then ends the program with exit code 1,
+keeping the crash file with its line. A clean quit does not wait.
+`tests/tcrashfile.nim` checks under wine that a worker faulting with the
+memory allocator's lock while the program quits ends within 17 seconds with a
+code that is not 0, leaving the line and the dump or the line saying it is
+missing.
 
 To report such an end, send the three files of that run from the logs folder:
 the `.crash` and the `.dmp` that the warning names and the session log `.log` of
