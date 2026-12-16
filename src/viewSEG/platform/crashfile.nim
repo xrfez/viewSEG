@@ -4,8 +4,12 @@
 when defined(windows):
   from std/os import changeFileExt
   from std/winlean import Handle, getStdHandle, STD_ERROR_HANDLE, INVALID_HANDLE_VALUE
-  from faultline import armFaultLine, disarmFaultLine
-  from crashdump import armCrashDump, disarmCrashDump
+  from faultline import armFaultLine, disarmFaultLine, faultUnderWay
+  from crashdump import armCrashDump, disarmCrashDump, endAfterFault
+
+  proc closeFault() {.nimcall, raises: [].} =
+    # A fault already under way ends this process, not the normal return.
+    if faultUnderWay(): endAfterFault()
 
 when defined(windows) and not defined(console):
   from std/winlean import createFileW, GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS,
@@ -31,20 +35,22 @@ when defined(windows) and not defined(console):
   proc closeCrash() {.nimcall, raises: [].} =
     errorMessageWriter = previousWriter
     outOfMemHook = previousMemoryHook
-    # A fault that has claimed the line may still be writing it and its dump,
-    # and the process is ending: the open handle also keeps the file from removal.
-    if disarmFaultLine():
-      disarmCrashDump()
-      discard closeHandle(crashFile)
+    # A fault that has claimed the line may still be writing it and its dump:
+    # it ends the process, and the file stays with its line.
+    if not disarmFaultLine(): endAfterFault()
+    disarmCrashDump()
+    discard closeHandle(crashFile)
 
 proc redirectCrash*(path: string; diagnostics: var bool): (proc () {.nimcall, raises: [].}) =
-  ## Routes fatal errors to a separate file at `path`, sets `diagnostics` and
-  ## returns its cleanup procedure. Returns nil, with `diagnostics` false, for
-  ## inherited stderr, console builds, other systems or a failed open. The CRT
-  ## cannot reliably reopen stderr if it was absent at startup.
-  ## On Windows a fault's line (`armFaultLine`) goes to the file until the
-  ## cleanup, else to an inherited stderr for the rest of the process, and its
-  ## crash dump (`armCrashDump`) to `path` with the extension `.dmp`.
+  ## Routes fatal errors to a separate file at `path` and sets `diagnostics`
+  ## when Windows gave no standard error (outside a console build). On Windows
+  ## a fault's line (`armFaultLine`) goes to that file until the cleanup, else
+  ## to an inherited stderr for the rest of the process, and its crash dump
+  ## (`armCrashDump`) to `path` with the extension `.dmp`. Returns the cleanup,
+  ## which ends the process (`endAfterFault`) when a fault is already under
+  ## way. Nil, with `diagnostics` false, on other systems and when there is
+  ## neither a file nor a standard error. The CRT cannot reliably reopen stderr
+  ## if it was absent at startup.
   result = nil
   diagnostics = false
   when defined(windows):
@@ -63,8 +69,11 @@ proc redirectCrash*(path: string; diagnostics: var bool): (proc () {.nimcall, ra
           outOfMemHook = memoryFailure
           diagnostics = true
           result = closeCrash
-    # Nothing when there is no stderr either; no dump without the line.
+    # Nothing when there is no stderr either; no dump without the line. With
+    # stderr both stay for the rest of the process; the cleanup only waits for
+    # a fault already under way.
     if armFaultLine(lineTo):
       discard armCrashDump(path.changeFileExt("dmp"))
+      if result == nil: result = closeFault
   else:
     discard path

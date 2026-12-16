@@ -28,6 +28,12 @@
 ## ("no dump"). Writing the dump without its exception (as for an abort)
 ## failed the dump reader on every fault; asking for the whole memory failed
 ## its size bound.
+## With the quit returning while a fault had the line (the cleanup before the
+## quit rule), a worker faulting with the heap lock as the program quit did
+## not end ("quitlocked did not end by itself"); without the quit's end the
+## crash file was removed under the fault ("quitfault: exit 8", "piped
+## quitfault: exit 8"); without the quit's wait for the dump the line saying
+## it is missing was never written ("quitlocked: no dump").
 ## Without the main thread's note of its exception, a signal handler called
 ## directly during a nil store, as MinGW-w64's start-up code does, said
 ## "translated: Fault: signal SIGSEGV raised". Without the note's checksum a
@@ -55,7 +61,7 @@
 ## log is the one a user's own fault would show. A child still running after
 ## EndsWithin ms is ended by the test and its run is reported as "did not end".
 
-import std/[assertions, os, osproc, streams, strutils, tempfiles]
+import std/[assertions, monotimes, os, osproc, streams, strutils, tempfiles, times]
 import viewSEG/core/crashlogs
 import viewSEG/platform/crashfile
 when defined(windows):
@@ -351,8 +357,9 @@ when defined(windows) and not defined(console):
       defer: stream.close()
       let handle = stream.getOsFileHandle
       doAssert setHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) != 0
-      doAssert launch("inherited", session, handle) == 1
-      doAssert launch("inheritedfault", dir / "filefault.log", handle) != 0
+      doAssert launch("inherited", session, handle) == 1, "inherited: exit"
+      doAssert launch("inheritedfault", dir / "filefault.log", handle) != 0,
+        "inheritedfault exited 0"
     let written = readFile(destination)
     doAssert "main thread failed" in written, "lost file output"
     doAssert NilStore in written and ", worker thread " in written, "fault unsaid: " & written
@@ -465,13 +472,42 @@ when defined(windows) and not defined(console):
         doAssert (", worker thread " in line) == worker, mode & ": " & line
         if line.startsWith("Fault: stack overflow"):
           doAssert StackOverflowCode in line or StackReserveWrite in line, mode & ": " & line
-        checkDump(path.changeFileExt("dmp"), mode, line)
+        # Under a lock dbghelp needs, the line may say the dump is missing.
+        if base notin ["heaplock", "loaderlock"] or "\nNo crash dump: " notin text:
+          checkDump(path.changeFileExt("dmp"), mode, line)
       else:
         doAssert not fileExists(path.changeFileExt("dmp")), mode & ": a dump without a line"
     else:
       doAssert code == 0, mode & " child failed " & $code
       doAssert not fileExists(path), "crash file after a clean exit"
       doAssert not fileExists(path.changeFileExt("dmp")), "dump after a clean exit"
+
+  const QuitEndsWithin = 17 ## s: the quit's dump wait (10), its grace (2) and 5 for wine
+
+  proc checkEnds(dir, mode: string; within: int) =
+    ## A child that faults while a lock is held: started from Explorer (the
+    ## crash file) and with a pipe (an agent's), it ends by itself within
+    ## `within` s with a code that is not 0, and leaves the fault's line and
+    ## either the dump or the line saying it is missing.
+    for desktop in [true, false]:
+      let session = dir / ((if desktop: "desktop-" else: "") & mode & ".log")
+      let start = getMonoTime()
+      var code = 0
+      var text = ""
+      if desktop:
+        code = launch(mode, session)
+        text = readFile(session.changeFileExt("crash"))
+      else:
+        let run = runChild(@[mode, session])
+        doAssert run.ended, mode & " did not end by itself"
+        (code, text) = (run.code, run.output)
+      let took = (getMonoTime() - start).inSeconds
+      doAssert took < within, mode & " took " & $took & " s"
+      doAssert code notin [0, 7, 11], mode & ": exit " & $code
+      let line = lineOf(text)
+      doAssert NilStore in line, mode & ": " & text
+      if "\nNo crash dump: " notin text:
+        checkDump(session.changeFileExt("dmp"), mode, line)
 
   proc checkHeld(dir: string) =
     ## A fault in the handlers while the run returns normally: the file keeps
@@ -480,8 +516,12 @@ when defined(windows) and not defined(console):
     let code = launch("quitfault", session)
     doAssert code notin [0, 7, 8, 9], "quitfault: exit " & $code
     let line = lineOf(readFile(session.changeFileExt("crash")))
-    doAssert NilStore in line
+    doAssert NilStore in line, "quitfault: " & line
     checkDump(session.changeFileExt("dmp"), "quitfault", line)
+    # With a pipe (an agent's run) the quit ends the process too.
+    let piped = runChild(@["quitfault", dir / "piped-quitfault.log"])
+    doAssert piped.ended and piped.code notin [0, 7, 8, 9], "piped quitfault: exit " & $piped.code
+    checkDump(dir / "piped-quitfault.dmp", "piped quitfault", lineOf(piped.output))
     let nested = dir / "nested.log"
     doAssert launch("nested", nested) != 0, "nested exited 0"
     let text = readFile(nested.changeFileExt("crash"))
@@ -602,6 +642,13 @@ proc child(mode, session: string) =
       sleepFor(100)
       discard setEvent(gate)
       joinThreads(threads)
+    of "quitlocked": # the quit meets a dump stuck behind the faulting worker's heap lock
+      discard setErrorMode(SemNoFaultBox)
+      var thread: Thread[void]
+      createThread(thread, heapLockedWorker)
+      sleepFor(1000)
+      finishCrashLog()
+      quit(11)
     of "quitfault":
       var thread: Thread[void]
       createThread(thread, faultWorker)
@@ -654,14 +701,15 @@ proc main*() =
       doAssert not armFaultLine(0) and not armFaultLine(INVALID_HANDLE_VALUE), "armed nowhere"
       let file = open(dir / "arm.txt", fmWrite)
       defer: file.close()
-      doAssert armFaultLine(file.getOsFileHandle)
+      doAssert armFaultLine(file.getOsFileHandle), "not armed"
       doAssert not armFaultLine(file.getOsFileHandle), "armed twice"
-      doAssert disarmFaultLine()
+      doAssert disarmFaultLine(), "not disarmed"
     checkInherited(dir)
     let blocked = dir / "blocked.log"
     createDir(blocked.changeFileExt("crash"))
     doAssert launch("blocked", blocked) == 0, "failed open changed the runtime hooks"
     checkHeld(dir)
+    checkEnds(dir, "quitlocked", QuitEndsWithin)
     checkLate(dir)
     checkWarning(dir)
   block hang:

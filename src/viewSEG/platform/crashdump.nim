@@ -11,16 +11,23 @@
 ## heap's or the loader's lock, or have almost no stack left. So everything is
 ## made at start: the dump's path, `MiniDumpWriteDump`'s address, two events and
 ## a thread that waits for the fault. The faulting thread only records the
-## fault, wakes that thread and waits for it, at most `DumpWait`; the waiting
-## thread opens the dump and writes it, leaving itself out. If dbghelp or the
-## file system blocks on a lock the faulting thread holds, the wait ends and the
-## program ends without the dump.
+## fault, wakes that thread and waits for it, at most `DumpWait` (10 s); the
+## waiting thread opens the dump and writes it, leaving itself out. If dbghelp
+## or the file system blocks on a lock a faulting thread holds, the wait ends
+## and `dumpFault` says so: the line's writer then says the dump is missing and
+## ends the process (`faultline`).
+##
+## Nothing here ends the process except at quit: a normal return that finds a
+## fault already under way (`endAfterFault`) waits for that fault's dump at
+## most `DumpWait`, then `Grace` for the handlers it goes on to, and then
+## ends the process with exit code 1, so a dump stuck on a lock cannot keep
+## the quit from ending.
 
 when defined(windows):
   import std/[atomics, dynlib]
   from std/winlean import Handle, INFINITE, WAIT_OBJECT_0, GENERIC_WRITE, CREATE_ALWAYS,
-    FILE_ATTRIBUTE_NORMAL, createFileW, closeHandle, createEvent, setEvent,
-    waitForSingleObject, getCurrentProcess
+    FILE_ATTRIBUTE_NORMAL, INVALID_HANDLE_VALUE, createFileW, closeHandle, createEvent,
+    setEvent, waitForSingleObject, getCurrentProcess, terminateProcess
 
   type
     # dbghelp.h packs its structures to 4 bytes.
@@ -54,6 +61,11 @@ when defined(windows):
       ## Who owns the dumper thread: nobody yet, the first fault, or the disarm.
       armed, dumping, disarmed
 
+    DumpEnd* = enum
+      ## What became of a fault's dump: written whole, failed (dbghelp or the
+      ## file said no), not finished within `DumpWait`, or none was readied.
+      dumpWritten, dumpFailed, dumpLate, dumpOff
+
   static:
     doAssert sizeof(DumpException) == 16
     when sizeof(pointer) == 8:
@@ -68,10 +80,12 @@ when defined(windows):
     importc: "GetCurrentThreadId", raises: [].}
   proc getCurrentProcessId(): uint32 {.stdcall, dynlib: "kernel32",
     importc: "GetCurrentProcessId", raises: [].}
+  proc sleep(ms: int32) {.stdcall, dynlib: "kernel32", importc: "Sleep", raises: [].}
 
   const
     IncludeThreadCallback = 3'u32
-    DumpWait = 30_000'i32    ## ms the faulting thread waits for the dump
+    DumpWait = 10_000'i32    ## ms a faulting thread, or the quit, waits for the dump
+    Grace = 2_000'i32        ## ms the quit then leaves the handlers the fault went on to
     DumperStack = 256 * 1024 ## dbghelp walks every thread's stack on this one
     StackSizeIsReservation = 0x10000'u32
     MiniDumpWithUnloadedModules = 0x20'u32
@@ -86,6 +100,7 @@ when defined(windows):
     dumper: Handle
     dumperId: uint32
     stage: Atomic[Stage]
+    dumped: Atomic[bool]     ## the dumper wrote the whole dump
     fault: pointer           ## the fault's `EXCEPTION_POINTERS`; nil for a raised signal
     faultThread: uint32
 
@@ -104,9 +119,10 @@ when defined(windows):
       FILE_ATTRIBUTE_NORMAL, 0)
     var exception = DumpException(threadId: faultThread, pointers: fault)
     var callback = DumpCallbackInformation(routine: leaveDumperOut)
-    discard writeDump(getCurrentProcess(), getCurrentProcessId(), file, DumpKind,
-      if fault != nil: addr exception else: nil, nil, addr callback)
-    discard closeHandle(file)
+    if file != INVALID_HANDLE_VALUE:
+      dumped.store(writeDump(getCurrentProcess(), getCurrentProcessId(), file, DumpKind,
+        if fault != nil: addr exception else: nil, nil, addr callback) != 0)
+      discard closeHandle(file)
 
   proc waitForFault(arg: pointer): uint32 {.stdcall.} =
     ## The dumper thread: idle until a fault, or the disarm, wakes it.
@@ -115,16 +131,20 @@ when defined(windows):
     discard setEvent(done)
     result = 0
 
-  proc dumpFault*(pointers: pointer) {.raises: [].} =
+  proc dumpFault*(pointers: pointer): DumpEnd {.raises: [].} =
     ## On the thread whose fault has the line: has the dump written, with the
     ## fault's `EXCEPTION_POINTERS` (nil for a raised signal), and waits for it,
-    ## at most `DumpWait`. No effect when not armed or after the disarm.
+    ## at most `DumpWait`. `dumpOff` when not armed or after the disarm.
+    result = dumpOff
     var expected = armed
     if stage.compareExchange(expected, dumping):
       fault = pointers
       faultThread = getCurrentThreadId()
       discard setEvent(asked)
-      discard waitForSingleObject(done, DumpWait)
+      result =
+        if waitForSingleObject(done, DumpWait) != WAIT_OBJECT_0: dumpLate
+        elif dumped.load: dumpWritten
+        else: dumpFailed
 
   proc awaitDump*() {.raises: [].} =
     ## On any other faulting thread: waits for the dump of the fault that has
@@ -159,10 +179,24 @@ proc armCrashDump*(path: string): bool =
   else:
     discard path
 
-proc disarmCrashDump*() =
+proc endAfterFault*() {.noreturn, raises: [].} =
+  ## At a normal return that finds a fault already under way: waits for its
+  ## dump at most `DumpWait`, then `Grace` for the handlers the fault goes on
+  ## to (the system may end the process first, with the fault's own code),
+  ## then ends the process with exit code 1. Never returns: whatever the
+  ## faulting thread holds, nothing else runs at exit. Elsewhere than on
+  ## Windows it just ends with code 1.
+  when defined(windows):
+    if done != 0: discard waitForSingleObject(done, DumpWait)
+    sleep(Grace)
+    discard terminateProcess(getCurrentProcess(), 1)
+  quit(QuitFailure) # not reached on Windows
+
+proc disarmCrashDump*() {.raises: [].} =
   ## After a normal return, once no fault can have the line any more: ends the
-  ## dump's thread, waiting for it at most `DumpWait`. No effect when not armed
-  ## or when a dump was asked for.
+  ## dump's thread, waiting for it at most `DumpWait`. No effect when not
+  ## armed or when a dump was asked for (that fault had the line, and
+  ## `endAfterFault` ends the process instead).
   when defined(windows):
     if dumper != 0:
       var expected = armed

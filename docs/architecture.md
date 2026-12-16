@@ -1667,8 +1667,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   Wherever the line goes, `platform/crashdump` readies a minidump `.dmp` beside
   the crash file at start (dbghelp loaded, a thread waiting); the thread whose
   fault wrote the line wakes it and waits for the dump, a bounded time, before
-  handing the fault on. The redirect tells the core whether Nim's diagnostics
-  moved to the file (`diagnostics`); its cleanup also ends the dump's thread.
+  handing the fault on; a dump not finished in that time is said on the next
+  line and the faulting thread ends the process. The redirect tells the core
+  whether Nim's diagnostics moved to the file (`diagnostics`); its cleanup also
+  ends the dump's thread, and when a fault already has the line it ends the
+  process instead (`crashdump.endAfterFault`: the dump waited for, a grace,
+  exit code 1).
   See [Windows](windows.md#crash-dumps).
 
 - **Session log.** One file per run in the log folder (`platform/paths.logDir`), named
