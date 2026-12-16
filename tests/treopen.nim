@@ -89,6 +89,12 @@ func has(log: MessageLog; part: string): bool =
     if part in e.text: return true
   false
 
+proc layerOf(st: AppState; path: string): SurveyLayerId =
+  ## The id of the map's layer of the survey file `path`.
+  for l in st.survey.layers:
+    if l.origin == loSurveyFile and l.path == path: return l.id
+  doAssert false, "no layer of " & path
+
 func opens(st: AppState; name: string): int =
   ## How many open jobs `name` had.
   for j in st.jobs.list:
@@ -462,7 +468,10 @@ proc main*() =
 
   block anotherFilesSelectionStays:
     # Traces selected in the other file, and a point selected on the map, are
-    # not the reopened file's: they stay.
+    # not the reopened file's: they stay. A selected point of a survey layer on
+    # the map stays through the reopen; a point of a layer removed before it
+    # does not come back. Seen to fail: with the selection's points cleared at
+    # the reopen, "the map's selected points were dropped".
     withFixtures fx:
       let a = fx.surveySegy()
       let b = fx.dir / "other.sgy"
@@ -480,11 +489,20 @@ proc main*() =
         plotFrozen: true)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: a)
       doAssert st.settle(st.sessions.len == 2 and st.baseOf(a) == baseA)
+      let sps = fx.mapSps()
+      st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r])
+      doAssert st.settle(st.jobs.active.len == 0 and st.survey.layers.len >= 2),
+        "the survey did not load"
+      let sourceLayer = st.layerOf(canonical(sps.s))
+      let receiverLayer = st.layerOf(canonical(sps.r))
       st.apply Command(kind: ckSelect, traces: @[baseA + 3], mode: smReplace)
       st.apply Command(kind: ckSelect, traces: @[baseB + 5, baseB + 6], mode: smAdd)
-      let point = PointRef(layer: SurveyLayerId(1), role: prSource, point: 3)
-      st.apply Command(kind: ckSelectPoints, points: @[point], pointMode: smAdd)
-      doAssert st.selection.selectedCount == 3 and st.selection.points == @[point]
+      let point = PointRef(layer: sourceLayer, role: prSource, point: 3)
+      let gone = PointRef(layer: receiverLayer, role: prReceiver, point: 3)
+      st.apply Command(kind: ckSelectPoints, points: @[point, gone], pointMode: smAdd)
+      doAssert st.selection.selectedCount == 3 and st.selection.points == @[point, gone]
+      st.apply Command(kind: ckUnloadSurvey, layer: receiverLayer)
+      doAssert st.settle(st.survey.find(receiverLayer) < 0), "the layer was not removed"
       st.reopen(a, OpenChoice(verifyAll: true))
       doAssert st.settle(st.baseOf(a) != baseA and st.sessions.len == 2),
         "the file was not opened again"
