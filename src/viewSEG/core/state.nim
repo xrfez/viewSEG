@@ -9681,7 +9681,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckMapOptions, ckReportOptions, ckNoiseOptions, ckHeadersOptions, ckShotLogOptions,
       ckComponentColours:
     if not state.refuseBelowKeep(cmd):
-      let problem = cmd.optionProblem
+      let problem = cmd.optionProblem(state.settings.map)
       if problem.len > 0: state.ignore(cmd, problem)
       else: state.change(coWindow, s): s.applyOptions(cmd)
   of ckExportSettings:

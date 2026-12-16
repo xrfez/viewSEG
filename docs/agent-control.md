@@ -418,8 +418,10 @@ Omitted fields keep their current values, including fields inside `spreadTemplat
   0.000001 to 1,000,000,000,000, with zero selecting the natural bin size.
 - `fold.offsets` takes ascending offset class edges such as `"0, 1000, 2000"`. An empty string
   clears them. `fold.sectors` is 2–36 or zero for no sectors. `fold.offsetClass` and
-  `fold.sector` are one-based. Zero uses all offsets or bearings. When both selections are active,
-  the offset class takes precedence.
+  `fold.sector` are one-based. Zero uses all offsets or bearings. A pick past the classes or
+  sectors in effect after this edit is refused, not clamped. A change of offsets or sectors
+  clears a pick that no longer exists. Setting a class clears the sector, and setting a sector
+  clears the class. Sending both is refused.
 - `colourBy` is `off`, `faults` or `mean RMS`. `colourSide` is `receivers` or `sources`.
   `colourComponent` is `all traces`, `hydrophone`, `vertical`, `inline` or `crossline`.
   `folderShots` is a boolean.

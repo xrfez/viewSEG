@@ -134,6 +134,12 @@
 ## fields, "map options changed an omitted field" or "map fold state"; without accepting every
 ## positive finite template half-width on reload, "map options did not survive reload".
 ## Without a fold value check, "map options accepted invalid fold" names its field. Without
+## a check against the classes in effect, "map options accepted an offset class past the edges".
+## Without a check against the sectors in effect, "map options accepted a sector past the sectors".
+## Without refusing both, "map options accepted a class and a sector". Without resetting a pick
+## that no longer exists, "a change of offsets left a class" or "a change of sectors left a
+## sector". Without zeroing the other pick, "map fold state" keeps the class beside the sector,
+## or "a class pick left the sector set" or "a sector pick left the class set". Without
 ## the keep admission or the direct command's guard, "map options door" or "map options core gate".
 ## Without the fold layer's presence guard, the first partial edit raises UnpackDefect. Without
 ## its readback branch, "map fold state" or "map fold layer state" gives the missing selection.
@@ -1350,7 +1356,7 @@ proc main*() =
         spread["inlineHalf"] == %1.1e12 and spread["crosslineHalf"] == %1.0e-7,
         "map template state: " & $spread
       doAssert back["fold"] == %*{"layer": "actual", "stored": true, "along": 25.0, "across": 30.0,
-        "offsets": "0, 10, 20", "offsetClass": 2, "sectors": 4, "sector": 2},
+        "offsets": "0, 10, 20", "offsetClass": 0, "sectors": 4, "sector": 2},
         "map fold state: " & $back["fold"]
       doAssert back["colourBy"]["component"] == %"vertical"
       for (field, value) in [("along", %(-1)), ("across", %1.0e20), ("offsetClass", %17),
@@ -1361,6 +1367,52 @@ proc main*() =
         doAssert error.isError and ("mapOptions.fold." & field) in error,
           "map options accepted invalid fold " & field
         doAssert not st.settings.map.folderShots, "refused map options partly applied"
+      let pastClass = %*{"kind": "map options", "mapOptions": {"folderShots": true,
+        "fold": {"offsetClass": 9}}}
+      let pastClassError = st.runCommand(fe, $pastClass, applied)
+      doAssert pastClassError.isError and "mapOptions.fold.offsetClass" in pastClassError,
+        "map options accepted an offset class past the edges"
+      doAssert not st.settings.map.folderShots, "refused map options partly applied"
+      let pastSector = %*{"kind": "map options", "mapOptions": {"folderShots": true,
+        "fold": {"sector": 5}}}
+      let pastSectorError = st.runCommand(fe, $pastSector, applied)
+      doAssert pastSectorError.isError and "mapOptions.fold.sector" in pastSectorError,
+        "map options accepted a sector past the sectors"
+      doAssert not st.settings.map.folderShots, "refused map options partly applied"
+      let bothPicks = %*{"kind": "map options", "mapOptions": {"folderShots": true,
+        "fold": {"offsetClass": 1, "sector": 1}}}
+      let bothError = st.runCommand(fe, $bothPicks, applied)
+      doAssert bothError.isError and "not both" in bothError,
+        "map options accepted a class and a sector"
+      doAssert not st.settings.map.folderShots, "refused map options partly applied"
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "offsets": "0 10 20", "offsetClass": 1, "sector": 0}}}), applied).isError
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "offsets": "0, 5, 20"}}}), applied).isError
+      doAssert st.settings.map.foldOffsetClass == 1 and st.settings.map.foldSector == 0,
+        "a still-valid offset class was reset"
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "offsets": "0 10 20 30", "offsetClass": 3}}}), applied).isError
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "offsets": "0 10"}}}), applied).isError
+      doAssert st.settings.map.foldOffsets == "0, 10" and st.settings.map.foldOffsetClass == 0,
+        "a change of offsets left a class that no longer exists"
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "sectors": 8, "sector": 5}}}), applied).isError
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "sectors": 4}}}), applied).isError
+      doAssert st.settings.map.foldSectors == 4 and st.settings.map.foldSector == 0,
+        "a change of sectors left a sector that no longer exists"
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "sectors": 4, "sector": 2}}}), applied).isError
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "offsets": "0, 10, 20", "offsetClass": 2}}}), applied).isError
+      doAssert st.settings.map.foldOffsetClass == 2 and st.settings.map.foldSector == 0,
+        "a class pick left the sector set"
+      doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
+        "sector": 1}}}), applied).isError
+      doAssert st.settings.map.foldOffsetClass == 0 and st.settings.map.foldSector == 1,
+        "a sector pick left the class set"
       for layer in ["pre-plot", "difference", "off", "actual"]:
         let pick = %*{"kind": "map options", "mapOptions": {"fold": {"layer": layer}}}
         doAssert not st.runCommand(fe, $pick, applied).isError

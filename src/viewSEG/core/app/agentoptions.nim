@@ -45,22 +45,32 @@ func headersProblem(view: HeadersView): string =
     if name in view.tableFields.toOpenArray(0, i - 1):
       return "headersOptions.tableFields: " & name & " is given twice"
 
-func foldProblem(fold: FoldEdit): string =
+func classCount(offsets: string): int =
+  max(0, parseEdges(offsets).edges.len - 1)
+
+func sectorLimit(sectors: int): int =
+  if sectors >= MinSectors: sectors else: 0
+
+func foldProblem(fold: FoldEdit; map: MapOptions): string =
   for (name, value) in [("along", fold.along), ("across", fold.across)]:
     let size = value.get(0.0)
     if not (size == 0 or size in 1e-6..1e12):
       return "mapOptions.fold." & name & " needs 0 for the natural bin size, or a number " &
         "from 1e-6 to 1e12"
-  for (name, pick, cap) in [("offsetClass", fold.offsetClass, MaxClasses),
-      ("sector", fold.sector, MaxSectors)]:
-    if pick.get(0) notin 0..cap:
-      return "mapOptions.fold." & name & " needs a whole number from 0 to " & $cap
-  let sectors = parseSectors($fold.sectors.get(0))
+  let sectors = parseSectors($fold.sectors.get(map.foldSectors))
   if sectors.error.len > 0:
     return "mapOptions.fold.sectors: " & sectors.error
-  let offsets = parseEdges(fold.offsets.get(""))
+  let offsets = parseEdges(fold.offsets.get(map.foldOffsets))
   if offsets.error.len > 0:
     return "mapOptions.fold.offsets: " & offsets.error
+  let classes = max(0, offsets.edges.len - 1)
+  if fold.offsetClass.isSome and fold.offsetClass.get notin 0 .. classes:
+    return "mapOptions.fold.offsetClass needs a whole number from 0 to " & $classes
+  let cap = sectorLimit(sectors.sectors)
+  if fold.sector.isSome and fold.sector.get notin 0 .. cap:
+    return "mapOptions.fold.sector needs a whole number from 0 to " & $cap
+  if fold.offsetClass.get(0) > 0 and fold.sector.get(0) > 0:
+    return "mapOptions.fold: choose an offset class or an azimuth sector, not both"
   result = ""
 
 func offsetEdges(text: string): string =
@@ -83,22 +93,34 @@ proc applyMapOptions(m: var MapOptions; edit: MapOptionEdit) =
   m.foldStored = f.stored.get(m.foldStored)
   m.foldAlong = f.along.get(m.foldAlong)
   m.foldAcross = f.across.get(m.foldAcross)
+  let oldOffsets = m.foldOffsets
+  let oldSectors = m.foldSectors
   m.foldOffsets = f.offsets.map(offsetEdges).get(m.foldOffsets)
   m.foldOffsetClass = f.offsetClass.get(m.foldOffsetClass)
   m.foldSectors = f.sectors.get(m.foldSectors)
   m.foldSector = f.sector.get(m.foldSector)
+  if f.offsetClass.get(0) > 0:
+    m.foldSector = 0
+  elif f.sector.get(0) > 0:
+    m.foldOffsetClass = 0
+  else:
+    if m.foldOffsets != oldOffsets and m.foldOffsetClass > classCount(m.foldOffsets):
+      m.foldOffsetClass = 0
+    if m.foldSectors != oldSectors and m.foldSector > sectorLimit(m.foldSectors):
+      m.foldSector = 0
   m.colourBy = edit.colourBy.get(m.colourBy)
   m.colourSide = ord(edit.colourSide.get(MapColourSide(m.colourSide)))
   m.colourComponent = ord(edit.colourComponent.get(MapColourComponent(m.colourComponent + 1))) - 1
   m.folderShots = edit.folderShots.get(m.folderShots)
 
-func optionProblem*(cmd: Command): string =
+func optionProblem*(cmd: Command; map: MapOptions): string =
   ## An invalid value refuses the entire options edit. An empty string admits it.
+  ## `map` is the fold already in effect, so a pick is judged after this edit.
   result = ""
   if cmd.kind == ckHeadersOptions:
     result = headersProblem(cmd.headersOptions)
   elif cmd.kind == ckMapOptions:
-    result = foldProblem(cmd.mapOptions.fold)
+    result = foldProblem(cmd.mapOptions.fold, map)
   elif cmd.kind == ckComponentColours:
     result = componentColourProblem(cmd.componentColours)
   elif cmd.kind == ckNoiseOptions:

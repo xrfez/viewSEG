@@ -390,6 +390,8 @@ proc main*() =
       var cfg = st.settings
       cfg.map.foldLayer = true
       cfg.map.foldActual = true
+      cfg.map.foldSectors = 8
+      cfg.map.foldSector = 3
       st.apply Command(kind: ckSettings, settings: cfg)
       st.flushFiles()
       st.shutdown()
@@ -797,7 +799,7 @@ proc main*() =
         "spreadTemplate": {"shape": "box", "lines": 3, "channels": 44,
           "inlineHalf": 1800.0, "crosslineHalf": 700.0},
         "fold": {"layer": "difference", "stored": true, "along": 20.0, "across": 40.0,
-          "offsets": "0, 10, 20", "offsetClass": 2, "sectors": 4, "sector": 2},
+          "offsets": "0, 10, 20", "offsetClass": 2, "sectors": 4},
         "colourBy": "faults", "colourSide": "sources", "colourComponent": "vertical",
         "folderShots": false}})
       st.agent(%*{"kind": "noise options", "noiseOptions": {"choice": "radius", "edgeMs": 85,
@@ -877,7 +879,8 @@ proc main*() =
       windowSettings.noise.radius = 100
       windowSettings.headers = HeadersView(tab: htTrace, followPointer: true,
         columns: {hcDescription, hcName}, tableFields: @["keys.record"])
-      windowSettings.map = MapOptions(foldLayer: true, foldActual: true)
+      # A class pick clears the sector, so the window's sector is not left at 0.
+      windowSettings.map = MapOptions(foldLayer: true, foldActual: true, foldSector: 1)
       windowSettings.files.followLatest = false
       windowSettings.shotLog.followPlot = false
       windowSettings.componentColours = DefaultComponentColours
