@@ -32,8 +32,16 @@
 ## worker gave a raise on the main thread the worker's live fault
 ## ("workernoted"); using the note on any thread gave a worker's raise the
 ## main thread's ("mainnoted").
+## Every mode of the list runs and is checked, whatever the earlier ones did.
+## A failed check is kept as one block of the failure list (the mode, what was
+## expected, the exit code, the crash file whole or "no file", the child's
+## output when the run has a pipe), and the test fails once at the end with
+## every block. The real faults come first in the list and the four imitations
+## (translated, handled, mainnoted, workernoted) last, so the first block of a
+## log is the one a user's own fault would show. A child still running after
+## EndsWithin ms is ended by the test and its run is reported as "did not end".
 
-import std/[assertions, os, osproc, strutils, tempfiles]
+import std/[assertions, os, osproc, streams, strutils, tempfiles]
 import viewSEG/core/crashlogs
 import viewSEG/platform/crashfile
 when defined(windows):
@@ -43,10 +51,66 @@ const NilStore = "Fault: access violation writing address 0x0000000000000000 " &
   "(exception 0xC0000005) at 0x"
   ## the start of the line platform/faultline writes for a nil store
 
+const EndsWithin = 5_000'i32 ## ms a child has to end by itself, else the test ends it
+
+type
+  Child = object
+    ## One run of this program as a child.
+    ended: bool    ## false when the test ended the child after `EndsWithin` ms
+    code: int      ## its exit code; -1 when it was ended
+    output: string ## its standard output and error together
+
+  Drain = ref object
+    stream: Stream
+    text: string
+
+proc drain(d: Drain) {.thread.} =
+  var line: string
+  while d.stream.readLine(line):
+    d.text.add line & "\n"
+
+proc runChild(args: seq[string]): Child =
+  ## Runs this program with `args`. A thread reads its output while it runs, so
+  ## a child that writes much cannot block on a full pipe; a child still running
+  ## after `EndsWithin` ms is ended.
+  let process = startProcess(getAppFilename(), args = args, options = {poStdErrToStdOut})
+  let reader = Drain(stream: process.outputStream)
+  var thread: Thread[Drain]
+  createThread(thread, drain, reader)
+  var waited = 0
+  while process.peekExitCode == -1 and waited < EndsWithin.int:
+    sleep(10)
+    waited += 10
+  result.ended = process.peekExitCode != -1
+  if not result.ended:
+    process.kill()
+  result.code = process.waitForExit()
+  if not result.ended:
+    result.code = -1
+  joinThread(thread)
+  process.close()
+  result.output = reader.text
+
+proc report(mode, expected, path, exitText, output, problem: string): string =
+  ## The block one failed mode adds to the failure list: what failed, what was
+  ## expected, the exit code, the crash file (or redirected file) whole and the
+  ## child's output.
+  result = "mode " & mode & " failed: " & problem & "\n" &
+    "  expected: " & (if expected.len > 0: expected else: "no crash file") & "\n" &
+    "  exit code: " & exitText & "\n"
+  if fileExists(path):
+    result.add "  file " & path.extractFilename & ":\n" &
+      readFile(path).strip(trailing = true).indent(4) & "\n"
+  else:
+    result.add "  file " & path.extractFilename & ": no file\n"
+  result.add "  output: " &
+    (if output.len > 0: "\n" & output.strip(trailing = true).indent(4) else: "none") & "\n"
+
 when defined(windows) and not defined(console):
   import system {.all.} # call the runtime's failure path without exhausting memory
   from std/winlean import STARTUPINFO, STARTF_USESTDHANDLES, PROCESS_INFORMATION, createProcessW,
-    closeHandle, waitForSingleObject, WAIT_OBJECT_0, getExitCodeProcess, getStdHandle, writeFile,
+    closeHandle, terminateProcess, waitForSingleObject, WAIT_OBJECT_0, getExitCodeProcess,
+        getStdHandle, writeFile,
     STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, Handle, setHandleInformation, HANDLE_FLAG_INHERIT,
     createEvent, setEvent, createFileW, GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS,
     FILE_ATTRIBUTE_NORMAL, INVALID_HANDLE_VALUE
@@ -91,7 +155,6 @@ when defined(windows) and not defined(console):
 
   const
     SemNoFaultBox = 0x0002'u32 # SEM_NOGPFAULTERRORBOX: no system dialog to wait on
-    EndsWithin = 5_000'i32     # ms a dying child has to end by itself
     ByNim = ["main", "worker", "defect", "signal", "fault", "memory", "abort"]
       ## ended by Nim's own handler, with exit code 1
 
@@ -221,16 +284,17 @@ when defined(windows) and not defined(console):
     defer:
       discard closeHandle(process.hThread)
       discard closeHandle(process.hProcess)
-    doAssert waitForSingleObject(process.hProcess, EndsWithin) == WAIT_OBJECT_0,
-      mode & " did not end by itself"
+    if waitForSingleObject(process.hProcess, EndsWithin) != WAIT_OBJECT_0:
+      discard terminateProcess(process.hProcess, 1) # the other modes still run
+      doAssert false, mode & " did not end by itself"
     doAssert getExitCodeProcess(process.hProcess, result) != 0
 
   proc checkInherited(dir: string) =
     let session = dir / "inherited.log"
-    let command = quoteShellCommand([getAppFilename(), "inherited", session])
     let destination = dir / "stderr.txt"
-    let (output, code) = execCmdEx(command)
-    doAssert code == 1 and "main thread failed" in output, "lost pipe output: " & output
+    let run = runChild(@["inherited", session])
+    doAssert run.code == 1 and "main thread failed" in run.output,
+      "lost pipe output: " & run.output
     doAssert not fileExists(session.changeFileExt("crash")), "redirected pipe"
     block file:
       let stream = open(destination, fmWrite)
@@ -246,7 +310,7 @@ when defined(windows) and not defined(console):
     doAssert not fileExists(dir / "filefault.crash"), "redirected the fault's file"
     # From a console: the line goes to the inherited stream, where Nim's would.
     let fault = dir / "inheritedfault.log"
-    let (said, _) = execCmdEx(quoteShellCommand([getAppFilename(), "inheritedfault", fault]))
+    let said = runChild(@["inheritedfault", fault]).output
     doAssert NilStore in said and ", worker thread " in said, "unsaid fault: " & said
     doAssert not fileExists(fault.changeFileExt("crash")), "redirected the fault's stream"
 
@@ -269,7 +333,7 @@ when defined(windows) and not defined(console):
       doAssert fileExists(path), "missing crash file for " & mode
       let text = readFile(path)
       doAssert expected in text and ("ordinary diagnostic" in text) == mode.startsWith("console-"),
-        mode & ": " & text
+        "the file lacks the expected line or the diagnostic"
       if expected.startsWith("Fault: "):
         let line = lineOf(text)
         let worker = mode.split('-')[^1] notin ["fault", "signal", "abort", "overflow",
@@ -300,16 +364,16 @@ when defined(windows) and not defined(console):
     doAssert not fileExists(late.changeFileExt("crash")), "crash file after the close"
     doAssert readFile(late.changeFileExt("other")).len == 0, "latefault: other file"
     let filtered = dir / "latefilter.log"
-    let (said, code) = execCmdEx(quoteShellCommand([getAppFilename(), "latefilter", filtered]))
-    doAssert code notin [0, 10], "latefilter: exit " & $code
-    doAssert "later filter" in said, "latefilter: lost: " & said
-    doAssert "Fault: " notin said and readFile(filtered.changeFileExt("other")).len == 0,
+    let said = runChild(@["latefilter", filtered])
+    doAssert said.code notin [0, 10], "latefilter: exit " & $said.code
+    doAssert "later filter" in said.output, "latefilter: lost: " & said.output
+    doAssert "Fault: " notin said.output and readFile(filtered.changeFileExt("other")).len == 0,
       "latefilter: other file"
     doAssert not fileExists(filtered.changeFileExt("crash")), "crash file after the close"
     let signal = dir / "latesignal.log"
-    let (late2, code2) = execCmdEx(quoteShellCommand([getAppFilename(), "latesignal", signal]))
-    doAssert code2 == 1 and "tray cleanup" in late2 and "Fault: " notin late2,
-      "latesignal: " & $code2 & " " & late2
+    let late2 = runChild(@["latesignal", signal])
+    doAssert late2.code == 1 and "tray cleanup" in late2.output and
+      "Fault: " notin late2.output, "latesignal: " & $late2.code & " " & late2.output
 
   proc noRedirect(path: string): CloseCrash {.nimcall.} = nil
 
@@ -327,6 +391,8 @@ when defined(windows) and not defined(console):
         mode & ": " & $notes
 
 proc child(mode, session: string) =
+  if mode == "hang": # a child that never ends: the test ends it after EndsWithin ms
+    sleep(60_000)
   when defined(windows):
     if paramCount() == 3 and paramStr(3) == "desktop":
       when not defined(console):
@@ -460,55 +526,84 @@ proc main*() =
     checkHeld(dir)
     checkLate(dir)
     checkWarning(dir)
+  block hang:
+    # A child that does not end is ended by the test and reported as not ended.
+    let run = runChild(@["hang", dir / "hang.log"])
+    doAssert not run.ended and run.code == -1, "the hanging child was not ended: " & $run.code
   const
     Jump = "Fault: access violation executing address 0x0000000000000001 " &
       "(exception 0xC0000005) at 0x0000000000000001"
     Raised = "Fault: signal SIGSEGV raised, image base 0x"
     Aborted = "Fault: abort (signal SIGABRT), image base 0x"
-  for (mode, expected) in [("translated", NilStore), ("handled", Raised),
-      ("mainnoted", Raised), ("workernoted", Raised),
-      ("jump", Jump), ("workerjump", Jump), ("workersignal", Raised), ("workerabort", Aborted),
-      ("open", ""), ("main", "main thread failed"), ("clean", ""),
-      ("worker", "worker failed"), ("defect", "main thread defect"),
-      ("signal", Raised),
-      ("fault", NilStore), ("memory", "out of memory"), ("workerfault", NilStore),
-      ("abort", Aborted),
+  var failures: seq[string]
+  template checked(label, expect, path: string; exitText, output: var string;
+      body: untyped) =
+    ## Runs `body`, the checks of one run. A failed check becomes a block of
+    ## `failures` with what the run left, and the next run is still checked.
+    try:
+      body
+    except AssertionDefect as e:
+      failures.add report(label, expect, path, exitText, output, e.msg)
+  # The real faults first, the imitations last: see the header.
+  for (mode, expected) in [("fault", NilStore), ("workerfault", NilStore),
+      ("jump", Jump), ("workerjump", Jump),
       ("overflow", "Fault: stack overflow (exception 0xC00000FD) at 0x"),
       ("workeroverflow", "Fault: stack overflow (exception 0xC00000FD) at 0x"),
       ("inpage", "Fault: in-page error (a mapped file could not be read) reading address " &
         "0x0000000000001000, status 0xC000000E (exception 0xC0000006) at 0x"),
-      ("heaplock", NilStore), ("loaderlock", NilStore), ("together", NilStore)]:
+      ("abort", Aborted), ("workerabort", Aborted),
+      ("signal", Raised), ("workersignal", Raised),
+      ("main", "main thread failed"), ("worker", "worker failed"),
+      ("defect", "main thread defect"), ("memory", "out of memory"),
+      ("open", ""), ("clean", ""),
+      ("heaplock", NilStore), ("loaderlock", NilStore), ("together", NilStore),
+      ("translated", NilStore), ("handled", Raised),
+      ("mainnoted", Raised), ("workernoted", Raised)]:
     let session = dir / (mode & ".log")
     let path = session.changeFileExt("crash")
     when defined(windows) and not defined(console):
       if mode != "open":
         let desktop = dir / ("desktop-" & mode & ".log")
-        checkExit("desktop-" & mode, desktop.changeFileExt("crash"), expected,
-          launch(mode, desktop))
+        var exitText, output = "none"
+        checked("desktop-" & mode, expected, desktop.changeFileExt("crash"), exitText, output):
+          let code = launch(mode, desktop)
+          exitText = $code
+          checkExit("desktop-" & mode, desktop.changeFileExt("crash"), expected, code)
         if mode in ["main", "worker", "fault", "workerfault", "jump", "workerjump", "abort",
             "workerabort", "signal", "workersignal", "overflow", "workeroverflow", "translated",
             "handled"]:
           let destination = dir / (mode & ".txt")
-          var exitCode: int32
-          block inherited:
-            let stream = open(destination, fmWrite)
-            defer: stream.close()
-            let handle = stream.getOsFileHandle
-            doAssert setHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) != 0
-            exitCode = launch(mode, session, handle)
-          doAssert not fileExists(path), "redirected " & mode
-          checkExit("console-" & mode, destination, expected, exitCode)
-    let (output, code) = execCmdEx(quoteShellCommand([getAppFilename(), mode, session]))
-    if mode == "open":
-      doAssert "ordinary diagnostic" in output, "lost console output"
-      doAssert "still open" in output, "closed console"
-      doAssert "Fault: " notin output, "a clean run said a fault"
-    when defined(windows) and not defined(console):
-      checkExit(mode, path, expected, code)
-    else:
-      doAssert not fileExists(path), "redirected outside the Windows GUI"
-      when not defined(windows):
-        if mode == "main": doAssert "main thread failed" in output, output
+          var exitText, output = "none"
+          checked("console-" & mode, expected, destination, exitText, output):
+            var code: int32
+            block inherited:
+              let stream = open(destination, fmWrite)
+              defer: stream.close()
+              let handle = stream.getOsFileHandle
+              doAssert setHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) != 0
+              code = launch(mode, session, handle)
+            exitText = $code
+            doAssert not fileExists(path), "redirected " & mode
+            checkExit("console-" & mode, destination, expected, code)
+    var exitText, output = "none"
+    checked(mode, expected, path, exitText, output):
+      let run = runChild(@[mode, session])
+      exitText = if run.ended: $run.code
+        else: "none: the test ended the child after " & $EndsWithin & " ms"
+      output = run.output
+      doAssert run.ended, mode & " did not end by itself"
+      if mode == "open":
+        doAssert "ordinary diagnostic" in output, "lost console output"
+        doAssert "still open" in output, "closed console"
+        doAssert "Fault: " notin output, "a clean run said a fault"
+      when defined(windows) and not defined(console):
+        checkExit(mode, path, expected, run.code)
+      else:
+        doAssert not fileExists(path), "redirected outside the Windows GUI"
+        when not defined(windows):
+          if mode == "main": doAssert "main thread failed" in output, output
+  doAssert failures.len == 0,
+    $failures.len & " modes failed:\n" & failures.join("\n")
 
 when isMainModule:
   main()
