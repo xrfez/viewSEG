@@ -175,11 +175,6 @@ func bufText(buf: openArray[char]): string =
     if c == '\0': break
     result.add c
 
-proc layerTip(text: string) =
-  # Opening a tooltip window on mouse-down can clear the active item before release.
-  if not igIsMouseDown_Nil(ImGui_MouseButton_Left.cint):
-    tip(text)
-
 proc splitBox(id: string; buf: var openArray[char]; hint: string; chars: int): bool =
   ## A text box `chars` wide for what restricts the fold layers: true once the user has
   ## finished typing into it.
@@ -230,7 +225,7 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
       if good != s.map.foldOffsets: (s.map.foldOffsets, s.map.foldOffsetClass) = (good, 0)
       changed = true
   marks.mark("map.fold offsets")
-  layerTip(splitTip)
+  tip(splitTip)
   igSameLine(0, -1)
   igTextUnformatted(unit.cstring, nil)
   if fu.foldSplitError.offsets.len > 0: wrapped(fu.foldSplitError.offsets)
@@ -241,7 +236,7 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
     let edges = parseEdges(s.map.foldOffsets).edges
     let k = splitPick(FoldSplit(kind: spOffset, edges: edges, pick: s.map.foldOffsetClass - 1),
       "##foldoffsetpick", "map.fold offsets pick", unit, s.map.foldOffsetClass, marks)
-    layerTip(splitTip)
+    tip(splitTip)
     if k >= 0:
       (s.map.foldOffsetClass, changed) = (k, true)
       if k > 0: s.map.foldSector = 0
@@ -256,7 +251,7 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
         sectors.sectors, 0)
       changed = true
   marks.mark("map.fold sectors")
-  layerTip(splitTip)
+  tip(splitTip)
   if fu.foldSplitError.sectors.len > 0: wrapped(fu.foldSplitError.sectors)
   if s.map.foldSectors >= MinSectors:
     igIndent(0)
@@ -265,7 +260,7 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
     let k = splitPick(FoldSplit(kind: spAzimuth, sectors: s.map.foldSectors,
       pick: s.map.foldSector - 1), "##foldsectorpick", "map.fold sectors pick", unit,
       s.map.foldSector, marks)
-    layerTip(splitTip)
+    tip(splitTip)
     if k >= 0:
       (s.map.foldSector, changed) = (k, true)
       if k > 0: s.map.foldOffsetClass = 0
@@ -311,7 +306,7 @@ proc foldTick(fu: var FoldUi; st: AppState; marks: var Marks; commands: var seq[
     commands.add Command(kind: ckSettings, settings: s)
   igEndDisabled()
   marks.mark(["map.fold", "map.fold actual", "map.fold difference"][ord(kind)])
-  layerTip(if reason.len > 0: reason else: [foldTip, actualTip, differenceTip][ord(kind)])
+  tip(if reason.len > 0: reason else: [foldTip, actualTip, differenceTip][ord(kind)])
   if reason.len > 0 and not on and (kind == fkPreplot or st.survey.foldReason.len == 0):
     igIndent(0)
     wrapped(reason)
@@ -329,7 +324,7 @@ proc drawFoldRow*(fu: var FoldUi; st: AppState; marks: var Marks; commands: var 
     if stored and not turned.map.foldAny: turned.map.foldActual = true
     commands.add Command(kind: ckSettings, settings: turned)
   marks.mark("map.fold stored")
-  layerTip("The project's stored fold, not a count of the files: the folder, the bin size and " &
+  tip("The project's stored fold, not a count of the files: the folder, the bin size and " &
     "the azimuth do not change its bins. Pre-plot fold is the survey's; Fold difference is " &
     "that less the stored fold, where both are on one grid.")
   for kind in FoldKind: fu.foldTick(st, marks, commands, kind)

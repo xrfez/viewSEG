@@ -6,6 +6,7 @@ from ../../core/command import Command
 from ../../core/numbertext import toFloatGuarded
 from ../../core/survey import PointRole, prSource, prReceiver
 import marks
+from explainmenu import TipWidth
 
 type
   MapOutput* = object       ## What the map window asks for.
@@ -21,10 +22,14 @@ type
       ## and relinks it to the file chosen
 
 proc tip*(text: string) =
-  ## Shows text in a tooltip even when the preceding item is disabled.
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+  ## The map's tooltip, wrapped at `TipWidth`, and not while the left button is
+  ## held. A tip wider than the main window becomes its own window on the press
+  ## frame and the click is lost; one at the window's edge can still spill.
+  if text.len == 0 or igIsMouseDown_Nil(ImGui_MouseButton_Left.cint): return
+  if igBeginItemTooltip():
+    igPushTextWrapPos(igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc button*(label: string; marks: var Marks; mark: string): bool =

@@ -16,8 +16,8 @@ import ../../view/theme
 import marks
 
 const
-  TipWidth = 32'f32 ## the popover's wrap width, in text heights
-  DragLimit = 4'f32 ## a right press that moved less than this is a click
+  TipWidth* = 32'f32 ## wrap width of a tooltip and of this popover, in text heights
+  DragLimit = 4'f32  ## a right press that moved less than this is a click
 
 var
   wanted = ""                 ## the mark whose popover opens at the next `explainShow`

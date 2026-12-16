@@ -2,6 +2,7 @@
 
 import imguin/cimgui
 from ../../core/command import Command
+from explainmenu import TipWidth
 
 type
   ReferencesOutput* = object
@@ -24,7 +25,7 @@ proc tip*(text: string) =
   ## Shows `text`, wrapped, when the preceding item is hovered, including when it is disabled.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 32)
+    igPushTextWrapPos(igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()
