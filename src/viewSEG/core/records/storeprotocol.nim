@@ -160,12 +160,12 @@ type
     countClear*: JobCountClear ## `joClearCounts`
 
   RequestKind* = enum
-    rqOpen             ## open a database (interactive)
-    rqClose            ## close it (interactive)
-    rqLookup           ## `lookup` (interactive)
-    rqContents         ## `contentsById` (interactive); the answer is `rows`
-    rqSightings        ## `sightingsOf` each of `ids` (interactive); the answer is `sightings`
-    rqWrite            ## writes, committed with every other write taken in the turn (interactive)
+    rqOpen            ## open a database (interactive)
+    rqClose           ## close it (interactive)
+    rqLookup          ## `lookup` (interactive)
+    rqContents        ## `contentsById` (interactive); the answer is `rows`
+    rqSightings       ## `sightingsOf` each of `ids` (interactive); the answer is `sightings`
+    rqWrite           ## writes, committed with every other write taken in the turn (interactive)
     rqJob
       ## one job-table operation (`JobPayload`) for the store named at submit, one
       ## transaction (interactive): a stop commits it or it was never started
@@ -203,20 +203,19 @@ type
     rqHeldSurveyFiles ## Lists held survey files and their headers (bulk).
     rqSurveyPointPage ## Reads one page of held points (bulk).
     rqDropSurveyDraft ## Discards a staged file (bulk).
-    rqClearSurveyParts ## Clears parts of a file or a held kind (bulk, one part a turn).
 
   Request* = object
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
     store*: StoreId
     kind*: RequestKind
-    path*: string                          ## `rqOpen`; `rqListsRead`: a file to read, else the open store
-    storeKind*: StoreKind                  ## `rqOpen`
-    mode*: DatabaseMode                    ## `rqOpen`
-    stamp*: OpenStamp                      ## `rqOpen` of a project's database: what is recorded of the project
-    items*: seq[LookupItem]                ## `rqLookup`
+    path*: string                       ## `rqOpen`; `rqListsRead`: a file to read, else the open store
+    storeKind*: StoreKind               ## `rqOpen`
+    mode*: DatabaseMode                 ## `rqOpen`
+    stamp*: OpenStamp                   ## `rqOpen` of a project's database: what is recorded of the project
+    items*: seq[LookupItem]             ## `rqLookup`
     ids*: seq[ContentId]
       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare; `rqCompact`: the plan
-    ops*: seq[WriteOp]                     ## `rqWrite`
+    ops*: seq[WriteOp]                  ## `rqWrite`
     whole*: bool
       ## `rqWrite`: all or none: an edits write another program came first to (`ewConflict`)
       ## or whose content is gone (`ewGone`) rolls every write of the request back
@@ -238,13 +237,12 @@ type
     dropClose*: bool ## `rqClose`: give up a close still held; the connection stays
 
     surveyDraft*: SurveyFileDraft ## `rqBeginSurveyFile`.
-    surveyFile*: int64 ## `rqStageSurveyPart`, `rqSurveyPartPage`, `rqClearSurveyParts` by file.
+    surveyFile*: int64 ## `rqStageSurveyPart`, `rqSurveyPartPage`, `rqDropSurveyDraft`.
     partNumber*: Natural ## `rqStageSurveyPart`: ordinal of the incoming part.
     surveyPart*: SurveyPart ## `rqStageSurveyPart`: the packed records of one part.
     afterPart*: int64 ## `rqSurveyPartPage`: ordinal before the first part to take.
     surveyPointKind*: SurveyPointKind ## Point kind for `rqSurveyPointPage`.
     afterPoint*: Option[SurveyPointKey] ## Cursor for `rqSurveyPointPage`.
-    clearPartKind*: Option[SurveyPartKind] ## `rqClearSurveyParts` by kind.
 
   Compacted* = object
     ## What a removal of old records did. The file is not rebuilt: it keeps its size and a
@@ -319,7 +317,7 @@ proc `$`*(a: RequestId): string {.borrow.}
 func isBulk*(k: RequestKind): bool =
   ## Whether the thread runs a request of this kind only when no interactive one waits.
   k in {rqBulkWrite, rqPage, rqPlan, rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage,
-    rqClearSurveyParts, rqHeldSurveyFiles, rqSurveyPointPage, rqDropSurveyDraft}
+    rqHeldSurveyFiles, rqSurveyPointPage, rqDropSurveyDraft}
 
 # --------------------------------------------------------------- writes ---
 
@@ -489,17 +487,8 @@ func surveyPartPageRequest*(store: StoreId; file: int64; after = -1'i64): Reques
   ## Reads the next held part of a file, starting after `after`. The answer is `surveyPart`.
   Request(store: store, kind: rqSurveyPartPage, surveyFile: file, afterPart: after)
 
-func clearSurveyPartsRequest*(store: StoreId; file: int64): Request =
-  ## Clears the parts of a file, retaining its provenance and headers. The thread removes
-  ## one part a turn, so an interactive request waits for one part at most.
-  Request(store: store, kind: rqClearSurveyParts, surveyFile: file)
-
-func clearSurveyPartsRequest*(store: StoreId; kind: SurveyPartKind): Request =
-  ## Clears held parts of the specified kind, one part a turn.
-  Request(store: store, kind: rqClearSurveyParts, clearPartKind: some(kind))
-
 func clearSurveyPayload*(): JobPayload =
-  ## Empties the preplots and receiver results, and clears every shot template total.
+  ## Empties the project survey and receiver results, and clears every shot template total.
   JobPayload(op: joClearSurvey)
 
 func commitFilePayload*(file: sink JobFileCommit): JobPayload =
@@ -644,7 +633,7 @@ func whyInvalid*(req: Request): string =
       return "a lists write names no store"
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
       rqPage, rqPlan, rqShots, rqCounts, rqCompact, rqListsRead, rqBeginSurveyFile,
-      rqStageSurveyPart, rqSurveyPartPage, rqClearSurveyParts, rqHeldSurveyFiles, rqSurveyPointPage,
+      rqStageSurveyPart, rqSurveyPartPage, rqHeldSurveyFiles, rqSurveyPointPage,
       rqDropSurveyDraft:
     discard
 

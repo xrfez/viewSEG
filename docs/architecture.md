@@ -1768,11 +1768,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   (`core/records/surveyparts`) stages X and O relations and SEG P1 records in parts of at most
   65,536 records. Each part has an XXH64 of its kind, record count and payload. A read
   returns one held part and names the file and part if the hash fails.
-  The store thread stages and reads one part per bulk request, and clears parts as a bulk
-  request that removes one part a turn, so an interactive request waits for one part at most. Opening a writable project
-  database sweeps the files still incoming and their parts and headers. A survey write can
-  replace held packed kinds and publish incoming files in the same transaction as the point
-  upserts and derived counts.
+  The store thread stages and reads one part per bulk request, yielding to interactive
+  requests between parts. An import replaces held packed kinds and publishes incoming
+  files in the same transaction as the point upserts and derived counts. Clear survey
+  deletes held and incoming files, including their parts and headers, in one transaction.
+  Opening a writable project database sweeps any remaining incoming files and their parts
+  and headers.
   Opening a project uses the restore worker for the map and keeps the database rows
   as saved. A new database starts with empty project tables.
   One survey operation is active at a time. Import survey, Update survey, Clear survey and
