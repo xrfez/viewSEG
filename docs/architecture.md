@@ -1816,7 +1816,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   switch wait for active survey work without a deadline.
   Each fill merges its R and S points independently in the same transaction as its
   file rows, receiver results and template counts. For each station named by a file, the
-  merge replaces its set of codes and keeps the first record of each code. Stations the
+  merge replaces its set of codes and keeps the first record of each code. It stages the
+  file's points in a temporary table; one statement writes them over the held records of
+  the same keys and one removes the codes the file no longer supplies. Stations the
   file omits stay, including when it has only a header. SEG P1 leaves both preplots in
   place. A receiver CSV supplies receiver results even when it has only a header. Survey
   writes use the database's exclusive job resource.

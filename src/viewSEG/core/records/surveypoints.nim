@@ -29,8 +29,12 @@ type
 
 const
   PointTables = [spReceiver: "preplot_receiver", spSource: "preplot_source"]
-  PointColumns = "line_key,point_key,idx,code,n,line_name,point_name,line,point," &
-    "easting,northing,elevation,file"
+  StageColumns = "line_key,point_key,idx,code,n,line_name,point_name,line,point," &
+    "easting,northing,elevation"
+  PointColumns = StageColumns & ",file"
+  Replaced = "n=excluded.n,line_name=excluded.line_name,point_name=excluded.point_name," &
+    "line=excluded.line,point=excluded.point,easting=excluded.easting," &
+    "northing=excluded.northing,elevation=excluded.elevation,file=excluded.file"
 
 func keyText(name: string; number: Option[float64]): string =
   if number.isNone: result = name.strip
@@ -41,13 +45,10 @@ func surveyPointKey*(point: SurveyPoint): SurveyPointKey =
   SurveyPointKey(line: keyText(point.lineName, point.line),
     point: keyText(point.pointName, point.point), idx: point.idx, code: point.code)
 
-proc bindStation(st: Statement; key: SurveyPointKey) =
+proc bindKey(st: Statement; key: SurveyPointKey) =
   st.bindText(1, key.line)
   st.bindText(2, key.point)
   st.bindInt(3, key.idx)
-
-proc bindKey(st: Statement; key: SurveyPointKey) =
-  st.bindStation(key)
   st.bindText(4, key.code)
 
 proc bindReal(st: Statement; i: int; v: Option[float64]; field: string) =
@@ -64,45 +65,53 @@ proc readReal(st: Statement; i: int): Option[float64] =
 
 proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;
     points: openArray[SurveyPoint]): int =
-  ## Merges one file in input order and returns the number of repeated keys
-  ## with different coordinates. Identical repeats keep the first record too.
-  ## The caller must hold a transaction and give each import a fresh file ID.
+  ## Merges one file and returns the number of repeated keys with different
+  ## coordinates. The file's records are staged; one statement writes them over
+  ## the held records of the same keys, and one removes the held codes the file
+  ## does not supply for the stations it names. Of a repeated key the first in the
+  ## file is kept, identical repeats too. The caller must hold a transaction and
+  ## give each file a fresh ID.
   doAssert db.inTransaction, "mergeSurveyPoints requires a transaction"
   let table = PointTables[kind]
-  let remove = db.prepare("DELETE FROM " & table &
-    " WHERE line_key=?1 AND point_key=?2 AND idx=?3 AND file<>?4")
-  let insert = db.prepare("INSERT INTO " & table & "(" & PointColumns & ")" &
-    " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(line_key,point_key,idx,code) DO NOTHING")
-  let held = db.prepare("SELECT easting,northing,elevation FROM " & table &
-    " WHERE line_key=?1 AND point_key=?2 AND idx=?3 AND code=?4")
-  result = 0
+  db.exec "DROP TABLE IF EXISTS temp.survey_stage"
+  db.exec "CREATE TEMP TABLE survey_stage(" & StageColumns & ")"
+  let stage = db.prepare("INSERT INTO temp.survey_stage VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
   for point in points:
-    let key = surveyPointKey(point)
-    # The first record of the station removes the old file's entire set of codes.
-    # Later records of that station only see this file's rows.
-    remove.bindStation(key)
-    remove.bindInt(4, file)
-    discard remove.step()
-    remove.reset()
-    insert.bindKey(key)
-    insert.bindInt(5, point.n)
-    insert.bindText(6, point.lineName)
-    insert.bindText(7, point.pointName)
-    insert.bindReal(8, point.line, "line")
-    insert.bindReal(9, point.point, "point")
-    insert.bindReal(10, point.easting, "easting")
-    insert.bindReal(11, point.northing, "northing")
-    insert.bindReal(12, point.elevation, "elevation")
-    insert.bindInt(13, file)
-    discard insert.step()
-    insert.reset()
-    if db.changes == 0:
-      held.bindKey(key)
-      discard held.step()
-      if held.readReal(0) != point.easting or held.readReal(1) != point.northing or
-          held.readReal(2) != point.elevation:
-        inc result
-      held.reset()
+    stage.bindKey(surveyPointKey(point))
+    stage.bindInt(5, point.n)
+    stage.bindText(6, point.lineName)
+    stage.bindText(7, point.pointName)
+    stage.bindReal(8, point.line, "line")
+    stage.bindReal(9, point.point, "point")
+    stage.bindReal(10, point.easting, "easting")
+    stage.bindReal(11, point.northing, "northing")
+    stage.bindReal(12, point.elevation, "elevation")
+    discard stage.step()
+    stage.reset()
+  # The staging order is the file's order: a later record of a key finds the
+  # file's own first record and changes nothing.
+  let write = db.prepare("INSERT INTO " & table & "(" & PointColumns & ") SELECT " &
+    StageColumns & ",?1 FROM temp.survey_stage WHERE true ORDER BY rowid" &
+    " ON CONFLICT(line_key,point_key,idx,code) DO UPDATE SET " & Replaced &
+    " WHERE file<>excluded.file")
+  write.bindInt(1, file)
+  discard write.step()
+  let written = db.changes
+  # The codes of a named station that the file does not supply. The unary plus
+  # scans the table instead of seeking each staged station, so when the file
+  # replaced every held record no row passes `file<>?1` and the list is never built.
+  let stale = db.prepare("DELETE FROM " & table & " WHERE file<>?1 AND" &
+    " (+line_key,point_key,idx) IN (SELECT line_key,point_key,idx FROM temp.survey_stage)")
+  stale.bindInt(1, file)
+  discard stale.step()
+  result = 0
+  if written < points.len:
+    let conflicts = db.prepare("SELECT count(*) FROM temp.survey_stage s JOIN " & table &
+      " t USING(line_key,point_key,idx,code) WHERE s.easting IS NOT t.easting OR" &
+      " s.northing IS NOT t.northing OR s.elevation IS NOT t.elevation")
+    discard conflicts.step()
+    result = int(conflicts.columnInt(0))
+  db.exec "DROP TABLE temp.survey_stage"
 
 proc surveyPointPage*(db: Database; kind: SurveyPointKind; limit: Positive;
     after = none(SurveyPointKey)): seq[HeldSurveyPoint] =

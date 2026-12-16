@@ -5,7 +5,9 @@
 ## Skipping deletion left a stale code. Deleting the current file's rows lost G1.
 ## Updating on conflict lost the first record, and counting identical repeats
 ## raised the conflict count. Removing the page bound or strict cursor changed
-## the page. Clearing receivers alone left the source.
+## the page. Clearing receivers alone left the source. Without dropping a staging
+## table left by a merge that raised, the next merge in that transaction failed.
+## Removing stale codes of every file, this one's too, lost a.r's own points.
 
 import std/[assertions, options, os, tempfiles]
 import viewSEG/core/records/[schema, surveypoints]
@@ -56,6 +58,16 @@ proc main*() =
         db.transaction:
           let file = db.addFile("invalid.r")
           discard db.mergeSurveyPoints(spReceiver, file, [row])
+
+  block failedMerge:
+    db.transaction:
+      let file = db.addFile("retry.r")
+      doAssertRaises StoreError:
+        discard db.mergeSurveyPoints(spReceiver, file,
+          [point(1, 1, 1, 1), SurveyPoint(line: some(Inf))])
+      doAssert db.mergeSurveyPoints(spReceiver, file, [point(1, 1, 1, 1)]) == 0,
+        "a merge that raised blocked the next one in the same transaction"
+      db.clearSurveyPoints()
 
   var a, b: int64
   db.transaction:
