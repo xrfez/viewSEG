@@ -5,18 +5,18 @@
 ## end, then warnings are shown: the warning is the first row, the clipper submits
 ## it to measure its height, and it is scrolled out of the list. A normal return
 ## leaves the file `.crash`. Scrolling that row into the list, then returning,
-## renames it `.seen.crash`. A row that overlaps the list at all counts: the
-## toolkit's own test (`igIsItemVisible`) is any overlap of the row just submitted,
-## a sliver of one or two pixels too. Messages closed leaves the file. A filter that hides
+## renames it `.seen.crash`. A sliver of the row leaves the file unread, as does a
+## closed Messages window. A filter that hides
 ## warnings is covered by `tstartup`.
 ##
 ## Seen to fail: with `noteCrashDrawn` called for every submitted row, including the
 ## clipper's height measure of row 0, "off-screen warning was marked seen".
+## With the half-row check removed, "a sliver of the warning was marked seen".
 ##
 ## Runs alone: it fills the Messages window, where a debug build also warns of a
 ## frame over its 50-ms budget.
 
-import std/[math, monotimes, options, os, strutils, times]
+import std/[assertions, math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, layouts, log, persist, settings, settingsnif]
 import viewSEG/core/state {.all.}
 import viewSEG/ui/imgui/app
@@ -36,7 +36,7 @@ proc listRect(f: FrameInfo): Rect =
   f.markOf("messages.lines")
 
 proc clipRect(f: FrameInfo): Rect =
-  ## The clip `igIsItemVisible` tested while the list was drawn.
+  ## The clip used while the list was drawn.
   f.markOf("messages.clip")
 
 proc crashMark(f: FrameInfo): Rect =
@@ -126,22 +126,17 @@ proc runCase(folder, config: string; aim: Aim): string =
         note = "st4 line " & $line.pos.y & "+" & $line.size.y & " clip " &
           $clip.pos.y & "+" & $clip.size.y & " scroll " & $f.messageScroll
         if at.x > 0 and wait == 1: f.moveMouse(at)
-        # Scroll 0 leaves the row a few pixels above the clip (padding). That
-        # still overlaps, so it counts as in view. A partial row sticks out more.
-        let seenH = line.pos.y + line.size.y - max(line.pos.y, clip.pos.y)
-        let readable = overlaps(line, clip) and line.size.y > 0 and
-          seenH > line.size.y * 0.6
-        let partial = overlaps(line, clip) and line.size.y > 0 and
-          line.pos.y < clip.pos.y - line.size.y * 0.4 and seenH > 4
+        let bottom = line.pos.y + line.size.y
+        let seenH = min(bottom, clip.pos.y + clip.size.y) - max(line.pos.y, clip.pos.y)
+        let readable = overlaps(line, clip) and seenH > line.size.y * 0.6
+        let partial = overlaps(line, clip) and seenH < line.size.y * 0.3
         if at.x > 0 and wait > 2 and wait mod 2 == 0:
           var notches = 0'f32
           if aim == amIn:
             if not readable and f.messageScroll > 1: notches = 80
-          elif line.size.y > 0 and clip.size.y > 0:
-            if line.pos.y + line.size.y < clip.pos.y + 4: notches = 20
-            elif not partial:
-              let gap = line.pos.y - (clip.pos.y - line.size.y * 0.45)
-              notches = if gap > line.size.y: -2 else: -0.15
+          elif line.size.y > 0 and clip.size.y > 0 and bottom <= clip.pos.y:
+            # Approach from above without scrolling a readable part into view.
+            notches = min(20'f32, (clip.pos.y + 3 - bottom) / (5 * line.size.y))
           if notches != 0: f.scrollWheel(at, notches)
         if aim == amIn and readable: f.stop()
         elif aim == amPart and partial: f.stop()
@@ -182,9 +177,8 @@ proc main*() =
     plant(tmp / "part", tmp / "part-config", hideWarnings = true, closed = false)
     let part = runCase(tmp / "part", tmp / "part-config", amPart)
     doAssert part.len == 0, part
-    doAssert fileExists(partCrash.changeFileExt(".seen.crash")),
-      "a partly visible warning was not marked seen"
-    doAssert not fileExists(partCrash), "partly visible warning left the crash file"
+    doAssert fileExists(partCrash), "a sliver of the warning was marked seen"
+    doAssert not fileExists(partCrash.changeFileExt(".seen.crash")), "clipped warning renamed"
     let closedCrash = tmp / "closed" / "viewSEG-20200101-000000-9.crash"
     plant(tmp / "closed", tmp / "closed-config", hideWarnings = false, closed = true)
     let shut = runCase(tmp / "closed", tmp / "closed-config", amClosed)
@@ -192,7 +186,7 @@ proc main*() =
     doAssert fileExists(closedCrash), "a closed Messages window marked the warning seen"
     doAssert not fileExists(closedCrash.changeFileExt(".seen.crash")),
       "a closed Messages window renamed the crash file"
-    echo "tguicrashseen: off-screen stays .crash; in view and a partial row become .seen.crash"
+    echo "tguicrashseen: a sliver stays .crash; a readable warning becomes .seen.crash"
   finally:
     removeDir(tmp)
 

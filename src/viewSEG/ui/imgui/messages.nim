@@ -238,6 +238,7 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
   ## The window, docked or floating like any other, titled `title`; the
   ## caller places it. `settings` are its toggles. `asks` are the writes waiting for an
   ## answer: the oldest is shown over the strip, with its three answers.
+  ## A crash warning counts as seen once at least half the row's height is visible.
   const icon: array[MessageLevel, string] = [IconInfo, IconWarning, IconError]
   let colour: array[MessageLevel, Rgba] = [t.roles[rlInfo], t.roles[rlWarning],
     t.roles[rlError]]
@@ -292,11 +293,14 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
               view.focus.acts:
             (result.showPath, result.showTrace, result.showRecord) = (e.loc.file, e.loc.trace,
               e.loc.record)
-          # The clipper submits row 0 to measure its height even when that row is
-          # scrolled out of the list. A row counts only when its rectangle overlaps
-          # the list at all (the toolkit's own visibility test: any overlap counts).
+          # The clipper can submit row 0 just to measure its height. Even a
+          # visible item may be clipped down to a few pixels.
           if igIsItemVisible():
-            noteCrashDrawn(e.text)
+            let top = igGetItemRectMin().y
+            let bottom = igGetItemRectMax().y
+            let visible = min(bottom, child.ClipRect.Max.y) - max(top, child.ClipRect.Min.y)
+            if visible * 2 >= bottom - top:
+              noteCrashDrawn(e.text)
           marks.mark("messages.line " & text.replace("\n", " | "))
           if r == view.rows.high: marks.mark("messages.last")
           if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):

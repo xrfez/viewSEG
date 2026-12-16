@@ -119,13 +119,12 @@ the error last. It is the line starting `Error:`, else the signal line
 (`SIGSEGV: ...`) or `out of memory`. A fault's line (`Fault: ...`, below; looked
 for in the file's first 512 bytes too) comes before it, joined by ` — `. With
 neither, it is the last line that is not blank. The warning also gives the path
-of the file. Open it for the frames. It counts as told
-only when the row that holds it is visible inside the list: a Messages filter that
-hides warnings, a row scrolled out of view (including one the list submits only
-to measure its height) or a closed window does not count. On that run's normal
-return the file is renamed `.seen.crash`, so a later start does not repeat it. A start that returns
-before the row is drawn (the window never opened, or only the project box was
-shown) leaves the file, and the next start says it again.
+of the file. Open it for the frames. The warning counts as seen when at least
+half its row's height is visible inside the list. Hidden, heavily clipped, and
+off-screen rows leave the warning unread, as does a closed window. On a normal
+exit after the warning was seen, viewSEG renames the file to `.seen.crash`.
+If the warning stayed unread, viewSEG keeps the file and shows the warning
+again on the next start.
 
 If the newest crash file is empty, Messages says once, as well, that the last run
 ended without a message, and the file is then removed. An older nonempty file is

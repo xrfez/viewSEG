@@ -142,9 +142,9 @@ proc previousRun(dir: string): seq[Note] =
     discard fs.tryRemoveFile(newestEmpty)
 
 proc noteCrashDrawn*(text: string) {.raises: [].} =
-  ## The Messages list showed a row whose message is `text` inside its clip. A
-  ## row submitted only to measure its height does not count. When that is the
-  ## warning this start reported, it counts as told on a normal return.
+  ## The Messages list showed at least half the height of the row for `text`
+  ## inside its clip. If it was the startup crash warning, it counts as told
+  ## on a normal return.
   if told.len > 0 and text == told:
     drawn = true
 
