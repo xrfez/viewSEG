@@ -1,2 +1,3 @@
-# std/times' per-thread utcInstance is never freed; suppress only its constructor allocation.
+# std/times' per-thread UTC and local zones are never freed; suppress only their
+# constructor allocation.
 leak:newTimezone

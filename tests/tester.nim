@@ -470,6 +470,18 @@ proc initRunner(opts: Options): Runner =
     result.env.add key & "=" & value
     if result.xvfb.len == 0 or key notin ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"]:
       result.runEnv.add key & "=" & value
+  if "-d:addressSanitizer" in opts.flags:
+    let suppression = getCurrentDir() / "tests/times-lsan.supp"
+    let lsanOptions = getEnv("LSAN_OPTIONS")
+    let lsanEnv = "LSAN_OPTIONS=suppressions=\"" & suppression & "\"" &
+      (if lsanOptions.len > 0: ":" & lsanOptions else: "")
+    var hasLsanEnv = false
+    for i in 0 ..< result.runEnv.len:
+      if result.runEnv[i].startsWith("LSAN_OPTIONS="):
+        result.runEnv[i] = lsanEnv
+        hasLsanEnv = true
+    if not hasLsanEnv:
+      result.runEnv.add lsanEnv
   if result.xvfb.len > 0:
     # Wayland's default socket is looked for in the runtime folder: an empty
     # one keeps every window on Xvfb, as on CI.

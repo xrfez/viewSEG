@@ -36,8 +36,8 @@ nim winRelease          # cross-build bin/viewSEG.exe for Windows (zig)
 ```
 
 `nim asan` builds and runs the tests under AddressSanitizer. LeakSanitizer suppresses
-the per-thread UTC timezone allocated by `std/times` (`tests/times-lsan.supp`); other
-leaks remain errors.
+the per-thread UTC and local timezones allocated by `std/times` (`tests/times-lsan.supp`);
+other leaks remain errors.
 
 SDL3 is linked statically, so neither binary needs an SDL library at run time. On Linux
 its headers and `libSDL3.a` come from `pkg-config sdl3`. For Windows, `nim winRelease` first
