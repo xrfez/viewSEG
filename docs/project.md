@@ -896,7 +896,7 @@ and window settings back.
 **Project > New project...** opens its window: a name, the place the project's folder is made
 in (`~/viewSEG projects`, on Windows `Documents\viewSEG projects`, by default; Choose...),
 the data folders (the folder Files lists, by default; Add a data folder...), and *Take my
-display presets* (copied into the project). The plot's filters are copied into the project
+display presets* (the presets in effect at that moment, copied into the project). The plot's filters are copied into the project
 too. A project is open at every moment (the default project at least, below), so the project
 is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
 open and the survey loaded now are not taken along (import the survey again in the new

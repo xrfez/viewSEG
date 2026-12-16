@@ -22,7 +22,8 @@
 ## - two projects made by New project carry two different ids, each 32
 ##   lower-case hexadecimal digits, and project.nif reads back with it.
 ##
-## Seen to fail: with `followProject` not called after the drained inbox,
+## Seen to fail: with New project taking `kept.displayPresets`, "New project did not take the
+## presets in effect"; with `followProject` not called after the drained inbox,
 ## "the file was not matched to the project's survey"; with the survey made
 ## again from the copies instead of `survey.bin` at open, "the survey is not
 ## on the map: 0" (the copies' new store, not their layers).
@@ -924,6 +925,29 @@ proc main*() =
         doAssert back.id.len == 32 and back.id.allCharsInSet({'0' .. '9', 'a' .. 'f'}), back.id
         ids[k] = back.id
       doAssert ids[0] != ids[1], "two made projects have the same id: " & ids[0]
+
+    block takePresetsInEffect:
+      # A preset changed while a project is open lives in the settings in effect only; the
+      # kept ones are older. New project with the tick takes the ones in effect.
+      var st = start(config)
+      st.showFile(record)
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Look 1", dataFolders: @[field])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
+        presetName: "Changed look")
+      doAssert st.settings.displayPresets.anyIt(it.name == "Changed look"), "the preset was not made"
+      doAssert st.keptSettings.displayPresets.allIt(it.name != "Changed look"),
+        "the preset reached the kept settings"
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Look 2", dataFolders: @[field],
+        takePresets: true)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
+        st.project.dir == canonical(fx.dir / "Look 2")), "the second project was not made"
+      st.flushFiles()
+      st.shutdown()
+      var problems: seq[string]
+      let back = readProject(readFile(fx.dir / "Look 2" / "project.nif"), "project.nif", problems)
+      doAssert back.hasPresets and back.displayPresets.anyIt(it.name == "Changed look"),
+        "New project did not take the presets in effect: " & $back.displayPresets.mapIt(it.name)
   echo "tprojectflow: done"
 
 when isMainModule:

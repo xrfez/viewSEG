@@ -81,8 +81,9 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
 
 func defaultProjectOptions*(state: AppState): NewProject =
   ## The options a default project is made with: `DefaultProjectName` and the
-  ## processing in effect, which is taken; the display presets are not taken.
-  NewProject(name: DefaultProjectName, presets: state.kept.displayPresets,
+  ## processing in effect, which is taken. The presets in effect are passed but not
+  ## taken (`takePresets` stays false), so the default project starts with none of its own.
+  NewProject(name: DefaultProjectName, presets: state.settings.displayPresets,
     processing: state.settings.plot.processing, takeProcessing: true)
 
 proc openDefault*(state: var AppState; by: CommandOrigin) =
@@ -114,7 +115,7 @@ proc newProject*(state: var AppState; cmd: Command) =
         d & ": data folders are never written to. Choose another place.")
       return
   let np = NewProject(name: name, data: data,
-    presets: state.kept.displayPresets, takePresets: cmd.takePresets,
+    presets: state.settings.displayPresets, takePresets: cmd.takePresets,
     processing: state.settings.plot.processing, takeProcessing: true)
   state.openProject(dir, cmd.origin, make = true, np = np, useSurvey = cmd.useSurvey,
     leaving = some(cmd))
