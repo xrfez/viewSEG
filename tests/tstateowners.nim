@@ -2,6 +2,8 @@
 ## program is compiled). `core/state.nim` holds `AppState`; a feature's data and logic live in
 ## its module under `core/app/`; `core/appstate.nim`, `core/reads/` and `core/flows/` are the
 ## places the rest of `state.nim` may go to. The rules, each with its list here:
+## Putting either survey preview request helper back in appstate fails the declaration check.
+## Removing the watch lock around the preview path and serial fails the source check.
 ## - `OwnerOf` names every loose field of `AppState` (one whose type is not declared under
 ##   `core/app/`) with the group of fields it belongs to. A new field has a type from
 ##   `core/app/`. A listed field that is gone, or has such a type now, fails too: the list
@@ -1197,6 +1199,19 @@ proc main*() =
     doAssert "the shot log imports being read; each sink is read when its job ends" in app
     doAssert "jobs reading or writing a shot log" notin app
     doAssert "its sink is read when the job ends." notin app
+
+  block appStateKeepsPreviewRequestsInTheirFlow:
+    let app = readFile(srcDir / "core" / "appstate.nim")
+    let routines = routineLengths(app).mapIt(it[0])
+    doAssert "requestSurveyPreview" notin routines,
+      "appstate must not declare requestSurveyPreview"
+    doAssert "initialPreviewChoices" notin routines,
+      "appstate must not declare initialPreviewChoices"
+
+  block previewRequestUsesWatchLock:
+    let watch = readFile(srcDir / "core" / "watch.nim").replace("\r\n", "\n")
+    doAssert "  withLock x.p.lock:\n    x.p.previewPath = path\n    x.p.previewSerial = serial" in
+        watch, "the watch publishes the preview path and serial under one lock"
 
   block readsWriteNothing:
     var problems: seq[string] = @[]
