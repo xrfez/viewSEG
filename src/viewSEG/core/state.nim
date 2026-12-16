@@ -109,7 +109,6 @@ import std/[algorithm, hashes, math, monotimes, options, os, sequtils, sets, str
 from std/unicode import runeSubStr, cmpRunesIgnoreCase
 import parseSEG
 from processSEG/core/workspace import Workspace, initWorkspace
-from processSEG/qc/amplitude import AmplitudeParams
 from processSEG/pipeline import Pipeline, items, initPipeline
 from processing import changesSamples, ownShownWords, reverseShownWords
 from editmarks import shiftNote
@@ -356,7 +355,7 @@ export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFi
     flowFiles.indexCache, flowFiles.adoptDerived, flowFiles.watchRecording
 
 from flows/mapqc import endBreaksWork, followBreakFilters, followFirstBreaks, keepBreaks,
-  takeFirstBreaks, withoutSignatureFilters
+  storeQcLimits, storeVibProfile, storeVibWeights, takeFirstBreaks, withoutSignatureFilters
 export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits
 
 import std/importutils
@@ -4734,120 +4733,6 @@ proc takeVendor(state: var AppState; m: sink Msg) =
       state.log.add(severity, "vendor maps", text, Location(file: file))
   state.vendor.saidNone = load.maps.len == 0
   state.vendor.lastSaid = signature
-
-proc storeVibProfile(state: var AppState; origin: CommandOrigin; p: VibQcProfile) =
-  ## Keeps `p` in the project's document when the origin may store a keep and
-  ## the project can be written. An agent at change holds it for this run only.
-  ## An agent below change does not take it. `profileNoted` is set when the
-  ## profile in effect accepts it, including when it is already `p`.
-  if not state.inProject:
-    state.log.add(sevWarning, "vibrator QC",
-      "No project is open: the vibrator QC profile was not stored.")
-    return
-  if origin != coWindow and state.agentLevel < alChange:
-    state.log.add(sevWarning, "vibrator QC",
-      "This change is for this run only: the vibrator QC profile was not stored.")
-    return
-  if origin != coWindow and not stores(origin, knKeep, state.agentLevel):
-    if not state.vibProfileOverlay.on:
-      state.vibProfileOverlay = Overlay[VibQcProfile](on: true,
-        value: state.project.doc.vibProfile)
-    state.vibProfileOverlay.on = true
-    state.vibProfileOverlay.value = p
-    state.notKept = true
-    state.profileNoted = true
-    state.log.add(sevWarning, "vibrator QC",
-      "This change is for this run only: the vibrator QC profile was not stored.")
-    return
-  if state.vibProfileOverlay.on: state.vibProfileOverlay.value = p
-  if not state.project.doc.hasVibProfile or state.project.doc.vibProfile != p:
-    state.project.doc.vibProfile = p
-    state.project.doc.hasVibProfile = true
-    state.projectChanged()
-  if state.vibProfileOverlay.on and state.vibProfileOverlay.value == state.project.doc.vibProfile:
-    state.vibProfileOverlay.on = false
-  state.profileNoted = true
-
-proc storeVibWeights(state: var AppState; origin: CommandOrigin; w: VibJobWeights) =
-  ## Keeps `w` in the project's document when the origin may store a keep and
-  ## the project can be written. An agent at change holds the weights for this
-  ## run only. An agent below change does not take them. A NaN weight is not
-  ## set. The core compares these with a file's header and never applies them.
-  if not state.inProject:
-    state.log.add(sevWarning, "vibrator QC",
-      "No project is open: the vibrator QC weights were not stored.")
-    return
-  if origin != coWindow and state.agentLevel < alChange:
-    state.log.add(sevWarning, "vibrator QC",
-      "This change is for this run only: the vibrator QC weights were not stored.")
-    return
-  if origin != coWindow and not stores(origin, knKeep, state.agentLevel):
-    if not state.vibWeightsOverlay.on:
-      state.vibWeightsOverlay = Overlay[VibJobWeights](on: true,
-        value: state.project.doc.vibJobWeights)
-    state.vibWeightsOverlay.on = true
-    state.vibWeightsOverlay.value = w
-    state.notKept = true
-    state.log.add(sevWarning, "vibrator QC",
-      "This change is for this run only: the vibrator QC weights were not stored.")
-    return
-  if state.vibWeightsOverlay.on: state.vibWeightsOverlay.value = w
-  if state.project.doc.vibJobWeights != w:
-    state.project.doc.vibJobWeights = w
-    state.projectChanged()
-  if state.vibWeightsOverlay.on and state.vibWeightsOverlay.value ==
-      state.project.doc.vibJobWeights:
-    state.vibWeightsOverlay.on = false
-
-proc storeQcLimits(state: var AppState; cmd: Command) =
-  ## Keeps the parts `cmd` names in the project, or gives a named group back to
-  ## the program. A part not named stays. No project, an agent below keep, or a
-  ## value out of range stores nothing: the last refuses
-  ## the whole command. A group both stored and given back refuses the command.
-  ## Giving back a group that is not set changes nothing and says nothing.
-  ## Unknown children of a cleared group stay, and are written back inside it.
-  if not state.inProject:
-    state.log.add(sevWarning, "QC limits",
-      "No project is open: the QC limits were not stored.")
-    return
-  if state.refuseBelowKeep(cmd): return
-  if (cmd.qcSetAmplitude and cmd.qcClearAmplitude) or
-      (cmd.qcSetNoise and cmd.qcClearNoise) or
-      (cmd.qcSetTolerance and cmd.qcClearTolerance):
-    state.ignore(cmd, "a group cannot be stored and given back in the same command")
-    return
-  let why = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
-    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance, cmd.qcNoiseFields)
-  if why.len > 0:
-    state.ignore(cmd, why)
-    return
-  var next = state.project.doc.qcLimits
-  if cmd.qcSetAmplitude:
-    next.hasAmplitude = true
-    next.amplitude = cmd.qcAmplitude.keptAmplitude
-    next.amplitudeSet = {AmpKept.low .. AmpKept.high}
-  if cmd.qcSetNoise:
-    next.noise = noiseOf(true, JobLimits(hasNoise: true, noise: cmd.qcNoise,
-      noiseSet: cmd.qcNoiseFields), next.noise)
-    next.noiseSet.incl cmd.qcNoiseFields
-    next.hasNoise = next.noiseSet != {}
-  if cmd.qcSetTolerance:
-    next.hasPositionTolerance = true
-    next.positionTolerance = cmd.qcPositionTolerance
-  if cmd.qcClearAmplitude and next.hasAmplitude:
-    next.hasAmplitude = false
-    next.amplitude = AmplitudeParams()
-    next.amplitudeSet = {}
-  if cmd.qcClearNoise and next.hasNoise:
-    next.hasNoise = false
-    next.noise = NoiseSettings()
-    next.noiseSet = {}
-  if cmd.qcClearTolerance and next.hasPositionTolerance:
-    next.hasPositionTolerance = false
-    next.positionTolerance = 0
-  if next != state.project.doc.qcLimits:
-    state.project.doc.qcLimits = next
-    state.projectChanged()
 
 proc setVendorChoice(state: var AppState; origin: CommandOrigin; c: VendorChoice) =
   ## The project's rule for the vendor maps: kept in its document when the user

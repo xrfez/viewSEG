@@ -92,6 +92,8 @@
 ## core/state.nim under IncludedLong and reported it missing from LongRoutines.
 ## Without the mapqc-to-plots pair, the import rule refused the calls that refresh and
 ## resample panels when the first-break model changes.
+## With either QC storage pair removed on its own, importsPointDown named mapqc's import
+## of base for command refusals or survey for marking the project document changed.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -169,7 +171,11 @@ const
     # Opening a survey file loads it. A replacement can restore the survey join.
     ("core/flows/files", "core/flows/survey"),
     # First-break model changes can refresh and resample a panel.
-    ("core/flows/mapqc", "core/flows/plots")]
+    ("core/flows/mapqc", "core/flows/plots"),
+    # Storing QC settings uses shared refusals and marks the project document changed.
+    ("core/flows/mapqc", "core/flows/base"),
+    ("core/flows/mapqc", "core/flows/survey"),
+  ]
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [

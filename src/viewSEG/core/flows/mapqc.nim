@@ -1,19 +1,28 @@
 ## Coordinates first-break picks shared by the overlay, the record check and the map filters.
 ## Combines record and survey results for template views and map filter marks.
+## Handles commands for the vibrator QC profile, weights and project QC limits.
 
 import std/[importutils, tables]
 import parseSEG
-import ../[appstate, breakmodel, edits, firstbreakjobs, firstbreaks, inbox, jobs, mapkinds,
-  panels, recordqc, selection, session, spread, survey, tracerules]
+from processSEG/qc/amplitude import AmplitudeParams
+import ../[agentlevels, appstate, breakmodel, command, edits, firstbreakjobs, firstbreaks, inbox,
+  jobs, log, mapkinds, noisearea, panels, recordqc, selection, session, spread, survey,
+  tracerules]
+import ../project, ../vibprofile
+import ../qclimits except AmplitudeParams
 from ../reads/files import keyOf, shownKilled, templateTraces, traceRules
 from ../reads/panels import gatherKind, madeView, sameView, shownBreaks, viewOfPanel
+from ../reads/settings import stores
 from ../reads/survey import derivedFailed, qcRelations, recordPanel, shownDomain,
   surveyXSource, templateAvailable
+from base import ignore, refuseBelowKeep
 from plots import refreshAround, resample
+from survey as flowSurvey import projectChanged
 
 privateAccess(AppState)
 privateAccess(BreakView)
 privateAccess(BreakFilterFind)
+privateAccess(Overlay)
 
 func gatherKilled(state: AppState; i, gather: int): seq[int] =
   ## `killedInTraces` of record `gather` of `sessions[i]`, from the effective edits of a
@@ -365,3 +374,117 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
         $sp.compared & " X records")
     if sp.job == NoJob:
       for d in sp.differing: result[mfSpreadDiffers].sources.add d.source
+
+proc storeVibProfile*(state: var AppState; origin: CommandOrigin; p: VibQcProfile) =
+  ## Keeps `p` in the project's document when the origin may store a keep and
+  ## the project can be written. An agent at change holds it for this run only.
+  ## An agent below change does not take it. `profileNoted` is set when the
+  ## profile in effect accepts it, including when it is already `p`.
+  if not state.inProject:
+    state.log.add(sevWarning, "vibrator QC",
+      "No project is open: the vibrator QC profile was not stored.")
+    return
+  if origin != coWindow and state.agentLevel < alChange:
+    state.log.add(sevWarning, "vibrator QC",
+      "This change is for this run only: the vibrator QC profile was not stored.")
+    return
+  if origin != coWindow and not stores(origin, knKeep, state.agentLevel):
+    if not state.vibProfileOverlay.on:
+      state.vibProfileOverlay = Overlay[VibQcProfile](on: true,
+        value: state.project.doc.vibProfile)
+    state.vibProfileOverlay.on = true
+    state.vibProfileOverlay.value = p
+    state.notKept = true
+    state.profileNoted = true
+    state.log.add(sevWarning, "vibrator QC",
+      "This change is for this run only: the vibrator QC profile was not stored.")
+    return
+  if state.vibProfileOverlay.on: state.vibProfileOverlay.value = p
+  if not state.project.doc.hasVibProfile or state.project.doc.vibProfile != p:
+    state.project.doc.vibProfile = p
+    state.project.doc.hasVibProfile = true
+    state.projectChanged()
+  if state.vibProfileOverlay.on and state.vibProfileOverlay.value == state.project.doc.vibProfile:
+    state.vibProfileOverlay.on = false
+  state.profileNoted = true
+
+proc storeVibWeights*(state: var AppState; origin: CommandOrigin; w: VibJobWeights) =
+  ## Keeps `w` in the project's document when the origin may store a keep and
+  ## the project can be written. An agent at change holds the weights for this
+  ## run only. An agent below change does not take them. A NaN weight is not
+  ## set. The core compares these with a file's header and never applies them.
+  if not state.inProject:
+    state.log.add(sevWarning, "vibrator QC",
+      "No project is open: the vibrator QC weights were not stored.")
+    return
+  if origin != coWindow and state.agentLevel < alChange:
+    state.log.add(sevWarning, "vibrator QC",
+      "This change is for this run only: the vibrator QC weights were not stored.")
+    return
+  if origin != coWindow and not stores(origin, knKeep, state.agentLevel):
+    if not state.vibWeightsOverlay.on:
+      state.vibWeightsOverlay = Overlay[VibJobWeights](on: true,
+        value: state.project.doc.vibJobWeights)
+    state.vibWeightsOverlay.on = true
+    state.vibWeightsOverlay.value = w
+    state.notKept = true
+    state.log.add(sevWarning, "vibrator QC",
+      "This change is for this run only: the vibrator QC weights were not stored.")
+    return
+  if state.vibWeightsOverlay.on: state.vibWeightsOverlay.value = w
+  if state.project.doc.vibJobWeights != w:
+    state.project.doc.vibJobWeights = w
+    state.projectChanged()
+  if state.vibWeightsOverlay.on and state.vibWeightsOverlay.value ==
+      state.project.doc.vibJobWeights:
+    state.vibWeightsOverlay.on = false
+
+proc storeQcLimits*(state: var AppState; cmd: Command) =
+  ## Keeps the parts `cmd` names in the project, or gives a named group back to
+  ## the program. A part not named stays. No project, an agent below keep, or a
+  ## value out of range stores nothing: the last refuses
+  ## the whole command. A group both stored and given back refuses the command.
+  ## Giving back a group that is not set changes nothing and says nothing.
+  ## Unknown children of a cleared group stay, and are written back inside it.
+  if not state.inProject:
+    state.log.add(sevWarning, "QC limits",
+      "No project is open: the QC limits were not stored.")
+    return
+  if state.refuseBelowKeep(cmd): return
+  if (cmd.qcSetAmplitude and cmd.qcClearAmplitude) or
+      (cmd.qcSetNoise and cmd.qcClearNoise) or
+      (cmd.qcSetTolerance and cmd.qcClearTolerance):
+    state.ignore(cmd, "a group cannot be stored and given back in the same command")
+    return
+  let why = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
+    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance, cmd.qcNoiseFields)
+  if why.len > 0:
+    state.ignore(cmd, why)
+    return
+  var next = state.project.doc.qcLimits
+  if cmd.qcSetAmplitude:
+    next.hasAmplitude = true
+    next.amplitude = cmd.qcAmplitude.keptAmplitude
+    next.amplitudeSet = {AmpKept.low .. AmpKept.high}
+  if cmd.qcSetNoise:
+    next.noise = noiseOf(true, JobLimits(hasNoise: true, noise: cmd.qcNoise,
+      noiseSet: cmd.qcNoiseFields), next.noise)
+    next.noiseSet.incl cmd.qcNoiseFields
+    next.hasNoise = next.noiseSet != {}
+  if cmd.qcSetTolerance:
+    next.hasPositionTolerance = true
+    next.positionTolerance = cmd.qcPositionTolerance
+  if cmd.qcClearAmplitude and next.hasAmplitude:
+    next.hasAmplitude = false
+    next.amplitude = AmplitudeParams()
+    next.amplitudeSet = {}
+  if cmd.qcClearNoise and next.hasNoise:
+    next.hasNoise = false
+    next.noise = NoiseSettings()
+    next.noiseSet = {}
+  if cmd.qcClearTolerance and next.hasPositionTolerance:
+    next.hasPositionTolerance = false
+    next.positionTolerance = 0
+  if next != state.project.doc.qcLimits:
+    state.project.doc.qcLimits = next
+    state.projectChanged()
