@@ -157,7 +157,8 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
     igSeparatorText("Take along")
     discard igCheckbox("Take my display presets", addr ui.takePresets)
     marks.mark("newproject.presets")
-    tip("Copy the display presets kept on this computer into the project")
+    tip("Copy the display presets in effect into the new project", addr marks,
+      "newproject.presets")
     let why = if name.len == 0: "a name is needed" else: projectNameProblem(name)
     let dir = if ui.place.len > 0 and name.len > 0: ui.place / name else: ""
     var inside = ""

@@ -27,13 +27,15 @@
 ## With Open restarting before the check, the refused menu or toolbar choice ends the run.
 ## With the Project window drawing the "project.moves" mark again, "the Project window draws
 ## project.moves".
+## With "kept on this computer" restored in the New project presets tooltip, the tooltip
+## hover check reports the old wording.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
 ## Seen to fail: with the Survey section drawn without its collapsing header, "the Survey rows
 ## are drawn before the header is opened" failed.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, persist, settingsnif, state, stationmoves, tracerules]
 import viewSEG/core/app/listsync
@@ -206,6 +208,14 @@ proc main*() =
         if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
           createDir(getEnv("VIEWSEG_SCREENSHOTS"))
           discard f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "new-project.png"))
+    step("the presets tooltip describes what New copies", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("newproject.presets").centre), proc (f: FrameInfo): bool =
+      const Prefix = "newproject.presets.tip:"
+      const Expected = Prefix & "Copy the display presets in effect into the new project"
+      for mark in f.markNames(Prefix):
+        doAssert mark == Expected, "Unexpected tooltip mark: " & mark
+        return true
+      result = false)
     press("newproject.make", @[], proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == dir and f.windowTitle == "viewSEG - field")
     # A project change closes the files open (D368): the record is opened again in it.
