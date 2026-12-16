@@ -6,6 +6,10 @@
 ## Slow and dependent on a fresh `nim package`, so it is not part of `nim test`:
 ## `nim packageTest` packages, then runs this. `-d:packageTargets=linux` (or
 ## windows) checks one OS, like `nim package`.
+##
+## The Windows folder and zip must hold `viewSEG.pdb` beside `viewSEG.exe`. Checked to
+## fail by removing the copy of the .pdb in tools/package.nim: the folder's top level
+## then lacked viewSEG.pdb and this file's assertion on it failed.
 
 import std/[algorithm, assertions, os, osproc, sequtils, streams, strtabs,
     strutils, tempfiles]
@@ -33,12 +37,16 @@ proc exeName(os: string): string =
   if os == "windows": "viewSEG.exe" else: "viewSEG"
 
 proc expectedTop(os: string): seq[string] =
-  sorted(@[exeName(os), "vendormaps", "config", "assets", "logs", "licences",
+  sorted(@[exeName(os)] & (if os == "windows": @["viewSEG.pdb"] else: @[]) &
+      @["vendormaps", "config", "assets", "logs", "licences",
       "docs", "grids"])
 
 proc expectedFiles(os: string): seq[string] =
   ## Files every release must hold (relative to its folder).
-  result = @[exeName(os), "vendormaps/README.md", "vendormaps/WRITING-A-MAP.md",
+  result = @[exeName(os)]
+  if os == "windows":
+    result.add "viewSEG.pdb"
+  result.add @["vendormaps/README.md", "vendormaps/WRITING-A-MAP.md",
       "vendormaps/mfr09-rev2.nif", "vendormaps/mfr50-rev3.nif",
       "vendormaps/parseSSDAT-segy-1.nif", "vendormaps/parseSSDAT-segd-1.nif",
       "vendormaps/parseSSVIB-segy-1.nif", "vendormaps/parseSSVIB-segd-1.nif",
