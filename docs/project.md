@@ -559,6 +559,13 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   folder: a project copied together with its data finds them where they now are, and a
   project copied alone still finds data that did not move. Where no relative path exists
   (another drive on Windows), only the absolute one is kept.
+- **One identity on either system.** A data folder's row is the same row whether a path
+  is written with `\` or `/` and whatever system wrote it ("C:\Survey\Day1" read on Linux
+  is "C:/Survey/Day1": the drive letter stays text). The star in the file list, Remove,
+  Locate..., the add refusal and "inside the project" compare rows this way, and the names
+  in the title and the Project window are the last part split at both separators. A
+  stored path is compared and shown, never rewritten. Locate... takes the first row that
+  answers to the folder it was asked for.
 - **Re-pointing what is missing.** A data folder found at none of its places is shown as
   missing in the Project window, with **Locate...**. When one is located, the other missing
   folders that were beside it are looked for beside it at its new place. A data file's own

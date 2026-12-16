@@ -25,7 +25,8 @@
 ## find the row ../../gone/day1"; with its empty-path check taken out, "a command without
 ## a path removed a data folder"; with the last match kept, "the later row went, not the
 ## first"; with the canonical path left out, "the folder named by a path not canonical
-## stayed".
+## stayed". With `folderKey` not reading both separators, "the star did not see the row by
+## the other separator"; with `locateFolder` keeping the last match, "the first match, not the last".
 import std/[os, strutils]
 import viewSEG/core/[project, projectnif, state]
 import utils/[faultyfs, fixtures, waiting]
@@ -127,6 +128,36 @@ proc main*() =
       doAssert st.settle(p.folders.len == 1 and "kept" notin readFile(documentOf(job))),
         "the removals were not written to the project"
       doAssert readFile(kept / "keep.txt") == "not touched", "the folder's file changed"
+      st.shutdown()
+    block windowsRowsOnAnySystem:
+      # a document made on Windows, opened here: its rows are one identity whichever
+      # separator names them, and nothing stored is rewritten
+      const (abs1, rel1, abs2) = ("C:\\Survey\\Day1", "Day1\\raw", "C:\\Survey\\Day2")
+      let job = fx.dir / "Winmade"
+      var st = start(config)
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject)
+      st.shutdown()
+      var problems: seq[string] = @[]
+      var doc = readProject(readFile(documentOf(job)), "Winmade", problems)
+      doc.data = @[ProjectPath(absolute: abs1, path: rel1), ProjectPath(absolute: abs2),
+        ProjectPath(path: "Day1/raw")]
+      writeFile(documentOf(job), projectDocument(doc))
+      st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      template p: untyped = st.project
+      doAssert st.settle(st.inProject and p.folders.len == 3)
+      doAssert p.doc.isDataFolder(p.folders, "C:/Survey/Day1"),
+        "the star did not see the row by the other separator"
+      doAssert p.doc.data[0].displayName == "Day1" and p.doc.data[0].path == rel1,
+        "the name was not the last part, or the stored path was rewritten"
+      doAssert p.doc.data[0].absolute == abs1, "a stored path was rewritten"
+      # Locate: the first row that answers, by either separator
+      doAssert p.doc.locateFolder("Day1/raw") == 0 and p.doc.locateFolder("C:/Survey/Day2") == 1
+      doAssert p.doc.locateFolder("Day1\\raw") == 0, "the first match, not the last"
+      st.apply Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: "C:/Survey/Day1")
+      doAssert p.doc.data.len == 2 and p.doc.data[0].absolute == abs2,
+        "Remove did not find the row " & abs1
       st.shutdown()
     block fileManagerFiles:
       # a folder holding only what a file manager leaves (.DS_Store, desktop.ini,

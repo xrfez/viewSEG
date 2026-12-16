@@ -16,6 +16,7 @@
 import std/[algorithm, math, os, strutils, unicode]
 import imguin/cimgui
 import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors]
+from ../../core/project import lastPart
 import ../../view/[agentwords, jobstatus, theme]
 import fonts, icons, marks, menus, plotviews, style, symbols
 from fittext import shortenEnd, textWidth
@@ -290,17 +291,11 @@ proc drawGlyph(icon: string; box: ImVec2_c; size: float32; col: Rgba) =
     ImVec2_c(x: round(box.x + (size - ts.x) / 2), y: round(box.y + (size - ts.y) / 2)),
     u32(col), icon.cstring, nil, 0, nil)
 
-func folderName(path: string): string =
-  var s = path
-  while s.len > 0 and s[^1] in {DirSep, AltSep}: s.setLen(s.len - 1)
-  let at = max(s.rfind(DirSep), s.rfind(AltSep))
-  if at >= 0: s[at + 1 .. ^1] else: s
-
 func shownName(p: ProjectBar): string =
   ## The name on the button: the project's, or its folder's. There is no unsaved
   ## mark: a project is written as it changes, and neither the title nor the menus mark that.
   if not p.open: return ""
-  result = if p.name.len > 0: p.name else: folderName(p.path)
+  result = if p.name.len > 0: p.name else: lastPart(p.path)
 
 func holdings(p: ProjectBar): string =
   ## What the project holds, in one line, from counts the state already has.

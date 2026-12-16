@@ -5387,10 +5387,7 @@ proc projectFolder(state: var AppState; cmd: Command) =
     state.log.add(sevInfo, "project", was & " is no longer a data folder of the project " &
       p.doc.name & " (nothing in it was changed).")
   of faLocate:
-    var at = -1
-    for i, d in p.doc.data:
-      if d.absolute == cmd.folderWas or d.path == cmd.folderWas or d.displayName == cmd.folderWas:
-        at = i
+    let at = p.doc.locateFolder(cmd.folderWas)
     if at < 0 or path.len == 0:
       state.ignore(cmd, "the project has no data folder " & cmd.folderWas)
       return
