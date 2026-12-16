@@ -59,6 +59,9 @@
 ## the scrollbar, finishing the count as Fold difference was pressed moved the
 ## popover into its own window and lost that click even with focus filtered.
 ##
+## With a fixed 350 ms job delay and 100 ms frames, Fold difference failed
+## because the count finished before the press.
+##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
 ## the bins are not single. `VIEWSEG_SCREENSHOTS=<dir>` saves map-fold-*.png there.
@@ -68,6 +71,7 @@ import parseSEG
 import viewSEG/core/[colourmaps, foldgrid, foldjobs, geometry, state]
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/explainmenu import TipWidth
+from viewSEG/ui/imgui/siminput import frameSleepMs
 import viewSEG/view/maplayers
 import imguin/cimgui
 import utils/[fixtures, waiting]
@@ -803,10 +807,10 @@ proc main*() =
       runStages(fx, fx.dir / "units", @[sFile, rFile], steps, size = (1280, 800))
 
     block narrow:
-      # 1280x800: without the scrollbar allowance the difference click is lost when the
-      # count finishes during the press. The delay is what that probe used.
+      # Allow time to aim and press even with slow frames. The release waits
+      # for the count so the scrollbar appears while the button is down.
       shotFile(fx.dir / "shot3.sgy", 3, sources, receivers)
-      putEnv("VIEWSEG_JOB_DELAY_MS", "350")
+      putEnv("VIEWSEG_JOB_DELAY_MS", $(350 + 40 * frameSleepMs()))
       var steps: seq[Step]
       proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
         steps.add Step(name: name, act: act, done: done)
