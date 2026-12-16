@@ -413,14 +413,14 @@ proc makeItem(lines: seq[string], first, start, last: int, section: string): Ite
     let head = lines[start].strip
     let name = readIdent(head, i)
     result = Item(kind: section, name: name, exported: starAfter(head, i),
-      firstLine: first + 1, lastLine: last + 1, text: joinLines(lines, first, last))
+      firstLine: first + 1, lastLine: last + 1, text: joinLines(lines, first, last),
+      codeLine: start + 1, codeHead: lines[start])
   else:
     let head = parseHead(lines[start])
     result = Item(kind: head.kind, name: head.name, exported: head.exported,
-      firstLine: first + 1, lastLine: last + 1, text: joinLines(lines, first, last))
+      firstLine: first + 1, lastLine: last + 1, text: joinLines(lines, first, last),
+      codeLine: start + 1, codeHead: lines[start])
   result.text = withoutEdgeBlanks(result.text)
-  result.codeLine = start + 1
-  result.codeHead = lines[start]
   finish(result)
 
 const contWords = ["of", "else", "elif", "except", "finally", "and", "or", "xor",
@@ -1049,16 +1049,17 @@ proc matchMoves(removals: var seq[Removal], added: var seq[Added],
       r.candidates.add r.byName
       assign(i, removals, added)
 
-func removalLabel(r: Removal): string =
-  if r.item.name.len == 0:
-    result = r.item.codeHead & " (" & r.path & ") line " & $r.item.codeLine
+func itemLabel(it: Item, path: string): string =
+  ## The name and file of `it`; an item with no name shows its first code line and its line number.
+  if it.name.len == 0:
+    result = it.codeHead & " (" & path & ") line " & $it.codeLine
   else:
-    result = r.item.name & " (" & r.path & ")"
+    result = it.name & " (" & path & ")"
 
 proc reportMoves(report: var CheckResult, removals: seq[Removal], added: seq[Added]) =
   for r in removals:
     if r.partner < 0:
-      report.removed.add "removed " & removalLabel(r) & " has no added item in a new file"
+      report.removed.add "removed " & itemLabel(r.item, r.path) & " has no added item in a new file"
     else:
       let ad = added[r.partner]
       noteKeyword(report, r.item, ad.item, ad.path)
@@ -1066,9 +1067,9 @@ proc reportMoves(report: var CheckResult, removals: seq[Removal], added: seq[Add
         inc report.nMoved
       elif ad.item.kind == r.item.kind:
         let diff = firstDiff(r.want, ad.item.text)
-        report.removed.add "removed " & removalLabel(r) &
-          " differs from " & ad.item.name & " (" & ad.path &
-          ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
+        report.removed.add "removed " & itemLabel(r.item, r.path) &
+          " differs from " & itemLabel(ad.item, ad.path) &
+          " at line " & $diff.line & ": " & diff.left & " / " & diff.right
 
 proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckResult =
   ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.

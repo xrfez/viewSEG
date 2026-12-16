@@ -763,6 +763,14 @@ proc main*() =
       "b.nim": "import a\nproc alpha(u: Unit) =\n  discard u == u\n"})
     doAssert checkMove(joined, "HEAD", "", splitMap, joined).drift.len == 0
 
+  block nameless_arrival_shows_code:
+    let repo = filesRepo({"one.nim": "privateAccess(AppState)\n"},
+      {"one.nim": "", "a.nim": "privateAccess(ProjectState)\n"})
+    let got = checkMove(repo, "HEAD", "", "file one.nim -> a.nim\n")
+    doAssert got.removed.len == 1, got.removed.join("\n")
+    doAssert "differs from privateAccess(ProjectState) (a.nim) line 1" in got.removed[0],
+      got.removed[0]
+
   block split_into_two_destinations_passes:
     let repo = filesRepo(
       {"one.nim": "proc alpha() = echo 1\nproc beta() = echo 2\nproc stay() = echo 0\n"},
