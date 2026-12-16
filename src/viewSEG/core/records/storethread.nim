@@ -493,6 +493,10 @@ proc openStore(w: var Worker; q: Queued) =
       s.lastVersion = s.db.dataVersion
       s.lastSeq = s.db.currentSeq
       if s.state == ssReady and s.kind == skProject:
+        # Every incoming survey file here is a dead import's: no other program can be
+        # staging in this database. Its path is the project's own (reads/files.nim:465), and
+        # it is opened only for a project whose folder lock this program holds: taken at
+        # projectjobs.nim:306, an open refused at :233 without it, until the program ends.
         s.db.sweepSurveyParts()
         let read = s.db.readLists()
         moves = read.moves

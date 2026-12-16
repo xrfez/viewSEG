@@ -10,10 +10,14 @@
 ## A result posted as opened, with no refusal, is refused the same way when the
 ## lock was not taken or the document is newer, and a lock it holds is released.
 ## The same folder opens writable once the cause is gone. A new project whose
-## lock cannot be opened does not take the session's survey.
+## lock cannot be opened does not take the session's survey. A refused open never
+## opens the project's records database, so a survey staged there as by another
+## program's import is kept; the open made once the lock is free sweeps it.
 ##
 ## Seen to fail: with a held lock still opening the project, the held-lock case
-## left the previous project ("the previous project was left: Held job").
+## left the previous project ("the previous project was left: Held job"); with that
+## refusal (`projectOpenProblem`) taken out, "a refused open swept the survey another
+## program is staging".
 ## With `takeOpened` still adopting a posted open whose lock was not taken,
 ## "a posted open was adopted: Slipped". With the Open of a new start
 ## (`inspectProjectWork`) and the start's own open still saying "<why>" then "Cannot open
@@ -35,7 +39,8 @@ import std/[importutils, options, os, strutils, times]
 import viewSEG/core/settingsnif
 import parseSEG
 import viewSEG/core/[filesystem, join, project, shotlogsps, state, survey]
-import viewSEG/core/records/jobqueries
+import viewSEG/core/records/[jobqueries, schema, surveyparts]
+import viewSEG/core/store/db
 import utils/[faultyfs, fixtures, steps, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -52,6 +57,20 @@ proc refusalOf(st: AppState): string =
 
 proc quiet(st: var AppState) =
   doAssert st.settle(st.jobs.active.len == 0), "a job was still running"
+
+proc stageSurvey(records: string) =
+  ## Leaves a survey file staged in `records`, as an import in another program would.
+  let db = open(records, RecordsAppId, Migrations)
+  let file = db.beginSurveyFile(SurveyFileDraft(format: sfSps, name: "staged.x",
+    path: "staged.x", contents: "X"))
+  db.stageSurveyPart(file, 0, packRelations([SpsRelation(recordType: 'X')], rdSource))
+
+proc incoming(records: string): int64 =
+  ## How many survey files `records` holds staged.
+  let db = open(records, RecordsAppId, Migrations, dmReadOnly)
+  let s = db.prepare("SELECT count(*) FROM survey_file WHERE state=0")
+  doAssert s.step()
+  s.columnInt(0)
 
 const SessionLog = "source line,shot point,x,y,note,gpstb\n" &
   "10,1002,500.5,600.5,c,1300000003000000\n10,1000,500.0,600.0,a,1300000001000000\n" &
@@ -121,10 +140,13 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: job, projectName: "Held job")
       doAssert st.settle(st.inProject)
       quiet(st)
+      doAssert st.settle(st.recordsStatus.state == ssReady), st.recordsStatus.why
+      let heldRecords = st.recordsFile
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject)
       quiet(st)
       st.flushFiles()
+      stageSurvey(heldRecords)
       st.apply Command(kind: ckNewProject, projectPath: other, projectName: "Other job")
       doAssert st.settle(st.inProject and st.project.doc.name == "Other job")
       quiet(st)
@@ -134,6 +156,9 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job)
       quiet(st)
       let said = st.refusalOf
+      doAssert st.settle(st.recordsStatus.state == ssReady), st.recordsStatus.why
+      doAssert incoming(heldRecords) == 1,
+        "a refused open swept the survey another program is staging"
       doAssert st.inProject and st.project.doc.name == "Other job",
         "the previous project was left: " & st.project.doc.name
       doAssert st.recordsFile == records, st.recordsFile
@@ -146,6 +171,9 @@ proc main*() =
       doAssert st.settle(st.inProject and st.project.doc.name == "Held job"), "the folder did not open once the lock was free"
       doAssert st.openRefusal.len == 0, st.openRefusal
       quiet(st)
+      doAssert st.settle(st.recordsStatus == (ssReady, heldRecords, "")),
+        "the records database did not open: " & st.recordsStatus.why
+      doAssert incoming(heldRecords) == 0, "the open with the lock left a dead import's survey"
       st.shutdown()
 
     block cannotOpen:
