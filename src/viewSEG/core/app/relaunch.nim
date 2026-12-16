@@ -13,6 +13,14 @@
 import lifecycle
 
 export CloseProjectHelp, ProjectOption, ProjectByAgentOption, FullscreenOption, StartRequest,
-  StartPath, StartChoice, Relaunch, CarriedOn, chooseStartProject, on, turn, wanted, dir, by,
+  StartPath, StartChoice, Relaunch, CarriedOn, chooseStartProject, on, wanted, by,
   startsAgainWords, notStartedWords, request, makeFor, replyBeforeOpen, inspected, checkedOpen,
   finishOpenReply, tookMade, made, relaunchArgs
+
+proc turn*(r: var Relaunch; on: bool) {.inline.} =
+  ## Enables or disables starting the program again when changing an open project.
+  lifecycle.turn(r, on)
+
+func dir*(r: Relaunch): string {.inline.} =
+  ## The project folder the new copy opens. An empty string selects the default project.
+  lifecycle.dir(r)

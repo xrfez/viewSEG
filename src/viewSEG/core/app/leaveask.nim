@@ -9,4 +9,9 @@
 
 import lifecycle
 
-export LeaveRule, LeaveAsk, writingWork, refusalWords, turn, refused, consider, asking, answer
+export LeaveRule, LeaveAsk, writingWork, refusalWords, refused, consider, asking, answer
+
+proc turn*(ask: var LeaveAsk; on: bool) {.inline.} =
+  ## Enables the leave question while ordered writing work runs. Disabling it clears
+  ## any pending question.
+  lifecycle.turn(ask, on)

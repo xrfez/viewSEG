@@ -6,5 +6,9 @@
 
 import lifecycle
 
-export DefaultProjectName, ProjectGap, keepIn, dir, isDefault, failureWords,
+export DefaultProjectName, ProjectGap, keepIn, isDefault, failureWords,
   browseFirst, waitFor, answered, abandonOpen, takeReady
+
+func dir*(g: ProjectGap): string {.inline.} =
+  ## The default project's folder. An empty string means this run has no default project.
+  lifecycle.dir(g)

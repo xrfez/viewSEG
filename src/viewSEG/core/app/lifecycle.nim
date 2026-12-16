@@ -33,6 +33,9 @@
 ## opens it.
 ##
 ## A survey close or open waits here until survey work ends (`SurveyLeave`).
+##
+## The entry points in `leaveask`, `defaultproject` and `relaunch` forward only
+## the `turn` and `dir` overloads for their own state types.
 
 import std/[options, os, strutils]
 import ../[agentlevels, command, filesystem, inbox, jobs, log]

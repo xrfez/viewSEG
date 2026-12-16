@@ -81,7 +81,8 @@ writing work runs (`LeaveAsk`), the default project and what waits while a
 project is opening (`ProjectGap`; `apply` is the door), and a survey close or
 open held until survey work ends
 (`SurveyLeave`). It imports no other `core/app` module. `core/app/relaunch`,
-`core/app/leaveask` and `core/app/defaultproject` pass on the names they did, by name;
+`core/app/leaveask` and `core/app/defaultproject` pass on their entry points.
+Each exposes only the `turn` or `dir` overloads for its own state type.
 `core/app/surveywork` passes on the survey leave and keeps the survey copy inputs.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
 nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
