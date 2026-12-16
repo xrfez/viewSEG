@@ -234,7 +234,7 @@ export ShotQuestion
 export shottable
 export crsstate except placeOf
 
-import appstate, statewalk
+import appstate, statewalk, flows/previewrequest
 export statewalk
 # What ui/, remote/ and view/ named before, by name: `export appstate` would pass on the
 # module too, and `appstate.X` would reach the names that were private.
