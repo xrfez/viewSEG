@@ -199,7 +199,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | Part | Table part | What it gives | Arguments |
 |---|---|---|---|
 | `program` | no | The program's folders, theme, versions and author, and the shortcuts when named. |  |
-| `fileList` | no | The file list. | `limit` |
+| `fileList` | no | The file list and the Follow the latest file setting. | `limit` |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -236,9 +236,15 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 #### What the parts hold
 
 - `program`: The program's own folder and working folder (`program`: see "Paths" below; with the theme the settings name, `theme`, "" when it follows the system, the themes there are, `themes`, whether idle drawing is on (`idleDraw`), when the program `started` (ISO-8601 UTC with nine fractional digits, so starts within the same second can be distinguished: a new instance after a restart answers with a later time), and the `versions` of viewSEG, parseSEG, processSEG and Nim, and the build, the `author`, `email` and `copyright` line Help > About shows, and, when `program` is named in `parts`, `shortcuts`, the keyboard and mouse gestures Help lists, each with its `group`, `keys` and `what`; without `parts`, only their number, `shortcutCount`).
+- `fileList.followLatest` is the current Follow the latest file setting in the File menu and
+  the Files window.
 - `files`: The open files (each with `firstTrace`, the survey-wide id of its first trace, and, for a vibrator controller's signature file decoded in memory, `signature`: its `kind` (`dat` or `vib`), `samples`, `intervalUs` with `intervalAssumed` (neither kind states it), `complete`, `stopped` (its words, "" when not), `decodedAs`, the `traces` of its layout (`name`, `code`, `unit`), and for a `.dat` its `controller`, `vibrator`, `fileNumber`, `trigger`, `declared`, `forceChannels` and `swapped`, for a `.vib` its `controller` (null: not in the file) and `controllerFrom`, `fileCounter`, `recordingBegan`, `frames`, `trigger` (`source`, `frame`, `sigmaFrames`, `startHz`, `rateHzPerS`, `crossings`), `timeZero`, `primarySet` (always `B`) and `pair`).
 - `panels`: The panels (the Seismic window, panel 1, and the Aux window's, listed while it is open, each with its `role`, `seismic` or `aux`; file, record, layout, view: the traces and times shown and the plot's pixels along each, `columns` along the traces and `rows` along time whichever way it is turned; display and gain, with its `orientation`, display header, order, trace filter, polarity, its filters (`processing`) and which of the traces shown they reach (`filtersReach`: `none` when no filter is applied, `all`, `seismic` when the auxiliary traces shown are passed by, `no trace` when every trace shown is auxiliary and `aux` is off), `positions`: the trace index in its file at each position in the order shown, the killed, reversed and excluded traces, the effective ones: the file's own and those of the record shown that a project rule edits (`killed`, `reversedTraces`, `excludedTraces`), the traces a project rule edits with the kinds and since when (`ruleEdits`: each `trace` and its `kinds`, each with `since` (UTC POSIX seconds) and `sinceWords`, or `always` true and `sinceWords` "in all records" for a rule with no start), the traces with their own filter (`ownFilters`); each of those lists holds at most `limit` items and has beside it how many there are in all (`positionCount`, `killedCount`, `reversedTraceCount`, `excludedTraceCount`, `ruleEditCount`, `ownFilterCount`; always given, 0 with no file shown), `allReversed`, what Undo and Redo would do (`undo`, `redo`), where the file stands in what is remembered (`remembered`: its `state`, `reading`, `lookingUp`, `checking` (its hash of every byte decides; its edits are refused meanwhile), `new`, `confirmed` or `session` (nothing is remembered in this run); `identityKnown`, `confirmed`, its `content` id in the records database (0 for none), and `checking` with `checkingWords`, what its edits wait for), and whether the picture is `complete`; its `level`, the record's, and `levelOver`, the traces it is taken over when not every one: "every 4th trace"). With the first-break overlay on, a panel's `firstBreaks`: its `state`, the traces `picked` and `modelled`, `offsetsFrom` (`survey` or `file`), the model's `velocities` (one or two, in `velocityUnit`), `interceptMs`, `crossover` (null with one segment), `picksUsed` and its `words` (the key's tooltip), and, with a model, what the flagging rule found: `comparableTraces`, `noBreakFoundTraces` (within the offsets where breaks are seen: no confident pick; never flagged), `beyondRangeTraces` (beyond those offsets, where fewer than a fifth of the traces have a break near the record's fit: never judged), `farOffModelTraces` (the first pass found a break outside the guided window — four sigmas of the fit's scatter, at least 20 ms and at most 100 ms — and at most 400 ms from the model, not before its intercept less the limit, and the guided window none: flagged), `givenModelMismatch` (a given model that does not match the record's breaks: its median past the limit, its misfit more than twice the picks' scatter, or fewer than half the comparable traces the record's own fit finds; the words then give the record's own fit and `sourceStatement` is ""), `offModelTraces`, `offNeighbourTraces`, `flaggedTraces` (the key's count: off the model, off its neighbours or far off the model), `limitMs` (the record limit), `sigmaMs`, `neighbourLimitMs`, `medianPickMinusModelMs`, `secondPass` (the picks are the guided pass's; a trace compared on its first-pass pick, its guided one not within the window, shows that pick), `sourceStatement` (the lean or constant of the picks, "" for none), `earlyBearingDeg` (the lean's direction as a compass bearing clockwise from north, x taken as east and y as north) and `earlyTowardAngleDeg` (the same as the angle from +x towards +y), `passNote` (why the second pass was not made, when it was not), `picksGuided` (`by this model`; `by another model, while this one's are made`; or `by another model: this one's could not be made`, when its picking was stopped or failed) and `guideNote` (that in words, when the picks are another model's).
 - `map`: The map (its view, each layer with its points and whether it is shown, `options`: each filter and layer with its `id`, `label`, `explain` (the window's tooltip), `value`, `available` (and `whyNot`), and `change`, the command that sets it, or `refused`, why none is offered; the points selected and hovered with where they are and their stations; with a filter on, `filters`, and, when the noisy-trace test has run on the record shown, `noise`: `area` (which rule set the exclusion area, in words), `notes`, `choice` (`auto`, `time`, `radius`, `steps`), and the traces by outcome: `judged`, `inArea`, `outsideTemplate` (traces left out for being outside the record's template, when a relation file gives one and the setting `noise.templateOnly` is on), `sensorOrStationUnknown`, `incompleteNodes`, `noSamples`, `notJudged`, `noisy`, `weak`, `louder`, with `lines` and `linesReached`; and `geometry`, the position check of the record shown, below).
+  Its `template` includes the configured shape, line and channel counts, and box half-widths
+  even when the template box is hidden. `fold` gives the layer, stored-fold switch, bin sizes
+  and offset and azimuth settings. `colourBy` gives the kind, side and component.
+  `folderShots.shown` says whether shots in the listed folder are marked.
 - `messages`: The newest messages (each with its `serial`, local `time` as "2026-11-18 14:03:59", `severity`, `source`, `text` and `where`).
 - `shotLog`: The Shot log window's saved option (`shotLog`: `followPlot`, and `options` with what it does and the command that sets it) and the shot table as the window holds it (`table`). `table.columns` lists every column but an ignored one, in catalogue order (the window may hide or move some), each with its `col` (what `edit shot log cell` takes as `logCol`) and `name`. `table.rows` is a page of the shots in time order, paged like the other tables (`rows`, `offset`, `total`, `next`; rows only when `shotLog` is named in `parts`). Each row has `row` (the number `select shot log rows` and `edit shot log cell` take), `time` (as the window's Time (UTC) column), `timeUs`, `cells` (one text per column in the order of `columns`) and `problems` (the Shot log window's status tooltip for that row: the texts it flags, joined with "; ", empty when the row has no warning). `table.revision` changes when the table does. With no shot table read, `rows` is empty and `notes` says so. Nothing is read from disk to answer.
 - `componentColours`: The component colours (`componentColours`: `hydrophone`, `vertical`, `inline` and `crossline`, each `#rrggbb`, and `options` with what each does and the command that sets it).
@@ -305,6 +311,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `look at records database` | | Reads what the records database holds (its files, edits, job rows, size and free space) and what removing old records would take, as Edit > File memory... does when it opens; `state`'s `memory` part gives it under `database`. Removing them (`remove old records`) is the user's: refused at every level, and also while a file open now is still being identified. The file keeps its size and reuses the space |
 | `map view` | `mapView` (`centre`: `x`, `y`; `perPixel`: survey units a pixel) | Pans and zooms the map, as you would |
 | `map filters` | `mapFilters` (array of filter names from the command schema, or `[]` to turn them all off) | Replaces the entire enabled set and returns `filters` with the same entries as `state`’s `map.filters`. Omitting the array keeps the current set. Requires keep and saves the selection in `settings.nif` |
+| `map options` | `mapOptions` with optional `spreadTemplate`, `fold`, `colourBy`, `colourSide`, `colourComponent` and `folderShots` | Updates the supplied Map window settings. Requires keep and saves in `settings.nif`. Read them back in the `map` part of `state` |
 | `noise options` | `noiseOptions` (`choice`: `auto`, `time`, `radius` or `steps`; `edgeMs`: fixed time in milliseconds; `radius`: in the offsets' unit) | Updates the global noise exclusion in Project > Settings. Omitted fields keep their values. Time and radius must be positive finite numbers. Requires keep and saves in `settings.nif`. A project's noise overrides continue to take precedence. Read the global values under `map.noiseOptions` in `state` |
 | `map layer` | `mapLayer` (as `state` names it), `shown` | Shows or hides a layer of the map (`shown` defaults to true) |
 | `select points` | `points` (`layer`, `role`, `point`), `pointMode`, `jump`, `zoomMap` | Selects points on the map, and their traces; with `jump`, the main panel also shows the record of the first (as a click on a source does); with `zoomMap`, the map centres on the points and zooms to a few station spacings round them (never farther out than it was). A point of a shot log's layer, or of the shot table's layer when the table has rows, chooses every row of that shot (a shot taken twice has two) and the traces of the file shown that belong to them |
@@ -358,6 +365,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `swap compare` | | Swaps the two slots |
 | `compare display` | `compareShow` (`difference`, `shiftPeak`, `shiftMs` null for none, `matchRms`, `flip`, `fromMs` and `toMs` null for the span of both, `phasePicture`) | What the window draws and how B is aligned. A difference and a correlation need one sample grid; otherwise `compare` says why |
 | `subfolders` | `subfolders` (true when not given) | The Files window's "Include subfolders": true lists the seismic files of the subfolders too (each entry of `state`'s `fileList` has its `folder`, and, for a vibrator signature file, `sweep`: what its header gives (`kind`, `trigger` (a `.vib`'s is the second it began: `triggerIsStart`), `controller` with `controllerFrom` (`file` or `pair`; null and "" for a `.vib` with no `.dat`), `vibrator`, `line`, `station`, `shot`, `sweepId`, `fileNumber`, `samples`, `declared`, `intervalUs`, `lengthS`, `complete`, `pulse`, `pair` (the partner's path), `qc` (`forceAvgPct`, `thdMaxPct`, `limits`), or `problem`: why it cannot be shown); and `fileList` says `signatureFiles` (the Files window's "Signature files" tick, `settings.files.listSignatureFiles`), `pairs`,  `subfolders`, `looked` (files looked at while the scan runs) and `capped` (the tree has more than 20 000 files)); the folder is listed again. For the session only: the choice is not kept in the settings or the project |
+| `follow latest` | `followLatest` (required boolean) | Sets Follow the latest file. Switching it on immediately chooses the newest eligible file in the listing, just as the File menu and Files window do. Requires keep and saves in `settings.nif`. Read it back as `fileList.followLatest` |
 | `treat as` | `treatPath` (a seismic file listed in Files, or open), `treatKind` (`shot`, `continuous`, `sliced` or `automatic`), `treatGrouping` (`none`, `flag`, `component` or `automatic`), `treatSubSort` (`station`, `time` or `automatic`); a field left out stays as it is | What the file is treated as, as a right-click on its Files row sets it: its kind of recording and the order of its traces, `automatic` giving each back to what the file says. At **keep** and **write** it is remembered with the file as the user's choice is; at **change** it is for the session only, and the remembered choice stays. Each seismic entry of `state`'s `fileList` has `treated`: `recording`, `grouping` and `sort` in these words (null while the file is not read, `unknown` when it is known only once the file is opened) `forced`, which of them is set, and `pending`, which of those a listing found in a document of a file that may have other content and no job uses until the file's content is checked |
 | `file aux mark` | `auxFile` (an open file), `auxPosition` (from 1, among a record's auxiliary traces in file order), `auxMarked` (`yes`, `no` or `forget`), `auxShiftMs` (milliseconds, positive later; 0 when not given) | Marks that auxiliary trace position of the file for correlation, with its shift, or makes it explicitly not marked (`no`: over a project's mark), or takes the entry away (`forget`). Only a marked auxiliary trace is correlated; the mark holds for that position in every record of the file. An undoable step of the file's edits, kept with the file at keep and write as the user's mark is; at change for the session only, the user's own marks staying remembered for the file. An open correlated view is asked for again |
 | `project aux mark` | `auxPosition`, `auxMarked` (`yes` or `forget`), `auxShiftMs` | The same mark for every file of the project open: the file's own entry wins, else this, else the trace is not marked. Kept in the project, which must be open and writable. At change it holds for this run only, and the Messages say so. A window edit of a mark that exists only in effect is not written |
@@ -396,6 +404,29 @@ by its place relative to that folder, and it is found on either side:
 | `/workspaces/viewSEG/samples/land/shots.sgy` | `/home/you/src/viewSEG/samples/land/shots.sgy` | `../samples/land/shots.sgy` |
 
 An absolute path is taken as it is. The paths `state` reports are the program's.
+
+### Map options
+
+Omitted fields keep their current values, including fields inside `spreadTemplate` and `fold`.
+
+- `spreadTemplate.shape` is `lines × channels` or `box`. The line and channel counts
+  (`lines` and `channels`) are bounded to 1–1,000 and 1–100,000, respectively. Box half-widths
+  (`inlineHalf` and `crosslineHalf`) use the survey's units, with the default for any supplied
+  value that is zero, negative or non-finite. The template is used when no relation file is loaded.
+- `fold.layer` is `off`, `pre-plot`, `actual` or `difference`. Set `fold.stored` to use the
+  project's stored fold. `fold.along` and `fold.across` are bin sizes in survey units from
+  0.000001 to 1,000,000,000,000, with zero selecting the natural bin size.
+- `fold.offsets` takes ascending offset class edges such as `"0, 1000, 2000"`. An empty string
+  clears them. `fold.sectors` is 2–36 or zero for no sectors. `fold.offsetClass` and
+  `fold.sector` are one-based. Zero uses all offsets or bearings. When both selections are active,
+  the offset class takes precedence.
+- `colourBy` is `off`, `faults` or `mean RMS`. `colourSide` is `receivers` or `sources`.
+  `colourComponent` is `all traces`, `hydrophone`, `vertical`, `inline` or `crossline`.
+  `folderShots` is a boolean.
+
+```json
+{"kind":"map options","mapOptions":{"colourBy":"faults","colourSide":"sources","folderShots":false}}
+```
 
 ## Picks and geometry as numbers
 
@@ -788,6 +819,8 @@ The table says, for each kind, its class and whether it is offered today.
 | `map view` | change | yes |
 | `map back` | change | yes |
 | `map filters` | keep | yes |
+| `map options` | keep | yes |
+| `follow latest` | keep | yes |
 | `noise options` | keep | yes |
 | `headers options` | keep | yes |
 | `shot log options` | keep | yes |
@@ -900,13 +933,13 @@ Turn agent control on for agents you would let do what you can do in the windows
   gives the paths of what is listed and open, the program's folder and working folder
   (your user name is often in them) and the newest messages; `screenshot` gives pictures
   of viewSEG's own window, nothing else on your screen.
-- **It can keep map filters, report options, noise options, Headers options, shot log options and component colours.** At keep or write,
-  `map filters` updates the Map window's enabled filters, `report options` updates the folder,
-  subfolders tick and untold choice in Missing traces or Trace quality, `noise options`
-  updates the global noise exclusion area, `headers options` updates the Headers window's
-  tabs, ticks and columns, `shot log options` the Shot log window's Follow the plot, and
-  `component colours` the four component colours.
-  These changes are saved in `settings.nif`.
+- **It can keep window options.** At keep or write, `map filters` updates the enabled filters,
+  `map options` changes the template, fold, station colouring and folder shots, and
+  `follow latest` sets Follow the latest file. `report options` changes the folder,
+  subfolders tick and untold choice in Missing traces or Trace quality. `noise options`
+  sets the global noise exclusion area, `headers options` changes tabs, ticks and columns,
+  `shot log options` sets Follow the plot in the Shot log window, and `component colours` sets
+  the four component colours. These changes are saved in `settings.nif`.
 - **The map reports the global noise options.** `state` lists their values in `map.noiseOptions`
   and explains the controls in `map.options`, even with no record shown. When no record is
   shown, the map and the agent's reply say the enabled record filters are "not checked".
@@ -926,8 +959,9 @@ Turn agent control on for agents you would let do what you can do in the windows
    only your change: if an
   agent set the gain and you then pick another display mode, the mode is saved and the
   gain stays as you last set it. Saved settings and layouts are restored when viewSEG starts
-  again. A settings export includes the map filters, report options, noise options, Headers options, shot log options and component colours kept by an agent. Messages and
-  the session log still list every command an agent gave. Opening a file writes its index
+  again. A settings export includes the map filters, map options, Follow the latest file,
+  report options, noise options, Headers options, shot log options and component colours kept
+  by an agent. Messages and the session log still list every command an agent gave. Opening a file writes its index
   cache, as when you open it. Display numbers are brought within the controls' ranges.
 - **Its trace edits go by its level.** What an agent kills, reverses (one trace or all of
   them), excludes, filters, shifts, marks as an auxiliary trace, undoes, redoes or clears, on a
