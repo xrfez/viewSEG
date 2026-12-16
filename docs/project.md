@@ -80,16 +80,14 @@ The choices made with the user are listed under [Decisions](#decisions) at the e
 
 ## What a project is on disk
 
-One folder, named by the user, that holds everything. Copying the folder copies the
-project; nothing about it lives anywhere else (the user's recent projects aside).
+A project has a named folder and a local records database. Use Project > Database >
+Backup to include the database when taking the project to another computer.
 
 ```
 Land 2026/                  the project folder: this is what is opened
   project.nif               the project document (NIF text)
   layout.nif                the windows' arrangement and job settings (Files: sort, filter, controller, vibrator; Records: sort; Trace rules: sort; Output: format, name filter and write ticks; Slice: alignment, format, trace order, header choices and file name; Map: a layer's size scale and show tick, named by the file the project holds or `shot table`; the last three in a project only)
-  survey/
-    files/                  copies of the survey files imported (SPS, SEG P1, CSV tables)
-    survey.bin              the survey as imported: what parseSEG read from the copies
+  survey/                   legacy survey files, when present
   cache/                    what can be made again; safe to delete
   vendormaps/               the project's vendor header maps (*.nif), with a note and the guide to writing one
   shotlogs/                 copies an earlier version kept; neither read nor written
@@ -120,8 +118,8 @@ Land 2026/                  the project folder: this is what is opened
   project explicitly. (Double-clicking a project in the
   desktop's file manager needs a file association, which needs an extension of its own,
   such as `.viewseg`, and there is none.)
-- **`project.nif`** says what the project is: its name, its data folders, its survey files
-  with their originals, the import's options and units, what `survey.bin` holds, the
+- **`project.nif`** describes the project. It has its name, data folders, survey import
+  options and units, and the
   project's filters, display presets, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: a project with an id keeps them in its records database (below), and a writable project with no id keeps them for this session only. An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
   moved during a deployment is a new receiver position from a time on,
   not written into the seismic file or the survey file. While a file is open that
@@ -151,49 +149,29 @@ and source count, RMS sum and count, field error, fold bin, owned link and reach
 and sets the counts unstarted. A commit read at an older generation is rejected and writes
 nothing. A clear can also set the project to count shot files or receiver files; a failure
 in that change rolls the clear back whole. Survey stations, the shot table and the preplots
-stay. The two preplot tables, `preplot_receiver` and `preplot_source`, hold SPS point
-records. Import survey and Update survey merge the stations in each accepted receiver
-or source file. A station is identified by its line, point and index. Numeric spellings
-such as `1001` and `1001.0` identify the same line, and named lines use their trimmed
-text. An incoming station replaces its previous set of codes. If the same code appears
-twice at that station in one file, the first record is stored and conflicting positions
-are reported. A reference to `survey_file` identifies the copy that supplied a point.
-Creating a project from the current map keeps its survey files for the map.
-Import the survey in the new project to fill its database tables.
-Opening a project restores its survey for the map and leaves its database rows as saved.
-A new or missing database starts with empty tables. Import the files again to fill them.
-Update merges the changed files only. Stations a file omits stay in the database.
-A header-only file supplies no stations to merge. The two kinds merge independently.
-SEG P1 leaves both preplots in place.
-An SPS, SEG P1 or CSV import keeps the accepted copies of omitted SPS kinds and CSV roles.
-A SEG P1 file supplies sources: imported before or after an R file it leaves the R copy kept,
-and of an S file and a SEG P1 file the one imported later supplies the sources.
-Importing a file again replaces the project's earlier copy of it, whatever kinds that copy
-kept, and a copy imported from the project's own `survey/files` is kept as its bytes tell.
-For example, importing one SPS file containing S and X keeps the project's separate R copy.
-Importing S later replaces only the S records. The project keeps the earlier mixed file for
-its X records and records the accepted kinds in `project.nif`. Update refreshes those kinds
-from the original, and rebuilding `survey.bin` uses the same selection.
-A survey file is kept as SEG P1 or SPS as its bytes tell when it is imported, or taken up
-again after an interrupted import, whatever its name (a P1 file named `.s` is kept as P1) and
-whatever an earlier read of the same path put on the map; `project.nif` records that kind.
-Opening the project and Update read the copy as that kind; an updated original whose bytes
-are the other kind is refused with a message naming both kinds. Rebuilding `survey.bin` reads
-each copy as the kind its bytes tell now. If a file holds no recognised survey record, Update
-or a rebuild stops before replacing any copy or the store. Messages names the file. For
-example, if a P1 original has been cut short and contains only its header, the project keeps
-the previous survey.
+stay. The preplot tables, `preplot_receiver` and `preplot_source`, hold SPS point records.
+Import survey merges receiver and source stations independently. A station is identified
+by its line, point and index. Numeric spellings such as `1001` and `1001.0` identify the
+same line. Named lines use their trimmed text. An incoming station supplies its whole set
+of codes. For a code repeated at the same station in one file, the first record is held.
+The import reports disagreements in easting, northing or elevation. Each point links to
+the `survey_file` row for its original.
+
+A header-only receiver file keeps its own provenance. Stations omitted by a later file
+stay in the survey. The later of an SPS source file and SEG P1 supplies the sources when
+their formats differ. An X file replaces the X template as a whole. Its generated O
+follows it, and the import may supply an explicit O file alongside it.
+
+Opening a project rebuilds its map and match geometry from the database. An empty
+database has an empty survey. Bring a database backup or import the originals again
+when moving a project to another computer.
+
 Import survey, Update survey, Clear survey and opening a survey file on the map share
-one active operation. One Open can name
-several survey files. A second
-request is refused with “Survey work is running: try again when it ends”, as is each of
-them while Project > Database > Import runs. Close project,
-quitting and switching projects wait for the running operation to finish, including its
-copies and database writes.
-If a station repeats, the project keeps its first position and reports the original
-station row numbers of conflicting positions. CSV receiver stations supply receiver
-results. A receiver CSV containing only its header clears the receiver results.
-A session-only join leaves the project tables as they were.
+one active operation. An Open can name several files. A second request is refused with
+“Survey work is running: try again when it ends”. These requests are also refused
+during Project > Database > Import. Close project, quit and project switching wait for
+active survey work. A map-only load or a session-only join leaves the project tables as
+they were.
 The same refresh runs with no seismic file open.
 X and O relation geometry stays in memory. When sources share an X record number,
 a shot's template is resolved at its own source line, point and applicable index.
@@ -317,8 +295,8 @@ A project made by an earlier version may have a `files/` folder, which is neithe
 closing, quitting and jobs do not write a records file in the project folder. Project >
 Database > Backup, when the user asks, writes a copy there as `records.vsdb`. A cancel
 before that copy is in place leaves the earlier one. Nothing else writes that copy.
-- **`survey/files/`** holds copies of the survey files imported, so a project handed over
-  carries its survey. Each copy keeps its original's path and identity (below).
+- **`survey/`** may contain legacy copies and a binary survey from an older version.
+  The folder stays on disk. The current survey lives in the project's records database.
 - **`shotlogs/`** is where an earlier version kept copies of imported shot logs. This
   version neither reads nor writes it. The shot log lives in the project's database only.
   A `(shotLogs ...)` node an earlier document wrote is not read; it is kept and written
@@ -340,8 +318,6 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   log imported again takes it over its own columns. Absent is the default layout; a
   second `layout` is said and the first counts; a field inside it that this version does
   not know is kept and written back. A layout set by an agent below keep lasts the run.
-- **`survey/survey.bin`** is what parseSEG read from the copies, in a compact binary form
-  (below). Opening the project reads it instead of the survey files.
 - **`cache/`** holds only what the program can make again from the data.
 - The project document also holds the job's vibrator QC profile (`vibProfile`), when one
   was taken from a Vibrator window: the six limits, the statistics window, the harmonics,
@@ -441,11 +417,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   keeps the copy and falls back to the specification for that file. SEG P1 and CSV
   files use their own readers and keep no SPS choices.
 
-  Import survey and `join geometry` use the SPS choices recorded with each copy
-  when the request supplies no choices for its original or copy.
-  Update and a rebuild of `survey.bin` use the SPS choices recorded with each copy.
-  An interrupted import resumes with the choices in `importing`. Opening an intact
-  store restores its records directly.
+  Import survey and `join geometry` use the SPS choices held for each original
+  when the request supplies no choices. Update uses the same saved choices.
+  Opening the project restores the survey from its records database.
 
   `crs` is the project's coordinate reference system: its code, a snapshot of its definition
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)
@@ -583,141 +557,36 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 - **Robust to a crash mid-write.** The document, the project's layout and the file
   documents are written by the disk thread (`core/diskio`) as the settings are: a second
   after a change and at the quit, to a temporary file that is flushed and then renamed
-  over it. Copies of survey files and `survey.bin` are written beside their final names
-  and renamed only when whole; `survey.bin` ends with its own hash, so one that does not
-  match is never used.
+  over it. The records database publishes the held survey in a single transaction.
 - **A document that cannot be read** is never moved aside or written over: the project is
   not opened, and the log says why.
 
-### The survey as imported (`survey.bin`)
+### The held survey
 
-The survey files can be large (an R file of 200 000 stations, an S file of two million,
-relation files of tens of millions of records), and reading them is the slow part of an
-import. The project copies only files the import read successfully. A read failure
-names the file and gives the reason. Its old layer leaves the map when the import ends.
-Once the project has finished copying the readable files and restored the map, Messages
-and the import report say what remains of each unread file, also when that restore
-fails. A copy can retain just
-some kinds of records. For example, if another file supplies sources, the report counts
-only the receivers left on the map from a combined source and receiver file. If nothing
-remains, the report says so. The next match names the copies it uses.
-Cancelling a later import leaves that information in place. If copying fails,
-Messages and the import report give the reason and the map returns to the survey already
-stored. When the project held no survey before, the map shows none, the project's survey
-is marked failed and the report says to import the survey again.
-Files of other kinds already kept by the project stay in place. A read failure is said
-even when another file then stops the import (a file whose headers name no datum).
-While a seismic file is open, each survey file is placed into the project's coordinate
-system as a file loaded on the map is (a file the project keeps, from the choice kept
-on its copy), before its points are matched, so the map, the
-match and a later reopen agree; a latitude and longitude file whose headers name no
-datum is refused in the map load's words unless the user chose its system. Every such
-file of the import is named in the Files window, with Choose system...; OK loads them
-on the map, and the user imports the survey again to match them. Then, on
-the background lane, its files are copied into `survey/files/` and read once more into
-`survey.bin` (`core/surveystore`). Every later use reads `survey.bin`, never the
-text. A reopened survey is placed into the project's coordinate system as a file loaded
-on the map is, from a system the user chose for that file (kept with its copy) or, when they
-chose none, from what the file says. Once that survey file is loaded, a change or a clearing
-of the system chosen for it is refused and changes nothing, as is an answer that arrives
-after the file is loaded. When the survey can be cleared, the log says "The coordinate
-system of <file> cannot be changed while the survey is loaded: clear the survey (Project >
-Clear survey), choose the system, then load the survey files again." When it cannot, that
-sentence names the reason clear would give. File > Open of a survey
-file the project keeps is placed the same way.
-With a seismic file open, the **Import survey** report lists every station flagged during
-coordinate transformation, with its coordinates as read from the survey file, including the
-original angular units of SEG P1. A map-only import uses a short coordinate summary. Short
-summaries identify stations by line and point, including numeric SPS stations. An agent reads
-the report's station rows as [flagged stations](agent-control.md#flagged-stations-from-import-survey).
-The project still opens with the survey files that could be placed. Jobs shows the survey
-restore as failed and gives the placement errors for the files left out. With no project
-system, a latitude/longitude file is drawn at its degree values, as a map-only load of
-that file is.
+Each SPS or SEG P1 original is read in order by a background job. The project holds
+its path, identity and hash, headers, and the choices for reading and placing its
+records. SPS points retain their original station fields, coordinates, codes and
+order within the supplying file. X, O and SEG P1 records are stored in packed parts,
+each with a hash that is checked when read.
 
-- the map's survey layers (one per SPS or P1 file, made on a worker as when a survey file
-  is loaded);
-- the geometry the joins use (`SurveyGeometry`, made from the stored records through
-  parseSEG's `addSps`, `addP1` and the viewer's `addCsv`, with the project's options);
-- the joins of every file opened.
+A single database transaction merges the points, replaces the relation parts,
+publishes the new files and updates the derived receiver and template rows. File
+provenance leaves the held set when its last record is replaced. The map and open
+file matches use geometry rebuilt from the committed records. The import then
+reports how many points were added, updated or kept, unread and repeated records,
+and the files that left the survey. A read refusal leaves the previous held survey
+in place. Jobs and Messages show the reason.
 
-What is kept is what the files say, not what the options made of them: line and point
-fields as text beside their numbers, so the line names and trailing digits can change
-without a new read. The format (1): a 16-byte magic and the format number, then blocks
-(a kind, a count and a size before each payload): a file's block (its copy, its kinds, its
-size and time, and the domain its X records belong to), its SPS header records, its point
-records and relation records in parts of at most 65 536, a P1 file's header text and, before
-each logical file's shotpoints, the records' longitude and latitude, a CSV table's text; an
-end block, then
-an XXH64 hash of every byte before it. The whole file's hash is checked before anything
-in it is used.
+Each file's stored coordinates are placed in the project's coordinate system when
+its layer and match geometry are built. Placement uses the system chosen for that
+original or the system in its held headers. A latitude and longitude file with no
+datum needs a source system when a project system is set. With no project system,
+its map positions are drawn in degrees.
 
-**A `survey.bin` that cannot be used** (damaged, cut short, of a newer format, or written by an
-older build that recorded a file as one kind and its bytes as the other) can be rebuilt
-from the survey copies in a writable project. The rebuild keeps each copy as the kind its
-bytes tell; when a copy cannot be read, the survey is not opened and Messages names the file. If Open finds the store is missing or has the
-wrong size, it starts the rebuild directly. If a running restore job rejects the store,
-Messages explains the rebuild and Jobs shows the failed restore and its reason. The rebuilt
-store is written to a temporary file that is flushed and synced to the disk before it is
-renamed, so a full disk or a power loss never leaves a cut-short `survey.bin` in place.
-
-Jobs shows the reason when survey Import, Update, restore, project Open, or database Backup
-or Import fails. The row shows the first line, and hovering over the job title shows the
-full reason. Messages shows the project's error once.
-
-**While the survey is being copied in.** The import's files (their originals), options
-and units are written to `project.nif` at once, as `(importing ...)`, and Messages says
-the survey is being copied into the project. If Import or Update hits a copy error,
-its Jobs entry ends as failed with the reason. Close project, quitting and switching
-projects wait for the copy to finish. The next open can take up an interrupted copy for
-the map.
-The entry records each original's
-size, modified time and first-and-last-64-KiB hash when the copy begins; the resume takes
-only a file of that identity at the recorded path (never one found beside the project or by
-its name), and only when that path is inside the project folder or one of its data folders
-(the paths resolved, links followed): a project handed over may name any path, and no other
-file is copied into the project without the user's say. A file already in `survey/files`
-that is one of the project's copies, of its recorded identity, is taken as it is. Anything
-else (an original changed or gone, an entry without an identity, a path elsewhere) is
-not copied: Messages says the import was interrupted and its files are not as they were,
-the survey is to be imported again (for a path elsewhere, Messages says it is not in the
-project or its data folders), and the entry is cleared. The copies are written to
-temporary files and put in place only once `survey.bin` is written, so a failed or
-abandoned copy leaves none. The `(importing ...)` entry goes
-when the copy is whole (or when it failed: the user then imports the survey again).
-
-**When an original changes.** After the open, the program looks at each survey file's original
-(on a job of its own: a share may not answer): its size, modification time and quick hash (the size
-and an XXH64 hash of its first and last 64 KiB). One that changed (an S file that grew
-with the day's shots) is said in the log, and the Project window comes forward with
-**Update from the original**: never updated without asking. Until then the project uses
-its copy. The update copies the changed originals in again, writes `survey.bin` again and
-puts the new survey on the map. The open files are matched to it again. The program checks the
-original's identity before and after copying. If it changes during the copy, the program
-tries once more and then reports a refusal. A refusal or cancellation during temporary copy
-preparation leaves the accepted copies, project document and store in place.
-During publication, the program writes `survey.bin`, moves each old copy aside and moves the
-new copy into place. A crash, refused move or failed rollback can leave a mix of old and new
-copies, and the store can already contain the new survey.
-After taking the project lock at open, and before keeping or updating a survey, viewSEG
-removes abandoned files with its job-number names. In `survey/files` these are
-`<copy>.<job>.old` and `<copy>.<job>.tmp`. In `survey` the name is `survey.bin.<job>.tmp`.
-The cleanup keeps recorded copies and known survey inputs, skips links, and leaves the
-published survey as it stands. Failed removals are reported in Messages and work continues.
-Updating X drops its previous generated O and the counts from that O. New counts arrive after
-the replacement O is accepted.
-Replacing the X or O records re-judges nothing already counted (D438): the stored counts,
-expectations, RMS and fold keep their values, and only the errors beside them grow, by a
-call lost and by a call gained (calls A,B replaced by B,C lose one and gain one, and each
-charges the fold's error). Only
-the side the project counts by is charged (X for shot gathers, O for receiver gathers), once
-per set of records: the same records restored, or older ones arriving again, charge nothing,
-and the first records of a side are taken as they are. When the old records are not in
-memory (the project was reopened), every counted row is charged for its plan. Files added
-afterwards count against the records then in force.
-Update is available once the current copy has finished. An original that
-is gone is no problem: the copy stands for it, and the Project window says the original
-was not found.
+**When an original changes.** After open, a separate background job checks the
+originals. The Project window offers **Update from the original** for a changed
+file. Update merges its stations. An original can be moved or deleted and its held
+records still supply the map and matches.
 
 ## What identifies a file
 
@@ -761,8 +630,8 @@ second.
 | | v1 | Later |
 |---|---|---|
 | Data folders (relative, re-pointable) | yes | a folder followed as files arrive |
-| The survey: copies of its files, their originals, the options, units, header notes | yes | several surveys (preplot and as shot) |
-| The survey as imported (`survey.bin`); the originals checked, Update from the original | yes | |
+| The survey: held points, relations, file provenance, options and units | yes | several surveys (preplot and as shot) |
+| Original survey files checked for changes and offered for Update | yes | |
 | Every file opened is matched to the project's survey, no window, no survey file read | yes | |
 | Kills, reversals, "reverse all" (the store's home) | yes | |
 | The plot's filters | yes | named filter presets |
@@ -790,7 +659,7 @@ survey is ready is matched once it is.
 
 **Clear survey** (Project > Clear survey, the Import survey window, this window's Survey part) removes the
 project's survey: its document entries, and on a background job its `survey/` folder (the
-copies and `survey.bin`). The originals the copies were made from are never touched. A
+held records in its database). Survey originals stay on disk. A
 project must be writable to keep a survey. Clear is available once the
 current survey operation finishes. Closing the project after Clear waits for both the
 folder removal and the table clear.
@@ -844,7 +713,7 @@ after the chooser closes, the reason appears in **Messages** for the current pro
 If a job stops, the chooser shows why and leaves out counts that have yet to arrive.
 The chooser lists the missing grids reported by the project's kept survey files. Importing,
 updating from the originals or reopening the project refreshes the list. The project publishes
-the new list after the survey copy succeeds. If the copy fails, the list still describes the
+the new list after the survey import succeeds. If the import fails, the list still describes the
 previously kept survey. An import that keeps an omitted file also keeps its grid report.
 Re-importing with a seismic file open uses that join's reports for the
 files the project keeps, including when the join can use a grid you just installed. A later
@@ -978,7 +847,7 @@ the first line of the system's reason. Start viewSEG again after resolving the e
 
 Opening a project reads its document, takes its lock, checks its data folders and survey
 originals, lists the folder remembered under a found data folder using either separator, or
-the first available data folder, restores the survey from `survey.bin`, and
+the first available data folder, restores the survey from its records database, and
 loads the saved window arrangement. Disk reads run on jobs. Changes are saved as they happen.
 
 **The default project.** The folder `default` lives in the settings folder (beside the program
@@ -1054,15 +923,14 @@ with progress and a cancel), so an original on a share that does not answer, or 
 touched and large, holds up nothing: not the open, and not the hash of any data file
 ("edits being checked"). An original found changed by a read of every byte is not read
 again until its time moves: the time it was found changed at is kept in `project.nif`. When one's time moved but every byte is its copy's,
-the new time is recorded in `project.nif`, so the next open does not read it again; copying the survey in, writing `survey.bin` and making the
-survey from it are jobs on the background lane (`keepSurveyWork`, `updateSurveyWork`,
-`restoreWork`: `survey.bin` can be large, so its job writes it, not the disk thread,
-which must stay free for the settings and the log). These three are exclusive on the project's survey folder, so two never run at once, and each names its temporary files for its own job; copying and hashing a file have places for a cancel. The disk thread writes the project
+the new time is recorded in `project.nif`. Import and restore run on the background
+lane. They share the project's records database queue. The disk thread writes the project
 document and its layout, and appends this run's messages to its file in Logs/. A project on a drive that does not answer
 holds only its own jobs.
 
 The modules: `core/project` (the types and rules: parts, paths, re-pointing),
-`core/projectnif` (the document, the owner note), `core/surveystore` (`survey.bin`),
+`core/projectnif` (the document and owner note), `core/projectjobs/surveyimport` and
+`core/projectjobs/surveyrestore` (the held survey),
 `core/projectjobs` (the jobs above), `ui/imgui/projectwindow` (the Project and New
 project windows). `core/state` holds the project open (`AppState.project`), its commands,
 and the hooks: the store's home, the layout's file, the presets' and filters' home, and
@@ -1071,10 +939,9 @@ each opened file queued to be matched (`followProject`).
 ## Agent control
 
 - **`state` part `project`:** `open`; the project's path and name, its data folders (each `found`, `missing`, `looking` or `notAnswering`, and where it was
-  found), its survey (the copies with their originals' state: `asCopied`, `changed`,
+  found), its survey (held files with their originals' state: `asCopied`, `changed`,
   `notFound`; the state: `none`, `loading`, `loaded`, `keeping`, `failed`; the options and
-  units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s
-  size; `restoreMs`, `updateOffered`, and `missingGrids` with each grid's `name` and download `url`),
+  units; sources, receivers, relations (X records) and receiverRelations (O records); `restoreMs`, `updateOffered`, and `missingGrids` with each grid's `name` and download `url`),
   and whether it holds its own presets and filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
   `dataFolders`, `useSurvey` (accepted for compatibility; the survey starts empty after the
@@ -1125,10 +992,8 @@ Each choice the draft left open, with the user's answer (2026-11-15).
 7. **Every file opened in a project is matched to its survey**, without the window.
    Confirmed.
 8. **A survey original that changed is said and offered (Update from the original),
-   never taken unasked;** one that is gone is replaced by the copy. Changed by the user:
-   the draft read a changed file again by itself.
-9. **The survey files are copied into the project.** Changed by the user: the draft kept
-   only `survey.bin`.
+   never taken unasked.** Its held records remain available if the original is gone.
+9. **The survey records live in the project's database.**
 10. **One survey per project** in v1. Confirmed.
 11. **Edits on a file outside the project's data folders go into the project too.**
     Confirmed.

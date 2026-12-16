@@ -92,13 +92,11 @@ envelope and others.
 
 ![Spectrum and spectrogram of a trace carrying 60 Hz noise](docs/images/spectrum.png)
 
-**Keep a job in a project.** A project is always open, and holds the survey and the job's
-settings in one folder. Edits, SPS preplot points, the shot table and job counts are in a
-database on your computer: [Backup](docs/user/QUICKSTART.md#database-backup-and-import) copies it into the
-project folder, so it can travel with the job, and Import loads it on another computer. See
-[projects](docs/project.md) for locating moved data folders across Linux and Windows, how updates
-reuse survey files' reading options and how to maintain the database, and
-[architecture](docs/architecture.md#the-programs-own-files) for the database layout.
+**Keep a job in a project.** A project is always open. Its settings live in the project
+folder and its survey, edits, shot table and job counts live in its local records database.
+[Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project
+folder for travel. See [Projects](docs/project.md) for locating moved data folders across
+Linux and Windows, importing surveys with saved reading options and maintaining the database.
 
 **Personal settings.** [Files and Map choices](docs/user/QUICKSTART.md#what-viewseg-remembers)
 and saved [Seismic display choices](docs/plot-window.md) override site defaults even when

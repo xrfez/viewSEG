@@ -1071,21 +1071,11 @@ door builds it once and passes it to the job that reads the file: a map load (Fi
 Open, a drop, Browse and the Load button, an agent's load), an import (its files as a
 `SurveyRequest`, in selection order), the project's copy, update and resumed copy (its
 files and its copies), the spreads' reread and the O file made from X records.
-A join can supply choices for each file. The project keeps those choices with the
-SPS copy and with the original while the import is in progress. Update and a rebuild
-read with the copy's choices, and a resumed import takes them from its note. An
-ordinary load uses the standard columns, the record letter in column one and no fixed
-header count. The kind differs by stage: a map load and an import's read tell
-it from the file's first bytes; the keep (an import, a resumed copy, the store made again)
-tells each file's kind from its first bytes when it copies or reuses it and records it
-(`SurveyCopy.kind`); an update reads the copy as that recorded kind, and `writeStore` refuses
-a copy whose first bytes tell the other kind or that holds no recognised survey records. A
-restore refuses a store that records a file as one kind and its bytes as the other (written
-by an older build), so the store is made again from the copies. The O file's header and picked H records are read as SPS. A job
-names the kind and its stage (`forMap`, `forCopy`, `forHead`), which sets only
-what is kept: a map, join or O file header omits raw records and numeric names, a join
-reusing mapped relations reads its header without raw records, and a project copy keeps
-names and skips binary lines. Both chunk readers (the parse threads of a map load or
+A join can supply choices for each file. Project import keeps the choices and provenance
+with its held records. An import can use those choices for the same original. A job names
+the file format and its read description, which sets whether to keep raw text and numeric
+station names. Project import retains the names needed to reconstruct the held records.
+Both chunk readers (the parse threads of a map load or
 import, and the project copy's) take the description and give its header rows to the
 first chunk alone. `core/surveyread.readSurvey` decodes the text of an SPS chunk or a
 whole SEG P1 file and returns the records with parseSEG's diagnostics; the H records a
@@ -1254,50 +1244,19 @@ joined with its survey (below). Code outside `core/survey` indexes the survey's 
 accessor makes ARC copy the whole seq first, every layer (a hundred megabytes for a
 million points), each time.
 
-**The survey import** (`core/join`, `ckJoin`, Project > Import survey; `ui/imgui/joindialog`,
-the "Import survey" window). The user imports a survey; the code keeps parseSEG's word for
-what it does, a join. Import reads every SPS and P1 file it uses, including
-one already on the map, and builds its layer from those records. With a seismic file open
-the join posts each layer as soon as its file is read (a relation layer with the plan).
+**The survey import** (`ckJoin`, Project > Import survey, `ui/imgui/joindialog`).
+`core/projectjobs/surveyimport` reads the selected originals on a worker.
+The parser's point records supply their codes, names and as-read coordinates. Whole
+relation replacements and SEG P1 records are staged in packed parts. The records
+thread commits the held survey and derived template results together. It then supplies
+the survey to `readHeldSurvey`, the reader also used at project reopen. The worker
+posts the completed layers and matching geometry together. `takeRestored` publishes
+that result and logs the import totals. A seismic file can then be matched to the held
+geometry by `planWork`.
 
-An ordinary map load or a rematch after reopening a seismic file can reuse a layer
-when the folder list still agrees on size and modification time and the line names
-and placement agree (`currentLayer`). A rematch still reads point files to match the
-traces. For a compatible relation layer it reads the headers and uses the layer's
-records in place (`joinReadWork`'s `reuse`, kept alive in `Joining.reused`).
-
-The import ends, and its report and log line are made
-(`finishImport`: the points on the map, then the join's words), when the join is done.
-With no file open (`joinFile` none) it is loads alone, as File > Open loads the files
-(`submitSurveyLoad` with the import's options, `Joining.loads`, `joMapOnly`).
-A read failure names the file and reason and excludes the file from the import
-(`omitUnread`). Unless cancelled, the import removes its older layer (`dropLeftOut`)
-and saves the unread paths in `SurveyState.unread`. For an import with unread files,
-`showKeptCopies` requests layers from the existing restore after the keep, or restores
-the current store if there is nothing to copy. A failed keep (`keepFailed`) adds its
-failure to the import's report, removes the unsaved layers and restores the previous
-store (`recoverImport`); with no store before, it asks for the survey to be imported
-again, unless the failure already ends with that advice. The restore does not refill
-the position tables on that path. With no store and no keep, including outside a
-project, the import itself settles the display.
-After the layers arrive, `takeRestored` calls `reportUnread`; a restore that fails, and
-a remake of the store whose keep fails (`keepFailed`), call it too, so no unread path is
-left for a later restore to report. It matches each unread
-path against the final copies by the keep's rule (`copyOf`) and adds the restored
-layer's counts or the absence of a layer to Messages and the direct import's report.
-The next match names the copies it uses (`SurveyState.keptShown`). Cancelling an
-import preserves that list. A load during an import skips the warning about losing other
-record kinds only when the project keeps a copy of the replaced file (`copyOf`): the
-copy may supply that kind.
-If no file can be read the import
-fails. With a seismic file open, the worker discards any partial geometry and starts
-again with the remaining files, including when the last one fails; it posts each file it
-leaves out when its read fails (`mkUnreadSurvey`, `takeUnread`), so that a placement
-refused later in the same job still ends with that failure said and applied. A layer
-that leaves the map takes its points out of the selection (`relink`,
-`Selection.forgetGoneLayers`).
-Cancelling the join leaves the map as it was. Failing the whole join restores the layers it replaced
-(`droppedLoads` discards late posts). A CSV table is joined, not drawn: it has no layer yet.
+Map loads still produce their own layer without a database write. Session-only joins
+use the direct load and match path. Compatible relation layers can be reused there
+(`joinReadWork` and `Joining.reused`), and the join works on trace keys in memory.
 Survey files (SPS S, R and X with parseSEG's `addSps`, SEG P1 with `addP1`, CSV tables of
 stations with `addCsv`) are joined to an open file's trace keys in memory: the file is
 never changed, and a file opened again is as it is on disk. Two jobs, so that the plot
@@ -1802,14 +1761,13 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   names its inline and crossline numbers, so the map reads the stored fold on its own
   pre-plot grid; a later commit bins only on that stored grid. Clear leaves the grid.
   The tables `preplot_receiver` and `preplot_source` hold SPS point records keyed by
-  canonical line, canonical point, index and code. After Import survey and Update survey
-  accept copies, the restore worker reads `survey.bin` and supplies SPS points in file
-  order, skipping superseded files. The worker passes the input station fields and its
-  placed coordinates. Each record keeps its input ordinal and links to `survey_file`.
+  canonical line, canonical point, index and code. Each record keeps the input
+  station fields, coordinates and ordinal and links to `survey_file`. At import those
+  fields come from the parser. At restore the worker places them in the project system.
   The schema also provides `survey_header` and `survey_part`. The packed store
   (`core/records/surveyparts`) stages X and O relations and SEG P1 records in parts of at most
   65,536 records. Each part has an XXH64 of its kind, record count and payload. A read
-  returns one held part and names the file and part if the hash fails. The loose store uses the same record codec.
+  returns one held part and names the file and part if the hash fails.
   The store thread stages and reads one part per bulk request, and clears parts as a bulk
   request that removes one part a turn, so an interactive request waits for one part at most. Opening a writable project
   database sweeps the files still incoming and their parts and headers. A survey write can
@@ -1819,9 +1777,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   as saved. A new database starts with empty project tables.
   One survey operation is active at a time. Import survey, Update survey, Clear survey and
   opening a survey file on the map share the same admission check (`surveyRefused`), which
-  also refuses them while a records-database Import runs. A copy hands its result to
-  the restore worker, then the database write completes the operation. Close, quit and project
-  switch wait for active survey work without a deadline.
+  also refuses them while a records-database Import runs. Close, quit and project
+  switch wait for active survey work. One database transaction publishes the import
+  before the worker builds the map layers.
   Each fill merges its R and S points independently in the same transaction as its
   file rows, receiver results and template counts. For each station named by a file, the
   merge replaces its set of codes and keeps the first record of each code. It stages the
@@ -1969,33 +1927,20 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   `core/projectjobs`, `ui/imgui/projectwindow`). `core/projectjobs/jobpost.nim` holds
   the posting and path helpers the project jobs share (`post`, `writeWhole`, `realPath`,
   `postResult`). `core/projectjobs` calls them and does not pass their names on.
-  `core/projectjobs/surveycopies.nim` copies survey files in, writes `survey.bin`
-  from the copies, clears them, and sweeps leftover temporaries. `core/projectjobs`
-  passes on `clearSurveyWork`, `ownCopy`, `keepSurveyWork` and `updateSurveyWork`,
-  and calls `sweepTemporaries` without passing that name on.
-  `core/projectjobs/dbtransfer.nim` holds the records database backup and import
-  jobs. `core/projectjobs` passes on both jobs and the import protocol names.
-  `core/projectjobs/surveyrestore.nim` restores survey layers and join geometry
-  from the survey store and plans joins for files opened in the project.
-  `core/projectjobs` passes on `restoreWork` and `planWork`.
+  `core/projectjobs/dbtransfer.nim` holds the records database Backup and Import jobs.
+  `core/projectjobs/surveyimport.nim` reads the originals and submits the database
+  publication. `core/projectjobs/surveyrestore.nim` rebuilds survey layers and join
+  geometry from the database and plans joins for files opened in the project.
   A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
   An explicit project open or a user's project drop runs `inspectProjectWork` on the
   interactive lane before requesting a restart. A single drop is classified on a background
   job before it can replace the Files listing. The new copy opens and locks the project.
-  A project holds the document
-  (versioned; every path kept relative to the project folder and absolute; a missing data
-  folder re-pointed with `ckProjectFolder`), copies of the survey files imported (`survey/files/`,
-  each with its original's path, size, time and quick hash) and the survey as imported
-   (`survey/survey.bin`, what parseSEG read from the copies, hashed whole), the windows'
-   arrangement and the windows' job settings (`layout.nif`), and `cache/`. Data folders
-   are never written to. `AppState`
-  keeps the project open (`project`): its jobs (`openProjectWork` on the interactive lane;
-  `keepSurveyWork`, `updateSurveyWork` and `restoreWork` on the background lane, posting
-  `mkProject`), the geometry made from `survey.bin`, and a queue of the files opened,
-  each matched to that geometry by `planWork` and the import's own join step, without a
-  survey file read (`followProject`, after every command and drained inbox). The user's
-  import with a project open is kept in it when it ends (`keepImport`). While a project is
+  A project has a versioned document, a window arrangement and job settings
+  (`layout.nif`), and a cache. Its records database holds the survey. Data folders
+  stay untouched. `AppState` keeps the project open, tracks its jobs and survey
+  geometry, and queues opened files to be matched to that geometry by `planWork`
+  (`followProject`, after each command and drained inbox). While a project is
   open the display presets and the plot's filters a window changes go to the project,
    not the settings, and `saveArrangement` writes the project's `layout.nif` (the
    arrangement and the windows' job settings); closing it
@@ -2010,7 +1955,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   window is fullscreen (the screen's top-left corner). A quit asked by the frame that records the
   new start wins: the program ends. A state without the frontend (the core's tests) changes the project in
   place. The document is written by the disk thread
-  as the settings are; `survey.bin` by its job, renamed only when whole. One program at a
+  as the settings are. One program at a
   time writes a project: the first holds `.lock` (`fs.lockFile`) and names itself in
   `owner.nif`; a second does not open it (the log and the status line say why).
   **Earlier outputs** (with a project or without): the lookup of an opened file gives
