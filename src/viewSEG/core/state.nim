@@ -134,7 +134,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       tiles, traceids, tracerules,
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
-  vendormaps, vibjudge, vibprofile, watch, windowbook, zoom
+  vendormaps, vibprofile, watch, windowbook, zoom
 import records/[jobcountread, jobqueries, schema, storeprotocol, storethread, travelnames]
 import records/queries except JoinOutcome
 from writeest import sizeWords
@@ -301,6 +301,7 @@ export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, cle
 # module `stationmoves`, which `export` would pass on whole.
 export readSurvey.stationMoves
 export readPanels.shownBreaks
+export readPanels.shownBreaksKept
 export SlowPer64, SlowChunkTraces
 export checkedOpen, defaultProjectDir, leaveRefusal, memoryList, namePatternCap, noNamePattern,
   noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf, ownPositionReads,
@@ -355,7 +356,8 @@ export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFi
     flowFiles.indexCache, flowFiles.adoptDerived, flowFiles.watchRecording
 
 from flows/mapqc import endBreaksWork, followBreakFilters, followFirstBreaks, keepBreaks,
-  takeFirstBreaks
+  takeFirstBreaks, withoutSignatureFilters
+export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits
 
 import std/importutils
 
@@ -6063,50 +6065,8 @@ proc shotCallSource(state: AppState): ShotCallSource =
     join: state.qualityJoin)
 
 
-func shownBreaksKept*(state: AppState; k: int): bool =
-  ## Whether what `shownBreaks` gives record panel `panels[k]` is kept made (`breakViews`), so
-  ## that drawing it on every frame does not apply the rule again.
-  let (bi, v) = state.viewOfPanel(k)
-  if bi < 0: return false
-  for c in state.breakViews:
-    if c.sameView(v): return true
-
-type
-  TemplateView* = object
-    ## What the "Only traces in the template" button of a plot says.
-    available*: bool    ## a relation file (or a generated template) is there to check against
-    on*: bool           ## the plot's filter asks for it
-    known*: bool
-      ## the record's template was found, and which of its traces it lists (`shown`, `total`)
-    waiting*: bool      ## on, and the record's check has not ended
-    shown*, total*: int ## seismic traces the template lists, and seismic traces in the record
-
-func templateView*(state: AppState; k: int): TemplateView =
-  ## The template of the record plot `panels[k]` shows: whether there is a relation file for
-  ## it, whether the plot asks for the template's traces only, and, once the record is
-  ## checked, how many of its seismic traces the template lists.
-  if k < 0 or k >= state.panels.len or state.panels[k].layers.len == 0: return
-  if state.shownFile(k) < 0: return
-  result.available = state.templateAvailable(k)
-  result.on = state.panels[k].layers[0].filter.templateOnly
-  let (known, unlisted, total) = state.templateTraces(k)
-  result.known = known
-  result.total = total
-  result.shown = total - unlisted.len
-  result.waiting = result.on and not known and
-    (state.recordQc.job != NoJob or state.panels[k].templateWait)
-
-
-func breakOffsetUnit*(state: AppState; k: int): SurveyUnit =
-  ## `breakOffsetUnit` of the result the panel shows now.
-  state.breakOffsetUnit(k, state.shownBreaks(k))
-
 proc breakKeyFor(state: AppState; i, gather: int): BreakKey {.inline.} =
   mapqc.breakKeyFor(state, i, gather)
-
-const SignatureNoFilters = NoiseFilters + BreakFilters + {mfMissing, mfUnlisted}
-  ## the filters a signature file has no receivers for: the noise test, the first breaks and
-  ## the template's
 
 proc followRecordQc(state: var AppState) =
   ## Reads the record shown on a job for the map's filters when one of
@@ -6123,7 +6083,7 @@ proc followRecordQc(state: var AppState) =
   var box = state.settings.map.templateBox or state.wantsTemplate
   if shown and state.sessions[i].isSignature:
     # no receivers: no noise test and no template check (`filterHits` says so)
-    filters = filters - SignatureNoFilters
+    filters = filters.withoutSignatureFilters
     box = false
   if (filters == {} and not box) or not shown:
     if q.job != NoJob:
@@ -6219,78 +6179,6 @@ proc takeRecordQc(state: var AppState; m: sink Msg) =
     if m.qcPicked:
       state.keepBreaks(move m.qcBreaks)
       q.key.share = 2 # the result it posted is the shared one now: no second job for it
-
-func filterHits*(state: AppState): array[MapFilter, FilterHits] =
-  ## What each filter the settings show marks now (the others `fsOff`): in
-  ## the record shown, its job's findings (`TraceFilters`), its traces
-  ## killed or reversed, its seismic traces the map cannot place (no point
-  ## of the role its traces differ in: their receiver, in a receiver gather
-  ## their source); and the shots whose listed spread is not the template's.
-  ## With no record shown, each enabled record filter is `fsNotChecked` with
-  ## the note "no record is shown"; the survey-wide spread check still applies.
-  let on = state.settings.map.filters
-  for f in TraceFilters * on: result[f] = state.recordQc.hits[f]
-  if mfBreakOffModel in on: result[mfBreakOffModel] = state.breakFilters.hits.offModel
-  if mfBreakOffNeighbours in on:
-    result[mfBreakOffNeighbours] = state.breakFilters.hits.offNeighbours
-  let g = state.selection.activeGather
-  let i = state.findSession(g.file)
-  if state.shownDomain == rdReceiver and state.qcRelations(rdReceiver)[0].isNil and
-      not state.surveyXSource.isNil:
-    # The O records are being derived from the X records (or that ended without them).
-    let why = state.derivedFailed
-    for f in [mfMissing, mfUnlisted, mfDuplicate]:
-      if f in on:
-        result[f] = if why.len > 0: FilterHits(state: fsNotChecked,
-                      note: "not checked: the O records were not derived (" & why & ")")
-                    else: FilterHits(state: fsComputing,
-                      note: "the receivers' shots are being derived from the X records")
-  if i >= 0 and state.sessions[i].isSignature:
-    for f in SignatureNoFilters * on:
-      result[f] = FilterHits(state: fsDone, note: "does not apply to a signature file")
-  if i >= 0 and g.gather in 0 ..< state.sessions[i].gathers.len:
-    let s = state.sessions[i]
-    let traces = s.gathers[g.gather].traces
-    for (f, edit) in [(mfKilled, teKilled), (mfReversed, teReversed)]:
-      if f in on:
-        result[f] = FilterHits(state: fsDone, note: "traces")
-        var have: seq[int] = @[]
-        if state.keyOf(s.path) in state.edits:
-          have = state.edits[state.keyOf(s.path)].listIn(edit, traces)
-        if state.traceRules.len > 0 and s.filePtr != nil: # (the rules' too)
-          have = sortedUnion(have, state.traceRules.ruleTraces(s.filePtr[], traces,
-            if edit == teKilled: rkKilled else: rkReversed))
-        for t in have: result[f].traces.add s.base + t
-        result[f].count = result[f].traces.len
-    if mfNoPosition in on:
-      let role = if state.shownDomain == rdReceiver: prSource else: prReceiver
-      result[mfNoPosition] = FilterHits(state: fsDone, note: "seismic traces whose " & $role &
-        " the map cannot place")
-      if state.survey.layers.findTraces(s.id) < 0:
-        (result[mfNoPosition].state, result[mfNoPosition].note) = (fsComputing, "")
-      else:
-        for t in traces:
-          if s.file.index.isSeismic(t):
-            var placed = false
-            for p in state.survey.layers.tracePointsOf(s.base + t):
-              if p.role == role: placed = true
-            if not placed: result[mfNoPosition].traces.add s.base + t
-        result[mfNoPosition].count = result[mfNoPosition].traces.len
-  else:
-    for f in (TraceFilters + BreakFilters + {mfKilled, mfReversed, mfNoPosition}) * on:
-      result[f] = FilterHits(state: fsNotChecked, note: "no record is shown")
-  if i < 0:
-    for f in on - {mfSpreadDiffers}:
-      result[f] = FilterHits(state: fsNotChecked, note: "no record is shown")
-  if mfSpreadDiffers in on:
-    template sp: untyped = state.spreads
-    result[mfSpreadDiffers] = if snCompare notin sp.inputs.needs:
-        FilterHits(state: fsNotChecked, note: "no relation (X) file is loaded")
-      elif sp.job != NoJob: FilterHits(state: fsComputing)
-      else: FilterHits(state: fsDone, count: sp.differing.len, note: "shots of the " &
-        $sp.compared & " X records")
-    if sp.job == NoJob:
-      for d in sp.differing: result[mfSpreadDiffers].sources.add d.source
 
 proc followMapWork(state: var AppState) =
   ## After every command and drained inbox: the map's jobs follow what they

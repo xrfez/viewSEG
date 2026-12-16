@@ -756,3 +756,15 @@ func shownBreaks*(state: AppState; k: int): FirstBreaks =
   for c in state.breakViews:
     if c.sameView(v): return c.shown
   state.madeView(bi, v)
+
+func shownBreaksKept*(state: AppState; k: int): bool =
+  ## Whether what `shownBreaks` gives record panel `panels[k]` is kept made (`breakViews`), so
+  ## that drawing it on every frame does not apply the rule again.
+  let (bi, v) = state.viewOfPanel(k)
+  if bi < 0: return false
+  for c in state.breakViews:
+    if c.sameView(v): return true
+
+func breakOffsetUnit*(state: AppState; k: int): SurveyUnit =
+  ## `breakOffsetUnit` of the result the panel shows now.
+  state.breakOffsetUnit(k, state.shownBreaks(k))

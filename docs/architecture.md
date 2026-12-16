@@ -110,7 +110,9 @@ queries, joins and their units, own headers, spreads, shots, record QC and first
 whether a plot keeps the record's template, and the length and
 offset units a survey layer, a break and a station move are shown in. It also reads which
 first-break result a record panel shows, whether that panel's drive is slow, the break view
-those picks are shown as, and the picks as that panel's overlay shows them (`shownBreaks`).
+those picks are shown as, the picks as that panel's overlay shows them (`shownBreaks`),
+and whether that view is cached (`shownBreaksKept`). Both `breakOffsetUnit` overloads read
+the offset unit here.
 `core/reads/helpers.nim` turns a count into words, says whether a number is finite and
 above zero, and says what of the survey files named to a join is on the map.
 `core/reads/linking.nim` reads a trace's survey keys and station words, why a hovered point
@@ -263,7 +265,8 @@ read positions, check records and restore a join when a replacement has the same
 record's noise check and the map filters. It starts and cancels pick jobs, takes their
 results, and keeps track of the results and guides each panel uses. It calls `plots` to
 refresh and resample panels that scale traces around the expected first break.
-`core/state` dispatches to the flow and passes on none of its names.
+It also combines the record and survey reads for `templateView` and `filterHits`.
+`core/state` passes on `TemplateView`, `templateView` and `filterHits`.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it

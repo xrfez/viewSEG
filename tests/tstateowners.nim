@@ -178,7 +178,7 @@ const
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 89),
     ("takeOpened", 213),
     ("takeProject", 62), ("underlayCommand", 107), ("takeUnderlay", 64), ("followRecordQc", 87),
-    ("filterHits", 71), ("onFinished", 194),
+    ("onFinished", 194),
     ("clearSurvey", 60), ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
@@ -208,7 +208,8 @@ const
     ("core/flows/files.nim", "carryOver", 70),
     ("core/flows/files.nim", "adoptOpened", 142),
     ("core/flows/files.nim", "showPath", 65),
-    ("core/flows/mapqc.nim", "followFirstBreaks", 86)]
+    ("core/flows/mapqc.nim", "followFirstBreaks", 86),
+    ("core/flows/mapqc.nim", "filterHits", 71)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",
