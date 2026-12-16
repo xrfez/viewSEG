@@ -251,6 +251,9 @@ proc follow(t: var FileTable; list: FileList; changes: openArray[EntryChange]) =
       dec a
     dec w
 
+func nameFilterWords(filter: string): seq[string] =
+  unicode.splitWhitespace(filter.toLowerAscii)
+
 proc update*(t: var FileTable; list: FileList; filter: string; order: FileOrder;
     sweep = SweepFilter()) =
   ## Makes the rows again when the listing, the filter or the order changed
@@ -258,7 +261,7 @@ proc update*(t: var FileTable; list: FileList; filter: string; order: FileOrder;
   ## (`FileList.changes`) when only they did; otherwise does nothing, so it
   ## can run every frame. Making the rows allocates nothing per file, and a
   ## scan's batch or a file that appears costs a pass over the rows, not a
-  ## sort of them.
+  ## sort of them. Unicode whitespace separates the name filter's words.
   # the pairs give a `.vib` the controller it is filtered and sorted by
   let wholly = t.sweep != sweep or
     ((sweep.controller >= 0 or order.column == fcController) and t.pairsRev != list.pairsRev)
@@ -274,7 +277,7 @@ proc update*(t: var FileTable; list: FileList; filter: string; order: FileOrder;
   t.entriesRev = list.entriesRev
   if t.filter != filter or not t.made:
     t.filter = filter
-    t.words = filterWords(filter)
+    t.words = nameFilterWords(filter)
   t.order = order
   t.sweep = sweep
   t.pairsRev = list.pairsRev
@@ -437,27 +440,20 @@ func fileCountWords*(seismic, signatures, surveys: int; listed: bool): string =
   if surveys > 0: parts.add plural(surveys, "survey file", "survey files")
   parts.join(", ")
 
-func isBlank(s: string): bool =
-  ## True when `s` holds no character that is not Unicode space; copies nothing.
-  var i = 0
-  var r: Rune
-  while i < s.len:
-    fastRuneAt(s, i, r)
-    if not r.isWhiteSpace: return false
-  true
-
 func cutFooterName(name: string): string =
   ## `name` with surrounding space removed, at most 20 characters, ending in "..." when cut.
   const most = 20
-  let s = name.strip
+  let s = unicode.strip(name)
   if s.runeLen <= most: s
   else: s.runeSubStr(0, most - 3) & "..."
 
 func filtersHiding*(list: FileList; nameFilter: string; sweep: SweepFilter): HidingFilters =
   ## Which filters are in force and each hide at least one row the Signature files tick would
   ## show. Each is judged on its own: another filter hiding the same row does not drop it. A
-  ## number below 0 is all. An empty name filter is not in force.
-  let nameOn = not nameFilter.isBlank
+  ## number below 0 is all. Unicode whitespace separates name words, and a filter with no
+  ## words leaves all names visible.
+  let words = nameFilterWords(nameFilter)
+  let nameOn = words.len > 0
   let ctlOn = sweep.controller >= 0
   let vibOn = sweep.vibrator >= 0
   if not nameOn and not ctlOn and not vibOn: return
@@ -470,7 +466,7 @@ func filtersHiding*(list: FileList; nameFilter: string; sweep: SweepFilter): Hid
   onlyVib.vibrator = sweep.vibrator
   for e in list.entries:
     if passes(list, e, base):
-      if nameOn and not result.name and not e.matches(nameFilter): result.name = true
+      if nameOn and not result.name and not e.matches(words): result.name = true
       if ctlOn and not result.controller and not passes(list, e, onlyCtl):
         result.controller = true
       if vibOn and not result.vibrator and not passes(list, e, onlyVib):

@@ -259,8 +259,9 @@ vendor header maps change, since a start time may come from a vendor block.
   drop-downs when they are there, the list (one stop, at the file shown, or at the first folder
   when no file is shown) and any **Cancel** or **Retry** button under it. A dimmed button is
   passed by. **Space** or **Enter** acts on the control reached.
-- **Filter by name:** type in the box over the table; only the files whose names hold
-  every word typed are shown.
+- **Filter by name:** type in the box over the table to show files whose names or folders
+  contain every word. Unicode spaces, including pasted nonbreaking spaces, separate words.
+  A filter that contains only whitespace leaves all names visible.
 - **Sort** by any column: click its header (click again to reverse).
 - The drop-down at the top lists the **folders opened before**; the buttons beside it open
   another folder, list this one again and list the folder above it (grey at the top of a

@@ -11,10 +11,11 @@
 ## rows so followed are those made from scratch, whatever the changes; and
 ## the chosen file's row is found once, not every frame.
 ##
-## Seen to fail: with isEmptyOrWhitespace treating U+00A0 as a blank filter,
-## the footer says name "". With the shot gather ranked before the continuous one in the Kind sort
-## (`kindColumn` found the rows differing); with a multiplexed file's cell left empty, "?"
-## expected; with the sort's closure naming `list` (it held a copy of
+## Seen to fail: with ASCII-only word splitting, a U+00A0 or U+2003 filter hides every file
+## while the footer reports no name filter. With name-filter detection disabled, the footer
+## misses the nonblank filter that hides rows. With the shot gather ranked before the continuous
+## one in the Kind sort, `kindColumn` found the rows differing; with a multiplexed file's
+## cell left empty, "?" expected; with the sort's closure naming `list` (it held a copy of
 ## every entry), `noAllocationPerFile` counted 40 013 allocations for 20 000
 ## files sorted by size; with the filter lower-casing each name, 20 012; with
 ## `update` making every row again after a change, `aScanIsMerged` found "the
@@ -26,7 +27,7 @@
 ##
 ## Runs alone: it compares the time of a merge with that of a sort.
 
-import std/[algorithm, monotimes, random, strutils, times]
+import std/[algorithm, assertions, monotimes, random, strutils, times]
 import viewSEG/core/[filelist, recordingkind]
 import viewSEG/view/filetable
 
@@ -44,13 +45,28 @@ proc names(t: FileTable; f: FileList): seq[string] =
 var f = FileList(gen: 1, revision: 1)
 
 proc main*() =
+  ## Checks name filtering, sorting and updates of the visible file rows.
   f.merge([entry("Shot1.sgd", fkSegd, 300, 3), entry("shot2.sgy", fkSegy, 100, 1),
     entry("shot10.sgd", fkSegd, 100, 2), entry("shot11.sg2", fkSeg2, 900, 2)])
 
-  block noBreakSpaceIsNoFilter:
-    let hiding = filtersHiding(f, "\xC2\xA0", SweepFilter())
-    let footer = filtersShownWords(4, 0, 0, 4, true, "\xC2\xA0", hiding, -1, -1)
-    doAssert "name \"\"" notin footer, footer
+  block whitespaceIsNoNameFilter:
+    var t: FileTable
+    for filter in ["", " \t\r\n\v\f", "\u00A0", "\u2003"]:
+      t.update(f, filter, FileOrder())
+      let hiding = filtersHiding(f, filter, SweepFilter())
+      doAssert t.rows.len == f.entries.len,
+        "a whitespace-only filter hid rows: " & filter.escape
+      doAssert not hiding.name, "the footer reported a whitespace-only filter"
+
+  block unicodeSpacesSeparateNameWords:
+    var t: FileTable
+    let filter = "\u00A0SHOT\u200310\u00A0"
+    t.update(f, filter, FileOrder())
+    let hiding = filtersHiding(f, filter, SweepFilter())
+    doAssert t.names(f) == @["shot10.sgd"], "the name filter did not split on Unicode spaces"
+    doAssert hiding.name, "the footer missed a name filter that hid rows"
+    let footer = filtersShownWords(f.entries.len, 0, 0, t.rows.len, true, filter, hiding, -1, -1)
+    doAssert footer == "4 seismic files, 1 shown: name \"SHOT\u200310\"", footer
 
   block naturalOrderFirst:
     var t: FileTable
