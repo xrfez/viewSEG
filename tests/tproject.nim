@@ -16,7 +16,9 @@
 ##   anything is handed over. The column map used last is written and read
 ##   with a stored log's map, and a hostile node is left out.
 ##
-## Seen to fail: with the folder's copy of the database, the survey files' originals or the
+## Seen to fail: with `lastPart` not reading both separators or `isInside` comparing as given,
+## the Windows-path assertions after the `isInside` check; with the folder's copy of the
+## database, the survey files' originals or the
 ## shot logs' copies left out of `ownFiles`, that file "is not among the project's files";
 ## with `ownFiles` adding `candidates` for a survey original, "/jobs/plan.csv is among
 ## the project's files" (the station table was imported from /media/usb/plan.csv, and a
@@ -358,6 +360,18 @@ proc main*() =
     doAssert m.absolute == h"/mnt/field/day1", m.absolute
     doAssert h"/jobs/Land 2026/x".isInside(h"/jobs/Land 2026") and
       not h"/jobs/Land 20267".isInside(h"/jobs/Land 2026")
+    # a row written on Windows, read on either system: one identity, nothing rewritten
+    doAssert folderKey("C:\\Survey\\Day1\\") == folderKey("C:/Survey/Day1")
+    doAssert sameFolder("C:\\Survey\\Day1", "C:/Survey/Day1") and
+      not sameFolder("C:\\Survey\\Day1", "D:\\Survey\\Day1") and not sameFolder("", "")
+    doAssert lastPart("C:\\Survey\\Day1") == "Day1" and lastPart("Day1\\raw\\") == "raw" and
+      lastPart("/a/b/") == "b" and lastPart("C:") == "C:" and lastPart("") == ""
+    doAssert ProjectPath(absolute: "C:\\Survey\\Day1").displayName == "Day1"
+    doAssert untitled("C:\\Survey\\Day1") == "Day1"
+    doAssert isInside("C:\\Survey\\Day1\\raw", "C:/Survey") and
+      not isInside("C:\\Survey2", "C:/Survey")
+    doAssert ProjectPath(path: "Day1\\raw").candidates(h"/media/usb/P")[^1] == h"/media/usb/raw",
+      "the place beside the project is named by the last part of a Windows path"
     doAssert projectDirOf(h"/a/b/project.nif") == h"/a/b" and projectDirOf(h"/a/b") == h"/a/b"
     doAssert projectNameProblem("").len > 0 and projectNameProblem("a/b").len > 0 and
         projectNameProblem("Job 1") == ""

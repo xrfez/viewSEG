@@ -420,23 +420,42 @@ func joinFile*(f: ImportFile): JoinFile {.inline.} =
   ## Resume a noted import. Its worker resolves the original's path and verifies its identity.
   JoinFile(kind: f.kind, role: f.role, choices: some(f.choices))
 
+func folderKey*(path: string): string =
+  ## What identifies a data folder's row, whichever system wrote it: the path with both
+  ## separators read as one and none left at the end, a drive letter kept as the text it
+  ## is ("C:/Survey/Day1"), folded to lower case on Windows. For comparing only: a stored
+  ## path is never rewritten.
+  result = path.replace('\\', '/')
+  while result.len > 1 and result[^1] == '/': result.setLen(result.len - 1)
+  when defined(windows): result = result.toLowerAscii
+
+func sameFolder*(a, b: string): bool =
+  ## Whether two paths name one data folder row; an empty path names none.
+  a.len > 0 and b.len > 0 and a.folderKey == b.folderKey
+
+func lastPart*(path: string): string =
+  ## The last part of `path`, split at both separators (so "C:\\Survey\\Day1" is "Day1" on
+  ## Linux too); the whole path when it has no other part ("/" or "C:").
+  let s = path.folderKey
+  result = s[s.rfind('/') + 1 .. ^1]
+  if result.len == 0: result = s
+
 func isInside*(path, folder: string): bool =
-  ## Whether `path` is `folder` or inside it (both absolute and normalized).
+  ## Whether `path` is `folder` or inside it (absolute and normalized, in either system's
+  ## separators).
   if folder.len == 0: return false
-  let f = folder.strip(leading = false, chars = {DirSep, AltSep})
-  when defined(windows):
-    let (p, q) = (path.toLowerAscii, f.toLowerAscii)
-  else:
-    let (p, q) = (path, f)
-  p == q or (p.len > q.len and p.startsWith(q) and p[q.len] in {DirSep, AltSep})
+  let (p, q) = (path.folderKey, folder.folderKey)
+  let q1 = q.strip(leading = false, chars = {'/'})
+  p == q or (p.len > q1.len and p.startsWith(q1) and p[q1.len] == '/') or
+    (q.endsWith('/') and p.startsWith(q))
 
 func isDataFolder*(doc: ProjectDoc; found: openArray[PlaceLook]; path: string): bool =
   ## Whether `path` (canonical) is a data folder of `doc`: where the document names it, or
   ## where it was `found`.
   for f in found:
-    if f.path == path: return true
+    if f.path.sameFolder(path): return true
   for d in doc.data:
-    if d.absolute == path: return true
+    if d.absolute.sameFolder(path): return true
   false
 
 func dataFolderPlace*(doc: ProjectDoc; found: openArray[PlaceLook]; i: int): string =
@@ -451,13 +470,13 @@ func findDataFolder*(doc: ProjectDoc; found: openArray[PlaceLook];
     asSent, canonical: string): int =
   ## The first data folder of `doc` that a path names, given `asSent` and made `canonical`:
   ## the one whose stored absolute path, stored relative path or `found` place equals either
-  ## string. The stored strings are compared as they stand: a document written on another
-  ## system, or by hand, holds paths that making them canonical here would change. -1 when
-  ## none does; an empty string names no folder.
+  ## string, by `sameFolder`. The stored strings are compared, never rewritten: a document
+  ## written on another system, or by hand, holds paths that making them canonical here
+  ## would change. -1 when none does; an empty string names no folder.
   for i, d in doc.data:
     let at = if i < found.len: found[i].path else: ""
     for key in [asSent, canonical]:
-      if key.len > 0 and key in [d.absolute, d.path, at]: return i
+      if key.sameFolder(d.absolute) or key.sameFolder(d.path) or key.sameFolder(at): return i
   -1
 
 func dataRefusal*(doc: ProjectDoc; dir: string; found: openArray[PlaceLook];
@@ -502,18 +521,22 @@ func candidates*(p: ProjectPath; dir: string): seq[string] =
   ## where it was last found, then a folder or file of the same name beside
   ## the project folder (a project handed over with its data beside it).
   result = p.ownPlaces(dir)
-  let name = (if p.absolute.len > 0: p.absolute else: p.path.replace('/', DirSep)).
-    strip(leading = false, chars = {DirSep, AltSep}).extractFilename
+  let name = (if p.absolute.len > 0: p.absolute else: p.path).lastPart
   if name.len > 0:
     let beside = normalizedPath(dir.parentDir / name)
     if beside notin result: result.add beside
 
 func displayName*(p: ProjectPath): string =
   ## What a folder or file is called: its last part.
-  let s = (if p.absolute.len > 0: p.absolute else: p.path).strip(leading = false,
-    chars = {DirSep, AltSep, '/'})
-  result = s.extractFilename
-  if result.len == 0: result = s
+  (if p.absolute.len > 0: p.absolute else: p.path).lastPart
+
+func locateFolder*(doc: ProjectDoc; was: string): int =
+  ## The first data folder of `doc` that Locate's `was` names: by its absolute or relative
+  ## path (`sameFolder`), else by its name alone. The first, as Remove takes it, so one
+  ## row answers to one string whatever the order the others were added in. -1 when none.
+  for i, d in doc.data:
+    if was.sameFolder(d.absolute) or was.sameFolder(d.path) or d.displayName == was: return i
+  -1
 
 func windowsDeviceName(name: string): bool =
   ## Whether `name` (with or without an extension) is a name Windows keeps
@@ -587,4 +610,4 @@ func projectNameProblem*(name: string): string =
 
 func untitled*(dir: string): string =
   ## A project's name when its document gives none: its folder's.
-  dir.strip(leading = false, chars = {DirSep, AltSep}).extractFilename
+  dir.lastPart
