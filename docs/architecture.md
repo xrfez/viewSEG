@@ -310,7 +310,8 @@ code line, source file and line number.
 
 The checker also reports drift: a new file that mentions a type whose `==`, `<`, `<=`,
 `$`, `cmp` or `hash` is defined in a module the file does not reach. An operator counts
-for every type in its parameter list (`ref Unit`, a second parameter). A file reaches a
+for every named type in its parameter list (`ref Unit`, a second parameter). The checker
+skips the operands of `typeof(...)` and `type(...)` in that list. A file reaches a
 module through `import` or `export` (comma lists, `lib/[a, b]` groups, any number of
 statements, re-exports), but not through `from m import x`, and not for an operator the
 statement leaves out with `import m except ==`. A split is checked the same way: a

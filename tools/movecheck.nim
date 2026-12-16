@@ -39,9 +39,10 @@
 ## - Drift (check d): a destination that mentions a type must reach, through
 ##   `import` or `export` (lists, `lib/[a, b]` groups, any number of statements,
 ##   re-exports), every module that defines `==`, `<`, `<=`, `$`, `cmp` or `hash`
-##   for it. A type anywhere in the operator's parameters counts. `except`
-##   removes the named operator from what a statement reaches. A split's
-##   destinations are checked against each other the same way.
+##   for it. Named types anywhere in the operator's parameters count, with
+##   operands of `typeof(...)` and `type(...)` skipped. `except` removes the
+##   named operator from what a statement reaches. A split's destinations
+##   are checked against each other the same way.
 ##
 ## Paths are normalised before grouping. Each source and destination is
 ## checked once, even when several `file` lines split or combine files.
@@ -1075,6 +1076,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.
   ## `srcDir` (absolute, or relative to `repo`) is where check (d) looks for
   ## operator definitions. A missing revision or a bad map line raises `ValueError`.
+  ## Drift detection skips the operands of `typeof(...)` and `type(...)`.
   ## Each removal can use only its source's destinations. Exact matches
   ## take priority over same-name matches used to explain differences.
   ## Unmatched additions are listed in `added`. A surplus identical copy is
@@ -1221,10 +1223,24 @@ proc underRoot(root, repo, path: string): string =
 const paramNoise = ["var", "lent", "sink", "owned", "out", "ref", "ptr", "seq", "array",
   "set", "openArray", "varargs", "static", "typedesc", "tuple", "distinct", "object"]
 
+proc skipTypeQuery(text: string, i: var int) =
+  # Start at the opening parenthesis and skip the entire operand expression.
+  var c = Cursor(i: i)
+  var depth = 0
+  while c.i < text.len:
+    let ch = text[c.i]
+    if not c.inside:
+      case ch
+      of '(': inc depth
+      of ')': dec depth
+      else: discard
+    c.step(text)
+    if depth == 0:
+      break
+  i = c.i
+
 proc paramTypes(text: string): seq[string] =
-  ## The type names in the parameter list of a routine, in order: every
-  ## identifier of a parameter's type, so `ref Unit` and a second parameter
-  ## count, and a modifier or a container word does not.
+  # Collect named parameter types in order, including `Unit` in `ref Unit`.
   result = @[]
   let eq = findBodyEq(text)
   let sig = if eq >= 0: text[0 ..< eq] else: text
@@ -1251,8 +1267,11 @@ proc paramTypes(text: string): seq[string] =
       inc i
     elif inType and (isIdentStart(ch) or ch == '`'):
       let word = readIdent(sig, i)
+      skipSpace(sig, i)
       if word.len == 0:
         inc i
+      elif sig.continuesWith("(", i) and (cmpIgnoreStyle(word, "typeof") == 0 or word == "type"):
+        skipTypeQuery(sig, i)
       elif word notin paramNoise and word notin result:
         result.add word
     else:

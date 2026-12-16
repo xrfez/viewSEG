@@ -70,8 +70,12 @@
 ## destinations not compared, `drift_split_destination_needs_import` found no drift.
 ## With the arrival's name printed, `nameless_arrival_shows_code` printed
 ## "differs from  (a.nim)".
+## With type query operands scanned as type names, `drift_typeof_nil_passes`
+## reported "new.nim mentions nil, whose == is defined in correlateview.nim".
+## Without balancing the query's parentheses, `drift_type_query_keeps_later_named_parameter`
+## lost the expected `TypeOf` drift.
 
-import std/[os, osproc, sequtils, strutils, tempfiles]
+import std/[assertions, os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
 
 proc git(dir: string, args: varargs[string]) =
@@ -721,6 +725,40 @@ proc main*() =
       writeFile(repo / "defs.nim", header)
       let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
       doAssert got.drift.len == 1, header & got.drift.join("\n")
+
+  block drift_typeof_nil_passes:
+    let movedRead = "proc fileMissing(p: pointer): bool = p == nil\n"
+    let equality = """
+type CorrelateView* = ref object
+proc `==`*(a: CorrelateView; b: typeof(nil)): bool = false
+"""
+    let repo = filesRepo({"old.nim": movedRead, "correlateview.nim": equality},
+      {"old.nim": "", "new.nim": movedRead})
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert got.drift.len == 0, got.drift.join("\n")
+
+  block drift_type_query_keeps_later_named_parameter:
+    let movedRead = """
+proc alpha(u: TypeOf): int =
+  let fileCount = 1
+  fileCount
+"""
+    let repo = filesRepo({"old.nim": "import unit\n" & movedRead,
+      "unit.nim": "type TypeOf* = object\n"}, {"old.nim": "", "new.nim": "import unit\n" & movedRead})
+    let expected = "drift: new.nim mentions TypeOf, whose == is defined in defs.nim, " &
+      "which it does not import"
+    for query in ["typeof", "typeOf ", "type"]:
+      writeFile(repo / "defs.nim", """
+import unit
+const fileCount = 1
+func pick(s: string; v: int): int = v
+proc `==`*(a: """ & query & """(pick($(")"), fileCount)); b: TypeOf): bool = false
+""")
+      let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+      doAssert got.drift == @[expected], query & ": " & $got.drift
+    writeFile(repo / "defs.nim", "proc `==`*(a: typeof(fileCount\n")
+    let incomplete = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert incomplete.drift.len == 0, incomplete.drift.join("\n")
 
   block drift_bracket_group_import_reaches:
     let repo = driftRepo("import std/[strutils, os], ./[defs, other]\n" &
