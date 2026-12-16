@@ -9,8 +9,7 @@ import curveplot as curves, explainmenu, genpreview, marks, style
 import refoutput
 
 type
-  GenerateUi* = object
-    ## The Generate dialog's own state between frames.
+  GenerateUi* = object        ## The Generate dialog's own state between frames.
 
     genAsk: bool
     genWide: bool             ## the Generate dialog had its settings and plots side by side last frame

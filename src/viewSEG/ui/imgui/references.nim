@@ -32,11 +32,11 @@ proc `shown=`*(ui: var ReferencesUi; value: bool) {.inline.} =
   ## Sets whether the archive window is open.
   ui.archive.shown = value
 
-proc open*(ui: var ReferencesUi) =
+proc open*(ui: var ReferencesUi) {.inline.} =
   ## Opens the archive window and brings it to the front.
   ui.archive.open()
 
-proc placeAgain*(ui: var ReferencesUi) =
+proc placeAgain*(ui: var ReferencesUi) {.inline.} =
   ## Asks the archive window to take its first place again next frame.
   ui.archive.placeAgain()
 
@@ -59,7 +59,7 @@ proc pilotLine(w: RefView): string =
     msWords(w.pilot.startMs) & " ms" &
     (if w.pilot.phaseDeg == 180: ", 180 deg phase" else: "") & ". Another record has its own."
 
-proc openGenerate*(ui: var ReferencesUi; dtMs: float64) =
+proc openGenerate*(ui: var ReferencesUi; dtMs: float64) {.inline.} =
   ## Opens the Generate dialog with its settings reset; `dtMs` is the record's
   ## interval (0: none known).
   ui.gen.openGenerate(dtMs)

@@ -12,8 +12,7 @@ type
   RefSort* = enum
     rsName, rsLength, rsInterval, rsFrequency, rsSource, rsDate
 
-  ArchiveUi* = object
-    ## The archive window's own state between frames.
+  ArchiveUi* = object    ## The archive window's own state between frames.
     shown: bool
     bringUp: bool
     placeAgain: bool
@@ -41,10 +40,12 @@ proc `shown=`*(ui: var ArchiveUi; value: bool) {.inline.} =
   ui.shown = value
 
 proc open*(ui: var ArchiveUi) =
+  ## Opens the archive window and brings it to the front.
   ui.shown = true
   ui.bringUp = true
 
 proc placeAgain*(ui: var ArchiveUi) =
+  ## Asks the archive window to take its first place again next frame.
   ui.placeAgain = true
 
 proc orderOf(index: ReferenceIndex; sort: RefSort; descending: bool): seq[int] =
