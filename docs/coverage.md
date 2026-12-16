@@ -42,9 +42,9 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Status | parseSEG 0.23.1: capabilities | names | processSEG 0.14.2: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 68 (27 in part) | 240 | 54 (33 in part) | 301 |
-| `internal` | 24 | 76 | 10 | 92 |
+| `internal` | 24 | 79 | 10 | 92 |
 | `planned` | 31 | 207 | 33 | 308 |
-| `to plan` | 6 | 23 | 1 | 5 |
+| `to plan` | 6 | 20 | 1 | 5 |
 | `not applicable` | 22 | 343 | 7 | 71 |
 | all | 151 | 889 | 105 | 777 |
 
@@ -166,7 +166,7 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Capability | Library calls | Viewer feature | Status |
 |---|---|---|---|
 | Read SPS 1.0 / 2.1 (S, R, X, O) | `parseSps` (a file a 4 MiB chunk at a time, the revision and layout of the first kept: `SpsOptions`), `detectLayout`, `addSps` (the relations), `relationDomainOf`; `readSps`, `looksLikeSps` not used (the file list tells SPS also from a head of header records only) | File → Open file..., drag and drop, a click in Files: survey files are loaded into the survey on a job, with progress, and listed as SPS S / R / X; drawn on the map, a layer per file's sources or receivers; Project → Import survey… reads them again with `addSps` a chunk at a time, with the join's options | built; planned (`readSps` and `looksLikeSps`, which read with progress and cancel: below) |
-| Describe an SPS read | `SpsPointColumns`, `SpsRelationColumns`, `SpsOptions.pointColumns`, `SpsOptions.relationColumns`, `SpsReadAs` (`sraLetter`), `SpsOptions.readAs`, `SpsOptions.headerLines`, `check`, `ColumnProblem` | The survey request carries the record rule and header count and checks supplied column maps | internal |
+| Describe an SPS read | `Columns`, `SpsRecordColumns`, `mpairs`, `SpsPointColumns`, `SpsRelationColumns`, `SpsOptions.pointColumns`, `SpsOptions.relationColumns`, `SpsReadAs` (`sraLetter`), `SpsOptions.readAs`, `SpsOptions.headerLines`, `check`, `ColumnProblem` | The survey request carries the record rule and header count. The project reader checks each supplied column map. | internal |
 | Choose SPS point and relation columns | `Columns`, `SpsRecordColumns`, `SpsPointColumns`, `SpsRelationColumns`, `specPointColumns`, `specRelationColumns`, `mitems`, `mpairs`, `SpsOptions.pointColumns`, `SpsOptions.relationColumns`; `SpsPointField` (`pfLine`, `pfPoint`, `pfIndex`, `pfCode`, `pfStatic`, `pfDepth`, `pfDatum`, `pfUphole`, `pfWater`, `pfEasting`, `pfNorthing`, `pfElevation`, `pfDay`, `pfTime`); `SpsRelationField` (`rfTape`, `rfRecord`, `rfRecordIncrement`, `rfInstrument`, `rfSrcLine`, `rfSrcPoint`, `rfSrcIndex`, `rfFromChannel`, `rfToChannel`, `rfChannelIncrement`, `rfRcvLine`, `rfFromReceiver`, `rfToReceiver`, `rfRcvIndex`) | The viewer reads SPS fields in the specification's columns for the revision | to plan |
 | Check SPS column ranges | `check`, `ColumnProblem`, `ColumnProblemKind` (`cpOverlap`, `cpMissing`, `cpInverted`, `cpOutside`, `cpWidth`) | The viewer reads the specification's columns | to plan |
 | Read SPS as one record kind | `SpsOptions.readAs`, `SpsOptions.headerLines`, `SpsReadAs` (`sraLetter`, `sraReceivers`, `sraSources`, `sraRelation`) | The viewer reads SPS record kinds by their letter in column 1 | to plan |

@@ -413,6 +413,29 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (positionTolerance 0.0)))
  ```
 
+  In both `survey` and `importing`, an SPS `file` can describe how to read its records.
+  With no extra fields, the reader detects the revision, uses its standard columns and
+  reads the record letter in column one. The project writes only choices that differ
+  from those defaults. For example, `(readAs receivers) (headerLines 14)` treats the
+  first 14 lines as a header and every data row below them as a receiver. The other
+  forced kinds are `sources` and `relation`. A fixed revision is `(revision "1.0")` or
+  `(revision "2.1")`.
+
+  A `points` or `relations` tree gives every field of that record type exactly once.
+  Each pair of numbers gives the first and last column, counting from one and including
+  both ends. An empty field such as `(time)` means that the file omits it. For example,
+
+  ```
+  (points (line 2 17) (point 18 25) (index 26 26) (code 27 28)
+   (staticCorrection 29 32) (pointDepth 33 36) (seismicDatum 37 40)
+   (upholeTime 41 42) (waterDepth 43 45) (easting 46 54) (northing 55 65)
+   (elevation 66 71) (dayOfYear 72 74) (time))
+  ```
+
+  If the choices in an entry are invalid, the project reports the problem once,
+  keeps the copy and falls back to the specification for that file. SEG P1 and CSV
+  files use their own readers and keep no SPS choices.
+
   `crs` is the project's coordinate reference system: its code, a snapshot of its definition
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)
   the code was looked up in. A system with no code is `(crs (wkt "...") (name "...") (custom

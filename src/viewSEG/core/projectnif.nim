@@ -28,6 +28,8 @@
 ##
 ## A partly replaced SPS copy has an `(onlyKinds "RX")` field naming its accepted kinds.
 ## Without that field, all records in the copy are accepted.
+## An SPS file in `survey` or `importing` can also give its revision, readAs,
+## headerLines and complete points and relations maps. Defaults are omitted.
 ##
 ## The project's coordinate reference system is `(crs (code "EPSG:2278") (name "NAD83 /
 ## Texas South Central (ftUS)") (unit usFeet) (epsg "v13.102") (wkt "PROJCRS[...]"))`, beside
@@ -158,7 +160,9 @@
 ## written back without the node.
 
 import std/[algorithm, math, options, sequtils, strutils, times, unicode]
+from std/os import extractFilename
 import parseSEG
+import app/surveyrequest
 import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
     outputtext, processing, project, settings,
   qclimits, sensors, settingsnif, shotlayout, shotlog, stationindex, stationmoves, survey,
@@ -236,6 +240,28 @@ proc choice(w: var NifWriter; tag, name: string) =
   w.open tag
   w.ident name
   w.close
+
+proc writeSpsField[T](w: var NifWriter; tag: string; value: T) =
+  if value != default(T):
+    when T is SpsRevision: w.value(tag, $value)
+    elif T is SpsReadAs: w.choice(tag, $value)
+    elif T is int: w.value(tag, int64(value))
+    else:
+      w.open tag
+      for field, cols in value.get:
+        w.open $field
+        if cols.first != 0:
+          w.add int64(cols.first)
+          w.add int64(cols.last)
+        w.close
+      w.close
+
+proc writeChoices(w: var NifWriter; c: SpsChoices) =
+  w.writeSpsField("revision", c.revision)
+  w.writeSpsField("readAs", c.readAs)
+  w.writeSpsField("headerLines", c.headerLines)
+  w.writeSpsField("points", c.pointColumns)
+  w.writeSpsField("relations", c.relationColumns)
 
 proc place(w: var NifWriter; p: ProjectPath) =
   if p.path.len > 0: w.value("path", p.path)
@@ -603,6 +629,7 @@ proc writeProject(d: ProjectDoc): NifWriter =
       w.open "file"
       w.choice("kind", KindNames[f.kind])
       if f.kind == jkCsv: w.choice("role", RoleNames[f.role])
+      w.writeChoices(f.kind.choicesFor(f.choices))
       var kinds = ""
       for kind in f.onlyKinds: kinds.add $kind
       if kinds.len > 0: w.value("onlyKinds", kinds)
@@ -646,6 +673,7 @@ proc writeProject(d: ProjectDoc): NifWriter =
       w.open "file"
       w.choice("kind", KindNames[f.kind])
       if f.kind == jkCsv: w.choice("role", RoleNames[f.role])
+      w.writeChoices(f.kind.choicesFor(f.choices))
       w.place f.original
       if f.known:
         w.value("size", f.size)
@@ -908,6 +936,64 @@ proc isSurveyCopy(copy: string): bool =
   let name = copy[Prefix.len .. ^1]
   name.len > 0 and name notin [".", ".."] and name.find({'/', '\\', ':'}) < 0
 
+func spsNumber(n: NifNode; lo, hi: int): int =
+  if n.kind != nkInt or n.intVal notin int64(lo)..int64(hi):
+    raise newException(ValueError, "expected a whole number from " & $lo & " to " & $hi)
+  result = int(n.intVal)
+
+func readColumns[T](n: NifNode): T =
+  result = default(T)
+  for field, cols in result.mpairs:
+    var i = -1
+    for j, child in n.kids:
+      if child.isTree($field):
+        i = j
+        break
+    if i < 0 or n.kids.len != result.len:
+      raise newException(ValueError, n.tag & " must give each field once")
+    let k = n.kids[i]
+    case k.kids.len
+    of 0: discard
+    of 2:
+      cols = Columns(first: k.kids[0].spsNumber(1, SpsRecordColumns),
+        last: k.kids[1].spsNumber(1, SpsRecordColumns))
+    else: raise newException(ValueError, $field & " needs two columns or none")
+
+func single(n: NifNode; kind: NifKind): lent NifNode =
+  if n.kids.len != 1 or n.kids[0].kind != kind:
+    raise newException(ValueError, n.tag & " needs one " & $kind)
+  result = n.kids[0]
+
+func readChoices(n: NifNode): SpsChoices =
+  var revision = spsAuto
+  var readAs = sraLetter
+  var headerLines = 0
+  var points = none(SpsPointColumns)
+  var relations = none(SpsRelationColumns)
+  var seen: seq[string] = @[]
+  for k in n.kids:
+    if k.kind == nkTree and k.tag in ["revision", "readAs", "headerLines", "points", "relations"]:
+      if k.tag in seen: raise newException(ValueError, "repeated " & k.tag)
+      seen.add k.tag
+      case k.tag
+      of "revision": revision = parseEnum[SpsRevision](k.single(nkString).text)
+      of "readAs": readAs = parseEnum[SpsReadAs](k.single(nkIdent).text)
+      of "headerLines": headerLines = k.single(nkInt).spsNumber(0, high(int))
+      of "points": points = some(readColumns[SpsPointColumns](k))
+      of "relations": relations = some(readColumns[SpsRelationColumns](k))
+      else: discard
+  result = initSpsChoices(revision, points, relations, headerLines, readAs)
+  let issues = result.problems
+  if issues.len > 0: raise newException(ValueError, $issues[0])
+
+proc fileChoices(r: var Reading; n: NifNode; kind: JoinFileKind; name: string): SpsChoices =
+  try:
+    result = kind.choicesFor(readChoices(n))
+  except ValueError as e:
+    r.problem(n, "the columns kept for " & name & " cannot be read (" & e.msg &
+      "), so it is read by the specification")
+    result = SpsChoices()
+
 proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
   var f = SurveyCopy()
   for k in n.kids:
@@ -939,7 +1025,9 @@ proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
   if f.copy.len == 0: r.problem(n, "a survey file names no copy; it is left out")
   elif not f.copy.isSurveyCopy:
     r.problem(n, "a survey file's copy is not a file in survey/files; it is left out")
-  else: d.survey.add f
+  else:
+    f.choices = r.fileChoices(n, f.kind, f.copy.extractFilename)
+    d.survey.add f
 
 proc importFiles(r: var Reading; n: NifNode; d: var ProjectDoc) =
   for c in n.kids:
@@ -961,7 +1049,9 @@ proc importFiles(r: var Reading; n: NifNode; d: var ProjectDoc) =
           f.known = true
       if f.original.path.len == 0 and f.original.absolute.len == 0:
         r.problem(c, "an imported file names no original; it is left out")
-      elif d.importing.len < 4096: d.importing.add f
+      elif d.importing.len < 4096:
+        f.choices = r.fileChoices(c, f.kind, f.original.displayName)
+        d.importing.add f
     else: r.problem(c, "(importing) holds files")
 
 proc units(r: var Reading; n: NifNode; u: var JoinUnits) =

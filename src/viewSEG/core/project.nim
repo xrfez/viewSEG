@@ -28,6 +28,7 @@ import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputb
 from records/jobqueries import SurveyPreplot
 from records/travelnames import FolderCopyName
 from app/surveygrids import SurveyGrids
+from app/surveyrequest import SpsChoices
 
 const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
@@ -63,6 +64,7 @@ type
       ## SEG P1 or SPS as the import told it from the file's bytes (the name only when
       ## nothing was told); every later read of the copy reads it as this
     role*: CsvRole ## CSV: which stations its rows are
+    choices*: SpsChoices ## How the copied SPS records were read. Default for SEG P1 and CSV.
     onlyKinds*: set[SurveyContent]
       ## SPS kinds still accepted after a partial replacement. Empty means the whole copy.
     copy*: string ## the copy, relative to the project folder ("survey/files/a.sps")
@@ -87,6 +89,7 @@ type
     ## original, until the copy is whole and a `SurveyCopy` takes its place.
     kind*: JoinFileKind ## as the import told it (`SurveyCopy.kind`)
     role*: CsvRole
+    choices*: SpsChoices ## How to read the original SPS file when resuming this import.
     original*: ProjectPath
     known*: bool ## the original's identity below was taken
     size*: int64 ## the original's size when the import began
@@ -379,6 +382,10 @@ func forgetStatedCrs*(c: var SurveyCopy) =
     c.crs = none(SourceCrs)
     c.crsLater = @[]
     c.crsOfLater = @[]
+
+func choicesFor*(kind: JoinFileKind; choices: SpsChoices): SpsChoices {.inline.} =
+  ## Only an SPS file keeps column choices. SEG P1 and CSV use their own readers.
+  if kind == jkSps: choices else: SpsChoices()
 
 func hasSurvey*(d: ProjectDoc): bool {.inline.} =
   ## Whether a survey was imported into the project.
