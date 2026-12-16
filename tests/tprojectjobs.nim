@@ -14,7 +14,9 @@
 ## Removing the name, recorded-path, regular-file or directory checks removes protected files.
 ## Dropping a failed removal's warning leaves the refused backup unreported.
 ## Dropping reports for failed metadata checks or directory listings leaves the sweep failure unreported.
-import std/[atomics, json, monotimes, options, os, sequtils, strutils, times]
+## With a second restore delayed after reopening and the wait bypassed,
+## the check before Update failed with "Update reached an unsettled survey restore".
+import std/[atomics, importutils, json, monotimes, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
@@ -44,6 +46,10 @@ proc failCopyClose(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
     (discard st.drainInbox(); st.persist(); cond))
+
+proc waitForSurvey(st: var AppState) =
+  privateAccess(ProjectState)
+  doAssert st.settle(st.project.surveyJob == NoJob), "the survey job did not settle before Update"
 
 proc latestJob(st: AppState; title: string): JobInfo =
   let found = st.jobs.list.filterIt(it.spec.title == title)
@@ -284,6 +290,7 @@ proc main*() =
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.inProject and again.project.survey == srLoaded and
       again.project.offer)
+    again.waitForSurvey()
     install()
     fault(copyPath & ".", fkFail, {foWrite})
     again.apply Command(kind: ckUpdateSurvey)
@@ -308,6 +315,7 @@ proc main*() =
     let updateTemp = store & ".102.tmp"
     writeFile(updateBackup, "abandoned")
     writeFile(updateTemp, "abandoned")
+    again.waitForSurvey()
     copyWrites.store(0)
     setFsHook(failFinalCopyFlush)
     again.apply Command(kind: ckUpdateSurvey)
@@ -339,6 +347,7 @@ proc main*() =
       third.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert third.settle(third.inProject and third.project.survey == srLoaded and
         third.project.offer)
+      third.waitForSurvey()
       setFsHook(failCopyClose)
       third.apply Command(kind: ckUpdateSurvey)
       let ended = third.settle(third.jobs.active.len == 0)
