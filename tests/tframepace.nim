@@ -19,7 +19,8 @@
 ## Moving the off switch below the probes left SDL's invalid window error.
 ## Without framepace the app used to fail to compile at the UI state import.
 ## Ignoring the deadline probed a zero wait. Calling an absent probe crashed
-## the ordinary wait.
+## the ordinary wait. Removing holdPace's wakeWhenWaiting call failed "off still
+## signalled SDL" (idle drawing off must not push wake events).
 ## Needs a display: the module sits with the window code.
 
 import std/[assertions, importutils, monotimes, times]
@@ -27,6 +28,7 @@ import sdl3_nim
 import viewSEG/core/state
 import viewSEG/remote/control
 import viewSEG/ui/imgui/framepace {.all.}
+import viewSEG/ui/imgui/shell
 
 proc ask(idleMs: int; on = true): PaceAsk =
   PaceAsk(settingOn: on, idleMs: idleMs)
@@ -179,6 +181,28 @@ proc main*() =
       doAssert clock.paceMs(ask(0), drawn) == 0, "waited after drawing " & name
       doAssert clock.paceMs(ask(0), drawn + initDuration(milliseconds = IdleBeforeSlow)) ==
         IdleFrameMs, "stayed awake after " & name
+
+  block shellWakeFollowsSetting:
+    doAssert SDL_Init(SDL_INIT_EVENTS)
+    defer: SDL_Quit_proc()
+    var core = initAppState()
+    defer: core.shutdown()
+    var agent: AgentControl
+    var clock: PaceClock
+    proc signalled(): bool =
+      result = eventsWaiting()
+      var event: SDL_Event
+      while SDL_PollEvent(addr event): discard
+    core.apply Command(kind: ckIdleDraw, idleDraw: false)
+    clock.holdPace(core, agent, nil, false)
+    postShellEvent(ShellEvent(kind: seCancelled, dialog: dkOpenFile))
+    doAssert not signalled(), "off still signalled SDL"
+    doAssert pollShellEvents().len == 1, "off lost the shell event"
+    core.apply Command(kind: ckIdleDraw, idleDraw: true)
+    clock.holdPace(core, agent, nil, false)
+    postShellEvent(ShellEvent(kind: seCancelled, dialog: dkOpenFile))
+    doAssert signalled(), "on did not signal SDL"
+    doAssert pollShellEvents().len == 1, "on lost the shell event"
 
   echo "tframepace: ok"
 

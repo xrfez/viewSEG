@@ -141,7 +141,8 @@ proc main*() =
           inc at
           started = false
         elif overdue(wait, 300, since):
-          failed = steps[at].name & " shows " & $got
+          failed = steps[at].name & " shows " & $f.shown & ", idleDraw " &
+            $f.core.settings.idleDraw
           f.stop()
     var o = opts
     o.onFrame = onFrame

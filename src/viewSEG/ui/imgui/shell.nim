@@ -288,7 +288,8 @@ proc wakeWhenWaiting*(wanted: bool) =
   wakeWanted.store(wanted)
 
 proc postShellEvent*(ev: sink ShellEvent) =
-  ## Queues `ev` and wakes the frame loop. Safe from any Nim thread.
+  ## Queues `ev`, always, and signals SDL to wake the frame loop's wait only
+  ## while `wakeWhenWaiting` is on. Safe from any Nim thread.
   flushPending()
   events.push ev
   wakeWindow()
