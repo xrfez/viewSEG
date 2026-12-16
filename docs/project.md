@@ -436,6 +436,10 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   keeps the copy and falls back to the specification for that file. SEG P1 and CSV
   files use their own readers and keep no SPS choices.
 
+  Update and a rebuild of `survey.bin` use the SPS choices recorded with each copy.
+  An interrupted import resumes with the choices in `importing`. Opening an intact
+  store restores its records directly.
+
   `crs` is the project's coordinate reference system: its code, a snapshot of its definition
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)
   the code was looked up in. A system with no code is `(crs (wkt "...") (name "...") (custom

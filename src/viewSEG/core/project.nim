@@ -412,6 +412,14 @@ func partOf*(dir, part: string): string {.inline.} =
   ## A part of the project in `dir` (`SurveyStoreName`, `SurveyCopies`).
   dir / part.replace('/', DirSep)
 
+func joinFile*(c: SurveyCopy; dir: string): JoinFile {.inline.} =
+  ## Read the project's own copy in `dir` with the description kept at import.
+  JoinFile(path: dir.partOf(c.copy), kind: c.kind, role: c.role, choices: some(c.choices))
+
+func joinFile*(f: ImportFile): JoinFile {.inline.} =
+  ## Resume a noted import. Its worker resolves the original's path and verifies its identity.
+  JoinFile(kind: f.kind, role: f.role, choices: some(f.choices))
+
 func isInside*(path, folder: string): bool =
   ## Whether `path` is `folder` or inside it (both absolute and normalized).
   if folder.len == 0: return false

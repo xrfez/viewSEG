@@ -5,8 +5,8 @@
 ##   booleans, integers (the `distinct` ids too), numbers (NaN as `null`),
 ##   strings, enums by their names, sets and seqs as arrays, objects as their
 ##   fields, an `Option` as its value or, when not given, `null`. A field of
-##   unknown document children (`seq[NifNode]`) is left out: an agent does not
-##   set those. A type they do not know fails the build.
+##   unknown document children (`seq[NifNode]`) and the internal SPS choices
+##   of a join file are omitted. An unsupported type fails the build.
 ## - `decode` overlays: an object given in part changes only the fields given;
 ##   a seq or a set given is the whole of it. Every problem is said with
 ##   where it was (`display.mode: ...`); nothing raises.
@@ -91,6 +91,9 @@ static:
 
 # ------------------------------------------------------------ to JSON --
 
+template internalField(owner, key, field: untyped): bool =
+  typeof(field) is seq[NifNode] or (owner is JoinFile and key == "choices")
+
 proc toJson*(x: SortKey): JsonNode
 proc toJson*[E](x: seq[E]): JsonNode
 proc toJson*[E](x: set[E]): JsonNode
@@ -131,7 +134,7 @@ proc toJson*[T](x: T): JsonNode =
   elif T is object or T is tuple:
     result = newJObject()
     for name, f in fieldPairs(x):
-      when typeof(f) is seq[NifNode]: discard # unknown document children, not set by an agent
+      when internalField(T, name, f): discard
       else: result[name] = toJson(f)
   else:
     {.error: "no JSON form for " & $T.}
@@ -189,7 +192,7 @@ proc schemaOf*[T](t: typedesc[T]): JsonNode =
     result = %*{"type": "object", "properties": {}, "additionalProperties": false}
     var x = default(T)
     for name, f in fieldPairs(x):
-      when typeof(f) is seq[NifNode]: discard
+      when internalField(T, name, f): discard
       else: result["properties"][name] = schemaOf(typeof(f))
   else:
     {.error: "no JSON Schema for " & $T.}
@@ -341,7 +344,7 @@ proc decode*[T](n: JsonNode; x: var T; path: string; problems: var seq[string]) 
         var found = false
         for name, f in fieldPairs(x):
           if name == key:
-            when typeof(f) is seq[NifNode]: discard
+            when internalField(T, name, f): discard
             else:
               found = true
               decode(v, f, path & "." & name, problems)

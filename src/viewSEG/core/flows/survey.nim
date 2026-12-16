@@ -333,8 +333,8 @@ proc currentLayer(state: AppState; path: string; lines: JoinOptions; place: File
       result = i
 
 proc submitSurveyLoad(state: var AppState; path: string; lines: JoinOptions; place: FilePlace;
-    ordered, userWrite: bool): JobId =
-  let spec = initSurveyFileSpec(path, fkUnknown, source = place.source)
+    ordered, userWrite: bool; choices = SpsChoices()): JobId =
+  let spec = initSurveyFileSpec(path, fkUnknown, choices, source = place.source)
   result = state.jobs.submit(JobSpec(title: "Load " & path.extractFilename, lane: jlInteractive,
     reads: @[path], ordered: ordered, cancellable: not state.inProject,
     userWrite: userWrite), surveyWork(spec, state.inbox.poster, lines, place))
@@ -685,7 +685,7 @@ proc projectChanged*(state: var AppState) =
     p.unused.setLen 0
     # the survey store is written again from the copies that stay
     var files: seq[JoinFile] = @[]
-    for c in kept: files.add JoinFile(path: p.dir.partOf(c.copy), kind: c.kind, role: c.role)
+    for c in kept: files.add c.joinFile(p.dir)
     if files.len > 0 and p.survey == srLoaded:
       state.keepSurvey(files, before = before, mapOnly = true)
   inc state.project.docRev
@@ -812,26 +812,24 @@ proc keepFailed*(state: var AppState; why: string) =
 
 proc markImporting*(state: var AppState; files: seq[JoinFile])
   ## Writes the import to the project document at once (its files, as
-  ## their originals, with the options and units): a close or a quit before
+  ## their originals, with SPS choices, options and units): a close or a quit before
   ## the copy is whole leaves it there, and the next open copies it.
 proc dropMadeLayers*(state: var AppState)
   ## The O file made before is taken off the map: its X file is not the survey's any more.
 
 func fileReads(files: openArray[JoinFile]; places: openArray[FilePlace] = []): SurveyRequest =
-  ## How an import's files are read: their kind told from their bytes, the
-  ## specification's columns, by letter, no header rows, in the system of the place
-  ## given for each (none past the end of `places`).
+  # Each file supplies its own SPS choices. Its bytes tell SPS from SEG P1.
   var specs: seq[SurveyFileSpec] = @[]
   for k, f in files:
     let source = if k < places.len: places[k].source else: none(SourceCrs)
-    specs.add initSurveyFileSpec(f.path, fkUnknown, source = source)
+    specs.add initSurveyFileSpec(f.path, fkUnknown, f.choices.get(SpsChoices()), source = source)
   initSurveyRequest(specs)
 
 func copyReads(dir: string; copies: openArray[SurveyCopy]): SurveyRequest =
-  ## How the project's copies are read again, as the project remembers them: the
-  ## specification's columns, by letter, no header rows, in the system chosen for each.
+  # Reread each copy with its own SPS choices and source system.
   var specs: seq[SurveyFileSpec] = @[]
-  for c in copies: specs.add initSurveyFileSpec(dir.partOf(c.copy), fkUnknown, source = c.crs)
+  for c in copies:
+    specs.add initSurveyFileSpec(dir.partOf(c.copy), fkUnknown, c.choices, source = c.crs)
   initSurveyRequest(specs)
 
 proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
@@ -849,7 +847,7 @@ proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
       return
     for c in p.doc.survey:
       if not c.isMadeCopy and c.copy notin p.unused:
-        files.add JoinFile(path: p.dir.partOf(c.copy), kind: c.kind, role: c.role)
+        files.add c.joinFile(p.dir)
     files.add JoinFile(path: request.madePath, kind: jkSps)
   p.survey = srKeeping
   if request.importData.isSome:
@@ -888,13 +886,14 @@ proc keepSurvey*(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFi
 
 proc markImporting*(state: var AppState; files: seq[JoinFile]) =
   ## Writes the import to the project document at once (its files, as
-  ## their originals, with the options and units): a close or a quit before
+  ## their originals, with SPS choices, options and units): a close or a quit before
   ## the copy is whole leaves it there, and the next open copies it.
   template p: untyped = state.project
   p.doc.importing.setLen 0
   for f in files:
     if p.doc.importing.len < 4096:
-      p.doc.importing.add ImportFile(kind: f.kind, role: f.role, original: placeOf(p.dir, f.path))
+      p.doc.importing.add ImportFile(kind: f.kind, role: f.role, original: placeOf(p.dir, f.path),
+        choices: f.kind.choicesFor(f.choices.get(SpsChoices())))
 
 proc dropMadeLayers*(state: var AppState) =
   ## The O file made before is taken off the map: its X file is not the survey's any more.
@@ -1037,7 +1036,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
         orders.add (f.path, state.survey.loadSerial)
       else:
         loads.add state.submitSurveyLoad(f.path, cmd.joinOptions, place, ordered = true,
-          userWrite = not carried)
+          userWrite = not carried, choices = f.choices.get(SpsChoices()))
     elif SharedRelations and f.kind == jkSps and l >= 0 and not cmd.joinOptions.multiComponent:
       # A rematch can use a current relation layer's records where they are.
       template layer: untyped = state.survey.layers.layers[l]

@@ -347,7 +347,8 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
         if resume.len == 0: # the identities the document keeps, until the copy is whole
           var identities = ProjectNews(dir: dir, kind: pnImporting)
           for i, jf in files:
-            var f = ImportFile(kind: told[i], role: jf.role, original: placeOf(dir, paths[i]))
+            var f = ImportFile(kind: told[i], role: jf.role, original: placeOf(dir, paths[i]),
+              choices: told[i].choicesFor(request.files[i].choices))
             if not paths[i].isInside(copies):
               var t: Time
               let id = quickIdentity(paths[i], t)
@@ -363,6 +364,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
               if dir.partOf(c.copy) == path:
                 var copy = c
                 copy.kind = told[i]
+                copy.choices = told[i].choicesFor(request.files[i].choices)
                 if partial: copy.onlyKinds = {}
                 news.copies.add copy
                 reads.add request.files[i]
@@ -379,6 +381,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; request: SurveyRequest;
             sources.add tmps[^1][0]
             reads.add request.files[i]
             news.copies.add SurveyCopy(kind: told[i], role: jf.role, copy: copy,
+              choices: told[i].choicesFor(request.files[i].choices),
               original: placeOf(dir, path), size: id.size, modified: t, quick: id.quick,
               full: fullHash(tmps[^1][0], proc (done, total: int64): bool =
               ctx.stopAtCancel(done, total)))

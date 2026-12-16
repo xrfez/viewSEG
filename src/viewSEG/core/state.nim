@@ -5032,7 +5032,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     # An import was being copied in when the project was closed or the
     # program quit: copied again from the originals.
     var files: seq[JoinFile] = @[]
-    for f in p.doc.importing: files.add JoinFile(kind: f.kind, role: f.role)
+    for f in p.doc.importing: files.add f.joinFile
     p.layersAfterKeep = true
     state.log.add(sevInfo, "project", "The survey of the project " & p.doc.name & " was " &
       "being copied in when it was last open: it is copied again now.")
@@ -5043,7 +5043,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       # The survey kept is not there (a copy without it): made again from the copies.
       var files: seq[JoinFile] = @[]
       for c in p.doc.survey:
-        files.add JoinFile(path: dir.partOf(c.copy), kind: c.kind, role: c.role)
+        files.add c.joinFile(dir)
       p.layersAfterKeep = true
       state.keepSurvey(files, mapOnly = true)
   if news.created and useSurvey:
@@ -5176,7 +5176,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
       p.layersAfterKeep = true
       var files: seq[JoinFile] = @[]
       for c in p.doc.survey:
-        files.add JoinFile(path: p.dir.partOf(c.copy), kind: c.kind, role: c.role)
+        files.add c.joinFile(p.dir)
       state.log.add(sevWarning, "project", "The survey kept in the project " & p.doc.name &
         " could not be read (" & news.surveyFailure & "): it is made again from the copies " &
         "of the survey files in the project.")
@@ -5318,7 +5318,7 @@ proc startAutoJoin(state: var AppState; i: int) =
   template p: untyped = state.project
   let s = state.sessions[i]
   var files: seq[JoinFile] = @[]
-  for c in p.doc.survey: files.add JoinFile(path: p.dir.partOf(c.copy), kind: c.kind, role: c.role)
+  for c in p.doc.survey: files.add c.joinFile(p.dir)
   let job = state.jobs.submit(JobSpec(title: "Match " & s.name & " to the project's survey",
     lane: jlInteractive, reads: @[s.path]), planWork(s.filePtr, s.id, addr p.geometry[],
     p.joinSurvey.files, p.doc.notes, p.doc.options, state.inbox.poster))

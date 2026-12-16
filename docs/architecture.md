@@ -1027,9 +1027,12 @@ kind rule. The parser detects the text layout separately. Each
 door builds it once and passes it to the job that reads the file: a map load (File >
 Open, a drop, Browse and the Load button, an agent's load), an import (its files as a
 `SurveyRequest`, in selection order), the project's copy, update and resumed copy (its
-files and its copies), the spreads' reread and the O file made from X records. Today
-every door asks for the same columns: standard columns, the record letter in column one
-and no fixed header count. The kind differs by stage: a map load and an import's read tell
+files and its copies), the spreads' reread and the O file made from X records.
+A join can supply choices for each file. The project keeps those choices with the
+SPS copy and with the original while the import is in progress. Update and a rebuild
+read with the copy's choices, and a resumed import takes them from its note. An
+ordinary load uses the standard columns, the record letter in column one and no fixed
+header count. The kind differs by stage: a map load and an import's read tell
 it from the file's first bytes; the keep (an import, a resumed copy, the store made again)
 tells each file's kind from its first bytes when it copies or reuses it and records it
 (`SurveyCopy.kind`); an update reads the copy as that recorded kind, and `writeStore` refuses

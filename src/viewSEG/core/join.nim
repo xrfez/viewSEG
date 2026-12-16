@@ -37,9 +37,10 @@
 ## headers give them (SPS H20 and H201, the seismic file's own) and as the
 ## user confirms them.
 
-import std/[algorithm, math, os, strutils, tables]
+import std/[algorithm, math, options, os, strutils, tables]
 from numbertext import toFloatGuarded
 import parseSEG
+from app/surveyrequest import SpsChoices
 import surveyread
 import processSEG/qc/record
 import coordreport, crsnames, session, stationindex, surveyunit, survey
@@ -64,7 +65,8 @@ type
     ## A survey file to join.
     path*: string
     kind*: JoinFileKind
-    role*: CsvRole ## CSV: which stations its rows are
+    role*: CsvRole               ## CSV: which stations its rows are
+    choices*: Option[SpsChoices] ## Explicit SPS description, absent when none was supplied.
 
   HeaderCoordinates* = enum
     ## What the join does with the coordinates the headers give.
