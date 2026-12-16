@@ -1035,7 +1035,7 @@ proc cutReceiverGathers(ss: SurveySet; logPath, fromDir, toDir: string) =
     var f = openSeismic(source, keys = true)
     let sink = CutSink()
     waitJob(jobs, jobs.submit(cutGatherSpec(source, dest),
-      cutGatherWork(addr f, source, dest, cuts, opts, sink)))
+      cutGatherWork(addr f, source, dest, cuts, opts, addr sink[])))
     doAssert sink.result.ok and sink.result.recordsFromFileNumbers, sink.result.reason
     f.close()
 
