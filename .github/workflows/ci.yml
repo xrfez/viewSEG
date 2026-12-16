@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   linux:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 120 # the test step alone takes about 55 minutes on 4 cores
     steps:
@@ -157,6 +158,7 @@ jobs:
   # devcontainer: static SDL3 (tools/sdl3-windows.sh), no DLLs to ship; then
   # packaged with `nim package`.
   windows-exe:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -242,6 +244,7 @@ jobs:
   # memory on NTFS, line ends. The window tests and the timing tests stay on
   # Linux: a runner has no display for the first, and its load is not steady.
   windows-tests:
+    if: github.event.repository.private == false
     runs-on: windows-latest
     timeout-minutes: 120
     defaults:
@@ -306,6 +309,7 @@ jobs:
   # what is checked: the command line, the portable folders of the package, and
   # a window opened on a sample file and closed again.
   windows-run:
+    if: github.event.repository.private == false
     runs-on: windows-latest
     needs: windows-exe
     timeout-minutes: 30
