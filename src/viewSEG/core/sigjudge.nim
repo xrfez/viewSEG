@@ -217,9 +217,8 @@ func controllerNote*(s: SignatureAsk): string =
 
 func massesText(w: VibWeights): string =
   ## "Hold-down 12 000 lb, baseplate 4 000 lb, reaction mass 9 000 lb".
-  func lb(x: float64): string = (if x.isNaN: "not stated" else: groupDigits(int64(round(x))) & " lb")
-  "Hold-down " & lb(w.holdDownLb) & ", baseplate " & lb(w.baseplateLb) & ", reaction mass " &
-    lb(w.massLb)
+  "Hold-down " & weightLbText(w.holdDownLb) & ", baseplate " & weightLbText(w.baseplateLb) &
+    ", reaction mass " & weightLbText(w.massLb)
 
 func sensitivitiesText(w: VibWeights): string =
   ## "accelerometer sensitivities 10.200 and 10.200".

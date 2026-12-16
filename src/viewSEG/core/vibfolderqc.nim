@@ -4,7 +4,7 @@
 ## are `view/vibfolderwords`.
 
 import std/[algorithm, math, options, os, strutils, tables]
-from sigtypes import SignatureKind, SweepInfo, VibWeights, groupDigits
+from sigtypes import SignatureKind, SweepInfo, VibWeights, weightLbText
 import shotfollow, shotfollowtarget, shotlog, sigjudge, units, vibjudge
 
 const
@@ -155,7 +155,7 @@ func closeLb(headerLb, jobKg: float64): bool =
 
 func weightBit(name: string; headerLb, jobKg: float64): string =
   if closeLb(headerLb, jobKg): return ""
-  name & " " & groupDigits(int64(round(headerLb))) & " lb, the job's " &
+  name & " " & weightLbText(headerLb) & ", the job's " &
     sensible(jobKg) & " kg"
 
 func weightFindings*(header: VibWeights; holdDownKg, baseplateKg,

@@ -276,9 +276,9 @@ func signatureLines*(f: SignatureFacts; pairText = ""): seq[SummaryLine] =
       result.add "File counter", $i.fileNumber &
         " (the controller's count of .vib files, not the .dat file number)"
     let m = f.masses
-    result.add "From the header", "hold-down weight " & exactText(m.holdDownLb) &
-      " lb, baseplate weight " & exactText(m.baseplateLb) & " lb, reaction-mass weight " &
-      exactText(m.massLb) & " lb"
+    result.add "From the header", "hold-down weight " & weightLbText(m.holdDownLb) &
+      ", baseplate weight " & weightLbText(m.baseplateLb) & ", reaction-mass weight " &
+      weightLbText(m.massLb)
     result.add "", "accelerometer sensitivity " & exactText(f.sensitivities.first) & " and " &
       exactText(f.sensitivities.second) & " (which sensor each belongs to is not known)"
     result.add "", "valve calibration " & exactText(f.calibrations.valve) &

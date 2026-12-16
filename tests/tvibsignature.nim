@@ -18,10 +18,14 @@
 ## swapped, it failed too (12.0 against 10.0, the baseplate's, not the force's).
 ## The old conversion reported `-9223372036854775808 lb` for NaN.
 ## Removing the weight check lets NaN through to the formatter.
+## Round 2: with the weight text of every display (Vibrator settings, Properties, folder
+## QC) back to the NaN-only check, an infinite weight raised OverflowDefect in the settings
+## text and printed `-9 223 372 036 854 775 808 lb`; Properties printed `inf lb`.
 
 import std/[assertions, math, os, strutils]
 import parseSEG
-import viewSEG/core/[analysis, signatures, vibanalysis]
+import viewSEG/core/[analysis, properties, signatures, sigjudge, sigtypes, vibanalysis,
+  vibfolderqc]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -70,6 +74,21 @@ proc main*() =
     let large = signatureForceNote(SignatureFacts(kind: sgVib,
       masses: (9223372036854775808.0, 3600.0, 6000.0)))
     doAssert "baseplate 9223372036854775808 lb" in large, large
+
+  block every_display_of_a_weight:
+    for weight in [NaN, Inf, NegInf]:
+      let w = VibWeights(holdDownLb: weight, baseplateLb: 1800, massLb: 3600)
+      let settings = weightsText(w)
+      doAssert "Hold-down unavailable, baseplate 1 800 lb, reaction mass 3 600 lb" in settings,
+        settings
+      var props = ""
+      for line in signatureLines(SignatureFacts(kind: sgVib,
+          masses: (1800.0, 3600.0, weight))):
+        props.add line.value & "\n"
+      doAssert "hold-down weight unavailable, baseplate weight 1 800 lb" in props, props
+      doAssert "inf lb" notin props and "NaN lb" notin props, props
+      let qc = weightFindings(w, 10000, 10000, 10000)
+      doAssert qc.len == 1 and "job's (baseplate 1 800 lb" in qc[0], $qc
 
   let path = root / "samples" / "vib" / "vib_signature.sgd"
   doAssert fileExists(path), "missing " & path.relativePath(root)

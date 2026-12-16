@@ -176,6 +176,8 @@ line uses that note while the exception is still being handled. Nim writes its
 own line after it for a fault on the main thread (`SIGSEGV: Illegal storage
 access.`); for a worker thread's fault the line is all there is.
 
+### Windows file mapping
+
 With **Automatic**, viewSEG maps a file only on a fixed drive that reports a known bus
 and that neither the disk nor its media can be unplugged. It reads without mapping
 on network shares and USB, FireWire, SD and MMC drives. It also reads without mapping

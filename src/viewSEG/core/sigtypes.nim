@@ -316,6 +316,12 @@ func groupDigits*(n: int64): string =
     result.add c
   if n < 0: result = "-" & result
 
+func weightLbText*(x: float64): string =
+  ## A `.vib` header weight in pounds, "24 800 lb"; "unavailable" when it is not a finite
+  ## number (NaN, infinite), or too large to be a weight.
+  if x.classify in {fcNormal, fcSubnormal, fcZero, fcNegZero} and abs(x) < 9.0e18:
+    groupDigits(int64(round(x))) & " lb"
+  else: "unavailable"
 
 func headerName*(label: string): string =
   ## The short part of a signature trace's label ("short\tfull"), for a narrow header column.

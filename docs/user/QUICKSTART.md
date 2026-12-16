@@ -335,7 +335,7 @@ in the background, so the window stays responsive however slow the drive is.
   Once the drive is back, **Retry**, or moving the plot, reads an unmapped file again.
   On Linux and macOS, Retry reopens a mapped file after a failed read. With **Automatic**, files on network
   shares are read unmapped on all platforms. Windows checks whether the drive or its
-  media can be unplugged before mapping a file. See [Windows file mapping](../windows.md#a-faults-line-platformfaultline).
+  media can be unplugged before mapping a file. See [Windows file mapping](../windows.md#windows-file-mapping).
   The Headers window identifies any trace or record it
   could not read. If the file opens without its own headers, the Summary says why.
   Output of that file stops, says that it
