@@ -50,7 +50,8 @@
 ## folder: done"; with a project's stored counts_started raised before the run,
 ## "the trace quality run stored job counts". Clearing the completed run's receiver rows
 ## fails with "the trace quality run returned no receiver stations". With the held-back Close
-## not saying so, "@[]" for the reply's messages (block aHeldBackCloseSaysSo).
+## not saying so, "@[]" for the reply's messages (block aHeldBackCloseSaysSo); with `started` left
+## out of the program part, a key error on "started".
 
 import std/[importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -1025,7 +1026,7 @@ proc main*() =
 
     block aHeldBackCloseSaysSo:
       # A Close given while survey work runs is held until it ends: its reply carries the
-      # line, and Messages holds it once.
+      # line, and Messages holds it once. The program part names the start time.
       let dir = fx.dir / "heldClose"
       let job = fx.dir / "heldJob"
       var st = appIn(dir)
@@ -1051,6 +1052,14 @@ proc main*() =
       st.project.surveyJob = NoJob
       discard st.jobs.cancel(held)
       discard st.shutdown()
+
+    block theProgramPartNamesItsStart:
+      var st = appIn(fx.dir / "startPart")
+      st.logToProject(fromUnix(1_700_000_000))
+      let program = parseJson(parseJson(st.stateReport(fe, """{"parts": ["program"]}"""))[
+        "content"][0]["text"].getStr)["program"]
+      doAssert program["started"].getStr == "2023-11-14T22:13:20Z", $program
+      st.shutdown()
 
     doAssert (readFile(mine), getLastModificationTime(mine)) == fixtures, "a fixture changed"
     echo "tagentsession: ok"

@@ -242,7 +242,8 @@ export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notic
 export RecordState, shownFile, SurveyRestore, VendorState
 # What ui/, remote/ and view/ named before, by name: exporting the read module would
 # pass that module on too.
-export readSettings.messagesFile, readSettings.logFile, readSettings.settingsFile,
+export readSettings.messagesFile, readSettings.startedAt, readSettings.logFile,
+    readSettings.settingsFile,
   readSettings.leapFilePath, readSettings.themeNames, readSettings.layouts,
   readSettings.loadedLayout, readSettings.layoutLoads, layoutPending, readSettings.windows,
   readSettings.keptWindows, readSettings.windowsRevision, readSettings.mapFileToken,

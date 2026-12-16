@@ -28,6 +28,10 @@ func messagesFile*(state: AppState): lent string {.inline.} =
   ## This run's messages file, as asked for; "" when none is written (yet).
   state.messageFile.path
 
+proc startedAt*(state: AppState): string =
+  ## When the program started (ISO-8601, UTC); "" when the run keeps no messages file.
+  state.messageFile.started
+
 func logFile*(state: AppState): lent string {.inline.} =
   ## This run's session log; "" when the log is not written to a file.
   state.logFile

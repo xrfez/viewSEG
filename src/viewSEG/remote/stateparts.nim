@@ -1165,7 +1165,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
       "theme": state.settings.theme,
       "idleDraw": state.settings.idleDraw,
       "agentLevel": agentLevelWord(state.agentLevel),
-      "themes": state.themeNames, "versions": versions,
+      "started": state.startedAt, "themes": state.themeNames, "versions": versions,
       "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine}
     if parts == nil:
       r["program"]["shortcutCount"] = %shortcutRows().len
