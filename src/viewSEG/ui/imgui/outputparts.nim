@@ -5,6 +5,7 @@
 import imguin/cimgui
 import ../../core/[geometry, jobs, state]
 import style
+from ./refoutput import cutAtRune
 
 type
   OutputOutput* = object ## What drawing the Output window asks the caller to do.
@@ -18,9 +19,10 @@ proc bufText*(buf: openArray[char]): string =
   $cast[cstring](addr buf[0])
 
 proc setBuf*(buf: var openArray[char]; text: string) =
-  ## Puts `text` in `buf`, cut to leave room for the ending NUL, and clears the rest.
-  ## `buf` must hold at least one character (the NUL).
-  let n = min(text.len, buf.high)
+  ## Puts `text` in `buf`, cut to leave room for the ending NUL (before a character of several
+  ## bytes that would not fit whole), and clears the rest. `buf` must hold at least one
+  ## character (the NUL).
+  let n = text.cutAtRune(buf.high)
   if n > 0: copyMem(addr buf[0], addr text[0], n)
   for i in n ..< buf.len: buf[i] = '\0'
 
