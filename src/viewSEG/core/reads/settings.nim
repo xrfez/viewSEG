@@ -29,7 +29,8 @@ func messagesFile*(state: AppState): lent string {.inline.} =
   state.messageFile.path
 
 proc startedAt*(state: AppState): string =
-  ## When the program started (ISO-8601, UTC); "" when the run keeps no messages file.
+  ## The program's ISO-8601 UTC start time with nine fractional digits.
+  ## Returns "" when the run keeps no messages file.
   state.messageFile.started
 
 func logFile*(state: AppState): lent string {.inline.} =

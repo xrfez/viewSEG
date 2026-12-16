@@ -44,8 +44,8 @@ proc arm*(mf: var MessageFile; start = getTime()) =
   mf.armed = true
 
 proc started*(mf: MessageFile): string =
-  ## When the program started, ISO-8601 in UTC ("2026-12-09T05:01:22Z"); "" until `arm`.
-  if mf.armed: mf.start.utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: ""
+  ## The program's ISO-8601 UTC start time with nine fractional digits, or "" until `arm`.
+  if mf.armed: mf.start.utc.format("yyyy-MM-dd'T'HH:mm:ss.fffffffff'Z'") else: ""
 
 func path*(mf: MessageFile): lent string {.inline.} =
   ## The file asked for (the disk thread adds `-2` when a file has the name);

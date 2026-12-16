@@ -100,7 +100,7 @@ back to the main window's screen. See [window frames](docs/windows.md).
 
 **Agent control.** An AI assistant can operate the program while you watch. It is off by
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or
-Write. See [agent control](docs/agent-control.md).
+Write. See [agent control](docs/agent-control.md) for how clients reconnect after a restart.
 
 ## Where it is strong
 

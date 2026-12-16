@@ -51,9 +51,10 @@
 ## "the trace quality run stored job counts". Clearing the completed run's receiver rows
 ## fails with "the trace quality run returned no receiver stations". With the held-back Close
 ## not saying so, "@[]" for the reply's messages (block aHeldBackCloseSaysSo); with `started` left
-## out of the program part, a key error on "started".
+## out of the program part, a key error on "started". With `started` formatted to whole seconds,
+## the same-second start test got "2023-11-14T22:13:20Z" for "2023-11-14T22:13:20.123456781Z".
 
-import std/[importutils, json, math, options, os, sequtils, strutils, tables, times]
+import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/[analysis, breakmodel, colourmaps, components, coords, crsdef, edits, geometry,
   nif, noisearea,
@@ -1053,13 +1054,17 @@ proc main*() =
       discard st.jobs.cancel(held)
       discard st.shutdown()
 
-    block theProgramPartNamesItsStart:
-      var st = appIn(fx.dir / "startPart")
-      st.logToProject(fromUnix(1_700_000_000))
-      let program = parseJson(parseJson(st.stateReport(fe, """{"parts": ["program"]}"""))[
-        "content"][0]["text"].getStr)["program"]
-      doAssert program["started"].getStr == "2023-11-14T22:13:20Z", $program
-      st.shutdown()
+    block theProgramPartDistinguishesStartsWithinOneSecond:
+      for (nanos, expected) in [(123_456_781, "2023-11-14T22:13:20.123456781Z"),
+          (123_456_782, "2023-11-14T22:13:20.123456782Z")]:
+        var st = appIn(fx.dir / ("startPart-" & $nanos))
+        st.logToProject(initTime(1_700_000_000, nanos))
+        for args in ["{}", """{"parts": ["program"]}"""]:
+          let program = parseJson(parseJson(st.stateReport(fe, args))[
+            "content"][0]["text"].getStr)["program"]
+          let started = program["started"].getStr
+          doAssert started == expected, "Expected " & expected & ", got " & started
+        st.shutdown()
 
     doAssert (readFile(mine), getLastModificationTime(mine)) == fixtures, "a fixture changed"
     echo "tagentsession: ok"
