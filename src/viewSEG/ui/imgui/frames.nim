@@ -33,6 +33,7 @@ func lookOf*(t: Theme): ChromeLook =
 
 type OpenedWindow* = object
   ## A viewport window as it was created (tests).
+  viewportId*: ImGuiID ## ID for looking up the live viewport without keeping its pointer
   viewportFlags*: cint ## `ImGuiViewportFlags_*`
   sdlFlags*: uint64    ## `SDL_GetWindowFlags` once created
   parent*: bool        ## it has an SDL parent window
@@ -87,8 +88,8 @@ proc keepFocusOffPopups(vp: ptr ImGuiViewport) =
   if window != nil and (vp.Flags and noFocus) == noFocus:
     discard SDL_SetWindowFocusable(window, false)
   if window != nil:
-    opened.add OpenedWindow(viewportFlags: vp.Flags, sdlFlags: uint64(SDL_GetWindowFlags(window)),
-      parent: SDL_GetWindowParent(window) != nil)
+    opened.add OpenedWindow(viewportId: vp.ID, viewportFlags: vp.Flags,
+      sdlFlags: uint64(SDL_GetWindowFlags(window)), parent: SDL_GetWindowParent(window) != nil)
 
 proc onCreateWindow(vp: ptr ImGuiViewport) {.cdecl.} =
   ## The backend's `Platform_CreateWindow`, then the look (the window is still

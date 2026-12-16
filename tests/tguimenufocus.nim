@@ -1,18 +1,13 @@
-## Hovering the Seismic plot's context menu, in the middle of the window and at its right
-## and bottom edge (where the menu and its submenu and tooltips spill out of the window and
-## become windows of their own), never makes the main window lose focus, and every such
-## window is non-focusable: a compositor that draws inactive windows dimmer would otherwise
-## dim the application while the pointer moves from item to item, and brighten it again
-## when the extra window goes away.
+## Hover the Seismic plot's context menu in the middle and at the bottom
+## right edge. Its windows must be non-focusable so the desktop can keep
+## the parent active while the pointer moves between items.
 ##
-## Under xvfb there is no window manager, so focus events never come; the test asserts on
-## what causes them instead: every viewport window created for a menu, popup or tooltip
-## (Dear ImGui's NoFocusOnAppearing and NoFocusOnClick flags) must carry
-## SDL_WINDOW_NOT_FOCUSABLE and stay undecorated. The test prints the main window's focus-lost
-## count without asserting it:
-## the X server of xvfb has no window manager and moves the focus to whichever window the
-## pointer enters, focusable or not, so it counts a loss that a real desktop does not.
+## With no window manager, Xvfb can give a non-focusable window keyboard
+## focus. Count the main window's losses for information only. Every frame,
+## check Dear ImGui's own platform focus on the windows SDL made non-focusable.
+## The popup, submenu and tips must all spill into windows of their own.
 ##
+## Seen to fail: without the focus filter a non-focusable viewport had focus.
 ## Seen to fail: with the `SDL_SetWindowFocusable(window, false)` call in
 ## `frames.keepFocusOffPopups` removed, the first popup window is reported as focusable.
 ##
@@ -39,6 +34,7 @@ proc main*() =
     var visited: seq[string]
     var at = 0
     var dwell = getMonoTime()
+    var sawPopup, sawSubmenu: bool
     var seen = 0
     var pass = 0 # 0: the menu in the middle of the plot, 1: at its right and bottom edge
     var seenAt: array[2, int]
@@ -46,6 +42,17 @@ proc main*() =
     var lostAt: array[2, int]
     template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
     proc onFrame(f: FrameInfo) =
+      for w in opened:
+        if (w.sdlFlags and SDL_WINDOW_NOT_FOCUSABLE) != 0:
+          let vp = igFindViewportByID(w.viewportId)
+          doAssert vp == nil or (vp.Flags and ImGui_ViewportFlags_IsFocused.cint) == 0,
+            "non-focusable viewport has focus on frame " & $f.index
+          let win = igFindWindowByID(w.viewportId)
+          if win != nil and (win.Flags and ImGui_WindowFlags_Popup.cint) != 0:
+            if (win.Flags and ImGui_WindowFlags_ChildMenu.cint) != 0:
+              sawSubmenu = true
+            else:
+              sawPopup = true
       inc wait
       template next() = (stage, wait, since) = (stage + 1, 0, getMonoTime())
       case stage
@@ -109,7 +116,7 @@ proc main*() =
     doAssert opened.len > 0, "no menu or tooltip window was opened: the edge pass did not spill"
     let want = ImGui_ViewportFlags_NoFocusOnAppearing.cint or
         ImGui_ViewportFlags_NoFocusOnClick.cint
-    var sawMenu, sawTooltip: bool
+    var sawTooltip = false
     for i, w in opened:
       if (w.viewportFlags and want) == want:
         doAssert (w.sdlFlags and SDL_WINDOW_NOT_FOCUSABLE) != 0,
@@ -120,9 +127,8 @@ proc main*() =
           "popup window " & $i & " has an SDL border"
         if (w.viewportFlags and ImGui_ViewportFlags_TopMost.cint) != 0:
           sawTooltip = true
-        else:
-          sawMenu = true
-    doAssert sawMenu, "no menu spilled into its own window"
+    doAssert sawPopup, "no popup spilled into its own window"
+    doAssert sawSubmenu, "no submenu spilled into its own window"
     doAssert sawTooltip, "no tooltip spilled into its own window"
 
 when isMainModule:
