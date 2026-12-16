@@ -27,7 +27,7 @@ type
     flDifference = "difference"
 
   FoldEdit* = object                 ## Supplied values overlay the fold display settings.
-    layer*: Option[FoldLayerChoice]
+    layer*: Option[FoldLayerChoice]  ## off, pre-plot, actual or difference
     stored*: Option[bool]            ## use the project's stored fold
     along*, across*: Option[float64] ## bin sizes in survey units, or zero for natural bins
     offsets*: Option[string]         ## ascending offset class edges, or empty for all offsets
@@ -46,13 +46,15 @@ type
     mccInline = "inline"
     mccCrossline = "crossline"
 
-  MapOptionEdit* = object      ## A partial edit of the Map window's saved options.
-    spreadTemplate*: TemplateEdit
-    fold*: FoldEdit
-    colourBy*: Option[ColourBy]
+  MapOptionEdit* = object         ## A partial edit of the Map window's saved options.
+    spreadTemplate*: TemplateEdit ## lines, channels and the box, each optional
+    fold*: FoldEdit               ## layer, bins, offsets and sectors, each optional
+    colourBy*: Option[ColourBy]   ## off, faults or mean RMS
     colourSide*: Option[MapColourSide]
+      ## receivers or sources
     colourComponent*: Option[MapColourComponent]
-    folderShots*: Option[bool] ## mark the survey's sources with a file in the listed folder
+      ## all traces, or one component
+    folderShots*: Option[bool]    ## mark the survey's sources with a file in the listed folder
 
   ReportWindow* = enum ## Which window's report options to set.
     rwQuality = "quality"
