@@ -37,7 +37,7 @@ Phases: 0 idle, 1 reading or copying, 2 copy published, 3 restoring, 4 writing r
       (if (eq phase.0. 5) Finish.0. (prime phase.0. 6))))
   (def :AskExit.0.#state.nim:16983, :2354, :10020 and :10560 handle Close, Quit and project switch.#
     (and (eq exit.0. 0) (exists :k.0 (set 1 2 3) (prime exit.0. k.0))))
-  (def :Leave.0.#state.nim:2369 and :17435 wait on surveyBusy before leaving.#
+  (def :Leave.0.#state.nim:2369 and :17435 wait on surveyWorkRuns before leaving.#
     (and (not (eq exit.0. 0))
       (or (eq phase.0. 0)
         (and (eq exit.0. 2) (or (not Fix.0.) (eq Mut.0. 2)))

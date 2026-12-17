@@ -1222,7 +1222,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     state.askBook = 0
   state.project.job = NoJob
   state.survey.surveyLeave.cancelLeave()
-  while state.surveyBusy:
+  while state.surveyWorkRuns:
     if not state.drainInbox(): sleep 1
     if tick != nil: tick()
   state.dropHeld(follow = false)
@@ -4602,6 +4602,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   state.profileNoteBase = VibQcProfile()
   for job in [p.surveyJob, p.lookJob, p.originalsJob]:
     if job != NoJob: discard state.jobs.cancel(job, force = true)
+  state.survey.dropHeldAsk() # a leave does not wait for its answer
   state.releaseLock()
   state.refsHome = state.mainRefsHome
   state.refs = state.mainRefs
@@ -4776,7 +4777,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
         cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
     return
-  if news.failure.len == 0 and news.refusal.len == 0 and state.surveyBusy:
+  if news.failure.len == 0 and news.refusal.len == 0 and state.surveyWorkRuns:
     state.survey.surveyLeave.deferOpen(move m)
     return
   p.job = NoJob
@@ -9645,7 +9646,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
         "open when no other is.")
     elif state.holdsLeave(cmd): discard
-    elif state.surveyBusy:
+    elif state.surveyWorkRuns:
       state.survey.surveyLeave.deferClose(cmd)
       state.log.add(sevInfo, "project", "Closes once survey work ends") # D531
     elif state.relaunch.on: # a new start opens the default project (D344, D368)
@@ -10119,7 +10120,7 @@ proc drainInbox*(state: var AppState): bool =
     discard state.browseDrop.take(job.id)
     state.onFinished(job)
     state.survey.releaseSurvey(job)
-  if not state.surveyBusy:
+  if not state.surveyWorkRuns:
     let closing = state.survey.surveyLeave.takeClose()
     if closing.isSome: state.apply(closing.get)
     let opening = state.survey.surveyLeave.takeOpen()

@@ -430,7 +430,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   when the request supplies no choices. Update uses the same saved choices.
   Opening the project restores the survey from its records database on a job ("Load the
   project's survey"). It first asks the database whether it holds a survey file: when it
-  holds none, no job starts and nothing is said, and the map stays empty.
+  holds none, no job starts and nothing is said, and the map stays empty. Until it answers,
+  survey work is refused as while survey work runs; a project change and the quit do not
+  wait for the answer.
 
   `crs` is the project's coordinate reference system: its code, a snapshot of its definition
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)

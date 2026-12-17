@@ -179,6 +179,12 @@ proc tookHeld*(survey: var SurveyState; request: RequestId): bool =
   result = request != NoRequest and request == survey.heldAsk
   if result: survey.heldAsk = NoRequest
 
+proc dropHeldAsk*(survey: var SurveyState) {.inline.} =
+  ## Gives up the question asked (`askedHeld`) unanswered, as the project that asked it is
+  ## left: its answer, when it comes, is not taken (`tookHeld`), and survey work in the next
+  ## project does not wait for it.
+  survey.heldAsk = NoRequest
+
 proc holdGeometry*(survey: SurveyState; job: JobId; geometry: ref SurveyGeometry) =
   ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
   ## `ref` meanwhile (a layer unloaded, a survey cleared): a job given its address reads it in

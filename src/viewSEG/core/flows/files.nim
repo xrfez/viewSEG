@@ -72,12 +72,20 @@ proc hashFile*(state: var AppState; i: int) =
 
 const SurveyBusyWords = "Survey work is running: try again when it ends"
 
-func surveyBusy*(state: AppState): bool =
-  ## Whether survey work, including an admitted file open, is still in progress.
+func surveyWorkRuns*(state: AppState): bool =
+  ## Whether survey work a project close, a project open or the quit waits for is in
+  ## progress, including an admitted file open: `surveyBusy` without the open project's
+  ## question to its records database (`askingHeld`). A leave does not wait for that answer:
+  ## leaving the project inside the program drops the question (`dropHeldAsk`), and the quit
+  ## reads no more mail.
   state.importing or state.survey.loading.anyIt(it.session == NoSession) or
     state.opening.anyIt(it.surveyOpen[] == soAdmitted) or state.project.surveyJob != NoJob or
-    state.survey.surveyDbJobs.len > 0 or state.autoJob != NoJob or state.autoAwaits.len > 0 or
-    state.survey.askingHeld
+    state.survey.surveyDbJobs.len > 0 or state.autoJob != NoJob or state.autoAwaits.len > 0
+
+func surveyBusy*(state: AppState): bool =
+  ## Whether survey work (`surveyWorkRuns`) or the open project's question to its records
+  ## database (`askingHeld`) is still in progress: new survey work waits for both.
+  state.surveyWorkRuns or state.survey.askingHeld
 
 proc surveyRefused*(state: AppState): bool = state.surveyBusy or state.importRunning # D510
   ## Whether survey work or a database import prevents a new survey request.

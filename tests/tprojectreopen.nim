@@ -89,7 +89,8 @@ proc main*() =
       doAssert st.notices.allIt(title notin it.text), "a survey-less reopen said a notice"
       doAssert st.log.toSeq.allIt(title notin it.text), "a survey-less reopen said a message"
       doAssert st.project.survey == srNone and st.survey.layers.len == 0
-      # While the question is out, survey work waits for it (a close, an open, an import).
+      # While the question is out, survey work waits for it (an import); a close, an open
+      # and the quit do not (tests/tleaveheld.nim).
       block asking:
         privateAccess(AppState)
         st.survey.askedHeld(RequestId(1_000_000))
