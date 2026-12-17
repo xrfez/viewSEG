@@ -4,7 +4,8 @@
 ## `digits < 1`), 1.0491 against a limit of 1 read "1 % ... limit 1 %".
 ## Rounding the row separately to one decimal loses the measured 1.02 % or the 1.01 % limit.
 ## Rounding the comparison at its call site also loses 1.02 % in the explanation.
-## Without "just over", a measurement just beyond the limit reads "1 % ... limit 1 %".
+## Without the four decimals, a measurement just beyond the limit reads "1 % ... limit 1 %"
+## (with "just over" in place of them, the wording vibjudge's limits row does not use).
 
 import std/assertions
 from std/strutils import contains
@@ -35,9 +36,9 @@ proc main*() =
   block roundedTieStillExplainsFailure:
     let found = matchWithHarmonic(0.010001)
     doAssert found.diffFails, found.words & " (measured " & $found.measured & " %)"
-    doAssert "the difference is just over 1 % of the signal (limit 1 %)" in found.words,
+    doAssert "the difference is 1.0000 % of the signal (limit 1 %)" in found.words,
       found.words & " (measured " & $found.measured & " %)"
-    doAssert found.measuredText == "just over 1 %" and found.boundText == "≤ 1 %",
+    doAssert found.measuredText == "1.0000 %" and found.boundText == "≤ 1 %",
       "the row reads " & found.measuredText & " against " & found.boundText
 
   echo "tplanmatch: ok"

@@ -299,8 +299,8 @@ share one value (same unit, same curve).
   another length, a phase that is not the
   plan's, or an end frequency 1 Hz off is over that, and the limits table shows the measured
   difference against the limit. The explanation and the limits row use the same displayed
-  percentages. A difference over the limit is shown as "just over" when rounding would make
-  the percentages read the same. Before that difference, the recorded reference is lined up
+  percentages. When rounding would make a difference over the limit read the same as the limit, its
+  percentage is shown to four decimals ("1.0000 %" against "1 %"). Before that difference, the recorded reference is lined up
   with the project's reference by the delay the program measures, fractions of a sample
   included. On identical signals that start on time the measurement errs by
   less than 0.00001 samples, and a measured delay below 0.01 samples is said and judged as

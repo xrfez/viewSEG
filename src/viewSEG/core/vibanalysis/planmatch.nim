@@ -246,7 +246,9 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   if over or compared.reversed:
     let (said, limitSaid) = percentsSaid(compared.share, limit)
     let bound = limitSaid & " %"
-    let measured = if over and said == limitSaid: "just over " & said else: said
+    # a tie at four decimals shows the measured value with them, as vibjudge's limits row does
+    let measured = if over and said == limitSaid: formatFloat(compared.share, ffDecimal, 4)
+      else: said
     result.measuredText = measured & " %"
     result.boundText = "≤ " & bound
     parts.add "the difference is " & result.measuredText & " of the signal (limit " & bound & ")"
