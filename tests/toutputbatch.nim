@@ -47,6 +47,9 @@
 ## Without the survey positions card after close, the joined open file failed with
 ## "the joined batch lost the survey positions card".
 ## Reading original point keys for every name used the file's own point for a survey write.
+## With a second open for rules, the worker opened the source more than once.
+## Skipping the join for keep-own lost the rule's kill. Reporting joined positions for
+## keep-own changed the batch's position note.
 
 import std/[assertions, atomics, options, os, sequtils, strutils, tables, times]
 when defined(windows):
@@ -54,11 +57,11 @@ when defined(windows):
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/basic
-import viewSEG/core/[edits, filesystem, identity, jobs, outputbatch, outputjobs, outputnames,
-  panels, signatures, sigtypes, state, threads, vendormaps]
+import viewSEG/core/[edits, filesystem, identity, jobs, join, outputbatch, outputjobs, outputnames,
+  panels, signatures, sigtypes, state, threads, tracerules, vendormaps]
 from viewSEG/core/references import PilotRule
 import viewSEG/core/records/storethread
-import utils/[faultyfs, records, sensorfiles, sigfiles, vendorfile, waiting]
+import utils/[faultyfs, fixtures, records, sensorfiles, sigfiles, vendorfile, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -252,6 +255,21 @@ proc moveAtStat(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
           movedAt.store(n)
           setLastModificationTime(path, movingTo)
 
+when defined(posix):
+  var changeSource: Atomic[bool]
+
+  proc changeAfterOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+    # The first read of the session's held headers follows its open and stat.
+    if op == foHeaders and path.endsWith("/rec.sgd") and changeSource.exchange(false):
+      if fileExists(path & ".remove"):
+        removeFile(path)
+      else:
+        try:
+          moveFile(path, path & ".moved")
+          if fileExists(path & ".replace"): moveFile(path & ".replace", path)
+        except IOError as err:
+          raise newException(OSError, err.msg, err)
+
 proc main*() =
   block sameFolderLock:
     let shot = OutputPattern(name: "Shot", separator: nsDot,
@@ -268,6 +286,102 @@ proc main*() =
     let dotted = locked("/tmp/out/.")
     doAssert plain == slashed and slashed == dotted, plain & " / " & slashed & " / " & dotted
     doAssert plain == want, plain
+
+  block workerJoin:
+    withFixtures fx:
+      let sps = fx.surveySps()
+      var survey = initSurveyGeometry()
+      for path in [sps.s, sps.r, sps.x]: survey.addSps(path)
+      let sourceDir = fx.dir / "source"
+      createDir(sourceDir)
+      let source = sourceDir / "rec.sgd"
+      const OwnX = 3210.0
+      block input:
+        var writer = openSeismicWriter(source, SegdOutputOptions(sampleIntervalUs: 2000,
+          numSamples: 8, time: 1_700_000_000.0))
+        for channel in 1..2:
+          var keys = initTraceKeys()
+          (keys.record, keys.channel, keys.intervalUs) = (float64(FirstRecord), float64(channel),
+            2000.0)
+          (keys.component, keys.sensorType, keys.status) = (1'u8, 1'u8, tsLive)
+          (keys.rcvX, keys.rcvY) = (OwnX, 4321.0)
+          writer.writeTrace(keys, [float32(channel), 0, 0, 0, 0, 0, 0, 0])
+        doAssert writer.close().len == 0
+      var held = openSeismic(source, keys = true)
+      defer: held.close()
+      doAssert held.traceKeys(0).rcvX == OwnX
+      doAssert held.applySurvey(survey, overwrite = true) > 0
+      let killed = held.traceKeys(1)
+      var rules: TraceRules
+      doAssert rules.put(TraceRule(station: StationKey(line: killed.rcvLine,
+        point: killed.rcvPoint, index: killed.rcvIndex), component: int(killed.component),
+        kind: rkKilled, on: true))
+      let opened: seq[OpenFile] = @[(path: source, file: addr held, edits: FileEdits(),
+        signature: SignatureFacts())]
+      install()
+      defer:
+        setFsHook(nil)
+        setIoHook(nil)
+      let baseAsk = BatchAsk(root: sourceDir, items: @[BatchItem(source: source,
+        relative: "rec.sgd")], options: OutputOptions(format: ofSegy, dropKilled: true,
+        rules: rules),
+        project: BatchProject(survey: addr survey, options: JoinOptions(coordinates: hcReplace)))
+      for surveyPositions in [false, true]:
+        var ask = baseAsk
+        ask.options.writeSessionPositions = surveyPositions
+        var heldReads = 0
+        for workerOpens in [false, true]:
+          ask.destRoot = fx.dir / ("out-" & $surveyPositions & "-" & $workerOpens)
+          resetCounts()
+          let inputs = if workerOpens: @[] else: opened
+          let got = runBatch(ask, RecordsAccess(), inputs)
+          doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+          let item = itemOf(got.wrote, "rec.sgd")
+          doAssert item.outcome == boWritten, item.why
+          doAssert item.droppedTraces == 1, "the rule did not kill by joined station"
+          var back = openSeismic(item.destination, keys = true)
+          defer: back.close()
+          doAssert back.len == 1 and samplesOf(back, 0) == samplesOf(held, 0)
+          let wantX = if surveyPositions: held.traceKeys(0).rcvX else: OwnX
+          doAssert back.traceKeys(0).rcvX == wantX, "wrong receiver position"
+          doAssert ("POSITIONS: from the project's survey" in back.textHeader) == surveyPositions
+          let reads = calls(foMapped, source)
+          if workerOpens:
+            # The writer reads samples from the held map in both cases. Opening the source
+            # accounts for exactly one additional mapped read when the worker opens it.
+            doAssert reads == heldReads + 1, "the worker opened the source more than once"
+            let note = if surveyPositions: BatchJoinedSurvey else: BatchOwnPositions
+            doAssert note in item.lines, "the batch changed the position note"
+          else:
+            heldReads = reads
+
+      when defined(posix):
+        let original = readFile(source)
+        setFsHook(changeAfterOpen)
+        for change in ["rename", "replace", "remove"]:
+          var ask = baseAsk
+          ask.destRoot = fx.dir / change
+          ask.options.writeSessionPositions = false
+          if change != "rename": writeFile(source, original)
+          if change == "replace": writeFile(source & ".replace", "replacement")
+          if change == "remove": writeFile(source & ".remove", "")
+          changeSource.store(true)
+          let got = runBatch(ask, RecordsAccess(), @[])
+          doAssert not changeSource.load, "the path stayed in place after the open"
+          if change == "replace":
+            doAssert readFile(source) == "replacement"
+          else:
+            doAssert not fileExists(source)
+          doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+          let item = itemOf(got.wrote, "rec.sgd")
+          doAssert item.outcome == boWritten, change & ": " & item.why
+          doAssert item.droppedTraces == 1, "the rule lost its joined station after " & change
+          var back = openSeismic(item.destination, keys = true)
+          defer: back.close()
+          doAssert back.traceKeys(0).rcvX == OwnX, "wrong receiver position after " & change
+          doAssert back.len == 1 and samplesOf(back, 0) == samplesOf(held, 0)
+          let sourceCard = back.index.segy.text.card(1)[4..^1].strip
+          doAssert sourceCard == "SOURCE: " & source.extractFilename, sourceCard
 
   let
     land = root / "samples" / "land"

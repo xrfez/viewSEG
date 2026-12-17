@@ -802,10 +802,10 @@ every path, including when headers are built from the trace keys. The notes say 
 traces changed, or that the positions were written where the format has a place for them,
 or that they could not be written. Tick it to write the file's original header positions.
 The write, its file name pattern and its text template read those positions from the open
-input, even if its path has since been renamed, replaced or removed. A file the batch opens itself
-takes the project's survey join and station moves, for its own traces, as an open file
-does, and the notes say so; a file the survey does not cover is written with its own
-positions, and the notes say that. The [default SEG-Y text header](text-header.md) adds
+input, even if its path has since been renamed, replaced or removed. The batch applies the
+project's survey join and station moves to the file it opens, including when **Keep the file's
+own positions** is on. The notes say which positions were used. A file the survey does not
+cover is written with its own positions. The [default SEG-Y text header](text-header.md) adds
 `POSITIONS: from the project's survey` when at least one joined or moved position reaches a
 trace header.
 The project's trace rules (a receiver's component killed, reversed, filtered or excluded

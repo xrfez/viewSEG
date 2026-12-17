@@ -13,12 +13,11 @@
 ## is the source folder, inside it, or holding it, is refused before anything
 ## is written. A file already open is written as the session holds it: its
 ## join to the project's survey and the project's station moves are in its
-## keys. A file this job opens takes the same, from `BatchAsk.project`
-## (`joinOwnFile`, shared with the project's join): the join is worked out
-## for that file's own traces, and the result says what was joined or moved.
-## A file the survey does not cover is written with its own positions, and
-## the result says so. With no `project` set, or when the window keeps the
-## file's own positions, the batch wrote the file's own positions and says so.
+## keys. The batch joins each seismic file it opens to `BatchAsk.project` and
+## applies the project's station moves on that file's keys (`joinOwnFile`).
+## Trace rules match on the joined keys. When keeping the file's own positions,
+## the writer reads its original headers from the same open file. The result
+## says which positions were written, including when the survey covers no trace.
 ##
 ## When `correlate` is on, a stored sweep is loaded once on this job's thread,
 ## the same way the Correlate button loads a sweep, and passed to every seismic
@@ -48,9 +47,8 @@ import edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
 import records/[queries, storeprotocol, storethread]
 
 const
-  BatchScale = 1_000_000 ## one file's share of the job's progress
-  BatchOwnPositions* = "The batch wrote the file's own positions."
-    ## A file this job opened itself was not joined and took no station move.
+  BatchScale = 1_000_000                                           ## one file's share of the job's progress
+  BatchOwnPositions* = "The batch wrote the file's own positions." ## Original header positions.
   BatchJoinedBoth* = "The batch joined the project's survey and applied its station moves to " &
     "the file."
   BatchJoinedSurvey* = "The batch joined the project's survey to the file."
@@ -532,33 +530,14 @@ proc positionsJoined(file: SeismicFile): bool =
     if groups.card > 0: return true
   false
 
-proc openRuleKeys(file: SeismicFile; source: string): SeismicFile =
-  # An independent file for matching rules on survey positions when the
-  # batch opens the source itself and keeps its own positions in the output.
-  let opts = OpenOptions(vendors: currentVendors())
-  if file.inMemory:
-    let n = file.mappedSize
-    if n < 0 or n > int64(high(int)):
-      raise newException(ValueError, "The file is too large to read its own positions.")
-    var bytes = file.copyBytes(0, int(n))
-    result = openSeismicBytes(bytes, source, keys = false, opts = opts)
-  else:
-    fs.refuseDbFile(source)
-    fs.mappedRead(source)
-    result = openSeismic(source, keys = false, opts = opts)
-
 proc renderedLeaf(ask: BatchAsk; plan: Plan; file: SeismicFile; source: string;
-    facts: SignatureFacts; fileEdits: FileEdits; ownPositions: bool;
-    ruleKeys: ptr SeismicFile): string =
-  ## The planned parent with the pattern's leaf. Raises `ValueError` with
-  ## the sentence when the file cannot be named, or the path would leave
-  ## the destination folder. The first and last trace written are those of the
-  ## effective edits: the project's rules count as the file's own kills (matched on
-  ## `ruleKeys`' keys when not nil, see `writeOutput`).
+    facts: SignatureFacts; fileEdits: FileEdits; ownPositions: bool): string =
+  # The planned parent with the pattern's leaf. Raises ValueError when the file
+  # cannot be named or the path would leave the destination folder. The first and
+  # last trace written account for the project's rules on the file's joined keys.
   var wanted: set[NamePartKind] = {}
   for part in ask.pattern.parts: wanted.incl part.kind
-  let edits = if ruleKeys != nil: foldedEdits(ask.options.rules, ruleKeys[], fileEdits).edits
-              else: foldedEdits(ask.options.rules, file, fileEdits).edits
+  let edits = foldedEdits(ask.options.rules, file, fileEdits).edits
   let values = nameValuesOf(file, source, facts, edits, ask.options.dropKilled, ownPositions,
     wanted, currentVendors())
   let named = render(ask.pattern, values, extOf(ask.options.format),
@@ -571,7 +550,7 @@ proc renderedLeaf(ask: BatchAsk; plan: Plan; file: SeismicFile; source: string;
   let dest = plan.dest.parentDir / named.name
   if not stringInside(normalizedPath(dest), normalizedPath(ask.destRoot)):
     raise newException(ValueError, "The relative path leaves the destination folder.")
-  dest
+  result = dest
 
 proc takeReference(corr: BatchCorrelate): tuple[samples: seq[float32]; dtMs: float64] =
   ## The sweep the Correlate button's loader reads. Raises a sentence when it
@@ -586,14 +565,13 @@ proc takeReference(corr: BatchCorrelate): tuple[samples: seq[float32]; dtMs: flo
            else: 0.0
   (read.samples, dt)
 
-proc joinedOwn(ctx: JobContext; file: ptr SeismicFile; signature: SignatureFacts;
+proc joinOpened(ctx: JobContext; file: ptr SeismicFile; signature: SignatureFacts;
     ask: BatchAsk): seq[string] =
-  ## Joins the project's survey and moves to a file this job opened, as an open
-  ## file holds them, for its own traces; the notes for the result, chosen by
-  ## what was applied.
+  # Join the file this job opened for trace rules and writing. Return the notes
+  # for the positions the output will use.
   let pr = ask.project
-  if signature.isSignature or not ask.options.writeSessionPositions or
-      (pr.survey.isNil and pr.moves.len == 0) or file == nil or not file[].isOpen:
+  if signature.isSignature or (pr.survey.isNil and pr.moves.len == 0) or
+      file == nil or not file[].isOpen:
     return @[BatchOwnPositions]
   if not file[].hasKeys:
     if not file[].inMemory: fs.mappedRead(file[].path, headers = true)
@@ -602,29 +580,12 @@ proc joinedOwn(ctx: JobContext; file: ptr SeismicFile; signature: SignatureFacts
   var did: OwnJoin
   {.cast(gcsafe).}:
     did = joinOwnFile(file, pr.survey, pr.options, pr.moves, pr.tableOnly, progress)
-  if did.changed > 0 and did.moved > 0: result.add BatchJoinedBoth
+  if not ask.options.writeSessionPositions: result.add BatchOwnPositions
+  elif did.changed > 0 and did.moved > 0: result.add BatchJoinedBoth
   elif did.changed > 0: result.add BatchJoinedSurvey
   elif did.moved > 0: result.add BatchJoinedMoves
   elif not pr.survey.isNil and did.matched == 0: result.add BatchSurveyNotCovered
   else: result.add BatchOwnPositions
-
-func rulesNeedJoin(ask: BatchAsk; signature: SignatureFacts): bool =
-  ## Whether a file this job opened needs a copy of its keys with the project's survey and
-  ## moves joined for the project's rules alone: its own positions are written (so its keys
-  ## are not joined), and there are rules and a survey or moves.
-  ask.options.rules.len > 0 and not signature.isSignature and
-    not ask.options.writeSessionPositions and
-    (not ask.project.survey.isNil or ask.project.moves.len > 0)
-
-proc joinForRules(ctx: JobContext; copy: ptr SeismicFile; source: string; ask: BatchAsk) =
-  ## Joins the project's survey and moves to `copy` (a file this job opened again from
-  ## `source`), as an open file holds them: the positions the project's rules are matched on.
-  let pr = ask.project
-  if not copy[].inMemory: fs.mappedRead(source, headers = true)
-  copy[].ensureKeys()
-  let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not ctx.cancelled
-  {.cast(gcsafe).}:
-    discard joinOwnFile(copy, pr.survey, pr.options, pr.moves, pr.tableOnly, progress)
 
 func withController(facts: SignatureFacts; pair: SignaturePair): SignatureFacts =
   ## `facts` with `pair` recorded the way a decode given that pair records it, when this is a
@@ -787,8 +748,6 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
     var s: Session = nil
     var outSink: OutputSink = nil
     var itemLines: seq[string] = @[]
-    var ruleFile: SeismicFile ## the keys the rules are matched on (`rulesNeedJoin`)
-    var openedRules = false
     try:
       for d in newDirs(plans[i].dest, writing.destRoot):
         fs.createDir(d)
@@ -818,7 +777,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
         file = s.filePtr
         edits = savedEdits(ctx, access, item.source, s.modified, itemLines, doneFiles, count)
         if s != nil: signature = s.signature
-        var notes = joinedOwn(ctx, file, signature, writing)
+        var notes = joinOpened(ctx, file, signature, writing)
         if writing.project.loading and writing.options.writeSessionPositions and
             not signature.isSignature:
           if notes == @[BatchOwnPositions]: notes = @[]
@@ -827,11 +786,6 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
             not writing.options.writeSessionPositions and not signature.isSignature:
           notes.add BatchRulesOnOwnStations
         itemLines.add notes
-        if file != nil and file[].isOpen and rulesNeedJoin(writing, signature):
-          ruleFile = openRuleKeys(file[], item.source)
-          openedRules = true
-          joinForRules(ctx, addr ruleFile, item.source, writing)
-      let ruleKeys = if openedRules: addr ruleFile else: nil
       if plans[i].note.len > 0: itemLines.add plans[i].note
       if ctx.cancelled: raise newException(JobCancelledError, "Cancelled.")
       if patternOn(writing):
@@ -839,8 +793,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
           raise newException(ValueError, "The source file is not open.")
         let ownPositions = not signature.isSignature and
           not writing.options.writeSessionPositions and positionsJoined(file[])
-        dest = renderedLeaf(writing, plans[i], file[], item.source, signature, edits,
-          ownPositions, ruleKeys)
+        dest = renderedLeaf(writing, plans[i], file[], item.source, signature, edits, ownPositions)
         let key = destKey(dest)
         if taken.hasKey(key):
           raise newException(ValueError, dest.extractFilename &
@@ -866,7 +819,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
           int64(count) * BatchScale)
       {.cast(gcsafe).}:
         writeOutput(ctx, file, item.source, dest, opts, edits, guard,
-          addr outSink[], report, signature, ruleKeys)
+          addr outSink[], report, signature)
       var lines = itemLines
       for x in outSink.result.lines: lines.add x
       note(sink, item.relative, dest, boWritten, outSink.result.written,
@@ -893,7 +846,6 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
         for x in outSink.result.lines: lines.add x
       note(sink, item.relative, dest, boFailed, 0, 0, lines, why)
     finally:
-      if openedRules: ruleFile.close()
       s = nil
       clearCycleRoots()
     inc doneFiles
@@ -907,7 +859,9 @@ proc outputBatchWork*(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenF
   ## opened and closed here (a signature file through `openSignature`, with
   ## the default choice and the `.dat` of a `.vib`'s sweep), and its saved edits are those a session would
   ## bring back (`savedEdits`: the content its stamp or its hash of every byte
-  ## is, in the records database). One file is open at a time. One file failing, including a
+  ## is, in the records database). Each seismic file opened here takes the project's survey
+  ## join and station moves before matching trace rules. The writer reads original positions
+  ## from the open input when requested. One file failing, including a
   ## signature file that cannot be decoded, does
   ## not stop the batch. A cancel stops before the first file, between files
   ## and inside a file, and every file not written is listed as skipped. It
