@@ -252,7 +252,7 @@ unmapped file, **Retry** reads again once the drive is back.
 At start the program sets `SEM_FAILCRITICALERRORS` for the process (the other
 bits of the error mode stay). An open or a direct read that would have shown the
 dialog box ("There is no disk in the drive") then fails at once and is reported as
-any failed read is. A memory-mapped file whose disk goes away is not covered: the
+any failed read is. A memory-mapped file whose disk goes away is not covered:
 viewSEG can still close there (see Mapped above).
 `tests/terrormode.nim` checks the mode under wine.
 
