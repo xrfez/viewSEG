@@ -399,8 +399,8 @@ proc settingsDocument*(s: Settings): string =
   ## flags, break size and normalise window are written even when cleared, so
   ## they override site defaults on the next start; the vibrator's `setupOpen`
   ## is written once the user has set it (`setupSet`, which a site file's value
-  ## also sets). A calibration or a float that is not finite is not written
-  ## (`cleaned` drops them first).
+  ## also sets). Invalid calibrations are omitted (`cleaned` drops them before
+  ## saving). `nifFloat` writes non-finite values it receives as `0.0`.
   var w = initNifWriter()
   w.open("settings")
   w.value("version", SettingsVersion)
@@ -621,9 +621,9 @@ proc single(r: var Reading; n: NifNode; needs: string): bool =
 
 proc number(r: var Reading; n: NifNode; lo, hi: float64; x: var float64;
     loOpen = false; allowZero = false) =
-  ## Reads `(tag v)` into `x` when `v` is a number from `lo` to `hi` (above `lo` when
-  ## `loOpen`); `allowZero` also accepts 0 outside that range. Otherwise `x` keeps its
-  ## value and a problem is recorded.
+  # Reads `(tag v)` into `x` when `v` is a number from `lo` to `hi` (above `lo` when
+  # `loOpen`); `allowZero` also accepts 0 outside that range. Otherwise `x` keeps its
+  # value and a problem is recorded.
   var needs = if loOpen: "a number above " & $lo & " and at most " & $hi
     else: "a number from " & $lo & " to " & $hi
   if allowZero: needs.add " or 0"
@@ -638,9 +638,9 @@ proc number(r: var Reading; n: NifNode; lo, hi: float64; x: var float64;
     else: r.unusable(v, n.tag, needs)
 
 proc integer(r: var Reading; n: NifNode; lo, hi: int; x: var int; allowZero = false) =
-  ## Reads `(tag v)` into `x` when `v` is a whole number from `lo` to `hi`; `allowZero`
-  ## also accepts 0 outside that range. Otherwise `x` keeps its value and a problem is
-  ## recorded.
+  # Reads `(tag v)` into `x` when `v` is a whole number from `lo` to `hi`; `allowZero`
+  # also accepts 0 outside that range. Otherwise `x` keeps its value and a problem is
+  # recorded.
   var needs = "a whole number from " & $lo & " to " & $hi
   if allowZero: needs.add " or 0"
   if r.single(n, needs):
