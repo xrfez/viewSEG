@@ -48,6 +48,8 @@
 ## files were counted twice (8 files); with a count cancelled by the user while the files
 ## changed under it started again, "a count cancelled by the user is followed by another"
 ## failed; with short and more swapped, "short is red" found blue.
+## With the holds removed, pausing before cancellation filled the sink. Pausing before the last
+## poll in `follow` let both recounts become ready before the computing and updating checks.
 
 import std/[algorithm, atomics, locks, math, os, sequtils, strutils, tables]
 import parseSEG
@@ -56,7 +58,7 @@ import processSEG/qc/fold
 import processSEG/stack/binning
 import viewSEG/core/[edits, filesystem, foldactual, foldgrid, foldjobs, geometry, jobs, join,
   state, stationmoves]
-import utils/[fixtures, waiting]
+import utils/[fixtures, foldgate, waiting]
 
 const Land = "samples/land/land"
 
@@ -342,11 +344,12 @@ proc main*() =
     block cancel:
       let inp = foldInputs(st.survey, NaN, NaN, fkActual, inputsOf(files))
       let sink = FoldSink()
-      let id = st.jobs.submit(foldSpec(fkActual), foldWork(inp.stations, inp.binAlong,
-        inp.binAcross, inp.maxCells, inp.kind, inp.split, inp.known,
-        (if inp.relations.isNil: nil else: addr inp.relations[]),
-        (if inp.actual.isNil: nil else: addr inp.actual[]), addr sink[]))
-      discard st.jobs.cancel(id)
+      withFoldHeld:
+        let id = st.jobs.submit(foldSpec(fkActual), foldWork(inp.stations, inp.binAlong,
+          inp.binAcross, inp.maxCells, inp.kind, inp.split, inp.known,
+          (if inp.relations.isNil: nil else: addr inp.relations[]),
+          (if inp.actual.isNil: nil else: addr inp.actual[]), addr sink[]))
+        discard st.jobs.cancel(id)
       doAssert waitUntil(st.jobs.active.len == 0)
       doAssert sink.result.counts.len == 0 and not sink.result.ok and not sink.other.ok,
         "a cancel leaves nothing"
@@ -483,8 +486,9 @@ proc main*() =
       # a file added is a new count
       shotFile(dirXy / "shot8.sgy", 2, coordinates = true)
       doAssert st.folder(dirXy)
-      t.follow(st.jobs, st.survey, want(fkActual), NaN, NaN)
-      doAssert t.status == fmComputing, "a file added is counted again"
+      withFoldHeld:
+        t.follow(st.jobs, st.survey, want(fkActual), NaN, NaN)
+        doAssert t.status == fmComputing, "a file added is counted again"
       doAssert settleOn(fkActual) and t.shown != actual
       # nothing listed: dim with the reason
       var empty = initAppState()
@@ -525,8 +529,9 @@ proc main*() =
         "the map stays while the folder is listed again"
       doAssert r.folder(rec)
       forgetReads()
-      t.follow(r.jobs, r.survey, want(), NaN, NaN)
-      doAssert t.updating and t.shown == five, "the last map stays while the new one is counted"
+      withFoldHeld:
+        t.follow(r.jobs, r.survey, want(), NaN, NaN)
+        doAssert t.updating and t.shown == five, "the last map stays while the new one is counted"
       doAssert settled() and t.status == fmReady and t.shown != five
       doAssert readNow() == @["shot6.sgy"], "a file added: only it is read: " & $readNow()
       forgetReads()
