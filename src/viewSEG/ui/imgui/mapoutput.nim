@@ -21,6 +21,16 @@ type
       ## a row's **Find...** was chosen: the underlay it names; the app shows the file dialog
       ## and relinks it to the file chosen
 
+type DrawnWord* = object
+  ## The words a control was last drawn with, for the tests that compare them with its row.
+  id*, label*, tip*: string
+
+proc say*(drawn: var seq[DrawnWord]; id, label, tip: string): string {.discardable.} =
+  ## Notes the label and the tooltip a control is drawn with, and gives the tooltip back to be
+  ## drawn, so that what is noted is what is drawn.
+  drawn.add DrawnWord(id: id, label: label, tip: tip)
+  result = tip
+
 proc tip*(text: string) =
   ## Wraps map help at `TipWidth`, including during a press. A tip near the
   ## edge can still open its own window. The focus filter in `frames` keeps

@@ -53,10 +53,10 @@
 import std/[math, monotimes, strutils]
 import imguin/cimgui
 import ../../core/app/mapcounts
-import ../../core/[explain, foldgrid, foldjobs, geometry, join, state]
+import ../../core/[explain, foldgrid, foldjobs, geometry, join, mapdocs, optiondocs, state]
 import ../../gpu/mappoints
 from ../../gpu/plotimage import maxTextureSize
-import ../../view/[maplayers, theme]
+import ../../view/[maplayers, theme, underlayrows]
 import explainmenu, focus, icons, mapfoldui, mapfollow, mapmenu, mapoutput, mapstrip, mapunderlays,
     marks, style
 from windows import awMap, beginClosable
@@ -237,6 +237,30 @@ func mapPointsDrawn*(mu: MapUi): int {.inline.} = mu.renderer.pointsDrawn
 
 func mapLayersUploaded*(mu: MapUi): int {.inline.} = mu.renderer.layersUploaded
   ## How many layers' points went to the GPU (for tests: a hover uploads none).
+
+proc mapOptions*(mu: MapUi; st: AppState): seq[OptionDoc] =
+  ## The window's option rows with the words it drew last: the fold lines and their reasons, the
+  ## underlay rows, the ruler's unit.
+  var inputs = MapInputs(lengthUnit: lengthUnitName(st.shownLengths.unit))
+  for kind in FoldKind:
+    inputs.foldLabels[kind] = mu.folds.foldLayerLine(kind)
+    inputs.foldWhy[kind] = mu.folds.foldWhy(st, kind)
+  for v in mu.unders.shownRows:
+    var u = UnderlayInput(key: v.key, name: v.name, tick: v.tick, percent: v.percent,
+      canMoveUp: v.canMoveUp, canMoveDown: v.canMoveDown, tooltip: v.tooltip)
+    for m in v.menu:
+      let c = case m.item
+        of riChooseSystem: ucChooseSystem
+        of riAsTheFileSays: ucAsTheFileSays
+        of riFind: ucFind
+        of riRemove: ucRemove
+      u.menu[c] = if m.enabled: msOn else: msOff
+    inputs.underlays.add u
+  st.mapDocs(inputs)
+
+func drawnWords*(mu: MapUi): seq[DrawnWord] =
+  ## Every word the Layers and gear popovers and the strip were last drawn with (for tests).
+  result = mu.strip.drawn & mu.folds.foldDrawn & mu.unders.underlayDrawn
 
 func foldLayerLine*(mu: MapUi): lent string {.inline.} = mu.folds.foldLayerLine
   ## The pre-plot fold layer's line in the Layers popover as drawn last (for tests).

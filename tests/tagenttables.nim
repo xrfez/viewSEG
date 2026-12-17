@@ -82,6 +82,9 @@
 ##
 ## Without registration of `seismicOptions`, "the named seismicOptions part was refused".
 ## With the part included in the overview, "the overview includes Seismic options".
+## Without registration of `mapOptions`, "the named mapOptions part was refused"; with a row
+## dropped from `mapDocs`, "the named read dropped a Map row"; with the part in the overview,
+## "the overview includes Map options".
 ## Without the named-part selection, "a different named part includes Seismic options".
 ## Without the empty-panel check, reading the start screen indexes an absent layer.
 ## Without the Raw disabled reason, "Raw is available without filters".
@@ -110,7 +113,7 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   orientation,
   pickstrip, session, state,
   viewport]
-import viewSEG/core/[optiondocs, seismicdocs]
+import viewSEG/core/[foldjobs, mapdocs, optiondocs, seismicdocs]
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 from viewSEG/core/leapfile import installLeap, pathLine
@@ -595,6 +598,38 @@ proc main*() =
         "seismicOptions"), "a different named part includes Seismic options"
       doAssert not st.stateReport(Frontend(), "{}").body.hasKey("seismicOptions"),
         "the overview includes Seismic options"
+  block mapOptionsNamed:
+    var st = initAppState()
+    defer: st.shutdown()
+    const part = """{"parts":["mapOptions"]}"""
+    let named = st.stateReport(Frontend(), part)
+    doAssert not named.isError, "the named mapOptions part was refused"
+    let rows = named.body["mapOptions"]["options"]
+    let expected = st.mapDocs(MapInputs())
+    doAssert rows.len > 60 and rows.len == expected.len, "the named read dropped a Map row"
+    for i, row in rows.elems:
+      let doc = expected[i]
+      doAssert row["id"].getStr == doc.id and row["label"].getStr == doc.label, doc.id
+      doAssert row["value"].getStr == doc.value and row{"explain"}.getStr == doc.explain
+      doAssert row["available"].getBool == doc.available and row{"whyNot"}.getStr == doc.whyNot
+      doAssert (row{"change"}.getStr.len > 0) xor (row{"refused"}.getStr.len > 0), $row
+    var live = MapInputs()
+    live.foldWhy[fkActual] = "a live reason"
+    let seen = Frontend(mapOptions: proc(): seq[OptionDoc] = st.mapDocs(live))
+    var found = false
+    for row in st.stateReport(seen, part).body["mapOptions"]["options"]:
+      if row["id"].getStr == "map.fold.actual":
+        found = true
+        doAssert row["whyNot"].getStr == "a live reason", "the named read took no live word"
+    doAssert found
+    doAssert not st.stateReport(Frontend(), """{"parts":["program"]}""").body.hasKey(
+      "mapOptions"), "a different named part includes Map options"
+    doAssert not st.stateReport(Frontend(), "{}").body.hasKey("mapOptions"),
+      "the overview includes Map options"
+    let map = st.stateReport(Frontend(), """{"parts":["map"]}""").body["map"]["options"]
+    for row in map:
+      doAssert not row["id"].getStr.startsWith("map.zoom"), "the map part grew Map rows"
+
   block reopenOptionsNamed:
     var st = initAppState()
     defer: st.shutdown()

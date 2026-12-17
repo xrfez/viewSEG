@@ -3,7 +3,7 @@
 import std/[math, options, strutils]
 import imguin/cimgui
 import ../../core/app/mapcounts
-import ../../core/[geometry, noisearea, optiondocs, qclimits, state]
+import ../../core/[geometry, mapdocs, noisearea, optiondocs, qclimits, state]
 import ../../view/[maplayers, theme]
 import icons, mapfoldui, mapmenu, mapoutput, mapunderlays, marks, style
 
@@ -19,6 +19,7 @@ type
     toleranceSet: bool                     # Whether the input has been synced with the setting.
     filterLabels: array[MapFilter, string] # The filter labels the Layers popover last drew.
     stripWidths: array[4, float32]         # Each group's width as drawn last frame.
+    drawn: seq[DrawnWord]                  # The words the controls were last drawn with.
 
   MapAskKind* = enum ## View changes requested by the strip.
     maNone,          ## Leave the view as it is.
@@ -146,14 +147,8 @@ proc layerRow(l: MapLayerView; i: int; dir: string; marks: var Marks; res: var M
     tip(scaleTip)
   igPopID()
 
-const NoUnderlays = "No underlay. Add one from the map's gear menu, or drop a GeoTIFF on " &
-  "the map."
-
-const groupTips: array[MapGroup, string] = [
-  "The survey files (SPS, SEG P1): the sources and receivers the survey planned",
-  "What the seismic files say: their traces' own positions, as their headers give " &
-    "them or as a join with the survey files made them",
-  "The underlays: GeoTIFF files drawn under the survey, the top one over the others"]
+const groupWords: array[MapGroup, MapOption] = [moGroupPreplot, moGroupRecorded,
+  moGroupUnderlays]
 
 proc numberEntry(id: string; value: float64; format: string; typed: var float64): bool =
   ## A box for a number: true once the user has finished typing into it
@@ -165,24 +160,18 @@ proc numberEntry(id: string; value: float64; format: string; typed: var float64)
   typed = float64(v)
   igIsItemDeactivatedAfterEdit()
 
-const TemplateLabel = "Template box: the spread planned for the shot"
-const templateTip = "Off by default. A box round the receivers the relation (X) records " &
-  "plan for the record shown (dark) and for the source under the pointer (the hover " &
-  "colour); for a file of receiver gathers, round the shots the O records plan for the " &
-  "receiver. With no relation file loaded, the planned spreads are generated from the " &
-  "template given here."
-
-proc drawTemplateRow(st: AppState; marks: var Marks; res: var MapOutput) =
+proc drawTemplateRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var MapOutput) =
   ## The template box's tick, under the Preplot: what the planned spreads
   ## come from, and the template they are generated from when no relation
   ## file is loaded.
   var s = st.settings
   var on = s.map.templateBox
-  if igCheckbox(TemplateLabel, addr on):
+  let words = mapWords(moTemplate)
+  if igCheckbox(words.label.cstring, addr on):
     s.map.templateBox = on
     res.commands.add Command(kind: ckSettings, settings: s)
   marks.mark("map.template")
-  tip(templateTip)
+  tip(p.drawn.say(words.id, words.label, words.explain))
   if not on: return
   igIndent(0)
   let listed = st.survey.listedLayer(st.shownDomain)
@@ -195,7 +184,9 @@ proc drawTemplateRow(st: AppState; marks: var Marks; res: var MapOutput) =
     var t = s.map.spreadTemplate
     var changed = false
     igTextUnformatted("Template (no relation file is loaded):", nil)
-    for (shape, label) in [(tsPatch, "Lines × stations"), (tsBox, "A distance box")]:
+    for (shape, o) in [(tsPatch, moTemplatePatch), (tsBox, moTemplateBox)]:
+      let label = mapWords(o).label
+      p.drawn.say(mapWords(o).id, label, "")
       if igRadioButton_Bool(label.cstring, t.shape == shape) and t.shape != shape:
         t.shape = shape
         changed = true
@@ -209,13 +200,15 @@ proc drawTemplateRow(st: AppState; marks: var Marks; res: var MapOutput) =
         (t.lines, changed) = (int(clamp(typed, 1, MaxTemplateLines)), true)
       marks.mark("map.template lines")
       igSameLine(0, -1)
-      igTextUnformatted("lines ×", nil)
+      p.drawn.say(mapWords(moTemplateLines).id, mapWords(moTemplateLines).label, "")
+      igTextUnformatted(mapWords(moTemplateLines).label.cstring, nil)
       igSameLine(0, -1)
       if numberEntry("##channels", float64(t.channels), "%.0f", typed):
         (t.channels, changed) = (int(clamp(typed, 1, MaxTemplateChannels)), true)
       marks.mark("map.template channels")
       igSameLine(0, -1)
-      igTextUnformatted("stations, centred on the source", nil)
+      p.drawn.say(mapWords(moTemplateChannels).id, mapWords(moTemplateChannels).label, "")
+      igTextUnformatted(mapWords(moTemplateChannels).label.cstring, nil)
     of tsBox:
       igTextUnformatted("±", nil)
       igSameLine(0, 2)
@@ -223,24 +216,22 @@ proc drawTemplateRow(st: AppState; marks: var Marks; res: var MapOutput) =
         (t.inlineHalf, changed) = (typed, true)
       marks.mark("map.template inline")
       igSameLine(0, -1)
-      igTextUnformatted("along the receiver lines, ±", nil)
+      p.drawn.say(mapWords(moTemplateInline).id, mapWords(moTemplateInline).label, "")
+      igTextUnformatted(mapWords(moTemplateInline).label.cstring, nil)
       igSameLine(0, 2)
       if numberEntry("##crossline", t.crosslineHalf, "%.1f", typed) and typed > 0:
         (t.crosslineHalf, changed) = (typed, true)
       marks.mark("map.template crossline")
       igSameLine(0, -1)
-      igTextUnformatted(("across " & st.unitsOf).cstring, nil)
+      let across = mapWords(moTemplateCrossline).label & " " & st.unitsOf
+      p.drawn.say(mapWords(moTemplateCrossline).id, across, "")
+      igTextUnformatted(across.cstring, nil)
     if changed:
       s.map.spreadTemplate = bounded(t)
       res.commands.add Command(kind: ckSettings, settings: s)
   igUnindent(0)
 
-const shotsTip = "The survey's sources whose record is in a file of the folder listed are " &
-  "ringed, and a click on one shows that file at its record. The files are read in the " &
-  "background (their shots are kept beside the index cache, so the folder listed again " &
-  "reads none), while a survey file with sources is loaded."
-
-proc drawShotsRow(st: AppState; marks: var Marks; res: var MapOutput) =
+proc drawShotsRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var MapOutput) =
   ## The folder's shots' tick, under the Recorded: how many of the survey's
   ## sources have a file, and how far the files' reading is.
   var s = st.settings
@@ -250,14 +241,12 @@ proc drawShotsRow(st: AppState; marks: var Marks; res: var MapOutput) =
   for i in 0 ..< st.survey.layers.len:
     if st.survey.layers[i].origin == loSurveyFile:
       sources += st.survey.layers[i].points[prSource].len
-  let label = if sources == 0: "Shots in the folder (with a survey file's sources loaded)"
-              else: "Shots in the folder: " & $x.pointRefs.len & " of " & $sources &
-                " sources have a file"
+  let label = shotsLabel(sources, x.pointRefs.len)
   if igCheckbox(label.cstring, addr on):
     s.map.folderShots = on
     res.commands.add Command(kind: ckSettings, settings: s)
   marks.mark("map.shots")
-  tip(shotsTip)
+  tip(p.drawn.say(mapWords(moShots).id, label, mapWords(moShots).explain))
   if on and sources > 0:
     igIndent(0)
     let left = x.pending.len + x.jobPaths.len
@@ -304,7 +293,7 @@ proc toleranceRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var Ma
     (p.toleranceFor, p.toleranceSet) = (shown, true)
   igIndent(0)
   igAlignTextToFramePadding()
-  igTextUnformatted("more than", nil)
+  igTextUnformatted(mapWords(moTolerance).label.cstring, nil)
   igSameLine(0, -1)
   if binBox("##positiontolerance", p.toleranceBuf, mapoutput.numberText(positionTolerance(0, unit))):
     let v = boxValue(p.toleranceBuf)
@@ -318,12 +307,8 @@ proc toleranceRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var Ma
     p.toleranceSet = false # (refused: the box shows the tolerance in force again)
   marks.mark("map.filter tolerance")
   marks.mark("map.filter tolerance " & mapoutput.numberText(shown))
-  tip("How far a trace's own header position may be from its station's position in force " &
-    "(the survey's, or a station move's) before it is marked, in the survey's unit: from " &
-    $MinPositionTolerance & " to " & $MaxPositionTolerance & ". Empty: " &
-    lengthWords(DefaultMetres, suMetres) & ", or " & lengthWords(DefaultFeet, suFeet) &
-    " when the survey is in feet. A number typed is kept as typed: when a survey in another " &
-    "unit is loaded it is read in that unit, not converted.")
+  tip(p.drawn.say(mapWords(moTolerance).id, mapWords(moTolerance).label,
+    mapWords(moTolerance).explain))
   igSameLine(0, -1)
   let words = if unit.abbreviation.len > 0: unit.abbreviation & " from the survey"
               else: "from the survey (in its unit)"
@@ -408,27 +393,27 @@ proc colourPick(id, mark, now: string; items, itemMarks: openArray[string]; pick
     igEndCombo()
   marks.mark(mark)
 
-proc drawColourBy(st: AppState; marks: var Marks; res: var MapOutput) =
+proc drawColourBy(p: var MapStripUi; st: AppState; marks: var Marks; res: var MapOutput) =
   ## Colour by stored faults or mean RMS, in the Layers list, before the groups.
   igAlignTextToFramePadding()
-  igTextUnformatted("Colour by", nil)
+  igTextUnformatted(mapWords(moColourBy).label.cstring, nil)
   igSameLine(0, 8)
   var s = st.settings
-  const byItems = ["Off", "Faults", "Mean RMS"]
+  const byItems = ColourByItems
   let by = colourPick("##map.colour.by", "map.colour by", $s.map.colourBy, byItems,
     ["map.colour by off", "map.colour by faults", "map.colour by mean"], ord(s.map.colourBy),
     marks)
   if by >= 0: s.map.colourBy = ColourBy(by)
-  tip("Colour each survey station by its stored faults, or by its mean RMS. " &
-    "Unmeasured stations stay a labelled no-data colour.")
+  tip(p.drawn.say(mapWords(moColourBy).id, mapWords(moColourBy).label,
+    mapWords(moColourBy).explain))
   if s.map.colourBy != cbOff:
     igSameLine(0, 8)
-    const sides = ["Receivers", "Sources"]
+    const sides = ColourSides
     let side = colourPick("##map.colour.side", "map.colour side", sides[s.map.colourSide],
       sides, ["map.colour side receivers", "map.colour side sources"], s.map.colourSide, marks)
     if side >= 0: s.map.colourSide = side
     igSameLine(0, 8)
-    const comps = ["All traces", "Hydrophone", "Vertical", "Inline", "Crossline"]
+    const comps = ColourComponents
     let compAt = s.map.colourComponent + 1
     let comp = colourPick("##map.colour.component", "map.colour component", comps[compAt],
       comps, ["map.colour component all", "map.colour component 0", "map.colour component 1",
@@ -456,19 +441,17 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("map.units disagree")
-  drawColourBy(st, marks, res)
+  p.drawColourBy(st, marks, res)
   for g in MapGroup:
     var on = g notin st.settings.map.hiddenGroups
-    let label = $g & (case g
-      of mgPreplot: ": the survey files"
-      of mgRecorded: ": the seismic files"
-      of mgUnderlays: ": GeoTIFF files under the map")
+    let words = mapWords(groupWords[g])
+    let label = $g & GroupLabels[g]
     if igCheckbox(label.cstring, addr on):
       var s = st.settings
       if on: s.map.hiddenGroups.excl g else: s.map.hiddenGroups.incl g
       res.commands.add Command(kind: ckSettings, settings: s)
     marks.mark("map.group " & ($g).toLowerAscii)
-    tip(groupTips[g])
+    tip(p.drawn.say(words.id, label, words.explain))
     igIndent(0)
     var any = false
     igBeginDisabled(not on)
@@ -492,9 +475,9 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
       igTextDisabled("%s", none.cstring)
     case g
     of mgPreplot:
-      drawTemplateRow(st, marks, res)
+      p.drawTemplateRow(st, marks, res)
       folds.drawFoldRow(st, marks, res.commands)
-    of mgRecorded: drawShotsRow(st, marks, res)
+    of mgRecorded: p.drawShotsRow(st, marks, res)
     of mgUnderlays: discard
     igUnindent(0)
   var shotLogs = false # a log with positions only: no entry, not even an empty one, else
@@ -528,12 +511,16 @@ proc placePopover(at: ImVec2_c; width: float32) =
   igSetNextWindowSizeConstraints(ImVec2_c(x: 0, y: 0), ImVec2_c(x: vp.WorkSize.x,
     y: max(igGetFrameHeight() * 4, vp.WorkPos.y + vp.WorkSize.y - at.y - 8)), nil, nil)
 
+func drawn*(p: MapStripUi): lent seq[DrawnWord] {.inline.} =
+  ## The words the strip and its popovers were last drawn with (for tests).
+  p.drawn
+
 proc layersWidth(layers: openArray[MapLayerView]; words: openArray[string]): float32 =
   # Reserve the scrollbar too. Fold totals can make the popover scroll during
   # a click, when spilling into a separate window would lose the press.
   let style = igGetStyle()
-  var lines = @[$mgPreplot & ": the survey files", TemplateLabel,
-    $mgUnderlays & ": GeoTIFF files under the map",
+  var lines = @[$mgPreplot & GroupLabels[mgPreplot], mapWords(moTemplate).label,
+    $mgUnderlays & GroupLabels[mgUnderlays],
     "Shots in the folder: 10000 of 10000 sources have a file",
     "Missing from the template  (not checked)  Select",
     "No survey file loaded (open SPS or SEG P1 files)",
@@ -550,28 +537,30 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
   ## and whether the ruler button was clicked.
   let right = igGetCursorScreenPos().x + igGetContentRegionAvail().x
   var under: array[2, ImVec2_c] # below the Layers button and below the gear
+  p.drawn.setLen(0)
+
   p.stripGroup(0, right, 0):
     if button(IconLayers & "  Layers##layers", marks, "map.layers"):
       igOpenPopup_Str(layersId, 0)
     under[0] = ImVec2_c(x: igGetItemRectMin().x, y: igGetItemRectMax().y)
-    tip("Show or hide each group of layers and each layer: the Preplot (the survey " &
-      "files' sources and receivers), the Recorded (the seismic files' own positions), " &
-      "the highlight")
+    tip(p.drawn.say(mapWords(moLayers).id, mapWords(moLayers).label, mapWords(moLayers).explain))
   p.stripGroup(1, right, 14):
     if button(IconZoomOut & "##zoomout", marks, "map.zoom out"): result.ask = maZoomOut
-    tip("Zoom out (-, or the wheel)")
+    tip(p.drawn.say(mapWords(moZoomOut).id, mapWords(moZoomOut).label,
+      mapWords(moZoomOut).explain))
     igSameLine(0, 2)
     if button(IconZoomIn & "##zoomin", marks, "map.zoom in"): result.ask = maZoomIn
-    tip("Zoom in (+, or the wheel)")
+    tip(p.drawn.say(mapWords(moZoomIn).id, mapWords(moZoomIn).label,
+      mapWords(moZoomIn).explain))
     igSameLine(0, 2)
     if button(IconFit & "##fit", marks, "map.fit"): result.ask = maFit
-    tip("Fit all: the whole survey, or the underlays when there is no survey (Ctrl+0)")
+    tip(p.drawn.say(mapWords(moFit).id, mapWords(moFit).label, mapWords(moFit).explain))
     igSameLine(0, 2)
     igBeginDisabled(st.map.back.len == 0)
     if button(IconPrevious & "##back", marks, "map.back"):
       result.output.commands.add Command(kind: ckMapBack)
     igEndDisabled()
-    tip("Back to the view before (Backspace, Alt+Left)")
+    tip(p.drawn.say(mapWords(moBack).id, mapWords(moBack).label, mapWords(moBack).explain))
   p.stripGroup(2, right, 14):
     if rulerOn:
       igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(t.roles[rlSelection]))
@@ -579,13 +568,12 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
     result.rulerClicked = button(IconRuler & "  Ruler##ruler", marks, "map.ruler button")
     if rulerOn: igPopStyleColor(3)
-    tip("Ruler (on/off): drag on the map to measure a distance and bearing, in " &
-      lengthUnitName(st.shownLengths.unit) & ". Ctrl+drag measures and turns it on. " &
-      "Clicking it while it is on takes the line away.")
+    tip(p.drawn.say(mapWords(moRuler).id, mapWords(moRuler).label,
+      rulerTip(lengthUnitName(st.shownLengths.unit))))
   p.stripGroup(3, right, 14):
     if button(IconSettings & "##more", marks, "map.more"): igOpenPopup_Str(moreId, 0)
     under[1] = ImVec2_c(x: igGetItemRectMin().x, y: igGetItemRectMax().y)
-    tip("Where the map describes the point under the pointer, and the unit of its lengths")
+    tip(p.drawn.say(mapWords(moMore).id, mapWords(moMore).label, mapWords(moMore).explain))
   placePopover(under[0], layersWidth(layers, noiseLines(st)))
   if igBeginPopup(layersId, 0):
     p.drawLayers(st, layers, marks, hits, t, folds, unders, result.output)
@@ -594,27 +582,28 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     "As the survey gives them (US survey feet, ftUS)", "In a strip along the map's bottom"]))
   if igBeginPopup(moreId, 0):
     igSeparatorText("Underlays")
-    if igMenuItem_Bool("Add underlay...", nil, false, true): result.output.addUnderlay = true
+    let add = mapWords(moAddUnderlay)
+    if igMenuItem_Bool(add.label.cstring, nil, false, true): result.output.addUnderlay = true
     marks.mark("map.more.add underlay")
-    tip("Draw a GeoTIFF file under the map (a .tif or .tiff dropped on the map does the same)")
+    tip(p.drawn.say(add.id, add.label, add.explain))
     igSeparatorText("The point under the pointer")
     let now = st.settings.map.info
-    for (m, label) in [(miPopup, "In a popup beside the pointer"),
-        (miStrip, "In a strip along the map's bottom")]:
+    for (m, o) in [(miPopup, moInfoPopup), (miStrip, moInfoStrip)]:
+      let label = mapWords(o).label
       if igRadioButton_Bool(label.cstring, now == m) and now != m:
         var s = st.settings
         s.map.info = m
         result.output.commands.add Command(kind: ckSettings, settings: s)
       marks.mark("map.more." & $m)
-      tip(if m == miPopup: "Describe the point in a popup beside the pointer"
-          else: "Describe the point in a strip along the map's bottom")
+      tip(p.drawn.say(mapWords(o).id, label, mapWords(o).explain))
     igSeparatorText("Lengths (the scale bar, the ruler)")
     let u = st.surveyUnit
     let convertible = not metresPerUnit(u).isNaN
     let own = if u == suNotGiven: "not given" else: $u & ", " & u.abbreviation
-    for (m, label) in [(dlSurvey, "As the survey gives them (" & own & ")"),
-        (dlMetres, "In metres (m)"), (dlFeet, "In feet (ft: 0.3048 m)"),
-        (dlUsFeet, "In US survey feet (ftUS: 1200/3937 m)")]:
+    for (m, o) in [(dlSurvey, moLenSurvey), (dlMetres, moLenMetres), (dlFeet, moLenFeet),
+        (dlUsFeet, moLenUsFeet)]:
+      let label = lengthLabel(m, own)
+      let lengthTip = p.drawn.say(mapWords(o).id, label, mapWords(o).explain)
       igBeginDisabled(m != dlSurvey and not convertible)
       let now = st.settings.map.lengths
       if igRadioButton_Bool(label.cstring, now == m) and now != m:
@@ -625,10 +614,9 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
       marks.mark("map.more." & $m)
       if m != dlSurvey and not convertible and igIsItemHovered(
           ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-        igTextUnformatted("Nothing says what the survey's unit is, so lengths cannot be " &
-          "converted (the scale bar says \"units\")", nil)
+        igTextUnformatted(NotConvertible.cstring, nil)
         igEndTooltip()
       elif igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-        igTextUnformatted("The unit of the scale bar, the ruler and the lengths read out", nil)
+        igTextUnformatted(lengthTip.cstring, nil)
         igEndTooltip()
     igEndPopup()

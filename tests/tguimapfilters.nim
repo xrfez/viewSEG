@@ -20,6 +20,9 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-filters-*.png there.
+## The words the strip and the Layers popover were drawn with are the rows' words of the named
+## `mapOptions` read. Seen to fail: with the drawn colour-by tip changed to a literal, "map.colour.by:
+## drawn tip" failed.
 ## Seen to fail: with the empty map skipping the renderer, the Layers popover showed plain
 ## "Noisy" and "Killed" labels instead of "not checked".
 
@@ -27,7 +30,7 @@ import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[maplayers, theme]
-import utils/[fixtures, waiting]
+import utils/[fixtures, mapwords, waiting]
 
 type
   Step = object
@@ -127,6 +130,14 @@ proc runMain() =
           $(h[mfDead].count, h[mfNoisy].count, h[mfMissing].count)
         doAssert filterLabel(mfDead, h[mfDead]) == "Dead in the headers  (1)"
         f.shot("map-filters-popover.png"))
+    step("the drawn words are the rows' words", noop, proc (f: FrameInfo): bool =
+      result = wait > 1
+      if result:
+        doAssertDrawnAreRows(f.mapWindow.drawnWords, f.frontend.mapOptions(),
+          ["map.layers", "map.zoom.out", "map.zoom.in", "map.fit", "map.back", "map.ruler",
+            "map.more", "map.colour.by", "map.group.preplot", "map.group.recorded",
+            "map.group.underlays", "map.template", "map.fold.stored", "map.fold.preplot",
+            "map.fold.actual", "map.fold.difference", "map.shots"]))
     step("ringed", proc (f: FrameInfo) =
       f.pressKey(skEscape, true)
       f.pressKey(skEscape, false)

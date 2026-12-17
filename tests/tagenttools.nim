@@ -1819,6 +1819,7 @@ proc main*() =
         "the overview includes Files controls through the sort header"
       doAssert not all.hasKey("reopenOptions"), "the overview includes Reopen options"
       doAssert not all.hasKey("seismicOptions"), "the overview includes Seismic options"
+      doAssert not all.hasKey("mapOptions"), "the overview includes Map options"
       echo "Overview bytes: ", answer.len
       doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
       doAssert all["traceRules"]["total"] == %MaxTraceRules and
@@ -1947,7 +1948,7 @@ proc main*() =
     block stateAnswers:
       let s = st.stateReport(fe, "{}").body
       for part in StateParts:
-        doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions"]), part
+        doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

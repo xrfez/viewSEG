@@ -32,6 +32,8 @@
   rename puts every window back where it was.
 - The named `seismicOptions` read gives the Seismic controls and their current values, using the
   same wording as the window. See [Agent control](agent-control.md).
+- The named `mapOptions` read gives the Map window's controls (not the layer rows of the
+  Layers popover) and their current values, using the same wording as the window.
 - **Time down, or time across:** as seismic is plotted, time runs down and the traces
   across; the **Time across** checkbox, under Plot in the gear's Look tab, turns the plot so
   that time runs from left to right and the traces are stacked from the top down, as

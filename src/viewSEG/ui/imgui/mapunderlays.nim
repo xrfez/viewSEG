@@ -12,17 +12,16 @@
 
 import std/[hashes, monotimes, os, strutils, tables, times]
 import imguin/cimgui
-import ../../core/[mapview, spatial, state, underlaystate, underlayplace, underlays]
+import ../../core/[mapdocs, mapview, spatial, state, underlaystate, underlayplace, underlays]
 import ../../core/underlaytracker except CommandKind
 import ../../gpu/mapunderlay
 import ../../view/[theme, underlayrows]
-import crschooser, marks, style
+import crschooser, mapoutput, marks, style
 
 export underlayrows.UnderlayRowView
 
 const
-  OpacityStep = 5 ## the opacity slider moves in steps of this many per cent
-  Wrap = 34'f32   ## the sentences wrap at this many font sizes
+  Wrap = 34'f32 ## the sentences wrap at this many font sizes
 
 type
   Given = object
@@ -44,6 +43,7 @@ type
     chooser: CrsChooser
     chooseFor: string              ## the underlay (its key) the chooser is open for
     rows: seq[UnderlayRowView]     ## the rows as drawn last
+    drawn: seq[DrawnWord]          ## the words the rows were drawn with
 
 func gives(r: UnderlayRow): bool =
   ## Whether the tracker can be given the underlay: opened and placed.
@@ -211,12 +211,10 @@ proc sentence(text: string; tone: RowTone; t: Theme) =
 
 proc itemTip(item: RowItem; enabled: bool): string =
   case item
-  of riChooseSystem:
-    "Choose the coordinate system the file's numbers are in, when it states none or states " &
-      "the wrong one"
-  of riAsTheFileSays: "Go back to the system the file states"
-  of riFind: (if enabled: "Say where this file is now" else: "")
-  of riRemove: "Take the underlay off the map (the file is not touched)"
+  of riChooseSystem: UnderlayWords[ucChooseSystem].explain
+  of riAsTheFileSays: UnderlayWords[ucAsTheFileSays].explain
+  of riFind: (if enabled: UnderlayWords[ucFind].explain else: "")
+  of riRemove: UnderlayWords[ucRemove].explain
 
 proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var seq[Command];
     findUnderlay: var string) =
@@ -233,7 +231,7 @@ proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var 
   igSetNextWindowPos(ImVec2_c(x: max(vp.WorkPos.x, min(igGetItemRectMax().x - room,
     vp.WorkPos.x + vp.WorkSize.x - room)), y: igGetItemRectMax().y), ImGui_Cond_Always.cint,
     ImVec2_c(x: 0, y: 0))
-  tipOf("More for this underlay: its coordinate system, taking it off the map")
+  tipOf(UnderlayWords[ucMenu].explain)
   if igBeginPopup(id.cstring, 0):
     for m in v.menu:
       let on = m.enabled
@@ -246,7 +244,12 @@ proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var 
         of riFind: findUnderlay = v.key
         of riRemove: cmds.add command(v.key, uaRemove)
       marks.mark("map.underlay item " & $m.item)
-      tipOf(m.item.itemTip(on))
+      let words = UnderlayWords[case m.item
+        of riChooseSystem: ucChooseSystem
+        of riAsTheFileSays: ucAsTheFileSays
+        of riFind: ucFind
+        of riRemove: ucRemove]
+      tipOf(u.drawn.say(words.id & "." & v.name, $m.item, m.item.itemTip(on)))
     igEndPopup()
 
 proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
@@ -264,7 +267,8 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
     cmds.add c
   if v.tone != tnNormal: igPopStyleColor(1)
   marks.mark("map.underlay " & v.name)
-  tipOf(if v.tooltip.len > 0: v.tooltip else: "Show or hide this underlay")
+  let rowTip = if v.tooltip.len > 0: v.tooltip else: UnderlayWords[ucShow].explain
+  tipOf(u.drawn.say(UnderlayWords[ucShow].id & "." & v.name, v.name, rowTip))
   igSameLine(0, -1)
   igSetCursorPosX(igGetCursorPosX() + max(0'f32,
     igGetContentRegionAvail().x - igGetFrameHeight() * 1.5))
@@ -279,7 +283,8 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
       c.underlayOpacity = float64(snapped) / 100
       cmds.add c
   marks.mark("map.underlay opacity " & v.name)
-  tipOf("How much of the underlay shows, in steps of 5 per cent")
+  tipOf(u.drawn.say(UnderlayWords[ucOpacity].id & "." & v.name, UnderlayWords[ucOpacity].label,
+    UnderlayWords[ucOpacity].explain))
   igSameLine(0, -1)
   let label = $(clamp(percent, 0, 100)) & "%"
   let labelWidth = igCalcTextSize("100%", nil, false, -1).x
@@ -291,13 +296,15 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
   if igArrowButton("##up", ImGui_Dir_Up): cmds.add command(v.key, uaMoveUp)
   igEndDisabled()
   marks.mark("map.underlay up " & v.name)
-  tipOf("Move this underlay up: it is drawn over the ones below it")
+  tipOf(u.drawn.say(UnderlayWords[ucUp].id & "." & v.name, UnderlayWords[ucUp].label,
+    UnderlayWords[ucUp].explain))
   igSameLine(0, -1)
   igBeginDisabled(not v.canMoveDown)
   if igArrowButton("##down", ImGui_Dir_Down): cmds.add command(v.key, uaMoveDown)
   igEndDisabled()
   marks.mark("map.underlay down " & v.name)
-  tipOf("Move this underlay down")
+  tipOf(u.drawn.say(UnderlayWords[ucDown].id & "." & v.name, UnderlayWords[ucDown].label,
+    UnderlayWords[ucDown].explain))
   if v.status.len > 0:
     sentence(v.status, v.tone, t)
     marks.mark("map.underlay status " & v.name)
@@ -322,6 +329,7 @@ proc drawRows*(u: var UnderlayUi; st: AppState; marks: var Marks; cmds: var seq[
   ## The rows of the Underlays group, the top underlay first. **Find...** on a missing row
   ## sets `findUnderlay` to that row's key.
   u.rows = underlayRows(st.underlays, u.pieces(st))
+  u.drawn.setLen(0)
   for v in u.rows:
     u.row(v, u.said.getOrDefault(v.id).text, marks, cmds, t, findUnderlay)
 
@@ -339,3 +347,7 @@ proc drawChooser*(u: var UnderlayUi; st: AppState; t: Theme; marks: var Marks;
     c.underlayCode = code
     cmds.add c
     u.chooseFor = ""
+
+func underlayDrawn*(u: UnderlayUi): lent seq[DrawnWord] {.inline.} =
+  ## The words the underlay rows were last drawn with (for tests).
+  u.drawn

@@ -23,7 +23,8 @@
 ## time line label and tip from its option row" failed.
 
 import std/[assertions, importutils, options, sequtils, sets, strutils]
-import viewSEG/core/[filesdocs, optiondocs, reopendocs, seismicdocs, state, traceorder, windowbook]
+import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
+    state, traceorder, windowbook]
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/schema
 import viewSEG/view/maplayers
@@ -33,7 +34,84 @@ proc offeredKind(change: string): bool =
   for k in Offered:
     if change.startsWith("command \"" & $k & "\""): return true
 
+proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
+  for r in rows:
+    if r.id == id: return r
+  doAssert false, "no row " & id
+
 proc main*() =
+  block mapRowsInDrawOrder:
+    var st = initAppState()
+    defer: st.shutdown()
+    let rows = st.mapDocs(MapInputs())
+    var ids: seq[string]
+    for r in rows:
+      doAssert r.id notin ids and r.label.len > 0, "a Map row is repeated or has no label: " & r.id
+      ids.add r.id
+      doAssert (r.change.len > 0) xor (r.refused.len > 0), "neither change nor refused: " & r.id
+      if r.change.len > 0:
+        doAssert offeredKind(r.change), r.id & ": " & r.change
+      doAssert r.available == (r.whyNot.len == 0), r.id
+    for f in st.filterDocs: doAssert f.id in ids, "the filter " & f.id & " is not in the read"
+    for n in st.settings.noise.noiseDocs: doAssert n.id in ids, n.id
+    for (a, b) in [("map.zoom.out", "map.colour.by"), ("map.colour.by", "map.group.preplot"),
+        ("map.group.preplot", "map.template"), ("map.template", "map.fold.stored"),
+        ("map.fold.stored", "map.fold.preplot"), ("map.fold.difference", "map.fold.along"),
+        ("map.fold.sectors.pick", "map.group.recorded"), ("map.group.recorded", "map.shots"),
+        ("map.shots", "map.group.underlays"), ("map.group.underlays",
+            "map.filter.dead-in-the-headers"),
+        ("map.filter.header-position-disagrees-with-the-survey", "map.filter.tolerance"),
+        ("map.filter.tolerance", "map.filter.first-break-off-the-model"),
+        ("map.filter.first-break-off-its-neighbours", "map.more.add-underlay"),
+        ("map.more.add-underlay", "map.more.lengths.metres")]:
+      doAssert ids.find(a) >= 0 and ids.find(b) > ids.find(a), a & " is not before " & b
+    for l in st.layerDocs: doAssert l.id notin ids, "a layer popover row is in the read"
+
+  block mapRowsFollowTheState:
+    var st = initAppState()
+    defer: st.shutdown()
+    var s = st.settings
+    s.map.colourBy = cbFaults
+    s.map.colourSide = 1
+    s.map.foldActual = true
+    s.map.foldOffsets = "0, 1000"
+    s.map.templateBox = true
+    st.apply Command(kind: ckSettings, settings: s)
+    var inputs = MapInputs()
+    inputs.foldWhy[fkPreplot] = "needs a relation file"
+    inputs.foldLabels[fkActual] = "Actual fold: max fold 7"
+    inputs.underlays = @[UnderlayInput(key: "/a/b.tif", name: "b.tif", tick: true, percent: 40,
+      canMoveDown: true, menu: [msOn, msAbsent, msOff, msOn])]
+    let rows = st.mapDocs(inputs)
+    doAssert rows.rowOf("map.colour.by").value == "faults"
+    doAssert rows.rowOf("map.colour.side").value == "sources"
+    doAssert rows.rowOf("map.colour.side").available
+    doAssert rows.rowOf("map.fold.actual").value == "on" and
+      rows.rowOf("map.fold.actual").label == "Actual fold: max fold 7"
+    let preplot = rows.rowOf("map.fold.preplot")
+    doAssert not preplot.available and preplot.whyNot == "needs a relation file" and
+      preplot.explain == preplot.whyNot, "the fold layer's reason is not its tip"
+    doAssert rows.rowOf("map.fold.offsets").value == "0, 1000"
+    doAssert rows.rowOf("map.fold.offsets.pick").available
+    doAssert not rows.rowOf("map.fold.sectors.pick").available
+    doAssert rows.rowOf("map.template.lines").available
+    doAssert not rows.rowOf("map.template.inline").available
+    doAssert rows.rowOf("map.underlay.show.b.tif").value == "on"
+    doAssert rows.rowOf("map.underlay.opacity.b.tif").value == "40%"
+    doAssert not rows.rowOf("map.underlay.up.b.tif").available
+    doAssert rows.rowOf("map.underlay.down.b.tif").available
+    doAssert rows.rowOf("map.underlay.system.b.tif").available
+    doAssert not rows.rowOf("map.underlay.find.b.tif").available
+    for r in rows:
+      doAssert not r.id.endsWith(".file-system.b.tif"), "an absent menu item has a row"
+    s.map.colourBy = cbOff
+    st.apply Command(kind: ckSettings, settings: s)
+    doAssert not st.mapDocs(MapInputs()).rowOf("map.colour.side").available
+    doAssert not st.mapDocs(MapInputs()).rowOf("map.more.lengths.metres").available,
+      "metres are on offer while no unit is given"
+    doAssert st.mapDocs(MapInputs()).rowOf("map.more.lengths.metres").whyNot == NotConvertible
+    doAssert not st.mapDocs(MapInputs()).rowOf("map.back").available
+
   block seismicDrawsOptionWords:
     const gear = staticRead("../src/viewSEG/ui/imgui/plotgear.nim")
     doAssert "seismicWords(soCursorLine).label" in gear and "cursorLineTip(" in gear,

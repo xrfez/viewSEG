@@ -84,7 +84,7 @@ import viewSEG/gpu/[gl, mappoints]
 import viewSEG/ui/imgui/[agentshot, app]
 from viewSEG/ui/imgui/outputwindow import fileUrl
 import viewSEG/view/[maplayers, underlayrows]
-import utils/[faultyfs, fixtures, folderlaunch, tiffwrite, waiting]
+import utils/[faultyfs, fixtures, folderlaunch, mapwords, tiffwrite, waiting]
 
 const
   Side = 200 ## the image's width and height in pixels, one map unit a pixel
@@ -629,6 +629,10 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
         for what in ["opacity", "up", "down", "menu"]:
           doAssert f.markOf("map.underlay " & what & " " & UnderlayName).size.x > 0, what
         doAssert f.rowsNow[0].percent == 100 and f.rowsNow[0].tick
+        let rows = f.frontend.mapOptions()
+        doAssertDrawnAreRows(f.mapWindow.drawnWords, rows, ["map.underlay.show." & UnderlayName,
+          "map.underlay.opacity." & UnderlayName, "map.underlay.up." & UnderlayName,
+          "map.underlay.down." & UnderlayName])
         f.shot("underlay-layers.png"))
     add("the row's menu", proc (f: FrameInfo) =
       f.click(f.markOf("map.underlay menu " & UnderlayName).centre),
@@ -637,7 +641,9 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
       if result:
         for item in ["Choose system...", "As the file says"]:
           doAssert f.markOf("map.underlay item " & item).size.x > 0, item
-        doAssert f.markOf("map.underlay item Find...").size.x == 0, "Find... for a file there")
+        doAssert f.markOf("map.underlay item Find...").size.x == 0, "Find... for a file there"
+        doAssertDrawnAreRows(f.mapWindow.drawnWords, f.frontend.mapOptions(),
+          ["map.underlay.system." & UnderlayName, "map.underlay.remove." & UnderlayName]))
     add("the menu seen", noop, proc (f: FrameInfo): bool =
       result = stepWait > 5
       if result: f.shot("underlay-menu.png"))
@@ -892,7 +898,12 @@ proc windowAdd(fx: Fixtures; tif, second, fake, floated: string; shots: string) 
       stepWait > 4 and f.markOf("map.group underlays").size.x == 0)
     add("the gear", gear, proc (f: FrameInfo): bool =
       result = f.gearOpen
-      if result: f.shot("underlay-gear.png"))
+      if result:
+        doAssertDrawnAreRows(f.mapWindow.drawnWords, f.frontend.mapOptions(),
+          ["map.more.add-underlay", "map.more.info.popup", "map.more.info.strip",
+            "map.more.lengths.survey", "map.more.lengths.metres", "map.more.lengths.feet",
+            "map.more.lengths.us-feet"])
+        f.shot("underlay-gear.png"))
     add("the item chosen", proc (f: FrameInfo) =
       answer = @[tif]
       f.choose, proc (f: FrameInfo): bool =

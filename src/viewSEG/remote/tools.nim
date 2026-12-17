@@ -122,7 +122,7 @@ proc toolList*(): string =
      "description": "What viewSEG holds now: its own folder and working folder " &
         "(program, with shortcuts when named in `parts`: each gesture's group, keys and what it " &
         "does; else shortcutCount), " &
-        "the Seismic controls (seismicOptions, only when named), the file list (fileList), the Reopen with options controls (reopenOptions, only " &
+        "the Seismic controls (seismicOptions, only when named), the Map controls (mapOptions, only when named), the file list (fileList), the Reopen with options controls (reopenOptions, only " &
         "when named in parts), the open files (files), the panels " &
        "(panels: the file, record, layout, view, display and gain, filters, display header, " &
        "order, trace filter, polarity, the traces at each position, the edits, whether " &
