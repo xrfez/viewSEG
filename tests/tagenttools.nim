@@ -78,6 +78,8 @@
 ## output writes with either queuedOnly value.
 ## Without the missing grids in the state reply, both the project and survey requests
 ## omit their names and download addresses.
+## With no records store in the fixture, the survey import was refused and never reached
+## the project's held set.
 ## Without the noise options command, "noise options failed at keep" names the missing kind.
 ## Lowering the tool's level fails "noise options door"; removing the core level check
 ## fails "noise options core gate". Applying despite a validation problem or dropping the
@@ -970,16 +972,20 @@ proc main*() =
         let project = fx.dir / "job"
         var st = initAppState()
         defer: st.shutdown()
+        st.rememberFilesIn(fx.dir / "config")
         st.apply Command(kind: ckNewProject, projectPath: project)
-        doAssert st.settle(st.project.dir == project)
+        doAssert st.settle(st.project.dir == project and st.recordsStatus.state == ssReady),
+          "the project's records database did not open"
         st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2277")
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path,
           code: "EPSG:32039", byHand: true))
         var chosen = CrsDef()
         doAssert st.settle(st.mapCrs.isSome and st.crsChoices.chosenFor(path, chosen)),
           "the project and source file should have a coordinate system"
-        st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, kind: jkSps)])
-        doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+        st.apply Command(kind: ckJoin, joinFile: NoSession,
+          joinFiles: @[JoinFile(path: path, kind: jkSps)])
+        doAssert st.settle(st.project.surveyHeld and st.project.survey == srLoaded and
+          st.jobs.active.len == 0), "the survey was not held by the project"
         doAssert st.surveyMissingGrids.len == 2, "the survey should need both grids"
         let expected = %*[
           {"name": "us_noaa_nadcon5_nad27_nad83_1986_conus.tif",
