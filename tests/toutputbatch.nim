@@ -61,8 +61,7 @@ import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/basic
 import viewSEG/core/[cutfile, edits, filesystem, identity, jobs, join, outputbatch, outputjobs,
-  outputnames,
-  panels, signatures, sigtypes, state, threads, tracerules, vendormaps]
+  outputnames, panels, signatures, sigtypes, state, threads, tracerules, vendormaps]
 from viewSEG/core/references import PilotRule
 import viewSEG/core/records/storethread
 import utils/[faultyfs, fixtures, records, sensorfiles, sigfiles, vendorfile, waiting]

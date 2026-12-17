@@ -59,10 +59,13 @@ type
     original*: string
 
   TextPreview* = object
-    lines*: seq[string]    ## the filled-in lines, trailing blank ones left out
+    ## the filled-in lines, trailing blank ones left out
+    lines*: seq[string]
     problem*: string
-    sample*: bool          ## sample values, not the shown file's
-    positionsNote*: string ## a note about which positions the preview and write use
+    ## sample values, not the shown file's
+    sample*: bool
+    ## a note about which positions the preview and write use
+    positionsNote*: string
 
 func initTextEdit*(t: OutputText): TextEdit =
   TextEdit(name: t.name, encoding: t.encoding, text: t.lines.join("\n"), original: t.name)
@@ -153,11 +156,16 @@ func wantedParts*(e: TextEdit): set[NamePartKind] =
   ## read on request.
   if "{sensorSerial" in e.text: result.incl npSensorSerial
 
+func namesPosition(e: TextEdit): bool =
+  ## Whether the template names a source or receiver position (`{srcPoint}`, `{rcvIndex:5}`).
+  "{src" in e.text or "{rcv" in e.text
+
 proc previewOf*(e: TextEdit; values: TextValues; sample: bool; keepOwn = false): TextPreview =
   ## Fills the lines from `values` and reports any rendering problem. A live preview
-  ## in keep-own mode explains where the write takes its positions.
+  ## in keep-own mode explains where the write takes its positions, when the template
+  ## names one.
   result.sample = sample
-  if keepOwn and not sample:
+  if keepOwn and not sample and e.namesPosition:
     result.positionsNote = "The preview shows session positions. The write uses the file's " &
       "original header positions."
   let t = e.toTemplate

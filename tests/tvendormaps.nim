@@ -141,6 +141,8 @@ proc main*() =
       doAssert st.settle(st.vendorGen == 2 and st.vendorLoad.maps.len == 3),
         "the new map was not picked up"
       doAssert st.lines.anyIt(it.startsWith("3 vendor header maps loaded")), $st.lines
+      # the open file keeps the layout it was opened with: said, with how to apply the new one
+      doAssert st.lines.anyIt("keep the layout they were opened with" in it), $st.lines
       doAssert st.settle(st.shows("lateInterval")), "the open file did not show the new decode"
       # (the map that says more of the file it is for decodes, whatever its folder's place)
       doAssert st.inspection.answer.vendor.blocks[0].map == "late"

@@ -396,7 +396,8 @@ proc vendorValuesOf*(file: SeismicFile; facts: SignatureFacts; edits: FileEdits;
   ## one value when the traces that have it agree; `nvMixed` when they differ (a number
   ## also gives its lowest and highest); missing when no trace has it, the name is unknown
   ## or ambiguous, or no map applies. A text is cleaned as the sensor serial is. A column is
-  ## read only for a name in `fields`, so none for an empty list. A signature file has no vendor field.
+  ## read only for a name in `fields`, so none for an empty list.
+  ## A signature file has no vendor field.
   result = @[]
   if fields.len == 0: return
   var cols = newSeq[VendorCol](fields.len)

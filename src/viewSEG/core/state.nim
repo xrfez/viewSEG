@@ -4691,6 +4691,9 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   var said: seq[(Severity, string, string)] = @[]
   if load.maps.len > 0:
     said.add (sevInfo, load.summaryLine & ".", "")
+    if state.sessions.len > 0:
+      said.add (sevInfo, "The open files keep the layout they were opened with until they are " &
+        "reopened (File > Reopen with options...).", "")
   elif load.folders.len > 0:
     said.add (sevInfo, "No vendor header maps found (looked in " & load.foldersText &
       "): the vendor blocks of a file stay as bytes.", "")

@@ -68,7 +68,7 @@ a map dropped in while viewSEG runs is used without a restart, and the files alr
 show the new decode (the Vendor tab of the Headers window, File headers). Reading the folders
 happens in the background; the window does not wait for it. Reopen a seismic file to use a
 new vendor map layout for its own receiver and source positions in geometry checks and
-station moves.
+station moves: Messages says so for each open file after a reload that loads a map.
 
 ## What the window shows
 

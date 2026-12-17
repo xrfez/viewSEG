@@ -194,11 +194,12 @@ proc main*() =
       true
     proc keepOwnOn(f: FrameInfo): bool = keepOwn(f, true)
     proc keepOwnOff(f: FrameInfo): bool = keepOwn(f, false)
-    proc positionsSaid(f: FrameInfo): bool =
-      f.markNames("output.text.positions The preview shows session positions.").len == 1
+    proc positionsNone(f: FrameInfo): bool =
+      # the stem template names no position, so the preview has nothing to say of them
+      f.core.windows.output.keepOwn and f.markNames("output.text.positions").len == 0
     proc positionsQuiet(f: FrameInfo): bool =
       not f.core.windows.output.keepOwn and f.markNames("output.text.positions").len == 0
-    step("the preview says which positions the write will use", keepOwnOn, positionsSaid)
+    step("the preview names no position for a template without one", keepOwnOn, positionsNone)
     step("the note follows the keep-own tick", keepOwnOff, positionsQuiet)
 
     proc save(f: FrameInfo): bool = clickWhen(f, "output.text.save")
