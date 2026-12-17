@@ -46,6 +46,8 @@ const
       about: "Each Phase window's controls and their current values, only when named."),
     StatePart(name: "correlationOptions",
       about: "Each Correlation window's controls and their current values, only when named."),
+    StatePart(name: "fkOptions",
+      about: "Each F-K window's controls and their current values, only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1181,6 +1183,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["phaseOptions"] = optionsJson(state.phaseDocs)
   if parts != nil and "correlationOptions" in wanted:
     r["correlationOptions"] = optionsJson(state.correlationDocs)
+  if parts != nil and "fkOptions" in wanted:
+    r["fkOptions"] = optionsJson(state.fkDocs)
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:
@@ -1355,10 +1359,10 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
-  ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase and Correlation give their
+  ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation and F-K give their
   ## controls only when `reopenOptions`, `seismicOptions`, `mapOptions`, `spectrumOptions`,
-  ## `spectrogramOptions`, `envelopeOptions`, `phaseOptions` or `correlationOptions` is named,
-  ## respectively.
+  ## `spectrogramOptions`, `envelopeOptions`, `phaseOptions`, `correlationOptions` or
+  ## `fkOptions` is named, respectively.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

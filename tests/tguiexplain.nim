@@ -19,11 +19,13 @@
 ## the trace under it did not happen" (the icon took the click).
 ## With the frontend reporting every plot mark as drawn, "Headers explains a graph it did not draw".
 ## Removing the Map plot check gives "a closed Map has an explanation".
+## Replacing the drawn F-K From tooltip with "First time" fails the named-read comparison.
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
 
-import std/[json, math, monotimes, options, os, strutils]
+import std/[assertions, json, math, monotimes, options, os, strutils]
+import imguin/cimgui
 import viewSEG/core/[explain, geometry, join, state]
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
@@ -55,6 +57,28 @@ proc tipOf(f: FrameInfo; mark: string): string =
   ## The words the tooltip of `mark`'s icon shows now; "" for none.
   let prefix = mark & ".tip:"
   for n in f.markNames(prefix): return n[prefix.len .. ^1]
+
+proc drawsTooltip(text: string): bool =
+  # The tooltip's draw list ends in the glyphs after its window decoration.
+  for i in 0..3:
+    let window = igFindWindowByName(("##Tooltip_0" & $i).cstring)
+    if window != nil and window.Active and not window.Hidden and
+        (window.Flags and ImGui_WindowFlags_Tooltip.cint) != 0:
+      let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
+      defer: ImDrawList_destroy(expected)
+      expected.ImDrawList_ResetForNewFrame()
+      expected.ImDrawList_PushClipRectFullScreen()
+      expected.ImDrawList_AddText_Vec2(window.DC.CursorStartPos, high(ImU32), text.cstring, nil)
+      let draw = window.DrawList
+      let count = expected.VtxBuffer.Size.int
+      let first = draw.VtxBuffer.Size.int - count
+      if count > 0 and first >= 0:
+        let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
+        let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
+        for j in 0..<count:
+          if glyphs[first + j].uv != want[j].uv or glyphs[first + j].pos != want[j].pos:
+            return false
+        return true
 
 proc main*() =
   let land = root / "samples" / "land" / "shots.sgy"
@@ -273,6 +297,23 @@ proc main*() =
       f.apply(Command(kind: ckSelectReference, refId: refId)),
       proc (f: FrameInfo): bool = f.core.chosenReference == refId)
 
+    proc fkOptionTip(id: string) =
+      const part = """{"parts":["fkOptions"]}"""
+      let mark = "new plot 1." & id
+      var expected = ""
+      proc start(f: FrameInfo) =
+        let rect = f.markOf(mark)
+        doAssert rect.size.x > 0, mark & " is not shown"
+        let reply = f.report(part)
+        doAssert reply.hasKey("fkOptions"), "the named F-K read was refused"
+        for row in reply["fkOptions"]["options"]:
+          if row["id"].getStr == "fk.1." & id:
+            expected = row["explain"].getStr
+        doAssert expected.len > 0, "no explanation for " & mark
+        f.moveMouse(rect.centre)
+      step("F-K " & id & " tooltip matches the named read", start, proc (f: FrameInfo): bool =
+        drawsTooltip(expected))
+
     # --- each analysis window, one at a time, every pane
     proc window(view: AnalysisView) =
       step("open the " & $view, proc (f: FrameInfo) =
@@ -286,6 +327,9 @@ proc main*() =
       hoverAll("new plot 1", proc (f: FrameInfo): int =
         max(1, f.core.plots[0].result.plots.len), proc (f: FrameInfo; pane: int): string =
         f.core.explainPane(f.core.plots[0], pane))
+      if view == avFk:
+        for id in ["from", "to", "floor", "map", "raw", "reset", "freeze"]:
+          fkOptionTip(id)
       step("close the " & $view, proc (f: FrameInfo) =
         f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
         proc (f: FrameInfo): bool = f.core.plots.len == 0)

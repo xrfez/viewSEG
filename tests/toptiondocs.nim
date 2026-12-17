@@ -734,6 +734,17 @@ proc main*() =
     doAssert "Magnitude" in rows.rowOf("spectrum.0.phase.picture").change
     doAssert rows.rowOf("spectrum.0.phase.picture").value == "Unwrapped"
 
+  block fkControlWords:
+    const labels = ["From", "to", "floor", "Colour map", "Raw", ResetLabel, FreezeLabel]
+    const units = ["ms", "ms", "dB", "", "", "", ""]
+    for option in FkOption:
+      let words = fkWords(option)
+      doAssert words.label == labels[ord(option)] and words.unit == units[ord(option)], $words
+      doAssert words.explain.len > 0, $words
+    doAssert fkWords(fkoReset).explain == ResetTip and fkWords(fkoFreeze).explain == FreezeTip
+    doAssert fkWords(fkoFloor) == spectrogramWords(sgoFloor)
+    doAssert fkWords(fkoMap) == spectrogramWords(sgoMap)
+
   block sharedControlWords:
     # Seen to fail: with reopenIntervalText deleting ".0" again, "1000.05" read "10005"; with
     # the component colour tip lower-casing the explanation and dropping its last character, the

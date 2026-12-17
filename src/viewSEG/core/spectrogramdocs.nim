@@ -18,9 +18,8 @@ const Words: array[SpectrogramOption, OptionDoc] = [
       "coarser (a frame of W ms resolves about 2/W kHz)"),
   sgoOverlap: OptionDoc(id: "overlap", label: "overlap", unit: "%",
     explain: "How much a frame overlaps the next, % (0 to 95)"),
-  sgoFloor: OptionDoc(id: "floor", label: "floor", unit: "dB",
-    explain: "The lowest dB drawn: the colour map's low end (0 dB is the largest amplitude)"),
-  sgoMap: OptionDoc(id: "map", label: "Colour map", explain: "The colour map, as density's"),
+  sgoFloor: DensityFloorWords,
+  sgoMap: DensityMapWords,
   sgoReset: OptionDoc(id: "reset", label: ResetLabel, explain: ResetTip),
   sgoFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip)]
 

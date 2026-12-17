@@ -129,6 +129,7 @@ proc toolList*(): string =
         "the Envelope controls (envelopeOptions, only when named), " &
         "the Phase controls (phaseOptions, only when named), " &
         "the Correlation controls (correlationOptions, only when named), " &
+        "the F-K controls (fkOptions, only when named), " &
         "the file list (fileList), the Reopen with options controls (reopenOptions, only " &
         "when named in parts), the open files (files), the panels " &
        "(panels: the file, record, layout, view, display and gain, filters, display header, " &

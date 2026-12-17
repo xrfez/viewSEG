@@ -1,4 +1,4 @@
-## The words of the analysis windows' controls and their named reads (`envelopeOptions`).
+## The words of the analysis windows' controls and their named reads.
 ## One table per window gives each control's label and tooltip to the window that draws it and,
 ## with the value, availability and the command that sets it, to the agent. A row's ID carries
 ## the window's ID: "envelope.3.against". Reset and Freeze are one label and one tooltip for
@@ -7,11 +7,18 @@
 import std/strutils
 import colourmaps, command, optiondocs, phasepicture, phaseshow, plotoptions, spectrumdocs, state,
     vibjudge
+from units import sensible
 export optiondocs.ResetLabel
 
 const
   ResetTip* = resetTip("this kind of plot", "a new window of this kind")
     ## Tooltip of Reset options: this kind's built-in options, then what a new window opens with.
+  DensityFloorWords* = OptionDoc(id: "floor", label: "floor", unit: "dB",
+    explain: "The lowest dB drawn: the colour map's low end (0 dB is the largest amplitude)")
+    ## The floor control shared by the density plots.
+  DensityMapWords* = OptionDoc(id: "map", label: "Colour map",
+    explain: "The colour map, as density's")
+    ## The colour map selector shared by the density plots.
   PhaseLabel* = "Phase:" ## The label of a Phase drop-down.
   PhaseAgainstTips*: array[PhaseAgainst, string] = [
     paReference: "The trace's instantaneous phase minus the project's reference's, in " &
@@ -52,6 +59,8 @@ func builtinWords*(view: AnalysisView): string =
     "phaseWithinDb " & boxNumber(b.phaseWithinDb) & ", phasePicture \"" & $b.phasePicture & "\""
   of avCorrelation:
     "maxLagMs " & boxNumber(b.maxLagMs) & ", phaseShow \"" & $b.phaseShow & "\""
+  of avFk:
+    "floorDb " & boxNumber(b.floorDb) & ", colourMap \"" & $b.colourMap & "\", fkRaw " & $b.fkRaw
   else: ""
 
 func resetRow*(id: string; view: AnalysisView): OptionDoc =
@@ -300,3 +309,62 @@ func correlationDocs*(st: AppState): seq[OptionDoc] =
       if w.showsReferenceProblem:
         result.add correlationAreaReferences(w)
         if st.showsAreaRecord(w): result.add st.correlationAreaRecord(w)
+
+type
+  FkOption* = enum ## An F-K control, in draw order.
+    fkoFrom
+    fkoTo
+    fkoFloor
+    fkoMap
+    fkoRaw
+    fkoReset
+    fkoFreeze
+
+const FkWords: array[FkOption, OptionDoc] = [
+  fkoFrom: OptionDoc(id: "from", label: "From", unit: "ms",
+    explain: "The box's first time, ms (empty: the traces' start)"),
+  fkoTo: OptionDoc(id: "to", label: "to", unit: "ms",
+    explain: "The box's last time, ms (empty: the traces' end)"),
+  fkoFloor: DensityFloorWords,
+  fkoMap: DensityMapWords,
+  fkoRaw: OptionDoc(id: "raw", label: "Raw", explain: "On: the traces as recorded. Off: " &
+    "through the Seismic window's filters, so the effect of a filter shows"),
+  fkoReset: OptionDoc(id: "reset", label: ResetLabel, explain: ResetTip),
+  fkoFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip)]
+
+func fkWords*(option: FkOption): OptionDoc {.inline.} =
+  ## The label, unit and tooltip of an F-K control, without its window's value.
+  FkWords[option]
+
+func fkRow(w: AnalysisWindow; option: FkOption): OptionDoc =
+  let prefix = "fk." & $w.id
+  result = fkWords(option)
+  result.id = prefix & "." & result.id
+  result.available = true
+  case option
+  of fkoFrom:
+    result.value = sensible(w.params.fkFromMs)
+    result.change = w.plotChange("plotParams (fkFromMs: " & TimeMsRange.words &
+      ", or null for the traces' start)")
+  of fkoTo:
+    result.value = sensible(w.params.fkToMs)
+    result.change = w.plotChange("plotParams (fkToMs: " & TimeMsRange.words &
+      ", or null for the traces' end)")
+  of fkoFloor:
+    result.value = boxNumber(w.params.floorDb)
+    result.change = w.plotChange("plotParams (floorDb: " & FloorDbRange.words & ")")
+  of fkoMap:
+    result.value = $w.params.colourMap
+    result.change = w.plotChange("plotParams (colourMap: " & colourMapWords() & ")")
+  of fkoRaw:
+    result.value = onOff(w.params.fkRaw)
+    result.change = w.plotChange("plotParams (fkRaw: true or false)")
+  of fkoReset: result = resetRow(prefix, avFk)
+  of fkoFreeze: result = freezeRow(prefix, w)
+
+func fkDocs*(st: AppState): seq[OptionDoc] =
+  ## The controls of each open F-K window, in window order.
+  for w in st.plots:
+    if w.view == avFk:
+      for option in FkOption:
+        result.add w.fkRow(option)

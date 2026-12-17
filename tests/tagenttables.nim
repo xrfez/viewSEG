@@ -127,6 +127,10 @@
 
 ## Omitting stored FFT windows from spectrumDocs drops the stored FFT controls.
 
+## Without registering fkOptions, "the named fkOptions part was refused".
+## Removing either half of its named-part check leaks rows into the overview or another named read.
+## Removing the F-K view check includes the Spectrogram window.
+
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils]
 import parseSEG
@@ -982,6 +986,66 @@ proc main*() =
       for row in drawn:
         doAssert not row["id"].getStr.endsWith(".area"),
           "the error area is not drawn, so its rows must be absent: " & $row
+
+  block fkOptionsNamed:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      const part = """{"parts":["fkOptions"]}"""
+      let fe = Frontend()
+      let empty = st.stateReport(fe, part)
+      doAssert not empty.isError, "the named fkOptions part was refused"
+      doAssert empty.body["fkOptions"]["options"].len == 0
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+      doAssert st.settle(st.panel(MainPanel).laidOut), "the record was not shown"
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      for view in ["f-k", "spectrogram", "f-k"]:
+        let opened = st.runCommand(fe, $(%*{"kind": "open plot", "plotView": view,
+          "plotOf": int(MainPanel), "plotTraces": [0, 1, 2, 3]}), applied)
+        doAssert applied and not opened.isError, opened
+      let first = st.plots[0].id
+      let second = st.plots[2].id
+      proc check(rows: JsonNode; plot: int; start: int; values: array[7, string]) =
+        const ids = ["from", "to", "floor", "map", "raw", "reset", "freeze"]
+        const fields = ["fkFromMs", "fkToMs", "floorDb", "colourMap", "fkRaw", "", "plotFrozen"]
+        for i, id in ids:
+          let row = rows[start + i]
+          doAssert row["id"].getStr == "fk." & $plot & "." & id, $row
+          doAssert row["value"].getStr == values[i] and row["explain"].getStr.len > 0, $row
+          doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
+          if id == "reset":
+            doAssert not row.hasKey("change") and "floorDb -60" in row["refused"].getStr and
+              "colourMap \"viridis\"" in row["refused"].getStr and
+              "fkRaw false" in row["refused"].getStr, $row
+          else:
+            doAssert row["change"].getStr.startsWith("command \"plot display\": plot (" &
+              "the window's id: " & $plot & ")") and fields[i] in row["change"].getStr and
+              not row.hasKey("refused"), $row
+      let initial = st.stateReport(fe, part).body["fkOptions"]["options"]
+      doAssert initial.len == 14, "the named read must include only F-K windows"
+      check(initial, first, 0, ["", "", "-60", "viridis", "off", "", "off"])
+      let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
+        "plotParams": {"fkFromMs": -8.5, "fkToMs": 32.25, "floorDb": -80,
+        "colourMap": "grey", "fkRaw": true}, "plotFrozen": true}), applied)
+      doAssert applied and not edited.isError, edited
+      let changed = st.stateReport(fe, part).body["fkOptions"]["options"]
+      check(changed, first, 0, ["-8.5", "32.25", "-80", "grey", "on", "", "on"])
+      check(changed, second, 7, ["", "", "-60", "viridis", "off", "", "off"])
+      let reset = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
+        "plotParams": {"floorDb": -60, "colourMap": "viridis", "fkRaw": false}}), applied)
+      doAssert applied and not reset.isError, reset
+      check(st.stateReport(fe, part).body["fkOptions"]["options"], first, 0,
+        ["-8.5", "32.25", "-60", "viridis", "off", "", "on"])
+      let cleared = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
+        "plotParams": {"fkFromMs": nil, "fkToMs": nil}, "plotFrozen": false}), applied)
+      doAssert applied and not cleared.isError, cleared
+      check(st.stateReport(fe, part).body["fkOptions"]["options"], first, 0,
+        ["", "", "-60", "viridis", "off", "", "off"])
+      doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("fkOptions"),
+        "a different named part includes F-K options"
+      doAssert not st.stateReport(fe, "{}").body.hasKey("fkOptions"),
+        "the overview includes F-K options"
 
   block spectrumOptionsNamed:
     var st = initAppState()

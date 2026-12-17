@@ -241,34 +241,39 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       unit(lags.unit)
       line.phaseShowCombo(name, marks, p, changed)
     of avFk:
-      label("From")
+      let fromTime = fkWords(fkoFrom)
+      label(fromTime.label)
       if limitBox("##from", p.fkFromMs, box, typed) and
           not (typed.isNaN and p.fkFromMs.isNaN) and typed != p.fkFromMs:
         (p.fkFromMs, changed) = (typed, true)
       marks.mark(name & ".from")
-      tip("The box's first time, ms (empty: the traces' start)")
-      line.follow(textBoxWidth("to", box))
-      label("to")
+      tip(fromTime.explain)
+      let toTime = fkWords(fkoTo)
+      line.follow(textBoxWidth(toTime.label, box))
+      label(toTime.label)
       if limitBox("##to", p.fkToMs, box, typed) and
           not (typed.isNaN and p.fkToMs.isNaN) and typed != p.fkToMs:
         (p.fkToMs, changed) = (typed, true)
       marks.mark(name & ".to")
-      tip("The box's last time, ms (empty: the traces' end)")
-      line.follow(textBoxWidth("ms  floor", box) + igGetStyle().ItemSpacing.x +
-        igCalcTextSize("dB", nil, false, -1).x)
-      label("ms  floor")
+      tip(toTime.explain)
+      let floor = fkWords(fkoFloor)
+      let floorText = toTime.unit & "  " & floor.label
+      line.follow(textBoxWidth(floorText, box) + igGetStyle().ItemSpacing.x +
+        igCalcTextSize(floor.unit.cstring, nil, false, -1).x)
+      label(floorText)
       if numberBox("##floor", p.floorDb, box, typed) and FloorDbRange.allows(typed):
         (p.floorDb, changed) = (typed, true)
-      tip("The lowest dB drawn: the colour map's low end (0 dB is the largest amplitude)")
+      marks.mark(name & ".floor")
+      tip(floor.explain)
       igSameLine(0, -1)
-      unit("dB")
+      unit(floor.unit)
       line.follow(mapW)
-      mapCombo("The colour map, as density's")
-      line.follow(checkWidth("Raw"))
-      if igCheckbox("Raw", addr p.fkRaw): changed = true
+      mapCombo(fkWords(fkoMap).explain)
+      let raw = fkWords(fkoRaw)
+      line.follow(checkWidth(raw.label))
+      if igCheckbox(raw.label.cstring, addr p.fkRaw): changed = true
       marks.mark(name & ".raw")
-      tip("On: the traces as recorded. Off: through the Seismic window's filters, so the " &
-        "effect of a filter shows")
+      tip(raw.explain)
     of avVibrator: discard
     line.drawReset(w, name, marks, p, changed)
     if line.drawFreeze(name, FreezeTip, name & ".freeze", frozen, t, marks):

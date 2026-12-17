@@ -718,6 +718,7 @@ proc main*() =
         for part in ["`traceRules`", "`stationMoves`"]:
           doAssert part in t["description"].getStr, "State does not describe " & part
         let description = t["description"].getStr
+        doAssert "fkOptions, only when named" in description, "State does not describe F-K options"
         doAssert "paged the same way" in description and "`path`" in description and
           "shortcutCount" in description, "State does not describe the flagged station reply"
     doAssert names == @ToolNames, $names
@@ -1837,6 +1838,7 @@ proc main*() =
       doAssert not all.hasKey("phaseOptions"), "the overview includes Phase options"
       doAssert not all.hasKey("correlationOptions"),
         "the overview includes Correlation options"
+      doAssert not all.hasKey("fkOptions"), "the overview includes F-K options"
       doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
       doAssert all["traceRules"]["total"] == %MaxTraceRules and
         all["stationMoves"]["total"] == %MaxStationMoves, "the overview lacks the lists"
@@ -1966,7 +1968,7 @@ proc main*() =
       for part in StateParts:
         doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions",
             "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions",
-            "correlationOptions"]), part
+            "correlationOptions", "fkOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]
