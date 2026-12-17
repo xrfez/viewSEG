@@ -105,6 +105,7 @@ folder for travel. Importing it refreshes the survey and open files. See [Projec
 for locating moved data folders across Linux and Windows, merging or replacing surveys,
 updating changed originals with saved SPS reading choices, and maintaining the database.
 On startup, named files open after the project's survey check and any restore attempt.
+Survey requests made during that check are refused with a message naming the check.
 
 **Personal settings.** [Files and Map choices](docs/user/QUICKSTART.md#what-viewseg-remembers)
 and saved [Seismic display choices](docs/plot-window.md) override site defaults even when

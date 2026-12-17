@@ -31,13 +31,14 @@ type
     text*: string
     serial*: int ## counts up from 0, never reused
 
-  SurveyOpen* = enum
-    ## Whether one Open request may start survey work (`admitSurveyOpen`), shared by its
-    ## probes: the first probe that finds a survey file asks, the others take its answer.
-    soUnseen ## not asked yet
-    soInitiallyBusy ## not asked yet; survey work was running when the request came: refused
-    soAdmitted ## let in: other survey work is refused while its open is under way
-    soRefused ## refused (survey work was running): its other probes are refused too
+  SurveyAdmission* = enum ## Whether one file-open request has been admitted to the survey.
+    saPending             ## its file kind has yet to be used for admission
+    saAdmitted            ## other survey work waits while this open is under way
+    saRefused             ## the refusal was reported, and applies to the other files in the request
+
+  SurveyOpen* = object         ## The shared survey admission of a file-open request.
+    admission: SurveyAdmission ## the decision used by all probes in the request
+    refusal: SurveyRefusal     ## the refusal when the paths were named
 
   Pending* = object
     ## An open or close job the state waits for.

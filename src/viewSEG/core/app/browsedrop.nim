@@ -14,13 +14,13 @@ proc cancel*(drop: var BrowseDrop; jobs: Jobs) =
   drop = BrowseDrop()
 
 proc classify*(drop: var BrowseDrop; path: string; cmd: Command; jobs: Jobs; to: Poster;
-    surveyBusy: bool) =
+    refusal: SurveyRefusal) =
   ## Classifies a drop with a single path. The original browse waits for the result.
-  ## The browse retains whether a survey operation was active when the path was dropped.
+  ## The browse retains the reason survey work was refused when the path was dropped.
   ## A named project document goes to Open so it can report a refusal.
   var browse = cmd
   browse.projectDrop = false
-  browse.surveyBusyAtDrop = surveyBusy
+  browse.surveyRefusalAtDrop = refusal
   drop.browse = move browse
   drop.job = jobs.submit(JobSpec(title: "Check " & path.extractFilename, lane: jlBackground),
     proc (ctx: JobContext) {.gcsafe.} =

@@ -38,6 +38,7 @@ privateAccess(AppState)
 privateAccess(ProjectState)
 privateAccess(VendorState)
 privateAccess(Pending)
+privateAccess(SurveyOpen)
 privateAccess(Reopen)
 privateAccess(CorrelateHold)
 privateAccess(Remembered)
@@ -81,29 +82,43 @@ func surveyWorkRuns*(state: AppState): bool =
   ## leaving the project inside the program drops the question (`dropHeldAsk`), and the quit
   ## reads no more mail.
   state.importing or state.survey.loading.anyIt(it.session == NoSession) or
-    state.opening.anyIt(it.surveyOpen[] == soAdmitted) or state.project.surveyJob != NoJob or
-    state.survey.surveyDbJobs.len > 0
+    state.opening.anyIt(it.surveyOpen.admission == saAdmitted) or
+    state.project.surveyJob != NoJob or state.survey.surveyDbJobs.len > 0
 
 func surveyBusy*(state: AppState): bool =
   ## Whether survey work (`surveyWorkRuns`) or the open project's question to its records
   ## database (`askingHeld`) is still in progress: new survey work waits for both.
   state.surveyWorkRuns or state.survey.askingHeld
 
-proc surveyRefused*(state: AppState): bool = state.surveyBusy or state.importRunning # D510
-  ## Whether survey work or a database import prevents a new survey request.
+func surveyRefusal*(state: AppState): SurveyRefusal =
+  ## The reason a survey request must wait, as it stands when the caller asks.
+  if state.surveyWorkRuns or state.importRunning: result = srfWorking
+  elif state.survey.askingHeld: result = srfChecking
+  else: result = srfNone
 
-proc refuseSurveyWork*(state: var AppState; busyAtOpen = false): bool =
-  ## Warn and return true if the survey was busy at open or cannot accept work now.
-  result = busyAtOpen or state.surveyRefused
-  if result:
-    let checking = state.survey.askingHeld and not (busyAtOpen or state.surveyWorkRuns or
-        state.importRunning)
-    state.log.add(sevWarning, "commands", if checking: SurveyCheckWords else: SurveyBusyWords)
+proc refuseSurveyWork*(state: var AppState; busyAtOpen = srfNone): bool =
+  ## Logs a refusal captured when the file was named, or the current reason.
+  ## Returns whether the request was refused.
+  let reason = if busyAtOpen == srfNone: state.surveyRefusal else: busyAtOpen
+  result = reason != srfNone
+  case reason
+  of srfNone: discard
+  of srfWorking: state.log.add(sevWarning, "commands", SurveyBusyWords)
+  of srfChecking: state.log.add(sevWarning, "commands", SurveyCheckWords)
 
 proc surveyOpen*(state: AppState): ref SurveyOpen =
-  ## Record whether a new open can still be admitted as a survey file.
+  ## Captures the survey refusal when a file is named, before its kind is known.
   new result
-  result[] = if state.surveyRefused: soInitiallyBusy else: soUnseen
+  result.refusal = state.surveyRefusal
+
+proc admitSurveyOpen*(state: var AppState; opening: ref SurveyOpen): bool =
+  ## Admits or refuses the survey files of one Open request together.
+  case opening.admission
+  of saAdmitted: result = true
+  of saRefused: discard
+  of saPending:
+    result = not state.refuseSurveyWork(opening.refusal)
+    opening.admission = if result: saAdmitted else: saRefused
 
 func sigIndex*(k: SignatureKind): int {.inline.} = (if k == sgVib: 1 else: 0)
   ## Index of the shared open options for this signature kind (one for .vib, zero otherwise).

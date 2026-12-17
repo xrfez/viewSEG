@@ -1,3 +1,8 @@
+## During the database check, Load survey, Open, Browse and a drop give its reason.
+## Seen to fail when admission used a busy flag or checked again after identification
+## without the captured reason: Open lost the check warning. A drop loses the same
+## warning if classification drops that reason.
+##
 ## A project in `core`, without a window (docs/project.md), on synthetic
 ## SEG-D records and an SPS survey (S, R, X and the generated O records held as a fourth
 ## entry):
@@ -78,12 +83,16 @@
 ## A changed original was said in the retired copies' words ("copied into the project; the
 ## project uses its copy"), not the held survey's.
 ## Including automatic matches in the session message said no O was made for a held survey.
-import std/[algorithm, atomics, locks, monotimes, options, os, sequtils, strutils, times]
+## With the saved admission reduced to a busy flag, delayed Open, Browse and a drop
+## reported survey work instead of the open-time check.
+import std/[algorithm, atomics, importutils, locks, monotimes, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
 import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif]
 import viewSEG/core/state {.all.}
+from viewSEG/core/app/surveystate import askedHeld, tookHeld
+from viewSEG/core/records/storeprotocol import RequestId
 import viewSEG/view/joblist
 from viewSEG/core/vendormaps import VendorFolderName, VendorReadmeName
 import utils/[faultyfs, fixtures, waiting]
@@ -625,7 +634,31 @@ proc checkRefusedNew(root: string) =
           doAssert "could not remove" notin errors[0].text, "New reported leftovers after cleanup"
   doAssert uiCalls().len == 0, $uiCalls()
 
+proc checkSurveyRefusal(fx: Fixtures) =
+  privateAccess(AppState)
+  let survey = fx.surveySps()
+  let config = fx.dir / "config-survey-check"
+  var st = start(config)
+  defer: st.shutdown()
+  const words = "The project's survey is being checked: try again in a moment"
+  let pending = RequestId(1_000_001)
+  for cmd in [Command(kind: ckLoadSurvey, paths: @[survey.r]),
+      Command(kind: ckOpen, paths: @[survey.r]),
+      Command(kind: ckBrowse, paths: @[survey.r]),
+      Command(kind: ckBrowse, paths: @[survey.r], projectDrop: true)]:
+    let before = st.log.toSeq.len
+    st.survey.askedHeld(pending)
+    st.apply cmd
+    doAssert st.survey.tookHeld(pending)
+    doAssert st.settle(st.jobs.active.len == 0 and not st.fileList.scanning)
+    doAssert st.log.toSeq[before..^1].countIt(it.text == words) == 1,
+      $cmd.kind & " did not name the survey check (drop: " & $cmd.projectDrop & ")"
+    doAssert st.survey.layers.layers.len == 0, "a file entered the survey despite the pending check"
+
 proc main*() =
+
+  withFixtures surveyFixture:
+    checkSurveyRefusal(surveyFixture)
 
   withFixtures fx:
     checkConcurrentNew(canonical(fx.dir))

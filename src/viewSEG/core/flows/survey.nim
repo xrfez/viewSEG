@@ -712,10 +712,16 @@ proc takeHeldAsk*(state: var AppState; ans: Answer;
     else: empty(state)
 
 proc reportUnread(state: var AppState) =
-  # Say that nothing of each unread original is shown.
+  # A manually loaded legacy layer can still be on the map when the original cannot be read.
   for path in state.survey.unread:
     let name = path.extractFilename
-    let sentence = "Nothing from " & name & " is shown."
+    let legacy = state.project.dir.partOf("survey/files") / name
+    let layer = state.survey.layers.findFile(legacy)
+    let sentence =
+      if layer >= 0:
+        let shown = state.survey.layers.layers[layer]
+        "The map still shows " & shown.path & " with " & shown.summary & "."
+      else: "Nothing from " & name & " is shown."
     state.log.add(sevInfo, "survey", sentence)
     state.survey.joinReports.addImportWord(sentence)
   state.survey.unread.setLen 0

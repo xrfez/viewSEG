@@ -190,11 +190,14 @@ the database alone. Bring a database backup or import the originals again when m
 project to another computer.
 
 Import survey, Update survey, Clear survey and opening a survey file on the map share
-one active operation, and so does the check of the survey its database holds that runs just after a project opens. An Open can name several files. A second request is refused with
-“Survey work is running: try again when it ends”. These requests are also refused
-during Project > Database > Import. Close project, quit and project switching wait for
-active survey work. A map-only load or a session-only join leaves the project tables as
-they were.
+one active operation. An Open can name several files. While an operation or Project >
+Database > Import runs, a second survey request is refused with “Survey work is running:
+try again when it ends”. While a newly opened project checks what survey its database
+holds, the refusal says “The project's survey is being checked: try again in a moment”.
+Open, Browse and dropped files may need to identify the file first. Messages gives the
+reason captured when you requested the file. Close project, quit and project switching
+wait for active survey work. A map-only load or a session-only join leaves the project
+tables as they were.
 The same refresh runs with no seismic file open. A map-only import summarizes
 coordinate warnings with station names and a count of any remaining stations.
 X and O relation geometry stays in memory. When sources share an X record number,
@@ -465,24 +468,23 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   Opening the project restores the survey from its records database on a job ("Load the
   project's survey"). It first asks the database whether it holds a survey file: when it
   holds none, no job starts and nothing is said, and the map stays empty. Until it answers,
-  survey work is refused as while survey work runs; a project change and the quit do not
-  wait for the answer.
+  survey requests receive the message that the project's survey is being checked.
+  A project change and quit can proceed while the check runs.
 
   `crs` is the project's coordinate reference system: its code, a snapshot of its definition
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)
   the code was looked up in. A system with no code is `(crs (wkt "...") (name "...") (custom
-  true))`. The systems of the survey files are one node, `surveycrs`, beside it: an `of` for
-  each original, giving its recorded paths and its identity (`size`, `quick`, and `full` when known) and
-  its `crs` with `from`, which is `header` (the file says it), `user` (chosen by the user) or
-  `assumed` (taken to be the project's), and `said`, what the header said. The program writes
-  a system the user chose (`from user`) when the choice is applied, and leaves a file they did
-  not choose with none: what the headers say is read from the file at every open, not stored.
-  An `of` belongs to the original with those paths and that identity: when the file was removed or
-  replaced by another
-  under the same name, the entry is said and left out. Both nodes are at the top of the
-  document, so an older program keeps them and writes them back. A `crs` with neither code nor
-  wkt, a value of the wrong kind, or a file's with no or an unknown `from` is said and left
-  out; the rest of the document is read. A child this version does not know is kept and
+  true))`. The systems of the survey files are one node, `surveycrs`, beside it. An `of`
+  for each original gives its recorded paths, its identity (`size`, `quick`, and `full`
+  when known), and its `crs` with `from`, which is `header` (the file says it), `user`
+  (chosen by the user) or `assumed` (taken to be the project's), and `said`, what the
+  header said. The records database holds the imported headers and the source system used.
+  Reopening a held survey reads those from the database, so the original can be missing.
+  If no listed original matches an `of` entry's paths and identity, Messages reports the
+  entry and it is left out.
+  Both nodes are at the top of the document, so an older program keeps them and writes them
+  back. A `crs` with neither code nor wkt, a value of the wrong kind, or a file's with no or
+  an unknown `from` is reported and left out. A child this version does not know is kept and
   written back. A `crs` or `surveycrs` given twice, or an `of` for an original that has one, is
   said and skipped: the first counts. A WKT over 64 KiB is said and its `crs` left out, and a
   file's `crs` carries its WKT only when it has no code. The program does not save a project
@@ -677,8 +679,8 @@ second.
   file by itself. Once applied, the earlier output is neither said nor listed again: its edits are the file's own.
 - **Survey originals too.** An original is "changed" only when its content is: its
   size or the hash of its first and last 64 KiB differ, or, when those agree but its
-  time moved, the hash of every byte differs from its copy's. A file touched or copied
-  with its content as it was is as copied.
+  time moved, the hash of every byte differs from the hash held at import. A file touched
+  or copied with identical content is still as imported.
 
 ## What a project holds
 

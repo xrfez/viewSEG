@@ -24,7 +24,7 @@
 ## waited on the store was not refused with "Survey work is running" (surveyWorkRefuses).
 ## Without forgetting the survey count on a swap, the survey noted for the replaced
 ## database was still noted after the import ("the replaced database's survey is still noted").
-## With a running Import not counted by `surveyRefused` (only `surveyBusy`), the survey
+## With a running Import not counted by `surveyRefusal` (only `surveyBusy`), the survey
 ## import started during the Import was taken ("the window's survey import was not
 ## refused"); with the drop's check given only `surveyBusy`, the file dropped during the
 ## Import was loaded once it ended ("the opened or dropped survey file was not refused"),

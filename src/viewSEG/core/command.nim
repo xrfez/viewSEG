@@ -15,6 +15,11 @@ import agentlevels, analysis, compare, components, crsdef, cutgather, displaypre
   viewport, windowbook
 
 type
+  SurveyRefusal* = enum ## Why a new survey operation must wait.
+    srfNone             ## a survey operation can start
+    srfWorking          ## survey work or a database import is running
+    srfChecking         ## the project is checking for a survey in its database
+
   TemplateEdit* = object                         ## Supplied values overlay the generated spread template.
     shape*: Option[TemplateShape]                ## lines × channels or a distance box
     lines*, channels*: Option[int]               ## patch size, bounded to the Map window's limits
@@ -446,7 +451,7 @@ type
       paths*: seq[string]
         ## relative or absolute: one file opens once, however it is named
       showFirst*: bool ## ckBrowse: show the first file found in the main panel
-      surveyBusyAtDrop*: bool ## ckBrowse: a survey operation was active when dropped
+      surveyRefusalAtDrop*: SurveyRefusal ## ckBrowse: the survey refusal at the time of the drop
       quiet*: bool
         ## ckBrowse: a folder that is not there (any more) is said quietly, not
         ## as an error (the folder listed last, listed again at start)

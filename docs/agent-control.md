@@ -528,8 +528,10 @@ holds at `untilMs`. Set `colours` to `paper`, `follow theme` or `custom`. The
 `selected`, each as `{r, g, b, a}`.
 
 A survey request refused while survey work runs returns “Survey work is running: try
-again when it ends”; so does one sent while `import database` runs. One sent just after a project opens, while the project checks the survey its database holds, is refused with “The project's survey is being checked: try again in a moment”. If an ordinary file open needs to identify the file first, the refusal
-appears in Messages after the file is identified.
+again when it ends”. A request sent while `import database` runs gets the same message.
+During a project's opening check, the refusal says “The project's survey is being checked:
+try again in a moment”. If Open, Browse or a drop needs to identify the file first,
+Messages gives the reason captured at the request once it identifies a survey file.
 
 ### Paths
 

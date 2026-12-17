@@ -143,9 +143,9 @@ type
       ## the relation records and the stations geometry (the file's join's, else the
       ## project's survey) each check of the record shown for the map's filters reads in
       ## place, kept until it ends
-    loadNamed*: tuple[paths: seq[string]; surveyBusy: bool; chosen: string]
+    loadNamed*: tuple[paths: seq[string]; busyAtOpen: SurveyRefusal; chosen: string]
       ## the files the listing was asked for: loaded when it finds them survey files, unless
-      ## survey work is refused then or was when they were named (`surveyBusy`); `chosen`:
+      ## survey work is refused then or was when they were named (`busyAtOpen`); `chosen`:
       ## the one file named, when only a file was named
     saidPositions: HashSet[string]
       ## what was said of open files' positions, once a folder: that its files carry no

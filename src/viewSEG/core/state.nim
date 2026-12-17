@@ -1198,14 +1198,6 @@ var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
 
 proc drainInbox*(state: var AppState): bool
 
-proc admitSurveyOpen(state: var AppState; admission: ref SurveyOpen): bool =
-  case admission[]
-  of soAdmitted: result = true
-  of soRefused: discard
-  of soUnseen, soInitiallyBusy:
-    result = not state.refuseSurveyWork(admission[] == soInitiallyBusy)
-    admission[] = if result: soAdmitted else: soRefused
-
 proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     tick: proc () {.closure, raises: [].} = nil): bool {.discardable.} =
   ## Settles the survey work Close must finish, stops the readers, watch and jobs,
@@ -6556,13 +6548,13 @@ proc takeListed(state: var AppState; m: sink Msg) =
   if m.listDone:
     f.scanning = false
     let named = move state.survey.loadNamed
-    state.survey.loadNamed = (@[], false, "")
+    state.survey.loadNamed = (@[], srfNone, "")
     target = named.chosen
     var files: seq[string] = @[]
     for path in named.paths:
       let i = f.find(path)
       if i >= 0 and f.entries[i].kind.isSurvey: files.add path
-    if files.len > 0 and not state.refuseSurveyWork(named.surveyBusy):
+    if files.len > 0 and not state.refuseSurveyWork(named.busyAtOpen):
       for path in files: state.loadSurvey(path, quiet = true)
     state.refreshPairs()
     # Watched from what the scan found: a folder listed, or the files chosen.
@@ -8852,13 +8844,15 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
     if p.len > 0: paths.add canonical(p)
   if paths.len == 0: state.ignore(cmd, "no file or folder was named")
   else:
+    let refusal = if cmd.surveyRefusalAtDrop == srfNone: state.surveyRefusal
+                  else: cmd.surveyRefusalAtDrop
     if cmd.projectDrop and paths.len == 1:
       state.browseDrop.cancel(state.jobs)
-      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster, state.surveyRefused)
+      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster, refusal)
       return
     # A copy: as an argument beside `paths`, `paths[0]` would be moved.
     let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
-    state.survey.loadNamed = (paths, cmd.surveyBusyAtDrop or state.surveyRefused, "")
+    state.survey.loadNamed = (paths, refusal, "")
     state.startListing(paths, title, "", cmd.origin)
     state.quietScan = if cmd.quiet: state.files.job else: NoJob
     state.showFound = if cmd.showFirst: MainPanel else: NoPanel

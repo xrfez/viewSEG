@@ -1,3 +1,7 @@
+## An unread original can leave a manually loaded legacy layer visible. With the
+## surviving layer's check left out, the message omitted its path and said nothing
+## from the original was shown, although the layer was still on the map.
+##
 ## Survey files and positions through the application state: SPS and P1
 ## files are told apart by their first bytes (also when the first 4 KiB
 ## hold header records only, as the land survey files do) and listed as
@@ -45,12 +49,15 @@
 ## found the points as the file gives them; with the refusal taken out, "no datum" found a
 ## layer.
 ##
+## With the old import summary, the failed read said nothing was shown while
+## the manually loaded layer stayed visible.
+##
 ## Runs alone: it measures the time the land survey takes to load, and
 ## bounds the frame that takes in an opened file (20 ms).
 
-import std/[algorithm, math, monotimes, options, os, strutils, times]
+import std/[algorithm, math, monotimes, options, os, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[coords, coordreport, crsdef, filejobs, surveyjobs]
+import viewSEG/core/[agentlevels, coords, coordreport, crsdef, filejobs, surveyjobs]
 import viewSEG/core/state {.all.}
 import viewSEG/view/filetable
 import privatefiles
@@ -455,7 +462,34 @@ proc mapLoadWords() =
   doAssert "the Messages list names them" in words[^1][1] or
     "the Messages list names them" in words[^2][1], $words
 
+proc checkLegacyLayer(fx: Fixtures) =
+  let survey = fx.surveySps()
+  let job = fx.dir / "Loose survey"
+  var st = initAppState()
+  st.rememberFilesIn(fx.dir / "config-loose-survey")
+  defer: st.shutdown()
+  st.apply Command(kind: ckNewProject, projectPath: job)
+  doAssert st.settle(st.inProject and not st.surveyBusy and st.jobs.active.len == 0)
+  let legacy = job / "survey" / "files" / survey.r.extractFilename
+  createDir(legacy.parentDir)
+  copyFile(survey.r, legacy)
+  st.apply Command(kind: ckLoadSurvey, paths: @[legacy])
+  doAssert st.settle(st.survey.findFile(legacy) >= 0 and not st.surveyBusy)
+  let before = st.log.toSeq.len
+  let missing = fx.dir / "absent" / survey.r.extractFilename
+  st.useLiveAgentLevel(alChange)
+  st.apply Command(kind: ckJoin, origin: coAgent, joinFile: NoSession,
+    joinFiles: @[JoinFile(path: missing, kind: jkSps)])
+  doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0)
+  doAssert st.survey.findFile(legacy) >= 0, "the old map layer went away"
+  let words = st.log.toSeq[before..^1].mapIt(it.text).join("\n")
+  doAssert "The map still shows " & legacy in words and "Nothing from" notin words,
+    "the unread original's summary omitted the visible legacy layer: " & words
+
 proc main*() =
+  withFixtures surveyFixture:
+    checkLegacyLayer(surveyFixture)
+
   mapLoadWords()
   when HaveCoords:
     placedUnits()
