@@ -63,6 +63,7 @@
 ## `(outputTexts`; with an unknown child of a template dropped, `(kept` was not
 ## written back; with an encoding other than the two taken as EBCDIC, a template
 ## of `utf8` was kept; with the text choice not checked, "Nope" stayed chosen.
+## With the missing text choice message unchanged, it did not say the viewSEG default text header is used.
 ## With the id left out of the writer, the document held no `(id`.
 
 import std/[assertions, options, os, sequtils, strutils, times]
@@ -667,7 +668,8 @@ proc main*() =
     doAssert long.outputTexts.len == 0 and problems.len == 1, $problems
     let miss = readDoc("(outputText \"Nope\") (outputTexts (text \"A\" (line \"1\")))")
     doAssert miss.outputText.len == 0 and miss.outputTexts.len == 1 and problems.len == 1 and
-      "Nope" in problems[0], $problems
+      problems[0] == "project.nif line 1: the output text \"Nope\" is not in this project; " &
+      "the viewSEG default text header is used", $problems
     let chosen = readDoc("(outputText \"a\") (outputTexts (text \"A\" (line \"1\")))")
     doAssert chosen.outputText == "A" and problems.len == 0, $problems
     var many = "(outputTexts"

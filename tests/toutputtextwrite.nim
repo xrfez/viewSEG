@@ -24,6 +24,7 @@
 ## header through the same dispatcher the client uses.
 ## Without forwarding the reference to the template renderer, the stored
 ## sweep and both record-trace references appeared as "REFERENCE: none".
+## With a refused template reported the header it would have had, it did not say the viewSEG default text header was written.
 ##
 ## Runs on a copy of samples/land/shots.sgy and samples/land/shots.sgd and on
 ## small files written here.
@@ -448,7 +449,7 @@ proc main*() =
     for l in r.lines:
       if l.startsWith("Text header:"): said = l
     doAssert said == "Text header: template 'Survey' was not used for this file: Line 1: " &
-      "{vibrator} is not in this file. The header it would have had was written.", said
+      "{vibrator} is not in this file. The viewSEG default text header was written.", said
     doAssert readFile(dest) == readFile(plain), "a failed template changed the file"
 
   block batchPerFile:
@@ -544,7 +545,7 @@ proc main*() =
     doAssert r.ok, r.reason
     doAssert "Text header: template 'Survey' was not used for this file: this file keeps " &
       "its own character set (ASCII), and line 1 column 5 holds a character ASCII cannot " &
-      "hold. The header it would have had was written." in r.lines, $r.lines
+      "hold. The viewSEG default text header was written." in r.lines, $r.lines
     for l in r.lines: doAssert "own character set (ASCII)." notin l, l
     doAssert readFile(dest) == readFile(plain)
 

@@ -133,9 +133,9 @@ const
 func textUsed*(name: string): string = "Text header: template '" & name & "'."
 
 func textNotUsed*(name, why: string): string =
-  ## The header a file keeps when its template cannot be written.
+  ## The viewSEG default text header written when a template cannot be used.
   "Text header: template '" & name & "' was not used for this file: " &
-    (if why.endsWith('.'): why else: why & ".") & " The header it would have had was written."
+    (if why.endsWith('.'): why else: why & ".") & " The viewSEG default text header was written."
 
 func binaryUsed*(name: string; count: int): string =
   "Binary header: set '" & name & "' (" & $count & (if count == 1: " field)." else: " fields).")

@@ -172,7 +172,7 @@ type
     hasOutputTexts*: bool
       ## `outputTexts` were set in the project
     outputText*: string
-      ## the template used, by its name; "" is the writer's own text
+      ## the template used, by its name; "" is the viewSEG default text header
     outputTextLater*: seq[seq[NifNode]]
       ## children of each template this version does not know, written back
     outputTextsLater*: seq[NifNode]

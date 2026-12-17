@@ -61,8 +61,8 @@ in use (or an empty one).
   close button leave the project as it was. Ctrl+Enter saves. While the template has a problem
   Save is dim, its tooltip gives the reason, and the reason is under the preview.
 
-If a template cannot be filled in for a file, Output writes the default header and says why
-in the result. Each other file in a batch is handled independently. The text header choice is
+If a template cannot be filled in for a file, Output writes the viewSEG default text header and
+says why in the result. Each other file in a batch is handled independently. The text header choice is
 for SEG-Y files written by Output and by a slice by shot log.
 
 ## Tokens

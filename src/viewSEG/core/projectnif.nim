@@ -109,7 +109,7 @@
 ##
 ## A SEG-Y text header template is `(outputTexts (text "Survey" (encoding "ascii")
 ## (line "C 1 {stem}") (line "")))` and `(outputText "Survey")`, the name in
-## use; absent means the writer's own text. `(encoding "ebcdic")`, the
+## use; absent means the viewSEG default text header. `(encoding "ebcdic")`, the
 ## default, is not written. A `(line "...")` is one card, cards 1 to 38 in
 ## order, a blank one an empty string; tokens in braces stay as typed
 ## (`core/outputtext`). At most `MaxOutputTexts` templates. An encoding that
@@ -1873,7 +1873,7 @@ proc settleTextChoice(r: var Reading; d: var ProjectDoc; choice: NifNode; saw: b
       d.outputText = t.name
       return
   r.problem(choice, "the output text \"" & label &
-    "\" is not in this project; the writer's own text is used")
+    "\" is not in this project; the viewSEG default text header is used")
 
 proc settleChoice(r: var Reading; d: var ProjectDoc; choice: NifNode; saw: bool) =
   ## A chosen label that names no kept pattern reads as none, with a sentence.
