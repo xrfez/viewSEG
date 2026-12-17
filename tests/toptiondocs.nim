@@ -39,14 +39,15 @@
 ## heading must draw Pass band" failed.
 
 ## Routing Reset or Freeze to the analysis window's generic words fails the Spectrogram
-## draw checks.
+## draw checks. Drawing the Envelope's Phase or reference through literals fails
+## `envelopeDrawsOptionWords`.
 
 ## Binding the Processed widget to the Response row fails the Spectrum draw check.
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
-  processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state, traceorder,
+  plotdocs, processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state, traceorder,
   underlaystate, underlays, windowbook]
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
@@ -508,17 +509,42 @@ proc main*() =
     const window = staticRead("../src/viewSEG/ui/imgui/plotwindows.nim")
     for (id, name) in [("sgoFrame", "frame"), ("sgoOverlap", "overlap"), ("sgoFloor", "floor")]:
       doAssert ("let " & name & " = spectrogramWords(" & id & ")") in window and
-        ("label(" & name & ".label)") in window and ("tip(" & name & ".explain)") in window,
+        (if name == "frame": "label(frame.label)" else: ".label") in window and
+        ("tip(" & name & ".explain)") in window,
         "Spectrogram must draw the " & id & " label and tip from its option row"
     doAssert "unit(floor.unit)" in window
     doAssert "mapCombo(spectrogramWords(sgoMap).explain)" in window
-    doAssert "let reset = spectrogramWords(sgoReset)" in window and
-      "if w.view == avSpectrogram: reset.label" in window and
-      "tip(if w.view == avSpectrogram: reset.explain" in window,
-      "Spectrogram must draw the Reset label and tip from its option row"
-    doAssert "if w.view == avSpectrogram: spectrogramWords(sgoFreeze).explain" in window and
-      "drawFreeze(name, freezeTip," in window,
-      "Spectrogram must draw the Freeze tip from its option row"
+    doAssert "frame.unit & \"  \" & overlap.label" in window and
+      "overlap.unit & \"  \" & floor.label" in window,
+      "Spectrogram must draw the unit of the box before a label from the rows"
+    doAssert "igSmallButton((ResetLabel & \"##reset\")" in window and "tip(ResetTip)" in window and
+      "drawFreeze(name, FreezeTip," in window,
+      "every plot window must draw Reset and Freeze from the shared words"
+    doAssert "spectrogramWords(sgoReset).explain == ResetTip" notin window
+    doAssert spectrogramWords(sgoReset).explain == ResetTip and
+      spectrogramWords(sgoReset).label == ResetLabel and
+      spectrogramWords(sgoFreeze).explain == FreezeTip,
+      "Spectrogram's Reset and Freeze rows must use the shared words"
+    const output = staticRead("../src/viewSEG/ui/imgui/plotoutput.nim")
+    const vibWindow = staticRead("../src/viewSEG/ui/imgui/vibsettings.nim")
+    const sgDocs = staticRead("../src/viewSEG/core/spectrogramdocs.nim")
+    doAssert "PlotFreeze" notin window and "PlotFreeze" notin output,
+      "the old Freeze sentence constant must stay removed"
+    doAssert "ResetTip*" notin vibWindow,
+      "Reset's tip lives in core"
+    doAssert colourMapWords() == "\"grey\", \"red-white-blue\", \"viridis\" or \"red-black\""
+    doAssert "\"grey\", \"red-white-blue\"" notin sgDocs, "the colour maps come from the enum"
+
+  block envelopeDrawsOptionWords:
+    const window = staticRead("../src/viewSEG/ui/imgui/plotwindows.nim")
+    for needle in ["let against = st.envelopeRow(w, eoPhase)", "label(against.label)",
+        "tip(against.explain)", "let reference = st.envelopeRow(w, eoReference)",
+        "unit(reference.value)", "st.envelopeRow(w, eoFileReference)", "tip(row.explain)",
+        "tip(PhaseAgainstTips[v])"]:
+      doAssert needle in window, "Envelope must draw from its option rows: " & needle
+    doAssert "PhaseAgainstTips = [" notin window, "the Phase tips live in core"
+    const vib = staticRead("../src/viewSEG/ui/imgui/vibsettings.nim")
+    doAssert "PhaseLabel" in vib and "tip(PhaseShowTip)" in vib
 
   block spectrumRowsSayWhatTheyDo:
     var st = initAppState()

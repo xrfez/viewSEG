@@ -4,7 +4,6 @@
 import std/[math, strutils, tables]
 import imguin/cimgui
 from ../../core/numbertext import toFloatGuarded
-from ../../core/spectrumdocs import FreezeSentence
 import ../../core/[state, units]
 import ../../view/theme
 import chrome, marks, style
@@ -21,9 +20,6 @@ proc tip*(text: string) =
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igTextUnformatted(text.cstring, nil)
     igEndTooltip()
-
-const PlotFreeze* = FreezeSentence
-  ## The Freeze pin's sentence. The pin's tooltip is that, after "Freeze: ".
 
 proc follow*(line: ControlLine; width: float32) =
   ## The next control of `width` on this line when it fits before the Freeze

@@ -1,8 +1,7 @@
 ## Labels and tooltips for the Spectrogram controls and its named `spectrogramOptions` read.
 ## Each window has the same rows in draw order, identified by its analysis window ID.
 
-import std/strutils
-import command, optiondocs, spectrumdocs, state
+import command, optiondocs, plotdocs, plotoptions, spectrumdocs, state
 
 type
   SpectrogramOption* = enum ## A Spectrogram control, in draw order.
@@ -17,24 +16,17 @@ const Words: array[SpectrogramOption, OptionDoc] = [
   sgoFrame: OptionDoc(id: "frame", label: "Frame", unit: "ms",
     explain: "Each frame's length (a Hann window): longer resolves frequency finer and time " &
       "coarser (a frame of W ms resolves about 2/W kHz)"),
-  sgoOverlap: OptionDoc(id: "overlap", label: "ms  overlap", unit: "%",
+  sgoOverlap: OptionDoc(id: "overlap", label: "overlap", unit: "%",
     explain: "How much a frame overlaps the next, % (0 to 95)"),
-  sgoFloor: OptionDoc(id: "floor", label: "%  floor", unit: "dB",
+  sgoFloor: OptionDoc(id: "floor", label: "floor", unit: "dB",
     explain: "The lowest dB drawn: the colour map's low end (0 dB is the largest amplitude)"),
   sgoMap: OptionDoc(id: "map", label: "Colour map", explain: "The colour map, as density's"),
-  sgoReset: OptionDoc(id: "reset", label: "Reset options",
-    explain: "Back to the built-in options for this kind of plot. They are then what a " &
-      "new window of this kind opens with"),
+  sgoReset: OptionDoc(id: "reset", label: ResetLabel, explain: ResetTip),
   sgoFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip)]
 
 func spectrogramWords*(option: SpectrogramOption): OptionDoc {.inline.} =
   ## The label, unit and tooltip for the control as drawn, without its window's value.
   Words[option]
-
-func numberText(value: float64): string =
-  # The input boxes use nine significant digits.
-  result = formatFloat(value, ffDefault, 9)
-  result.trimZeros()
 
 func windowRow(w: AnalysisWindow; option: SpectrogramOption): OptionDoc =
   result = spectrogramWords(option)
@@ -43,26 +35,27 @@ func windowRow(w: AnalysisWindow; option: SpectrogramOption): OptionDoc =
   var args = ""
   case option
   of sgoFrame:
-    result.value = numberText(w.params.windowMs)
+    result.value = boxNumber(w.params.windowMs)
     args = "plotParams (windowMs: " & WindowMsRange.words & ")"
   of sgoOverlap:
-    result.value = numberText(w.params.overlap)
+    result.value = boxNumber(w.params.overlap)
     args = "plotParams (overlap: " & OverlapRange.words & ")"
   of sgoFloor:
-    result.value = numberText(w.params.floorDb)
+    result.value = boxNumber(w.params.floorDb)
     args = "plotParams (floorDb: " & FloorDbRange.words & ")"
   of sgoMap:
     result.value = $w.params.colourMap
-    args = "plotParams (colourMap: \"" & $cmGrey & "\", \"" & $cmRedWhiteBlue & "\", \"" &
-      $cmViridis & "\" or \"" & $cmRedBlack & "\")"
+    args = "plotParams (colourMap: " & colourMapWords() & ")"
   of sgoReset:
-    result.refused = "No reset command. Use `plot display` to set the four `plotParams` fields."
+    let b = builtin(avSpectrogram, AnalysisParams())
+    result.refused = resetRefused("windowMs " & boxNumber(b.windowMs) & ", overlap " &
+      boxNumber(b.overlap) & ", floorDb " & boxNumber(b.floorDb) & ", colourMap \"" &
+      $b.colourMap & "\"")
   of sgoFreeze:
     result.value = if w.frozen: "on" else: "off"
     args = "plotFrozen (true or false)"
   if option != sgoReset:
-    result.change = "command \"" & $ckPlotDisplay & "\": plot (the window's id: " & $w.id &
-      "), " & args & ". Requires change."
+    result.change = w.plotChange(args)
 
 func spectrogramDocs*(st: AppState): seq[OptionDoc] =
   ## The controls of each open Spectrogram window, in window order.

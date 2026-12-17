@@ -1,0 +1,135 @@
+## The words of the analysis windows' controls and their named reads (`envelopeOptions`).
+## One table per window gives each control's label and tooltip to the window that draws it and,
+## with the value, availability and the command that sets it, to the agent. A row's ID carries
+## the window's ID: "envelope.3.against". Reset and Freeze are one label and one tooltip for
+## every plot window; the window kinds that have no table of their own draw them from here too.
+
+import std/strutils
+import colourmaps, command, optiondocs, phaseshow, plotoptions, spectrumdocs, state
+
+const
+  ResetLabel* = "Reset options" ## The button that puts a kind's options back.
+  ResetTip* = "Back to the built-in options for this kind of plot. They are then what a " &
+    "new window of this kind opens with"
+    ## Tooltip of Reset options: this kind's built-in options, then what a new window opens with.
+  PhaseLabel* = "Phase:"        ## The label of a Phase drop-down.
+  PhaseAgainstTips*: array[PhaseAgainst, string] = [
+    paReference: "The trace's instantaneous phase minus the project's reference's, in " &
+      "degrees, against time: 0 where the two keep step. Needs the project's reference, " &
+      "chosen in References",
+    paSelf: "The trace's own instantaneous phase: it turns once per cycle, so it only shows " &
+      "the frequency"]
+    ## What each choice of an envelope window's Phase draws.
+
+func boxNumber*(value: float64): string =
+  ## A box's number as the input boxes show it: nine significant digits, no trailing zeros.
+  result = formatFloat(value, ffDefault, 9)
+  result.trimZeros()
+
+func colourMapWords*(): string =
+  ## The colour maps `plotParams` takes, quoted and in enum order: `"grey", "viridis" or "x"`.
+  var names: seq[string]
+  for m in ColourMap: names.add "\"" & $m & "\""
+  result = names[0 ..< ^1].join(", ") & " or " & names[^1]
+
+func plotChange*(w: AnalysisWindow; args: string): string =
+  ## The `plot display` command that sets a control of window `w`, as docs/agent-control.md
+  ## spells it; `args` names the fields it takes.
+  "command \"" & $ckPlotDisplay & "\": plot (the window's id: " & $w.id & "), " & args &
+    ". Requires change."
+
+func resetRefused*(builtinValues: string): string =
+  ## Why Reset options has no command, and the values it puts back for kind `view`.
+  "No reset command. Use `plot display` to set the `plotParams` fields to the built-in " &
+    "values: " & builtinValues
+
+func onOff(on: bool): string = (if on: "on" else: "off")
+
+func fileReferenceRow*(st: AppState; w: AnalysisWindow; kind: string; allowed: bool;
+    notAllowed: string): OptionDoc =
+  ## The button that measures against the record's own reference trace instead of the
+  ## project's (and back), for a correlation or an envelope window `w` of `kind`. `allowed`
+  ## says whether the window's other choices leave it drawn, and `notAllowed` is why not.
+  result = OptionDoc(id: kind & "." & $w.id & ".filereference",
+    label: "Use this record's reference", explain: "The record's trace with the vibrator " &
+    "reference code (21), whole, as the reference, instead of the project's reference; the " &
+    "same button goes back")
+  let plot = st.findPlot(w.id)
+  let held = plot >= 0 and st.hasFileReference(plot)
+  result.value = onOff(w.params.fileReference)
+  result.available = allowed and (w.params.fileReference or held)
+  if w.params.fileReference: result.label = "Use the project's reference"
+  elif plot >= 0: result.label = "Use this record's " & st.vibRefWords(w)[4 .. ^1]
+  if not result.available:
+    result.whyNot = if not allowed: notAllowed else: "The record has no trace with the " &
+      "vibrator reference code"
+  result.change = w.plotChange("plotParams (fileReference: true or false)")
+
+type
+  EnvelopeOption* = enum ## A control of an Envelope window, in draw order.
+    eoPhase
+    eoShow
+    eoReference
+    eoFileReference
+    eoReset
+    eoFreeze
+
+const EnvelopeWords: array[EnvelopeOption, OptionDoc] = [
+  eoPhase: OptionDoc(id: "against", label: PhaseLabel),
+  eoShow: OptionDoc(id: "show", label: PhaseLabel, explain: PhaseShowTip),
+  eoReference: OptionDoc(id: "reference", label: "Reference",
+    explain: "The reference the phase is measured against: the project's (chosen in " &
+      "References) or this record's own"),
+  eoFileReference: OptionDoc(id: "filereference"),
+  eoReset: OptionDoc(id: "reset", label: ResetLabel, explain: ResetTip),
+  eoFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip)]
+
+func referenceText*(w: AnalysisWindow): string =
+  ## What a correlation or envelope window says it draws against: the record's own reference
+  ## (already named by its kind) or the project's.
+  if w.params.fileReference: w.reference else: "Project's reference: " & w.reference
+
+func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): OptionDoc =
+  ## The control as drawn for Envelope window `w`, with its value, availability and command.
+  result = EnvelopeWords[option]
+  result.id = "envelope." & $w.id & "." & result.id
+  result.available = true
+  let p = w.params
+  let plot = st.findPlot(w.id)
+  let againstReference = p.phaseAgainst == paReference
+  var args = ""
+  case option
+  of eoPhase:
+    result.value = $p.phaseAgainst
+    result.explain = PhaseAgainstTips[p.phaseAgainst]
+    args = "plotParams (phaseAgainst: \"" & $paReference & "\" or \"" & $paSelf & "\")"
+  of eoShow:
+    result.value = $p.phaseShow
+    result.available = againstReference
+    if not againstReference: result.whyNot = "Phase is not against the reference"
+    args = "plotParams (phaseShow: \"" & $psAbsolute & "\" or \"" & $psSigned & "\")"
+  of eoReference:
+    result.value = if w.reference.len > 0: w.referenceText else: ""
+    result.available = w.reference.len > 0
+    if not result.available: result.whyNot = "No reference is chosen"
+    result.refused = "Choose the project's reference with `select reference`; this row only " &
+      "reads it"
+  of eoFileReference:
+    result = st.fileReferenceRow(w, "envelope", againstReference, "Phase is not against " &
+      "the reference")
+  of eoReset:
+    let b = builtin(avEnvelope, AnalysisParams())
+    result.refused = resetRefused("phaseAgainst \"" & $b.phaseAgainst &
+      "\", phaseShow \"" & $b.phaseShow & "\"")
+  of eoFreeze:
+    result.value = onOff(w.frozen)
+    args = "plotFrozen (true or false)"
+  if option notin {eoReset, eoReference, eoFileReference}:
+    result.change = w.plotChange(args)
+
+func envelopeDocs*(st: AppState): seq[OptionDoc] =
+  ## The controls of each open Envelope window, in window order.
+  for w in st.plots:
+    if w.view == avEnvelope:
+      for option in EnvelopeOption:
+        result.add st.envelopeRow(w, option)

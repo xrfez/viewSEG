@@ -3,6 +3,7 @@
 
 import std/[math, strutils, tables]
 import imguin/cimgui
+from ../../core/plotdocs import PhaseLabel, ResetTip
 from ../../core/spectrumdocs import FreezeTip
 import ../../core/[plotoptions, state, units, vibprofile]
 import ../../view/analysisview
@@ -50,18 +51,14 @@ proc forget*(ui: var VibSettingsUi; id: int) =
   ui.rolesAsk.del id
   ui.rolesRow.del id
 
-const ResetTip* = "Back to the built-in options for this kind of plot. They are then what a " &
-  "new window of this kind opens with"
-  ## Tooltip of Reset options: this kind's built-in options, then what a new window opens with.
-
 proc phaseShowCombo*(line: ControlLine; name: string; marks: var Marks;
     p: var AnalysisParams; changed: var bool) =
   ## "Phase: Absolute | Signed": the one rule of `core/phaseshow` for the phase plots.
   let width = round(igCalcTextSize("Absolute", nil, false, -1).x + igGetFrameHeight() +
     2 * igGetStyle().FramePadding.x)
-  line.follow(textBoxWidth("Phase:", width))
+  line.follow(textBoxWidth(PhaseLabel, width))
   igAlignTextToFramePadding()
-  igTextUnformatted("Phase:", nil)
+  igTextUnformatted(PhaseLabel.cstring, nil)
   igSameLine(0, -1)
   igSetNextItemWidth(width)
   if igBeginCombo("##phaseshow", ($p.phaseShow).cstring, 0):

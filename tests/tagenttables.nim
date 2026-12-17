@@ -110,6 +110,8 @@
 ## Removing the no-file return indexed an empty session list. Removing the receiver-gather
 ## return failed "the option read offers to reopen a receiver gather".
 
+## Envelope options fail when the named part is absent, another window's rows are included,
+## or the Phase row's value or availability is not read from the window.
 ## Spectrogram options fail when the named part is absent, a different plot is included,
 ## or the named-only check is removed.
 
@@ -122,7 +124,8 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   orientation,
   pickstrip, session, state,
   viewport]
-import viewSEG/core/[foldjobs, mapdocs, optiondocs, seismicdocs, spectrumdocs]
+import viewSEG/core/[foldjobs, mapdocs, optiondocs, phaseshow, plotdocs, seismicdocs, spectrumdocs]
+from viewSEG/core/analysis import PhaseAgainst
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 from viewSEG/core/leapfile import installLeap, pathLine
@@ -677,7 +680,7 @@ proc main*() =
 
       proc check(rows: JsonNode; plot: int; start: int; values: array[6, string]) =
         const ids = ["frame", "overlap", "floor", "map", "reset", "freeze"]
-        const labels = ["Frame", "ms  overlap", "%  floor", "Colour map", "Reset options",
+        const labels = ["Frame", "overlap", "floor", "Colour map", "Reset options",
           "Freeze"]
         const units = ["ms", "%", "dB", "", "", ""]
         const fields = ["windowMs", "overlap", "floorDb", "colourMap", "", "plotFrozen"]
@@ -711,6 +714,61 @@ proc main*() =
         "a different named part includes Spectrogram options"
       doAssert not st.stateReport(fe, "{}").body.hasKey("spectrogramOptions"),
         "the overview includes Spectrogram options"
+
+  block envelopeOptionsNamed:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      const part = """{"parts":["envelopeOptions"]}"""
+      let fe = Frontend()
+      let empty = st.stateReport(fe, part)
+      doAssert not empty.isError, "the named envelopeOptions part was refused"
+      doAssert empty.body["envelopeOptions"]["options"].len == 0
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+      doAssert st.settle(st.panel(MainPanel).laidOut), "the record was not shown"
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      for view in ["envelope", "spectrogram", "envelope"]:
+        let opened = st.runCommand(fe, $(%*{"kind": "open plot", "plotView": view,
+          "plotOf": int(MainPanel), "plotTraces": [0]}), applied)
+        doAssert applied and not opened.isError, opened
+      let first = st.plots[0].id
+      let second = st.plots[2].id
+      proc check(rows: JsonNode; plot: int; start: int; values: array[6, string]) =
+        const ids = ["against", "show", "reference", "filereference", "reset", "freeze"]
+        for i, id in ids:
+          let row = rows[start + i]
+          doAssert row["id"].getStr == "envelope." & $plot & "." & id, "the named read " &
+            "dropped or reordered " & id & ": " & $row
+          doAssert row["value"].getStr == values[i] and row["explain"].getStr.len > 0, $row
+          let change = row{"change"}.getStr
+          if id in ["reference", "reset"]:
+            doAssert change.len == 0 and row{"refused"}.getStr.len > 0, $row
+          else:
+            doAssert change.startsWith("command \"plot display\": plot (the window's id: " &
+              $plot & ")") and row{"refused"}.getStr.len == 0, $row
+      let initial = st.stateReport(fe, part).body["envelopeOptions"]["options"]
+      doAssert initial.len == 12, "the named read must include only the two Envelope windows"
+      check(initial, first, 0, ["Against the reference", "Absolute", "", "off", "", "off"])
+      doAssert initial[1]["available"].getBool and not initial[3]["available"].getBool,
+        "the record has no reference trace"
+      let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
+        "plotParams": {"phaseAgainst": "Of the trace itself", "phaseShow": "Signed"},
+        "plotFrozen": true}), applied)
+      doAssert applied and not edited.isError, edited
+      let changed = st.stateReport(fe, part).body["envelopeOptions"]["options"]
+      check(changed, first, 0, ["Of the trace itself", "Signed", "", "off", "", "on"])
+      check(changed, second, 6, ["Against the reference", "Absolute", "", "off", "", "off"])
+      doAssert not changed[1]["available"].getBool and changed[1]["whyNot"].getStr.len > 0
+      doAssert "\"Against the reference\"" in changed[0]["change"].getStr
+      doAssert changed[0]["explain"].getStr == PhaseAgainstTips[paSelf] and
+        changed[1]["explain"].getStr == PhaseShowTip and changed[0]["label"].getStr ==
+            PhaseLabel and
+        changed[4]["explain"].getStr == ResetTip and changed[5]["explain"].getStr == FreezeTip,
+        "the rows must carry the shared words"
+      doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("envelopeOptions")
+      doAssert not st.stateReport(fe, "{}").body.hasKey("envelopeOptions"),
+        "the overview includes Envelope options"
 
   block spectrumOptionsNamed:
     var st = initAppState()

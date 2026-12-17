@@ -595,7 +595,7 @@ state of its own (`PlotGearUi`); `tracestrip` opens and places it.
 The analysis windows (New plot) are `ui/imgui/plotwindows`. What one asks its caller for
 (`PlotWindowsOutput`), the Freeze sentence, a window's mark, and the number boxes, limit
 boxes and popover placement the windows share, live in `ui/imgui/plotoutput`. `plotwindows`
-re-exports `PlotWindowsOutput`, `PlotFreeze` and `markName`. A vibrator window's roles
+re-exports `PlotWindowsOutput` and `markName`. A vibrator window's roles
 table, settings wheel and the findings those hold live in `ui/imgui/vibsettings`
 (`VibSettingsUi`, private fields). `plotwindows` holds that state as one field and does
 not re-export it.
@@ -2235,6 +2235,8 @@ The controls' words (label, tooltip, value, availability, the command that sets 
 table in `core/spectrumdocs`: the window draws from it and `state`'s `spectrumOptions` part
 reads it. The Spectrogram window draws from `core/spectrogramdocs`. The named
 `spectrogramOptions` read uses the same table, with current values for each open window.
+`core/plotdocs` holds the Reset and Freeze words every plot window shares, and the Envelope
+window's table for its `envelopeOptions` read.
 
 **Killed traces hidden** (`Settings.hideKilled`): the reader leaves them out of the
 positions as it applies the trace filter (`ReaderSource.hidden`); after every change,

@@ -19,8 +19,8 @@
 
 import std/[math, sets, strutils, tables]
 import imguin/cimgui
-import ../../core/[colourmaps, explain, geometry, plotcursor, plotoptions,
-  spectrogramdocs, spectrumdocs, state, units,
+import ../../core/[colourmaps, explain, geometry, optiondocs, plotcursor, plotoptions,
+  plotdocs, spectrogramdocs, spectrumdocs, state, units,
   vibprofile]
 import ../../view/[analysisview, axisfit, curveplot, theme]
 import chrome, curveplot as curves, explainmenu, fittext, overflow, icons, marks, placement,
@@ -28,7 +28,7 @@ import chrome, curveplot as curves, explainmenu, fittext, overflow, icons, marks
   style
 import plotoutput
 import vibsettings
-export markName, PlotFreeze, PlotWindowsOutput
+export markName, PlotWindowsOutput
 
 const
   CorrelationWidth = 900'f32    ## a correlation of several traces: room for its table's columns
@@ -71,13 +71,6 @@ var forcedVibratorSize*: (float32, float32) = (0'f32, 0'f32)
   ## tests: a vibrator window is held at this size (points), as a dock pane would hold it;
   ## 0: the window keeps its own
 
-const PhaseAgainstTips = [
-  paReference: "The trace's instantaneous phase minus the project's reference's, in degrees, " &
-    "against time: 0 where the two keep step. Needs the project's reference, chosen in " &
-    "References",
-  paSelf: "The trace's own instantaneous phase: it turns once per cycle, so it only shows " &
-    "the frequency"]
-
 func windowTitle*(w: AnalysisWindow): string =
   ## Its ImGui title: its name, then its identity, which a layout keeps.
   IconPulse & "  " & w.title & "###newplot-" & $w.id
@@ -103,19 +96,12 @@ proc drawReset(line: ControlLine; w: AnalysisWindow; name: string; marks: var Ma
   ## built-in ones (a plot of a kind with none has no button); a `signature`
   ## file's window keeps no typed drive level or 100 % force.
   if not w.view.hasOptions: return
-  let reset = spectrogramWords(sgoReset)
-  let text = if w.view == avSpectrogram: reset.label else: "Reset options"
-  line.follow(buttonWidth(text))
-  if igSmallButton((text & "##reset").cstring):
+  line.follow(buttonWidth(ResetLabel))
+  if igSmallButton((ResetLabel & "##reset").cstring):
     p = builtin(w.view, p, signature)
     changed = true
   marks.mark(name & ".reset")
-  tip(if w.view == avSpectrogram: reset.explain else: ResetTip)
-
-func referenceLabel(w: AnalysisWindow): string =
-  ## The label of the reference a correlation or envelope window draws against: the record's
-  ## own (already named by its kind) or the project's.
-  if w.params.fileReference: w.reference else: "Project's reference: " & w.reference
+  tip(ResetTip)
 
 proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: string;
     t: Theme; marks: var Marks; res: var PlotWindowsOutput) =
@@ -144,21 +130,15 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       igEndCombo()
     marks.mark(name & ".map")
     tip(tipText)
-  let planeAt = st.findPlot(w.id)
-  let fileRefOffered = w.view in {avCorrelation, avEnvelope} and planeAt >= 0 and
-    (p.fileReference or st.hasFileReference(planeAt))
-  template fileReferenceButton(line: untyped) =
+  template fileReferenceButton(line: untyped; row: OptionDoc) =
     ## Beside the reference: the record's own reference trace instead of the project's
     ## (and back); never turned on by itself.
-    if fileRefOffered:
-      let text = if p.fileReference: "Use the project's reference"
-                 else: "Use this record's " & st.vibRefWords(w)[4 .. ^1]
-      line.follow(buttonWidth(text))
-      if igSmallButton((text & "##filereference").cstring):
+    if row.available:
+      line.follow(buttonWidth(row.label))
+      if igSmallButton((row.label & "##filereference").cstring):
         (p.fileReference, changed) = (not p.fileReference, true)
       marks.mark(name & ".filereference")
-      tip("The record's trace with the vibrator reference code (21), whole, as the " &
-        "reference, instead of the project's reference; the same button goes back")
+      tip(row.explain)
   let mapW = round(igCalcTextSize("Red-white-blue", nil, false, -1).x +
     igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
   if w.view == avVibrator:
@@ -174,16 +154,18 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       marks.mark(name & ".frame")
       tip(frame.explain)
       let overlap = spectrogramWords(sgoOverlap)
-      line.follow(textBoxWidth(overlap.label, box))
-      label(overlap.label)
+      let overlapText = frame.unit & "  " & overlap.label
+      line.follow(textBoxWidth(overlapText, box))
+      label(overlapText)
       if numberBox("##overlap", p.overlap, box, typed) and OverlapRange.allows(typed):
         (p.overlap, changed) = (typed, true)
       marks.mark(name & ".overlap")
       tip(overlap.explain)
       let floor = spectrogramWords(sgoFloor)
-      line.follow(textBoxWidth(floor.label, box) + igGetStyle().ItemSpacing.x +
+      let floorText = overlap.unit & "  " & floor.label
+      line.follow(textBoxWidth(floorText, box) + igGetStyle().ItemSpacing.x +
         igCalcTextSize(floor.unit.cstring, nil, false, -1).x)
-      label(floor.label)
+      label(floorText)
       if numberBox("##floor", p.floorDb, box, typed) and FloorDbRange.allows(typed):
         (p.floorDb, changed) = (typed, true)
       marks.mark(name & ".floor")
@@ -196,7 +178,8 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
     of avEnvelope:
       let againstW = round(igCalcTextSize("Against the reference", nil, false, -1).x +
         igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
-      label("Phase:")
+      let against = st.envelopeRow(w, eoPhase)
+      label(against.label)
       igSetNextItemWidth(againstW)
       if igBeginCombo("##against", ($p.phaseAgainst).cstring, 0):
         for v in PhaseAgainst:
@@ -207,12 +190,13 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
           tip(PhaseAgainstTips[v])
         igEndCombo()
       marks.mark(name & ".against")
-      tip(PhaseAgainstTips[p.phaseAgainst])
+      tip(against.explain)
       if p.phaseAgainst == paReference: line.phaseShowCombo(name, marks, p, changed)
-      if w.reference.len > 0:
-        line.follow(textBoxWidth(referenceLabel(w), 0))
-        unit(referenceLabel(w)) # no same-line: Reset options decides its own
-      if p.phaseAgainst == paReference: fileReferenceButton(line)
+      let reference = st.envelopeRow(w, eoReference)
+      if reference.available:
+        line.follow(textBoxWidth(reference.value, 0))
+        unit(reference.value) # no same-line: Reset options decides its own
+      if p.phaseAgainst == paReference: line.fileReferenceButton(st.envelopeRow(w, eoFileReference))
     of avPhase:
       label("Phase where within")
       if numberBox("##within", p.phaseWithinDb, box, typed) and PhaseWithinRange.allows(typed):
@@ -236,12 +220,12 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       marks.mark(name & ".phase picture")
       tip(phasePictureTip(p.phasePicture))
     of avCorrelation:
-      label(if w.reference.len > 0: referenceLabel(w) else: "Project's reference: none")
+      label(if w.reference.len > 0: w.referenceText else: "Project's reference: none")
       line.follow(buttonWidth("References"))
       if igSmallButton("References##bar"): res.openReferences = true
       marks.mark(name & ".references")
       tip("Open References, where the project's reference is chosen")
-      fileReferenceButton(line)
+      line.fileReferenceButton(st.fileReferenceRow(w, "correlation", true, ""))
       line.follow(textBoxWidth("lags ±", box) + igGetStyle().ItemSpacing.x +
         igCalcTextSize("ms", nil, false, -1).x)
       label("lags ±")
@@ -283,9 +267,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
         "effect of a filter shows")
     of avVibrator: discard
     line.drawReset(w, name, marks, p, changed)
-    let freezeTip = if w.view == avSpectrogram: spectrogramWords(sgoFreeze).explain
-                    else: FreezeTip
-    if line.drawFreeze(name, freezeTip, name & ".freeze", frozen, t, marks):
+    if line.drawFreeze(name, FreezeTip, name & ".freeze", frozen, t, marks):
       frozen = not frozen
       changed = true
   if changed:
