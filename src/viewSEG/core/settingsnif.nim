@@ -395,8 +395,12 @@ proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
   w.close()
 
 proc settingsDocument*(s: Settings): string =
-  ## Writes `s` as a NIF document. Files and Map choices are written even
-  ## when cleared so they override site defaults on the next start.
+  ## Writes `s` as a NIF document. The Files and Map choices and the display
+  ## flags, break size and normalise window are written even when cleared, so
+  ## they override site defaults on the next start; the vibrator's `setupOpen`
+  ## is written once the user has set it (`setupSet`, which a site file's value
+  ## also sets). A calibration or a float that is not finite is not written
+  ## (`cleaned` drops them first).
   var w = initNifWriter()
   w.open("settings")
   w.value("version", SettingsVersion)
