@@ -41,7 +41,8 @@ export surveyrestore.restoreWork, surveyrestore.planWork
 type NewProject* = object
   ## What Project > New project makes.
   name*: string
-  data*: seq[string] ## the data folders, absolute
+  data*: seq[string]   ## the data folders, absolute
+  arrangement*: string ## The window arrangement to save, or empty to skip the layout file.
   presets*: seq[DisplayPreset]
   takePresets*: bool
   processing*: Processing
@@ -152,6 +153,10 @@ proc makeProject(dir: string; np: NewProject; made: var ProjectCreation): Projec
   let doc = documentOf(dir)
   writeWhole(doc, projectDocument(result))
   made.files.add doc
+  if np.arrangement.len > 0:
+    let layout = dir / ProjectLayoutName
+    writeWhole(layout, layoutDocument(Layout(imgui: np.arrangement)))
+    made.files.add layout
   for (name, text) in VendorNotes:
     let note = dir.partOf(VendorFolderName) / name
     writeWhole(note, text)
@@ -345,6 +350,7 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## Opens a project on a job and posts its document and lock. With `make` it locks the
   ## destination and makes the project if the folder is empty. With `orMake` it makes
   ## the project only if there is no project document.
+  ## A supplied arrangement is saved with an empty window book during creation.
   ## On a creation failure, removes the new files and empty folders it made and names
   ## any it could not remove in the error. It holds any lock it took through cleanup
   ## and only removes a lock file it made.

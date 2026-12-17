@@ -32,6 +32,8 @@ At level `write`, New returns `status=asked` and an ask ID when it needs the use
 approval. If the user already allowed New in that parent folder for this run, the command
 returns the ordinary result. Once creation succeeds, the program restarts in the new project.
 New project locks the destination and checks that it is empty before writing the project.
+It saves the current window arrangement, when available, to the new project's `layout.nif`
+with an empty window book.
 If creation fails, viewSEG removes the files and empty folders it just made while keeping
 any lock it acquired. The error in Messages names any files or folders that could not be
 removed.

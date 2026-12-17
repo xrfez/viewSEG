@@ -880,9 +880,11 @@ is made, on a job, and then viewSEG starts again in it, as for Open project belo
 open and the survey loaded now are not taken along (import the survey again in the new
 project). A data folder selected twice is kept once, with its first spelling. If New is
 refused, one sentence says why and the current project stays open.
+New writes the current docking, floating windows, sizes and visibility to the new project's
+`layout.nif` when an arrangement is available. The new project starts with an empty window
+book. Automatic creation of the default project skips the layout file.
 New checks the folder first (it must be empty apart from the lock and file manager files,
-and hold no project), then takes the destination lock, checks again, and writes the project
-document and vendor notes.
+and hold no project), then takes the destination lock, checks again, and writes the project files.
 If creation fails, viewSEG removes the files and empty folders it just made. A folder that
 was already there and its contents are preserved.
 It holds the lock through cleanup. On Windows the exclusive handle prevents safe removal of

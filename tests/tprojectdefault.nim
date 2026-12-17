@@ -47,6 +47,7 @@
 ## With the old removal handler, the open ended before the jobs inbox was drained.
 ## Without rollback after lock refusal, starting in a new default leaves its folder behind.
 ## Dropping rollback's leftover paths from the creation error hides the default's document.
+## Removing the empty-arrangement check made the default write a layout at creation.
 ##
 ## Quick; headless.
 
@@ -181,11 +182,13 @@ proc main*() =
     block firstStartMakesIt:
       var st = start(config)
       doAssert st.defaultProjectDir == home, st.defaultProjectDir
+      st.apply Command(kind: ckLayout, arrangement: "[Window][Seismic]\n")
       st.openDefaultProject()
       doAssert st.settled(st.inProject), "the default project was not made"
       doAssert st.project.dir == home, st.project.dir
       doAssert st.project.doc.name == DefaultProjectName, st.project.doc.name
       doAssert fileExists(home / ProjectFileName)
+      doAssert not fileExists(home / ProjectLayoutName), "the default wrote a layout at creation"
       doAssert st.said("Made the project default") == 1
       doAssert st.settings.lastProject.len == 0, st.settings.lastProject
       doAssert home notin st.settings.recentProjects, "the default became recent"

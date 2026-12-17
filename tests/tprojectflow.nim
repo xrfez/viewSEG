@@ -31,6 +31,8 @@
 ##
 ## Creating those old folders made "New created old project folders" fail; checked by
 ## adding "survey" back to the folders New makes (projectjobs.nim makeProject).
+## Without seeding the layout in makeProject, the new folder had no layout.nif.
+## Leaving the new layout off the rollback list left it after the vendor note failed.
 ## Seen to fail: with New project taking `kept.displayPresets`, "New project did not take the
 ## presets in effect"; with `followProject` not called after the drained inbox,
 ## "the file was not matched to the project's survey".
@@ -90,7 +92,7 @@ import std/[algorithm, atomics, importutils, locks, monotimes, options, os, sequ
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
-import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif]
+import viewSEG/core/[agentlevels, filesystem, jobs, layouts, project, projectnif]
 import viewSEG/core/state {.all.}
 from viewSEG/core/app/surveystate import askedHeld, tookHeld
 from viewSEG/core/records/storeprotocol import RequestId
@@ -416,6 +418,56 @@ proc checkConcurrentNew(root: string) =
   doAssert fileExists(doc) and readFile(doc) == winner, "the refused New changed the winner's document"
   doAssert uiCalls().len == 0, $uiCalls()
 
+proc checkNewLayout(root: string; origin: CommandOrigin) =
+  let config = root / "layout-config"
+  var st = start(config)
+  defer: discard st.shutdown()
+  st.keepDefaultProjectIn(config)
+  st.openDefaultProject()
+  doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+  st.relaunchOnProjectChange(true)
+  st.useLiveAgentLevel(alWrite)
+  let arrangement = "[Window][Seismic]\nPos=120,200\nSize=640,480\nCollapsed=0\n\n" &
+    "[viewSEG][Windows]\nHidden=map\n"
+  st.apply Command(kind: ckLayout, arrangement: arrangement)
+  st.apply Command(kind: ckWindows, window: widOutput,
+    windowPatch: WindowPatch(output: OutputPatch(filter: some("shot 12"))))
+  st.flushFiles()
+  let current = loadLayoutFile(st.project.dir / ProjectLayoutName)
+  doAssert current.found and current.layout.windows != WindowBook(), "the old book is empty"
+
+  install()
+  defer:
+    setFsHook(nil)
+    setIoHook(nil)
+  block failedCreation:
+    let dir = root / "Layout rolled back"
+    createDir(dir)
+    let layout = dir / ProjectLayoutName
+    let note = dir / VendorFolderName / VendorReadmeName
+    fault(note, fkHang, {foOpen})
+    defer: release(note)
+    st.apply Command(kind: ckNewProject, projectPath: dir, origin: origin)
+    doAssert st.settle(hung() == 1), "New did not reach the vendor note"
+    doAssert fileExists(layout), "New did not write layout.nif before the vendor note"
+    fault(note, fkFail, {foOpen})
+    doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert not st.relaunchWanted, "failed New requested a restart"
+    doAssert not fileExists(layout), "New left layout.nif after rollback"
+
+  block successfulCreation:
+    let dir = root / $origin
+    st.apply Command(kind: ckNewProject, projectPath: dir, origin: origin)
+    doAssert st.settle(st.relaunchWanted and st.relaunchProject == dir),
+      "New did not request a restart for " & $origin
+    let path = dir / ProjectLayoutName
+    doAssert fileExists(path), "New did not write layout.nif for " & $origin
+    var problems: seq[string] = @[]
+    let made = readLayout(readFile(path), ProjectLayoutName, problems)
+    doAssert problems.len == 0 and made.imgui == arrangement,
+      "New did not write the arrangement for " & $origin
+    doAssert made.windows == WindowBook(), "New copied the window book for " & $origin
+
 proc checkRefusedNew(root: string) =
   let config = root / "new-config"
   var st = start(config)
@@ -663,6 +715,8 @@ proc main*() =
 
   withFixtures fx:
     checkConcurrentNew(canonical(fx.dir))
+    for origin in [coWindow, coAgent]:
+      checkNewLayout(canonical(fx.dir / $origin), origin)
     checkRefusedNew(canonical(fx.dir))
     checkOpenBeforeRestart(fx)
     let field = fx.dir / "field"
