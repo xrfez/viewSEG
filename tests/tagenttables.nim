@@ -87,6 +87,9 @@
 ##
 ## Without registration of `projectDatabases`, its named state read is refused.
 ## Without its part selection check, a request for `project` includes the list.
+## With the "Reading...", "could not be read", "No project database" or `NotReadText` words
+## of `listStatus`/`readStatus` removed, projectDatabaseStatus (or projectDatabasesPart) fails;
+## with `why` and `fromRecent` left out of the rows, projectDatabaseWords fails.
 ## With the shared `dpThis` wording edited, the open database's state words changed.
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
@@ -101,6 +104,7 @@ from viewSEG/core/coordreport import FlaggedStationRange
 from viewSEG/core/leapfile import installLeap, pathLine
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
+import viewSEG/core/filesystem
 import viewSEG/core/[agentlevel, tracerules]
 from viewSEG/core/properties import bytesText
 from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime
@@ -519,6 +523,10 @@ proc flaggedShotRow() =
       if expected[i].len > 0: saw = true
     doAssert saw, "no flagged row: " & $st.shotTableState.problems.items
 
+proc refuseList(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foList and path.endsWith("projects"):
+    raise newException(OSError, "the folder went away")
+
 proc main*() =
   const ProjectDatabases = """{"parts":["projectDatabases"]}"""
   block projectDatabasesPart:
@@ -528,6 +536,7 @@ proc main*() =
     doAssert not named.isError, "the named projectDatabases part was refused"
     let part = named.body["projectDatabases"]
     doAssert part["databases"] == newJArray()
+    doAssert part["status"].getStr == NotReadText, "a list never read did not say so"
     doAssert not st.projectDbs.listed and not st.projectDbs.listing,
       "reading state started a listing"
     doAssert st.stateReport(Frontend(), "{}").body["projectDatabases"] == part
@@ -554,10 +563,34 @@ proc main*() =
       let db = st.projectDbs.dbs[0]
       doAssert rows[0] == %*{"name": "field", "path": st.project.dir,
         "lastOpened": openedText(db.lastOpened), "size": bytesText(db.size),
-            "state": "this project"}
+        "state": "this project", "why": "", "fromRecent": false}
       doAssert rows[1] == %*{"name": unnamed, "path": "", "lastOpened": "", "size": "0 bytes",
-        "state": "unnamed"}, "the unnamed database differs from the window"
+        "state": "unnamed", "why": st.projectDbs.dbs[1].why, "fromRecent": false},
+        "the unnamed database differs from the window"
+      doAssert st.stateReport(Frontend(), ProjectDatabases).body["projectDatabases"]["status"]
+        .getStr == "", "a list with rows has a status"
       doAssert st.projectDbs.dbsRevision == revision, "reading state changed the listing"
+
+  block projectDatabaseStatus:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      proc status(st: var AppState): string =
+        st.stateReport(Frontend(), ProjectDatabases).body["projectDatabases"]["status"].getStr
+      st.rememberFilesIn(fx.dir / "config")
+      st.listProjectDbs()
+      doAssert st.projectDbs.listing
+      doAssert st.status == "Reading...", st.status
+      doAssert st.settle(st.projectDbs.listed and not st.projectDbs.listing), "no list came"
+      doAssert st.projectDbs.dbs.len == 0
+      doAssert st.status == "No project database on this computer.", st.status
+      createDir(fx.dir / "config" / "records" / "projects")
+      setFsHook(refuseList)
+      defer: setFsHook(nil)
+      st.listProjectDbs()
+      doAssert st.settle(st.projectDbs.listWhy.len > 0 and not st.projectDbs.listing),
+        "the unreadable list gave no reason"
+      doAssert st.status == "The list could not be read: " & st.projectDbs.listWhy, st.status
 
   block leapSecondsPart:
     let previous = currentLeapTable()

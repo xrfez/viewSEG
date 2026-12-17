@@ -7,7 +7,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   mapunits, optiondocs, properties, reportdocs, shortcuts, state, traceorder, tracerules, treatas,
   units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
-from ../core/app/projectdbs import dbs, openedText, shownName
+from ../core/app/projectdbs import dbs, openedText, readStatus, shownName
 from ../core/leapfile import dateText, pathLine
 from ../core/qclimits import LimitsKeepCounts
 from ../core/records/jobcountread import MaxCountPage, crAll
@@ -59,7 +59,7 @@ const
       about: "The open project, its data folders and survey, and the grid folders."),
     StatePart(name: "projectDatabases",
       about: "The last list from Project databases: name, project folder, last opened, " &
-        "size with side files, and state."),
+        "size with side files, state and why unreachable, and the list's status."),
     StatePart(name: "properties",
       about: "The properties of the file the Seismic window shows."),
     StatePart(name: "compare",
@@ -1238,10 +1238,10 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "projectDatabases" in wanted:
     var databases = newJArray()
     for d in state.projectDbs.dbs:
-      databases.add %*{"name": d.shownName, "path": d.folder, "lastOpened": openedText(
-          d.lastOpened),
-        "size": bytesText(d.size), "state": $d.place}
-    r["projectDatabases"] = %*{"databases": databases}
+      databases.add %*{"name": d.shownName, "path": d.folder,
+        "lastOpened": openedText(d.lastOpened), "size": bytesText(d.size),
+        "state": $d.place, "why": d.why, "fromRecent": d.fromRecent}
+    r["projectDatabases"] = %*{"status": state.projectDbs.readStatus, "databases": databases}
   if "generate" in wanted: r["generate"] = fe.generateJson
   if "references" in wanted: r["references"] = state.referencesJson(fe)
   if "compare" in wanted: r["compare"] = state.compareJson(fe)

@@ -152,11 +152,9 @@ proc drawProjectDbs*(ui: var ProjectDbsUi; title: string; st: AppState;
     igTextWrapped("%s", ("This computer's project databases. Deleting one removes that " &
       "copy and its side files. The project folder is not touched.").cstring)
     marks.mark("projectdbs.about")
-    if page.listWhy.len > 0:
-      igTextWrapped("%s", ("The list could not be read: " & page.listWhy).cstring)
-    elif page.listing: igTextDisabled("Reading...")
-    elif page.listed and page.dbs.len == 0:
-      igTextDisabled("No project database on this computer.")
+    let status = page.listStatus
+    if page.listWhy.len > 0: igTextWrapped("%s", status.cstring)
+    elif status.len > 0: igTextDisabled(status.cstring)
     let footer = igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y
     const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_BordersInnerV.cint or
       ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_Resizable.cint or

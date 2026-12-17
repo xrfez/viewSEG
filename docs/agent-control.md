@@ -214,7 +214,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `displayPresets` | no | The named display presets. |  |
 | `plots` | no | The analysis windows (New plot), with their settings and numbers. | `limit` |
 | `project` | no | The open project, its data folders and survey, and the grid folders. |  |
-| `projectDatabases` | no | The last list from Project databases: name, project folder, last opened, size with side files, and state. |  |
+| `projectDatabases` | no | The last list from Project databases: name, project folder, last opened, size with side files, state and why unreachable, and the list's status. |  |
 | `properties` | no | The properties of the file the Seismic window shows. |  |
 | `compare` | no | The compare window: slots A and B, the correlation table and the Explain texts. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
@@ -239,10 +239,15 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 
 - `projectDatabases`: The last list from Project > Database > Project databases, in database
   key order. Each entry in `databases` gives the displayed `name`, project folder `path`,
-  local `lastOpened` time, `size` of the database and its side files, and `state`.
+  local `lastOpened` time, `size` of the database and its side files, `state`, `why` (the
+  window's tip for a database it could not read; empty otherwise) and `fromRecent` (true when
+  the name is that of a recent project).
   A row without a recorded name or a matching recent project shows the database key as its
-  name. Unknown folders and times are empty strings. The list is empty until it has been read
-  in the window. Reading this part uses the cached list from the current session.
+  name. Unknown folders and times are empty strings. `status` says in the window's words
+  whether the list is being read ("Reading..."), could not be read ("The list could not be
+  read: ..."), is empty ("No project database on this computer."), or was never read
+  ("Not read yet..."); it is empty when the list has rows. Reading this part never starts a
+  listing: it gives the window's last list for this session.
 
 - `leapSeconds`: The table in Tools > Leap seconds. `path` is the `leapseconds.nif` path shown
   in the window, or “Not saved: there is no settings folder.” `knownCompleteThrough` is

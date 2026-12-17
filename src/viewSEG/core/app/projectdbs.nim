@@ -9,7 +9,8 @@
 ## database may be the one), while the list is being read (the listing has databases open
 ## read-only) and while another deletion runs; the store's own check refuses any database the
 ## program has open. Its outcome is said in Messages, and the window reads the list again.
-## The state read shares the window's list. Deletion requires the user's click and confirmation.
+## The state read shares the window's list. An agent cannot delete one: nothing is deleted
+## without the user's click and the question.
 
 import std/[os, strutils, times]
 import ../[inbox, jobs, log]
@@ -56,6 +57,22 @@ func listed*(p: ProjectDbs): bool {.inline.} =
 func listing*(p: ProjectDbs): bool {.inline.} =
   ## Whether a listing is under way.
   p.listing != NoJob
+
+const NotReadText* = "Not read yet: the Project databases window has not listed them."
+  ## What the state read says while no listing has been asked for or has come.
+
+func listStatus*(p: ProjectDbs): string =
+  ## The window's words on the list: why it could not be read, that it is being read, or that
+  ## no database exists. "" when the list has rows or none was asked for yet.
+  if p.listWhy.len > 0: "The list could not be read: " & p.listWhy
+  elif p.listing != NoJob: "Reading..."
+  elif p.listed and p.dbs.len == 0: "No project database on this computer."
+  else: ""
+
+func readStatus*(p: ProjectDbs): string =
+  ## `listStatus` for the state read: while no listing was asked for or has come, it says so
+  ## (`NotReadText`) instead of being empty.
+  if p.listed or p.listing != NoJob or p.listWhy.len > 0: p.listStatus else: NotReadText
 
 func removing*(p: ProjectDbs): bool {.inline.} =
   ## Whether a deletion is under way.
