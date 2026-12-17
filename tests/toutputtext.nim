@@ -12,8 +12,10 @@
 ## and 9 did not say `5-9`.
 ## Without the provenance tokens, {edits} was rejected as an unknown token.
 ## Without either empty-value fallback, the template's line ended at its label.
+## Without the card limit, survey provenance changed bytes outside card 38.
+## Without the open failure, a missing part did not raise IOError.
 
-import std/[assertions, strutils]
+import std/[assertions, os, strutils, tempfiles]
 import parseSEG
 import viewSEG/core/[outputnames, outputtext]
 from viewSEG/core/versions import ViewSEGVersion
@@ -231,6 +233,24 @@ proc main*() =
       "Line 1 column 4 holds a character the header cannot hold."
     doAssert renderProblem(OutputText(name: "a", encoding: teAscii, lines: @["{stem}"]), v) ==
       "Line 1 column 4 holds a character ASCII cannot hold."
+
+  block surveyPositionCard:
+    let dir = createTempDir("viewseg-position-card-", "")
+    defer: removeDir(dir)
+    let part = dir / "survey.part"
+    doAssertRaises IOError:
+      writeSurveyPositionsCard(part, teAscii, 0, 0, true)
+    let prefix = "tape label"
+    let original = prefix & repeat('A', TextHeaderSize) & "binary header"
+    writeFile(part, original)
+    writeSurveyPositionsCard(part, teAscii, prefix.len, MaxTextLines, false)
+    doAssert readFile(part) == original, "a write with no stored positions changed the text"
+    writeSurveyPositionsCard(part, teAscii, prefix.len, MaxTextLines, true)
+    let start = prefix.len + (MaxTextLines - 1) * MaxTextLine
+    let expected = original[0..<start] &
+      alignLeft("C38 POSITIONS: from the project's survey", MaxTextLine) &
+      original[start + MaxTextLine..^1]
+    doAssert readFile(part) == expected, "the position card changed bytes outside card 38"
 
   echo "toutputtext: ok"
 

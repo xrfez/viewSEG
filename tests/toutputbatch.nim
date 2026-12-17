@@ -44,6 +44,8 @@
 ##
 ## Runs on copies of samples/land/shots.sgy, samples/land/shots.sgd and
 ## samples/vib/vib_uncorrelated.sgd.
+## Without the survey positions card after close, the joined open file failed with
+## "the joined batch lost the survey positions card".
 
 import std/[assertions, atomics, options, os, sequtils, strutils, tables, times]
 when defined(windows):
@@ -833,7 +835,35 @@ proc main*() =
       doAssert not fileExists(dest / "0999.sgy"), "the joined station was used"
       var back = openSeismic(dest / "0103.sgy", keys = true)
       doAssert back.traceKeys(0).srcPoint == 103.0, "the name does not match the bytes"
+      doAssert "POSITIONS: from the project's survey" notin back.textHeader,
+        "the keep-own batch claimed survey positions"
       back.close()
+
+      open.mindex.markJoined(0, {jgSourceStation})
+      var joined = ask
+      joined.destRoot = dir / "named-joined"
+      joined.options.writeSessionPositions = true
+      let joinedRun = runBatch(joined, RecordsAccess(), @[(path: held, file: addr open,
+        edits: FileEdits(), signature: SignatureFacts())])
+      let joinedItem = itemOf(joinedRun.wrote, "joined.sgd")
+      doAssert joinedItem.outcome == boWritten, joinedItem.why
+      var survey = openSeismic(joinedItem.destination, keys = true)
+      defer: survey.close()
+      doAssert survey.traceKeys(0).srcPoint == 999.0
+      doAssert "POSITIONS: from the project's survey" in survey.textHeader,
+        "the joined batch lost the survey positions card"
+
+      for t in 0..<open.len: open.mindex.keys[t].srcPoint = 103.0
+      open.mindex.keys[0].srcLine = 999.0
+      joined.destRoot = dir / "named-line-only"
+      let lineRun = runBatch(joined, RecordsAccess(), @[(path: held, file: addr open,
+        edits: FileEdits(), signature: SignatureFacts())])
+      let lineItem = itemOf(lineRun.wrote, "joined.sgd")
+      doAssert lineItem.outcome == boWritten, lineItem.why
+      var lineOnly = openSeismic(lineItem.destination, keys = false)
+      defer: lineOnly.close()
+      doAssert "POSITIONS: from the project's survey" notin lineOnly.textHeader,
+        "a source line with no slot claimed survey positions"
       open.close()
 
     block signatureFile:

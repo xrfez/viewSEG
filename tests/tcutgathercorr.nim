@@ -23,6 +23,7 @@
 ## the sweep left out (the library's own sentence came back, not the one asserted).
 ## Without the sweep name passed to the default slice header, the one-step SEG-Y
 ## header lost its correlation line with the sweep name and listen length.
+## Without the template check, the correlated slice added survey provenance to a template.
 
 import std/[assertions, math, options, os, sequtils, strutils, sets]
 import parseSEG
@@ -422,6 +423,27 @@ proc main*() =
     doAssert got.st == jsFailed and CorrelatedStartWhy in got.error & got.res.reason,
       got.error & " / " & got.res.reason
     doAssert not fileExists(outDir / "start.sgy")
+
+  block correlated_slice_position_card:
+    # The template uses the default character set so that an extra card in it would be visible.
+    for t in 0..<src.len:
+      src.mindex.keys[t].rcvLine = 1.0
+      src.mindex.keys[t].rcvPoint = 7.0
+    src.mindex.keys[0].rcvX = 123.0
+    src.mindex.keys[0].rcvY = 456.0
+    src.mindex.markJoined(0, {jgReceiverXy})
+    for custom in [false, true]:
+      var o = options(csSegy, true)
+      if custom:
+        o.headerText = some(OutputText(name: "T", encoding: teEbcdic, lines: @["CUSTOM"]))
+      let path = outDir / ("correlated-positions-" & $custom & ".sgy")
+      let got = runCut(jobs, src, recPath, path, shots, o)
+      doAssert got.st == jsDone, got.error & " / " & got.res.reason
+      var made = openSeismic(path, keys = true)
+      defer: made.close()
+      doAssert made.traceKeys(0).rcvX == 123.0, "the correlated slice lost the survey position"
+      doAssert ("POSITIONS: from the project's survey" in made.textHeader) == (not custom),
+        "correlated slice: wrong survey positions card"
 
   echo "tcutgathercorr ok"
 

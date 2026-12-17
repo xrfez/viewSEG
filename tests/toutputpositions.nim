@@ -25,6 +25,8 @@
 ## batch wrote the file's own positions.
 ##
 ## Synthetic files only, from the join fixtures' survey.
+## Without the survey positions card after close, the single joined write failed with
+## "single joined write lost the survey positions card".
 
 import std/[math, options, os, strutils, tempfiles]
 import parseSEG
@@ -197,6 +199,8 @@ proc runCases(fx: Fixtures; outDir: string) =
     let got = runWrite(f, path, dest, OutputOptions(format: ofSegy))
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     var back = openSeismic(dest, keys = true)
+    doAssert "POSITIONS: from the project's survey" in back.textHeader,
+      "single joined write lost the survey positions card"
     doAssert near(back.traceKeys(0).rcvX, rcvX(1)) and near(back.traceKeys(0).rcvY, OriginY),
       "a joined trace kept the source easting " & $back.traceKeys(0).rcvX
     doAssert near(back.traceKeys(1).rcvX, rcvX(2)), "channel 2 was not the survey"
@@ -319,6 +323,8 @@ proc runCases(fx: Fixtures; outDir: string) =
       "the keys path did not say the session positions were written: " & $got.wrote.lines
     doAssert not says(got.wrote.lines, "(2 traces changed)"), $got.wrote.lines
     var back = openSeismic(dest, keys = true)
+    doAssert "POSITIONS: from the project's survey" in back.textHeader,
+      "keys-based write lost the survey positions card"
     doAssert back.len == 1
     doAssert near(back.traceKeys(0).rcvX, 500_000),
       "the tick off did not write the session X " & $back.traceKeys(0).rcvX
@@ -461,6 +467,8 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
   for n in ["a.sgy", "b.sgy"]:
     let dest = outDir / "batch-out" / n
     var back = openSeismic(dest, keys = true)
+    doAssert "POSITIONS: from the project's survey" in back.textHeader,
+      "batch-opened file lost the survey positions card"
     doAssert near(back.traceKeys(0).rcvX, 7000) and near(back.traceKeys(0).rcvY, OriginY),
       "a batch file kept the header easting " & $back.traceKeys(0).rcvX
     doAssert near(back.traceKeys(1).rcvX, rcvX(2)), "channel 2 was not the survey's: " &
@@ -475,6 +483,8 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
   # The file the survey does not cover keeps its own positions, even with the move
   # (the move names a station its traces do not have), and says so.
   var cover = openSeismic(outDir / "batch-out" / "c.sgy", keys = true)
+  doAssert "POSITIONS: from the project's survey" notin cover.textHeader,
+    "uncovered file claimed survey positions"
   doAssert near(cover.traceKeys(0).rcvX, 1), "an uncovered file was changed"
   cover.close()
   doAssert says(got.items[2].lines, BatchSurveyNotCovered), $got.items[2].lines

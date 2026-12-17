@@ -39,14 +39,14 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.23.1: capabilities | names | processSEG 0.14.2: capabilities | names |
+| Status | parseSEG 0.23.1: capabilities | names | processSEG 0.15.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 73 (31 in part) | 256 | 54 (33 in part) | 301 |
-| `internal` | 24 | 72 | 10 | 92 |
-| `planned` | 31 | 213 | 33 | 308 |
+| `built` | 73 (31 in part) | 257 | 54 (33 in part) | 301 |
+| `internal` | 24 | 72 | 10 | 94 |
+| `planned` | 31 | 213 | 33 | 306 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 22 | 340 | 7 | 71 |
-| all | 152 | 889 | 105 | 777 |
+| `not applicable` | 22 | 339 | 7 | 71 |
+| all | 152 | 889 | 105 | 817 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -270,8 +270,8 @@ name, so these are building blocks for code that works on raw headers.
 | Capability | Library calls | Viewer feature | Status |
 |---|---|---|---|
 | SEG-Y binary and trace headers from bytes | `BinaryHeaderSize`, `decodeBinaryHeader`, `encode`, `validate`, `detectByteOrder`, `ByteOrderDetection`, `looksLikeBinaryHeader`, `ByteOrderMarker`, `SegyTraceHeader`, `SegyTraceHeaderExt1`, `TraceHeaderSize`, `traceHeaderFields`, `traceHeaderExt1Fields`, `decodeTraceHeader`, `decodeTraceHeaderExt1`, `initTraceHeaderExt1`, `applyScalar`, `scaleCoordinate`, `scaleElevation`, `scaleTime`, `shotpoint`, `headerBlockName`, `headerNameText`, `LastInEnsemble`, `LastInLine`, `LastInFile`, `LastInSurvey` | The same fields by name in the header tables | not applicable (the viewer reads fields by name) |
-| Cards of a SEG-Y textual header | `card`, `cardPrefix` | Output numbers the provenance cards and carries source text cards where they fit | built |
-| SEG-Y textual header from bytes | `SegyTextHeader`, `TextHeaderSize`, `CardCount`, `CardWidth`, `CardNumber`, `initTextHeader`, `setCard`, `decodeTextHeader`, `detectTextEncoding`, `decodeText`, `encodeText`, `text`, `text=` | The textual header as text (`textHeader`, above) | not applicable (`textHeader` gives the cards; a written file's text is supplied in the writer options) |
+| Cards of a SEG-Y textual header | `card`, `cardPrefix`, `encodeText` | Output numbers and encodes provenance cards and carries source text cards where they fit | built |
+| SEG-Y textual header from bytes | `SegyTextHeader`, `TextHeaderSize`, `CardCount`, `CardWidth`, `CardNumber`, `initTextHeader`, `setCard`, `decodeTextHeader`, `detectTextEncoding`, `decodeText`, `text`, `text=` | The textual header as text (`textHeader`, above) | not applicable (`textHeader` gives the cards; a written file's text is supplied in the writer options) |
 | SEG-D headers from bytes | `SegdStorageUnitLabel`, `decodeLabel`, `isStorageUnitLabel`, `SegdGeneralHeader1`, `SegdGeneralHeader2`, `SegdGeneralHeaderN`, `SegdChannelSetDescriptor`, `SegdTraceHeader`, `SegdTraceHeaderExt1`, `SegdTrailerBlock`, `SegdHeaderBlock`, `SegdBlock`, `segdGeneralHeader1Fields`, `segdGeneralHeader2Fields`, `segdGeneralHeaderNFields`, `segdChannelSetDescriptorFields`, `segdTraceHeaderFields`, `segdTraceHeaderExt1Fields`, `segdTrailerBlockFields`, `SegdBlockSize`, `SegdTraceHeaderSize`, `decodeBlock`, `encoded`, `invalidBcdFields`, `asciiText`, `baseScanIntervalMs`, `recordLengthMs`, `sampleIntervalMs`, `channelSetNumber`, `endTimeMs`, `mpFactor`, `receiverLine`, `receiverPoint`, `isFixedRecord`, `bytesPerScan`, `scansPerBlock` | The same fields by name in the header tables | not applicable (the viewer reads fields by name) |
 | SEG-D Rev 3 blocks from bytes | `SegdGeneralHeader2Rev3`, `SegdGeneralHeader3`, `SegdChannelSetDescriptorRev3`, `SegdTraceHeaderExt1Rev3`, `SegdPositionBlock`, `SegdAdditionalSourceInfo`, `SegdSensorCalibration`, `SegdTimestampHeader`, `SegdTrailerDescription`, `SegdRev3Block`, `segdGeneralHeader2Rev3Fields`, `segdGeneralHeader3Fields`, `segdChannelSetDescriptorRev3Fields`, `segdTraceHeaderExt1Rev3Fields`, `segdPositionBlockFields`, `BlockTypeGeneralHeader2`, `BlockTypeGeneralHeader3`, `BlockTypeChannelSet1`, `BlockTypeChannelSet2`, `BlockTypeChannelSet3`, `BlockTypeTraceHeaderExt1`, `BlockTypePosition1`, `BlockTypePosition2`, `BlockTypePosition3`, `BlockTypeCrs`, `BlockTypeTrailerDescription`, `blockTypeName`, `isDefinedBlock`, `isUserBlock`, `findBlock`, `blocks`, `blockText`, `descriptionText`, `traceNumber`, `traceBytes`, `recordLengthUs`, `crsFormat`, `depth`, `unixToTimestamp`, `GpsEpochUnix` | The same fields by name in the header tables | not applicable (the viewer reads fields by name); internal (a slice carried into SEG-D finds a trace's Timestamp, Source Description and Position blocks by their type) |
 | A vibrator's source description in a SEG-D Rev 3 record | `SegdSourceDescription` (`vibratorType`, `phaseControl`, `phaseAngle`) | Vibroseis QC: each record's vibrator type, phase control and phase angle beside the vibrator plots | to plan (priority 4) |

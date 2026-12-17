@@ -214,7 +214,7 @@ type
     headerText*: Option[OutputText]
       ## For SEG-Y output. Set to render the project's chosen template for the file.
       ## None uses the default header with the source, applied trace edits,
-      ## correlation reference and version.
+      ## correlation reference, version and provenance for any survey positions stored.
     headerBinary*: Option[OutputBinary]
       ## Set: the fields of this set are written into a SEG-Y file's binary
       ## file header, and nothing else of it changes. None: the header
@@ -778,6 +778,28 @@ func escapedText(s: string): string =
     if c in {' ' .. '~'}: result.add c
     else: result.add "\\x" & toHex(ord(c), 2)
 
+proc segyKeysPositionsStored(file: SeismicFile; source: string; edits: FileEdits;
+    opts: OutputOptions): bool =
+  # The standard keys writer stores source point, but has no slot for the other
+  # source station fields or any receiver station fields.
+  var own: SeismicFile
+  defer: own.close()
+  for t, groups in file.index.joinedTraces:
+    if groups != {} and not (opts.dropKilled and edits.has(teKilled, t)):
+      let k = file.traceKeys(t)
+      if segyReceiverPositionsStored(k, groups) or
+          (jgSourceXy in groups and k.hasSourceXY) or
+          (jgSourceZ in groups and abs(k.srcZ) < Inf) or
+          (jgDerived in groups and (abs(k.offset) < Inf or
+            (opts.revision != orSegy0 and (abs(k.cmpX) < Inf or abs(k.cmpY) < Inf)))):
+        return true
+      if jgSourceStation in groups and abs(k.srcPoint) < Inf:
+        if not own.isOpen: own = openHeaderKeys(file, source)
+        var raw: array[1, TraceKeys]
+        own.traceKeysInto([t], raw)
+        if k.srcPoint != raw[0].srcPoint: return true
+  result = false
+
 proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): seq[string] =
   const lines = OutputText(lines: @["SOURCE: {file}", "EDITS: {edits}",
     "REFERENCE: {reference}", "WRITTEN BY viewSEG {version}"])
@@ -804,7 +826,8 @@ proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): se
       var original = text.card(n)
       for c in original.mitems:
         if c notin allowed: c = ' '
-      if not original.isEmptyOrWhitespace and original.strip != cardPrefix(n).strip:
+      if original[4..^1].strip != SurveyPositionsText and
+          not original.isEmptyOrWhitespace and original.strip != cardPrefix(n).strip:
         result.add original
 
 proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
@@ -1563,6 +1586,12 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           for d in log: addGap(gaps, $d)
           let sentence = positionSentence(writtenPositions(file[], edits, opts.dropKilled), gaps)
           if sentence.len > 0: lines.add sentence
+          if not segdOut and not usingTemplate:
+            let stored =
+              if like: sentence.len > 0 and sentence != PositionsUnstored
+              else: segyKeysPositionsStored(file[], source, edits, opts)
+            let textOffset = if like: file[].index.segy.tapeLabel.len else: 0
+            writeSurveyPositionsCard(part, defaultEncoding, textOffset, defaultCards.len, stored)
         if opts.applyProcessing: lines.add processingSentence(opts.processing)
         if ownIgnored > 0:
           lines.add(if ownIgnored == 1: "1 trace has a filter of its own that is not applied: " &

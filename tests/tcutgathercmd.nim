@@ -13,11 +13,13 @@
 ## while the shot table holds no shot left out (`cutProblem`), the command read the
 ## missing table and the test crashed (SIGSEGV in `cutGatherCmd`). With the
 ## slice using Output's unused-template sentence, a failed template said the
-## viewSEG default text header was written.
+## viewSEG default text header was written. Without writing the survey positions
+## card after close, "joined-slice: wrong survey positions card".
 
-import std/[options, os, sequtils, sets, strutils]
+import std/[assertions, options, os, sequtils, sets, strutils]
 import parseSEG
-import viewSEG/core/[cutgather, jobs, outputtext, recordingkind, shotlog]
+import parseSEG/model/traceindex
+import viewSEG/core/[cutgather, jobs, outputtext, recordingkind, session, shotlog]
 import viewSEG/core/state {.all.}
 import utils/waiting
 
@@ -174,6 +176,43 @@ proc main*() =
       "the refusal of a name in use was not said: " & st.cutOutcome
     doAssert st.cutWritten.len == 0
     discard st.shutdown()
+
+  block slice_position_card:
+    var st = start(dir)
+    defer: discard st.shutdown()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: rec)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
+    doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
+    var segy = opts
+    segy.standard = csSegy
+
+    proc checkSlice(positions: bool; name: string) =
+      let dest = dir / "out" / (name & ".sgy")
+      st.apply Command(kind: ckCutGather, cutOptions: segy, cutDest: dest)
+      doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0)
+      doAssert fileExists(dest), st.cutOutcome
+      var result = openSeismic(dest, keys = true)
+      defer: result.close()
+      if positions: doAssert result.traceKeys(0).rcvX == 123.0
+      doAssert ("POSITIONS: from the project's survey" in result.textHeader) == positions,
+        name & ": wrong survey positions card"
+
+    let file = st.sessions[0].filePtr
+    file[].ensureKeys()
+    # Keep the receiver identities fixed while their coordinates change.
+    for t in 0..<file[].len:
+      file[].mindex.keys[t].rcvLine = 1.0
+      file[].mindex.keys[t].rcvPoint = 7.0
+    checkSlice(false, "unjoined-slice")
+    file[].mindex.keys[2].rcvX = 123.0
+    file[].mindex.keys[2].rcvY = 456.0
+    file[].mindex.markJoined(2, {jgReceiverXy})
+    checkSlice(false, "later-segment-only")
+    file[].mindex.keys[0].rcvX = 123.0
+    file[].mindex.keys[0].rcvY = 456.0
+    file[].mindex.markJoined(0, {jgReceiverXy})
+    checkSlice(true, "joined-slice")
 
   block refused_when_not_continuous:
     # a shot gather (four receivers, one trace each) and a time-sliced receiver

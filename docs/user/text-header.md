@@ -11,6 +11,10 @@ that span several cards continue on the next card. The generated text uses ASCII
 for bytes outside the printable range. A field that needs more than eight cards ends in
 an ellipsis.
 
+When an Output write or a slice stores a position from a survey join or a station move
+in a trace header, the default header adds `POSITIONS: from the project's survey`.
+Keeping the file's own positions leaves this card out. A template uses its own cards.
+
 The right pane of the Output window has a **Text header** row, shown while **Format** is
 SEG-Y. Its drop-down lists the templates of the project and **viewSEG default**, the
 choice when no template is in use. The result lines of a

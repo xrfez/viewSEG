@@ -27,6 +27,9 @@
 ## With a refused template reported the header it would have had, it did not
 ## say the viewSEG default text header was written.
 ##
+## Without writing the survey positions card after close, the joined ASCII output failed
+## with "joined: wrong survey positions card".
+##
 ## Runs on a copy of samples/land/shots.sgy and samples/land/shots.sgd and on
 ## small files written here.
 
@@ -514,6 +517,59 @@ proc main*() =
       doAssert l != "Text header: template 'Survey'.", "said it was used"
     doAssert said, $r.lines
     doAssert readFile(dest) == readFile(plain), "the header is not the one with no template"
+
+  block defaultPositionCard:
+    let source = inDir / "position-card.sgy"
+    writeSmall(source, teAscii, [5.0, 6.0])
+    var file = openSeismic(source, keys = true)
+    defer: file.close()
+    let jobs = initJobs()
+    proc checkPositions(name: string; opts: OutputOptions; edits = FileEdits();
+        expected = false) =
+      let dest = dir / (name & ".sgy")
+      let sink = OutputSink()
+      let id = jobs.submit(outputSpec(source, dest),
+        outputWork(addr file, source, dest, opts, edits, @[source], addr sink[]))
+      doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled})
+      doAssert jobs.state(id) == jsDone, jobs.info(id).get.error & sink.result.reason
+      let cards = cardsOf(dest)
+      doAssert cards.anyIt("POSITIONS: from the project's survey" in it) == expected,
+        name & ": wrong survey positions card"
+      if expected:
+        for i, card in cards:
+          if "POSITIONS:" in card:
+            doAssert card == padded(cardPrefix(i + 1) & "POSITIONS: from the project's survey"),
+              card
+
+    let plain = OutputOptions(format: ofSegy)
+    checkPositions("unjoined", plain)
+    file.mindex.keys[0].rcvX = 123.0
+    file.mindex.keys[0].rcvY = 456.0
+    file.mindex.markJoined(0, {jgReceiverXy})
+    checkPositions("joined", plain, expected = true)
+    let rewritten = base / "rewritten.sgy"
+    doAssert runOne(dir / "joined.sgy", rewritten, plain).ok
+    doAssert cardsOf(rewritten).allIt("POSITIONS:" notin it),
+      "a copied source card claimed positions for a new write"
+    var correlated = plain
+    correlated.correlation = some(OutputCorrelation(reference: @[1.0'f32, 2.0'f32],
+      referenceDtMs: 2.0))
+    checkPositions("joined-correlated", correlated, expected = true)
+    var own = plain
+    own.writeSessionPositions = false
+    checkPositions("keep-own", own)
+    var templated = plain
+    templated.headerText = tpl(teAscii, "C 1 CUSTOM HEADER")
+    checkPositions("custom", templated)
+    templated.headerText = tpl(teAscii, "C 1 {vendor:missing}")
+    checkPositions("template-fallback", templated, expected = true)
+    var edits: FileEdits
+    discard edits.change(teKilled, [0], true)
+    var dropped = plain
+    dropped.dropKilled = true
+    checkPositions("joined-trace-dropped", dropped, edits)
+    file.mindex.keys[0].rcvX = 1e16
+    checkPositions("joined-position-does-not-fit", plain)
 
   block ownPositionsKept:
     # A join changed the keys; with the session's positions off the headers

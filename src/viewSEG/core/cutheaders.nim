@@ -5,10 +5,11 @@
 ## about itself follow the template's last non-empty line, in cards the template leaves
 ## free.
 
-import std/[math, os, strutils, times]
+import std/[algorithm, math, os, strutils, tables, times]
 import parseSEG
+from processSEG/core/types import len, isLive, liveSamples, sampleTimeMs, keys
 import processSEG/continuous/slice
-import ./[cutfills, outputnames, outputtext]
+import ./[cutfills, outputnames, outputtext, recordingkind]
 
 const LastCard = MaxTextLines ## the last card a template or a note may take
 
@@ -154,3 +155,32 @@ proc openKeysSegy*(part: string; cards: seq[string]; encoding: TextEncoding;
       result.textWhy = e.msg
       result.cards.setLen 0
       attempt()
+
+type FirstSegment = object
+  start: float64
+  samples, row: int
+
+func sliceSurveyPositionsStored*(file: SeismicFile; recording: RecordingPlan; plan: SlicePlan;
+    times: seq[float64]): bool =
+  ## Whether a SEG-Y slice stores a joined or moved receiver position. Source geometry comes
+  ## from the shot log. Each receiver takes its keys from its earliest usable segment,
+  ## even when its samples come from a later segment.
+  let marks = file.index.joinedTraces
+  if marks.len == 0: return false
+  var first = initTable[int, FirstSegment]()
+  let meta = recording.meta
+  for row in 0..<meta.len:
+    let samples = meta.liveSamples(row, high(int))
+    if meta.isLive(row) and samples > 0 and plan.untimed.binarySearch(row) < 0 and
+        plan.otherInterval.binarySearch(row) < 0:
+      let start = times[row] + meta.sampleTimeMs(row, 0) / 1000
+      let receiver = recording.receivers[row]
+      let old = first.getOrDefault(receiver, FirstSegment(start: Inf))
+      # Match the slice planner's order for segments of one receiver. Equal
+      # starts and lengths keep the earlier row.
+      if (start, samples) < (old.start, old.samples):
+        first[receiver] = FirstSegment(start: start, samples: samples, row: row)
+  for segment in first.values:
+    if segyReceiverPositionsStored(meta.keys(segment.row), file.index.joinedGroups(segment.row)):
+      return true
+  result = false

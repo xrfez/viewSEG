@@ -15,7 +15,7 @@
 
 import std/[math, options, os, strutils, times, unicode]
 import parseSEG
-import outputnames
+import filesystem, outputnames
 from versions import ViewSEGVersion
 from panels import usableLineName
 
@@ -383,3 +383,31 @@ func chosenText*(texts: openArray[OutputText]; name: string): Option[OutputText]
   if name.len > 0:
     for t in texts:
       if t.name == name: return some(t)
+
+const SurveyPositionsText* = "POSITIONS: from the project's survey"
+  ## The generated card's text, after its card number.
+
+func segyReceiverPositionsStored*(keys: TraceKeys; groups: set[JoinGroup]): bool =
+  ## Whether changed receiver geometry has a value in SEG-Y headers built from keys.
+  (jgReceiverXy in groups and keys.hasReceiverXY) or
+    (jgReceiverZ in groups and abs(keys.rcvZ) < Inf)
+
+proc writeSurveyPositionsCard*(part: string; encoding: TextEncoding; textOffset, cardsUsed: int;
+    positionsStored: bool) =
+  ## Adds a numbered card to the default header of a completed SEG-Y part file when at least
+  ## one survey or moved position was stored. The last source card gives up its space if all
+  ## 38 cards are occupied. Raises IOError if the card cannot be written.
+  if not positionsStored: return
+  let card = min(cardsUsed + 1, MaxTextLines)
+  let bytes = encodeText(strutils.alignLeft(cardPrefix(card) & SurveyPositionsText, MaxTextLine),
+    encoding)
+  var file: File
+  if not fs.open(file, part, fmReadWriteExisting):
+    raise newException(IOError, "The output text header could not be opened.")
+  try:
+    file.setFilePos(int64(textOffset + (card - 1) * MaxTextLine))
+    if fs.writeBuffer(file, part, addr bytes[0], bytes.len) != bytes.len:
+      raise newException(IOError, "The output text header card was not written whole.")
+    fs.flushChecked(file, part)
+  finally:
+    close(file)

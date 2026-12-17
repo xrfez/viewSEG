@@ -804,7 +804,9 @@ or that they could not be written. Tick it to write the file's own positions fro
 header keys; the notes say so. A file the batch opens itself
 takes the project's survey join and station moves, for its own traces, as an open file
 does, and the notes say so; a file the survey does not cover is written with its own
-positions, and the notes say that.
+positions, and the notes say that. The [default SEG-Y text header](text-header.md) adds
+`POSITIONS: from the project's survey` when at least one joined or moved position reaches a
+trace header.
 The project's trace rules (a receiver's component killed, reversed, filtered or excluded
 from a record on or in all records) are written as the plot shows them, matched on the stations the survey
 join gives even when the file's own positions are written. While rules the boxes write are

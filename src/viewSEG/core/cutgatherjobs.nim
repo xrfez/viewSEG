@@ -687,8 +687,9 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         abort(sink, dest, part, false, "The first trace of " & source.extractFilename &
           " has no start time, so its traces cannot be placed in time: load a vendor header " &
           "map that reads the start time.", false)
+      let segmentTimes = if endToEnd: endToEndTimes(recording) else: recording.times
       let streams =
-        if endToEnd: initSliceStreams(recording.meta, endToEndTimes(recording), recording.receivers)
+        if endToEnd: initSliceStreams(recording.meta, segmentTimes, recording.receivers)
         else: recording.streams
       let refusal = cutRefusal(facts)
       if refusal.len > 0: abort(sink, dest, part, false, refusal, false)
@@ -696,7 +697,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       let span =
         if endToEnd:
           var placed = recording
-          placed.times = endToEndTimes(recording)
+          placed.times = segmentTimes
           describeRecording(placed, AllStarts)
         else: facts
       let firstUs = int64(round(span.firstTime * 1e6))
@@ -1073,6 +1074,9 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       res.triggerRewritten = startCount.trigger
       res.triggerLeft = startCount.triggerLeft
       let log = w.close()
+      if opts.standard == csSegy and cards.len == 0:
+        writeSurveyPositionsCard(part, teEbcdic, 0, provenance.lines.len,
+          sliceSurveyPositionsStored(file[], recording, plan, segmentTimes))
       res.bytesWritten = try: fs.getFileSize(part) except OSError: expected
       for i, o in plan.overlaps:
         case sliceReport.overlapCheck(i).status
