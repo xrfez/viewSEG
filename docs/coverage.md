@@ -42,10 +42,10 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Status | parseSEG 0.24.0: capabilities | names | processSEG 0.15.0: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 74 (31 in part) | 258 | 57 (33 in part) | 331 |
-| `internal` | 24 | 72 | 10 | 94 |
+| `internal` | 24 | 73 | 10 | 94 |
 | `planned` | 31 | 213 | 36 | 316 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 22 | 339 | 7 | 71 |
+| `not applicable` | 22 | 338 | 7 | 71 |
 | all | 153 | 890 | 111 | 817 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
