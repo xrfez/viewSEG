@@ -92,12 +92,17 @@
 ## with `why` and `fromRecent` left out of the rows, projectDatabaseWords fails.
 ## With the shared `dpThis` wording edited, the open database's state words changed.
 
+##
+## Reopen, seen to fail when the named part was absent or included in the overview.
+## Removing the no-file return indexed an empty session list. Removing the receiver-gather
+## return failed "the option read offers to reopen a receiver gather".
+
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils]
 import parseSEG
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
-  pickstrip, state,
+  pickstrip, session, state,
   viewport]
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
@@ -528,6 +533,38 @@ proc refuseList(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
     raise newException(OSError, "the folder went away")
 
 proc main*() =
+  block reopenOptionsNamed:
+    var st = initAppState()
+    defer: st.shutdown()
+    const namedPart = """{"parts":["reopenOptions"]}"""
+    let named = st.stateReport(Frontend(), namedPart)
+    doAssert not named.isError, "the named reopenOptions part was refused"
+    let opts = named.body["reopenOptions"]["options"]
+    const ids = ["standard", "standard.detect", "standard.seg-y", "standard.seg-d",
+      "standard.seg-2", "verify", "twos", "reading", "access.auto", "access.mapped",
+      "access.unmapped", "demux", "reopen", "defaults", "cancel"]
+    doAssert opts.mapIt(it["id"].getStr) == ids.mapIt("reopen." & it),
+      "the seismic controls are listed in draw order"
+    for option in opts:
+      doAssert not option["available"].getBool and option["whyNot"] == %"No file is shown",
+        "an empty Seismic panel has no file to reopen"
+    doAssert not st.stateReport(Frontend(), "{}").body.hasKey("reopenOptions"),
+      "the overview includes Reopen options"
+    withFixtures fx:
+      var shownState = initAppState()
+      defer: shownState.shutdown()
+      let path = fx.surveySegy()
+      shownState.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert shownState.settle(shownState.sessions.len == 1 and shownState.shownFile(
+          shownState.findPanel(MainPanel)) >= 0)
+      let shown = shownState.stateReport(Frontend(), namedPart).body["reopenOptions"]["options"]
+      doAssert shown[1]["value"] == %"on" and shown[1]["available"] == %true
+      let s = shownState.sessions[0]
+      s.asGathered("Receiver gather", @[path], newSeq[int32](s.len))
+      let gathered = shownState.stateReport(Frontend(), namedPart).body["reopenOptions"]["options"]
+      for option in gathered:
+        doAssert not option["available"].getBool and option["whyNot"] == %GatherNoReopen,
+          "the option read offers to reopen a receiver gather"
   const ProjectDatabases = """{"parts":["projectDatabases"]}"""
   block projectDatabasesPart:
     var st = initAppState()
@@ -910,7 +947,8 @@ proc main*() =
       if t["name"].getStr == "state": stateTool = t
       if t["name"].getStr == "screenshot": shot = t
     let parts = stateTool["inputSchema"]["properties"]["parts"]["items"]["enum"]
-    doAssert %"picks" in parts and %"geometry" in parts, "the parts are offered"
+    doAssert %"picks" in parts and %"geometry" in parts and %"reopenOptions" in parts,
+      "the parts are offered"
     for key in ["panel", "offset", "rows", "only"]:
       doAssert stateTool["inputSchema"]["properties"].hasKey(key), key
     doAssert stateTool["inputSchema"]["properties"]["rows"]["maximum"].getInt == MaxRows

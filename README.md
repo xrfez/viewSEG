@@ -109,8 +109,8 @@ back to the main window's screen. See [window frames](docs/windows.md).
 **Agent control.** An AI assistant can operate the program while you watch. It is off by
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or
 Write, with Keep allowing saved Map and Files window options.
-See [agent control](docs/agent-control.md) for the Files options clients can inspect and
-how they reconnect after a restart.
+Clients can inspect the Files and Reopen with options controls and reconnect after a restart.
+See [agent control](docs/agent-control.md).
 
 ## Where it is strong
 

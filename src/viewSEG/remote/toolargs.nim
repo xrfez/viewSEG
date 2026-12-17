@@ -3,7 +3,7 @@
 ## command needs too and the answer that refuses a call.
 
 import std/[json, strutils]
-import ../core/[agentask, agentlevel, explain, firstbreaks, geometry, pickstrip, state]
+import ../core/[agentask, agentlevel, explain, firstbreaks, geometry, optiondocs, pickstrip, state]
 import protocol
 
 const
@@ -47,6 +47,8 @@ type
       ## Whether a plot's drawing area was marked in the last frame.
     generateExplain*: proc (): GenerateExplain {.closure.}
       ## The explanations of Generate's previews, as drawn in the last frame.
+    reopenOptions*: proc (): seq[OptionDoc] {.closure.}
+      ## The Reopen dialog's current rows, including edits while it is open.
     plotAxes*: proc (id: string): PlotAxes {.closure.}
       ## the axes of plot `id` ("new plot 2.plot 3": the window's mark, the plot's index)
     showView*: proc (panel: PanelId; view: Viewport): bool {.closure.}

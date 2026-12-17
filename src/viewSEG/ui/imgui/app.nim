@@ -709,6 +709,7 @@ proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
   result.showMapView = proc (view: MapView): bool =
     ui.map.show(view)
     true
+  result.reopenOptions = proc (): auto = ui.reopen.reopenOptions(ui.core)
   if minimized:
     result.shoot = proc (target: string): Shot =
       Shot(error: "the window is minimized")

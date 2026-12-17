@@ -14,8 +14,13 @@
 ## byte limit") and with the signature checkbox visibility ignored ("Signature files visibility
 ## for none(FileKind) with tick true").
 
+##
+## Reopen, seen to fail with the original literal label and tip for Check every trace header.
+## Removing either the option row's disabled reason or the shared standard check failed
+## "demultiplexed folder availability for SEG-Y".
+
 import std/[assertions, importutils, options, sequtils, sets, strutils]
-import viewSEG/core/[filesdocs, optiondocs, state, traceorder, windowbook]
+import viewSEG/core/[filesdocs, optiondocs, reopendocs, state, traceorder, windowbook]
 import viewSEG/remote/schema
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
@@ -25,6 +30,37 @@ proc offeredKind(change: string): bool =
     if change.startsWith("command \"" & $k & "\""): return true
 
 proc main*() =
+  block reopenDrawsOptionWords:
+    const dialog = staticRead("../src/viewSEG/ui/imgui/reopendialog.nim")
+    for o in ["roVerify", "roTwos", "roSwap", "roFirstFrame", "roDemux", "roReopen",
+        "roDefaults", "roCancel", "roDecode", "roSignatureDefaults", "interval", "all", "o"]:
+      let row = "reopenWords(" & o & ")"
+      doAssert row & ".label" in dialog and "tip(" & row & ".explain)" in dialog,
+        "Reopen must draw the " & o & " label and tip from its option row"
+    for o in ["roStandard", "roReading", "roSignatureCancel"]:
+      doAssert "reopenWords(" & o & ").label" in dialog, o
+    doAssert reopenWords(roVerify).label == "Check every trace header"
+    doAssert reopenWords(roVerify).explain ==
+      "Read every trace header at the open and report those that disagree with the " &
+      "binary header. A fixed-length SEG-Y file is otherwise indexed from its size and 64 " &
+      "of its headers. Slower on a large file"
+    doAssert reopenWords(roDatInterval).explain ==
+      "The file does not state its sample interval: " & $defaultIntervalUs(sgDat) &
+      " us is assumed for a .dat. Type the interval the controller was set to."
+    doAssert reopenWords(roVibInterval).explain ==
+      "The file does not state its sample interval: " & $defaultIntervalUs(sgVib) &
+      " us is assumed for a .vib. Type the interval the controller was set to."
+
+  block reopenDemuxAvailability:
+    for standard in StandardChoice:
+      let expected = standard in {scDetect, scSegd}
+      let choice = OpenChoice(standard: standard, demuxDir: "/copy")
+      let rows = reopenDocs(choice, OpenFacts(), sgNone, "", false)
+      let demux = rows[ord(roDemux)]
+      doAssert demux.value == "/copy" and demux.available == expected and
+        (demux.whyNot.len == 0) == expected and choice.reopenDemuxAvailable == expected,
+        "demultiplexed folder availability for " & $standard
+      doAssert rows[ord(roVerify)].available, "the chosen standard disables only the folder"
 
   block everyFilterHasADoc:
     var st = initAppState()

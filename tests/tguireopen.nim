@@ -22,14 +22,19 @@
 ## copyright line not drawn, "Help > About viewSEG did not happen".
 ## With the old Mapped tip restored, "the Mapped tip must name the Windows risk".
 ##
+## Reopen options, seen to fail when the named read bypassed the frontend
+## ("the named read missed the unapplied checkbox") or read the closed dialog's old edits
+## ("the closed dialog is still reporting its unapplied edits").
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves reopen-*.png and about.png there.
 
-import std/[assertions, math, monotimes, options, os, strutils, times]
-import viewSEG/core/[geometry, properties, state]
+import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, times]
+import viewSEG/core/[geometry, properties, reopendocs, state]
+from viewSEG/remote/tools import stateReport
 import viewSEG/ui/imgui/app
-import viewSEG/ui/imgui/reopendialog {.all.}
-import utils/[fixtures, waiting]
+import viewSEG/ui/imgui/reopendialog
+import utils/[fixtures, sigfiles, waiting]
 
 type
   Step = object
@@ -42,11 +47,13 @@ func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y +
 proc main*() =
   block mappedTip:
     doAssert "on Windows viewSEG can close without a message" in
-      accessTip(acMapped), "the Mapped tip must name the Windows risk"
+      reopenWords(roMapped).explain, "the Mapped tip must name the Windows risk"
 
   withFixtures fx:
     let path = fx.surveySegy()
     let name = path.extractFilename
+    let dat = datFile(fx.dir, "sweep.dat")
+    let vib = vibFile(fx.dir, "sweep.vib")
     let before = (readFile(path), getLastModificationTime(path))
     var steps: seq[Step]
     var at = 0
@@ -91,6 +98,16 @@ proc main*() =
 
     proc dialogOpen(f: FrameInfo): bool = f.markOf("reopen").size.x > 0 and wait > 3
 
+    proc options(f: FrameInfo): JsonNode =
+      let report = f.core.stateReport(f.frontend, """{"parts":["reopenOptions"]}""")
+      let body = parseJson(parseJson(report)["content"][0]["text"].getStr)
+      body["reopenOptions"]["options"]
+
+    proc option(f: FrameInfo; key: string): JsonNode =
+      for row in f.options:
+        if row["id"].getStr == "reopen." & key: return row
+      doAssert false, "missing Reopen option " & key
+
     var opensBefore = 0
     step("shown", noop, proc (f: FrameInfo): bool =
       f.panel.laidOut and f.shown != nil and f.markOf("headers").size.x > 0)
@@ -103,6 +120,13 @@ proc main*() =
       result = wait > 3
       if result:
         opensBefore = f.opens
+        let verify = f.option("verify")
+        doAssert verify["value"] == %"on" and verify["label"] == %"Check every trace header",
+          "the named read missed the unapplied checkbox"
+        doAssert verify["explain"] == %reopenWords(roVerify).explain
+        let demux = f.option("demux")
+        doAssert demux["available"] == %false and demux.hasKey("whyNot"),
+          "the named read missed the disabled folder"
         f.shoot("reopen-dialog.png"))
     clickOn("Reopen", "reopen.reopen", proc (f: FrameInfo): bool =
       f.markOf("reopen").size.x == 0 and f.shown != nil and
@@ -139,6 +163,43 @@ proc main*() =
       f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
       result = wait > 5 and f.markOf("reopen").size.x == 0
       if result: doAssert f.opens == opensBefore, "Escape opened the file again")
+    proc checkSignature(path: string; kind: SignatureKind; key, mark: string) =
+      step("show " & key, proc (f: FrameInfo) =
+        f.apply(Command(kind: ckShowFile, panel: MainPanel, path: path)),
+        proc (f: FrameInfo): bool = f.shown != nil and f.shown.signature.kind == kind)
+      menu("Reopen " & key, "File", "Reopen with options...", dialogOpen)
+      step("signature options", noop, proc (f: FrameInfo): bool =
+        let ids = f.options.elems.mapIt(it["id"].getStr)
+        let expected = ["interval", key, "all", "reopen", "defaults", "cancel"]
+        doAssert ids == expected.mapIt("reopen." & it), $ids
+        doAssert f.option("interval")["value"] == %reopenIntervalText(defaultIntervalUs(kind))
+        doAssert f.markOf(mark).size.x > 0, "the signature checkbox was not drawn"
+        true)
+      clickOn("focus interval " & key, "reopen.interval",
+        proc (f: FrameInfo): bool = wait > 3)
+      step("type interval " & key, proc (f: FrameInfo) =
+        f.pressKey(skEnd, true)
+        f.pressKey(skEnd, false)
+        f.typeText(".5"), proc (f: FrameInfo): bool =
+        result = wait > 3
+        if result:
+          let expected = reopenIntervalText(defaultIntervalUs(kind)) & ".5"
+          doAssert f.option("interval")["value"] == %expected,
+            "the named read missed the interval being typed")
+      clickOn("toggle " & key, mark, proc (f: FrameInfo): bool =
+        wait > 3 and f.option(key)["value"] == %"on")
+      clickOn("all " & key, "reopen.all", proc (f: FrameInfo): bool =
+        wait > 3 and f.option("all")["value"] == %"on")
+      clickOn("cancel " & key, "reopen.cancel", proc (f: FrameInfo): bool =
+        result = f.markOf("reopen").size.x == 0
+        if result:
+          doAssert f.option(key)["value"] == %"off" and f.option("all")["value"] == %"off",
+            "the closed dialog is still reporting its unapplied edits"
+          doAssert f.option("interval")["value"] ==
+            %reopenIntervalText(defaultIntervalUs(kind)), "closing kept the typed interval")
+
+    checkSignature(dat, sgDat, "swap", "reopen.swap")
+    checkSignature(vib, sgVib, "first-frame", "reopen.firstframe")
     menu("Help > About viewSEG", "Help", "About viewSEG", proc (f: FrameInfo): bool =
       result = wait > 3 and f.markOf("about").size.x > 0 and
         f.markOf("about parseSEG").size.x > 0 and f.markOf("about processSEG").size.x > 0 and

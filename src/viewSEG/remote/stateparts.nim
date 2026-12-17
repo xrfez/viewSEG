@@ -4,7 +4,7 @@
 import std/[algorithm, json, math, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
-  filesdocs, mapunits, optiondocs, properties, reportdocs, shortcuts, state, traceorder,
+  filesdocs, mapunits, optiondocs, properties, reopendocs, reportdocs, shortcuts, state, traceorder,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/projectdbs import dbs, openedText, readStatus, shownName
@@ -27,6 +27,8 @@ const
       about: "The program's folders, theme, versions and author, and the shortcuts when named."),
     StatePart(name: "fileList",
       about: "The file list and the Follow the latest file setting.", args: @["limit"]),
+    StatePart(name: "reopenOptions",
+      about: "The Reopen with options controls and their current values, only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -430,6 +432,9 @@ proc optionsJson(docs: openArray[OptionDoc]): JsonNode =
   var options = newJArray()
   for o in docs: options.add optionJson(o)
   result["options"] = options
+
+proc reopenOptionsJson(state: AppState; fe: Frontend): JsonNode =
+  optionsJson(if fe.reopenOptions != nil: fe.reopenOptions() else: state.reopenDocs)
 
 proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
   ## The map: its view, its layers (each role of each survey layer, shown or
@@ -1137,6 +1142,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     var options = newJArray()
     for o in state.filesDocs(overview = parts == nil): options.add optionJson(o)
     r["fileList"]["options"] = options
+  if parts != nil and "reopenOptions" in wanted:
+    r["reopenOptions"] = state.reopenOptionsJson(fe)
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:
@@ -1311,6 +1318,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
+  ## Reopen with options gives its controls only when `reopenOptions` is named.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
