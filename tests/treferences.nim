@@ -23,7 +23,9 @@
 ## file, "the SEG-Y left behind was not named". With the refusal of a long name saying
 ## characters where the limit counts UTF-8 bytes, "name_limit_counts_bytes" failed.
 ## With `runeLen` in place of the byte length, 61 Cyrillic letters (122 bytes,
-## 61 characters) were accepted and "name_limit_counts_bytes" failed.
+## 61 characters) were accepted and "name_limit_counts_bytes" failed. With
+## `noteOrphans` still run on a newer index, "newer_index_does_not_report_orphans"
+## said "1 reference file is not in the index".
 
 import std/[algorithm, math, os, strutils]
 import parseSEG
@@ -199,6 +201,29 @@ proc main*() =
       ("was written by a newer viewSEG (version " & $(ReferenceVersion + 1) &
         "): none of it is loaded, and it is not changed") in newer.problems[0],
       $newer.problems
+    removeTemp(dir)
+
+  # A SEG-Y beside a refused newer index is left, and is not reported as missing
+  # from the index. Seen failing when readIndex still calls noteOrphans after
+  # readIndexDoc on a newer index ("1 reference file is not in the index").
+  block newer_index_does_not_report_orphans:
+    let dir = tempDir()
+    let folder = referencesFolder(dir)
+    createDir(folder)
+    writeFile(folder / "r1.sgy", "kept")
+    writeFile(indexPath(folder), ("""(.nif27)
+(.vendor "viewSEG")
+(references
+  (version REFVER)
+  (entry (id "r1") (name "must not load") (intervalUs 2000.0) (samples 1)
+    (date "2026-01-01T00:00:00Z") (file "r1.sgy")))
+""").replace("REFVER", $(ReferenceVersion + 1)))
+    let newer = loadIndex(folder)
+    doAssert newer.newer and newer.entries.len == 0, "a newer index was loaded"
+    doAssert newer.problems.len == 1, $newer.problems
+    doAssert "not in the index" notin newer.problems[0], $newer.problems
+    doAssert "written by a newer viewSEG" in newer.problems[0], $newer.problems
+    doAssert readFile(folder / "r1.sgy") == "kept", "a file beside a refused index was changed"
     removeTemp(dir)
 
   block atomic_write:

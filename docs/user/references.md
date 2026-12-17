@@ -190,7 +190,8 @@ where.
 
 An index written by a newer viewSEG (a higher index version than this program writes) is
 refused whole: the archive lists no reference, and the message says why: "…index.nif was
-written by a newer viewSEG (version N): none of it is loaded, and it is not changed". With a
+written by a newer viewSEG (version N): none of it is loaded, and it is not changed".
+SEG-Y files beside it stay in the folder and are not reported as not in the index. With a
 project open, the Main archive shows that reason in place of "The main archive is empty."
 Every change is refused with that same reason (store, generate, rename, delete and copy,
 from the window or an agent), no Overwrite is offered, and nothing is moved aside or written. A
