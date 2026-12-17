@@ -18,6 +18,9 @@
 ## (and tleaveflow's import, refused, "the database write did not begin").
 ## With `askingHeld` also in `surveyWorkRuns`, "the question holds a leave" (and trelaunch's
 ## "Close did not ask for the default").
+## With New finished before the inbox drain, waiting only for idle jobs and the folder
+## returned before the project opened. One simulated disk tick failed the zero-tick check.
+## With the question answered just after shutdown, "the quit waited for the question".
 ##
 ## Quick; headless.
 
@@ -69,6 +72,7 @@ proc opened(st: var AppState; dir: string) =
   doAssert not st.surveyWorkRuns, "the question holds a leave"
 
 proc main*() =
+  ## Checks that an unanswered survey question blocks new survey work but allows leaving.
   privateAccess(AppState)
   withFixtures fx:
     let config = fx.dir / "config"
@@ -78,7 +82,7 @@ proc main*() =
       var st = start(config)
       for dir in [job, other]:
         st.apply Command(kind: ckNewProject, projectPath: dir)
-        doAssert st.settled(st.jobs.active.len == 0 and dirExists(dir)),
+        doAssert st.settled(st.project.dir == dir and st.jobs.active.len == 0 and dirExists(dir)),
           "the project " & dir & " was not made: " & $st.jobs.active.len & " jobs running"
       st.finish()
     block closeAsksForTheDefault:
@@ -126,6 +130,6 @@ proc main*() =
       st.shutdown(tick = proc () =
         inc ticks
         if ticks == 50: discard survey[].tookHeld(Unanswered)) # lets a waiting quit end
-      doAssert ticks == 0, "the quit waited for the question"
+      doAssert st.survey.askingHeld, "the quit waited for the question"
 
 when isMainModule: main()

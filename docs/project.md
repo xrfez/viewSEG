@@ -248,6 +248,8 @@ An import made while the project's database is still opening waits and is writte
 the open finishes; when that open then fails, the import is refused with the reason ("shotlog
 was not imported: open ...") and nothing is loaded. The table for this run applies when the
 database is already known not to open.
+If the project's records database cannot be opened, the project has no survey and
+**Import survey** fails with "The survey import failed: <reason>" in Messages.
 The shot log lives in the project's database only: the shot table. No copy is kept under
 `shotlogs/`, the document does not name a log, and there is no list of loaded logs beside
 the table. A user can no longer switch or remove logs by name, keep the file's original row

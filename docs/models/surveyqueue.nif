@@ -1,7 +1,7 @@
 (stmts#One survey operation. A request that finds the slot occupied is refused.
-Phases: 0 idle, 1 reading or copying, 2 copy published, 3 restoring, 4 writing rows,
-5 Clear's file removal done, 6 Clear's row removal done. Exit 1 is Close, 2 Quit,
-3 a project switch. Publication and acceptance are separate worker and UI steps.#
+Phases: 0 idle, 1 work started, 2 survey committed, 3 restoring, 4 result posted,
+5 listing cleared, 6 database cleared. Clear allows either order in the model.
+Exit 1 is Close, 2 Quit, 3 a project switch. Only active work is modelled here.#
   (variables :kind.0. :phase.0. :started.0. :finished.0. :exit.0. :closed.0. :refused.0.)
   (assign Fix.0. (true))
   (assign Mut.0. 0)
@@ -10,34 +10,34 @@ Phases: 0 idle, 1 reading or copying, 2 copy published, 3 restoring, 4 writing r
     (and (prime kind.0. 0) (prime phase.0. 0) (prime started.0. 0)
       (prime finished.0. 0) (prime exit.0. 0) (prime closed.0. (false))
       (prime refused.0. (false))))
-  (def :Ask.0.#state.nim:14135 applies the admission guard at :2350; :17284 admits probed files.#
+  (def :Ask.0.#state.nim:7146 and :9981 via :1207 check admission in flows/files.nim:93.#
     (exists :k.0 (set 1 2 3 4)
       (and (lt started.0. 3)
         (if (and Fix.0. (not (eq Mut.0. 1)) (not (eq phase.0. 0)))
           (prime refused.0. (true))
           (and (prime kind.0. k.0) (prime phase.0. 1)
             (prime started.0. (plus started.0. 1)))))))
-  (def :Finish.0.#state.nim:13080 consumes completion; :2345 computes whether the slot is idle.#
+  (def :Finish.0.#state.nim:10129 processes completion. flows/files.nim:75 checks for work left.#
     (and (prime finished.0. (plus finished.0. 1)) (prime kind.0. 0) (prime phase.0. 0)))
-  (def :Publish.0.#projectjobs.nim:1057 and :1138 publish copies; :1074 and :1151 post pnKept.#
+  (def :Publish.0.#projectjobs/surveyimport.nim:148 commits the import or update.#
     (and (in kind.0. (set 1 2)) (eq phase.0. 1) (prime phase.0. 2)))
-  (def :Accept.0.#state.nim:10794 adopts the posted copies and submits restoreSurvey.#
+  (def :Accept.0.#projectjobs/surveyimport.nim:158 reads back the committed survey.#
     (and (eq phase.0. 2) (prime phase.0. 3)))
-  (def :Restore.0.#state.nim:10881 hands the placed rows to submitSurveyFill.#
+  (def :Restore.0.#projectjobs/surveyimport.nim:190 posts the restored survey.#
     (and (eq phase.0. 3) (prime phase.0. 4)))
-  (def :Write.0.#jobsurvey.nim:128 writes rows; state.nim:13080 consumes its end.#
+  (def :Write.0.#state.nim:5028 takes the result and :6331 retires the database job.#
     (and (eq phase.0. 4) Finish.0.))
-  (def :MapRead.0.#state.nim:7731 and :13080 consume an ordinary reader's result.#
+  (def :MapRead.0.#state.nim:9987 takes the map layer and :10129 processes job completion.#
     (and (eq kind.0. 4) (eq phase.0. 1) Finish.0.))
-  (def :ClearFiles.0.#state.nim:13771 submits projectjobs.nim:860; state.nim:13080 consumes its end.#
+  (def :ClearFiles.0.#state.nim:6783 clears the survey listing in the project document.#
     (and (eq kind.0. 3) (in phase.0. (set 1 6))
       (if (eq phase.0. 6) Finish.0. (prime phase.0. 5))))
-  (def :ClearRows.0.#state.nim:9719 submits jobsurvey.nim:160; state.nim:13080 consumes its end.#
+  (def :ClearRows.0.#state.nim:6791 calls flows/survey.nim:710 to queue jobsurvey.nim:292.#
     (and (eq kind.0. 3) (in phase.0. (set 1 5))
       (if (eq phase.0. 5) Finish.0. (prime phase.0. 6))))
-  (def :AskExit.0.#state.nim:16983, :2354, :10020 and :10560 handle Close, Quit and project switch.#
+  (def :AskExit.0.#state.nim:9651 handles Close, :1210 Quit and :4768 the incoming project.#
     (and (eq exit.0. 0) (exists :k.0 (set 1 2 3) (prime exit.0. k.0))))
-  (def :Leave.0.#state.nim:2369 and :17435 wait on surveyWorkRuns before leaving.#
+  (def :Leave.0.#state.nim:9657, :1225, :4780 and :10131 wait on surveyWorkRuns.#
     (and (not (eq exit.0. 0))
       (or (eq phase.0. 0)
         (and (eq exit.0. 2) (or (not Fix.0.) (eq Mut.0. 2)))
