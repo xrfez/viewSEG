@@ -98,7 +98,7 @@ live in the project folder. Its local records database determines which survey t
 has and holds the edits, shot table and job counts.
 [Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
-for locating moved data folders across Linux and Windows, importing surveys with saved
+for locating moved data folders across Linux and Windows, merging surveys with saved
 reading options and maintaining the database.
 On startup, named files open after the project's survey check and any restore attempt.
 

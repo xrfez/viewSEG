@@ -2,12 +2,18 @@
 ## O relations derived from X are held with their provenance, restored from the database
 ## and replaced with the X. Choosing an O alongside X uses the chosen records.
 ## Without generating O at import the packed O relation count was zero.
+## With the import's overwrite mode disconnected, an R-only overwrite left S, X and O held.
+## Reusing the old relation domains left template counts after an R-only overwrite.
+## Without the overwrite notice, the R-only import's loss of relations went unsaid.
+## Without the project import guard, an overwrite at change level ran a map-only import.
 
-import std/[os, sequtils, strutils, tables]
+import std/[assertions, json, os, sequtils, strutils, tables]
 import parseSEG
 import viewSEG/core/ofile
 import viewSEG/core/state {.all.}
+from viewSEG/core/records/schema import Migrations, RecordsAppId
 import viewSEG/core/store/db
+from viewSEG/remote/tools import Frontend, runCommand
 import utils/[fixtures, records, steps, waiting]
 
 proc sps(paths: varargs[string]): seq[JoinFile] =
@@ -27,10 +33,10 @@ proc layerWith(st: AppState; O: bool): bool =
     if l.origin == loSurveyFile and (if O: l.relationRuns > l.xRuns else: l.xRuns > 0):
       return true
 
-proc importAll(st: var AppState; files: seq[JoinFile]) =
+proc importAll(st: var AppState; files: seq[JoinFile]; overwrite = false) =
   let before = st.joinReport.serial
   st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files,
-    joinUnits: JoinUnits(survey: suMetres))
+    joinUnits: JoinUnits(survey: suMetres), overwrite: overwrite)
   doAssert st.settle(st.joinReport.serial > before and not st.importing and
     not st.oFileRunning and st.jobs.active.len == 0), "the import did not end"
 
@@ -148,6 +154,68 @@ proc main*() =
       doAssert again.projectSurvey()[].relationCount(rdSource) == 2
       doAssert again.times("Survey imported") == 0
       discard again.shutdown()
+
+  block overwrite_survey:
+    withFixtures fx:
+      let first = fx.surveySpsIn("one", "", "")
+      let second = fx.surveySpsIn("two", "", "")
+      let job = fx.dir / "Project"
+      var st = initAppState()
+      st.openProject(fx, job)
+      defer: st.shutdown()
+      st.importAll(sps(first.r, first.s, first.x))
+      st.checkO("one.ops")
+      st.importAll(sps(second.r), overwrite = true)
+      let store = st.project.doc.store
+      doAssert store.sources == 0 and store.relations == 0 and store.receiverRelations == 0,
+        "R-only overwrite left S, X or O held"
+      doAssert st.kept(1) and not st.layerWith(false) and not st.layerWith(true)
+      doAssert st.oNames().len == 0
+      readDb(st.recordsFile, proc(db: Database) =
+        let receivers = db.prepare("SELECT count(*) FROM job_receiver WHERE template_sources " &
+          "IS NOT NULL")
+        doAssert receivers.step() and receivers.columnInt(0) == 0,
+          "R-only overwrite used the old relations for receiver template counts")
+      doAssert st.times("the project then holds no relations") == 1
+
+      let serial = st.joinReport.serial
+      let words = "Replaces the whole survey (R " & $store.receivers & ", S 0, X: 0 files)"
+      let args = $(%*{"kind": "join geometry",
+        "overwrite": true, "joinFiles": [{"path": first.r}, {"path": first.s},
+          {"path": first.x}]})
+      st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      var applied = false
+      let refused = st.runCommand(Frontend(), args, applied)
+      doAssert parseJson(refused)["isError"].getBool and
+        "overwrite requires a project import" in refused, "overwrite ran a map-only import"
+      doAssert st.joinReport.serial == serial and st.jobs.active.len == 0
+      st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+      let answer = st.runCommand(Frontend(), args, applied)
+      doAssert applied and not parseJson(answer)["isError"].getBool and words in answer, answer
+      doAssert st.project.doc.store == store, "the answer must precede publication"
+      doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
+      doAssert st.kept(4)
+      st.checkO("one.ops")
+
+      let held = st.project.doc.survey
+      st.importAll(sps(second.r, fx.dir / "missing.x"), overwrite = true)
+      doAssert st.joinReport.outcome == joFailed and st.project.doc.survey == held,
+        "a failed overwrite replaced the held survey"
+      st.checkO("one.ops")
+
+      block rollback:
+        var db = open(st.recordsFile, RecordsAppId, Migrations)
+        db.exec "CREATE TRIGGER refuse_publish BEFORE UPDATE OF state ON survey_file " &
+          "WHEN NEW.state=1 BEGIN SELECT RAISE(ABORT, 'cannot publish the survey'); END"
+        db.close()
+        st.importAll(sps(second.r), overwrite = true)
+        doAssert st.joinReport.outcome == joFailed and st.said("cannot publish the survey")
+        doAssert st.project.doc.survey == held, "the failed transaction changed the held map"
+        st.checkO("one.ops")
+        readDb(st.recordsFile, proc(db: Database) =
+          let rows = db.prepare("SELECT count(*) FROM survey_file WHERE state=1")
+          doAssert rows.step() and rows.columnInt(0) == held.len,
+            "the failed transaction deleted survey files")
 
   block names_with_spaces_and_letters:
     withFixtures fx:

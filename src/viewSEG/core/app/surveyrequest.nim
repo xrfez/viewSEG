@@ -24,8 +24,13 @@ type
     options: SpsOptions
     source: Option[SourceCrs]
 
-  SurveyRequest* = object ## Files in selection order for one read.
+  SurveyImportMode* = enum ## How a project import incorporates the files it reads.
+    simMerge               ## Update the stations named and replace each supplied relation domain.
+    simOverwrite           ## Replace the entire held survey with this import.
+
+  SurveyRequest* = object ## Files in selection order and the project import mode.
     files: seq[SurveyFileSpec]
+    mode: SurveyImportMode
 
 func initSpsChoices*(revision = spsAuto; pointColumns = none(SpsPointColumns);
     relationColumns = none(SpsRelationColumns); headerLines: Natural = 0;
@@ -61,13 +66,18 @@ func problems*(c: SpsChoices): seq[ColumnProblem] =
   if c.pointColumns.isSome: result.add c.pointColumns.get.check(c.readAs)
   if c.relationColumns.isSome: result.add c.relationColumns.get.check(c.readAs)
 
-func initSurveyRequest*(files: sink seq[SurveyFileSpec]): SurveyRequest {.inline.} =
-  ## Keep each file's choices in the order supplied.
-  SurveyRequest(files: files)
+func initSurveyRequest*(files: sink seq[SurveyFileSpec];
+    mode = simMerge): SurveyRequest {.inline.} =
+  ## Keep each file's choices in the order supplied. A project import merges by default.
+  SurveyRequest(files: files, mode: mode)
 
 func files*(request: SurveyRequest): lent seq[SurveyFileSpec] {.inline.} =
   ## The inputs, including any repeated paths.
   request.files
+
+func mode*(request: SurveyRequest): SurveyImportMode {.inline.} =
+  ## The mode used when publishing the files into a project.
+  request.mode
 
 template importChoices*(chosen: Option[SpsChoices]; kept: SpsChoices): SpsChoices =
   ## Use supplied choices, including explicit standard choices. Evaluate the project's

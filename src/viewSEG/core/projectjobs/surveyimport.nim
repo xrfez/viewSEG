@@ -29,7 +29,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
     opts: JoinOptions; units: JoinUnits; fileUnit: SurveyUnit; session: SessionId;
     old: ptr SurveyGeometry;
     target: FilePlace; places: Table[string, FilePlace]; to: Poster): JobWork {.jobMaker.} =
-  ## Reads and stages each original on a worker, publishes the import, and
+  ## Reads and stages each original on a worker, merges or overwrites in one transaction, and
   ## rebuilds the layers from the committed survey. If the rebuild fails, reports that the
   ## survey was saved and the previous map stays visible until reopen, and still posts the
   ## import's options, units and held files (`committed`) for the document.
@@ -39,7 +39,9 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
     var published = false
     {.cast(gcsafe).}:
       try:
-        var commit = SurveyCommit(lineNames: opts.lineNaming, trailingDigits: opts.trailingDigits)
+        let overwrite = request.mode == simOverwrite
+        var commit = SurveyCommit(lineNames: opts.lineNaming, trailingDigits: opts.trailingDigits,
+          overwrite: overwrite, replace: (if overwrite: {spX, spO} else: {}))
         var geos: array[RelationDomain, SurveyGeometry]
         for domain in RelationDomain: geos[domain] = geometry(opts)
         var names: array[RelationDomain, string]

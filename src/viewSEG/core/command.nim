@@ -616,6 +616,7 @@ type
       joinOptions*: JoinOptions
         ## the join's options: line names, components, the headers' coordinates
       joinUnits*: JoinUnits ## the units the user confirmed
+      overwrite*: bool ## Replace the project's entire held survey instead of merging.
     of ckSelectUnmatched:
       unmatchedOf*: SessionId
         ## the joined file

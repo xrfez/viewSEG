@@ -435,6 +435,8 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     if n.hasKey("reportOptions") and n["reportOptions"].hasKey("folder"):
       c.reportOptions.folder = fromProgram(c.reportOptions.folder)
   of ckJoin:
+    # The decoded overwrite flag goes to the same project import as the window.
+    # Its pre-import description is returned with the command's messages.
     for f in c.joinFiles.mitems: f.path = fromProgram(f.path)
     # Not given: what the headers say, worked out by the import as it reads
     # the files (as the window does for a unit nobody chose).

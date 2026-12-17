@@ -845,11 +845,12 @@ proc main*() =
       @["shotRows", "shotTraces"], $takes(ckSelectShotRows)
     doAssert takes(ckHoverPoints) == @["points"] and
       takes(ckShowPoints) == @["points", "shotPath"], $takes(ckShowPoints)
-    # the geometry join: a user's in a window, in memory, no file written
+    # Survey imports and trace matching share the window's command.
     for k in [ckJoin, ckSelectUnmatched]:
       doAssert k in Offered and $k in kinds and Docs.kinds.getOrDefault($k).len > 0, $k
-    doAssert takes(ckJoin) == @["joinFile", "joinFiles", "joinOptions", "joinUnits"],
+    doAssert takes(ckJoin) == @["joinFile", "joinFiles", "joinOptions", "joinUnits", "overwrite"],
       $takes(ckJoin)
+    doAssert s["properties"]["overwrite"]["type"].getStr == "boolean"
     doAssert takes(ckSelectUnmatched) == @["unmatchedOf"], $takes(ckSelectUnmatched)
     # what the Headers window has on screen: read off the UI thread, nothing changed
     doAssert ckInspect in Offered and "headers shown" in kinds and

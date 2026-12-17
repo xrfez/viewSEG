@@ -1071,8 +1071,16 @@ proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy]) =
       OriginalLook(state: osAsCopied, path: path, size: c.size, modified: c.modified))
   p.offer = p.originals.anyIt(it.state == osChanged)
 
+func overwriteSurveyWords*(doc: ProjectDoc): string =
+  ## Describes the project's held survey before an overwrite starts reading its inputs.
+  let xFiles = doc.survey.countIt(scXRecords in it.onlyKinds)
+  result = "Replaces the whole survey (R " & $doc.store.receivers & ", S " &
+    $doc.store.sources & ", X: " & $xFiles & " files). Without incoming relations, " &
+    "the project then holds no relations."
+
 proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; session: SessionId) =
-  ## Imports selected originals on a project job and publishes them after the database restore.
+  ## Merges or overwrites selected originals on a project job. The map takes the committed
+  ## survey after the database restore.
   template p: untyped = state.project
   let access = state.projectSurveyAccess
   if access.isNone:
@@ -1095,12 +1103,15 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
   let title = if i < 0: "Import the survey" else: "Import the survey for " & state.sessions[i].name
   let fileUnit = if i < 0: suNotGiven else: headerUnitOf(state.sessions[i].crs)
   let old = if p.geometry.isNil: nil else: addr p.geometry[]
+  let mode = if cmd.overwrite: simOverwrite else: simMerge
+  if mode == simOverwrite:
+    state.log.add(sevInfo, "survey", overwriteSurveyWords(p.doc))
   p.survey = srKeeping
   p.surveyJob = state.jobs.submit(JobSpec(title: title, lane: jlBackground,
     reads: paths, exclusive: @[state.recordsPath], ordered: true, cancellable: false,
         userWrite: true),
-    importSurveyWork(access, p.dir, p.doc, initSurveyRequest(specs), cmd.joinOptions, cmd.joinUnits,
-      fileUnit, session, old, state.placeOfSurvey(""), places, state.inbox.poster))
+    importSurveyWork(access, p.dir, p.doc, initSurveyRequest(specs, mode), cmd.joinOptions,
+      cmd.joinUnits, fileUnit, session, old, state.placeOfSurvey(""), places, state.inbox.poster))
   state.holdGeometry(p.surveyJob, p.geometry)
   state.survey.surveyDbJobs.add p.surveyJob
   inc p.revision
@@ -1143,8 +1154,12 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   if problem.len > 0:
     state.log.add(sevWarning, "commands", problem)
     return
-  if not carried and state.inProject and stores(cmd.origin, knKeep, state.agentLevel) and
-      files.allIt(it.kind != jkCsv):
+  let keep = not carried and state.inProject and stores(cmd.origin, knKeep, state.agentLevel) and
+    files.allIt(it.kind != jkCsv)
+  if cmd.overwrite and not keep:
+    state.ignore(cmd, "overwrite requires a project import of SPS or SEG P1 files")
+    return
+  if keep:
     for f in files:
       if state.knownDatumless(f.path):
         let sentence = onMapDatumWords(f.path.extractFilename)

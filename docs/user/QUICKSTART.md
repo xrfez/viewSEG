@@ -1890,11 +1890,10 @@ changed**. The **Import survey** window goes in the order of the work:
   384 receivers, 96 X records, 96 O records"), and the layer's summary says "X records for
   ... field records" and "O records for ... receiver gathers". A file's X records are
   receiver-domain when it was named `.ops` as imported; the project keeps that choice, so
-  a copy renamed later is read as it was imported. An import replaces the project's survey
-  with the files it names: Messages says "No longer in the survey: ..." for each file that
-  was in the project and is not named, and "The survey now has no X records." (or O records)
-  when that took all of them. A project made by an earlier version shows "N relation
-  records" until the survey is imported again.
+  a copy renamed later is read as it was imported. A project import adds or updates the
+  receiver and source stations named in the selected files. Stations they omit stay.
+  Each incoming X file replaces the held X records and their generated O. A refused
+  import leaves the previous survey in place.
   different units are named in a warning, and the first is taken.
   **The O file** is made for you. An X record says, for a shot record, which receiver
   stations recorded it; an O record says the same for a receiver: which source points it

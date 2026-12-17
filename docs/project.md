@@ -166,6 +166,11 @@ stay in the survey. The later of an SPS source file and SEG P1 supplies the sour
 their formats differ. An X file replaces the X template as a whole. Its generated O
 follows it, and the import may supply an explicit O file alongside it.
 
+Project imports merge by default. An overwrite through `join geometry` reports the
+held receiver and source counts and number of X files before the import takes effect.
+The new survey replaces all held points, relations and generated O in one transaction.
+An overwrite with no incoming relations leaves the project without relations.
+
 Opening a project rebuilds its map and match geometry from the database. If a held
 SEG P1 file cannot be placed in the project's coordinate system, the other layers
 still appear and Messages explains which file was left out and why. Reopening and
