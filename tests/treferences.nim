@@ -25,7 +25,9 @@
 ## With `runeLen` in place of the byte length, 61 Cyrillic letters (122 bytes,
 ## 61 characters) were accepted and "name_limit_counts_bytes" failed. With
 ## `noteOrphans` still run on a newer index, "newer_index_does_not_report_orphans"
-## said "1 reference file is not in the index".
+## said "1 reference file is not in the index". With `copyInto` calling `findId`
+## before the version check, "copy_from_a_newer_index_says_why" said
+## "there is no reference \"r1\" in the main archive".
 
 import std/[algorithm, math, os, strutils]
 import parseSEG
@@ -259,6 +261,33 @@ proc main*() =
     doAssert there.entries[0].id == copied
     doAssert readReferenceFile(proj / there.entries[0].file).samples == @[1'f32, 2, 3]
     doAssertRaises ValueError: discard copyInto(main, proj, id)
+    removeTemp(dir)
+
+  # Copy from a newer source says that index's version problem, not that the
+  # id is missing. Seen failing when copyInto calls findId first ("there is no
+  # reference \"r1\" in the main archive").
+  block copy_from_a_newer_index_says_why:
+    let dir = tempDir()
+    let main = referencesFolder(dir / "main")
+    let proj = referencesFolder(dir / "project")
+    createDir(main)
+    createDir(proj)
+    writeFile(indexPath(main), ("""(.nif27)
+(.vendor "viewSEG")
+(references
+  (version REFVER)
+  (entry (id "r1") (name "must not load") (intervalUs 2000.0) (samples 1)
+    (date "2026-01-01T00:00:00Z") (file "r1.sgy")))
+""").replace("REFVER", $(ReferenceVersion + 1)))
+    var why = ""
+    try:
+      discard copyInto(main, proj, "r1")
+    except ValueError as e:
+      why = e.msg
+    doAssert "written by a newer viewSEG" in why, "copy from a newer index: " & why
+    doAssert "there is no reference" notin why, why
+    doAssert not fileExists(indexPath(proj)), "a refused copy wrote the destination"
+    doAssert readFile(indexPath(main)).contains("must not load"), "the source index was changed"
     removeTemp(dir)
 
   block generate_matches_processSEG:

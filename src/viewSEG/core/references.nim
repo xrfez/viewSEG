@@ -510,11 +510,14 @@ proc copyInto*(fromFolder, toFolder, id: string): string {.gcsafe.} =
   ## Copies reference `id` from one archive into the other (a new id, the
   ## same name and samples). Returns the new id. A name already in the
   ## destination raises `ValueError` and copies nothing, and so does a
-  ## destination index file that cannot be read (`IOError`). A failed write
-  ## of the destination's index leaves it as it was, with no new SEG-Y
-  ## (`storeSamples`).
+  ## destination index file that cannot be read (`IOError`). A newer source
+  ## raises `ValueError` with that index's version problem and copies nothing.
+  ## A failed write of the destination's index leaves it as it was, with no
+  ## new SEG-Y (`storeSamples`).
   assertWorkerThread()
   let src = loadIndex(fromFolder)
+  if src.newer:
+    raise newException(ValueError, src.problems.join("; "))
   let i = src.findId(id)
   if i < 0:
     raise newException(ValueError, "there is no reference \"" & id & "\" in the main archive")
