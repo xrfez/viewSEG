@@ -534,6 +534,9 @@ proc main*() =
       "the old Freeze sentence constant must stay removed"
     doAssert "ResetTip*" notin vibWindow,
       "Reset's tip lives in core"
+    doAssert "igSmallButton((ResetLabel & \"##reset\")" in vibWindow and
+      "\"Reset options##reset\"" notin vibWindow and "\", and \" & ResetLabel" in vibWindow,
+      "the vibrator wheel must draw Reset's shared label"
     doAssert colourMapWords() == "\"grey\", \"red-white-blue\", \"viridis\" or \"red-black\""
     doAssert "\"grey\", \"red-white-blue\"" notin sgDocs, "the colour maps come from the enum"
 
@@ -568,6 +571,17 @@ proc main*() =
         "unit(lags.unit)"]:
       doAssert needle in window, "Correlation must draw from its option rows: " & needle
     doAssert "The lags shown either side" notin window, "the Correlation tips live in core"
+    for needle in ["let areaReferences = st.correlationAreaReferences(w)",
+        "tip(areaReferences.explain)", "let areaRecord = st.correlationAreaRecord(w)",
+        "tip(areaRecord.explain)"]:
+      doAssert needle in window, "the error area must draw from its rows: " & needle
+    doAssert "\"References##area\"" notin window, "the error area must not repeat the label"
+    let buttonAt = window.find("template fileReferenceButton")
+    doAssert buttonAt >= 0
+    let buttonBody = window[buttonAt ..< window.find("let mapW", buttonAt)]
+    doAssert "let row " in buttonBody and
+      buttonBody.find("let row ") < buttonBody.find("row.available"),
+      "the record button must bind its row once before testing availability"
 
   block spectrumRowsSayWhatTheyDo:
     var st = initAppState()
@@ -591,6 +605,21 @@ proc main*() =
       "spectrum.1.response", "spectrum.1.phase", "spectrum.1.phase.picture",
       "spectrum.1.time", "spectrum.1.reset", "spectrum.1.freeze"],
       "Reset is for FFT windows: " & $order
+    let reset = rows.rowOf("spectrum.1.reset")
+    doAssert reset.label == ResetLabel and
+      reset.explain == "Back to the built-in options for an FFT window. They are then what " &
+        "a new FFT window opens with", reset.explain
+    const spectrumSrc = staticRead("../src/viewSEG/core/spectrumdocs.nim")
+    doAssert "resetTip(\"an FFT window\", \"a new FFT window\")" in spectrumSrc,
+      "the FFT Reset tooltip must be the shared sentence"
+    doAssert "label: \"Reset options\"" notin spectrumSrc,
+      "the FFT Reset label must be the shared ResetLabel"
+    const arch = staticRead("../docs/architecture.md")
+    let analysisAt = arch.find("The analysis windows (New plot)")
+    let signatureAt = arch.find("## Signature files", analysisAt)
+    let paragraph = arch[analysisAt ..< signatureAt]
+    doAssert "core/spectrumdocs" in paragraph and "core/plotdocs" in paragraph and
+      "the Freeze sentence" notin paragraph, paragraph
     doAssert rows.rowOf("spectrum.0.db").value == "on" and
       rows.rowOf("spectrum.0.linear").value == "off"
     doAssert "spectrumShow (scale: \"linear\")" in rows.rowOf("spectrum.1.linear").change and

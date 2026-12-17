@@ -32,6 +32,12 @@ type
       ## docs/agent-control.md spells them; "" when none is offered
     refused*: string ## when `change` is "": why no command is offered
 
+const ResetLabel* = "Reset options" ## The button that puts a kind's options back.
+
+func resetTip*(kind, opens: string): string =
+  ## Reset's tooltip: back to the built-in options for `kind`, then what `opens` opens with.
+  "Back to the built-in options for " & kind & ". They are then what " & opens & " opens with"
+
 const ClearCase = "A station marked both by a first-break filter and by \"header position" &
   " disagrees with the survey\" is the clear case for \"Move this station\" in the" &
   " station-move menu"

@@ -50,8 +50,7 @@ const
     soPhase: OptionDoc(id: "phase", label: "Phase"),
     soPhasePicture: OptionDoc(id: "phase.picture", label: "Phase picture"),
     soTime: OptionDoc(id: "time", label: "Visible time"),
-    soReset: OptionDoc(id: "reset", label: "Reset options", explain: "Back to the built-in " &
-      "options for an FFT window. They are then what a new FFT window opens with"),
+    soReset: OptionDoc(id: "reset"),
     soFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip),
     soAux: OptionDoc(id: "filter-aux", label: "Filter the Aux traces too", explain: "Ticks " &
       "\"Filter the Aux traces too\" in the Seismic window's Filters, so its auxiliary " &
@@ -151,6 +150,8 @@ func spectrumRow*(w: SpectrumWindow; o: SpectrumOption): OptionDoc =
     result.value = onOff(d.time == stVisible)
     change = "time: \"visible time\" or \"whole trace\")"
   of soReset:
+    result.label = ResetLabel
+    result.explain = resetTip("an FFT window", "a new FFT window")
     result.value = ""
     result.refused = NoReset
   of soFreeze:

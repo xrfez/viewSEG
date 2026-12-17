@@ -28,7 +28,8 @@
 ## current record in the read, "the open popup's cleared Place must read empty" failed.
 ##
 ## Without clearing the popup state before the window is drawn, the hidden plot's Place
-## still reads the popup text.
+## still reads the popup text. With the FFID typed on a fixed frame, before the box had
+## the keyboard, the run stopped before goto ffid.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves records-*.png there.
@@ -57,6 +58,11 @@ proc placeValue(f: FrameInfo): string =
     if row.id == seismicWords(soPlace).id: return row.value
   doAssert false, "the Seismic read is missing Place"
 
+proc ffidValue(f: FrameInfo): string =
+  for row in f.frontend.seismicOptions():
+    if row.id == seismicWords(soFfid).id: return row.value
+  ""
+
 proc main*() =
 
   let shots = getEnv("VIEWSEG_SCREENSHOTS")
@@ -67,8 +73,9 @@ proc main*() =
       stage = 0
       wait = 0 # frames since the stage began, at `since`
       since = getMonoTime()
-      at: Vec2
+      at, ffidAt: Vec2
       reached: seq[string]
+      ffidPhase, ffidWait = 0
     proc key(f: FrameInfo; k: SimKey; mods: set[SimMod] = {}) =
       case wait
       of 1:
@@ -170,13 +177,33 @@ proc main*() =
         if wait > 6 and f.markOf("goto.ffid").size.x > 0: next "goto ffid open"
         else: f.click("plot.record", focusing = true)
       of 15:
-        f.click("goto.ffid")
-        if wait == 8: f.typeText($(FirstRecord + 1))
-        if wait == 10: f.pressKey(skEnter, true)
-        if wait == 11: f.pressKey(skEnter, false)
-        if wait > 20 and f.gatherShown == 1 and f.laidOut:
+        # Records and the box must be ready before the field is driven. The click
+        # point is taken once, as other clicks are: a later centre can miss the box.
+        let want = $(FirstRecord + 1)
+        let ready = f.core.sessions.len > 0 and
+          findRecord(f.core.sessions[0].records, float64(FirstRecord + 1)) >= 0 and
+          f.markOf("goto.ffid").size.x > 0 and f.laidOut
+        if f.gatherShown == 1 and f.laidOut and ffidPhase > 0:
           if shots.len > 0: discard f.savePng(shots / "records-survey.png")
           next "goto ffid"
+        elif ffidPhase == 0:
+          if ready: ffidPhase = 1
+        else:
+          inc ffidWait
+          if ffidWait == 1:
+            ffidAt = f.markOf("goto.ffid").centre
+            f.moveMouse(ffidAt)
+          elif ffidWait == 3: f.pressMouse(ffidAt, true)
+          elif ffidWait == 5: f.pressMouse(ffidAt, false)
+          elif ffidWait == 8 and f.typing: f.typeText(want)
+          if f.ffidValue == want and ffidPhase == 1 and ffidWait > 8:
+            f.pressKey(skEnter, true)
+            ffidPhase = 2
+          elif ffidPhase == 2:
+            f.pressKey(skEnter, false)
+            ffidPhase = 3
+          elif ffidPhase == 1 and ffidWait > 20: (ffidPhase, ffidWait) = (0, 0)
+          elif ffidPhase == 3 and ffidWait > 36: (ffidPhase, ffidWait) = (0, 0)
       of 16: # the popup is shut: the named read gives the place of the record shown
         if wait > 12:
           var record, place, ffid = "(missing)"

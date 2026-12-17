@@ -130,9 +130,10 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       igEndCombo()
     marks.mark(name & ".map")
     tip(tipText)
-  template fileReferenceButton(line: untyped; row: OptionDoc) =
+  template fileReferenceButton(line: untyped; rowIn: OptionDoc) =
     ## Beside the reference: the record's own reference trace instead of the project's
     ## (and back); never turned on by itself.
+    let row = rowIn
     if row.available:
       line.follow(buttonWidth(row.label))
       if igSmallButton((row.label & "##filereference").cstring):
@@ -682,8 +683,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   # window they scroll in a child of their own, so that the plots keep their room.
   let wrapW = igGetContentRegionAvail().x
   let warnShown = r.warning.len > 0 and r.problem.len == 0 and not w.waiting
-  let refProblem = w.view == avCorrelation and not w.waiting and r.problem.len > 0 and
-    r.plots.len == 0 and r.image.isEmpty
+  let refProblem = w.showsReferenceProblem
   # (a vibrator window's note is in its Roles button's tooltip: the plots keep their room)
   let noteShown = w.goneNote.len == 0 and r.problem.len == 0 and r.note.len >
       0 and not refProblem and w.view != avVibrator
@@ -760,19 +760,20 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   var wraps = false # the readout wrapped: two lines are kept for it
   if refProblem:
     igTextWrapped("%s", r.problem.cstring)
-    if igSmallButton("References##area"): res.openReferences = true
+    let areaReferences = st.correlationAreaReferences(w)
+    if igSmallButton((areaReferences.label & "##area").cstring): res.openReferences = true
     marks.mark(name & ".references")
-    tip("Open References, where the project's reference is chosen")
-    let at = st.findPlot(w.id)
-    if not w.params.fileReference and at >= 0 and st.hasFileReference(at):
+    tip(areaReferences.explain)
+    if st.showsAreaRecord(w):
       igSameLine(0, -1)
-      if igSmallButton(("Use this record's " & st.vibRefWords(w)[4 .. ^1] & "##area").cstring):
+      let areaRecord = st.correlationAreaRecord(w)
+      if igSmallButton((areaRecord.label & "##area").cstring):
         var p = w.params
         p.fileReference = true
         res.commands.add Command(kind: ckPlotDisplay, plot: w.id, plotParams: p,
           plotFrozen: w.frozen)
       marks.mark(name & ".filereference area")
-      tip("The record's trace with the vibrator reference code (21), whole, as the reference")
+      tip(areaRecord.explain)
   elif not r.image.isEmpty:
     text = ui.drawImage(st, w, name, t, ImVec2_c(x: avail.x, y: max(80'f32, avail.y - lineH)),
       marks, focused, res)

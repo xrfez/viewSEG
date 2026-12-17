@@ -3,7 +3,7 @@
 
 import std/[math, strutils, tables]
 import imguin/cimgui
-from ../../core/plotdocs import PhaseLabel, ResetTip
+from ../../core/plotdocs import PhaseLabel, ResetLabel, ResetTip
 from ../../core/spectrumdocs import FreezeTip
 import ../../core/[plotoptions, state, units, vibprofile]
 import ../../view/analysisview
@@ -698,7 +698,7 @@ proc drawWheel(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: str
     ui.drawWeightsGroup(st, planeAt, name, t, marks)
   igSeparator()
   if w.view.hasOptions:
-    if igSmallButton("Reset options##reset"):
+    if igSmallButton((ResetLabel & "##reset").cstring):
       p = builtin(w.view, p, kind != sgNone)
       changed = true
     marks.mark(name & ".reset")
@@ -755,7 +755,7 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
   let wheelTip = "Settings: the ground force judged, harmonics, phase picture and top " &
     "frequency" & (if forceNote.len == 0: ", the masses" else: "") &
     ", the force" & (if kind == sgVib: ", the accelerometer set, the header's weights" else: "") &
-    ", and Reset options" & (if findings.len > 0: "\nFindings kept here:\n" &
+    ", and " & ResetLabel & (if findings.len > 0: "\nFindings kept here:\n" &
     findings.join("\n").broken else: "")
   if iconButton(IconSettings, "Settings", "", size, t, marks,
       selected = igIsPopupOpen_Str("##wheel", 0), tipText = wheelTip,

@@ -6,13 +6,12 @@
 
 import std/strutils
 import colourmaps, command, optiondocs, phasepicture, phaseshow, plotoptions, spectrumdocs, state
+export optiondocs.ResetLabel
 
 const
-  ResetLabel* = "Reset options" ## The button that puts a kind's options back.
-  ResetTip* = "Back to the built-in options for this kind of plot. They are then what a " &
-    "new window of this kind opens with"
+  ResetTip* = resetTip("this kind of plot", "a new window of this kind")
     ## Tooltip of Reset options: this kind's built-in options, then what a new window opens with.
-  PhaseLabel* = "Phase:"        ## The label of a Phase drop-down.
+  PhaseLabel* = "Phase:" ## The label of a Phase drop-down.
   PhaseAgainstTips*: array[PhaseAgainst, string] = [
     paReference: "The trace's instantaneous phase minus the project's reference's, in " &
       "degrees, against time: 0 where the two keep step. Needs the project's reference, " &
@@ -111,6 +110,19 @@ func referenceText*(w: AnalysisWindow): string =
   ## (already named by its kind) or the project's.
   if w.params.fileReference: w.reference else: "Project's reference: " & w.reference
 
+func referenceWhyNot(w: AnalysisWindow): string =
+  ## The window's own sentence for a reference it did not use. Empty while it is still working.
+  if w.waiting: return ""
+  const lead = "The reference was not used: "
+  let note = w.result.note
+  let at = note.find(lead)
+  if at >= 0:
+    let rest = note[at .. ^1]
+    let dot = rest.find('.')
+    if dot >= 0: return rest[0 .. dot]
+    return rest
+  "choose a reference to compare"
+
 func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): OptionDoc =
   ## The control as drawn for Envelope window `w`, with its value, availability and command.
   let prefix = "envelope." & $w.id
@@ -140,7 +152,7 @@ func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): Opti
     else:
       result.value = if w.reference.len > 0: w.referenceText else: ""
       result.available = w.reference.len > 0
-      if not result.available: result.whyNot = "No reference is chosen"
+      if not result.available: result.whyNot = w.referenceWhyNot
       result.refused = "Choose the project's reference with `select reference`; this row " &
         "only reads it"
 
@@ -252,9 +264,37 @@ func correlationRow*(st: AppState; w: AnalysisWindow; option: CorrelationOption)
         $psSigned & "\")")
     else: discard
 
+func showsReferenceProblem*(w: AnalysisWindow): bool =
+  ## The correlation error area is up: a reference problem, and no plot yet.
+  w.view == avCorrelation and not w.waiting and w.result.problem.len > 0 and
+    w.result.plots.len == 0 and w.result.image.isEmpty
+
+func showsAreaRecord*(st: AppState; w: AnalysisWindow): bool =
+  ## The error area's record button: the record has its own reference, and it is not on.
+  let at = st.findPlot(w.id)
+  w.showsReferenceProblem and not w.params.fileReference and at >= 0 and st.hasFileReference(at)
+
+func correlationAreaReferences*(st: AppState; w: AnalysisWindow): OptionDoc =
+  ## The error area's References button, after Freeze, while that problem is shown.
+  OptionDoc(id: "correlation." & $w.id & ".references.area", label: "References",
+    explain: "Open References, where the project's reference is chosen", available: true,
+    refused: "The button opens the References window. Choose the project's reference with " &
+      "`select reference`")
+
+func correlationAreaRecord*(st: AppState; w: AnalysisWindow): OptionDoc =
+  ## The error area's record button, with the shorter tip the area draws.
+  result = OptionDoc(id: "correlation." & $w.id & ".filereference.area",
+    label: "Use this record's " & st.vibRefWords(w)[4 .. ^1], available: true,
+    explain: "The record's trace with the vibrator reference code (21), whole, as " &
+      "the reference",
+    change: w.plotChange("plotParams (fileReference: true or false)"))
+
 func correlationDocs*(st: AppState): seq[OptionDoc] =
   ## The controls of each open Correlation window, in window order.
   for w in st.plots:
     if w.view == avCorrelation:
       for option in CorrelationOption:
         result.add st.correlationRow(w, option)
+      if w.showsReferenceProblem:
+        result.add st.correlationAreaReferences(w)
+        if st.showsAreaRecord(w): result.add st.correlationAreaRecord(w)

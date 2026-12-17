@@ -128,7 +128,8 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   orientation,
   pickstrip, session, state,
   viewport]
-import viewSEG/core/[foldjobs, mapdocs, optiondocs, phasepicture, phaseshow, plotdocs, seismicdocs, spectrumdocs]
+import viewSEG/core/[foldjobs, mapdocs, optiondocs, phasepicture, phaseshow, plotdocs,
+  references, seismicdocs, spectrumdocs]
 from viewSEG/core/analysis import PhaseAgainst
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
@@ -144,7 +145,7 @@ from viewSEG/core/project import VibJobWeights
 import viewSEG/core/app/[listsync, projectdbs, shottable]
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
-import utils/[breakfiles, fixtures, listprojects, waiting]
+import utils/[breakfiles, chosenref, fixtures, listprojects, vibfiles, waiting]
 from utils/records import recordsReady
 
 const
@@ -697,8 +698,11 @@ proc main*() =
           doAssert row{"unit"}.getStr == units[i], $row
           let change = row{"change"}.getStr
           if id == "reset":
-            doAssert change.len == 0 and row{"refused"}.getStr.len > 0,
-              "the Reset row must give a refusal only"
+            let refused = row{"refused"}.getStr
+            doAssert change.len == 0 and refused.len > 0, "the Reset row must give a refusal only"
+            doAssert "windowMs 128" in refused and "overlap 75" in refused and
+              "floorDb -60" in refused and "colourMap \"viridis\"" in refused,
+              "Reset's refusal must name the built-in values: " & refused
           else:
             doAssert change.startsWith("command \"plot display\": plot (the window's id: " &
               $plot & ")") and fields[i] in change and row{"refused"}.getStr.len == 0, $row
@@ -773,6 +777,40 @@ proc main*() =
       doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("envelopeOptions")
       doAssert not st.stateReport(fe, "{}").body.hasKey("envelopeOptions"),
         "the overview includes Envelope options"
+
+  block envelopeWhyNotIsTheWindowsReason:
+    ## A 4 ms reference on a 2 ms record: the row's whyNot is the window's own sentence,
+    ## not "No reference is chosen". Seen to fail with that invented sentence.
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.readyArchive(fx.dir / "refs")
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+      doAssert st.settle(st.panel(MainPanel).laidOut), "the record was not shown"
+      var g = GeneratedReference(name: "other interval", law: rlLinear, f1Hz: 8, f2Hz: 40,
+        durationMs: 200, dtMs: 4.0, amplitude: 1)
+      st.apply Command(kind: ckGenerateReference, refGenerate: g)
+      doAssert st.settle(st.references.entries.len >= 1), "the reference was not generated"
+      var other = ""
+      for e in st.references.entries:
+        if e.name == "other interval": other = e.id
+      doAssert other.len > 0, "the generated reference was not listed"
+      st.apply Command(kind: ckSelectReference, refId: other)
+      let base = st.sessions[0].base
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base])
+      doAssert st.settle(st.plots.len > 0 and st.plots[0].result.gen > 0 and
+        not st.plots[0].waiting), "the envelope did not answer"
+      let note = st.plots[0].result.note
+      doAssert "The reference was not used:" in note, note
+      let rows = st.stateReport(Frontend(), """{"parts":["envelopeOptions"]}""").body[
+        "envelopeOptions"]["options"]
+      var why = ""
+      for row in rows:
+        if row["id"].getStr.endsWith(".reference"): why = row["whyNot"].getStr
+      doAssert why.len > 0 and why != "No reference is chosen" and "No reference is chosen" notin
+        why, why
+      doAssert why in note, why & " is not the window's sentence: " & note
+      doAssert "the project's reference is 4 ms" in why and "this file is 2 ms" in why, why
 
   block phaseOptionsNamed:
     withFixtures fx:
@@ -858,9 +896,12 @@ proc main*() =
             doAssert change.startsWith("command \"plot display\": plot (the window's id: " &
               $plot & ")") and row{"refused"}.getStr.len == 0, $row
       let initial = st.stateReport(fe, part).body["correlationOptions"]["options"]
-      doAssert initial.len == 14, "the named read must include only the two Correlation windows"
+      doAssert initial.len == 16, "the named read must include only the two Correlation windows"
       check(initial, first, 0, ["Project's reference: none", "", "off", "250", "Absolute", "",
         "off"])
+      doAssert initial[7]["id"].getStr.endsWith(".references.area") and
+        initial[15]["id"].getStr.endsWith(".references.area"),
+        "a reference problem adds the error area's References row after Freeze"
       doAssert initial[3]["label"].getStr == "lags ±" and initial[3]{"unit"}.getStr == "ms"
       doAssert not initial[2]["available"].getBool and initial[2]["whyNot"].getStr.len > 0,
         "the record has no reference trace"
@@ -870,13 +911,59 @@ proc main*() =
       let changed = st.stateReport(fe, part).body["correlationOptions"]["options"]
       check(changed, first, 0, ["Project's reference: none", "", "off", "40.5", "Signed", "",
         "on"])
-      check(changed, second, 7, ["Project's reference: none", "", "off", "250", "Absolute", "",
+      check(changed, second, 8, ["Project's reference: none", "", "off", "250", "Absolute", "",
         "off"])
       doAssert changed[4]["explain"].getStr == PhaseShowTip and
         changed[5]["explain"].getStr == ResetTip and changed[6]["explain"].getStr == FreezeTip
       doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("correlationOptions")
       doAssert not st.stateReport(fe, "{}").body.hasKey("correlationOptions"),
         "the overview includes Correlation options"
+
+  block correlationErrorAreaRows:
+    ## No project reference, and the record has a code-21 trace: the error area's References
+    ## button and record button are rows after Freeze. Seen to fail with only the seven
+    ## toolbar rows.
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.vibFourSegy())
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let base = st.sessions[0].base
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base + 1])
+      doAssert st.settle(st.plots.len > 0 and not st.plots[0].waiting and
+        st.plots[0].result.gen > 0), "the correlation did not answer"
+      doAssert st.plots[0].result.problem == NoReferenceChosen, st.plots[0].result.problem
+      doAssert st.hasFileReference(0), "the record has no code-21 trace"
+      let rows = st.stateReport(Frontend(), """{"parts":["correlationOptions"]}""").body[
+        "correlationOptions"]["options"]
+      var freezeAt, refsAt, recordAt = -1
+      for i in 0 ..< rows.len:
+        let row = rows[i]
+        let id = row["id"].getStr
+        if id.endsWith(".freeze"): freezeAt = i
+        elif id.endsWith(".references.area"):
+          refsAt = i
+          doAssert row["label"].getStr == "References", $row
+          doAssert row["explain"].getStr ==
+            "Open References, where the project's reference is chosen", $row
+          doAssert row{"change"}.getStr.len == 0 and row{"refused"}.getStr.len > 0, $row
+        elif id.endsWith(".filereference.area"):
+          recordAt = i
+          doAssert row["label"].getStr == "Use this record's recorded reference", $row
+          doAssert row["explain"].getStr == "The record's trace with the vibrator " &
+            "reference code (21), whole, as the reference", $row
+          doAssert "fileReference" in row{"change"}.getStr, $row
+      doAssert freezeAt >= 0 and refsAt > freezeAt and recordAt > refsAt,
+        "the error area's second pair must follow Freeze"
+      var p = st.plots[0].params
+      p.fileReference = true
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
+      doAssert st.settle(not st.plots[0].waiting and st.plots[0].result.problem.len == 0)
+      let drawn = st.stateReport(Frontend(), """{"parts":["correlationOptions"]}""").body[
+        "correlationOptions"]["options"]
+      for row in drawn:
+        doAssert not row["id"].getStr.endsWith(".area"),
+          "the error area is not drawn, so its rows must be absent: " & $row
 
   block spectrumOptionsNamed:
     var st = initAppState()
