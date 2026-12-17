@@ -22,6 +22,8 @@
 ## failed set-aside whose SEG-Y removal also failed, and the message not naming that
 ## file, "the SEG-Y left behind was not named". With the refusal of a long name saying
 ## characters where the limit counts UTF-8 bytes, "name_limit_counts_bytes" failed.
+## With `runeLen` in place of the byte length, 61 Cyrillic letters (122 bytes,
+## 61 characters) were accepted and "name_limit_counts_bytes" failed.
 
 import std/[algorithm, math, os, strutils]
 import parseSEG
@@ -568,10 +570,13 @@ proc main*() =
     removeTemp(dir)
 
   block name_limit_counts_bytes:
-    # the limit is in UTF-8 bytes: 60 Cyrillic letters are 120 bytes and fit, 121 ASCII
+    # the limit is in UTF-8 bytes: 60 Cyrillic letters are 120 bytes and fit, 61 are
+    # 122 bytes and do not (61 characters would fit a character count), 121 ASCII
     # letters do not, and the refusal says bytes
     let index = ReferenceIndex()
     doAssert nameProblem(index, "я".repeat(60)) == "", "60 Cyrillic letters are 120 bytes"
+    let over = nameProblem(index, "я".repeat(61))
+    doAssert "at most 120 bytes" in over, "61 Cyrillic letters are 122 bytes: " & over
     let why = nameProblem(index, "a".repeat(121))
     doAssert "at most 120 bytes" in why, why
 
