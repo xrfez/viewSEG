@@ -379,13 +379,17 @@ What is written is what the two steps write: the same 32-bit float samples bit f
 sample count and interval, delay and times, record numbers and source fields, and in SEG-Y the
 trace header's correlated flag set to yes, as the Output window writes them. Gaps in the
 recording and the zero padding of a window past its end are correlated as they are (zeros) and
-counted as before. A dead trace is written as zeros. The auxiliary channels of the recording are not
-sliced, so none is written. Two things differ from the
-two steps: the text header's provenance (SEG-Y card 4) or the SEG-D external header carries one
-line more, naming the sweep and the listen length, and a **SEG-D recording's own headers are
-not carried** when the tick is on (the records are not the length of the recording's), so the
-headers are built from the options and Messages says so. The Output window's marks of auxiliary
-traces for correlation are not applied here: a slice has only the recording's components.
+counted as before. A dead trace is written as zeros. Slicing writes only the recording's
+components, so the Output window's auxiliary trace marks for correlation do not apply.
+
+The default SEG-Y text header of a one-step correlated slice names the recording and shot log
+and gives the sweep name and listen length in samples. With two steps, Output's own provenance
+cards come first. They name the sliced file as the source and give the trace edits, the reference
+used and the viewSEG version. The slice's original text cards follow as space permits.
+
+In SEG-D, the one-step external header carries one line more than the two-step header, naming
+the sweep and the listen length. With the tick on, a **SEG-D recording's headers are built from
+the options** because the output records have a different length. Messages says so.
 
 ## The file, and what is never replaced
 

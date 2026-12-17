@@ -175,11 +175,9 @@ type
     projectMarks*: seq[AuxMarkEntry]
       ## The project's auxiliary positions marked for correlation. The file's own
       ## marks are in the edits the write is given, and win over these.
-    pilot*: Option[PilotRule]
-      ## Set: `reference` is not used. Each record of the file being written
-      ## takes its own pilot by this rule, as the Correlate button does, from
-      ## the auxiliary trace in that record. A record without one fails the
-      ## write.
+    pilot*: Option[PilotRule] ## Takes each record's reference from the trace the rule names.
+                                ## If set, this rule takes precedence over `reference`.
+                                ## A record without the named trace fails the write.
 
   OutputOptions* = object
     ## What to apply while writing one file. Display-only gain is never applied.
