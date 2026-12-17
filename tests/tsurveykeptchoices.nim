@@ -10,6 +10,10 @@
 ## a JSON form for the maps. Dropping a file's choices breaks X replacement.
 ## Without the import request's kept-choice fallback, an agent's join puts a
 ## station read with standard columns at the wrong easting.
+## With the omitted-station count removed, Update gave only the count for all earlier files.
+## Counting point records separately reported two codes on the same omitted station twice.
+## Treating older held readings of the same path as current offered a shrunk file again.
+## Taking the first reading's choices lost the newer header setting on reimport.
 import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[join, project, projectnif, spatial]
@@ -101,7 +105,7 @@ func supplied(sample: Sample): Option[SpsChoices] =
     result = some(initSpsChoices(sps21, some(cols), headerLines = 3))
   of smStandard: result = none(SpsChoices)
 
-proc station(sample: Sample; number: int): string =
+proc station(sample: Sample; number: int; code = ""): string =
   if sample == smP1:
     var p = initP1Record()
     (p.lineName, p.point, p.easting, p.northing) = ("23", float64(number), 400000.0, 6200000.0)
@@ -109,6 +113,7 @@ proc station(sample: Sample; number: int): string =
     result = encodeP1(p)
   else:
     var p = initSpsPoint(pkReceiver)
+    p.code = code
     (p.line, p.point) = (23.0, float64(number))
     (p.easting, p.northing) = (400000.5, 6200000.5)
     if sample == smPicked: swap(p.easting, p.northing)
@@ -214,6 +219,9 @@ proc checkReads(sample: Sample) =
       doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
       st.expect(sample, 2, kept, "New choices", files)
       doAssert st.project.doc.survey[0].choices == choices
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[JoinFile(path: path)])
+      doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
+      st.expect(sample, 2, kept, "Latest choices", files)
     let saved = readFile(document)
     let broken = saved.replace("(copy \"survey/files/north.r\")",
       "(points (line 2 11)) (copy \"survey/files/north.r\")")
@@ -256,11 +264,56 @@ proc checkCommand() =
   decode(%*{"choices": {}}, file, "file", errors)
   doAssert errors == @["file: no field \"choices\""], $errors
 
+proc checkShrunkOriginal() =
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    let job = fx.dir / "Job"
+    createDir(field)
+    let path = field / "north.r"
+    let other = field / "south.r"
+    let choices = smForced.supplied
+    writeFile(path, Headers & smForced.station(1) &
+      smForced.station(2, "G1") & smForced.station(2, "G2"))
+    writeFile(other, Headers & smStandard.station(3))
+    var heldReceivers = 0
+    block initial:
+      var st = start(config, job, field)
+      defer: st.shutdown()
+      st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, choices: choices),
+        JoinFile(path: other)])
+      doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy)
+      heldReceivers = st.project.doc.store.receivers
+      doAssert heldReceivers >= 3, st.messages
+
+    rewriteFile(path, Headers & smForced.station(1))
+    block updating:
+      var st = start(config, job, field, reopen = true)
+      defer: st.shutdown()
+      doAssert st.settle(st.project.offer and st.jobs.active.len == 0), st.messages
+      let fromLog = st.log.nextSerial
+      let serial = st.joinReport.serial
+      st.apply Command(kind: ckUpdateSurvey)
+      doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
+      doAssert st.project.doc.store.receivers == heldReceivers and st.project.doc.survey[
+          ^1].choices ==
+        choices.get, "Update lost omitted stations or kept choices"
+      let words = toSeq(st.log.since(fromLog)).filterIt("Survey imported with" in it.text)
+      doAssert words.len == 1 and "no longer name 1 of those stations" in words[0].text,
+        "Update did not count the station omitted by this original"
+      doAssert not st.project.offer, "Update still offered the shrunk original"
+    block reopened:
+      var st = start(config, job, field, reopen = true)
+      defer: st.shutdown()
+      doAssert st.project.doc.store.receivers == heldReceivers, "reopening lost an omitted station"
+      doAssert not st.project.offer, "reopening offered the old version of the shrunk original"
+
 proc main*() =
-  ## Checks SPS descriptions in the project document.
+  ## Checks SPS reading choices across imports, Update and reopen.
   checkCommand()
   checkDocument()
   checkRewrites()
+  checkShrunkOriginal()
   for sample in Sample: checkReads(sample)
 
 when isMainModule: main()

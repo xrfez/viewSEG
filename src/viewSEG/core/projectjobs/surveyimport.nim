@@ -17,7 +17,9 @@ func geometry(opts: JoinOptions): SurveyGeometry =
 
 proc sentence(report: SurveyCommitReport; unread: int): string =
   result = "Survey imported with " & $report.added & " point records added, " &
-    $report.updated & " updated, " & $report.retained & " kept from earlier imports, " &
+    $report.updated & " updated, " & $report.retained &
+        " kept from earlier imports (the imported originals " &
+    "no longer name " & $report.omitted & " of those stations), " &
     $unread & " unread lines and " & $report.repeated & " repeated records"
   if report.conflicts > 0:
     result.add " (" & $report.conflicts & " with conflicting positions)"

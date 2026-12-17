@@ -837,7 +837,8 @@ proc dropMadeLayers*(state: var AppState)
 proc keptChoices(state: AppState; path: string): SpsChoices =
   template p: untyped = state.project
   result = SpsChoices()
-  for copy in p.doc.survey:
+  for i in countdown(p.doc.survey.high, 0):
+    let copy = p.doc.survey[i]
     if p.dir.copyOf(copy, path): return copy.choices
 
 proc fileReads(state: AppState; files: var openArray[JoinFile];
@@ -1055,7 +1056,8 @@ proc adoptHeld*(state: var AppState; news: var ProjectNews; imported: bool) =
     state.projectChanged()
 
 proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy]) =
-  ## Retains prior look results and marks newly read originals without opening them again.
+  ## Retains prior look results for the latest reading of each original and marks newly
+  ## read originals without opening them again.
   template p: untyped = state.project
   if p.originalsJob != NoJob: discard state.jobs.cancel(p.originalsJob)
   p.originalsJob = NoJob
@@ -1065,10 +1067,11 @@ proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy]) =
     if p.originals[i].state != osLooking:
       looked[(c.original.absolute, c.full)] = p.originals[i]
   p.originals = newSeqOfCap[OriginalLook](files.len)
-  for c in files:
+  let latest = latestSurveyOriginals(files)
+  for i, c in files:
     let path = c.original.absolute
-    p.originals.add looked.getOrDefault((path, c.full),
-      OriginalLook(state: osAsCopied, path: path, size: c.size, modified: c.modified))
+    let imported = OriginalLook(state: osAsCopied, path: path, size: c.size, modified: c.modified)
+    p.originals.add(if latest[i]: looked.getOrDefault((path, c.full), imported) else: imported)
   p.offer = p.originals.anyIt(it.state == osChanged)
 
 func overwriteSurveyWords*(doc: ProjectDoc): string =
@@ -1457,8 +1460,8 @@ proc takeJoined*(state: var AppState; m: Msg) =
         " where " & $j.plan.changes & " were expected (parseSEG: " & $m.stats & ").")
 
 proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
-  ## `ckUpdateSurvey`: the originals that changed since they were imported are imported
-  ## again into the held survey (`startHeldImport`). Ignored, with its line in the log,
+  ## `ckUpdateSurvey`: merge the changed originals using their latest saved reading choices.
+  ## Stations they omit stay in the held survey and are counted. Ignored, with its line in the log,
   ## while a job-count commit runs, with no project, or no original changed.
   if state.busyJobCounts(cmd): return
   template p: untyped = state.project

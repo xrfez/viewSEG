@@ -1881,7 +1881,9 @@ changed**. The **Import survey** window goes in the order of the work:
   `Easting [m]`). "The SPS headers say ..." is written under the box; files that say
   different units are named in a warning, and the first is taken. For an SPS file already
   kept in the project, Import uses its saved reading choices when no new choices are given.
-  Update uses the file's saved choices. A file with no reading choices uses the SPS specification.
+  Update merges the changed original with its latest saved choices. Stations the original
+  no longer names stay in the survey and are counted in Messages. A file with no saved
+  reading choices uses the SPS specification.
   With selected columns or a forced record kind, the file needs at least one line with the
   required values. A station needs easting and northing. A relation needs its record number,
   source, channel range and receiver range. The import counts unread lines and leaves the

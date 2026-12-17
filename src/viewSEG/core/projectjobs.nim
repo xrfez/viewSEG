@@ -28,7 +28,7 @@
 ##
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
-import std/[locks, options, os, strutils, sysrand, times]
+import std/[locks, options, os, sets, strutils, sysrand, times]
 when not defined(windows):
   from std/posix import ENOENT, ENOTDIR
 from command import coAgent, coWindow
@@ -456,19 +456,29 @@ proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
     news.originals.setLen 0
     to.post(ctx.id, news)
 
+func latestSurveyOriginals*(files: openArray[SurveyCopy]): seq[bool] =
+  ## Marks just the latest reading of each original in the held list's import order.
+  result = newSeq[bool](files.len)
+  var seen = initHashSet[(string, string)]()
+  for i in countdown(files.high, 0):
+    let original = files[i].original
+    result[i] = not seen.containsOrIncl((original.absolute, original.path))
+
 proc originalsWork*(dir: string; files: seq[SurveyCopy]; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job (the lane of hashes) that looks at the survey
   ## originals of the project in `dir` (`pnOriginals`): their size and ends,
   ## and, when their time moved, every byte against the held hash, with
-  ## progress; a cancel stops it between files and within a file.
+  ## progress. The last reading of each original is the one checked for Update.
+  ## A cancel stops the check between files and within a file.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnOriginals)
     {.cast(gcsafe).}:
+      let latest = latestSurveyOriginals(files)
       for i, c in files:
         ctx.setPhase "looking at " & c.original.displayName
         if not ctx.progress(i, files.len): raise newException(JobCancelledError, "cancelled")
-        if c.original.path.startsWith("survey/made/"):
-          news.originals.add OriginalLook(state: osAsCopied) # made by the program: no original
+        if not latest[i] or c.original.path.startsWith("survey/made/"):
+          news.originals.add OriginalLook(state: osAsCopied)
         else: news.originals.add lookOriginal(c, dir, proc (done, total: int64): bool =
           if not ctx.progress(done, total): raise newException(JobCancelledError, "cancelled")
           true)

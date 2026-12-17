@@ -436,7 +436,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   files use their own readers and keep no SPS choices.
 
   Import survey and `join geometry` use the SPS choices held for each original
-  when the request supplies no choices. Update uses the same saved choices.
+  when the request supplies no choices. The latest reading supplies each original's saved choices.
   A selected SPS layout must fit at least one line anywhere in the file. A point's
   easting and northing suffice. A relation needs its field record, source line and point,
   channel range, receiver line and receiver range. If no line fits, Messages names the
@@ -614,9 +614,11 @@ its map positions are drawn in degrees. A held file that cannot be placed when t
 is reopened (a system set since, another computer) is refused alone: Messages names it once,
 the restore job fails with that reason, and the other files' layers come back.
 
-**When an original changes.** After open, a separate background job checks the
-originals. The Project window offers **Update from the original** for a changed
-file. Update merges its stations. An original can be moved or deleted and its held
+**When an original changes.** After open, a separate background job checks each
+original against its latest import. The Project window offers **Update from the
+original** for a changed file. Update merges its stations using its saved reading choices.
+Stations omitted by the new version stay in the survey, and Messages counts them once
+the map shows the updated survey. An original can be moved or deleted and its held
 records still supply the map and matches.
 
 ## What identifies a file

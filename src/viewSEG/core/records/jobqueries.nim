@@ -880,6 +880,7 @@ type
 
   SurveyCommitReport* = object                              ## Outcome of publishing the held records.
     added*, updated*, retained*, repeated*, conflicts*: int ## Point record totals.
+    omitted*: int                                           ## Retained stations from the same originals.
     examples*: seq[string]                                  ## Example conflicts by file and kind.
     removed*: seq[string]                                   ## Files that no longer supply records.
 
@@ -960,6 +961,24 @@ proc publishSurvey(db: Database; commit: SurveyCommit): SurveyCommitReport =
     discard incomingCount.step()
     result.retained -= int(incomingCount.columnInt(0))
     incomingCount.reset()
+  # A merge changes a named station's supplier on all its records. Older suppliers
+  # with the same path still own the omitted stations, each counted once across codes.
+  let omitted = db.prepare("""
+    WITH earlier AS (SELECT id FROM survey_file WHERE state=1 AND path=? AND id<?)
+    SELECT count(*) FROM (
+      SELECT 1 FROM preplot_receiver WHERE file IN (SELECT id FROM earlier)
+        GROUP BY line_key,point_key,idx
+      UNION ALL
+      SELECT 1 FROM preplot_source WHERE file IN (SELECT id FROM earlier)
+        GROUP BY line_key,point_key,idx
+    )
+    """)
+  for file in commit.files:
+    omitted.bindText(1, file.draft.path)
+    omitted.bindInt(2, file.id)
+    discard omitted.step()
+    result.omitted += int(omitted.columnInt(0))
+    omitted.reset()
   db.exec "DROP TABLE temp.survey_active"
   db.exec "DROP TABLE temp.survey_suppliers"
 
