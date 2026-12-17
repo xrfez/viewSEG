@@ -76,8 +76,8 @@ kill, reverse, filter or shift traces there and the edit goes to the file each c
 to a receiver's component from a record on, or in all records.
 
 **First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws
-each picked break against a refraction model and flags the traces that are off it or off
-their neighbours, on shot records and receiver gathers.
+each picked break against a refraction model. It uses processSEG's rule to flag traces off
+the model or off their neighbours, on shot records and receiver gathers.
 
 **Write it out.** [Output](docs/user/QUICKSTART.md#output) writes a folder's files as SEG-Y
 or SEG-D with your edits and trace rules applied, and

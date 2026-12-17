@@ -4,7 +4,7 @@
 ##
 ## 1. **First pass**: the picker's defaults over each whole trace. A trace with no visible
 ##    break gets a pick on noise, anywhere in the record.
-## 2. **A model without the noise picks** (`trimmedModel`, `core/breakrule`): the fit is
+## 2. **A model without the noise picks** (processSEG's `trimmedModel`, `qc/breakfit`): the fit is
 ##    made again on the picks that stay near it (a robust start, then the picks within 3
 ##    sigmas, at least 12 ms, of the last fit, up to five rounds), at least 10 picks. Its
 ##    segments are one line unless the second has 15 picks and a clearly better fit, or the
@@ -24,7 +24,7 @@
 ##    are the third pass's when the user gave a model (`BreakKey.guide`).
 ## 4. The model is fitted again, trimmed the same way, to the second pass's picks; its
 ##    times are `ShotFit.modelMs` (or the one line's), and `FirstBreaks.setRule` decides
-##    which traces are off (`core/breakrule`).
+##    which traces are off with processSEG's rule (`qc/breakrule`).
 ##
 ## When the first pass gives no model to trust, its picks stand, and `passNote` says so.
 ## The record is taken as one spread for the line (`fitShot`'s own `suspect` flags, which
@@ -65,6 +65,7 @@ import processSEG/pipeline
 import processSEG/filter/[design, iir]
 import processSEG/qc/[firstbreak, shotfit]
 import processSEG/stack/stack
+from processSEG/qc/breakrule import isSupported
 import breakmodel, correlateread, cutfile, filesystem, firstbreaks, inbox, jobs, relationside, session,
   threads
 
@@ -577,8 +578,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     for i in 0 ..< n:
       let m = final.fit.modelMs[i]
       seenNear[i] = isComparable(fitted[i].timeMs, fitted[i].confidence, m, firstW)
-      supported[i] = isSupported(picks[i].timeMs, picks[i].confidence, m, final.tr.kept[i],
-        final.tr.sigmaMs)
+      supported[i] = breakrule.isSupported(picks[i].timeMs, picks[i].confidence, m,
+        final.tr.kept[i], final.tr.sigmaMs)
     result.geometry.rangeMax = expectedRange(offs, eligible, seenNear, supported)
     result.geometry.offsetAbs = offs
     result.geometry.firstMs = newSeq[float64](n)

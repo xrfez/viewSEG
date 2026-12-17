@@ -719,8 +719,8 @@ pick decides what the trace is (below). The second pass searches round the model
 pass's picks and is judged against the model fitted again, which can lie a few milliseconds
 away: a pick is compared only when it is inside both.
 
-**Which traces are flagged** (one rule decides, so the key, the marks, the words and the agent
-state agree):
+**Which traces are flagged.** The key, marks, wording and agent state use the same verdict
+from processSEG's first-break rule (`qc/breakrule`).
 
 - *Where a break is expected*: the record's traces are cut into about 20 bins of offset (at
   least 10 traces a bin), and the range runs out from the nearest offsets to the end of the
