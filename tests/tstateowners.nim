@@ -195,7 +195,7 @@ const
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
-    ("core/flows/base.nim", "newSource", 64),
+    ("core/flows/base.nim", "newSource", 65),
     ("core/flows/base.nim", "show", 79),
     ("core/flows/base.nim", "closeSession", 101),
     ("core/flows/survey.nim", "takeSurvey", 138),

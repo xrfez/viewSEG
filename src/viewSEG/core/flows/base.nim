@@ -425,23 +425,24 @@ proc newSource*(state: var AppState; k: int) =
       let s = state.sessions[i]
       p.kind = s.gathers[g].kind
       p.hidden = state.hiddenOf(k, s.path, s.gathers[g].traces)
-      var blockers: seq[JobId] = @[]
       if state.templatePending(k):
         # which traces the template lists is not known: read once it is, not twice
         p.templateWait = true
         busy = true
-      elif state.jobs.holdWithBlockers(s.path, blockers):
-        src = ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id, path: s.path,
-          size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames)
-        state.heldBack.keepItIf(it != p.id)
-      elif s.path == state.survey.joining.path and state.survey.joining.step == jpJoining:
-        busy = true # shown once the join is done
-        if p.id notin state.survey.joining.paused: state.survey.joining.paused.add p.id
       else:
-        busy = true
-        if p.id notin state.heldBack: state.heldBack.add p.id
-        state.warnIfBusy(s.name, blockers)
+        let blockers = state.jobs.holdWithBlockers(s.path)
+        if blockers.len == 0:
+          src = ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id, path: s.path,
+            size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
+            order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames)
+          state.heldBack.keepItIf(it != p.id)
+        elif s.path == state.survey.joining.path and state.survey.joining.step == jpJoining:
+          busy = true # shown once the join is done
+          if p.id notin state.survey.joining.paused: state.survey.joining.paused.add p.id
+        else:
+          busy = true
+          if p.id notin state.heldBack: state.heldBack.add p.id
+          state.warnIfBusy(s.name, blockers)
   # Nothing to read (no file, or a file with no traces): the reader posts no
   # layout, so the empty one stands, and the panel says so instead of waiting.
   p.laidOut = src.file.isNil and not busy

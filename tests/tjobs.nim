@@ -448,8 +448,9 @@ proc main*() =
     doAssert jobs.cancel(job)
     doAssert jobs.tend(getMonoTime() + CancelGrace + initDuration(seconds = 1))
     doAssert jobs.info(job).get.abandoned and jobs.state(job) == jsCancelled
-    var blockers: seq[JobId] = @[]
-    doAssert not jobs.holdWithBlockers("f.sgy", blockers),
+    let before = jobs.held("f.sgy")
+    let blockers = jobs.holdWithBlockers("f.sgy")
+    doAssert jobs.held("f.sgy") == before,
       "a reader let in while the abandoned job's work may still change the file"
     doAssert blockers == @[job], "lost the abandoned writer"
     gates[0].open()

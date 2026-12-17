@@ -909,22 +909,21 @@ proc tend*(jobs: Jobs; now = fs.now()): bool {.discardable.} =
           inc q.revision
           result = true
 
-proc holdWithBlockers*(jobs: Jobs; path: string; blockers: var seq[JobId]): bool {.raises: [].} =
-  ## Tries to take a reader's hold on `path`. Sets `blockers` to the IDs of all
-  ## jobs that prevented the hold, including abandoned work still running.
-  ## The list is empty on success. A job may finish as soon as the lock is released.
+proc holdWithBlockers*(jobs: Jobs; path: string): seq[JobId] {.raises: [].} =
+  ## Tries to take a reader's hold on `path`. Returns the IDs of every job that
+  ## prevented the hold, including abandoned work still running. Empty when the
+  ## hold was taken. A job may finish as soon as the lock is released.
   let q = jobs.obj
-  blockers.setLen 0
+  result = @[]
   withLock q.lock:
     for r in q.recs:
       if r.info.state in {jsQueued, jsRunning} and path in r.info.spec.exclusive:
-        blockers.add r.info.id
+        result.add r.info.id
     for r in q.runners:
-      if path in r.exclusive: blockers.add r.job
-    result = blockers.len == 0
-    if result: q.holds.add path
+      if path in r.exclusive: result.add r.job
+    if result.len == 0: q.holds.add path
   when defined(testJobOrder):
-    if afterHold != nil: afterHold(jobs, blockers)
+    if afterHold != nil: afterHold(jobs, result)
 
 proc hold*(jobs: Jobs; path: string): bool {.raises: [].} =
   ## Marks `path` as read by something that is not a job, such as a trace
@@ -933,8 +932,7 @@ proc hold*(jobs: Jobs; path: string): bool {.raises: [].} =
   ## running, or was abandoned and its work has not come back. Any thread;
   ## take the hold before handing the file to the reader, so that a close
   ## issued later waits for it.
-  var blockers: seq[JobId] = @[]
-  result = jobs.holdWithBlockers(path, blockers)
+  jobs.holdWithBlockers(path).len == 0
 
 proc endHold(q: ptr JobsObj; path: string): bool {.raises: [].} =
   withLock q.lock:
