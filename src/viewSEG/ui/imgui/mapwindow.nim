@@ -241,7 +241,8 @@ func mapLayersUploaded*(mu: MapUi): int {.inline.} = mu.renderer.layersUploaded
 func foldLayerLine*(mu: MapUi): lent string {.inline.} = mu.folds.foldLayerLine
   ## The pre-plot fold layer's line in the Layers popover as drawn last (for tests).
 
-func foldLayerLine*(mu: MapUi; kind: FoldKind): lent string {.inline.} = mu.folds.foldLayerLine(kind)
+func foldLayerLine*(
+    mu: MapUi; kind: FoldKind): lent string {.inline.} = mu.folds.foldLayerLine(kind)
   ## The line of fold layer `kind` as drawn last (for tests).
 
 func foldStatus*(mu: MapUi): FoldStatus {.inline.} = mu.folds.foldStatus
@@ -776,7 +777,8 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
     if mu.gpuError.len == 0 and mu.started and next.isSet:
       st.followColour()
       st.followMapFold(st.settings.map.foldStored)
-      mu.followers.followHighlight(mu.renderer, st, view, not st.map.shown(HighlightKey), mu.hovered)
+      mu.followers.followHighlight(mu.renderer, st, view,
+        not st.map.shown(HighlightKey), mu.hovered)
       mu.followers.followMarks(mu.renderer, st)
       let s = fb.x
       var frame = MapFrame(area: Bounds(minX: limits.X.Min, minY: limits.Y.Min,
