@@ -133,7 +133,7 @@ type
     choice*: SignatureChoice ## as used: the interval resolved
     intervalStated*: bool ## false: assumed (neither kind states it)
     forceChannels*: bool ## M and B are forces already (a .dat), not accelerations
-    groundForceGiven*: bool ## trace 4 is the ground force: both kinds
+    groundForceGiven*: bool ## a ground-force trace is in the file (trace 4 when true)
     masses*: tuple[baseplateLb, massLb, holdDownLb: float64] = (NaN, NaN, NaN) ## .vib header
     sensitivities*: tuple[first, second: float64] = (NaN, NaN) ## .vib header
     calibrations*: tuple[valve, mass: float64] = (NaN, NaN) ## .vib header
@@ -317,6 +317,23 @@ func groupDigits*(n: int64): string =
   if n < 0: result = "-" & result
 
 const MaxVibWeightLb = 1_000_000.0 ## Maximum usable .vib weight magnitude in pounds.
+
+func computesGroundForce*(baseplateLb, massLb: float): bool =
+  ## Whether a `.vib` ground force can be computed from these header weights:
+  ## both finite, above 0, and at most 1,000,000 lb.
+  baseplateLb > 0 and baseplateLb <= MaxVibWeightLb and
+    massLb > 0 and massLb <= MaxVibWeightLb
+
+func unavailableGroundForce*(baseplateLb, massLb: float): string =
+  ## One sentence naming which header weight cannot compute the ground force,
+  ## using "unavailable"; "" when both can.
+  if computesGroundForce(baseplateLb, massLb): return
+  let baseBad = not (baseplateLb > 0 and baseplateLb <= MaxVibWeightLb)
+  let massBad = not (massLb > 0 and massLb <= MaxVibWeightLb)
+  let which = if baseBad and massBad: "baseplate weight and the reaction-mass weight are"
+    elif baseBad: "baseplate weight is"
+    else: "reaction-mass weight is"
+  "The " & which & " unavailable, so the ground force is not computed."
 
 template judgedWeightText*(lb: float64; numberText: string): string =
   ## Appends " lb" to the caller's number text. Evaluates `numberText` only when

@@ -26,6 +26,9 @@
 ## judge, `headerWeights` shows an overflow text and a finite hundredN for a 1e30 hold-down.
 ## With the old 9e18 limit restored, `headerWeights` sets hundredN for hold-down weights
 ## of 1,000,001 lb and 3e15 lb.
+## With the ground force still computed from an unusable baseplate or reaction mass,
+## `headerWeights` finds trace code 20 for a 3e15 lb baseplate and refuses a NaN reaction
+## mass. With 1,000,000 lb treated as unusable, that row has no ground force.
 
 import std/[assertions, json, os, sequtils, strutils]
 import parseSEG
@@ -87,6 +90,14 @@ proc checkAsk(weights: VibWeights; context: string) =
   else:
     doAssert ask.madeBaseplate == weights.baseplateLb, context & ": " & $ask.madeBaseplate
 
+proc traceCodes(st: AppState): seq[int16] =
+  let fp = st.sessions[0].filePtr
+  for t in 0 ..< st.sessions[0].len: result.add fp[].traceKeys(t).traceCode
+
+func skipsGroundForce(field: int; weight: float): bool =
+  ## A baseplate or reaction-mass weight that must not compute a ground force.
+  field > 0 and not (weight > 0 and weight <= 1_000_000.0)
+
 proc checkWindow(st: var AppState; context, holdExact: string) =
   ## The Vibrator settings line and the agent's hundredForce, with the accelerometer
   ## constant set. `holdExact` is the judged hold-down text when that field was changed
@@ -104,9 +115,12 @@ proc checkWindow(st: var AppState; context, holdExact: string) =
   let words = st.plots[0].result.hundredWords
   let pct = st.plots[0].result.qc.hundredPct
   let agent = st.stateReport(Frontend(), """{"parts":["plots"]}""").body["plots"][^1]
+  let hold = st.sessions[0].signature.info.weights.holdDownLb
+  if st.plots[0].params.roles.groundForce < 0:
+    doAssert pct != pct, context & ": judged a force with no ground-force trace " & $pct
+    return
   doAssert agent.hasKey("hundredForce"), context & ": no hundredForce"
   let force = agent["hundredForce"].getStr
-  let hold = st.sessions[0].signature.info.weights.holdDownLb
   if unusableWeight(hold):
     doAssert pct != pct, context & ": window set a 100 % force " & $pct
     doAssert "unavailable" in words, context & ": " & words
@@ -396,35 +410,54 @@ proc main*() =
 
           var st = initAppState(indexCache = fx.dir / "cache")
           defer: st.shutdown()
-          if field == 0 or (weight > 0 and weight < Inf):
-            doAssert st.openIt(path), context
-            let s = st.sessions[0]
-            let wheel = weightsText(s.signature.info.weights)
-            doAssert wheel.startsWith(settings & ";"), context & ": " & wheel
-            var force = ["6000 lb", "4000 lb"]
-            if field > 0:
-              force[field - 1] = whole
-            let note = signatureForceNote(s.signature)
-            doAssert "baseplate " & force[0] & ", reaction mass " & force[1] & ")" in note, note
-            var pounds = ["40000 lb", "6000 lb", "4000 lb"]
-            pounds[field] = exact
-            let header = "hold-down weight " & pounds[0] & ", baseplate weight " & pounds[1] &
-              ", reaction-mass weight " & pounds[2]
-            let summary = summaryText(summaryLines(s, 0))
-            doAssert "From the header\t" & header & "\n" in summary, summary
-            let props = st.stateReport(Frontend(), """{"parts":["properties"]}""").body["properties"]
-            doAssert toSeq(props["sections"].items).anyIt(
-              toSeq(it["lines"].items).anyIt(it["value"].getStr == header)), $props
-            let holdExact = if field == 0 and not unusableWeight(weight) and weight >
-                0: exact else: ""
-            checkWindow(st, context, holdExact)
-          else:
-            let h = synth.header
-            let rawWeights = "the header's weights are " & $float64(h.baseplateLb) & " and " &
-              $float64(h.massLb) & " lb"
-            st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-            doAssert st.settle(st.log.has(rawWeights, sevError)), context & ": " & rawWeights
-            doAssert st.sessions.len == 0, context & " opened"
+          doAssert st.openIt(path), context
+          let s = st.sessions[0]
+          let wheel = weightsText(s.signature.info.weights)
+          doAssert wheel.startsWith(settings & ";"), context & ": " & wheel
+          var force = ["6000 lb", "4000 lb"]
+          if field > 0:
+            force[field - 1] = whole
+          let note = signatureForceNote(s.signature)
+          doAssert "baseplate " & force[0] & ", reaction mass " & force[1] & ")" in note, note
+          var pounds = ["40000 lb", "6000 lb", "4000 lb"]
+          pounds[field] = exact
+          let header = "hold-down weight " & pounds[0] & ", baseplate weight " & pounds[1] &
+            ", reaction-mass weight " & pounds[2]
+          let summary = summaryText(summaryLines(s, 0))
+          doAssert "From the header\t" & header & "\n" in summary, summary
+          let props = st.stateReport(Frontend(), """{"parts":["properties"]}""").body["properties"]
+          doAssert toSeq(props["sections"].items).anyIt(
+            toSeq(it["lines"].items).anyIt(it["value"].getStr == header)), $props
+          let holdExact = if field == 0 and not unusableWeight(weight) and weight >
+              0: exact else: ""
+          checkWindow(st, context, holdExact)
+          if skipsGroundForce(field, weight):
+            let which = if field == 1: "baseplate" else: "reaction-mass"
+            let sentence = "The " & which &
+              " weight is unavailable, so the ground force is not computed."
+            let codes = traceCodes(st)
+            doAssert 21'i16 in codes and 18'i16 in codes and 19'i16 in codes, $codes
+            doAssert 20'i16 notin codes and 267'i16 notin codes, context & ": " & $codes
+            doAssert not s.signature.groundForceGiven, context
+            doAssert s.len == 11, context & ": " & $s.len
+            doAssert s.signature.traces.len == 11, context
+            for t in s.signature.traces:
+              doAssert t.code notin {20'i16, 267'i16}, context & ": " & t.name
+            doAssert sentence in note, note
+            doAssert st.log.has(sentence), context & ": open message"
+            let shown = $props
+            doAssert "traces 2-4" notin shown, context
+            doAssert "pound-counts" notin shown, context
+            doAssert sentence in shown, context
+            doAssert st.plots[0].params.roles.groundForce < 0, context
+            for row in st.plots[0].result.qc.rows:
+              if $row.limit in ["average force", "peak force"]:
+                doAssert $row.status == "not judged", context & ": " & $row.limit &
+                  " " & $row.status
+          elif field > 0 and weight == 1_000_000.0:
+            doAssert s.signature.groundForceGiven, context
+            doAssert 20'i16 in traceCodes(st), context
+            doAssert "the ground force (trace 4) is computed from" in note, note
 
   block nothingIsWritten:
     withFixtures fx:

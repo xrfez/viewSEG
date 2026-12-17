@@ -10,8 +10,10 @@
 ## (263); 11 drive output (264); 12 and 13 the two per-cycle values (265, 266). Set B is the
 ## set the `.dat` file records, so it gets the standard codes; set A is the set the
 ## controller's QC report follows (probable). The ground forces are computed from the
-## header's weights and the counts: an estimate, in pound-counts. Samples are raw counts
-## exactly as recorded: no sign is changed.
+## header's weights and the counts: an estimate, in pound-counts. A baseplate or
+## reaction-mass weight that is non-finite, not above 0, or above 1,000,000 lb is not
+## used: those two traces are not written, and the file still opens. Samples are raw
+## counts exactly as recorded: no sign is changed.
 ##
 ## Time zero is the trigger the sweep fit finds in the reference, else the first frame.
 
@@ -180,9 +182,13 @@ func whyNoFit(s: VibSweep): string =
   else:
     "the reference does not fit a linear sweep"
 
-func vibWriteOptions(choice: SignatureChoice; pair: SignaturePair; paired: bool): VibWriteOptions =
-  ## The options the decode writes with. The SEG-D writer uses the same proc.
-  result = VibWriteOptions(cycleValues: true, groundForce: {vsA, vsB}, primary: vsB,
+func vibWriteOptions(choice: SignatureChoice; pair: SignaturePair; paired: bool;
+    baseplateLb, massLb: float): VibWriteOptions =
+  ## The options the decode writes with. The SEG-D writer uses the same proc. An unusable
+  ## baseplate or reaction-mass weight leaves `groundForce` empty, so the library writes
+  ## the recorded traces and does not compute a ground force.
+  let forces = if computesGroundForce(baseplateLb, massLb): {vsA, vsB} else: {}
+  result = VibWriteOptions(cycleValues: true, groundForce: forces, primary: vsB,
     timeAxis: (if choice.fromFirstFrame: vaRecord else: vaTrigger), units: vuCounts,
     traceOrder: voForces, vendorLayout: true)
   if paired:
@@ -245,7 +251,9 @@ proc segdBytes*(bytes: openArray[byte]; name, path: string; choice: SignatureCho
   ## including a pair when `decode` took one. Raises `SignatureError`. A writer's
   ## diagnostic is a failure, as the library's file writer treats one.
   let prepared = prepareShot(bytes, name, path, choice, pair)
-  let wopts = vibWriteOptions(choice, pair, prepared.paired)
+  let h = prepared.shot.header
+  let wopts = vibWriteOptions(choice, pair, prepared.paired, float64(h.baseplateLb),
+    float64(h.massLb))
   try:
     var w = openSeismicWriterBytes(SegdOutputOptions(
       sampleIntervalUs: prepared.shot.sampleIntervalUs, numSamples: prepared.shot.len,
@@ -269,7 +277,9 @@ proc decode*(bytes: openArray[byte]; name, path: string; choice: SignatureChoice
   var shot = prepared.shot
   let interval = prepared.interval
   let paired = prepared.paired
-  let wopts = vibWriteOptions(choice, pair, paired)
+  let compute = computesGroundForce(float64(shot.header.baseplateLb), float64(shot.header.massLb))
+  let wopts = vibWriteOptions(choice, pair, paired, float64(shot.header.baseplateLb),
+    float64(shot.header.massLb))
   var o = SegyOutputOptions()
   try:
     o.text = textCards(shot, wopts)
@@ -285,7 +295,7 @@ proc decode*(bytes: openArray[byte]; name, path: string; choice: SignatureChoice
     raise sigError(name, "it cannot be written in memory: " & e.msg)
   let h = shot.header
   var f = SignatureFacts(kind: sgVib, info: infoOf(shot, path), choice: choice,
-    intervalStated: false, forceChannels: false, groundForceGiven: true,
+    intervalStated: false, forceChannels: false, groundForceGiven: compute,
     masses: (float64(h.baseplateLb), float64(h.massLb), float64(h.holdDownLb)),
     sensitivities: (float64(h.sensitivity1), float64(h.sensitivity2)),
     calibrations: (float64(h.valveCal), float64(h.massCal)),
@@ -302,7 +312,8 @@ proc decode*(bytes: openArray[byte]; name, path: string; choice: SignatureChoice
     f.info.serialFrom = sfPair
     f.info.vibrator = pair.vibrator
   for i, (n, code, unit) in Layout:
-    f.traces.add SignatureTrace(name: n, short: Shorts[i], code: code, unit: unit)
+    if compute or code notin {20'i16, 267'i16}:
+      f.traces.add SignatureTrace(name: n, short: Shorts[i], code: code, unit: unit)
   let fit = shot.sweep
   f.trigger = SignatureTrigger(source: trNone,
     clockFrom: (if paired and shot.triggerSource != tsNone: "the .dat of this sweep"

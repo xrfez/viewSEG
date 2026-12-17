@@ -37,7 +37,12 @@ Set B is the set the `.dat` file records, so traces 1 to 4 are the same roles as
 is the set the controller's QC report follows (probable). A ground force here is computed: the
 baseplate weight times the baseplate acceleration plus the reaction-mass weight times the
 reaction-mass acceleration, with the weights in the file's header (pound-counts). It is an
-estimate.
+estimate. A weight of exactly 1,000,000 lb is still used.
+
+When the header's baseplate or reaction-mass weight is unusable (non-finite, zero, negative, or
+above 1,000,000 lb), the file still opens. The recorded traces are shown. The two computed
+ground-force traces are not made, and no Vibrator force QC is judged from a ground force. The
+open's message and the force note each say in one sentence which weight is unavailable.
 
 Time zero is the trigger the program finds in the reference (a linear-sweep fit, to a few
 thousandths of a frame). With no fit (a pulse, a sweep that is not linear) time zero is the first
@@ -420,8 +425,11 @@ share one value (same unit, same curve).
   file table, its clipboard and File headers > Vendor show the raw values.
 - **The force note.** The ground-force analysis describes the header weights used to compute
   the ground force. The note uses the same weight limit, and the made-force analysis uses
-  only usable weights. If the baseplate or reaction-mass weight is non-finite, zero or
-  negative, the open is refused and the error quotes the header's weights.
+  only usable weights. If the baseplate or reaction-mass weight is non-finite, zero,
+  negative, or above 1,000,000 lb, the file opens without the computed ground force. The
+  recorded traces are shown. The open's message and the force note each say in one sentence
+  which weight is unavailable. A weight of exactly 1,000,000 lb is still used, and the
+  ground force is computed.
 - **A typed 100 % force** keeps the unit it was typed in (counts, pound-counts or newtons) and
   belongs to its window. It is converted only from the file's own unit (counts for a `.dat`,
   pound-counts for a `.vib`) to newtons when a scale is given. A value in pound-counts belongs to

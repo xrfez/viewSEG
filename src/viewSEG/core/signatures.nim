@@ -202,7 +202,9 @@ func signatureOpened*(name: string; f: SignatureFacts; traces: int): string =
       else: "no trigger used: t = 0 is the first frame"
     "Opened " & name & ": vibrator .vib signature record, " & $traces & " traces at " &
       interval & " ms (assumed), recording began " &
-      timeText(f.info.triggerNs, 0) & " UTC, " & trig & ", decoded in memory."
+      timeText(f.info.triggerNs, 0) & " UTC, " & trig & ", decoded in memory." &
+      (if f.groundForceGiven: "" else: " " &
+        unavailableGroundForce(f.masses.baseplateLb, f.masses.massLb))
   of sgNone: "Opened " & name & "."
 
 func signatureForceNote*(f: SignatureFacts): string =
@@ -213,8 +215,13 @@ func signatureForceNote*(f: SignatureFacts): string =
     "M and B are forces already (the controller's mass-weighted channels): no masses are applied"
   of sgVib:
     let (baseplate, mass, _) = f.masses
-    "M and B are accelerations of set B (counts); the ground force (trace 4) is computed from " &
-      "them with the file's weights (baseplate " &
-      judgedWeightText(baseplate, $int64(round(baseplate))) & ", reaction mass " &
-      judgedWeightText(mass, $int64(round(mass))) & "): no typed masses are applied"
+    let weights = "baseplate " & judgedWeightText(baseplate, $int64(round(baseplate))) &
+      ", reaction mass " & judgedWeightText(mass, $int64(round(mass)))
+    if f.groundForceGiven:
+      "M and B are accelerations of set B (counts); the ground force (trace 4) is computed from " &
+        "them with the file's weights (" & weights & "): no typed masses are applied"
+    else:
+      "M and B are accelerations of set B (counts); the ground force is not computed (" &
+        weights & "). " & unavailableGroundForce(baseplate, mass) &
+        " No typed masses are applied"
   of sgNone: ""

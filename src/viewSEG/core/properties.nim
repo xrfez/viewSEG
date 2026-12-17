@@ -287,12 +287,19 @@ func signatureLines*(f: SignatureFacts; pairText = ""): seq[SummaryLine] =
       ", mass-displacement calibration " & exactText(f.calibrations.mass) &
       ", two values of unknown meaning"
     result.channelLines f
-    result.add "Accelerometer sets", "set B (traces 2-4): the set the .dat file records; the " &
-      "primary set"
-    result.add "", "set A (traces 5-7): the set the controller's QC report follows (probable)"
+    if f.groundForceGiven:
+      result.add "Accelerometer sets", "set B (traces 2-4): the set the .dat file records; the " &
+        "primary set"
+      result.add "", "set A (traces 5-7): the set the controller's QC report follows (probable)"
+      result.add "Units", "raw counts; ground forces in pound-counts (the header's weights x " &
+        "counts)"
+    else:
+      result.add "Accelerometer sets", "set B (traces 2-3): the set the .dat file records; the " &
+        "primary set. " & unavailableGroundForce(m.baseplateLb, m.massLb)
+      result.add "", "set A (traces 4-5): the set the controller's QC report follows (probable)"
+      result.add "Units", "raw counts; no ground force is computed"
     result.add "", "two acquisition paths of the vibrator's motion; which runs through the " &
       "controller's electronics is not known"
-    result.add "Units", "raw counts; ground forces in pound-counts (the header's weights x counts)"
     result.add "Polarity", "as recorded: no sign is changed"
     result.heading "The controller's QC"
     result.add "Record", "not in a .vib file: it is in the .dat of this sweep"

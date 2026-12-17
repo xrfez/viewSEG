@@ -702,7 +702,10 @@ SEG kind (`core/filekinds`: `fkDat`, `fkVib`), never by their extension. Both go
 - A `.dat` is four traces (reference 21, reaction-mass force 18, baseplate force 19, the
   controller's ground force 20, the sum of the two); a `.vib` is 13 in the order
   `voForces` writes (the same four roles of set B first, then set A's 258, 257 and 267, then
-  the hydraulics, drive and per-cycle values). All are auxiliary to viewSEG (`auxLike`); the
+  the hydraulics, drive and per-cycle values). A baseplate or reaction-mass weight that is
+  non-finite, not above 0, or above 1,000,000 lb opens without those two computed ground-force
+  traces (`groundForce` empty); the open's message says which weight is unavailable. All are
+  auxiliary to viewSEG (`auxLike`); the
   trace names come from the layout (`Session.traceNames`, shown by the readout and the display
   header); samples are raw counts exactly as recorded. A signature file adds nothing to the
   map, has no shots and no cache.
