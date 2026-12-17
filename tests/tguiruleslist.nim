@@ -27,7 +27,8 @@
 ##
 ## The ticks: with the focus gate left off a tick, "the first click on an unfocused window
 ## ticked"; with Remove selected sending one command per ticked row, "Remove selected made 3
-## history steps, not one".
+## history steps, not one". With the description left off the rule step, "Undo names the
+## agent's change" failed.
 ##
 ## The moves: with the moves table's Remove sending nothing, "Remove takes the move away did
 ## not happen"; with the moves' not-kept mark left out, "the failed moves write is not said";
@@ -252,6 +253,36 @@ proc main*() =
         ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
     step("the filled list of an id-less project says session only", makeFixed,
       proc (f: FrameInfo): bool = f.hasMark("rules.count 1") and f.hasMark("rules.session"))
+    proc makeGroup(f: FrameInfo) =
+      f.apply Command(kind: ckTraceRule, ruleLine: 6, rulePoint: 1, ruleComponent: 2,
+        ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
+      f.apply Command(kind: ckTraceRule, ruleLine: 7, rulePoint: 1, ruleComponent: 2,
+        ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
+    step("three rules are listed for the named undo", makeGroup, proc (f: FrameInfo): bool =
+      f.hasMark("rules.count 3") and f.hasMark("rules.selected 0"))
+    step("the three rules are ticked", noop, proc (f: FrameInfo): bool =
+      if wait mod 6 == 3 and not f.hasMark("rules.selected 3"):
+        let n = if f.hasMark("rules.selected 0"): 0
+                elif f.hasMark("rules.selected 1"): 1 else: 2
+        f.click(f.markOf("rules.tick " & $n).centre)
+      wait > 8 and f.hasMark("rules.selected 3"))
+    step("Remove selected is what Undo names", noop, proc (f: FrameInfo): bool =
+      if f.core.traceRules.len == 0 and wait > 7:
+        return f.hasMark("rules.undo.said Remove 3 rules") and
+          f.hasMark("rules.undo.label Undo rules: Remove 3 rules (" &
+            $f.core.rulesUndoable & ")")
+      if wait mod 6 == 3 and f.hasMark("rules.removeSelected"):
+        f.click(f.markOf("rules.removeSelected").centre)
+      false)
+    proc agentKill(f: FrameInfo) =
+      f.apply Command(kind: ckTraceRule, origin: coAgent, ruleLine: 9, rulePoint: 1,
+        ruleComponent: 2, ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
+    step("Undo names the agent's change", agentKill, proc (f: FrameInfo): bool =
+      if not f.hasMark("rules.undo.said agent: kill 9/1"): return false
+      let named = "Undo rules: agent: kill 9/1 (" & $f.core.rulesUndoable & ")"
+      doAssert f.hasMark("rules.undo.label " & named), "Undo names the agent's change"
+      f.shot "rules-undo.png"
+      true)
 
     var at = 0
     var started = false

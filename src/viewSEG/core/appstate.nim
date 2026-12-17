@@ -941,6 +941,18 @@ func rulesRedoable*(state: AppState): int =
   ## The number of undone trace-rule edits that Redo rules can put back.
   state.keptRedo.ruleSteps
 
+func newestRuleWords(history: seq[KeptStep]): string =
+  for i in countdown(history.high, 0):
+    if history[i].kind == kuRules: return history[i].ruleStep.said
+
+func rulesUndoWords*(state: AppState): string {.inline.} =
+  ## The short description of the trace-rule edit Undo rules takes back, or "" when none remains.
+  state.keptUndo.newestRuleWords
+
+func rulesRedoWords*(state: AppState): string {.inline.} =
+  ## The short description of the trace-rule edit Redo rules puts back, or "" when none remains.
+  state.keptRedo.newestRuleWords
+
 func inProject*(state: AppState): bool {.inline.} =
   ## Whether a project is open.
   state.project.dir.len > 0

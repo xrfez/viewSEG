@@ -897,9 +897,10 @@ keys; ticks stay on their rules when the table is sorted, and go when the rules 
 window is hidden). Above the table, a line counts the ticked rules, and **Clear selection**,
 **Remove selected**, **Set on** and **Set off** act on them: one change for the whole selection
 and one step to undo, refused whole when the rules changed since the table was drawn.
-**Undo rules** and **Redo rules** show how many rule edits each can move and work even when
-the table is empty; the other edits of the shared history (station moves, plot roles) are
-left alone. A click on the window while another has the focus only focuses it. The list
+**Undo rules** and **Redo rules** name the next rule edit and how many each can still move
+("Undo rules: Remove 3 rules (2)", "Redo rules: agent: kill 1001/101 (1)"); a description
+wider than the window is in the button's tooltip instead. They work even when the table is
+empty; the other edits of the shared history (station moves, plot roles) are left alone. A click on the window while another has the focus only focuses it. The list
 follows every change of the rules, made from the menu, an agent or a project opened.
 
 Under the rules, a second table, **Station moves**, lists the project's station moves: the

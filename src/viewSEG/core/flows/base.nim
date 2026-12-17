@@ -40,6 +40,7 @@ from ../reads/files import editsAt, hiddenOf, keyOf, seismicAt, storeFor, templa
 from ../reads/panels import auxIndex, fileHasAuxiliary, joinedOf
 from ../reads/survey import shownUnderlayBounds, templateAvailable
 from ../reads/settings import keeps, needsKeepWords, stores
+from ../app/rulechanges import said
 
 privateAccess(AppState)
 privateAccess(KeptStep)
@@ -258,7 +259,8 @@ proc walkKeptHistory*(state: var AppState; back, rulesOnly: bool;
   ## Moves the newest step (`rulesOnly`: the newest rule step) from one side of the
   ## shared history to the other and asks `restore` to put that step back. `blocked`
   ## refuses a move or rule step (lists still opening, an import running). False when
-  ## there is no such step or it is blocked.
+  ## there is no such step or it is blocked. A rule step's short description is named
+  ## after the sentence that says where it was put back.
   let at = if back: newestKeptStep(state.keptUndo, rulesOnly)
            else: newestKeptStep(state.keptRedo, rulesOnly)
   if at < 0: return false
@@ -283,7 +285,10 @@ proc walkKeptHistory*(state: var AppState; back, rulesOnly: bool;
       " in what is in effect only, for this session."
     else:
       " in what is in effect and in what a save writes."
-  state.log.add(sevInfo, "project", action & where)
+  let named =
+    if step.kind == kuRules and step.ruleStep.said.len > 0: " (" & step.ruleStep.said & ")"
+    else: ""
+  state.log.add(sevInfo, "project", action & where & named)
   if back: state.keptRedo.add step
   else: state.keptUndo.add step
   result = true

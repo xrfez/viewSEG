@@ -708,9 +708,11 @@ Click a column header to sort by it, or click it again to reverse the order.
 viewSEG keeps the last 32 undo steps in memory across trace rules, station moves and plot
 roles, including with no project open. A changed rule edit is one step, including an edit
 made through the agent's `trace rule` command. The Trace rules window command treats
-removing a selection or setting it on or off as one step. Its Undo rules and Redo rules
-actions move the newest rule step in their direction and leave station moves and plot roles
-in place. Rule steps restore the rules in effect and the rules kept by the project as they
+removing a selection or setting it on or off as one step. Each rule step keeps a short
+description of what changed and who did it. Its Undo rules and Redo rules actions move the
+newest rule step in their direction, name that step, and leave station moves and plot roles
+in place. Messages names it too, after the sentence that says where the step was put back.
+Rule steps restore the rules in effect and the rules kept by the project as they
 were at that step. Session-only rules stay session-only after undo or redo. The file's
 trace-edit history is separate. Leaving, opening or making a project clears the history,
 including when the same project is reopened. Dropping the agent level below change clears

@@ -238,7 +238,7 @@ export statewalk, latestSurveyPreviewProblem
 # What ui/, remote/ and view/ named before, by name: `export appstate` would pass on the
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
-export rulesUndoable, rulesRedoable
+export rulesUndoable, rulesRedoable, rulesUndoWords, rulesRedoWords
 export latestSurveyPreview, RecordState, requestSurveyPreview, shownFile, surveyHeld,
   SurveyRestore, VendorState
 # What ui/, remote/ and view/ named before, by name: exporting the read module would
@@ -2679,7 +2679,7 @@ proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigi
   if state.listsEditProblem().len > 0: return
   var step = replaceTraceRules(state.ruleOverlay.value, state.project.doc.traceRules,
     state.ruleOverlay.on, rules,
-    stores(origin, knKeep, state.agentLevel))
+    stores(origin, knKeep, state.agentLevel), origin)
   if step.isSome: state.rememberRuleEdit(move step.get, origin)
 
 var lookupWait* = initDuration(seconds = 10)

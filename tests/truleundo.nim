@@ -14,7 +14,8 @@
 ## sent with the first's revision was refused ("a second Undo pressed before the first was
 ## applied was refused"). Without the empty-history words, that Undo said nothing of its own.
 ## Without counting kept rules only when the store is writable, a read-only group's words said
-## "to keep".
+## "to keep". Without the description on the rule step, "Undo names the agent's change" failed
+## ("Remove 3 rules" stayed after the agent edit).
 
 import std/[assertions, importutils, json, os, strutils, tables]
 from parseSEG/model/traceindex import stationKey
@@ -74,6 +75,8 @@ proc projectChanges(root: string) =
   state.openProject(project, make = true)
   doAssert state.traceRules.lines == @[1.0], "New did not carry only kept rules"
   doAssert not state.undoKeptEdit() and not state.redoKeptEdit(), "New kept rule history"
+  doAssert state.rulesUndoWords.len == 0 and state.rulesRedoWords.len == 0,
+    "a project change left a rule description"
   doAssert state.listsWritten()
 
   state.apply ruleCmd(3)
@@ -248,6 +251,66 @@ proc writeFailed(root: string) =
   doAssert state.redoKeptEdit() and state.traceRules.len == 0
   doAssert state.listsWritten()
 
+proc rulesAction(state: var AppState; action: TraceRulesAction;
+    keys: seq[RuleKey] = @[]; origin = coWindow) =
+  state.apply Command(kind: ckTraceRulesAction, rulesAction: action,
+    rulesKeys: keys, rulesRevision: state.rulesRevision, origin: origin)
+
+proc described() =
+  block putForgetAndList:
+    var state = initAppState()
+    defer: state.shutdown()
+    state.apply ruleCmd(1)
+    doAssert state.rulesUndoWords == "kill 1/1", state.rulesUndoWords
+    state.apply ruleCmd(1, on = false)
+    doAssert state.rulesUndoWords == "end kill 1/1", state.rulesUndoWords
+    state.apply ruleCmd(1, forget = true)
+    doAssert state.rulesUndoWords == "remove kill 1/1", state.rulesUndoWords
+    var replacement: TraceRules
+    doAssert replacement.put(TraceRule(station: stationKey(4, 1, 0), component: 2,
+      kind: rkKilled, on: true, always: true))
+    state.setTraceRules(replacement, coWindow)
+    doAssert state.rulesUndoWords == "replace with 1 rule", state.rulesUndoWords
+    state.useLiveAgentLevel(alKeep)
+    state.setTraceRules(TraceRules(), coAgent)
+    doAssert state.rulesUndoWords == "agent: replace with 0 rules", state.rulesUndoWords
+    doAssert state.undoTraceRules()
+    doAssert state.rulesRedoWords == "agent: replace with 0 rules", state.rulesRedoWords
+
+  block groupThenAgent:
+    var state = initAppState()
+    defer: state.shutdown()
+    state.apply ruleCmd(1)
+    state.apply ruleCmd(2)
+    state.apply ruleCmd(3)
+    var keys: seq[RuleKey]
+    for rule in state.traceRules: keys.add rule.ruleKey
+    state.rulesAction(traSetOff, keys)
+    doAssert state.rulesUndoWords == "Set 3 rules off", state.rulesUndoWords
+    state.rulesAction(traSetOn, keys)
+    doAssert state.rulesUndoWords == "Set 3 rules on", state.rulesUndoWords
+    state.rulesAction(traRemove, keys)
+    doAssert state.rulesUndoWords == "Remove 3 rules", state.rulesUndoWords
+    state.useLiveAgentLevel(alKeep)
+    state.apply ruleCmd(9, coAgent)
+    doAssert state.rulesUndoWords == "agent: kill 9/1",
+      "Undo names the agent's change: " & state.rulesUndoWords
+    let said = state.rulesUndoWords
+    doAssert state.undoTraceRules()
+    doAssert state.rulesRedoWords == said, state.rulesRedoWords
+    doAssert state.rulesUndoWords == "Remove 3 rules", state.rulesUndoWords
+
+  block atTheCap:
+    var state = initAppState()
+    defer: state.shutdown()
+    for line in 1..33:
+      state.apply ruleCmd(float64(line))
+    doAssert state.rulesUndoable == 32, "the cap did not keep 32 rule steps"
+    doAssert state.rulesUndoWords == "kill 33/1", state.rulesUndoWords
+    doAssert state.undoTraceRules()
+    doAssert state.rulesRedoWords == "kill 33/1", state.rulesRedoWords
+    doAssert state.rulesUndoWords == "kill 32/1", state.rulesUndoWords
+
 proc boundaries() =
   withFixtures fx:
     projectChanges(fx.dir / "projects")
@@ -256,11 +319,6 @@ proc boundaries() =
     writeRefused(fx.dir / "readonly")
     readOnlyGroup(fx.dir / "readonly-group")
     writeFailed(fx.dir / "failed")
-
-proc rulesAction(state: var AppState; action: TraceRulesAction;
-    keys: seq[RuleKey] = @[]; origin = coWindow) =
-  state.apply Command(kind: ckTraceRulesAction, rulesAction: action,
-    rulesKeys: keys, rulesRevision: state.rulesRevision, origin: origin)
 
 proc groups(root: string) =
   var state = start(root / "config")
@@ -516,6 +574,7 @@ proc main*() =
     doAssert state.said("no trace-rule edit to redo", serial),
       "a Redo with nothing to redo said nothing of its own"
 
+  described()
   boundaries()
   windowOnly()
   withFixtures fx:

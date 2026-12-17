@@ -1,5 +1,6 @@
 ## Edits and restores the live and kept copies of the project's trace rules.
-## Each changed pair yields one step for the shared list history.
+## Each changed pair yields one step for the shared list history, with a short
+## description of what changed and who did it.
 
 import std/[options, sets, strutils]
 from parseSEG/model/traceindex import StationKey, stationKey
@@ -13,6 +14,7 @@ type
   RuleStep* = object ## An edit's before and after rules, including its session overlay.
     before, after: RuleSnapshot
     agentEntry: bool
+    said: string
 
   RuleEdit* = object ## The outcome of a rule edit.
     step: Option[RuleStep]
@@ -34,12 +36,16 @@ func agentEntry*(step: RuleStep): bool {.inline.} =
   ## Whether the edit named an entry held only for the session.
   step.agentEntry
 
+func said*(step: RuleStep): lent string {.inline.} =
+  ## The short description kept with the step: what changed, and who, for the history buttons.
+  step.said
+
 func stored*(step: RuleStep): bool =
   ## Whether this step changed the kept rules.
   step.before.kept != step.after.kept
 
 proc applyRuleEdit(overlay, kept: var TraceRules; on: var bool;
-    liveNext, keptNext: sink TraceRules; agentEntry = false): Option[RuleStep] =
+    liveNext, keptNext: sink TraceRules; words: string; agentEntry = false): Option[RuleStep] =
   let liveBefore = if on: overlay else: kept
   if liveNext == liveBefore and keptNext == kept:
     return none(RuleStep)
@@ -47,14 +53,42 @@ proc applyRuleEdit(overlay, kept: var TraceRules; on: var bool;
   result = some(RuleStep(
     before: RuleSnapshot(live: liveBefore, kept: kept, on: on),
     after: RuleSnapshot(live: liveNext, kept: keptNext, on: onNext),
-    agentEntry: agentEntry))
+    agentEntry: agentEntry, said: words))
   (overlay, kept, on) = (liveNext, keptNext, onNext)
 
+func byAgent(origin: CommandOrigin): string =
+  if origin == coAgent: "agent: " else: ""
+
+func countSaid(n: int): string =
+  $n & (if n == 1: " rule" else: " rules")
+
+func replaceSaid(origin: CommandOrigin; n: int): string =
+  byAgent(origin) & "replace with " & countSaid(n)
+
+func shortKind(kind: RuleKind): string =
+  case kind
+  of rkKilled: "kill"
+  of rkReversed: "reverse"
+  of rkExcluded: "exclude"
+  of rkFilter: "filter"
+
+func oneSaid(origin: CommandOrigin; verb, station: string): string =
+  byAgent(origin) & verb & " " & station
+
+func groupSaid(action: RuleAction; n: int): string =
+  let rules = countSaid(n)
+  case action
+  of raRemove: "Remove " & rules
+  of raSetOn: "Set " & rules & " on"
+  of raSetOff: "Set " & rules & " off"
+
 proc replaceTraceRules*(overlay, kept: var TraceRules; on: var bool;
-    rules: TraceRules; storing: bool): Option[RuleStep] =
+    rules: TraceRules; storing: bool; origin: CommandOrigin): Option[RuleStep] =
   ## Replaces the live list and, with keep authority, supplies the same explicit replacement
-  ## for the kept list. Returns a step only if either copy changes.
-  applyRuleEdit(overlay, kept, on, rules, (if storing: rules else: kept))
+  ## for the kept list. Returns a step only if either copy changes. The step says
+  ## "replace with N rules", or "agent: replace with N rules" when an agent asked.
+  applyRuleEdit(overlay, kept, on, rules, (if storing: rules else: kept),
+    replaceSaid(origin, rules.len))
 
 func finite(x: float64): bool {.inline.} =
   x == x and abs(x) < Inf
@@ -86,7 +120,9 @@ proc editTraceRule*(overlay, kept: var TraceRules; on: var bool;
     stationWords: proc(k: StationKey): string {.nimcall.}): RuleEdit =
   ## Applies a put or forget to the live list and, with keep authority, edits the
   ## corresponding kept entry independently. A live-only entry stays live-only.
-  ## Both candidates must be valid before either list is changed.
+  ## Both candidates must be valid before either list is changed. The step says
+  ## "kill 12/1007", "remove kill 12/1007" or "end kill 12/1007", with "agent: "
+  ## in front when an agent asked.
   result.problem = ruleProblem(cmd)
   if result.problem.len > 0: return
 
@@ -120,7 +156,12 @@ proc editTraceRule*(overlay, kept: var TraceRules; on: var bool;
       of rkFilter: "filtered by its own filter"
     result.words = who.capitalizeAscii & (if rule.on: " is " else: " is no longer ") &
       effect & whenWords
-  result.step = applyRuleEdit(overlay, kept, on, liveNext, keptNext, agentEntry)
+  let verb =
+    if cmd.ruleForget: "remove " & shortKind(key.kind)
+    elif rule.on: shortKind(key.kind)
+    else: "end " & shortKind(key.kind)
+  result.step = applyRuleEdit(overlay, kept, on, liveNext, keptNext,
+    oneSaid(cmd.origin, verb, stationWords(station)), agentEntry)
 
 proc restoreTraceRules*(overlay, kept: var TraceRules; on: var bool;
     step: RuleStep; back: bool): bool =
@@ -135,6 +176,7 @@ func changes(rule: TraceRule; action: RuleAction): bool {.inline.} =
 proc editRuleGroup*(overlay, kept: var TraceRules; on: var bool;
     keys: openArray[RuleKey]; action: RuleAction; writable: bool): RuleEdit =
   ## Applies one window edit to all selected live entries and their kept counterparts.
+  ## The step says "Remove N rules", "Set N rules on" or "Set N rules off".
   ## A missing live key refuses the entire group. A live-only entry remains session-only.
   ## `writable` is false when the records store cannot keep the change: a kept entry that
   ## changes is then counted for this session, not as kept.
@@ -165,7 +207,8 @@ proc editRuleGroup*(overlay, kept: var TraceRules; on: var bool;
     if key in selected and key notin keptChanged and rule.changes(action):
       inc sessionOnly
 
-  result.step = applyRuleEdit(overlay, kept, on, liveNext, keptNext)
+  result.step = applyRuleEdit(overlay, kept, on, liveNext, keptNext,
+    groupSaid(action, keys.len))
   result.words = case action
     of raRemove: "Removed trace rules"
     of raSetOn: "Set trace rules on"

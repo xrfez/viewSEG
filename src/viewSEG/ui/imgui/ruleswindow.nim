@@ -8,9 +8,9 @@
 ##
 ## Above the table: the count of ticked rules, Clear selection, Remove selected, Set on and
 ## Set off (one command for the whole selection, with the revision of the rows shown), and
-## Undo rules and Redo rules with how many rule edits each can still move, drawn even when
-## the table is empty. Ticks are kept through sorting and cleared when the rules change or the
-## window hides; a click on an unfocused window only focuses it.
+## Undo rules and Redo rules name the next rule edit and how many each can still move,
+## drawn even when the table is empty. Ticks are kept through sorting and cleared when the
+## rules change or the window hides; a click on an unfocused window only focuses it.
 ##
 ## Below the rules, a second table lists the project's station moves (receiver, from when,
 ## position, note), each with a Remove that sends the command the plot's "Remove the move of
@@ -136,6 +136,15 @@ proc groupCommand(action: TraceRulesAction; keys: seq[RuleKey]; revision: int): 
   Command(kind: ckTraceRulesAction, rulesAction: action, rulesKeys: keys,
     rulesRevision: revision)
 
+proc historyText(label: string; count: int; said: string; room: float32):
+    tuple[shown, tip: string] =
+  ## The button's words, and a tooltip when that label is wider than the window.
+  let full = historyLabel(label, count, said)
+  if said.len == 0: return (full, "")
+  let pad = igGetStyle().FramePadding.x * 2
+  let need = igCalcTextSize(full.cstring, nil, false, -1).x + pad
+  if need <= room: (full, "") else: (historyLabel(label, count), full)
+
 proc drawTools(ui: var RulesUi; st: AppState; marks: var Marks; commands: var seq[Command]) =
   ## The group buttons and the history buttons. A button acts only when the window had the
   ## focus; the group ones send one command for the whole selection.
@@ -152,13 +161,21 @@ proc drawTools(ui: var RulesUi; st: AppState; marks: var Marks; commands: var se
       else: commands.add groupCommand(action, keys, ui.built[0])
     marks.mark("rules." & name)
   igEndDisabled()
+  igNewLine()
+  let room = igGetContentRegionAvail().x
   let (undos, redos) = (st.rulesUndoable, st.rulesRedoable)
-  for (label, action, count, name) in [(UndoRulesLabel, traUndo, undos, "undo"),
-      (RedoRulesLabel, traRedo, redos, "redo")]:
+  let undoSaid = st.rulesUndoWords
+  let redoSaid = st.rulesRedoWords
+  for (label, action, count, said, name) in [(UndoRulesLabel, traUndo, undos, undoSaid, "undo"),
+      (RedoRulesLabel, traRedo, redos, redoSaid, "redo")]:
+    let text = historyText(label, count, said, room)
     igBeginDisabled(count == 0)
-    if igButton(historyLabel(label, count).cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+    if igButton(text.shown.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
       commands.add groupCommand(action, @[], 0)
     marks.mark("rules." & name & " " & $count)
+    marks.mark("rules." & name & ".label " & text.shown)
+    if said.len > 0: marks.mark("rules." & name & ".said " & said)
+    if text.tip.len > 0: tip(text.tip)
     igEndDisabled()
     igSameLine(0, -1)
   igNewLine()

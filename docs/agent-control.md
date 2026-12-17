@@ -729,7 +729,8 @@ for each file or trace the window's Unread list names.
 ## Trace rules and station moves
 
 The `trace rule` command still requires **keep**. The user can undo or redo its edits
-through the shared rule history. Group changes, Undo rules and Redo rules are reserved
+through the shared rule history. The Trace rules window names the next one, with "agent:"
+when an agent made it. Group changes, Undo rules and Redo rules are reserved
 for the user in the Trace rules window.
 
 At **look** level, `state` returns the project's trace rules and station moves in effect, a

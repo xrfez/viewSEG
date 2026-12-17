@@ -120,9 +120,10 @@ func selectedWords*(n: int): string =
   ## "No rules ticked." or "2 rules ticked."
   if n == 0: "No rules ticked." else: $n & (if n == 1: " rule" else: " rules") & " ticked."
 
-func historyLabel*(label: string; count: int): string =
-  ## "Undo rules (3)": a history button with the number of rule edits it can move.
-  label & " (" & $count & ")"
+func historyLabel*(label: string; count: int; said = ""): string =
+  ## "Undo rules: Remove 3 rules (2)", or "Undo rules (0)" when nothing is named.
+  if said.len == 0: label & " (" & $count & ")"
+  else: label & ": " & said & " (" & $count & ")"
 
 func forgetCommand*(rule: TraceRule): Command =
   ## The command that takes `rule` away: the one the trace menu's "Remove this rule" (and the
