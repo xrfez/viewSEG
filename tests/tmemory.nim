@@ -36,6 +36,7 @@
 ## "the export holds the agent's kill"; with the edits kept by path (`keyOf` the path itself),
 ## "the link does not share the edits".
 ## With the CSV reader ignoring the file column, "the other CSV file was not named in a warning".
+## Without `exportEdits` checking whether edits wait, "the export did not say why it must wait".
 
 import std/[atomics, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, jobs, processing, state]
@@ -330,6 +331,13 @@ proc main*() =
       st.edit(teKilled, 9)
       doAssert not st.editsOf(0).has(teKilled, 9) and st.said("its edits wait", sevWarning) == 1,
         "an edit was taken before the file's stamp was known"
+      let blocked = [fx.dir / "blocked.csv", fx.dir / "blocked.nif"]
+      for dest in blocked:
+        let warnings = st.said("its edits wait", sevWarning)
+        st.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: dest)
+        doAssert st.said("its edits wait", sevWarning) == warnings + 1 and
+          "reading its first and last bytes" in st.lastWarning,
+          "the export did not say why it must wait: " & dest.extractFilename
       release(b)
       doAssert st.settle(st.recordState(b) == rsConfirmed and st.editsOf(0).has(teKilled, 3)),
         "the edits did not come once the drive answered: " & $st.recordState(b)
@@ -337,6 +345,8 @@ proc main*() =
       doAssert st.editsOf(0).has(teKilled, 9), "an edit is refused once the stamp came"
       st.edit(teKilled, 9, on = false)
       doAssert st.written
+      for dest in blocked:
+        doAssert not fileExists(dest), "an export was queued while edits waited"
       doAssert editsAt(config, b).lists[teKilled] == @[3], dumpRows(config)
       st.shutdown()
     block hashBesideBackground:

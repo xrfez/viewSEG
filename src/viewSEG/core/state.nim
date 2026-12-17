@@ -3021,11 +3021,10 @@ proc endMemoryWork(state: var AppState; job: JobInfo): bool =
   false
 
 proc exportEdits(state: var AppState; cmd: Command) =
-  ## `ckExportEdits`: the edits kept of the file `cmd.panel` shows (what
-  ## its memory holds: edits shown for the session only are left
-  ## out, and said), written to `cmd.listPath` (CSV when it ends in
-  ## `.csv`, else NIF) by a job that adds each trace's record and channel
-  ## from the keys, then the disk thread.
+  ## `ckExportEdits`: writes the kept edits of the file `cmd.panel` shows to
+  ## `cmd.listPath` (`.csv` or NIF). Refuses while those edits wait for a check.
+  ## A job adds record and channel from the keys, then the disk thread writes
+  ## the list. Messages counts session-only edits left out of the export.
   let k = state.findPanel(cmd.panel)
   let i = if k >= 0: state.shownFile(k) else: -1
   if i < 0:
@@ -3042,6 +3041,7 @@ proc exportEdits(state: var AppState; cmd: Command) =
       return
     s = state.sessions[oi]
   let disk = s.diskPath
+  if state.refusesEdits(cmd, disk): return
   template e: untyped = state.editsAt(disk)
   # What is kept, as the next run shows it: an export is handed on and
   # outlives the session, which an agent's edit does not.

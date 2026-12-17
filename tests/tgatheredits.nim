@@ -596,6 +596,10 @@ proc program(fx: Fixtures) =
     st.joinSurvey(fx)
     var g = st.gather(dir)
     let (aAt, bAt) = (g.indexOf("a-shot1.sgy"), g.indexOf("b-shot2.sgy"))
+    for ext in [".csv", ".nif"]:
+      let dest = fx.dir / ("gather" & ext)
+      st.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: dest)
+      doAssert "the file on disk is not open" in st.lastText and not fileExists(dest), st.lastText
     st.onGather(g, teReversed, true, ["a-shot1.sgy", "b-shot2.sgy"])
     doAssert st.editsAt(a).has(teReversed, AtStation), "the gather's reversal did not reach a: " &
       st.lastText
