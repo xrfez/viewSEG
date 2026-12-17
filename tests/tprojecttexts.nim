@@ -1,7 +1,7 @@
 ## Text header templates in the project open (`ckOutputText`), as name
 ## patterns are (`tnamepatterns`): saved under a name (the same name in any
 ## case replaces that template in its place), deleted, chosen (an empty name
-## is the writer's own text). A template that cannot be kept is refused with
+## is the viewSEG default text header). A template that cannot be kept is refused with
 ## `textProblem`'s sentence; no project is refused
 ## and not marked changed; at most 32 are kept; a child of a template this
 ## version does not know stays on replace and goes on delete. The choice and
@@ -98,7 +98,8 @@ proc main*() =
     doAssert st.project.doc.outputText == ""
     let cleared = st.project.revision
     st.act otaChoose, "   "
-    doAssert st.project.revision == cleared, "choosing the writer's own text again changed it"
+    doAssert st.project.revision == cleared,
+      "an empty choice is the viewSEG default text header; choosing it again changed it"
 
     st.save tmpl("From agent", "C 1"), coAgent
     st.act otaChoose, "from AGENT"

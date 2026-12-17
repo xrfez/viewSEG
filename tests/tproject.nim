@@ -63,7 +63,8 @@
 ## `(outputTexts`; with an unknown child of a template dropped, `(kept` was not
 ## written back; with an encoding other than the two taken as EBCDIC, a template
 ## of `utf8` was kept; with the text choice not checked, "Nope" stayed chosen.
-## With the missing text choice message unchanged, it did not say the viewSEG default text header is used.
+## With the missing text choice message unchanged, it did not say the
+## viewSEG default text header is used.
 ## With the id left out of the writer, the document held no `(id`.
 
 import std/[assertions, options, os, sequtils, strutils, times]

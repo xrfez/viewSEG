@@ -24,7 +24,8 @@
 ## header through the same dispatcher the client uses.
 ## Without forwarding the reference to the template renderer, the stored
 ## sweep and both record-trace references appeared as "REFERENCE: none".
-## With a refused template reported the header it would have had, it did not say the viewSEG default text header was written.
+## With a refused template reported the header it would have had, it did not
+## say the viewSEG default text header was written.
 ##
 ## Runs on a copy of samples/land/shots.sgy and samples/land/shots.sgd and on
 ## small files written here.

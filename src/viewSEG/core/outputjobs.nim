@@ -137,7 +137,7 @@ func textNotUsedLine(name, why, written: string): string =
     (if why.endsWith('.'): why else: why & ".") & " " & written
 
 func textNotUsed*(name, why: string): string {.inline.} =
-  ## The viewSEG default text header written when a template cannot be used.
+  ## The result line for a file whose template `name` was not used, with `why`.
   textNotUsedLine(name, why, "The viewSEG default text header was written.")
 
 func sliceTextNotUsed*(name, why: string): string {.inline.} =
