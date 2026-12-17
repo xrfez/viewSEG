@@ -1,5 +1,4 @@
-## A project's parts on their own (`core/project`, `core/projectnif`,
-## `core/surveystore`), without a window:
+## A project's parts on their own (`core/project`, `core/projectnif`), without a window.
 ##
 ## - the project document read back as written (its data folders, its
 ##   survey's copies with their originals, the import's options and units,
@@ -10,11 +9,8 @@
 ## - paths kept relative to the project folder and absolute, looked for in
 ##   that order and then beside the project (a project handed over with its
 ##   data beside it), and a folder re-pointed when its drive moved;
-## - the survey kept in `survey.bin`: an SPS survey's points and relations,
-##   a P1 file's shotpoints and a CSV table read back as parseSEG read them
-##   from the files; a byte changed or the file cut short is refused before
-##   anything is handed over. The column map used last is written and read
-##   with a stored log's map, and a hostile node is left out.
+## - the column map used last is written and read with a stored log's map, and a
+##   hostile node is left out.
 ##
 ## Seen to fail: with `lastPart` not reading both separators or `isInside` comparing as given,
 ## the Windows-path assertions after the `isInside` check. With `lastPart` using the folded key,
@@ -34,8 +30,7 @@
 ## import original, "/jobs/shots.csv is among the project's files";
 ## with `candidates` looking at the absolute place first, "a
 ## project copied with its data finds its own copy first" (it found the old
-## folder); with the store's hash left out of `readStore`'s check, "a
-## changed byte is refused" (the points came back with a wrong easting);
+## folder);
 ## with `later` not written back, "a later version's part is kept"; with a
 ## device name accepted, a hostile `(file "CON")` was stored; with a hostile
 ## `(lastShotMap)` stored anyway, `lastShotMap` kept `(role "not a role")`; with
@@ -71,23 +66,12 @@
 
 import std/[assertions, options, os, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[jobs, join, nif, outputnames, outputtext, processing, project, projectjobs,
-  projectnif, shotlog,
-  surveystore]
-import viewSEG/core/app/surveyrequest
-import utils/[fixtures, waiting]
+import viewSEG/core/[join, nif, outputnames, outputtext, processing, project, projectjobs,
+  projectnif, shotlog]
 
 func h(path: string): string =
   ## A POSIX-style absolute path as the host writes it: on Windows on drive C.
   when defined(windows): "C:" & path.replace('/', '\\') else: path
-
-proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
-
-proc run(work: JobWork) =
-  let jobs = initJobs()
-  let id = jobs.submit(JobSpec(title: "t", lane: jlBackground), work)
-  doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled})
-  doAssert jobs.state(id) == jsDone, $jobs.info(id)
 
 proc main*() =
 
@@ -470,61 +454,6 @@ proc main*() =
     doAssert h"/jobs/shots.csv" notin own, "/jobs/shots.csv is among the project's files"
     doAssert h"/jobs/Land 2026/missing-traces.csv" notin own, "a new file in the folder"
     doAssert ownFiles("", d).len == 0, "no project holds no file"
-  block store:
-    withFixtures fx:
-      let survey = fx.surveySps()
-      let dir = fx.dir / "project"
-      createDir(dir / "survey" / "files")
-      var copies: seq[SurveyCopy]
-      for path in [survey.s, survey.r, survey.x]:
-        copyFile(path, dir / "survey" / "files" / path.extractFilename)
-        copies.add SurveyCopy(kind: jkSps, copy: "survey/files/" & path.extractFilename)
-      writeFile(dir / "survey" / "files" / "t.csv", "line,point,x,y,kind\n1,2,10,20,S\n")
-      copies.add SurveyCopy(kind: jkCsv, copy: "survey/files/t.csv")
-      var info: StoreInfo
-      run(proc (ctx: JobContext) {.gcsafe.} =
-        {.cast(gcsafe).}: info = writeStore(dir, copies,
-          copies.mapIt(initSurveyFileSpec(dir / it.copy)), ctx))
-      let path = dir / "survey" / "survey.bin"
-      doAssert info.bytes == getFileSize(path) and info.sources == Shots and
-        info.receivers == Channels and info.relations == Shots and info.receiverRelations == 0, $info
-      proc readBack(path: string): tuple[points: seq[SpsPoint]; rel: seq[SpsRelation];
-          csv: string; files: seq[string]; failure: string] =
-        var got: typeof(result)
-        let g = addr got
-        proc onFile(f: StoredFile) = g.files.add f.name
-        proc onSps(f: StoredFile; part: SpsFile) =
-          g.points.add part.points
-          g.rel.add part.relations
-        proc onCsv(f: StoredFile; text: string) = g.csv = text
-        run(proc (ctx: JobContext) {.gcsafe.} =
-          {.cast(gcsafe).}:
-            try: readStore(path, ctx, StoreReader(onFile: onFile, onSps: onSps, onCsv: onCsv))
-            except IOError as e: g.failure = e.msg)
-        got
-      let b = readBack(path)
-      doAssert b.failure == "", b.failure
-      doAssert b.files == @["survey.s", "survey.r", "survey.x", "t.csv"], $b.files
-      var want: seq[SpsPoint]
-      for p in [survey.s, survey.r]: want.add readSps(p).points
-      doAssert b.points.len == want.len
-      for i, p in want:
-        doAssert b.points[i].line == p.line and b.points[i].point == p.point and
-          b.points[i].easting == p.easting and b.points[i].kind == p.kind and
-          b.points[i].lineName == p.lineName, $i
-      let x = readSps(survey.x).relations
-      doAssert b.rel.len == x.len and b.rel[^1].fieldRecord == x[^1].fieldRecord and
-        b.rel[^1].toReceiver == x[^1].toReceiver
-      doAssert "1,2,10,20,S" in b.csv
-      # one byte changed in the middle, then the file cut short: refused whole
-      var bytes = readFile(path)
-      bytes[bytes.len div 2] = char(ord(bytes[bytes.len div 2]) xor 0x55)
-      writeFile(path & ".bad", bytes)
-      let bad = readBack(path & ".bad")
-      doAssert bad.failure.len > 0 and bad.points.len == 0, "a changed byte is refused"
-      writeFile(path & ".short", readFile(path)[0 ..< 100])
-      doAssert readBack(path & ".short").failure.len > 0, "a cut file is refused"
-
   block outputNames:
     # Two patterns, each separator, a width, a quoted label and non-ASCII text.
     # A quote cannot sit in a text part: patternProblem refuses it as a file name.

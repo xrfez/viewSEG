@@ -92,8 +92,8 @@ the shot table's sort step write, so they stay in `core/state`.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
 It also reads whether a command keeps or stores what is saved, what an agent below keep
-is told, which survey layer holds O records, which copy the program made, and the made-survey
-folder, and whether a vibrator QC profile is in effect, and which profile that is.
+is told, which layers hold O records, how to recognise a generated O layer, and
+which vibrator QC profile is in effect.
 `core/reads/files.nim` reads file memory as the windows show it: the records database (its
 status, path and access, whether an import or a backup runs, what is not written yet), the
 list sync, the reference archive, correlation and the reference index ask, the open refusals,
@@ -200,12 +200,11 @@ imports (one pair of flows the guard lets through). The load side: a survey file
 on a job and its layer taken
 in (`loadSurvey`, `takeSurvey`, `loaded`), with the window book's size and tick for it; an
 open file's positions read; the O records derived from X records and an open file's records
-checked against the survey (`derivedFor`, `checkRecords`); an import's end (`finishImport`)
-and the O file made from it (`makeO`); the survey copied into the project, kept in its
-document and restored from it (`keepSurvey`, `restoreSurvey`), with the coordinate system
-chosen for a copy kept on it; the survey's rows in the records database; and the update,
-unload and units commands. `projectChanged`, which marks the project's document changed, is
-there too: it drops the survey copies no layer uses and keeps the rest (`keepSurvey`).
+checked against the survey (`derivedFor`, `checkRecords`). Project imports and updates
+run through `startHeldImport`. The records database supplies the held files and counts
+together (`adoptHeld`) and the map and match geometry on reopen (`restoreSurvey`).
+The module also ends imports (`finishImport`), handles the unload and units commands
+and marks the project document for saving (`projectChanged`).
 The join: `startJoin` (and the join command, `applyCmdJoin`) starts an import for an open
 file, or for the map alone when none is open, and refuses a survey file known to give
 latitude and longitude and to name no datum; `takeJoinPlan` takes its plan and, when a trace's keys or a station move change the
@@ -1077,15 +1076,13 @@ its path, format, contents, parsing options and chosen source coordinate system.
 kind rule. The parser detects the text layout separately. Each
 door builds it once and passes it to the job that reads the file: a map load (File >
 Open, a drop, Browse and the Load button, an agent's load), an import (its files as a
-`SurveyRequest`, in selection order), the project's copy, update and resumed copy (its
-files and its copies), the spreads' reread and the O file made from X records.
+`SurveyRequest`, in selection order), Update of changed originals and the spreads' reread.
 A join can supply choices for each file. Project import keeps the choices and provenance
 with its held records. An import can use those choices for the same original. A job names
 the file format and its read description, which sets whether to keep raw text and numeric
 station names. Project import retains the names needed to reconstruct the held records.
-Both chunk readers (the parse threads of a map load or
-import, and the project copy's) take the description and give its header rows to the
-first chunk alone. `core/surveyread.readSurvey` decodes the text of an SPS chunk or a
+Map loads, joins and project imports apply header rows to the first chunk alone.
+`core/surveyread.readSurvey` decodes the text of an SPS chunk or a
 whole SEG P1 file and returns the records with parseSEG's diagnostics; the H records a
 header probe picks out of a file's head are decoded by `readHeaderRecords`.
 
@@ -1936,13 +1933,14 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   `importEditsWork`, one step). Edit > Export trace edits and Edit > Import trace edits
   send those commands after the user chooses a list. Both commands require the user.
   The Project window's Apply them to this file sends `ckImportEdits` with an offer's key.
-- **The project** (`project.md`; `core/project`, `core/projectnif`, `core/surveystore`,
+- **The project** (`project.md`; `core/project`, `core/projectnif`,
   `core/projectjobs`, `ui/imgui/projectwindow`). `core/projectjobs/jobpost.nim` holds
   the posting and path helpers the project jobs share (`post`, `writeWhole`, `realPath`,
   `postResult`). `core/projectjobs` calls them and does not pass their names on.
   `core/projectjobs/dbtransfer.nim` holds the records database Backup and Import jobs.
   `core/projectjobs/surveyimport.nim` reads the originals and submits the database
-  publication. `core/projectjobs/surveyrestore.nim` rebuilds survey layers and join
+  publication, deriving receiver-domain O records when an X file arrives without O.
+  `core/projectjobs/surveyrestore.nim` rebuilds survey layers and join
   geometry from the database and plans joins for files opened in the project. On reopen,
   a P1 placement refusal reaches Messages and Jobs while the usable layers are published.
   When an import commits and the layer rebuild fails, the state keeps displaying the

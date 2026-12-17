@@ -125,12 +125,9 @@ takes the place of the loaded file that holds the same kind of record, and Messa
 together, are all loaded; of two of one kind in one action, the later in the list stays.
 Loading the same file again replaces it as before. When that leaves a kind with no file (an
 R and S file, then an S file), Messages warns that no R file is loaded now. An import that
-replaces a file the project keeps a copy of skips that warning: the kept copy may supply
-the missing kind. An import that
-names two files of one kind uses the later and keeps only that one in the project, except
-relation (X) files: an import that names two of them is refused, so untick the loaded X before
-importing its replacement; a project
-saved earlier with two of a kind opens with the last and says the other is no longer used.
+replaces a file the project holds skips that warning because the missing kind may
+still be in the database. A project import merges stations from the selected files.
+Choose only one X file per import. Untick the loaded X before importing its replacement.
 While a project import runs, a file of a kind it reads is not loaded. Messages tells you to
 wait for the import to finish before loading the file.
 
@@ -889,7 +886,7 @@ the work: **Stop it and go on**, or **Stay**. This covers **Project > Close proj
 **Open project...**, a recent or dropped project and **New project**, and every way to quit
 (**Quit**, Ctrl+Q, closing the window, the tray's **Quit**, Ctrl+C in the console). The work
 asked about is what you ordered that writes, running or waiting: Output of a file or a
-batch, slices of a file or a folder, exports of SPS, the O file, saving a
+batch, slices of a file or a folder, exports of SPS, saving a
 shot log, importing a shot log (while its merge writes), database **Backup** and
 **Import**, storing, generating or copying a reference, and survey import, **Update** and
 **Clear**. **Stay** (or Escape)
@@ -901,7 +898,7 @@ may be there to answer: it stops the work and saves, as quitting did before.
 When a background job you started ends, a short notice usually appears in the bottom-right
 corner for a few seconds. Click it for the Jobs window. When a project job reports its own
 error, Jobs and Messages show the reason without a pop-up. This includes database **Backup**
-failures, database **Import** read failures and survey **Update** copy failures.
+failures, database **Import** read failures and survey **Update** failures.
 Other work the program starts by itself (the check of a file's records against the survey
 as the file opens, the preparation of the next file) gives no notice and no "is done" line
 when it goes well. Failures still appear in a notice and in Messages. A file whose traces
@@ -1906,36 +1903,22 @@ changed**. The **Import survey** window goes in the order of the work:
   384 receivers, 96 X records, 96 O records"), and the layer's summary says "X records for
   ... field records" and "O records for ... receiver gathers". A file's X records are
   receiver-domain when it was named `.ops` as imported; the project keeps that choice, so
-  a copy renamed later is read as it was imported. A project import adds or updates the
+  reopening restores the same relation domain. A project import adds or updates the
   receiver and source stations named in the selected files. Stations they omit stay.
-  Each incoming X file replaces the held X records and their generated O. A refused
-  import leaves the previous survey in place.
-  different units are named in a warning, and the first is taken.
-  **The O file** is made for you. An X record says, for a shot record, which receiver
-  stations recorded it; an O record says the same for a receiver: which source points it
-  recorded. A receiver gather is checked against that receiver-domain view. With a project
-  open, when an import brings X records and none of the files you chose holds O records, the
-  program makes the O records from the X records on an ordered job. It loads the O file and
-  keeps it in the project with the others, so the survey ends with both and reopening does not make
-  it again. The O file is listed in this window as "O, made from the X file", without a box:
-  it is not one of the files you choose. There is one O file per survey, made from its X
-  file: importing another X file without an O file of your own makes it again and replaces
-  the made one (or the one you had chosen), and Messages says so; so does updating the X
-  file from its original in the Project window. Choose an O file with the others and none is
-  made. A project that has X records and no O file makes it when it opens. The file is named
-  after the X file, with `.ops`, in the project's survey folder (`survey/made`); nothing is ever written beside the
-  X file or in a folder that is a link. Without a project and for an
-  agent's import, no O file is made and Messages says so in one line: receiver gathers and the
-  receiver-side reports take the receivers' shots from the X records. The O records have
-  one gather per receiver station, its traces the source points that station recorded, in
-  the X file's SPS revision and layout and with its H records. When the numbers do not fit the
-  X file's SPS 1.0, the file is SPS 2.1. A receiver gather is never cut in two: a receiver
-  with more traces than SPS 2.1 numbers (99999) is named, nothing is made, and the survey
-  stays as imported, with its X records only. Messages names the X file and says how many O
-   records, receivers and source points were made and what O records cannot hold (a station's
-   channels beyond its first component; none is left out unsaid). If making the O file fails, the
-  project keeps its X records. Messages reports the failure once, and the program tries again
-  when the X file changes or you import it again.
+  A refused import leaves the previous survey in place.
+
+  **O records from X.** An X record lists the receivers that recorded a shot.
+  An O record lists the sources recorded at a receiver station. Receiver gathers
+  use this second view. When you import an X file without an O file, viewSEG derives
+  the O records from X and stores both in the project's records database. The generated
+  entry has the X file's name with an `.ops` extension. It appears as "O, made from
+  the X file" without a checkbox. No file is written beside the original or in the
+  project folder.
+
+  Importing a new X file or updating it from the original replaces the previous
+  relations. Choose your own O file with X to use its records. Reopening restores
+  the records from the database. For an import kept only for this session, receiver
+  gathers and receiver-side reports can use X directly when there is no O file.
 - **Seismic file**: the file whose traces the survey is matched to, the one the plot
   shows (or another open file), the units its headers give its coordinates in, and its
   coordinate reference system as the file gives it (SEG-Y Rev 2 stanza, SEG-D Rev 3
@@ -2494,7 +2477,7 @@ trace's time window, and killed traces. A trace that starts a whole number of sa
 shifted onto the first trace's time axis, and a shorter or longer one is padded with zeros or
 cut to its length, and Messages says how many. A file listed twice is read once. The gather
 stops at 20 000 traces or 512 MiB of samples and says so; a survey still loading on the
-map is waited for (so is one being copied into the project), and a project whose survey is not loaded gathers from the headers and the
+map or being imported into the project must finish first. Otherwise the gather uses the headers and the
 survey files on the map.
 
 ## Spectra

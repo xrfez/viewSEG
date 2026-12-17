@@ -32,8 +32,6 @@ type
       ## and who asked, so a late refusal uses their words
     crsChoices: ImportCrs
       ## the systems the user chose by hand for survey files in the import's window
-    crsChoiceStores: Table[string, bool]
-      ## whether the session choice for that path was allowed to be kept when it was made
     unitChoices: ImportUnits
       ## the units the user chose by hand in the import's window
     unitsWarned: string
@@ -123,9 +121,8 @@ proc unwait*(crs: var CrsState; path: string) =
   let i = crs.waiting.find(path)
   if i >= 0: crs.waiting.delete(i)
 
-proc forgetPastLimit(crs: var CrsState; path: string; log: var MessageLog) =
+proc forgetPastLimit(path: string; log: var MessageLog) =
   ## The choice for `path` was dropped past `MaxCrsChoices`: forgotten, and said.
-  crs.crsChoiceStores.del(path)
   log.add(sevInfo, "project", "The coordinate system chosen for " & path.extractFilename &
     " is forgotten: at most " & $MaxCrsChoices & " survey files keep one.")
 
@@ -158,8 +155,7 @@ proc takeChosen(crs: var CrsState; m: Msg; log: var MessageLog): CrsTail =
   else:
     for path in files:
       let dropped = crs.crsChoices.choose(path, m.crsDef)
-      crs.crsChoiceStores[path] = true
-      if dropped.len > 0: crs.forgetPastLimit(dropped, log)
+      if dropped.len > 0: forgetPastLimit(dropped, log)
     result.waited = files
 
 func surveyHead*(crs: CrsState; path: string): int =
@@ -201,7 +197,6 @@ proc dropNotGeographic*(crs: var CrsState; error: string; paths: openArray[strin
     if crs.crsChoices.chosenFor(path, other) and sameUserCode(other, kept):
       crs.crsChoices.forget(path)
       crs.crsFileAsks.del(path)
-      crs.crsChoiceStores.del(path)
       result.add path
 
 proc loadEnded*(crs: var CrsState; path, error: string; onMap: bool;
@@ -224,7 +219,6 @@ proc forgetChoices*(crs: var CrsState) =
   ## The survey is cleared: every survey file's choice, look-up and wait is forgotten, so a
   ## file loaded again is placed from its headers, or waits again.
   crs.crsChoices = ImportCrs()
-  crs.crsChoiceStores.clear()
   crs.crsFileAsks.clear()
   crs.waiting.setLen 0
   crs.chosen = (0, NoJob)
@@ -240,17 +234,6 @@ proc placeOf*(crs: CrsState; path: string; target: Option[CrsDef];
   var chosen = CrsDef()
   if crs.crsChoices.chosenFor(path, chosen):
     result.source = some(SourceCrs(def: chosen, origin: coUser))
-
-proc userChose(crs: CrsState; path: string): Option[SourceCrs] =
-  ## The system the user chose for `path` this session; none when they did not.
-  var chosen = CrsDef()
-  if path.len > 0 and crs.crsChoices.chosenFor(path, chosen):
-    result = some(SourceCrs(def: chosen, origin: coUser))
-
-proc storableChose*(crs: CrsState; path: string): Option[SourceCrs] =
-  ## The session choice for `path`, when it was allowed to be kept when it was made.
-  if path.len == 0 or not crs.crsChoiceStores.getOrDefault(path): return
-  result = crs.userChose(path)
 
 proc warnStatedCrs*(crs: var CrsState; s: Session; projectDir: string;
     projectCrs: Option[CrsDef]; log: var MessageLog) =
@@ -315,7 +298,6 @@ proc chooseCrs*(crs: var CrsState; cmd: Command; jobs: var Jobs; log: var Messag
   elif not c.byHand:
     crs.crsChoices.forget(c.path)
     crs.crsFileAsks.del(c.path)
-    crs.crsChoiceStores.del(c.path)
     if mayStore: result = c.path
   elif c.code.isEmptyOrWhitespace: ignore(cmd, "it names no system")
   else:
@@ -363,11 +345,10 @@ proc takeCrs*(crs: var CrsState; m: Msg; log: var MessageLog; target: Option[Crs
       log.add(sevWarning, "project", lockedWords)
     else:
       let dropped = crs.crsChoices.choose(m.crsKey, m.crsDef)
-      crs.crsChoiceStores[m.crsKey] = asked.store
       if asked.store:
         result.keepPath = m.crsKey
         result.keepDef = m.crsDef
-      if dropped.len > 0: crs.forgetPastLimit(dropped, log)
+      if dropped.len > 0: forgetPastLimit(dropped, log)
   of cfProject:
     if m.crsAsk != crs.crsProjectAsk: return
     if m.crsProblem.len > 0:

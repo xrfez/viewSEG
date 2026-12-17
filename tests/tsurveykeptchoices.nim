@@ -245,8 +245,7 @@ proc checkRewrites() =
     st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: files.s),
       JoinFile(path: files.r, choices: some(receivers)),
       JoinFile(path: files.x, choices: some(relations))], joinUnits: JoinUnits(survey: suMetres))
-    doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy and
-      not st.oFileRunning), st.messages
+    doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
     doAssert st.project.doc.survey.len == 4, st.messages
     doAssert st.project.doc.survey[1].choices == receivers and
       st.project.doc.survey[2].choices == relations, "generated O lost choices"

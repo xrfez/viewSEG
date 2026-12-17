@@ -318,7 +318,10 @@ closing, quitting and jobs do not write a records file in the project folder. Pr
 Database > Backup, when the user asks, writes a copy there as `records.vsdb`. A cancel
 before that copy is in place leaves the earlier one. Nothing else writes that copy.
 - **`survey/`** may contain legacy copies and a binary survey from an older version.
-  The folder stays on disk. The current survey lives in the project's records database.
+  Import, Update, reopen and Clear survey leave that folder untouched. The project's
+  records database holds the parsed survey, headers, reading choices and hashes of
+  the originals. It also holds the O records generated from X. The `copy` names in
+  `project.nif` identify entries and need no corresponding files on disk.
   Survey files the document names that the records database lacks (an older version's, or
   ones imported on another computer) stay in the document after the held ones, unchanged:
   their originals are not looked at, a restore and an import keep them, and a save writes
@@ -419,6 +422,10 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (positionTolerance 0.0)))
  ```
 
+  On reopen, viewSEG checks any interrupted import listed under `importing` for
+  conflicting relation files. It restores the held survey from the database without
+  replaying the interrupted import.
+
   In both `survey` and `importing`, an SPS `file` can describe how to read its records.
   With no extra fields, the reader detects the revision, uses its standard columns and
   reads the record letter in column one. The project writes only choices that differ
@@ -439,7 +446,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   ```
 
   If the choices in an entry are invalid, the project reports the problem once,
-  keeps the copy and falls back to the specification for that file. SEG P1 and CSV
+  keeps the entry and falls back to the specification for that file. SEG P1 and CSV
   files use their own readers and keep no SPS choices.
 
   Import survey and `join geometry` use the SPS choices held for each original

@@ -340,18 +340,6 @@ proc main*() =
     let late = load(text, problems)
     doAssert problems.len >= 121 and late.crs.isNone, "a bad custom is refused late"
 
-  block recopied:
-    var c = SurveyCopy(copy: "survey/files/a.sps", crs: some(SourceCrs(
-      def: CrsDef(code: "EPSG:4267"), origin: coUser)), crsLater: @[NifNode(kind: nkTree,
-      tag: "x")])
-    c.forgetStatedCrs
-    doAssert c.crs.isSome and c.crsLater.len == 1, "the user's choice stays"
-    for origin in [coHeader, coAssumed]:
-      c.crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: origin))
-      c.crsOfLater = @[NifNode(kind: nkTree, tag: "y")]
-      c.forgetStatedCrs
-      doAssert c.crs.isNone and c.crsLater.len == 0 and c.crsOfLater.len == 0, $origin
-
   block choices_kept:
     var c = ImportCrs()
     var d = CrsDef()

@@ -7,7 +7,8 @@
 ## - a write queued before the switch lands in the database that was open;
 ## - a failed open switches nothing;
 ## - a quit during a switch loses nothing already handed to the old database;
-## - a project with no id keeps the user's database.
+## - a project with no id keeps the user's database. Allowing a survey fill
+##   by removing the id and database checks queued a write there.
 ## - a kill made with no project is not copied into a new project: the plot shows none, the
 ##   project's database has no row, a reopen still has none, and closing the project shows
 ##   the kill again from the user's database. `bringMemory` brings nothing, true or false.
@@ -17,7 +18,10 @@
 ## Seen to fail: with the switch forced off (`recordsWanted` always the user's), "db ==
 ## projectDb": the open database stayed `<config>/records/records.vsdb`.
 
-import std/[os, sequtils, strutils, times]
+import parseSEG
+from viewSEG/core/flows/survey import submitSurveyFill, submitSurveyClear
+from viewSEG/core/records/jobqueries import SurveyPreplot
+import std/[assertions, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[project, projectnif]
 import viewSEG/core/records/[storeprotocol, storethread, travelnames]
@@ -179,6 +183,13 @@ proc main*() =
       again.openProject(bare)
       doAssert again.project.doc.id.len == 0, again.project.doc.id
       doAssert again.recordsFile == recordsFileIn(config), again.recordsFile
+      let before = again.jobs.list.len
+      let geometry = new SurveyGeometry
+      geometry[] = initSurveyGeometry()
+      let preplot = new SurveyPreplot
+      again.submitSurveyFill(geometry, "", preplot)
+      again.submitSurveyClear()
+      doAssert again.jobs.list.len == before, "survey write queued without a project id"
       again.showFile(a)
       again.kill 4
       doAssert again.written

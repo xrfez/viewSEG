@@ -361,7 +361,7 @@ proc main*() =
     # (the O file made from the X records is kept as one more survey file: a gather asked for
     # while that copy runs is refused, so wait for it)
     doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld and
-      st.project.doc.survey.len == 4 and not st.oFileRunning and st.jobs.active.len == 0)
+      st.project.doc.survey.len == 4 and st.jobs.active.len == 0)
     st.apply Command(kind: ckBrowse, paths: @[dir])
     doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
 
@@ -922,7 +922,7 @@ proc main*() =
         JoinFile(path: xps, kind: jkSps)])
       doAssert mv.settle(mv.joinReport.serial > joins and not mv.importing)
       doAssert mv.settle(mv.project.survey == srLoaded and mv.project.surveyHeld and
-        mv.project.doc.survey.len == 4 and not mv.oFileRunning and mv.jobs.active.len == 0)
+        mv.project.doc.survey.len == 4 and mv.jobs.active.len == 0)
       mv.apply Command(kind: ckBrowse, paths: @[dir])
       doAssert mv.settle(not mv.fileList.scanning and mv.fileList.folder == dir)
       mv.ask()
@@ -1239,7 +1239,7 @@ proc main*() =
         JoinFile(path: survey / "vibroseis.x", kind: jkSps)])
       doAssert mx.settle(mx.joinReport.serial > serial and not mx.importing)
       doAssert mx.settle(mx.project.survey == srLoaded and mx.project.surveyHeld and
-        mx.project.doc.survey.len == 4 and not mx.oFileRunning and mx.jobs.active.len == 0)
+        mx.project.doc.survey.len == 4 and mx.jobs.active.len == 0)
       mx.apply Command(kind: ckBrowse, paths: @[mixed])
       doAssert mx.settle(not mx.fileList.scanning and mx.fileList.folder == mixed)
       let shotCount = 6

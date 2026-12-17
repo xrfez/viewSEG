@@ -15,11 +15,9 @@ type
     else: discard
 
 proc readSurvey*(spec: SurveyFileSpec; text: string): SurveyRead =
-  ## Parse text as the kind the caller names: told from the file's bytes for a map load
-  ## or a join, the kind its import told for a project's copy (checked against the
-  ## copy's first bytes by `writeStore`), SPS for H records and a header. A kind that
-  ## is not a survey's is a programming error. Invalid SPS ranges raise ValueError. Record problems stay in
-  ## the file's log.
+  ## Parse a map, join or project import's survey text in the format named by the caller.
+  ## Header probes use SPS. Invalid SPS ranges raise ValueError. Record problems stay in
+  ## the file's log. A non-survey kind is a programming error.
   let kind = spec.kind
   case kind
   of SpsKinds:

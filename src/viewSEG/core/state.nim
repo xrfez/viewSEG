@@ -124,7 +124,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
     outputbinary, outputnames, outputtext, reader,
   recordingkind, recordqc, referencejobs, references, selection, session, settings,
       shotfollowtarget, shotlayout, shotlog, shotsort,
-  ofile, shotlogjobs, shotlogstore, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
+  shotlogjobs, shotlogstore, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
   shots, spectra,
   spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveycrs, surveyjobs,
       threads,
@@ -169,9 +169,8 @@ from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, cano
   gatherEditsWait, nextRefView, openTells, pendingShotEdit, recordsWanted, seismicAt,
   shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf,
   reversedOwnOrRule, traceKilled
-from reads/settings import holdsO, isMadeCopy, isMadeO, isMadePath, keepsX, madeIn, keeps,
-  planO, stores, layoutPending,
-  xIdentity, hasVibProfileInEffect, vibProfileInEffect
+from reads/settings import isMadePath, keeps, stores, layoutPending, hasVibProfileInEffect,
+  vibProfileInEffect
 from reads/panels import breakOffsetUnit, breakUnitFromSurvey, fileHasAuxiliary,
   fileTrace, gatherKind, headerMoveOffered, headerUnitsProblem, joinedRelations,
   moveDistanceWords, shotTraceKey, shownGather, stationMoveUnit,
@@ -183,7 +182,7 @@ from reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyO
   spectrumAsked, shownKinds, filterReach
 from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilterRevision,
   breakFilterWords, chosenSignature, clearSurveyRefusal, copyKept, crsLocked, derivedCount,
-  derivedFailed, derivedReceivers, derivedRuns, derivedShown, differingUnits, earlierCopy,
+  derivedFailed, derivedReceivers, derivedRuns, derivedShown, differingUnits,
   earlierOf, ended, fileCrsLockedWords, findBinary, findPattern, findText, followKey,
   gatherSourcesOf, gatherSteps, gatherWrites, gathersBound, gridFolders, importing,
   includesSubfolders, joinOptions, keptPatched, keysInMemory,
@@ -368,7 +367,6 @@ privateAccess(VendorState)
 privateAccess(Pending)
 privateAccess(Reopen)
 privateAccess(CorrelateHold)
-privateAccess(AutoOPlan)
 privateAccess(Asked)
 privateAccess(LiveKey)
 privateAccess(Remembered)
@@ -1702,18 +1700,6 @@ func spsOutcome*(state: AppState): string {.inline.} =
 func spsOutcomeRevision*(state: AppState): int64 {.inline.} =
   ## The shot table's revision the last export (or one under way) wrote; -1 before any.
   state.spsRevision
-
-func oFileRunning*(state: AppState): bool {.inline.} =
-  ## Whether the O file of an import is being made.
-  state.autoJob != NoJob
-
-func oFileOutcome*(state: AppState): string {.inline.} =
-  ## The last O file's outcome in a few sentences; "" before any.
-  state.oOutcome
-
-func oFileWritten*(state: AppState): string {.inline.} =
-  ## The file the last O file was written to; "" when it was kept in memory or none was made.
-  state.oPath
 
 func spsWritten*(state: AppState): string {.inline.} =
   ## The file the last SPS export wrote; "" when it wrote none.
@@ -3684,7 +3670,6 @@ proc takeTraceRead*(state: var AppState; job: JobId; keys: var TraceKeys;
       state.traceReads.delete(i)
       return true
   false
-proc dropAutoO(state: var AppState)
 proc dropKeys(state: var AppState; session: SessionId)
 
 proc discardHold(state: var AppState; hold: CorrelateHold) =
@@ -3845,7 +3830,7 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
     return
   if state.project.survey == srKeeping and not state.project.geometry.isNil:
     # a first import, a new project made with the map's survey, or "Update survey" on one
-    # already loaded: the survey is being copied in
+    # already loaded while an import is in progress
     state.ignore(cmd, GatherSurveyUpdating)
     return
   if (state.importing and not state.survey.joining.auto) or
@@ -4488,23 +4473,6 @@ proc takeShotLog(state: var AppState; job: JobInfo): bool =
     return
   state.tookShotImport(w)
 
-proc dropAutoO(state: var AppState) =
-  ## The O file being made, loaded or waiting to be kept is not wanted any more (a new import
-  ## plans its own, the survey is cleared, the project closes): its job is cancelled and its end
-  ## says nothing, its load is cancelled and undone.
-  if state.autoJob != NoJob:
-    discard state.jobs.cancel(state.autoJob)
-    state.autoJob = NoJob
-    state.autoSink = nil # (the job holds it until it ends)
-    state.autoPlan = AutoOPlan()
-  if state.autoAwaits.len > 0:
-    for x in state.survey.loading:
-      if x.path == state.autoAwaits:
-        discard state.jobs.cancel(x.job, force = true)
-        state.survey.droppedLoads.add x.job
-  state.autoAwaits = ""
-  state.autoFor.setLen 0
-
 proc clearSession(state: var AppState) =
   ## Every open file closed, the survey files taken off the map, an import
   ## under way cancelled: a project begins, or ends, with nothing of before.
@@ -4514,7 +4482,6 @@ proc clearSession(state: var AppState) =
   if state.leapJob != NoJob: discard state.jobs.cancel(state.leapJob)
   if state.cutJob != NoJob: discard state.jobs.cancel(state.cutJob)
   if state.spsJob != NoJob: discard state.jobs.cancel(state.spsJob)
-  state.dropAutoO()
   if state.recJob != NoJob: discard state.jobs.cancel(state.recJob)
   state.recJob = NoJob
   state.stopShotTraces()
@@ -4675,7 +4642,7 @@ proc lookAgain(state: var AppState) =
     lane: jlInteractive), lookWork(p.dir, p.doc, state.inbox.poster))
 
 proc sayOriginals(state: var AppState) =
-  ## Says which survey originals changed since they were copied in, and
+  ## Says which survey originals changed since import, and
   ## offers "Update from the original" (never done unasked).
   template p: untyped = state.project
   var changed: seq[string] = @[]
@@ -5028,7 +4995,6 @@ proc takeProject(state: var AppState; m: sink Msg) =
         state.projectGap.answered()
         return
     state.takeOpened(move m)
-  of pnKept: discard
   of pnSurvey: state.takeRestored(move m)
   of pnLooked:
     template p: untyped = state.project
@@ -5036,22 +5002,12 @@ proc takeProject(state: var AppState; m: sink Msg) =
       p.lookJob = NoJob
       p.folders = move m.news.folders
       inc p.revision
-  of pnImporting:
-    template p: untyped = state.project
-    if m.job == p.surveyJob and m.news.dir == p.dir and p.doc.hasImport:
-      # what the originals were when the copy began: the document keeps it,
-      # for an open that finds the copy cut short
-      for i, f in m.news.identities:
-        if i < p.doc.importing.len and p.doc.importing[i].original.path == f.original.path and
-            p.doc.importing[i].original.absolute == f.original.absolute:
-          p.doc.importing[i] = f
-      state.projectChanged()
   of pnOriginals:
     template p: untyped = state.project
     if m.job == p.originalsJob and m.news.dir == p.dir:
       p.originalsJob = NoJob
       p.originals = move m.news.originals
-      # An original whose time moved but whose content is the copy's: the new
+      # An original whose time moved but whose hash still matches: the new
       # time is recorded, so that no later open reads it whole again.
       for i, o in p.originals:
         if i < p.doc.survey.len:
@@ -6179,66 +6135,6 @@ proc finishSps(state: var AppState; job: JobInfo) =
     state.spsOutcome = "The SPS export failed: " & why
     state.log.add(sevError, "export SPS", state.spsOutcome)
 
-proc finishAutoO(state: var AppState; job: JobInfo) =
-  ## The job that makes an import's O file ended: the Messages say what became of it. A file made
-  ## is loaded as one more survey file, and the project keeps it once it is (`keepMadeO`); when
-  ## it was not made, the survey stays as imported, with its X records only, and the project
-  ## keeps no O file. After a failure or cancellation, the same X files are not tried again
-  ## by themselves this session (`ensureO`).
-  let sink = state.autoSink
-  let plan = state.autoPlan
-  state.autoJob = NoJob
-  state.autoSink = nil
-  state.autoPlan = AutoOPlan()
-  state.oPath = ""
-  const Stays = " The survey stays as imported, with its X records only."
-  if sink.isNil: return
-  var failed = false
-  if job.state == jsCancelled:
-    state.oOutcome = "Making the O file was cancelled." & Stays
-    state.log.add(sevWarning, "O file", state.oOutcome)
-    state.dropMadeLayers()
-    failed = true
-  elif job.state != jsDone:
-    state.oOutcome = "The O file was not made: " & (if job.error.len > 0:
-      job.error.splitLines()[0] else: "it did not finish") & "." & Stays
-    state.log.add(sevError, "O file", state.oOutcome)
-    state.dropMadeLayers()
-    failed = true
-  else:
-    state.oOutcome = autoOSentences(sink, plan.names, plan.previous)
-    case sink.kind
-    of aoMade, aoReplaced, aoCurrent:
-      state.oPath = sink.path
-      state.log.add(sevInfo, "O file", state.oOutcome)
-      let k = state.oFailed.find(plan.identity)
-      if k >= 0: state.oFailed.delete(k)
-      var stillThere = true
-      for p in plan.sources: stillThere = stillThere and state.survey.layers.findFile(p) >= 0
-      if not stillThere or state.project.dir != plan.projectDir:
-        state.log.add(sevWarning, "O file", sink.path.extractFilename & " is not loaded: " &
-          "the survey or the project it was made for is not there any more.")
-      else:
-        state.autoAwaits = sink.path
-        state.autoFor = plan.sources
-        state.autoMapOnly = plan.mapOnly
-        state.loadSurvey(sink.path, quiet = true, lines = plan.options, ordered = true,
-          userWrite = not plan.mapOnly)
-        if state.survey.loading.len == 0 or state.survey.loading[^1].path != sink.path:
-          state.autoAwaits = "" # refused, or loaded already: nothing to wait for
-          state.autoFor.setLen 0
-    of aoMemory, aoNone:
-      state.oOutcome.add Stays
-      state.log.add(sevWarning, "O file", state.oOutcome)
-      state.dropMadeLayers()
-      failed = true
-    of aoFailed:
-      state.oOutcome.add Stays
-      state.log.add(sevError, "O file", state.oOutcome)
-      state.dropMadeLayers()
-      failed = true
-  if failed and plan.identity notin state.oFailed: state.oFailed.add plan.identity
-
 proc kindFromOpen(state: var AppState) =
   ## The shown file's facts give its row of Files its kind (`openTells`): the whole file read
   ## as the probe reads it, so it wins over the probe's answer.
@@ -6340,9 +6236,6 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if job.id == state.spsJob:
     state.finishSps(job)
     return
-  if job.id == state.autoJob:
-    state.finishAutoO(job)
-    return
   if job.id == state.stJob:
     state.stJob = NoJob
     if job.state == jsDone and state.stSink != nil:
@@ -6443,9 +6336,6 @@ proc onFinished(state: var AppState; job: JobInfo) =
         else: discard
         for path in state.crs.loadEnded(x.path, job.error,
             state.survey.layers.findFile(x.path) >= 0, state.log): state.dropChosenOnCopy(path)
-        if x.path == state.autoAwaits: # the made O file has no layer: nothing waits for it
-          state.autoAwaits = ""
-          state.autoFor.setLen 0
         let dropped = state.survey.droppedLoads.find(job.id)
         if dropped >= 0: state.survey.droppedLoads.delete(dropped)
         state.loaded(job.id, NoSurveyLayer, x.path, job.error)
@@ -6758,7 +6648,6 @@ proc clearSurvey(state: var AppState; cmd: Command) =
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
   elif why.len > 0: state.ignore(cmd, why)
   else:
-    state.dropAutoO()
     state.crs.forgetChoices() # a file loaded again is placed afresh, or waits again
     # The project's survey.
     if state.inProject:
@@ -6773,8 +6662,6 @@ proc clearSurvey(state: var AppState; cmd: Command) =
       p.survey = srNone
       p.surveyNote = ""
       p.restoreMs = 0
-      p.rebuilding = false
-      p.layersAfterKeep = false
       if keptInProject:
         p.doc.survey.setLen 0
         p.doc.unheld.setLen 0

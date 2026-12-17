@@ -184,8 +184,8 @@ const
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 87),
     ("takeOpened", 175), ("leaveProject", 60),
-    ("takeProject", 62), ("underlayCommand", 99), ("takeUnderlay", 64), ("followRecordQc", 87),
-    ("onFinished", 192),
+    ("underlayCommand", 99), ("takeUnderlay", 64), ("followRecordQc", 87),
+    ("onFinished", 186),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("outputBinary", 78), ("stepTrace", 61),
@@ -199,7 +199,7 @@ const
     ("core/flows/base.nim", "show", 79),
     ("core/flows/base.nim", "closeSession", 101),
     ("core/flows/survey.nim", "takeSurvey", 138),
-    ("core/flows/survey.nim", "finishImport", 79),
+    ("core/flows/survey.nim", "finishImport", 76),
     ("core/flows/survey.nim", "startJoin", 118),
     ("core/flows/survey.nim", "endJoin", 87),
     ("core/flows/plots.nim", "requestView", 102),
@@ -330,8 +330,8 @@ const
       "importReopenOnClose importReopenStore folderCopyState folderCopyAt folderCopySize localAt " &
       "folderCopySerial folderCopyPending cutSink cutOutcome cutPath exports editImports"),
     ("shot log",
-      "spsJob spsSink spsOutcome spsPath spsRevision oOutcome oPath autoJob autoSink autoPlan " &
-      "autoAwaits autoMapOnly autoFor oFailed shotStoreJobs follow shotRows stJob stSink stKey " &
+      "spsJob spsSink spsOutcome spsPath spsRevision shotStoreJobs follow shotRows stJob " &
+      "stSink stKey " &
       "stMap stHave stWant stSelRev stShown stRemoved followTrace followShown shotLogsRev " &
       "shotWork"),
     ("recording facts",

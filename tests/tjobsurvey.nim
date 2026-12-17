@@ -102,7 +102,7 @@ proc joinStations(st: var AppState) =
 proc surveyStored(st: var AppState) =
   ## The made O file is kept, and every fill it caused has ended.
   doAssert st.settle(st.project.survey == srLoaded and st.project.doc.survey.len == 4 and
-    not st.oFileRunning and st.jobs.active.len == 0),
+    st.jobs.active.len == 0),
     "the survey was not stored: " & $st.project.survey & " " & $st.project.doc.survey.len
 
 proc fenceStore(st: var AppState) =
@@ -196,7 +196,7 @@ proc main*() =
       st.openNew(job)
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(rPath, xPath))
       doAssert st.settle(st.project.survey == srLoaded and st.project.doc.survey.len == 3 and
-        not st.oFileRunning and st.jobs.active.len == 0), "indexed receiver survey was not stored"
+        st.jobs.active.len == 0), "indexed receiver survey was not stored"
       st.fenceStore()
       let db = st.recordsFile
       doAssert cell(db, "SELECT count(*) FROM job_receiver") == 1,
@@ -327,7 +327,7 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: csv)
     doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0)
     st.joinAt(Shots, sps(Land & ".x"), outcomes = {joJoined, joNothing})
-    doAssert st.settle(not st.oFileRunning and st.jobs.active.len == 0)
+    doAssert st.settle(st.jobs.active.len == 0)
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 96
@@ -712,8 +712,7 @@ proc main*() =
       let d = open(st.recordsFile, RecordsAppId, Migrations)
       d.exec "UPDATE preplot_receiver SET elevation=-10"
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s", Land & ".x"))
-    doAssert st.settle(st.project.survey == srLoaded and not st.oFileRunning and
-        st.jobs.active.len == 0)
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver WHERE elevation=-10") == 96,
       "S+X rewrote the accepted R rows"
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
@@ -942,7 +941,7 @@ END;
     again.apply Command(kind: ckOpenProject, projectPath: job)
     # the shot table is the log's only home (D386): the open reads the table
     doAssert again.settle(again.inProject and again.project.survey == srLoaded and
-      again.shotTableView != nil and not again.oFileRunning and again.jobs.active.len == 0),
+      again.shotTableView != nil and again.jobs.active.len == 0),
       "the project did not come back with its survey"
     doAssert again.shotTableView.view.rows.len == 2,
       "the shot table did not come back with its 2 shots"

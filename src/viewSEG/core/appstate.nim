@@ -9,7 +9,7 @@ from editmarks import shiftNote
 import pathlist, signatures, sweeppairs, nif
 import agentlevels, analysis, analysisreader, breaknorm, closer, correlatejobs, cutgatherjobs,
   diskio, edits, filelist, filememory, filesystem, firstbreaks, identity, inbox, inspector, jobs,
-  join, layouts, log, mapstate, memoryjobs, ofile, outputbinary, outputnames, outputtext, panels,
+  join, layouts, log, mapstate, memoryjobs, outputbinary, outputnames, outputtext, panels,
   persist, project, reader, recordingkind, recordqc, references, selection, session, settings,
   shotfollowtarget, shotlog, shotlogjobs, shots, shotselect, shotspsjobs, spectra,
   spectrumreader, spread, stationmoves, tiles, tracerules, treatas, underlaystate,
@@ -88,19 +88,6 @@ type
     ## What the hover's links and note were found from: the survey layers' and the
     ## selection's revisions, how many survey loads were under way, and the active gather.
 
-  AutoOPlan* = object
-    ## The O file to make from an import's X records (or a project's), and where.
-    sources: seq[string]                ## the X files' paths
-    names: seq[string]                  ## and their names
-    geometries: seq[ref SurveyGeometry] ## their relations
-    options: JoinOptions                ## the line names the made file is read with
-    staging: string                     ## the file made, in the project's folder; "" when none is made
-    why: string                         ## why none is made
-    projectDir: string                  ## the project that was open
-    previous: string                    ## the O file of the survey this one replaces; "" for none
-    identity: string                    ## the X files as they were read (`xIdentity`)
-    mapOnly: bool                       ## generated while restoring the map at open
-
   SurveyRestore* = enum
     ## Where a project's survey stands.
     srNone = "none"       ## none imported
@@ -115,9 +102,8 @@ type
     doc*: ProjectDoc                ## its document as this run has it
     owner*: Owner                   ## who holds its lock, when this program does not
     folders*: seq[PlaceLook]        ## where each data folder was found
-    originals*: seq[OriginalLook]   ## each survey file's original against its copy
-    unused: seq[string] ## the copies of survey files of the document no layer uses (dropped at the next save)
-    offer*: bool ## originals changed since they were copied: "Update from the original" is offered
+    originals*: seq[OriginalLook]   ## each original against its import
+    offer*: bool                    ## originals changed since import: "Update from the original" is offered
     survey*: SurveyRestore
     surveyNote*: string             ## why the survey failed
     restoreMs*: float64             ## how long its survey took to be made from the records database last
@@ -134,8 +120,6 @@ type
     joinSurvey: JoinSurvey
     surveyGrids: SurveyGrids
     queue: seq[SessionId]           ## files opened, to be matched to its survey
-    rebuilding: bool                ## survey.bin was rejected and is being made again from the copies
-    layersAfterKeep: bool           ## restore map layers after the keep at open or after an unread file
     docRev, savedRev: int
     refusedRev: int                 ## the revision whose document was too large to save, said once
     changedAt: MonoTime
@@ -504,25 +488,6 @@ type
       ## the file the last export wrote; "" when it wrote none
     spsRevision: int64 = -1
       ## the shot table's revision the last export was of; -1 before any
-    oOutcome: string
-      ## the last O file's outcome line; "" before any
-    oPath: string
-      ## the file the last one wrote; "" when it wrote none
-    autoJob: JobId = NoJob
-      ## the job that makes the O file of an import of X records alone; `NoJob` for none
-    autoSink: AutoOSink
-    autoPlan: AutoOPlan
-      ## the import it follows: imported again with the O file once the job ends
-    autoAwaits: string
-    autoMapOnly: bool
-      ## the made O file being loaded, to be kept in the project; "" when none
-    autoFor: seq[string]
-      ## the X files the O file being loaded or waiting was made from
-    oFailed: seq[string]
-      ## the X files (`xIdentity`) whose O file could not be made this session: not made again
-      ## by itself (an import tries again)
-      ## the project's X files were updated from their originals: the made O file is made
-      ## again once its survey is read
     recJob: JobId = NoJob
       ## the job that describes the shown file as a recording for the cut dialog
     recSink: RecordingSink

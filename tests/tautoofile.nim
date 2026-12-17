@@ -1,3 +1,5 @@
+## Without checking for X, a station-only import announced missing O records.
+## Ignoring a chosen O file gave the same notice for an X and O pair.
 ## An import naming two X files is refused before it can replace the held survey.
 ## O relations derived from X are held with their provenance, restored from the database
 ## and replaced with the X. Choosing an O alongside X uses the chosen records.
@@ -47,7 +49,7 @@ proc importAll(st: var AppState; files: seq[JoinFile]; overwrite = false) =
   st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files,
     joinUnits: JoinUnits(survey: suMetres), overwrite: overwrite)
   doAssert st.settle(st.joinReport.serial > before and not st.importing and
-    not st.oFileRunning and st.jobs.active.len == 0), "the import did not end"
+    st.jobs.active.len == 0), "the import did not end"
 
 proc folder(dir: string): Table[string, string] =
   ## The names and bytes of the files directly in `dir`.
@@ -185,9 +187,24 @@ proc main*() =
       doAssert st.layerWith(false) and not st.layerWith(true)
       doAssert st.said("No O file is made (no project is open): receiver gathers and the " &
         "receiver-side reports take the receivers' shots from the X records."), "not said"
-      doAssert st.oFileWritten.len == 0
       st.shutdown()
 
+
+  block sessionRelations:
+    withFixtures fx:
+      let sv = fx.surveySps()
+      var st = initAppState()
+      defer: st.shutdown()
+      st.importAll(sps(sv.s))
+      doAssert not st.said("No O file is made"), "O notice for stations alone"
+      let x = readSps(sv.x)
+      var geometry = initSurveyGeometry()
+      geometry.addSps(x)
+      let chosen = fx.dir / "chosen.ops"
+      doAssert writeSps(deriveOFile(geometry, x).file, chosen).len == 0
+      st.importAll(sps(sv.x, chosen))
+      doAssert st.layerWith(false) and st.layerWith(true)
+      doAssert not st.said("No O file is made"), "O notice despite chosen O"
 
   block storedAndReplaced:
     withFixtures fx:

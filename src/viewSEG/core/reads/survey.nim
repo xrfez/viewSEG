@@ -145,14 +145,6 @@ proc gridFolders*(state: AppState): seq[string] =
       result.add dir
 
 
-func earlierCopy*(before: seq[SurveyCopy]; c: SurveyCopy): int =
-  ## The copy in `before` of the same original as `c`; -1 when this keep is the first.
-  result = -1
-  if c.original.absolute.len == 0: return
-  for i, old in before:
-    if old.original.absolute == c.original.absolute: return i
-
-
 func placedAs*(l: SurveyLayer; place: FilePlace): bool =
   ## Whether `l` was placed into the target of `place`, from the system chosen in it; with no
   ## choice, from what its headers state or the target's (a relation file has no points to

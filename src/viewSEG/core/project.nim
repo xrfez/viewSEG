@@ -37,11 +37,10 @@ const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
   ProjectVersion* = 1                    ## the document's format
   ProjectLayoutName* = "layout.nif"      ## the windows' arrangement in the project
-  SurveyFolder* = "survey"               ## the survey folder an older project kept; a job's
-                                         ## exclusive-resource key, made by no new project
-  SurveyCopies* = "survey/files"         ## where an older project kept copies of its survey files; not written
+  SurveyFolder* = "survey"               ## legacy survey folder and prefix of generated O paths
+  SurveyCopies* = "survey/files"         ## prefix of survey entry names in the document
   GridsFolder* = "grids"                 ## coordinate transformation grid files of the project
-  SurveyStoreName* = "survey/survey.bin" ## the survey as imported
+  SurveyStoreName* = "survey/survey.bin" ## an older project's binary survey
   LockName* = ".lock"                    ## the lock between programs
   OwnerName* = "owner.nif"               ## who holds the lock
   MaxProjectData* = 64                   ## data folders a project keeps, at most
@@ -61,43 +60,38 @@ type
     absolute*: string ## where it was last found
 
   SurveyCopy* = object
-    ## A survey file imported into the project: its copy, and the original
-    ## as it was when copied.
-    kind*: JoinFileKind
-      ## SEG P1 or SPS as the import told it from the file's bytes (the name only when
-      ## nothing was told); every later read of the copy reads it as this
+    ## A survey entry in the document or the database's held listing. Its copy name
+    ## identifies the entry even when no file exists at that path.
+    kind*: JoinFileKind ## format identified at import
     role*: CsvRole ## CSV: which stations its rows are
-    choices*: SpsChoices ## How the copied SPS records were read. Default for SEG P1 and CSV.
-    onlyKinds*: set[SurveyContent]
-      ## SPS kinds still accepted after a partial replacement. Empty means the whole copy.
-    copy*: string ## the copy, relative to the project folder ("survey/files/a.sps")
+    choices*: SpsChoices ## How the SPS records were read. Default for SEG P1 and CSV.
+    onlyKinds*: set[SurveyContent] ## kinds held after a partial replacement
+    copy*: string ## name relative to the project folder ("survey/files/a.sps")
     original*: ProjectPath
-    size*: int64 ## the original's size, when copied
+    size*: int64 ## the original's size at import
     modified*: Time ## its modification time then
     quick*: uint64 ## its first and last 64 KiB's hash then (`quickIdentity`)
-    full*: uint64 ## the hash of every byte of its copy (`fullHash`); 0 when not known
+    full*: uint64 ## the full hash of the original at import, or 0 when unknown
     changedModified*: Time
       ## the original's modification time when it was found changed by a read of every
       ## byte: not read again until its time moves
     crs*: Option[SourceCrs]
-      ## a system the user chose for this file, kept with the copy; none when they chose
-      ## none (what the headers say is read from the file at every open, not written here)
+      ## the source system kept for this entry, if any
     crsLater*: seq[NifNode]
       ## children of its `(crs)` this version does not know, written back
     crsOfLater*: seq[NifNode]
       ## children of its `(of)` in `(surveycrs)` this version does not know, written back
 
   ImportFile* = object
-    ## A survey file of an import that is being copied into the project: its
-    ## original, until the copy is whole and a `SurveyCopy` takes its place.
-    kind*: JoinFileKind ## as the import told it (`SurveyCopy.kind`)
+    ## An interrupted import's original and reading choices, checked on reopen.
+    kind*: JoinFileKind  ## as the import told it (`SurveyCopy.kind`)
     role*: CsvRole
-    choices*: SpsChoices ## How to read the original SPS file when resuming this import.
+    choices*: SpsChoices ## SPS reading choices recorded for the original.
     original*: ProjectPath
-    known*: bool ## the original's identity below was taken
-    size*: int64 ## the original's size when the import began
-    modified*: Time ## its modification time then
-    quick*: uint64 ## its first and last 64 KiB's hash then (`quickIdentity`)
+    known*: bool         ## the original's identity below was taken
+    size*: int64         ## the original's size when the import began
+    modified*: Time      ## its modification time then
+    quick*: uint64       ## its first and last 64 KiB's hash then (`quickIdentity`)
 
   VibJobWeights* = object
     ## The job's vibrator weights, once for the project, in kilograms. Not a file
@@ -146,7 +140,7 @@ type
     data*: seq[ProjectPath]        ## the data folders, the first listed when the project opens
     survey*: seq[SurveyCopy]       ## the listing on disk, only the database's files in an open project
     unheld*: seq[SurveyCopy]       ## listed files kept apart until the database confirms them
-    importing*: seq[ImportFile]    ## an import being copied in: taken up at the next open
+    importing*: seq[ImportFile]    ## entries of an interrupted import, checked on reopen
     options*: JoinOptions          ## the import's options
     units*: JoinUnits              ## its units, as the user confirmed them or the headers said
     notes*: seq[string]            ## what the survey files' headers say of the datum and the units
@@ -266,11 +260,11 @@ type
     psNotAnswering = "notAnswering" ## its drive did not answer
 
   OriginalState* = enum
-    ## A survey file's original against its copy in the project.
+    ## A survey original compared with its identity at import.
     osLooking = "looking"
-    osAsCopied = "asCopied" ## its size, modification time and hash are as when copied
-    osChanged = "changed"   ## it changed since it was copied
-    osNotFound = "notFound" ## it is not where it was: the copy stands for it
+    osAsCopied = "asCopied" ## its size, modification time and hash match the import
+    osChanged = "changed"   ## it changed since import
+    osNotFound = "notFound" ## the original could not be located
 
   OriginalLook* = object
     ## What a look at an original found.
@@ -279,7 +273,7 @@ type
     size*: int64
     modified*: Time
     readChanged*: bool ## found changed by a read of every byte, its time having moved
-    confirmed*: bool   ## its time moved but every byte is the copy's: the new time is recorded
+    confirmed*: bool   ## the time changed but the full hash still matches
 
   Owner* = object
     ## Who has a project open (`owner.nif`): said to a second program.
@@ -297,8 +291,6 @@ type
     pnOpened    ## a project opened (or made): its document, its lock, where its parts are
     pnInspected ## a project's document, lock availability and folder writability checked
     pnSurvey    ## Held survey geometry and map layers restored from the records database.
-    pnKept      ## survey files copied into it and `survey.bin` written
-    pnImporting ## the identity of the originals an import began to copy
     pnLooked    ## its data folders looked at again
     pnOriginals ## its survey originals looked at (a job of their own: they may be large and far)
 
@@ -314,8 +306,7 @@ type
     dir*: string                         ## the project folder
     folders*: seq[PlaceLook]             ## pnOpened, pnLooked: each data folder
     originals*: seq[OriginalLook]        ## pnOpened, pnLooked: each survey file's original
-    relationsOnly*: bool                 ## pnKept, pnSurvey: the copy added a generated O file.
-    problems*: seq[string]               ## pnOpened, pnKept: recoverable problems to log
+    problems*: seq[string]               ## pnOpened: recoverable problems to log
     case kind*: NewsKind
     of pnOpened:
       startup*: Option[StartProjectNews] ## startup data and any refusal kept after fallback
@@ -328,7 +319,6 @@ type
       windows*: WindowBook               ## its window book; the default when the file has none
       layoutFound*: bool                 ## a layout file was read
       created*: bool                     ## made by New project
-      storeThere*: bool                  ## `survey.bin` is there, of the size the document says
     of pnInspected:
       openProblem*: string               ## the startup refusal sentence, or "" when usable
     of pnSurvey:
@@ -352,21 +342,8 @@ type
       xIdentity*: string ## Identity of the retained X files.
       layers*: int ## the layers posted before it
       surveyGrids*: Option[SurveyGrids] ## missing grids when the map layers were rebuilt
-      unused*: seq[string]
-        ## the copies of the files it left out (another of their kind is later in the store)
       restoreMs*: float64 ## how long the restore took
       surveyFailure*: string
-    of pnKept:
-      mapOnly*: bool ## restore the map without collecting database rows
-      copies*: seq[SurveyCopy]
-      stationCopies*: seq[string] ## the copies supplied or changed, empty for a full fill
-      store*: StoreInfo
-      keptGrids*: Option[SurveyGrids] ## the import's grid list, published on success
-      keptFailure*: string
-      updated*: bool ## the copies were updated from their originals
-      refused*: seq[string] ## copies no longer in the document that were not removed, and why
-    of pnImporting:
-      identities*: seq[ImportFile]
     of pnLooked, pnOriginals:
       discard
 
@@ -396,14 +373,6 @@ proc `jobWeights=`*(d: var ProjectDoc; w: VibJobWeights) =
   ## Stores the job's vibrator weights. A weight not set is NaN.
   d.vibJobWeights = w
 
-func forgetStatedCrs*(c: var SurveyCopy) =
-  ## The copy was made again from a changed original: a system the user chose stays, one
-  ## the old file's header gave or that was assumed from it goes.
-  if c.crs.isSome and c.crs.get.origin != coUser:
-    c.crs = none(SourceCrs)
-    c.crsLater = @[]
-    c.crsOfLater = @[]
-
 func choicesFor*(kind: JoinFileKind; choices: SpsChoices): SpsChoices {.inline.} =
   ## Only an SPS file keeps column choices. SEG P1 and CSV use their own readers.
   if kind == jkSps: choices else: SpsChoices()
@@ -431,7 +400,7 @@ func overwriteSurveyWords*(doc: ProjectDoc): string =
   else: "Replaces the whole survey (" & heldWords(doc.store) & ")."
 
 func hasImport*(d: ProjectDoc): bool {.inline.} =
-  ## Whether an import is being copied into the project.
+  ## Whether the document lists an interrupted import.
   d.importing.len > 0
 
 func projectDirOf*(path: string): string =
@@ -448,11 +417,11 @@ func partOf*(dir, part: string): string {.inline.} =
   dir / part.replace('/', DirSep)
 
 func joinFile*(c: SurveyCopy; dir: string): JoinFile {.inline.} =
-  ## Read the project's own copy in `dir` with the description kept at import.
+  ## The stored description and project-relative name resolved under `dir`.
   JoinFile(path: dir.partOf(c.copy), kind: c.kind, role: c.role, choices: some(c.choices))
 
 func joinFile*(f: ImportFile): JoinFile {.inline.} =
-  ## Resume a noted import. Its worker resolves the original's path and verifies its identity.
+  ## The interrupted entry's reading choices. The caller supplies the original's path.
   JoinFile(kind: f.kind, role: f.role, choices: some(f.choices))
 
 func folderSpelling(path: string): string =
@@ -596,9 +565,9 @@ func windowsDeviceName(name: string): bool =
 func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
   ## The files the project in `dir` holds and those its survey came from, each normalised:
   ## the project document and the windows' arrangement, the folder's copy of the records
-  ## database, `survey.bin`, each survey file's copy and its original (the path relative
+  ## database, the legacy `survey.bin`, each entry name and its original (the path relative
   ## to the project, resolved there, and where it was last found), and the originals of an
-  ## import still being copied in the same way. A shot log is not copied into the project.
+  ## interrupted import in the same way. A shot log is not copied into the project.
   ## A file of the same name beside the project is not one of them. None for no project
   ## (`dir` ""). An export the user names a file for never writes over one of them.
   ## Touches no disk.

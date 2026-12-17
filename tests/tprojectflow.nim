@@ -1,6 +1,6 @@
 ## A project in `core`, without a window (docs/project.md), on synthetic
-## SEG-D records and an SPS survey (S, R, X; the project makes its O file, a fourth survey
-## file):
+## SEG-D records and an SPS survey (S, R, X and the generated O records held as a fourth
+## entry):
 ##
 ## - New project with its data folder: a kill made, the survey imported into
 ##   its database, the plot's filters and a
@@ -77,6 +77,7 @@
 ## that Open's "empty" case then found ("empty: no reason logged", seen under wine).
 ## A changed original was said in the retired copies' words ("copied into the project; the
 ## project uses its copy"), not the held survey's.
+## Including automatic matches in the session message said no O was made for a held survey.
 import std/[algorithm, atomics, locks, monotimes, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -694,9 +695,11 @@ proc main*() =
       doAssert st.settle(st.joinReport.serial > before and not st.importing)
       doAssert st.joinReport.outcome == joJoined, $st.joinReport.words
       doAssert st.settle(st.project.survey == srLoaded and
-        st.project.doc.survey.len == 4 and not st.oFileRunning),
+        st.project.doc.survey.len == 4),
         "the survey and its O file were not kept: " & $st.project.survey & " " &
         st.project.surveyNote
+      for entry in st.log:
+        doAssert "No O file is made" notin entry.text, "O notice for a held match"
       for p in [survey.s, survey.r, survey.x]:
         doAssert not fileExists(job / "survey" / "files" / p.extractFilename), p
       doAssert st.project.doc.survey[0].original.absolute == survey.s
@@ -884,7 +887,7 @@ proc main*() =
       doAssert again.settle(again.inProject and again.project.survey == srLoaded)
       doAssert again.settle(again.project.originals.anyIt(it.state == osNotFound) and
         not again.project.offer)
-      doAssert again.settle(again.surveyLayers == 4 and not again.oFileRunning)
+      doAssert again.settle(again.surveyLayers == 4)
       # Close project: back to the user's own
       again.apply Command(kind: ckCloseProject)
       doAssert not again.inProject

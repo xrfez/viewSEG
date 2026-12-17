@@ -81,7 +81,7 @@ proc main*() =
     doAssert st.settle(st.joinReport.serial > before and not st.importing)
     # The database also holds the O file generated from the X records.
     doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld and
-      st.project.doc.survey.len == 3 and not st.oFileRunning and st.jobs.active.len == 0)
+      st.project.doc.survey.len == 3 and st.jobs.active.len == 0)
     st.apply Command(kind: ckBrowse, paths: @[dir])
     doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
     doAssert st.surveyLengthUnit == suMetres, "the project has no unit"

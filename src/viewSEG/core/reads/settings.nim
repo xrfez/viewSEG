@@ -1,12 +1,12 @@
 ## Log paths, layouts, the window book, themes and save status, read from the
 ## application state, and whether a command keeps or stores what is saved.
 ## What an agent below keep is told is read here too, as is which survey layer
-## holds O records, which copy the program made, and the made-survey folder.
+## holds O records and which O layer the program generated.
 ## Whether a vibrator QC profile is in effect, and which profile that is, is
 ## read here too. The routines that write those stay in `core/state`.
 
 import std/importutils
-import std/[math, monotimes, os, sequtils, strutils, times]
+import std/[math, monotimes, os, strutils]
 import ../[agentlevels, command, filesystem, inbox, jobs, layouts, leapfile, persist,
   project, windowbook]
 import ../app/[layoutreads, messagefile, shottable]
@@ -14,15 +14,11 @@ import ../appstate
 import ../app/surveystate
 import ../survey
 
-import ../ofile
-import ../join
-import ../app/joinreports
 import ../vibprofile
 privateAccess(AppState)
 privateAccess(Overlay)
 privateAccess(ProjectState)
 privateAccess(SaveTrack)
-privateAccess(AutoOPlan)
 
 func messagesFile*(state: AppState): lent string {.inline.} =
   ## This run's messages file, as asked for; "" when none is written (yet).
@@ -148,18 +144,13 @@ func stores*(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.i
   ## constrain the window. `core/state` and `core/flows/base` call it.
   origin == coWindow or admitsKept(level, need)
 
-func isMadePath*(state: AppState; path: string): bool
-
-proc planO*(state: AppState; j: Joining): AutoOPlan
-
-
 const
-  MadeFolder = "made" ## in the project's survey folder: the O files the program makes
+  MadeFolder = "made" ## path component identifying generated O entries
   MadeCopy = SurveyFolder & "/" & MadeFolder & "/"
 
 
 func madeIn*(dir: string): string {.inline.} =
-  ## The project's made-survey folder under `dir`.
+  ## The directory prefix of generated O paths under `dir`.
   dir.partOf(SurveyFolder) / MadeFolder
 
 
@@ -168,26 +159,10 @@ func holdsO*(l: SurveyLayer): bool {.inline.} =
   l.origin == loSurveyFile and l.relationRuns > l.xRuns
 
 
-func isMadeCopy*(c: SurveyCopy): bool {.inline.}
-
-
-func keepsX*(p: ProjectState; path: string): bool
-
-
 func isMadeCopy*(c: SurveyCopy): bool {.inline.} =
-  ## Whether the survey copy `c` is an O file the program made: it was copied from the
-  ## project's own `survey/made` folder (an older project without such a mark names the
-  ## same place).
+  ## Whether the original path marks a generated O entry. The database assigns
+  ## this prefix without writing a file.
   c.original.path.startsWith(MadeCopy)
-
-
-func keepsX*(p: ProjectState; path: string): bool =
-  ## Whether the project's survey (its document) has the file `path` (an original or a copy)
-  ## among the files the user chose.
-  for c in p.doc.survey:
-    if not c.isMadeCopy and c.copy notin p.unused and
-        (p.dir.partOf(c.copy) == path or c.original.absolute == path):
-      return true
 
 
 func isMadeO*(state: AppState; l: SurveyLayer): bool =
@@ -204,46 +179,6 @@ func isMadePath*(state: AppState; path: string): bool =
   let i = state.survey.layers.findFile(path)
   i >= 0 and state.isMadeO(state.survey.layers.layers[i])
 
-
-func xIdentity*(state: AppState; l: SurveyLayer): string =
-  ## The X file of layer `l` as it was read: its path, size and modification time; for a
-  ## project's copy, its original's as the copy was made.
-  var (path, size, modified) = (l.path, l.size, l.modified)
-  for c in state.project.doc.survey:
-    if state.project.dir.len > 0 and state.project.dir.partOf(c.copy) == l.path:
-      (path, size, modified) = (c.original.absolute, c.size, c.modified)
-  path & '\t' & $size & '\t' & $modified.toUnix & '.' & $modified.nanosecond
-
-
-proc planO*(state: AppState; j: Joining): AutoOPlan =
-  ## The O file the import `j`, ending, is to make: it brought X records and none of the
-  ## files chosen holds O records (an O file the program made is never one the user chose; no
-  ## source here when it did not). A session import uses X and `why` explains
-  ## why no receiver relation file was generated.
-  if j.auto or j.carried or j.outcome notin {joJoined, joNothing, joMapOnly} or
-      state.autoJob != NoJob: return
-  var chosenO = false
-  for f in j.files:
-    let i = if f.kind == jkSps: state.survey.layers.findFile(f.path) else: -1
-    if i >= 0:
-      template l: untyped = state.survey.layers.layers[i]
-      if l.holdsO:
-        if not state.isMadeO(l): chosenO = true
-      elif l.xRuns > 0:
-        result.sources.add f.path
-        result.names.add f.path.extractFilename
-        result.geometries.add l.relations
-        result.identity.add state.xIdentity(l) & '\n'
-  if chosenO or result.sources.len == 0:
-    reset(result)
-    return
-  result.why = if not state.inProject: "no project is open"
-    elif j.by == coAgent: "an agent's import writes no file"
-    else: "the import was kept for this session"
-  for i in 0 ..< state.survey.layers.layers.len:
-    template l: untyped = state.survey.layers.layers[i]
-    if l.holdsO and result.previous.len == 0 and not j.files.anyIt(it.path == l.path):
-      result.previous = l.name
 
 func hasVibProfileInEffect*(state: AppState): bool =
   ## Whether a vibrator QC profile is in effect: a session overlay, or the document's.

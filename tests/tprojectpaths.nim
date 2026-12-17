@@ -1,22 +1,16 @@
-## A project's survey copies named in project.nif (`core/projectnif`,
-## `core/projectjobs`), without a window:
+## Survey copy names in project.nif and their validation on open.
 ##
 ## - a survey `copy` that is not `survey/files/<plain name>` ("../victim.sps",
 ##   "survey/files/../victim.sps", "." or "") is refused by the reader, so it
 ##   never names a place outside `survey/files/`;
 ## - a project whose document names such a copy is opened, and the file it
-##   names outside the project is still there afterwards;
-## - keeping the survey's copies (`keepSurveyWork`) removes a copy named
-##   outside `survey/files/` never, even when handed one.
+##   names outside the project is still there afterwards.
 ##
 ## Seen to fail: with the reader's check left out, "a copy outside the
 ## project is refused" (the problem list was empty) and "a file outside the
-## project was removed on open" (the file was deleted); with the parent check
-## in `keepSurveyWork` left out, "a copy outside survey/files is kept".
+## project was removed on open" (the file was deleted).
 import std/[os, strutils, times]
-import parseSEG
-import viewSEG/core/[inbox, jobs, join, project, projectjobs, projectnif, state, survey]
-import viewSEG/core/app/surveyrequest
+import viewSEG/core/[jobs, join, project, projectnif, state]
 import utils/[fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -59,25 +53,9 @@ proc main*() =
     doAssert fileExists(victim), "a file outside the project was removed on open"
     st.shutdown()
 
-  block keepOutside:
-    withFixtures fx:
-      let victim = fx.dir / "victim.sps"
-      writeFile(victim, "not a copy")
-      let job = fx.dir / "Job"
-      createDir(job / "survey" / "files")
-      let box = initInbox()
-      let jobs = initJobs()
-      let work = keepSurveyWork(job, @[], initSurveyRequest(@[]),
-        @[SurveyCopy(kind: jkSps, copy: "../victim.sps")],
-        initSurveyRequest(@[initSurveyFileSpec(job / "../victim.sps")]), box.poster)
-      let id = jobs.submit(JobSpec(title: "t", lane: jlBackground), work)
-      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
-      doAssert fileExists(victim), "a copy named outside survey/files was removed"
   when not defined(windows): # Windows cannot hold such names at all
     block oddNames:
-      # survey files whose names hold characters a copy's name cannot (':' and
-      # '\', legal on Linux): kept as copies with safe names, so a reopened project
-      # still has all of them
+      # These originals need safe names in the project document on reopen.
       withFixtures fx:
         let survey = fx.surveySps()
         let field = fx.dir / "field"

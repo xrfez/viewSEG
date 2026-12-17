@@ -5,7 +5,7 @@
 ## `writingWork` (a cancelled slice was still named).
 
 import std/[assertions, options, strutils]
-import viewSEG/core/[command, cutfolderjobs, cutgatherjobs, jobs, jobsurvey, ofile,
+import viewSEG/core/[command, cutfolderjobs, cutgatherjobs, jobs, jobsurvey,
   outputbatch, outputjobs, shotlogjobs, shotlogstore, shotspsjobs]
 import viewSEG/core/app/leaveask
 
@@ -16,11 +16,11 @@ proc main*() =
   block ordered_writing_specs:
     for spec in [outputSpec("a.sgy", "b.sgy"), outputBatchSpec(BatchAsk(destRoot: "out")),
         cutGatherSpec("a.sgy", "b.sgy"), cutFolderSpec("data", write = true),
-        spsExportSpec("x.sps"), autoOSpec("line", @[]), surveyClearSpec("records")]:
+        spsExportSpec("x.sps"), surveyClearSpec("records")]:
       doAssert writingWork([info(spec)]) == @[spec.title], spec.title
 
   block the_programs_own_work:
-    for spec in [cutFolderSpec("data", write = false), autoOSpec("line", @[], userWrite = false),
+    for spec in [cutFolderSpec("data", write = false),
         fillSurveySpec("records"), JobSpec(title: "List the files")]:
       doAssert writingWork([info(spec)]).len == 0, spec.title
 

@@ -1,11 +1,8 @@
-## The O file made from the imported survey's X records (`core/ofile`,
-## `autoOWork`): the O records equal parseSEG's `receiverRelations`,
+## O records derived from X (`core/ofile`) equal parseSEG's `receiverRelations`,
 ## written in the X file's revision with its H records, and read back they
 ## give the pairs of source and receiver stations the X records gave, none
 ## lost and none made up (samples/land, samples/obn, samples/vibroseis, with
-## and without several channels per station). The job: a cancel leaves no
-## file, a folder that cannot be made fails with the reason, an existing file
-## is replaced whole. A receiver
+## and without several channels per station). A receiver
 ## gather is checked by Missing traces the same against the O file as
 ## against the X records it was made from, and the O file loaded with its X
 ## file gives every receiver the X records' sources. Several X files give what
@@ -16,8 +13,8 @@
 ## written), and the peak memory of two files is about one file's.
 ##
 ## Seen to fail: with the last O record left out of the file, "not the library's"
-## (land, by the record count); with the H records left out, "H records differ"; with a cancel not
-## checked before the write, "a cancelled job wrote the file". With the pairs of an earlier file left out of a later
+## (land, by the record count); with the H records left out, "H records differ".
+## With the pairs of an earlier file left out of a later
 ## one, "a pair two files give is not two traces: 9" and "the reshoot on day 2 is lost: 9
 ## pairs"; with the components counted by the first file's setting, "components: 0 with the
 ## one-component file first"; with a receiver's traces cut into further gathers, "a
@@ -26,8 +23,7 @@
 ## lowest record number written, "deriveOFile lost a listed spread of source 11:
 ## @[(101.0, 11.0), (102.0, 11.0)]". With the later source's runs of a shared channel
 ## left out of sourceGeometry, "two sources on channels 1-3 wrote 3 pairs, not 6".
-## With the left-out sentence put back in autoOSentences, the sentences contained
-## "left out". With a shared X number's channels collapsed
+## With a shared X number's channels collapsed
 ## before the split by source, "two files drop a source of a shared X number:
 ## @[(101.0, 11.0), (102.0, 11.0), (301.0, 33.0), (302.0, 33.0)] against
 ## @[(101.0, 11.0), (102.0, 11.0), (201.0, 22.0), (202.0, 22.0), (301.0, 33.0),
@@ -73,33 +69,6 @@ proc headLines(text: string): seq[string] =
     if l.startsWith("H"): result.add l.strip(leading = false)
 
 proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
-
-var lane: Jobs
-
-proc cancelAtWrite(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
-  if not back and phase == "Writing": discard lane.cancel(id)
-
-proc runOFile(g: ref SurveyGeometry; source, dest: string):
-    tuple[st: JobState; sink: AutoOSink] =
-  ## The job that makes the O file of `g` and writes it to `dest`; a reason the file was not
-  ## made or written is `sink.summary.error`.
-  lane = initJobs()
-  let sink = AutoOSink(sources: @[source], targets: @[dest])
-  let id = lane.submit(autoOSpec(dest.extractFilename, @[dest]), autoOWork(@[addr g[]],
-    initSurveyFileSpec(source), addr sink[]))
-  doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
-    "the job did not finish: " & $lane.state(id)
-  if sink.kind in {aoMemory, aoFailed} and sink.summary.error.len == 0:
-    sink.summary.error = sink.why
-  (lane.state(id), sink)
-
-proc oFileSentences(s: OFileSummary; name: string; sources: openArray[string]): string =
-  autoOSentences(AutoOSink(kind: aoMade, path: "/project/" & name, summary: s), sources)
-
-proc said(st: AppState; text: string): bool =
-  for e in st.log:
-    if text in e.text: return true
-  false
 
 proc put(line: var string; at: int; text: string) =
   for j, c in text: line[at - 1 + j] = c
@@ -255,10 +224,7 @@ proc main*() =
 
   block shared_channels_each_source_keeps_its_receivers:
     # Two different sources share record 7 and channels 1-3. Each keeps its own
-    # receivers: 6 pairs, and the sentences do not say any station was left out.
-    # Seen to fail: with the later source's runs left out of sourceGeometry,
-    # "two sources on channels 1-3 wrote 3 pairs, not 6". With the left-out
-    # sentence put back in autoOSentences, the sentences contained "left out".
+    # receivers: 6 pairs. Omitting the later runs gave only 3 pairs.
     var g = initSurveyGeometry()
     g.addSps(parseSps("H00 SPS format version number   SPS 2.1;\n" &
       xRec(7, 11, 1, 3, 1, 3) & "\n" & xRec(7, 22, 1, 3, 4, 6)))
@@ -271,7 +237,6 @@ proc main*() =
         heard.add (r.srcPoint, float64(p))
     doAssert heard.sorted == @[(1.0, 11.0), (2.0, 11.0), (3.0, 11.0),
       (4.0, 22.0), (5.0, 22.0), (6.0, 22.0)], $heard
-    doAssert "left out" notin oFileSentences(made.summary, "o.ops", ["a.x"])
     let derived = derivedReceiverRecords(g)
     for (rcv, src) in [(1.0, 11.0), (3.0, 11.0), (4.0, 22.0), (6.0, 22.0)]:
       var sources: seq[float64] = @[]
@@ -334,67 +299,19 @@ proc main*() =
     doAssert channels > stations, "obn.x has no component runs here"
     doAssert made.summary.components == channels - stations, $made.summary
     doAssert made.summary.pairs == stations, $made.summary
-    let said = oFileSentences(made.summary, "obn.ops", ["obn.x"])
-    doAssert "have no component" in said or "no component" in said, said
-
-  block file_written_beside_and_atomically:
-    let source = dir / "land.x"
-    copyFile(Surveys[0], source)
-    let before = readFile(source)
-    let g = new SurveyGeometry
-    g[] = geometryOf(source, false)
-    let dest = dir / "out" / "land.ops"
-    let got = runOFile(g, source, dest)
-    doAssert got.st == jsDone and got.sink.summary.error.len == 0, got.sink.summary.error
-    doAssert got.sink.summary.file == dest and fileExists(dest)
-    doAssert readFile(source) == before, "the X file was opened for writing"
-    doAssert toSeq(walkFiles(dir / "out" / "*")) == @[dest], "a temporary file was left"
-    var back = initSurveyGeometry()
-    back.addSps(dest)
-    doAssert back.oPairs == g[].xPairs
-    # An existing file is replaced whole.
-    writeFile(dest, "old\n")
-    let again = runOFile(g, source, dest)
-    doAssert again.sink.summary.error.len == 0 and readFile(dest).startsWith("H00")
-
-  block cancel_leaves_no_file:
-    let source = dir / "land.x"
-    let g = new SurveyGeometry
-    g[] = geometryOf(source, false)
-    let dest = dir / "cancelled.ops"
-    setJobHook(cancelAtWrite)
-    defer: setJobHook(nil)
-    let got = runOFile(g, source, dest)
-    doAssert got.st == jsCancelled, $got.st
-    doAssert not fileExists(dest), "a cancelled job wrote the file"
-    doAssert toSeq(walkFiles(dir / "cancelled*")).len == 0, "a temporary file was left"
-
-  block unwritable_folder_fails_with_the_reason:
-    let source = dir / "land.x"
-    let g = new SurveyGeometry
-    g[] = geometryOf(source, false)
-    let dest = source / "inside.ops" # a file where the folder should be
-    let got = runOFile(g, source, dest)
-    doAssert got.sink.summary.error.len > 0, "no failure for a folder that cannot be made"
-    doAssert got.sink.summary.file.len == 0
-    doAssert fileExists(source) and not dirExists(source)
-    let missing = runOFile(g, dir / "gone.x", dir / "gone.ops")
-    doAssert "cannot read" in missing.sink.summary.error and not fileExists(dir / "gone.ops"),
-      missing.sink.summary.error
 
   block o_file_loaded_with_its_x_file:
     # The written O file and its X file in one geometry, both domains: every receiver
     # station's sources are the X records' for it, as often.
     for path in Surveys:
-      let g = new SurveyGeometry
-      g[] = geometryOf(path, false)
-      let dest = dir / path.extractFilename.changeFileExt(".ops")
-      let got = runOFile(g, path, dest)
-      doAssert got.sink.summary.error.len == 0, got.sink.summary.error
+      let g = geometryOf(path, false)
+      var made = deriveOFile(g, parseSps(readFile(path), path))
+      let text = renderOFile(made.file, made.summary)
+      doAssert made.summary.error.len == 0, made.summary.error
       var both = initSurveyGeometry()
       both.addSps(path)
-      both.addSps(dest)
-      doAssert both.relationCount(rdReceiver) == got.sink.summary.records
+      both.addSps(parseSps(text, "made.ops"))
+      doAssert both.relationCount(rdReceiver) == made.summary.records
       let x = both.pairCounts(rdSource)
       doAssert x.len > 0 and x == both.pairCounts(rdReceiver), "the O file's pairs are not " &
         "the X records' in " & path
@@ -473,7 +390,6 @@ proc main*() =
       false)
     let o = deriveOFile([overlap, overlap], SpsFile())
     doAssert o.summary.pairs == 12, $o.summary
-    doAssert "left out" notin oFileSentences(o.summary, "o.ops", ["a.x", "b.x"])
 
   block shared_channels_of_two_files:
     # Record 7 lists source 11 channels 1-2 receivers 101-102 and source 22
@@ -544,7 +460,6 @@ proc main*() =
     var back = initSurveyGeometry()
     back.addSps(parseSps(text, "w.ops"))
     doAssert back.oPairs == g.xPairs and back.oPairs.len == 10_005
-    doAssert "written as SPS 2.1" in oFileSentences(made.summary, "w.ops", ["w.x"])
     # One that fits stays SPS 1.0.
     var small = initSurveyGeometry()
     small.addSps(SpsFile(relations: @[relation(1, 1, 1, 5, 10, 1, 5)]), rdSource)
@@ -567,12 +482,6 @@ proc main*() =
     let why = made.summary.error
     doAssert "line 10, point 1 " in why and "100005" in why and "99999" in why and
       "SPS 2.1" in why, why
-    let source = dir / "many.x"
-    writeFile(source, "H00 SPS format version number   SPS 2.1;\n")
-    createDir(dir / "many")
-    let got = runOFile(g, source, dir / "many" / "many.ops")
-    doAssert got.sink.summary.error == why and got.sink.summary.file.len == 0, $got.sink.summary
-    doAssert toSeq(walkFiles(dir / "many" / "*")).len == 0, "a file was written"
     # 10 005 traces do not fit SPS 1.0's four digits: written as SPS 2.1, in one gather.
     var fewer: seq[SpsRelation]
     for i in 1 .. 10_005: fewer.add relation(i, float64(i), 1, 1, 10, 1, 1)
@@ -625,11 +534,8 @@ proc main*() =
     except IOError as e:
       asked = e.msg
     doAssert "bighead.x" in asked and "run past" in asked, asked
-    let through = new SurveyGeometry
-    through[] = geometryOf(hp, false)
-    let made = runOFile(through, hp, dir / "bighead.ops")
-    doAssert made.sink.summary.error.len == 0 and made.sink.summary.headers == 4001,
-      $made.sink.summary
+    let made = deriveOFile(geometryOf(hp, false), head)
+    doAssert made.summary.headers == 4001, $made.summary
     # A file of records only has no head, and a short one with no end of line is read.
     writeFile(dir / "nohead.x", xRec(1, 1, 1, 3, 1, 3))
     doAssert readHead(initSurveyFileSpec(dir / "nohead.x")).headers.len == 0

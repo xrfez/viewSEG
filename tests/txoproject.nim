@@ -185,8 +185,8 @@ proc main*() =
       doAssert st.settle(st.project.surveyHeld)
       # an X-only import makes the O file from its X records and keeps it too: the survey is
       # the three files and the made one, and its O records are the ones the X records give
-      doAssert st.settle(st.project.doc.survey.len == 4 and not st.oFileRunning and
-        st.jobs.active.len == 0), "the made O file was not kept: " & $st.project.doc.store
+      doAssert st.settle(st.project.doc.survey.len == 4 and st.jobs.active.len == 0),
+          "the made O file was not kept: " & $st.project.doc.store
       doAssert st.project.doc.store.relations == wantX and
         st.project.doc.store.receiverRelations == wantMade, $st.project.doc.store
       before = st.joinReport.serial

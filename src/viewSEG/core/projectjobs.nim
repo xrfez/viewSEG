@@ -5,14 +5,10 @@
 ##   It leaves the new copy to open the project and keep its lock.
 ## - `openProjectWork` (interactive lane) reads the project document, takes
 ##   the lock between programs, reads the project's window arrangement,
-##   removes leftover shot-log and survey write files, and looks at its data folders
-##   and at its survey files' originals; with a
+##   and looks at the data folders and survey originals. With a
 ##   `NewProject`, it makes the folder, takes its lock before writing the document, and copies in
 ##   what the program remembers about the files of its data folders.
-## - `keepSurveyWork`, `updateSurveyWork` and `clearSurveyWork` (`projectjobs/surveycopies`)
-##   are an earlier version's copies and `survey.bin`: Import survey, Update from the original
-##   and Clear survey no longer start them. The survey is held in the records database
-##   (`projectjobs/surveyimport`, `restoreWork`).
+## - Project imports and updates write to the records database in `projectjobs/surveyimport`.
 ## - `restoreWork` (background lane) places the held survey from its records
 ##   database, making the map layers and match geometry in one result (`pnSurvey`).
 ## - `planWork` (interactive lane) works out a file's join with the project's
@@ -35,13 +31,11 @@ from command import coAgent, coWindow
 import diskio, displaypresets, filesystem, identity, inbox, jobs, layouts, persist, processing,
   project, projectnif, vendormaps
 import app/[defaultproject, relaunch]
-import projectjobs/[dbtransfer, jobpost, surveycopies, surveyrestore]
+import projectjobs/[dbtransfer, jobpost, surveyrestore]
 export dbtransfer.backupDatabaseWork, dbtransfer.importDatabaseWork, dbtransfer.importCloseAskMs,
   dbtransfer.ImportSwapped, dbtransfer.ImportReopen, dbtransfer.ImportIdle,
   dbtransfer.ImportCloseLeft, dbtransfer.ImportCloseLater, dbtransfer.ClosedMeanwhile,
   dbtransfer.EarlierCloseEnded
-export surveycopies.clearSurveyWork, surveycopies.ownCopy, surveycopies.keepSurveyWork,
-  surveycopies.updateSurveyWork
 export surveyrestore.restoreWork, surveyrestore.planWork
 
 type NewProject* = object

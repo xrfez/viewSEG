@@ -80,7 +80,7 @@ func surveyWorkRuns*(state: AppState): bool =
   ## reads no more mail.
   state.importing or state.survey.loading.anyIt(it.session == NoSession) or
     state.opening.anyIt(it.surveyOpen[] == soAdmitted) or state.project.surveyJob != NoJob or
-    state.survey.surveyDbJobs.len > 0 or state.autoJob != NoJob or state.autoAwaits.len > 0
+    state.survey.surveyDbJobs.len > 0
 
 func surveyBusy*(state: AppState): bool =
   ## Whether survey work (`surveyWorkRuns`) or the open project's question to its records

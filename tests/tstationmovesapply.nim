@@ -222,8 +222,8 @@ proc main*() =
       st.project.survey == srLoaded and st.project.surveyHeld),
       "the survey was not kept: " & $st.project.survey & " " & st.project.surveyNote
     # Wait for the generated O file too.
-    doAssert st.settle(st.project.doc.survey.len == 4 and not st.oFileRunning and
-      st.jobs.active.len == 0), "the made O file was not kept: " & $st.project.doc.survey.len
+    doAssert st.settle(st.project.doc.survey.len == 4 and st.jobs.active.len == 0),
+        "the made O file was not kept: " & $st.project.doc.survey.len
     var moves = StationMoves()
     moves.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7000, OriginY)
     st.setStationMoves(moves, coWindow)

@@ -306,7 +306,6 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/state.nim", "w.sink", "ShotLogSink"),
     ("core/state.nim", "table", "ShotTableSink"),
     ("core/flows/survey.nim", "preplot", "SurveyPreplot"),
-    ("core/flows/survey.nim", "state.autoSink", "AutoOSink"),
     ("core/reportrun.nim", "sink", "FolderQcSink"),
     ("core/reportrun.nim", "listSink", "FolderListSink"),
     ("core/qualityjobs.nim", "pin", "QualitySink QualityNote JoinedSurvey JobCountInputs"),
@@ -346,7 +345,6 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/cutgatherjobs.nim", "HeldCache"),
     ("core/qualityjobs.nim", "QualitySink"),
     ("core/qualityjobs.nim", "QualityNote"),
-    ("core/ofile.nim", "AutoOSink"),
     ("ui/imgui/outputwindow.nim", "ListNote"),
     ("ui/imgui/outputwindow.nim", "RefuseNote"),
     ("ui/imgui/outputwindow.nim", "ImportNote"),
@@ -358,7 +356,7 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
 
   # Of `PinnedSinks`, the ones not `{.acyclic.}` yet. Only shrinks.
   CyclicSinks = [
-    "QualitySink", "QualityNote", "AutoOSink",
+    "QualitySink", "QualityNote",
   ]
 
 func codeOf(line: string): string =

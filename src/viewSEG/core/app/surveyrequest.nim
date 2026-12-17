@@ -112,9 +112,7 @@ func initSurveyFileSpec*(path = ""; kind = fkSps; choices = SpsChoices();
   ## By default read SPS by letter, detecting revision and layout, with standard columns
   ## and no fixed header rows. Header probes keep raw text and names. P1 uses layout only.
   ## A door that has not looked at the file yet passes `fkUnknown`, and the job names the
-  ## kind with a stage below: a map load or a join tells it from the file's first bytes, a
-  ## project copy is read as the kind its import told (`SurveyCopy.kind`), and a header
-  ## (`forHead`) as SPS.
+  ## kind after inspecting the file. A header probe (`forHead`) uses SPS.
   let options = SpsOptions(revision: choices.revision, pointColumns: choices.pointColumns,
     relationColumns: choices.relationColumns, headerLines: choices.headerLines,
     readAs: choices.readAs)
@@ -150,7 +148,7 @@ func forMap*(spec: SurveyFileSpec; kind: FileKind): SurveyFileSpec {.inline.} =
   spec.retained(kind, keepRaw = false, keepNames = false, skipBinary = false)
 
 func forCopy*(spec: SurveyFileSpec; kind: FileKind): SurveyFileSpec {.inline.} =
-  ## Project copies and updates keep names and let the parser skip binary lines.
+  ## Project imports and updates keep names and let the parser skip binary lines.
   spec.retained(kind, keepRaw = false, keepNames = true, skipBinary = true)
 
 func forHead*(spec: SurveyFileSpec): SurveyFileSpec {.inline.} =

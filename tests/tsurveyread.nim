@@ -2,10 +2,8 @@
 ## in either conversion breaks the round trip.
 ## Survey text read with the options of each file. Dropping the picked ranges, repeating
 ## the header on later chunks, accepting unknown data, a stage that drops a door's
-## choices or ignoring a cancel breaks a check. A chunk reader that builds its own
-## description, or gives the header rows to every chunk, fails `chunkReaders`: seen
-## with eachSpsChunk reading `initSurveyFileSpec(path).forCopy(fkSps)`, readSurveyFile
-## reading `initSurveyFileSpec(path)`, and afterFirstChunk keeping `headerLines`.
+## choices or ignoring a cancel breaks a check. Seen with readSurveyFile reading
+## `initSurveyFileSpec(path)`, and afterFirstChunk keeping `headerLines`.
 ## Without checking the declared kinds, request validation counts the wrong X files.
 ## Preferring the kept layout replaces an explicit choice of standard columns.
 ## Clearing the producer's point codes loses G1 and G2. Removing its header-only
@@ -13,8 +11,7 @@
 
 import std/[assertions, options, os]
 import parseSEG
-import viewSEG/core/[crsdef, filekinds, inbox, jobs, survey, surveyjobs, surveyread,
-  surveystore]
+import viewSEG/core/[crsdef, filekinds, inbox, jobs, survey, surveyjobs, surveyread]
 import viewSEG/core/app/surveyrequest
 from viewSEG/core/records/surveyparts import SurveyPart, spX
 from viewSEG/core/records/surveypoints import spReceiver
@@ -184,27 +181,16 @@ proc main*() =
       doAssert getFileSize(path) > 2 * SurveyChunk
       let door = initSurveyFileSpec(path, fkUnknown,
         initSpsChoices(headerLines = 3, readAs = sraReceivers))
-      var points, heads: seq[int] = @[]
       var layer: SurveyLayer
-      let (pp, ph, pl) = (addr points, addr heads, addr layer)
+      let pl = addr layer
       let box = initInbox()
       let poster = box.poster
       let jobs = initJobs()
       let id = jobs.submit(JobSpec(title: "Read in chunks"), proc (ctx: JobContext) {.gcsafe.} =
         {.cast(gcsafe).}:
-          var done = 0'i64
-          eachSpsChunk(door, ctx, done, getFileSize(door.path), proc (part: SpsFile) =
-            pp[].add part.points.len
-            ph[].add part.headers.len + part.others.len)
           pl[] = readSurveyFile(door, ctx, poster))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
-      doAssert points.len >= 3 and heads[0] == 3, "copy reader: header rows"
-      var stations = 0
-      for i, n in points:
-        stations += n
-        if i > 0: doAssert heads[i] == 0, "copy reader: header rows again in chunk " & $i
-      doAssert stations == Rows, "copy reader: " & $stations & " stations"
       doAssert layer.points[prReceiver].len == Rows, "parse threads: " &
         $layer.points[prReceiver].len & " stations"
       doAssert layer.points[prSource].len == 0
