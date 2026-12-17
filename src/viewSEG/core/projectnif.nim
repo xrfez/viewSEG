@@ -109,9 +109,9 @@
 ##
 ## A SEG-Y text header template is `(outputTexts (text "Survey" (encoding "ascii")
 ## (line "C 1 {stem}") (line "")))` and `(outputText "Survey")`, the name in
-## use; absent means the viewSEG default text header. `(encoding "ebcdic")`, the
-## default, is not written. A `(line "...")` is one card, cards 1 to 38 in
-## order, a blank one an empty string; tokens in braces stay as typed
+## use; absent, Output writes the viewSEG default text header, a slice by shot log writes
+## its own. `(encoding "ebcdic")`, the default, is not written. A `(line "...")` is one
+## card, cards 1 to 38 in order, a blank one an empty string; tokens in braces stay as typed
 ## (`core/outputtext`). At most `MaxOutputTexts` templates. An encoding that
 ## is not `ebcdic` or `ascii`, a name given twice (without regard to case), or
 ## a template `textProblem` refuses is said and left out. A child this
