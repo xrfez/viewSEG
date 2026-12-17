@@ -228,7 +228,10 @@ file is missing. Keep the one that came with a release: a program database from
 another build names the wrong functions.
 
 The separate session log, `viewSEG-<start time>-<process id>.log`, records new
-Messages entries throughout the run. The disk thread flushes each batch.
+Messages entries throughout the run. The disk thread flushes each batch. A new
+failed Dear ImGui check is also appended and flushed at once, without a time, so it
+survives a death that follows; a run that goes on then shows the same text again
+with its time.
 The last lines say what asked viewSEG to quit unless the drive stalled or you
 forced it to stop, for example by pressing Ctrl+C again at the prompt.
 Startup keeps the newest 20 session logs including the current one. There is no
@@ -247,9 +250,10 @@ unmapped file, **Retry** reads again once the drive is back.
 ### A removed disk (`platform/errormode`)
 
 At start the program sets `SEM_FAILCRITICALERRORS` for the process (the other
-bits of the error mode stay). A read or open on a removed disk or an empty drive
-then fails at once and is reported as any failed read is, instead of Windows
-showing a dialog box ("There is no disk in the drive") that waits for a click.
+bits of the error mode stay). An open or a direct read that would have shown the
+dialog box ("There is no disk in the drive") then fails at once and is reported as
+any failed read is. A memory-mapped file whose disk goes away is not covered: the
+viewSEG can still close there (see Mapped above).
 `tests/terrormode.nim` checks the mode under wine.
 
 ### The first window

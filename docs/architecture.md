@@ -1634,7 +1634,8 @@ frame over budget (50 ms) with its parts, longest first.
 ### The program's own files
 
 The disk thread (`core/diskio`) writes the session log, messages and settings.
-The UI thread only hands text over.
+The UI thread hands text over, with one exception: a new failed Dear ImGui check is
+appended to the session log and flushed by the UI thread at once (`ui/imgui/asserts`).
 
 - **Windows crash file.** Before the window opens, `core/crashlogs` gives
   `platform/crashfile` the session log path with a `.crash` extension. When the GUI
