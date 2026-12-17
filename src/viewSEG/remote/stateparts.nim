@@ -5,7 +5,7 @@ import std/[algorithm, json, math, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
   filesdocs, mapdocs, mapunits, optiondocs, properties, reopendocs, reportdocs, seismicdocs,
-  shortcuts, spectrumdocs,
+  shortcuts, spectrogramdocs, spectrumdocs,
   state, traceorder,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
@@ -37,6 +37,8 @@ const
       about: "The Map window's controls and their current values, only when named."),
     StatePart(name: "spectrumOptions",
       about: "The Spectrum window's controls and their current values, only when named."),
+    StatePart(name: "spectrogramOptions",
+      about: "Each Spectrogram window's controls and their current values, only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1160,6 +1162,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
       if fe.mapOptions != nil: fe.mapOptions() else: state.mapDocs(MapInputs()))
   if parts != nil and "spectrumOptions" in wanted:
     r["spectrumOptions"] = optionsJson(state.spectrumDocs)
+  if parts != nil and "spectrogramOptions" in wanted:
+    r["spectrogramOptions"] = optionsJson(state.spectrogramDocs)
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:
@@ -1336,6 +1340,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## Its survey and project parts include missing grid names and URLs.
   ## Reopen, Seismic and Map give their controls only when `reopenOptions`,
   ## `seismicOptions`, `mapOptions` or `spectrumOptions` is named, respectively.
+  ## Spectrogram gives its controls only when `spectrogramOptions` is named.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

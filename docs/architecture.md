@@ -2228,7 +2228,8 @@ linear) and draws it with `ui/imgui/curveplot`, a plot of named curves over one 
 can be drawn turned (`CurvePlot.along`), for the vibrator analysis's plots too.
 The controls' words (label, tooltip, value, availability, the command that sets each) are one
 table in `core/spectrumdocs`: the window draws from it and `state`'s `spectrumOptions` part
-reads it.
+reads it. The Spectrogram window draws from `core/spectrogramdocs`. The named
+`spectrogramOptions` read uses the same table, with current values for each open window.
 
 **Killed traces hidden** (`Settings.hideKilled`): the reader leaves them out of the
 positions as it applies the trace filter (`ReaderSource.hidden`); after every change,

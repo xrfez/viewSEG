@@ -166,12 +166,11 @@ proc fitsBefore*(line: ControlLine; width, gap: float32): bool =
   let edge = if first: line.rowRight else: line.right
   igGetItemRectMax().x + gap + width <= edge
 
-proc drawFreeze*(line: ControlLine; id, sentence, mark: string; frozen: bool; t: Theme;
+proc drawFreeze*(line: ControlLine; id, tipText, mark: string; frozen: bool; t: Theme;
     marks: var Marks): bool =
   ## The pin at the right end of the first row, its icon and the word
-  ## "Freeze", drawn selected while `frozen`. The tooltip is "Freeze: " and
-  ## `sentence`. The cursor is left below the
-  ## line, at its left, for what comes under it.
+  ## "Freeze", drawn selected while `frozen`, with the supplied `tipText`.
+  ## Leaves the cursor at the left below the line.
   let after = igGetCursorScreenPos()
   let width = freezeWidth(line.size)
   igSetCursorScreenPos(ImVec2_c(x: line.right - width, y: line.top))
@@ -188,7 +187,7 @@ proc drawFreeze*(line: ControlLine; id, sentence, mark: string; frozen: bool; t:
     ImVec2_c(x: round(pos.x + line.size + igGetStyle().ItemSpacing.x),
       y: round(pos.y + (line.size - word.y) / 2)),
     u32(col), FreezeWord.cstring, nil, 0, nil)
-  tooltip("Freeze: " & sentence, "", t)
+  tooltip(tipText, "", t)
   let y = max(after.y, line.top + line.size + igGetStyle().ItemSpacing.y)
   igSetCursorScreenPos(ImVec2_c(x: line.left, y: y))
   clicked

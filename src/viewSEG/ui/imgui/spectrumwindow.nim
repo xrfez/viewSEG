@@ -156,7 +156,7 @@ proc drawControls(w: SpectrumWindow; name: string; t: Theme;
         changed = true
       marks.mark(name & ".reset")
       tip(resetRow.explain)
-  if line.drawFreeze(name, FreezeSentence, name & ".freeze", frozen, t, marks):
+  if line.drawFreeze(name, "Freeze: " & FreezeSentence, name & ".freeze", frozen, t, marks):
     frozen = not frozen
     changed = true
   if changed:

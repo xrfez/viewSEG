@@ -19,7 +19,8 @@
 
 import std/[math, sets, strutils, tables]
 import imguin/cimgui
-import ../../core/[colourmaps, explain, geometry, plotcursor, plotoptions, state, units,
+import ../../core/[colourmaps, explain, geometry, plotcursor, plotoptions,
+  spectrogramdocs, state, units,
   vibprofile]
 import ../../view/[analysisview, axisfit, curveplot, theme]
 import chrome, curveplot as curves, explainmenu, fittext, overflow, icons, marks, placement,
@@ -102,12 +103,14 @@ proc drawReset(line: ControlLine; w: AnalysisWindow; name: string; marks: var Ma
   ## built-in ones (a plot of a kind with none has no button); a `signature`
   ## file's window keeps no typed drive level or 100 % force.
   if not w.view.hasOptions: return
-  line.follow(buttonWidth("Reset options"))
-  if igSmallButton("Reset options##reset"):
+  let reset = spectrogramWords(sgoReset)
+  let text = if w.view == avSpectrogram: reset.label else: "Reset options"
+  line.follow(buttonWidth(text))
+  if igSmallButton((text & "##reset").cstring):
     p = builtin(w.view, p, signature)
     changed = true
   marks.mark(name & ".reset")
-  tip(ResetTip)
+  tip(if w.view == avSpectrogram: reset.explain else: ResetTip)
 
 func referenceLabel(w: AnalysisWindow): string =
   ## The label of the reference a correlation or envelope window draws against: the record's
@@ -130,7 +133,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
   template unit(text: string) =
     igAlignTextToFramePadding()
     igTextUnformatted(cstring(text), nil)
-  template mapCombo() =
+  template mapCombo(tipText: string) =
     igSetNextItemWidth(round(igCalcTextSize("Red-white-blue", nil, false, -1).x +
       igGetFrameHeight() + 2 * igGetStyle().FramePadding.x))
     if igBeginCombo("##map", ($p.colourMap).cstring, 0):
@@ -140,7 +143,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
           (p.colourMap, changed) = (m, true)
       igEndCombo()
     marks.mark(name & ".map")
-    tip("The colour map, as density's")
+    tip(tipText)
   let planeAt = st.findPlot(w.id)
   let fileRefOffered = w.view in {avCorrelation, avEnvelope} and planeAt >= 0 and
     (p.fileReference or st.hasFileReference(planeAt))
@@ -164,29 +167,31 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
     let line = beginControlLine()
     case w.view
     of avSpectrogram:
-      label("Frame")
+      let frame = spectrogramWords(sgoFrame)
+      label(frame.label)
       if numberBox("##window", p.windowMs, box, typed) and WindowMsRange.allows(typed):
         (p.windowMs, changed) = (typed, true)
       marks.mark(name & ".frame")
-      tip("Each frame's length (a Hann window): longer resolves frequency finer and time " &
-        "coarser (a frame of W ms resolves about 2/W kHz)")
-      line.follow(textBoxWidth("ms  overlap", box))
-      label("ms  overlap")
+      tip(frame.explain)
+      let overlap = spectrogramWords(sgoOverlap)
+      line.follow(textBoxWidth(overlap.label, box))
+      label(overlap.label)
       if numberBox("##overlap", p.overlap, box, typed) and OverlapRange.allows(typed):
         (p.overlap, changed) = (typed, true)
       marks.mark(name & ".overlap")
-      tip("How much a frame overlaps the next, % (0 to 95)")
-      line.follow(textBoxWidth("%  floor", box) + igGetStyle().ItemSpacing.x +
-        igCalcTextSize("dB", nil, false, -1).x)
-      label("%  floor")
+      tip(overlap.explain)
+      let floor = spectrogramWords(sgoFloor)
+      line.follow(textBoxWidth(floor.label, box) + igGetStyle().ItemSpacing.x +
+        igCalcTextSize(floor.unit.cstring, nil, false, -1).x)
+      label(floor.label)
       if numberBox("##floor", p.floorDb, box, typed) and FloorDbRange.allows(typed):
         (p.floorDb, changed) = (typed, true)
       marks.mark(name & ".floor")
-      tip("The lowest dB drawn: the colour map's low end (0 dB is the largest amplitude)")
+      tip(floor.explain)
       igSameLine(0, -1)
-      unit("dB")
+      unit(floor.unit)
       line.follow(mapW)
-      mapCombo()
+      mapCombo(spectrogramWords(sgoMap).explain)
     of avOrientation: discard
     of avEnvelope:
       let againstW = round(igCalcTextSize("Against the reference", nil, false, -1).x +
@@ -270,7 +275,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       igSameLine(0, -1)
       unit("dB")
       line.follow(mapW)
-      mapCombo()
+      mapCombo("The colour map, as density's")
       line.follow(checkWidth("Raw"))
       if igCheckbox("Raw", addr p.fkRaw): changed = true
       marks.mark(name & ".raw")
@@ -278,7 +283,9 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
         "effect of a filter shows")
     of avVibrator: discard
     line.drawReset(w, name, marks, p, changed)
-    if line.drawFreeze(name, PlotFreeze, name & ".freeze", frozen, t, marks):
+    let freezeTip = if w.view == avSpectrogram: spectrogramWords(sgoFreeze).explain
+                    else: "Freeze: " & PlotFreeze
+    if line.drawFreeze(name, freezeTip, name & ".freeze", frozen, t, marks):
       frozen = not frozen
       changed = true
   if changed:

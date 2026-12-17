@@ -38,6 +38,9 @@
 ## With the trace filter's Pass band heading taking the DC removal row, "own filter
 ## heading must draw Pass band" failed.
 
+## Routing Reset or Freeze to the analysis window's generic words fails the Spectrogram
+## draw checks.
+
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
     processing, sigtypes, spectra, spectrumdocs, state, traceorder, underlaystate, underlays, windowbook]
@@ -478,12 +481,29 @@ proc main*() =
         "Spectrum must draw the " & o & " label and tip from its option row"
     doAssert "tip(phasePictureRow.explain)" in window or
       "tip(row(soPhasePicture).explain)" in window
-    doAssert "drawFreeze(name, FreezeSentence," in window
+    doAssert "drawFreeze(name, \"Freeze: \" & FreezeSentence," in window
     doAssert "igSmallButton(auxRow.label.cstring)" in window and "tip(auxRow.explain)" in window
     for literal in ["\"dB\"", "\"Linear\"", "\"Log frequency\"", "\"Raw\"", "\"Processed\"",
         "\"Response\"", "\"Phase\"", "\"Visible time\"", "Reset options", "Filter the Aux"]:
       doAssert (literal & ",") notin window and (literal & ")") notin window,
         "Spectrum writes " & literal & " again in the window"
+
+  block spectrogramDrawsOptionWords:
+    # Numeric boxes and the hidden combo ID have no label marks of their own.
+    const window = staticRead("../src/viewSEG/ui/imgui/plotwindows.nim")
+    for (id, name) in [("sgoFrame", "frame"), ("sgoOverlap", "overlap"), ("sgoFloor", "floor")]:
+      doAssert ("let " & name & " = spectrogramWords(" & id & ")") in window and
+        ("label(" & name & ".label)") in window and ("tip(" & name & ".explain)") in window,
+        "Spectrogram must draw the " & id & " label and tip from its option row"
+    doAssert "unit(floor.unit)" in window
+    doAssert "mapCombo(spectrogramWords(sgoMap).explain)" in window
+    doAssert "let reset = spectrogramWords(sgoReset)" in window and
+      "if w.view == avSpectrogram: reset.label" in window and
+      "tip(if w.view == avSpectrogram: reset.explain" in window,
+      "Spectrogram must draw the Reset label and tip from its option row"
+    doAssert "if w.view == avSpectrogram: spectrogramWords(sgoFreeze).explain" in window and
+      "drawFreeze(name, freezeTip," in window,
+      "Spectrogram must draw the Freeze tip from its option row"
 
   block spectrumRowsSayWhatTheyDo:
     var st = initAppState()

@@ -110,6 +110,9 @@
 ## Removing the no-file return indexed an empty session list. Removing the receiver-gather
 ## return failed "the option read offers to reopen a receiver gather".
 
+## Spectrogram options fail when the named part is absent, a different plot is included,
+## or the named-only check is removed.
+
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils]
 import parseSEG
@@ -646,6 +649,66 @@ proc main*() =
     let map = st.stateReport(Frontend(), """{"parts":["map"]}""").body["map"]["options"]
     for row in map:
       doAssert not row["id"].getStr.startsWith("map.zoom"), "the map part grew Map rows"
+
+  block spectrogramOptionsNamed:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      const part = """{"parts":["spectrogramOptions"]}"""
+      let fe = Frontend()
+      let empty = st.stateReport(fe, part)
+      doAssert not empty.isError, "the named spectrogramOptions part was refused"
+      doAssert empty.body["spectrogramOptions"]["options"].len == 0
+      let path = fx.surveySegy()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.panel(MainPanel).laidOut), "the record was not shown"
+
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      for view in ["spectrogram", "phase spectrum", "spectrogram"]:
+        let opened = st.runCommand(fe, $(%*{"kind": "open plot", "plotView": view,
+          "plotOf": int(MainPanel), "plotTraces": [0]}), applied)
+        doAssert applied and not opened.isError, opened
+      doAssert st.plots.len == 3, "the three analysis windows did not open"
+      let first = st.plots[0].id
+      let second = st.plots[2].id
+
+      proc check(rows: JsonNode; plot: int; start: int; values: array[6, string]) =
+        const ids = ["frame", "overlap", "floor", "map", "reset", "freeze"]
+        const labels = ["Frame", "ms  overlap", "%  floor", "Colour map", "Reset options",
+          "Freeze"]
+        const units = ["ms", "%", "dB", "", "", ""]
+        const fields = ["windowMs", "overlap", "floorDb", "colourMap", "", "plotFrozen"]
+        for i, id in ids:
+          let row = rows[start + i]
+          let key = "spectrogram." & $plot & "." & id
+          doAssert row["id"].getStr == key, "the named read dropped or reordered " & key
+          doAssert row["label"].getStr == labels[i] and row["value"].getStr == values[i], $row
+          doAssert row["available"].getBool and row["explain"].getStr.len > 0, $row
+          doAssert row{"unit"}.getStr == units[i], $row
+          let change = row{"change"}.getStr
+          if id == "reset":
+            doAssert change.len == 0 and row{"refused"}.getStr.len > 0,
+              "the Reset row must give a refusal only"
+          else:
+            doAssert change.startsWith("command \"plot display\": plot (the window's id: " &
+              $plot & ")") and fields[i] in change and row{"refused"}.getStr.len == 0, $row
+
+      let initial = st.stateReport(fe, part).body["spectrogramOptions"]["options"]
+      doAssert initial.len == 12, "the named read must include only the two Spectrogram windows"
+      check(initial, first, 0, ["128", "75", "-60", "viridis", "", "off"])
+      check(initial, second, 6, ["128", "75", "-60", "viridis", "", "off"])
+      let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
+        "plotParams": {"windowMs": 40.125, "overlap": 50.25, "floorDb": -80.5,
+          "colourMap": "red-black"}, "plotFrozen": true}), applied)
+      doAssert applied and not edited.isError, edited
+      let changed = st.stateReport(fe, part).body["spectrogramOptions"]["options"]
+      check(changed, first, 0, ["40.125", "50.25", "-80.5", "red-black", "", "on"])
+      check(changed, second, 6, ["128", "75", "-60", "viridis", "", "off"])
+      doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("spectrogramOptions"),
+        "a different named part includes Spectrogram options"
+      doAssert not st.stateReport(fe, "{}").body.hasKey("spectrogramOptions"),
+        "the overview includes Spectrogram options"
 
   block spectrumOptionsNamed:
     var st = initAppState()

@@ -113,8 +113,8 @@ back to the main window's screen. See [window frames](docs/windows.md).
 **Agent control.** An AI assistant can operate the program while you watch. It is off by
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or
 Write, with Keep allowing saved Map and Files window options.
-Clients can inspect the controls of the program's windows (named reads give their current
-values, descriptions and how to change them), and reconnect after a restart.
+Clients can inspect window controls, including Spectrum and Spectrogram, and reconnect after
+a restart.
 See [agent control](docs/agent-control.md).
 
 ## Where it is strong
