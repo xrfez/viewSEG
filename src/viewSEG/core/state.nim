@@ -97,11 +97,10 @@
 ## `ckUndoEdit` reverts a file's last one and `ckClearEdits` takes every
 ## edit away (and is undone the same way); header edits are a patch, undone
 ## by removing an entry; views have "back". None of these needs a general
-## history of commands. A window's edit of the station moves, the trace rules
-## or the plot roles is the exception (`undoKeptEdit`): it is undone in what
-## is in effect and in what a save writes. Undoing one that changed only an
-## entry an agent added for this run puts that entry back in what is in effect
-## and does not write it.
+## history of commands. Station moves, trace rules and plot roles share a
+## 32-step history (`undoKeptEdit`). It includes every changed trace-rule edit
+## and the window's edits of moves and roles. A rule step restores the live
+## and kept copies exactly, including an entry held for this session.
 
 import std/[algorithm, hashes, math, monotimes, options, os, sequtils, sets, strutils, tables,
   times]
@@ -156,6 +155,7 @@ import app/[gathersources, gatheredits, layoutreads]
 import app/[joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
   surveypreview, surveyrequest, surveywork]
 import app/refindexask
+import app/rulechanges
 import app/relaunch
 import app/shotimport
 import app/surveystate
@@ -2643,36 +2643,28 @@ proc followRules(state: var AppState; docChanged: bool) =
   if docChanged and state.project.dir.len > 0:
     state.projectChanged()
     state.writeLists({lpRules})
+  else:
+    inc state.project.revision
   inc state.rulesRevision
-  inc state.project.revision
   for j in 0 ..< state.panels.len:
     if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
 
-proc applyRuleEdit(state: var AppState; origin: CommandOrigin;
-    edit: proc(value: var TraceRules): KeptFit): EditKept =
-  ## Applies `edit` to the rules in effect, and again to the document when
-  ## `stores`. The document is never assigned the list in effect.
-  let live0 = state.traceRules
-  let kept0 = state.project.doc.traceRules
-  let on0 = state.ruleOverlay.on
-  result = state.editOverlay(origin, knKeep, state.ruleOverlay, state.project.doc.traceRules,
-    edit)
-  if result.fit != kfSame: state.followRules(result.stored)
-  if origin == coWindow and result.fit != kfSame:
-    state.pushKept(KeptStep(kind: kuRules, agentEntry: result.agentEntry,
-      touchedKept: result.stored, ruleLive0: live0, ruleLive1: state.traceRules,
-      ruleKept0: kept0, ruleKept1: state.project.doc.traceRules, ruleOn0: on0,
-      ruleOn1: state.ruleOverlay.on))
+proc rememberRuleEdit(state: var AppState; step: sink RuleStep; origin: CommandOrigin) =
+  let stored = step.stored
+  if origin == coAgent and (step.agentEntry or not stores(origin, knKeep, state.agentLevel)):
+    state.notKept = true
+  state.pushKept(KeptStep(kind: kuRules, agentEntry: step.agentEntry, touchedKept: stored,
+    ruleStep: step))
+  state.followRules(stored)
 
 proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigin) =
-  ## Replaces the trace rules with `rules` (the list the caller means to keep,
-  ## not a copy of what is in effect) and has every panel read its record again.
-  ## What a save writes changes only when `stores`. Never reads a file on this thread.
+  ## Replaces the live list with `rules`. With keep authority, replaces the kept list too.
+  ## A changed pair makes one history step and has the panels read their records again.
   assertUiThread()
-  discard state.applyRuleEdit(origin, proc(value: var TraceRules): KeptFit =
-    if value == rules: return kfSame
-    value = rules
-    kfApplied)
+  var step = replaceTraceRules(state.ruleOverlay.value, state.project.doc.traceRules,
+    state.ruleOverlay.on, rules,
+    stores(origin, knKeep, state.agentLevel))
+  if step.isSome: state.rememberRuleEdit(move step.get, origin)
 
 var lookupWait* = initDuration(seconds = 10)
   ## how long a lookup the program asked for itself is waited for before it is asked again
@@ -7566,11 +7558,7 @@ func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
       if m.station == at: result.add m
     if result.len > 0: return
 
-const
-  KeptTimeWords = "a time is UTC seconds from 1970, no further from it than " &
-    $int64(MaxKeptTime) & " (the year 5138)"
-  MaxStationNumber = 1e8 ## a line or point a move may name (SPS: F10.2)
-  MaxMovePosition = 1e9  ## the largest x, y or elevation of a move, in the survey's units
+const MaxMovePosition = 1e9 ## the largest x, y or elevation of a move, in the survey's units
 
 proc setSensors*(state: var AppState; table: SensorTable; origin = coWindow) =
   ## Replaces the sensors in effect. A window writes the document. An agent below
@@ -7669,13 +7657,8 @@ proc restoreKept(state: var AppState; step: KeptStep; back: bool) =
     state.project.doc.stationMoves = kept
     state.followMoves(kept != docWas)
   of kuRules:
-    let live = if back: step.ruleLive0 else: step.ruleLive1
-    let kept = if back: step.ruleKept0 else: step.ruleKept1
-    let on = if back: step.ruleOn0 else: step.ruleOn1
-    let docWas = state.project.doc.traceRules
-    state.ruleOverlay = Overlay[TraceRules](on: on, value: live)
-    state.project.doc.traceRules = kept
-    state.followRules(kept != docWas)
+    state.followRules(restoreTraceRules(state.ruleOverlay.value, state.project.doc.traceRules,
+      state.ruleOverlay.on, step.ruleStep, back))
   of kuRoles:
     let live = if back: step.roleLive0 else: step.roleLive1
     let kept = if back: step.roleKept0 else: step.roleKept1
@@ -7695,35 +7678,56 @@ proc restoreKept(state: var AppState; step: KeptStep; back: bool) =
         saved.vibRoles = kept
         state.keepSettings(saved)
 
+func newestKeptStep(history: openArray[KeptStep]; rulesOnly: bool): int =
+  for i in countdown(history.high, 0):
+    if not rulesOnly or history[i].kind == kuRules:
+      return i
+  result = -1
+
+proc walkKeptHistory(state: var AppState; back, rulesOnly: bool): bool =
+  let at = if back: newestKeptStep(state.keptUndo, rulesOnly)
+           else: newestKeptStep(state.keptRedo, rulesOnly)
+  if at < 0: return false
+  let step =
+    if back:
+      let step = move state.keptUndo[at]
+      state.keptUndo.delete(at)
+      step
+    else:
+      let step = move state.keptRedo[at]
+      state.keptRedo.delete(at)
+      step
+  state.restoreKept(step, back)
+  let action = if back: "Undone" else: "Done again"
+  let where =
+    if step.agentEntry:
+      " in what is in effect only: the entry is the agent's for this session, and a save " &
+        "does not write it."
+    elif step.kind == kuRules and not step.touchedKept:
+      " in what is in effect only, for this session."
+    else:
+      " in what is in effect and in what a save writes."
+  state.log.add(sevInfo, "project", action & where)
+  if back: state.keptRedo.add step
+  else: state.keptUndo.add step
+  result = true
+
 proc undoKeptEdit*(state: var AppState): bool =
-  ## Undoes the last window edit of the station moves, the trace rules or the
-  ## plot roles, in what is in effect and in what a save writes. An entry an
-  ## agent added for this run, which that edit changed only in what is in
-  ## effect, is put back there and is not written: a save never held it.
-  if state.keptUndo.len == 0: return false
-  let step = state.keptUndo.pop
-  state.keptRedo.add step
-  state.restoreKept(step, back = true)
-  if step.agentEntry:
-    state.log.add(sevInfo, "project", "Undone in what is in effect only: the entry is the " &
-      "agent's for this session, and a save does not write it.")
-  else:
-    state.log.add(sevInfo, "project", "Undone in what is in effect and in what a save writes.")
-  true
+  ## Restores the previous live and kept copies of the last move, rule or plot-role edit
+  ## recorded in the shared history.
+  state.walkKeptHistory(back = true, rulesOnly = false)
 
 proc redoKeptEdit*(state: var AppState): bool =
-  ## Applies again the window edit `undoKeptEdit` put back, in both copies.
-  ## An agent's overlay entry that the undone edit did not write stays unwritten.
-  if state.keptRedo.len == 0: return false
-  let step = state.keptRedo.pop
-  state.keptUndo.add step
-  state.restoreKept(step, back = false)
-  if step.agentEntry:
-    state.log.add(sevInfo, "project", "Done again in what is in effect only: the entry is the " &
-      "agent's for this session, and a save does not write it.")
-  else:
-    state.log.add(sevInfo, "project", "Done again in what is in effect and in what a save writes.")
-  true
+  ## Restores the live and kept copies of the edit most recently undone in the shared history.
+  state.walkKeptHistory(back = false, rulesOnly = false)
+
+proc undoTraceRules*(state: var AppState): bool =
+  ## Undoes the newest trace-rule edit in the shared history, preserving moves and roles.
+  state.walkKeptHistory(back = true, rulesOnly = true)
+
+proc redoTraceRules*(state: var AppState): bool =
+  ## Redoes the most recently undone rule edit, preserving moves and roles in the redo history.
+  state.walkKeptHistory(back = false, rulesOnly = true)
 
 proc stationMove(state: var AppState; cmd: Command) =
   ## `ckStationMove`: a receiver station sits at another position (from a time on), or its
@@ -7804,86 +7808,20 @@ proc stationMove(state: var AppState; cmd: Command) =
       "from that time on keep its position." else: ""))
 
 proc traceRuleCommand(state: var AppState; cmd: Command) =
-  ## `ckTraceRule`: a receiver's component is reversed, killed, excluded from the plot's
-  ## filters or filtered from a time on, or such an entry is taken away. Kept in the project,
-  ## or for this run when none is open, and said so (as a station move is); the panels
-  ## read their records again at once (`setTraceRules`).
-  func finite(x: float64): bool = x == x and abs(x) < Inf
-  if not (finite(cmd.ruleLine) and finite(cmd.rulePoint)) or cmd.ruleIndex notin 0 .. 32767:
-    state.ignore(cmd, "a receiver station is a line, a point and an index from 0")
-    return
-  if abs(cmd.ruleLine) >= MaxStationNumber or abs(cmd.rulePoint) >= MaxStationNumber:
-    state.ignore(cmd, "a line or point is below " & $int64(MaxStationNumber) &
-      " (a survey file's number has eight digits and two decimals)")
-    return
-  if cmd.ruleComponent notin 0 .. 255:
-    state.ignore(cmd, "a component is a number from 0 to 255")
-    return
-  if not cmd.ruleAlways:
-    if not finite(cmd.ruleFrom):
-      state.ignore(cmd, "the time a rule holds from is not a number")
-      return
-    if not keptTime(cmd.ruleFrom):
-      state.ignore(cmd, KeptTimeWords)
-      return
-  let key = stationKey(cmd.ruleLine, cmd.rulePoint, int16(cmd.ruleIndex))
-  let who = "component " & $cmd.ruleComponent & " of receiver " & stationWords(key)
-  let fromWords =
-    if cmd.ruleAlways: " in all records"
-    else: " from " & utcWords(cmd.ruleFrom) & " on"
-  let forgetting = cmd.ruleForget
-  let component = cmd.ruleComponent
-  let kind = cmd.ruleKind
-  let always = cmd.ruleAlways
-  let fromTime = cmd.ruleFrom
-  func holds(rules: TraceRules): bool =
-    for r in rules:
-      if r.station == key and r.component == component and r.kind == kind and
-          r.always == always and (always or r.fromTime == fromTime): return true
-  let present = holds(state.traceRules)
-  if forgetting and not present:
-    state.ignore(cmd, "no " & $kind & " rule of " & who & fromWords & " is kept")
-    return
-  let rule = TraceRule(station: key, component: component, kind: kind,
-    filter: OwnFilter(spec: cmd.ruleProcessing, place: cmd.rulePlace), on: cmd.ruleOn,
-    always: always, fromTime: if always: 0.0 else: fromTime)
-  if not forgetting:
-    var trial = state.traceRules
-    if not trial.put(rule):
-      state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
-        $MaxFilterRules & " of them with a filter")
-      return
-    if not present and stores(cmd.origin, knKeep, state.agentLevel):
-      var trialKept = state.project.doc.traceRules
-      if not trialKept.put(rule):
-        state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
-          $MaxFilterRules & " of them with a filter")
-        return
-  let outcome = state.applyRuleEdit(cmd.origin, proc(value: var TraceRules): KeptFit =
-    if forgetting or present:
-      if not holds(value): return kfAbsent
-      if forgetting:
-        discard value.forget(key, component, kind, fromTime, always)
-      elif not value.put(rule):
-        return kfAbsent
-      return kfApplied
-    if not value.put(rule): return kfAbsent
-    kfApplied)
-  let keptIn = state.keptWhere(cmd.origin, outcome)
-  if cmd.ruleForget:
-    state.log.add(sevInfo, "project", "The " & $cmd.ruleKind & " rule of " & who & fromWords &
-      " is removed " & keptIn & ".")
-  else:
-    state.log.add(sevInfo, "project", who.capitalizeAscii & (if cmd.ruleOn: " is " else:
-      " is no longer ") & (case cmd.ruleKind
-      of rkReversed: "polarity reversed"
-      of rkKilled: "killed"
-      of rkExcluded: "excluded from the plot's filters"
-      of rkFilter: "filtered by its own filter") & fromWords & ", " & keptIn & ".")
+  var edit = editTraceRule(state.ruleOverlay.value, state.project.doc.traceRules,
+    state.ruleOverlay.on, cmd, stores(cmd.origin, knKeep, state.agentLevel), utcWords, stationWords)
+  var step = edit.takeStep()
+  if edit.problem.len > 0:
+    state.ignore(cmd, edit.problem)
+  elif step.isSome:
+    let keptIn = state.keptWhere(cmd.origin, EditKept(agentEntry: step.get.agentEntry))
+    state.log.add(sevInfo, "project", edit.words & ", " & keptIn & ".")
+    state.rememberRuleEdit(move step.get, cmd.origin)
 
 const
   NeedProjectBinaries* = "Open or make a project to keep binary header sets."
     ## said when a binary header set is saved, deleted or chosen with no project open
+
 
 proc outputBinary(state: var AppState; cmd: Command) =
   ## Save, delete or choose a binary header set, as `outputText` does.

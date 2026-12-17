@@ -188,7 +188,7 @@ const
     ("onFinished", 192),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
-    ("traceRuleCommand", 77), ("outputBinary", 78), ("stepTrace", 61),
+    ("outputBinary", 78), ("stepTrace", 61),
     ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 305),
     ("drainInbox", 246)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).

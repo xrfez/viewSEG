@@ -693,6 +693,12 @@ the project's held survey for its survey layers.
 The Trace rules window lists the project's rules by receiver, component, edit and start time.
 Click a column header to sort by it, or click it again to reverse the order.
 
+The project keeps the last 32 undo steps in memory across trace rules, station moves and plot
+roles. A changed rule edit is one step, including an edit made through the agent's
+`trace rule` command. Rule steps restore the rules in effect and the rules kept by the project
+as they were at that step. Session-only rules stay session-only after undo or redo. The file's
+trace-edit history is separate.
+
 The toolkit-free table model in `view/ruleslist` keeps selections by canonical `RuleKey` and
 returns the selected keys in display order. It keeps those keys through sorting and clears them
 when the caller supplies a different rules revision with `syncRevision`.

@@ -21,7 +21,7 @@ import command
 import app/[browsedrop, comparestate, crsstate, defaultproject, gatheredits, gathersources,
   jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
-  surveypreview, surveystate]
+  rulechanges, surveypreview, surveystate]
 
 type
   Notice* = object
@@ -388,7 +388,7 @@ type
     kuMoves, kuRules, kuRoles
 
   KeptStep* = object
-    ## One window edit of a list a save can write, so undo puts both copies back.
+    ## One edit of a shared list. Undo and redo restore both copies.
     agentEntry: bool
     touchedKept: bool
     case kind: KeptUndoKind
@@ -397,9 +397,7 @@ type
       moveKept0, moveKept1: StationMoves
       moveOn0, moveOn1: bool
     of kuRules:
-      ruleLive0, ruleLive1: TraceRules
-      ruleKept0, ruleKept1: TraceRules
-      ruleOn0, ruleOn1: bool
+      ruleStep: RuleStep
     of kuRoles:
       roleLive0, roleLive1: seq[string]
       roleKept0, roleKept1: seq[string]
@@ -817,7 +815,7 @@ type
     notKept: bool
       ## the command just applied was a keep or a write not copied into a save
     keptUndo, keptRedo: seq[KeptStep]
-      ## window edits of the overlaid lists, newest last; dropped with the overlays
+      ## edits of the overlaid lists, newest last; dropped with the overlays
     nextFile, nextPanel, nextBase: int
     tiles: seq[seq[Tile]] ## per panel, as `panels`: the newest last
     nextTile: uint64

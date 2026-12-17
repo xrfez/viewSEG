@@ -18,3 +18,9 @@ func keptTime*(t: float64): bool {.inline.} =
   ## Whether `t` is a time a move or a rule can hold from: a number no further than
   ## `MaxKeptTime` from 1970.
   t == t and abs(t) <= MaxKeptTime
+
+const
+  KeptTimeWords* = "a time is UTC seconds from 1970, no further from it than " &
+    $int64(MaxKeptTime) & " (the year 5138)"
+    ## Explains the start-time range of station moves and trace rules.
+  MaxStationNumber* = 1e8 ## The exclusive magnitude limit of an SPS line or point (F10.2).
