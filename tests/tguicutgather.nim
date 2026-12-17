@@ -39,7 +39,9 @@
 ## every condition is met, and a press then starts the folder job. Seen to fail: with the
 ## button's `igBeginDisabled(why.len > 0 or running)` changed to `igBeginDisabled(false)`, the
 ## press on the dim button started the folder job ("a press on the dim button started the
-## folder job"). Not covered: a cut running (the file the cut needs is closed there) and a
+## folder job"). Removing the missing-log reason from `drawFolder` fails the missing-log tip
+## check after the valid length is restored and the folder is checked.
+## Not covered: a cut running (the file the cut needs is closed there) and a
 ## correlation that is not possible (the tick is not drawn without a shown file).
 ##
 ## Needs a display: run under
@@ -741,14 +743,23 @@ proc main*() =
       proc (f: FrameInfo): bool =
       doAssert not fileExists(fx.dir / "out" / "b_slice.sgy"), "a file without a shot was sliced"
       doAssert readFile(many / "a.sgy") == before, "the source changed"
+      # Let the next check find a sliceable recording after the successful run.
+      removeFile(fx.dir / "out" / "a_slice.sgy")
       true)
     pressStep("the length box is clicked", "cut.length", proc (f: FrameInfo): bool = true)
     dimmed("a record length that is not usable", "The record length is not usable.",
       proc (f: FrameInfo) = f.typeText("0"),
       proc (f: FrameInfo): bool = f.hasMark("cut.recordMs 0.0"))
+    pressStep("the length box is clicked again", "cut.length",
+      proc (f: FrameInfo): bool = true)
+    step("the valid length is restored", proc (f: FrameInfo) = f.typeText("1000"),
+      proc (f: FrameInfo): bool = f.hasMark("cut.recordMs 1000.0"))
+    step("the folder is checked with the restored length", proc (f: FrameInfo) =
+      f.pressKey(skEnter, true)
+      f.pressKey(skEnter, false), checked)
     dimmed("no shot log", "Load a shot log first.", proc (f: FrameInfo) =
       f.apply(Command(kind: ckClearShotLog)),
-      proc (f: FrameInfo): bool = not f.core.shotTableListed)
+      proc (f: FrameInfo): bool = not f.core.shotTableListed and f.hasMark("cut.recordMs 1000.0"))
     var started = false
     var failed = ""
     proc onFrame(f: FrameInfo) =
