@@ -1395,10 +1395,13 @@ from a time on.
     choices. The row carries a tick while the station has a move, and the choice that made
     it is ticked inside.
   - *To the position in this trace's headers* is offered when the position
-    the trace's own header gives (read from the file on disk, not the survey's) differs from
+    the trace's own header gives differs from
     the position in force, by any distance; the item ends with the distance, for example
-    "41.8 m from the survey's position". When the two agree, or the header gives no position,
-    the item is dim and its tooltip says why.
+    "41.8 m from the survey's position". The read uses the open file's headers, including
+    the held copy of a multiplexed SEG-D file, and needs no index cache. Renaming, replacing
+    or removing the original path after opening leaves the held headers available. When the
+    two positions agree, the header gives no position, or the header cannot be read, the item
+    is dim and its tooltip says why.
     It is dim, with the reason in its tooltip, when the file's positions are in another unit
     than the survey's (type the position instead). An elevation of exactly 0 in the header
     counts as not given. It holds for every trace of the station: a move of the station from
@@ -1735,14 +1738,15 @@ off by more than that counted apart ("26 stations sit about 50 m east of the sur
 shift for all of them: check the survey file or the coordinate frame); 4 more are further
 off."). It says "not checked" and why, never a count of 0, when it could not compare: when no
 record is shown, with no survey joined, where coordinates are angles (degrees, arc seconds),
-with no station or header position to compare, where the file's own headers cannot be read
-without walking a
-large file again (no usable index for it: tried again for the next record shown, so an index
-made meanwhile is used), or where the header positions are the survey's times 3.2808 or
+with no station or header position to compare, when the open file's headers cannot be read,
+or where the header positions are the survey's times 3.2808 or
 0.3048 (feet against metres: most stations so, or every station of a small record). A file
 not joined to the project's survey is compared with it by the stations its headers name, and
-the list says so. The file's own headers of a record are read once while it is open (and
-again after the vendor maps are loaded again). A trace whose station the survey does not have
+the list says so. Receiver and source positions come from the held headers, including those
+in a multiplexed SEG-D file's held copy. The check can use them without an index cache and
+after the original path is renamed, replaced or removed. A successful read is kept while the
+record is open and repeated after the vendor maps are reloaded. If a read fails, the next
+check tries again. A trace whose station the survey does not have
 is not judged: the list says how many ("12 traces' stations are not in the survey: not
 judged") and does not mark them.
 

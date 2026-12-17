@@ -17,12 +17,11 @@
 ## says, so losing one costs only time; the seismic file itself is never
 ## written.
 
-import std/[algorithm, monotimes, os, sequtils, strutils, times]
+import std/[algorithm, monotimes, os, strutils, times]
 import parseSEG
 import cutfile, filelist, filesystem, geometryqc, identity, inbox, jobs, leapfile,
   log, recordingprobe, session, sweepinfo, threads, treatas, vendormaps
 import records/[queries, storeprotocol, storethread]
-from parseSEG/model/traceindex import mappedSize
 
 const
   IndexCacheExt* = ".pidx" ## the extension of an index cache file
@@ -266,101 +265,45 @@ proc traceHeadersWork*(file: ptr SeismicFile; path: string; size: int64; index: 
     to.post Msg(job: ctx.id, kind: mkTraceRead, readKeys: keys, headerRows: move rows,
       readVendor: vendor)
 
-const
-  OwnReadLimit* = 64'i64 shl 20
-    ## the size above which a file with no index cache, and not opened by sampling, is not
-    ## opened again for one trace's position
-  OwnNoIndexWhy* = "the file has no index to read one trace from (a multiplexed SEG-D " &
-    "file, a file opened with other options, or a large file)"
-  OwnUnreadableWhy* = "the trace could not be read from the file"
-  OwnRecordNoIndexWhy* = "no index for this file"
-    ## why a record's own headers are not read (`ownRowsOf`): the file would be walked again
-  OwnRecordUnreadableWhy* = "the file could not be read"
-    ## why they were not: the open or the read failed
+proc readOwnKeys(file: SeismicFile; path: string; traces: Slice[int];
+    keys: var openArray[TraceKeys]) =
+  if not file.inMemory: fs.mappedRead(path, headers = true)
+  file.headerKeysInto(traces, keys)
 
-type OwnOpen* = object
-  ## How a file is opened again to read its own headers' keys (`ownRowsOf`).
-  choice*: OpenChoice
-  cache*: string ## its index cache file; "" for none
-  limit*: int64 = OwnReadLimit
-  vendors*: int  ## the vendor maps' load in force (`AppState.vendorGen`): said with the rows
-
-proc ownRowsOf*(file: ptr SeismicFile; path: string; traces: Slice[int]; how: OwnOpen;
+proc ownRowsOf*(file: ptr SeismicFile; path: string; traces: Slice[int];
     cancelled: proc (): bool {.gcsafe, raises: [].}; rows: var seq[OwnHeader]): string =
-  ## The keys the file's own headers give the traces `traces` of open file `file` (at
-  ## `path`), from the file on disk and not from the keys in memory, which a join or a station
-  ## move may have replaced, into `rows`; "" when read, else why not. The file is opened
-  ## again without keys as `ownPositionWork` opens it, by the same rules: through its index
-  ## cache when there is one, else by sampling a fixed-length SEG-Y file, else a file of at
-  ## most `how.limit` bytes that is not SEG-D. An index cache that cannot be used as it is (a
-  ## stale one) is not followed by a walk of a larger file: the walk stops at its first step
-  ## and the answer is `OwnRecordNoIndexWhy`. Raises `JobCancelledError` once `cancelled` says so
-  ## (asked at each step of the open). Worker only. Never writes the file.
+  ## Reads the receiver and source positions of `traces` from the held file's headers into
+  ## `rows`. Returns "" on success or the reason the headers could not be read. Raises
+  ## `JobCancelledError` if cancelled before the read. Worker only, with the file held for
+  ## reading. `path` identifies the file at the file-system test seam.
   rows.setLen 0
-  let cached = how.cache.len > 0 and how.choice.usesCache and fs.fileExists(how.cache)
-  let sampled = file[].kind == skSegy and file[].log.anyIt(it.code == dcIndexSampled)
-  let walk = sampled or (file[].kind != skSegd and file[].mappedSize <= how.limit)
-  if file[].inMemory or traces.a < 0 or traces.b >= file[].len or not (cached or walk):
-    return OwnRecordNoIndexWhy
-  var refused, stopped = false
-  let step: Progress = proc (done, total: int64): bool {.closure, gcsafe, raises: [].} =
-    if cancelled():
-      stopped = true
-      false
-    elif not walk and done < total:
-      refused = true # (the cache was not used: the file is being walked)
-      false
-    else: true
-  var keys: seq[TraceKeys] = @[]
+  if cancelled(): raise newException(JobCancelledError, "cancelled")
+  if traces.a < 0 or traces.a > file[].len or traces.b >= file[].len:
+    return "the requested traces are outside the open file"
+  var keys = newSeq[TraceKeys](max(traces.a, traces.b + 1) - traces.a)
   try:
-    fs.refuseDbFile(path)
-    fs.mappedRead(path, headers = true)
-    let disk = openSeismic(path, keys = false, progress = step,
-      opts = openOptions(how.choice, if cached: how.cache else: "", currentVendors()))
-    if not walk and not disk.fromCache: return OwnRecordNoIndexWhy # (a walk too short to stop)
-    if traces.b >= disk.len: return OwnRecordUnreadableWhy
-    keys = newSeq[TraceKeys](traces.len)
-    disk.traceKeysInto(traces, keys)
-  except SegCancelledError:
-    if stopped: raise newException(JobCancelledError, "cancelled")
-    return (if refused: OwnRecordNoIndexWhy else: OwnRecordUnreadableWhy)
-  except CatchableError:
-    return OwnRecordUnreadableWhy
+    readOwnKeys(file[], path, traces, keys)
+  except CatchableError as e:
+    return readProblem(e)
   rows = newSeq[OwnHeader](keys.len)
   for i, k in keys:
     rows[i] = OwnHeader(rcvX: k.rcvX, rcvY: k.rcvY, srcX: k.srcX, srcY: k.srcY)
+  result = ""
 
 proc ownPositionWork*(file: ptr SeismicFile; path: string; session: SessionId; index: int;
-    choice: OpenChoice; cache: string; to: Poster; limit = OwnReadLimit): JobWork {.jobMaker.} =
-  ## The work of a job that reads the receiver position trace `index` of open file `file` (at
-  ## `path`) has in its own headers, from the file on disk and not from the keys in memory,
-  ## which a survey join or a station move may have replaced (`mkOwnPosition`). parseSEG gives
-  ## the keys of a file that has them stored only as stored, so the file is opened again
-  ## without keys, as the session opened it (`choice`: the standard forced, the mantissa
-  ## reading) and through its index cache `cache` when that exists, and the one trace is read.
-  ## With no cache a SEG-D file (its demultiplexed copy is made again), or a variable-length
-  ## file above `limit` bytes, is not opened: the post says why (`ownWhy`). A fixed-length
-  ## SEG-Y file opens by sampling, so its size does not matter. Never writes the file. A
-  ## trace that cannot be read says so too.
+    to: Poster): JobWork {.jobMaker.} =
+  ## Posts the receiver position of trace `index` from the held file's own header
+  ## (`mkOwnPosition`). A failed read posts its reason in `ownWhy`. Submit with the file in
+  ## `reads` to keep it open. `path` identifies the file at the file-system test seam.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading a trace's own position"
     var own: array[1, TraceKeys]
-    own[0].rcvX = NaN
-    own[0].rcvY = NaN
-    var why = OwnNoIndexWhy
+    var why = ""
     {.cast(gcsafe).}:
-      let cached = cache.len > 0 and choice.usesCache and fs.fileExists(cache)
-      let sampled = file[].kind == skSegy and file[].log.anyIt(it.code == dcIndexSampled)
-      let cheap = cached or sampled or (file[].kind != skSegd and file[].mappedSize <= limit)
-      if not file[].inMemory and index in 0 ..< file[].len and cheap:
-        why = OwnUnreadableWhy
-        fs.refuseDbFile(path)
-        fs.mappedRead(path, headers = true)
-        let disk = openSeismic(path, keys = false,
-          opts = openOptions(choice, if cached: cache else: "", currentVendors()))
-        if index < disk.len:
-          disk.traceKeysInto([index], own)
-          why = ""
+      try:
+        readOwnKeys(file[], path, index..index, own)
+      except CatchableError as e:
+        why = readProblem(e)
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkOwnPosition, ownSession: session, ownIndex: index,
       ownKeys: own[0], ownWhy: why)

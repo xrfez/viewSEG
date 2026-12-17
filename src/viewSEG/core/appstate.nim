@@ -746,7 +746,6 @@ type
       ## that gave none, or was not read (`why` says), is kept too, so it is not read again
     ownAsking: seq[tuple[session: SessionId; index: int]] ## those being read
     ownReadCount: int ## how many reads were started
-    ownReadLimit*: int64 ## the size above which `ownPositionWork` opens no unsampled file
     mail: seq[Msg]
     indexCache: string ## the index cache folder; "" for none
     settings: Settings

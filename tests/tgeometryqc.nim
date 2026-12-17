@@ -26,10 +26,10 @@
 ##   judged with the units sentence, never a source said millions of metres off;
 ## - one receiver 5.5 m off: marked, the trace table's position error says 5.5; moved to its
 ##   header position, not marked, and counted as moved;
-## - a stale index cache: the header positions are not judged, the file is not walked; once the
-##   cache is current again, the next check reads them (the "no index" is not kept);
+## - an invalid index cache and a renamed file: the held headers still give the record's
+##   own receiver and source positions;
 ## - the record's own headers read once across filter toggles, and again after the vendor maps
-##   are loaded again;
+##   are loaded again; a failed header read says why and the next check tries again;
 ## - a record whose samples cannot be read, or whose read hangs, keeps its geometry filter.
 ##
 ## Seen to fail: with the units guard returning `judged` for degrees, every trace of the
@@ -39,17 +39,20 @@
 ## receivers laid 2 to 3 m off failed (not judged; all marked), and so did the line 50 m east
 ## (not judged); with the survey's position compared and not the move's, the moved station
 ## stayed marked; with a source's error put on every trace, the SEG-D record marked 24; with
-## the stale cache followed by a walk, the read was judged; with no cache of the own headers, a
-## toggle read them again; with the geometry posted with the samples' result, a hung read left
+## the old index-cache gate, the invalid index cache stopped the read and the renamed record's
+## positions were not checked; with no cache of the own headers, a toggle read them again.
+## With the geometry posted with the samples' result, a hung read left
 ## it computing. With the stations off the shift not counted, "4 more are further off" was
 ## missing; with the scale test only for 5 stations and more, the 3-receiver record said "The
-## source 1/1001 is 1155306 m from the survey"; with the "no index" answer kept, the record
-## stayed not judged after its cache was made current; with the own headers kept over a load
-## of the vendor maps, they were not read again.
+## source 1/1001 is 1155306 m from the survey"; with the own headers kept over a load of the
+## vendor maps, they were not read again.
 ## With a station counted as further off only when it was also more than the shift away from
 ## the survey, one 50 m west of a record shifted 50 m east was not counted.
+## Without the cancellation check, a cancelled header read succeeded. Without the trace range
+## check, an invalid range gave the wrong reason. With the disk read hook used on held bytes,
+## the own headers in memory could not be read.
 
-import std/[math, options, os, strutils]
+import std/[assertions, math, options, os, strutils]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/rows
@@ -509,55 +512,83 @@ proc main*() =
       doAssert "1 station moved to agree with the headers." in lines, $lines
       st.shutdown()
 
-  block staleIndexCache:
-    # a cache the open cannot use, on a file that may not be walked: not judged, and the walk
-    # stops at its first step (a whole walk of this 3 MB file asks at every MiB)
+  block invalidIndexCache:
     withFixtures fx:
-      let path = fx.manyTracesSegy(400, samples = 2000)
+      let path = fx.lineShot("line.sgy", shifted(24, 0, 0))
       var st = initAppState(indexCache = fx.dir / "cache")
-      st.ownReadLimit = 1
+      defer: st.shutdown()
       st.shown path
       let s = st.sessions[0]
       let cache = indexCacheFile(st.indexCache, s.path)
       doAssert fileExists(cache), "no index cache written"
-      let how = OwnOpen(choice: s.facts.opened.choice, cache: cache, limit: 1)
-      var asked = 0
-      let count = proc (): bool {.gcsafe, raises: [].} =
-        inc asked
-        false
-      var rows: seq[OwnHeader]
-      doAssert ownRowsOf(s.filePtr, s.path, 0 .. 9, how, count, rows) == "", "the cache not used"
-      doAssert rows.len == 10 and asked <= 1, $asked
       writeFile(cache, "not an index cache")
-      asked = 0
-      doAssert ownRowsOf(s.filePtr, s.path, 0 .. 9, how, count, rows) == OwnRecordNoIndexWhy
-      doAssert rows.len == 0 and asked == 1, "walked on: asked " & $asked
-      st.shutdown()
-    withFixtures fy:
-      # in the filters: not judged, and said why (a small file, walked to its end at once, is
-      # not taken either)
-      let sps = fy.lineSurvey("line", 24)
-      var st = initAppState(indexCache = fy.dir / "cache")
-      st.shown fy.lineShot("line.sgy", shifted(24, 0, 0))
-      writeFile(indexCacheFile(st.indexCache, st.sessions[0].path), "not an index cache")
-      st.ownReadLimit = 1
-      st.withGeometry
-      st.joinTo(sps, hcFill)
-      doAssert st.filterHits[mfPositionOff].state == fsNotChecked and
-        "the file's own headers could not be read (no index for this file)" in
-        st.filterHits[mfPositionOff].note, $st.filterHits[mfPositionOff]
-      # the cache current again: the next check reads the headers (the answer was not kept)
-      let s = st.sessions[0]
-      var disk = openSeismic(s.path, keys = true)
-      disk.saveIndex(indexCacheFile(st.indexCache, s.path))
-      disk.close()
-      st.tolerance(2)
-      doAssert st.filterHits[mfPositionOff].state == fsDone and
-        st.filterHits[mfPositionOff].traces.len == 0, $st.filterHits[mfPositionOff]
-      st.shutdown()
+      let running = proc (): bool {.gcsafe, raises: [].} = false
+      var rows: seq[OwnHeader]
+      doAssert ownRowsOf(s.filePtr, s.path, 0..9, running, rows) == "",
+        "an invalid index cache stopped the held header read"
+      doAssert rows.len == 10 and near(rows[1].rcvX, lineReceiver(1).x) and
+        near(rows[1].srcX, LineSource.x), $rows
+      let cancelled = proc (): bool {.gcsafe, raises: [].} = true
+      doAssertRaises JobCancelledError:
+        discard ownRowsOf(s.filePtr, s.path, 0..9, cancelled, rows)
+      doAssert rows.len == 0
+      for span in [-1..0, s.len + 1..s.len, 0..s.len]:
+        doAssert ownRowsOf(s.filePtr, s.path, span, running, rows) ==
+          "the requested traces are outside the open file", "wrong reason for " & $span
+        doAssert rows.len == 0
+
+  when not defined(windows):
+    block renamedRecordWithoutAnIndexCache:
+      withFixtures fx:
+        let path = fx.twoSetSegd()
+        let survey = fx.surveyFarther()
+        var st = initAppState()
+        defer: st.shutdown()
+        st.shown path
+        st.joinTo(survey, hcReplace)
+        moveFile(path, path & ".moved")
+        st.withGeometry
+        let hits = st.filterHits[mfPositionOff]
+        doAssert hits.state == fsDone and hits.count == 12 and hits.sources.len == 1,
+          "the renamed record's own positions were not checked: " & $hits
+        doAssert "The source 1/1001 is 25 m from the survey." in
+          st.recordQc.geometry.geometryLines
 
   # ---- with the file system's calls counted, and failing where asked
   install()
+
+  block heldBytes:
+    withFixtures fx:
+      let path = fx.dir / "held-headers.sgy"
+      let bytes = readFile(fx.fixedLengthSegy())
+      var file = openSeismicBytes(@(bytes.toOpenArrayByte(0, bytes.high)), path)
+      defer: file.close()
+      fault(path, fkFail, {foHeaders})
+      defer: release(path)
+      var rows: seq[OwnHeader]
+      let running = proc (): bool {.gcsafe, raises: [].} = false
+      doAssert ownRowsOf(addr file, path, 0..0, running, rows) == "",
+        "the own headers in memory could not be read"
+      doAssert rows.len == 1 and near(rows[0].rcvX, 1001.0), $rows
+
+  block failedHeaderRead:
+    withFixtures fx:
+      let survey = fx.lineSurvey("line", 24)
+      let path = fx.lineShot("line.sgy", shifted(24, 0, 0))
+      var st = initAppState()
+      defer: st.shutdown()
+      st.shown path
+      st.joinTo(survey, hcReplace)
+      fault(path, fkFail, {foHeaders})
+      defer: release(path)
+      st.withGeometry
+      let miss = st.filterHits[mfPositionOff]
+      doAssert miss.state == fsNotChecked and
+        "the file's own headers could not be read" in miss.note and
+        "its drive went away or fails" in miss.note, $miss
+      release(path)
+      st.tolerance(2)
+      doAssert st.filterHits[mfPositionOff].state == fsDone, "the failed read was kept"
 
   block ownHeadersReadOnce:
     withFixtures fx:

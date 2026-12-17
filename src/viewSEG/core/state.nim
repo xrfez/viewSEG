@@ -442,7 +442,7 @@ proc initAppState*(logCapacity: Positive = DefaultLogCapacity;
   markUiThread()
   result = AppState(log: initMessageLog(logCapacity), inbox: initInbox(),
     survey: SurveyState(batchSurvey: SurveyHolds(), joinReports: initJoinReports()),
-    jobs: initJobs(jobHistory), indexCache: indexCache, ownReadLimit: OwnReadLimit, nextFile: 1,
+    jobs: initJobs(jobHistory), indexCache: indexCache, nextFile: 1,
     nextPanel: int(MainPanel) + 1, nextTile: 1, scratch: initWorkspace(),
     files: FileList(job: NoJob), watchEvery: watchEvery, quietScan: NoJob, kindJob: NoJob,
     pairSearch: (NoJob, "", NoPanel, coWindow),
@@ -5863,8 +5863,7 @@ proc followRecordQc(state: var AppState) =
     g.gather, s.gathers[g.gather].traces, domain, (if rel.isNil: nil else: addr rel[]), against,
     state.settings.join.traceMatch, placed, samples,
     own, reversed, shifts, work, state.inbox.poster, s.correlatedView, ask,
-    OwnOpen(choice: s.facts.opened.choice, cache: indexCacheFile(state.indexCache, s.path),
-      limit: state.ownReadLimit, vendors: state.vendor.gen), cached,
+    state.vendor.gen, cached,
     amplitude = state.amplitudeInEffect))
   if not rel.isNil: state.survey.qcHeld.add (q.job, rel)
   if not stations.isNil: state.survey.qcHeld.add (q.job, stations)
@@ -7432,9 +7431,8 @@ proc askOwnPosition(state: var AppState; cmd: Command) =
   state.ownAsking.add (session: s.id, index: local)
   inc state.ownReadCount
   discard state.jobs.submit(JobSpec(title: "Read the header position of a trace of " & s.name,
-    lane: jlInteractive, reads: @[s.path]), ownPositionWork(s.filePtr, s.path, s.id, local,
-    s.facts.opened.choice, indexCacheFile(state.indexCache, s.path), state.inbox.poster,
-        state.ownReadLimit))
+    lane: jlInteractive, reads: @[s.path]),
+    ownPositionWork(s.filePtr, s.path, s.id, local, state.inbox.poster))
 
 func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
   ## The moves that position receiver station `key`: those of the first station the join
