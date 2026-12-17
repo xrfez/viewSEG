@@ -73,11 +73,13 @@
 ## Without filtering Update to changed copies, an S update refilled the empty R table.
 ## Without limiting O runs to their receiver, a shared gather number adds another
 ## receiver's shots to the union of overlapping and disjoint ranges.
+## Using the receiver's actual index in jobReceiverRuns hid the X call at index 1
+## from an index-2 lookup, while the stored station count still included both calls.
 
 ## Ignoring ordered work allowed Jobs to remove a queued survey restore.
 ## Omitting the ending on owner cancellation left the survey loading.
 
-import std/[atomics, json, options, os, sequtils, strutils, times]
+import std/[assertions, atomics, json, options, os, sequtils, sets, strutils, times]
 import parseSEG
 import viewSEG/core/[inbox, jobsurvey]
 import viewSEG/core/records/[jobqueries, schema, storeprotocol]
@@ -86,6 +88,7 @@ from viewSEG/core/records/storethread import ask, jobAskMs, pauseGate, pauseHits
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
 from viewSEG/core/flows/survey import submitSurveyFill
+from viewSEG/core/relationcheck import jobReceiverSources
 from viewSEG/remote/tools import Frontend, runCommand
 import utils/[faultyfs, records, steps, waiting]
 
@@ -238,6 +241,53 @@ proc main*() =
   createDir(root)
   let csv = root / "two.csv"
   writeFile(csv, Csv)
+
+  block receiverPlanMatchesStoredCount:
+    let headers = @[SpsHeader(code: "00", description: "SPS format version num.",
+      data: "SPS 2.1;")]
+    var receiver = initSpsPoint(pkReceiver)
+    (receiver.line, receiver.point) = (10.0, 20.0)
+    (receiver.easting, receiver.northing) = (500000.0, 6000000.0)
+    let xPath = root / "indexed.x"
+    var x = SpsFile(headers: headers)
+    for index in 1..2:
+      x.relations.add SpsRelation(recordType: 'X', fieldRecord: index, recordIncrement: 1,
+        instrumentCode: '1', srcLine: 30, srcPoint: float64(index), srcIndex: 1,
+        fromChannel: 1, toChannel: 1, channelIncrement: 1,
+        rcvLine: receiver.line, fromReceiver: receiver.point, toReceiver: receiver.point,
+        rcvIndex: index)
+    doAssert writeSps(x, xPath).len == 0
+
+    var mismatches: seq[string] = @[]
+    for indices in [@[2], @[2, 0]]:
+      var r = SpsFile(headers: headers)
+      for index in indices:
+        receiver.index = index
+        r.points.add receiver
+      let suffix = $indices.len
+      let rPath = root / ("indexed-" & suffix & ".r")
+      doAssert writeSps(r, rPath).len == 0
+      let job = root / ("JobReceiverIndex" & suffix)
+      var st = start(root / ("config-receiver-index-" & suffix))
+      defer: discard st.shutdown()
+      st.openNew(job)
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(rPath, xPath))
+      doAssert st.settle(st.project.survey == srLoaded and st.project.doc.survey.len == 3 and
+        not st.oFileRunning and st.jobs.active.len == 0), "indexed receiver survey was not stored"
+      st.fenceStore()
+      let db = st.recordsFile
+      doAssert cell(db, "SELECT count(*) FROM job_receiver") == 1,
+        "receiver indices " & $indices & " should share one job row"
+      let stored = cell(db, "SELECT template_sources FROM job_receiver WHERE line=10 AND point=20")
+      let o = st.project.doc.survey.filterIt(it.copy.endsWith(".ops"))
+      doAssert o.len == 1, "the X file should produce one O file"
+      var geometry = initSurveyGeometry()
+      geometry.addSps(parseSps(readFile(job / o[0].copy)))
+      let calls = geometry.jobReceiverSources(stationKey(receiver.line, receiver.point, 2))
+      if stored != 2 or calls != [(30.0, 1.0), (30.0, 2.0)].toHashSet:
+        mismatches.add "receiver indices " & $indices & " stored " & $stored & " and returned " &
+          $calls.len & " planned sources (expected sources 30/1 and 30/2)"
+    doAssert mismatches.len == 0, mismatches.join("\n")
 
   block busyMapReader:
     var st = start(root / "config-busy-reader")
