@@ -18,6 +18,11 @@
 ## entry ends it"; with the writer dropping `always`, "the document writes it";
 ## with the command not checking the station for an `always` rule, "no station".
 ##
+## Seen to fail (the group change): with `ruleKey` leaving `always` out, "ruleKey(all) ==" (the
+## dated zero is the always entry's key); with a set rebuilding the entry without its filter,
+## "the notch was lost"; with a missing key skipped instead of refusing the group, a stale group
+## partly applied ("a stale group changed the list").
+##
 ## Seen to fail: with the lookup taking `fromTime < time`, "the time itself is in"; with
 ## `effectiveEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
 ## filter replacing the file's own, "the file's own filter wins"; with `traceRules` left out of
@@ -569,6 +574,89 @@ proc main*() =
       96 in st.tiles(0)[^1].traces)
     doAssert effectivePasses == passes, "a project with no rules made a pass"
     st.shutdown()
+
+  block groupChange:
+    # a group is applied in one pass or not at all; each entry keeps its filter and place
+    func listOf(rules: TraceRules): seq[TraceRule] =
+      for r in rules: result.add r
+    var notch = rule(rkFilter, 100.0)
+    notch.filter = OwnFilter(place: fpInstead)
+    notch.filter.spec.notches = @[NotchFilter(hz: 50.0, widthHz: 3.0, harmonics: 2)]
+    var all = rule(rkKilled, 0.0)
+    all.always = true
+    let other = StationKey(line: 1001, point: 102, index: 1)
+    var rules: TraceRules
+    for r in [all, rule(rkKilled, 0.0), rule(rkKilled, 200.0), notch, rule(rkReversed, 100.0),
+        rule(rkKilled, 100.0, station = other)]:
+      doAssert rules.put(r)
+    doAssert rules.len == 6
+    let before = rules.listOf
+    # the key: rounded, and a dated zero is not the always entry
+    doAssert ruleKey(all) == ruleKey(Station, Comp, rkKilled, 55.0, always = true)
+    doAssert ruleKey(all) != ruleKey(rule(rkKilled, 0.0)), "a dated zero is a key of its own"
+    doAssert ruleKey(rule(rkKilled, 1.0, station = StationKey(line: 1001.001, point: 101,
+      index: 1))) == ruleKey(rule(rkKilled, 1.0)), "the station is rounded"
+    # switching off the dated zero leaves the always entry on
+    doAssert rules.changeGroup([ruleKey(rule(rkKilled, 0.0))], raSetOff) == grApplied
+    var now = rules.listOf
+    let ka = now.mapIt(it.kind == rkKilled and it.always).find(true)
+    doAssert now[ka].on, "the always entry went off with a dated zero"
+    doAssert not now[ka + 1].on and now[ka + 1].fromTime == 0.0 and not now[ka + 1].always
+    # and the always entry alone goes off with its own key
+    doAssert rules.changeGroup([ruleKey(all)], raSetOff) == grApplied
+    now = rules.listOf
+    doAssert not now[ka].on and not now[ka + 1].on and now[ka].always
+    doAssert rules.changeGroup([ruleKey(all)], raSetOn) == grApplied
+    # a set keeps the filter and its place
+    doAssert rules.changeGroup([ruleKey(notch)], raSetOff) == grApplied
+    now = rules.listOf
+    let at = now.mapIt(it.kind == rkFilter).find(true)
+    doAssert not now[at].on and now[at].filter == notch.filter, "the notch was lost"
+    doAssert now[at].filter.spec.notches.len == 1 and now[at].filter.place == fpInstead
+    # a set already so changes nothing
+    doAssert rules.changeGroup([ruleKey(notch)], raSetOff) == grUnchanged
+    doAssert rules.changeGroup([ruleKey(all)], raSetOn) == grUnchanged
+    # a stale group (one key gone) is refused whole
+    let stale = ruleKey(rule(rkKilled, 300.0))
+    let kept = rules.listOf
+    for action in RuleAction:
+      doAssert rules.changeGroup([ruleKey(rule(rkKilled, 200.0)), stale], action) == grRefused
+      doAssert rules.listOf == kept, "a stale group changed the list: " & $action
+    # refused too: empty, a repeated key, a bad station, component, time
+    doAssert rules.changeGroup([], raRemove) == grRefused
+    doAssert rules.changeGroup([ruleKey(notch), ruleKey(notch)], raRemove) == grRefused
+    doAssert rules.changeGroup([ruleKey(rule(rkKilled, 1e300))], raRemove) == grRefused
+    doAssert rules.changeGroup([ruleKey(rule(rkKilled, 100.0, component = 300))],
+      raRemove) == grRefused
+    doAssert rules.changeGroup([ruleKey(rule(rkKilled, 100.0,
+      station = StationKey(line: NaN, point: 1, index: 1)))], raRemove) == grRefused
+    doAssert rules.listOf == kept
+    # remove: keys in any order, the rest keep their order
+    doAssert rules.changeGroup([ruleKey(rule(rkKilled, 100.0, station = other)),
+      ruleKey(all), ruleKey(notch)], raRemove) == grApplied
+    now = rules.listOf
+    doAssert now.len == 3 and now == kept.filterIt(it.kind in {rkReversed} or
+      (it.kind == rkKilled and it.station == Station and not it.always))
+    doAssert rules.filterCount == 0
+    # forget and a group of one agree
+    var one = rules
+    var two = rules
+    doAssert one.forget(Station, Comp, rkReversed, 100.0)
+    doAssert two.changeGroup([ruleKey(Station, Comp, rkReversed, 100.0)], raRemove) == grApplied
+    doAssert one.listOf == two.listOf
+
+  block groupCaps:
+    # a set on a full list works and a group never grows it
+    var rules: TraceRules
+    for i in 0 ..< 3:
+      doAssert rules.put(rule(rkKilled, float64(i)), limit = 3)
+    doAssert not rules.put(rule(rkKilled, 9.0), limit = 3)
+    doAssert rules.changeGroup([ruleKey(rule(rkKilled, 1.0))], raSetOff) == grApplied
+    doAssert rules.len == 3
+    doAssert rules.changeGroup([ruleKey(rule(rkKilled, 0.0)), ruleKey(rule(rkKilled, 2.0))],
+      raRemove) == grApplied
+    doAssert rules.len == 1 and not rules[0].on
+    doAssert rules.put(rule(rkKilled, 9.0), limit = 3), "the freed room is usable"
 
 when isMainModule:
   main()

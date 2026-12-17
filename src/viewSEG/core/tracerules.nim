@@ -20,6 +20,9 @@
 ## time is matched by the `always` entry alone. The station is matched exactly, index included.
 ## A station whose line or point is not a number, or an auxiliary trace, is matched by no rule.
 ##
+## A group of entries, named by `RuleKey`, is switched on or off or removed by `changeGroup`
+## in one pass, whole or not at all.
+##
 ## A rule never removes an edit the file's own memory holds: the effective edit is the
 ## file's OR the rule's (`ruledEdits`). An own filter the file keeps on a trace wins over a
 ## rule's filter on it.
@@ -27,7 +30,7 @@
 ## Everything here is plain data and pure functions, so a copy of the list can go to a
 ## job's thread.
 
-import std/[math, options, sequtils]
+import std/[algorithm, math, options, sequtils]
 import parseSEG
 import parseSEG/model/traceindex
 import edits, processing, stationindex
@@ -54,6 +57,27 @@ type
     on*: bool            ## false ends the rule of this kind from `fromTime` on
     always*: bool        ## holds in all records, with no start (`fromTime` is then unused, 0)
     fromTime*: float64   ## first trace time (UTC POSIX seconds) the entry holds for
+
+  RuleKey* = object
+    ## The identity of one entry: what `put` and `forget` find it by. The station is rounded
+    ## by `ruleKey`; an `always` key has `fromTime` 0, so a dated zero is a different key.
+    station*: StationKey
+    component*: int
+    kind*: RuleKind
+    always*: bool
+    fromTime*: float64
+
+  RuleAction* = enum
+    ## What `changeGroup` does to every entry of a group.
+    raRemove = "remove"  ## takes the entries out
+    raSetOn = "set on"   ## sets `on` true, keeping the rest of each entry
+    raSetOff = "set off" ## sets `on` false, keeping the rest of each entry
+
+  GroupResult* = enum
+    ## What `changeGroup` did.
+    grRefused = "refused"     ## nothing changed: the group is empty or invalid, or a key is missing
+    grUnchanged = "unchanged" ## every entry already had the requested `on`; nothing changed
+    grApplied = "applied"     ## the list changed
 
   TraceRules* = object
     ## The project's rules, sorted by station, component, kind, then time.
@@ -192,6 +216,68 @@ func forget*(rules: var TraceRules; station: StationKey; component: int; kind: R
   if not sameSlot(rules, at, key, component, kind, always, from0): return false
   rules.list.delete(at)
   true
+
+func ruleKey*(rule: TraceRule): RuleKey =
+  ## The key of `rule`: its station rounded, and `fromTime` 0 for an `always` rule.
+  RuleKey(station: rounded(rule.station), component: rule.component, kind: rule.kind,
+    always: rule.always, fromTime: if rule.always: 0.0 else: rule.fromTime)
+
+func ruleKey*(station: StationKey; component: int; kind: RuleKind; fromTime: float64;
+    always = false): RuleKey =
+  ## The key of the entry `forget` takes out for these arguments.
+  RuleKey(station: rounded(station), component: component, kind: kind, always: always,
+    fromTime: if always: 0.0 else: fromTime)
+
+func valid(k: RuleKey): bool =
+  usable(k.station) and k.component in 0 .. 255 and (k.always or keptTime(k.fromTime))
+
+func cmpKeys(a, b: RuleKey): int =
+  result = cmpKey(a.station, b.station)
+  if result == 0: result = cmp(a.component, b.component)
+  if result == 0: result = cmp(ord(a.kind), ord(b.kind))
+  if result == 0: result = cmp(ord(not a.always), ord(not b.always))
+  if result == 0 and not a.always: result = cmpFloat(a.fromTime, b.fromTime)
+
+func changeGroup*(rules: var TraceRules; keys: openArray[RuleKey];
+    action: RuleAction): GroupResult =
+  ## Applies `action` to the entries `keys` name, in one pass over the sorted list, each
+  ## entry keeping its filter and placement (`raSetOn` and `raSetOff` change `on` alone), and
+  ## the list stays sorted. `grRefused`, and the list untouched, when `keys` is empty, a key
+  ## is not valid (as `put` and `forget` judge a station, a component and a time), a key
+  ## repeats, or an entry is missing: a group is applied whole or not at all. `grUnchanged`
+  ## when a set finds every entry already so. A key made by hand need not be rounded.
+  ## The group never grows the list, so the caps do not apply.
+  if keys.len == 0: return grRefused
+  var sorted = newSeqOfCap[RuleKey](keys.len)
+  for k in keys:
+    let r = ruleKey(k.station, k.component, k.kind, k.fromTime, k.always)
+    if not valid(r): return grRefused
+    sorted.add r
+  sorted.sort(cmpKeys)
+  for i in 1 ..< sorted.len:
+    if cmpKeys(sorted[i - 1], sorted[i]) == 0: return grRefused
+  var found = newSeqOfCap[int](sorted.len)
+  var at = slot(rules, sorted[0].station, sorted[0].component, sorted[0].kind,
+    sorted[0].always, sorted[0].fromTime)
+  for k in sorted:
+    while at < rules.list.len and cmpKeys(ruleKey(rules.list[at]), k) < 0: inc at
+    if at >= rules.list.len or cmpKeys(ruleKey(rules.list[at]), k) != 0: return grRefused
+    found.add at
+  result = grApplied
+  case action
+  of raRemove:
+    var gone = 0
+    for i in 0 ..< rules.list.len:
+      if gone < found.len and found[gone] == i: inc gone
+      else: rules.list[i - gone] = rules.list[i]
+    rules.list.setLen(rules.list.len - found.len)
+  of raSetOn, raSetOff:
+    let on = action == raSetOn
+    result = grUnchanged
+    for i in found:
+      if rules.list[i].on != on:
+        rules.list[i].on = on
+        result = grApplied
 
 func inForce*(rules: TraceRules; station: StationKey; component: int; kind: RuleKind;
     time: float64): Option[TraceRule] =
