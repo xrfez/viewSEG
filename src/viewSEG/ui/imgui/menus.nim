@@ -9,9 +9,8 @@
 ## the Project window, the vendor map, Database > Backup, Import and Project databases,
 ## Import survey, Import shot log and Clear survey, the settings (with their import,
 ## export and reset), Close project); Edit undoes, redoes and clears the trace edits of the file the
-## Seismic window shows (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y everywhere but in a
-## text field, which keeps its own undo, and in the Shot log window, which
-## undoes its own cell edits), and opens the File memory window (what is remembered about
+## Seismic window shows. The undo and redo keys go to a focused text field, Trace rules
+## or editable Shot log when one takes them. Edit also opens File memory (what is remembered about
 ## files: it is about files on disk); View shows, hides and brings forward each
 ## window and holds the theme; Analysis makes new plots, compares two traces and
 ## holds the references; Tools holds the vendor maps, the messages' export and
@@ -144,6 +143,7 @@ type
       ## the tip says the stored shot log is not changed
     shotLogFocused*: bool
       ## the Shot log window takes Ctrl+Z and Ctrl+Y for its cell edits
+    rulesFocused*: bool ## Trace rules takes the undo and redo shortcuts
     backupBusy*: bool = false ## a records-database backup is already running
     importBusy*: bool = false ## a records-database import is already running
     folderCopyWhy*: string = ""
@@ -676,15 +676,15 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   result = MenuResult()
   marked = addr marks
   let typing = igGetIO_Nil().WantTextInput # a text field keeps its own Ctrl+Z
-  let shotKeys = input.shotLogFocused and not typing
+  let fileHistoryKeys = not (typing or input.shotLogFocused or input.rulesFocused)
   let waits = input.editsWait.len > 0 # the file's edits wait: their keys do nothing
   for a in MenuAction:
-    if shortcuts[a] != 0 and not (typing and a in {maUndo, maRedo, maSelectAll}) and
-        not (shotKeys and a in {maUndo, maRedo}) and
+    if shortcuts[a] != 0 and not (typing and a == maSelectAll) and
+        (fileHistoryKeys or a notin {maUndo, maRedo}) and
         not (waits and a in {maUndo, maRedo, maClearEdits}) and
         igShortcut_Nil(shortcuts[a], ImGui_InputFlags_RouteGlobal.cint):
       result.actions.incl a
-  if not typing and not shotKeys and not waits and igShortcut_Nil(
+  if fileHistoryKeys and not waits and igShortcut_Nil(
       ImGui_Mod_Ctrl.cint or ImGui_Key_Y.cint,
       ImGui_InputFlags_RouteGlobal.cint):
     result.actions.incl maRedo

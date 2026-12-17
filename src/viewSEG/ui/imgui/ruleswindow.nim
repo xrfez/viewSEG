@@ -7,9 +7,10 @@
 ## the project's rules change (`rulesRevision`), wherever the change came from.
 ##
 ## Above the table: the count of ticked rules, Clear selection, Remove selected, Set on and
-## Set off (one command for the whole selection, with the revision of the rows shown), and
+## Set off (one command for the whole selection, with the revision of the rows shown).
 ## Undo rules and Redo rules name the next rule edit and how many each can still move,
-## drawn even when the table is empty. Ticks are kept through sorting and cleared when the
+## even when the table is empty. The focused window takes Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y
+## for rule history. Ticks are kept through sorting and cleared when the
 ## rules change or the window hides; a click on an unfocused window only focuses it, a header
 ## click included.
 ##
@@ -60,6 +61,10 @@ proc hidden*(ui: var RulesUi) =
   ## The window is not drawn: it has no focus and no tick.
   ui.focus.blur()
   ui.ticked.clear()
+
+func focused*(ui: RulesUi): bool {.inline.} =
+  ## Whether Trace rules had keyboard focus at the end of the last frame.
+  ui.focus.focused
 
 proc refresh(ui: var RulesUi; st: AppState) =
   ## Reads the rows again when the rules or the sort changed.
@@ -200,9 +205,20 @@ proc drawTools(ui: var RulesUi; st: AppState; marks: var Marks; commands: var se
     igSameLine(0, -1)
   igNewLine()
 
+proc historyKeys(ui: RulesUi; st: AppState; commands: var seq[Command]) =
+  if ui.focused and not igGetIO_Nil().WantTextInput:
+    const undo = ImGui_Mod_Ctrl.cint or ImGui_Key_Z.cint
+    const redo = undo or ImGui_Mod_Shift.cint
+    const redoAlternate = ImGui_Mod_Ctrl.cint or ImGui_Key_Y.cint
+    if igIsKeyChordPressed_Nil(undo) and st.rulesUndoable > 0:
+      commands.add groupCommand(traUndo, @[], 0)
+    elif (igIsKeyChordPressed_Nil(redo) or igIsKeyChordPressed_Nil(redoAlternate)) and
+        st.rulesRedoable > 0:
+      commands.add groupCommand(traRedo, @[], 0)
+
 proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     marks: var Marks): seq[Command] =
-  ## The window titled `title`. A Remove is a command.
+  ## Draws the window and returns its rule actions from buttons and focused shortcuts.
   ui.refresh(st)
   ui.ticked.syncRevision(st.rulesRevision)
   if beginClosable(awRules, title.cstring):
@@ -291,5 +307,6 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     marks.markOverflow("rules")
   else:
     ui.ticked.clear()
+  ui.historyKeys(st, result)
   ui.focus.settle()
   igEnd()

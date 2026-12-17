@@ -55,8 +55,8 @@ Mouse gestures are listed after the keys of each group.
 
 | Keys | What it does |
 |---|---|
-| Ctrl+Z | Undo the last edit of the file shown |
-| Ctrl+Shift+Z, Ctrl+Y | Redo the edit undone last |
+| Ctrl+Z | Undo the last edit of the file shown, or undo a rule change in focused Trace rules |
+| Ctrl+Shift+Z, Ctrl+Y | Redo the last edit undone in the file shown or in focused Trace rules |
 | Ctrl+A | Select every trace the Seismic window shows |
 | R | Reverse the polarity of the trace under the pointer, or put it back |
 | K | Kill the trace under the pointer, or restore it |

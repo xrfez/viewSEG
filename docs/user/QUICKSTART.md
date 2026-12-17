@@ -961,14 +961,14 @@ when no map applies to the file.
 | Reverse its polarity, or put it back | right-click: Reverse polarity | `R` |
 | Its amplitude spectrum (the selection's, averaged, if it is in it) in a window of its own | right-click: New plot > FFT | `F` |
 | Copy the trace under the pointer into a compare slot (one trace, even if several are selected) | right-click: Compare > Set as A / Set as B | |
-| Undo the last kill, restore or polarity change | Edit > Undo (or right-click: Undo) | Ctrl+Z, in any window |
-| Redo what was undone | Edit > Redo (or right-click: Redo) | Ctrl+Shift+Z or Ctrl+Y, in any window |
+| Undo the last kill, restore or polarity change | Edit > Undo (or right-click: Undo) | Ctrl+Z when focus is on file edits |
+| Redo what was undone | Edit > Redo (or right-click: Redo) | Ctrl+Shift+Z or Ctrl+Y when focus is on file edits |
 | See the traces without the filters, or filtered again | the strip's Raw toggle | `P` |
 
-Keys act while the Seismic window has the focus: click in it first (undo and redo work
-from every window, but in a text field, which keeps its own Ctrl+Z). The click that brings
-a window forward does only that: it selects no trace, and in Files or Records it shows no
-other file or record; click again to do so.
+Click the Seismic window to use its plot shortcuts. Undo and redo act on the file
+shown, except when Trace rules, an editable Shot log or a text field has focus. The first
+click that brings a window forward gives it focus. Click again to select a trace or show
+another file or record.
 
 A new size of the Seismic window (its edge, the windows beside it, the main window) keeps
 the scales and the top-left corner: what no longer fits is reached with the scroll bars,
@@ -1129,12 +1129,11 @@ selection when that trace is selected. Then:
   filter on, through that filter too, in a window of its own (see "Spectra" below).
   Killed traces are left out.
 - **Reverse polarity of all traces** (below).
-- **Undo** (Ctrl+Z) takes back the last kill, restore, polarity change, trace filter,
-  time shift or
-  clearing (it names it), and **Redo** (Ctrl+Shift+Z, Ctrl+Y) makes it again, as far back
-  as you have worked in this run; a new change drops what was undone. The same items are
-  in the **Edit** menu, which works whichever window has the focus. **Clear all edits for
-  this file** shows the traces as the file has them (Undo brings the edits back).
+- **Undo** takes back the last file edit (a kill, restore, polarity change, trace filter,
+  time shift or clearing), and **Redo** makes it again. A new file edit drops what was
+  undone. The **Edit** menu, toolbar and plot menu use file history, including after a
+  rule edit made in the plot menu. **Clear all edits for this file** shows the traces as
+  the file has them (Undo brings the edits back).
 
 Edited traces are marked in a row of the display header, **edits**, that is there only
 while the record has an edit: a red **K** over a killed trace, an **R** in the accent
@@ -1414,7 +1413,9 @@ from a time on.
   note. A line above it counts them; with none it says so.
 - **Trace rules in bulk.** In the same window, tick rules and press **Remove selected**,
   **Set on** or **Set off**; **Undo rules** and **Redo rules** name the next rule change and
-  take it back or do it again, also after every rule was removed.
+  take it back or do it again, also after every rule was removed. While Trace rules has
+  focus, **Ctrl+Z** undoes a rule change and **Ctrl+Shift+Z** or **Ctrl+Y** redoes it.
+  The keys work with no file open and do nothing when their direction has no rule step.
 - **Remove one.** Press **Remove** beside it in the Trace rules window, or right-click a trace of
   the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.
@@ -2266,9 +2267,8 @@ The table keeps no copy of the file (only the table is kept), so an edited cell 
 compared with the file's text: the next import of the file writes the file's text over it.
 The table lists its own named columns first and the mapped ones (SourceLine, SourcePoint, X,
 ...) after them; drag a header to change the order. Two
-buttons in the top line, and Ctrl+Z and Ctrl+Y while the window has the focus, undo and
-redo cell edits (up to 1000). Elsewhere, Ctrl+Z still undoes an edit of the file the
-Seismic window shows. An edit is written to the shot table in the project's database. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose time or cells hold the text typed.
+buttons in the top line, and Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y while the window has
+focus and **Allow editing** is on, undo and redo cell edits (up to 1000). An edit is written to the shot table in the project's database. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose time or cells hold the text typed.
 **Problems only** keeps rows that have a problem. The **Problems** list names each
 problem by its row of the table; a click shows that row's shot in the grid. A row the last
 import left out because an earlier row of its file has the same time is listed there too,

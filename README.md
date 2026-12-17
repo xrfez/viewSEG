@@ -74,7 +74,8 @@ as SEG-D or SEG-Y, correlated with the sweep if you wish.
 kill, reverse, filter or shift traces there and the edit goes to the file each came from.
 [Project trace rules](docs/project.md#trace-rules) apply a kill, reversal, filter or exclusion
 to a receiver's component from a record on, or in all records. Project rule changes have
-a history separate from each file's trace edits.
+a history separate from each file's trace edits. Undo and redo shortcuts follow focus in
+the Trace rules window.
 
 **First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws
 each picked break against a refraction model. It uses processSEG's rule to flag traces off

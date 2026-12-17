@@ -49,10 +49,10 @@ const
     ("maOpenFolder", OpenFolderWords, sgFiles, "Open a folder and list its files"),
     ("maClose", "Close", sgFiles, "Close the file the plot shows"),
     ("maQuit", "Quit", sgFiles, "Quit"),
-    ("maUndo", "Undo", sgEdits, "Undo the last edit of the file shown"),
+    ("maUndo", "Undo", sgEdits, "Undo the last edit of the file shown, or undo a rule change in focused Trace rules"),
     ("maSelectAll", "Select all traces", sgEdits,
       "Select every trace the Seismic window shows"),
-    ("maRedo", "Redo", sgEdits, "Redo the edit undone last"),
+    ("maRedo", "Redo", sgEdits, "Redo the last edit undone in the file shown or in focused Trace rules"),
     ("maResetWindows", "Reset the windows", sgWindows,
       "Put every window back as at a first start"),
     ("maShortcuts", "Keyboard shortcuts", sgWindows, "Open this list")]

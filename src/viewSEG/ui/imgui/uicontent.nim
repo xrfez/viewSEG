@@ -101,6 +101,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   ## window that is shown, a floating window, a modal, the Aux window and
   ## the status line.
   ui.marks.setLen 0
+  if not ui.windows.shows(awRules): ui.rules.hidden()
   let shownAt = ui.core.shownFile(ui.core.findPanel(MainPanel))
   template e: untyped = ui.core.editsOf(ui.core.findPanel(MainPanel))
   let gather = shownAt >= 0 and ui.core.sessions[shownAt].gathered # (its steps are its files')
@@ -139,6 +140,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     outputWhy: if ui.core.fileList.folder.len > 0: "" else: OutputNeedFolder,
     cutWhy: ui.core.cutMenuProblem(), shotLogsLoaded: ui.core.shotTableListed,
         shotTableSession: ui.core.shotTableState.session, shotLogFocused: ui.shotLog.takesUndo,
+    rulesFocused: ui.rules.focused,
     backupBusy: ui.core.backupRunning,
     importBusy: ui.core.importRunning,
     folderCopyWhy: ui.core.folderCopyWhy)
@@ -389,8 +391,6 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     var ruled = ui.rules.drawRules(rulesTitle, ui.core, ui.marks)
     for c in ruled.mitems:
       ui.core.apply move c
-  else:
-    ui.rules.hidden()
   var memory = ui.memory.drawMemory(memoryTitle, ui.core, ui.look.theme, ui.marks)
   for c in memory.commands.mitems:
     ui.core.apply move c

@@ -900,8 +900,10 @@ and one step to undo, refused whole when the rules changed since the table was d
 **Undo rules** and **Redo rules** name the next rule edit and how many each can still move
 ("Undo rules: Remove 3 rules (2)", "Redo rules: agent: kill 1001/101 (1)"); a description
 wider than the window is in the button's tooltip instead. They work even when the table is
-empty; the other edits of the shared history (station moves, plot roles) are left alone. A click on the window while another has the focus only focuses it. The list
-follows every change of the rules, made from the menu, an agent or a project opened.
+empty. **Ctrl+Z**, **Ctrl+Shift+Z** and **Ctrl+Y** use the rules history while this window
+has focus, even with no file open. A key does nothing when its direction has no rule step.
+A click on the window while another has the focus only focuses it. The list follows every
+change of the rules, made from the menu, an agent or a project opened.
 
 Under the rules, a second table, **Station moves**, lists the project's station moves: the
 receiver station, from when ("All records" or "From" a UTC time "on"), the position (X, Y,
@@ -1436,7 +1438,7 @@ its shortcut shown there.
 | `F` | Amplitude spectrum (FFT) of the hovered trace (or the selection) in a new window |
 | `H` | Show the trace's headers |
 | `M` | Select the trace's station on the map, with the station's traces: its receiver (in a receiver gather, its source); over a selected trace, those of the selection |
-| Ctrl + Z, Ctrl + Shift + Z or Ctrl + Y | Undo, redo the edits of the file shown: the Edit menu's, from any window ([Everywhere](#everywhere)) |
+| Ctrl + Z, Ctrl + Shift + Z or Ctrl + Y | Undo or redo by focus ([Everywhere](#everywhere)) |
 | Esc | Cancel, innermost first: the drag in progress, else the ruler, else the selection |
 
 ### The map
@@ -1478,8 +1480,8 @@ with the wheel, the sideways wheel and Ctrl with the arrow keys do nothing there
 | Ctrl + W | Close the file the plot shows |
 | Ctrl + Q | Quit |
 | F1 | Help > Keyboard shortcuts: the list of keys and mouse gestures (docs/user/keyboard-shortcuts.md) |
-| Ctrl + Z | Edit > Undo: take back the last change to the edits of the file the Seismic window shows (a kill, a restore, a polarity change, reverse all, a clearing, an import), whichever window has the focus; a text field keeps its own Ctrl + Z |
-| Ctrl + Shift + Z, Ctrl + Y | Edit > Redo: make the change undone last again |
+| Ctrl + Z | Undo the last edit of the file shown, or the last rule change when Trace rules has focus |
+| Ctrl + Shift + Z, Ctrl + Y | Redo the last undone edit of the file shown, or redo a rule change when Trace rules has focus |
 | Drop files or a folder on the window | A folder: list it and show its first file; one file: show it and list its folder; several files: list them and show the first |
 | Up / Down (file list focused) | Step to the next / previous file and show it in the same plot, keeping the display settings and the scales (wherever the focus is in the window, but in the filter box) |
 | Tab / Shift + Tab | Move between the controls of the window that has the focus, as in every window (the user: "tab should move between options in the window not files"): in the file list the folder's drop-down, its buttons, the filter, "Follow the latest file" and the list (one stop, at the file shown); Space or Enter acts on the control reached |
@@ -1487,6 +1489,9 @@ with the wheel, the sideways wheel and Ctrl with the arrow keys do nothing there
 | Click a file in the file list (focused) | Show it in the plot, in place of the one shown |
 | Up / Down, Page Up / Page Down, Home / End (record list focused) | The next / previous record, a page on / back, the first / last record, in the order the list shows (a click on a column's header sorts it), shown in the plot |
 | Click a record in the record list (focused) | Show it in the plot |
+
+A text field keeps its own keys. The Shot log uses these keys for cell edits while focused
+with **Allow editing** on.
 
 ### Explain, by right-click
 
@@ -2052,8 +2057,8 @@ Redo (Ctrl + Shift + Z, Ctrl + Y) makes it again, as far back as the session goe
 thousand steps a file, fewer when they are changes of millions of traces: twenty million
 traces named over all its steps); a new change drops what was undone. The Edit menu names the step
 ("Undo trace 21 killed") and works whichever window has the focus, on the file the
-Seismic window shows; the plot's menu has the same items. "Clear all edits for this file"
-is a step too. The history is for the session: it is forgotten at the quit, the edits are
+Seismic window shows. The toolbar and plot menu also act on file edits, including after
+a rule change made from the plot menu. "Clear all edits for this file" is a step too. The history is for the session: it is forgotten at the quit, the edits are
 not.
 
 **What is remembered about a file.** The edits are kept with the file's content, not its
