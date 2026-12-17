@@ -628,12 +628,16 @@ proc main*() =
       folderShot = true
     step("the picture of the folder", folderPicture, proc (f: FrameInfo): bool = true)
     proc folderRunInView(f: FrameInfo): bool =
+      const TopMargin = 40
+      const BottomMargin = 8
       let w = f.markOf("cut")
       let r = f.markOf("cut.runFolder")
       let c = r.centre
-      if c.y < w.pos.y + 40 or c.y > w.pos.y + w.size.y - 8:
+      let outOfView = c.y < w.pos.y + TopMargin or
+        c.y > w.pos.y + w.size.y - BottomMargin
+      if outOfView:
         f.moveMouse(w.centre)
-        f.scrollWheel(w.centre, if c.y > w.pos.y + w.size.y - 8: -3 else: 3)
+        f.scrollWheel(w.centre, if c.y > w.pos.y + w.size.y - BottomMargin: -3 else: 3)
         return false
       true
     step("the folder slice button is in view", proc (f: FrameInfo) = discard, folderRunInView)
