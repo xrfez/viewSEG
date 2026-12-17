@@ -1,6 +1,5 @@
-## The values one open file gives a name pattern. Nothing is read from disk
-## here: the caller passes the file the batch already opened, and, when the
-## write keeps the file's own positions, the header keys it opened for that.
+## The values an open file gives a name pattern or text template. When the
+## write keeps the file's own positions, those fields come from its held headers.
 ## A missing or mixed value is left for `render` to refuse. A signature file
 ## is named from its sweep, not from trace keys a join may have changed.
 
@@ -33,6 +32,15 @@ func ownGeometry(session, own: TraceKeys): TraceKeys =
   result.rcvPoint = own.rcvPoint
   result.rcvIndex = own.rcvIndex
   result.component = own.component
+
+proc positionKeysInto(file: SeismicFile; span: Slice[int]; buf: var openArray[TraceKeys];
+    ownPositions: bool) =
+  file.traceKeysInto(span, buf)
+  if ownPositions:
+    var own: array[KeyChunk, TraceKeys]
+    file.headerKeysInto(span, own.toOpenArray(0, buf.high))
+    for i in 0 ..< buf.len:
+      buf[i] = ownGeometry(buf[i], own[i])
 
 func usOfNs(ns: int64): int64 =
   ## Nanoseconds to microseconds, nearest, half away from zero.
@@ -183,7 +191,7 @@ proc fillSignature(v: var NameValues; facts: SignatureFacts) =
     v[npTime] = NameValue(state: nvTimeUs, timeUs: usOfNs(ns), wholeSeconds: whole)
 
 proc fillSeismic(v: var NameValues; file: SeismicFile; edits: FileEdits;
-    dropKilled: bool; own: ptr SeismicFile; wanted: set[NamePartKind];
+    dropKilled, ownPositions: bool; wanted: set[NamePartKind];
     vendors: VendorRegistry) =
   ## One value when every compared trace shares it. An auxiliary trace is
   ## not compared when a kept trace is not auxiliary; a file of auxiliary
@@ -196,7 +204,6 @@ proc fillSeismic(v: var NameValues; file: SeismicFile; edits: FileEdits;
   ## read from each compared trace's header only when `wanted` holds it, and
   ## no longer once the traces of its group differ.
   let segd = file.kind == skSegd
-  let useOwn = own != nil and own[].isOpen and own[].len == file.len
   var
     seismic, auxiliary: PartAcc
     serial: IntAcc
@@ -204,26 +211,24 @@ proc fillSeismic(v: var NameValues; file: SeismicFile; edits: FileEdits;
     wantSensor = npSensorSerial in wanted
     sawNonAux = false
     seenRec = initHashSet[int]()
-    buf, ownBuf: array[KeyChunk, TraceKeys]
+    buf: array[KeyChunk, TraceKeys]
   var t = 0
   while t < file.len:
     let count = min(KeyChunk, file.len - t)
     let span = t ..< t + count
-    file.traceKeysInto(span, buf.toOpenArray(0, count - 1))
-    if useOwn: own[].traceKeysInto(span, ownBuf.toOpenArray(0, count - 1))
+    positionKeysInto(file, span, buf.toOpenArray(0, count - 1), ownPositions)
     for k in 0 ..< count:
       let i = t + k
       if dropKilled and edits.has(teKilled, i): continue
-      var keys = buf[k]
-      if useOwn: keys = ownGeometry(keys, ownBuf[k])
-      let us = timeZeroOfRecord(buf[k], file.kind)
+      let keys = buf[k]
+      let us = timeZeroOfRecord(keys, file.kind)
       if keys.status == tsAuxiliary:
-        considerParts(auxiliary, keys, us, buf[k].timeOrigin, segd)
+        considerParts(auxiliary, keys, us, keys.timeOrigin, segd)
         if wantSensor and not sensorAux.mixed:
           considerText(sensorAux, unitSerialOf(file, i, vendors))
       else:
         sawNonAux = true
-        considerParts(seismic, keys, us, buf[k].timeOrigin, segd)
+        considerParts(seismic, keys, us, keys.timeOrigin, segd)
         if wantSensor and not sensor.mixed:
           considerText(sensor, unitSerialOf(file, i, vendors))
       if segd:
@@ -241,7 +246,7 @@ proc fillSeismic(v: var NameValues; file: SeismicFile; edits: FileEdits;
   if wantSensor: v[npSensorSerial] = asText(if sawNonAux: sensor else: sensorAux)
 
 proc nameValuesOf*(file: SeismicFile; source: string; facts: SignatureFacts;
-    edits: FileEdits; dropKilled: bool; own: ptr SeismicFile = nil;
+    edits: FileEdits; dropKilled: bool; ownPositions = false;
     wanted: set[NamePartKind] = {}; vendors = VendorRegistry()): NameValues =
   ## The name values of one file. `source` supplies the stem. A signature
   ## file (`facts.isSignature`) is named from the sweep: controller only when
@@ -251,16 +256,17 @@ proc nameValuesOf*(file: SeismicFile; source: string; facts: SignatureFacts;
   ## fraction. Any other file is named from the trace keys, skipping a killed
   ## trace when `dropKilled`. An auxiliary trace does not take part when a
   ## kept trace is not auxiliary; a file of auxiliary traces only uses them
-  ## all. `own`, when open and the same length, supplies
-  ## the position fields (line, point, index); record and time stay the
-  ## session's. The name keeps the value from the keys; a file name may
-  ## carry what a header cannot. The sensor serial (one value, or none, as a
+  ## all. With `ownPositions`, the held headers supply the position fields
+  ## (line, point, index). Record and time come from the session's keys.
+  ## The name keeps the value from the keys, which may carry a value the
+  ## output header cannot. The sensor serial (one value, or none, as a
   ## file's traces say; a signature file has none) is read only when `wanted`
   ## holds `npSensorSerial`, from the standard Sensor Info block or, with
-  ## `vendors`, the field a map names `sensorSerial` (`core/unitserial`). Does not open a file.
+  ## `vendors`, the field a map names `sensorSerial` (`core/unitserial`).
+  ## A header read can raise `SegTruncatedError` if the held file was cut short.
   result[npStem] = NameValue(state: nvText, text: stemOf(source))
   if facts.isSignature: fillSignature(result, facts)
-  else: fillSeismic(result, file, edits, dropKilled, own, wanted, vendors)
+  else: fillSeismic(result, file, edits, dropKilled, ownPositions, wanted, vendors)
 
 # --- vendor fields, `{vendor:NAME}` ---
 
@@ -453,23 +459,20 @@ func endValue(kind: NamePartKind; x: float64): NameValue =
   else: NameValue(state: nvNumber, number: x)
 
 proc fillFirstLast(v: var TextValues; file: SeismicFile; edits: FileEdits; dropKilled: bool;
-    own: ptr SeismicFile) =
+    ownPositions: bool) =
   ## The lowest and the highest value, whatever the trace order, of each part
   ## that is not one value in the file (the trace group `fillSeismic` compares).
-  let useOwn = own != nil and own[].isOpen and own[].len == file.len
   var seismic, auxiliary: array[NamePartKind, Range]
   var sawNonAux, sawAux = false
-  var buf, ownBuf: array[KeyChunk, TraceKeys]
+  var buf: array[KeyChunk, TraceKeys]
   var t = 0
   while t < file.len:
     let count = min(KeyChunk, file.len - t)
     let span = t ..< t + count
-    file.traceKeysInto(span, buf.toOpenArray(0, count - 1))
-    if useOwn: own[].traceKeysInto(span, ownBuf.toOpenArray(0, count - 1))
+    positionKeysInto(file, span, buf.toOpenArray(0, count - 1), ownPositions)
     for k in 0 ..< count:
       if not (dropKilled and edits.has(teKilled, t + k)):
-        var keys = buf[k]
-        if useOwn: keys = ownGeometry(keys, ownBuf[k])
+        let keys = buf[k]
         let aux = keys.status == tsAuxiliary
         if aux: sawAux = true
         else: sawNonAux = true
@@ -491,7 +494,7 @@ proc fillFirstLast(v: var TextValues; file: SeismicFile; edits: FileEdits; dropK
           last: endValue(kind, ranges[kind].hi))
 
 proc textValuesOf*(file: SeismicFile; source: string; facts: SignatureFacts;
-    edits: FileEdits; dropKilled: bool; writtenUs: int64; own: ptr SeismicFile = nil;
+    edits: FileEdits; dropKilled: bool; writtenUs: int64; ownPositions = false;
     wanted: set[NamePartKind] = {}; vendors = VendorRegistry();
     vendorFields: openArray[string] = []): TextValues =
   ## What one file gives the tokens of a text header template: its name
@@ -500,10 +503,12 @@ proc textValuesOf*(file: SeismicFile; source: string; facts: SignatureFacts;
   ## lowest and highest value (`firstLast`), whatever the trace order. A signature file has no
   ## trace keys to compare, so has none. `vendorFields` are the `{vendor:NAME}` names the
   ## template uses: each is read (`vendorValuesOf`) only when listed.
+  ## With `ownPositions`, geometry uses the held headers. A header read can raise
+  ## `SegTruncatedError` if the held file was cut short.
   result.source = source
   result.writtenUs = writtenUs
-  result.values = nameValuesOf(file, source, facts, edits, dropKilled, own, wanted, vendors)
+  result.values = nameValuesOf(file, source, facts, edits, dropKilled, ownPositions, wanted, vendors)
   var mixed = false
   for kind in EndParts: mixed = mixed or result.values[kind].state == nvMixed
-  if mixed and not facts.isSignature: fillFirstLast(result, file, edits, dropKilled, own)
+  if mixed and not facts.isSignature: fillFirstLast(result, file, edits, dropKilled, ownPositions)
   result.vendor = vendorValuesOf(file, facts, edits, dropKilled, vendorFields, vendors)

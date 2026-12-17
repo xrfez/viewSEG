@@ -36,8 +36,7 @@ proc patternOf(fields: openArray[string]): OutputPattern =
 proc runName(f: SeismicFile; path: string; p: OutputPattern;
     reg: VendorRegistry): NameResult =
   ## What the output run renders for `f` (as `renderedLeaf` does).
-  let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true, nil, {
-      npStem}, reg)
+  let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true, wanted = {npStem}, vendors = reg)
   render(p, values, ".sgd", vendorValuesOf(f, SignatureFacts(), FileEdits(), true,
     vendorFieldsOf(p), reg))
 
@@ -52,8 +51,7 @@ proc jobName(jobs: Jobs; f: var SeismicFile; path: string; p: OutputPattern;
         key, addr sink[]))
   doAssert waitUntil(vendorAnswer(sink, key).isSome), "the job did not answer"
   doAssert id != NoJob
-  let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true, nil, {
-      npStem}, reg)
+  let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true, wanted = {npStem}, vendors = reg)
   render(p, values, ".sgd", vendorAnswer(sink, key).get)
 
 type Driver = object

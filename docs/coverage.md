@@ -41,9 +41,9 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Status | parseSEG 0.24.0: capabilities | names | processSEG 0.15.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 73 (31 in part) | 258 | 57 (33 in part) | 331 |
+| `built` | 74 (31 in part) | 258 | 57 (33 in part) | 331 |
 | `internal` | 24 | 72 | 10 | 94 |
-| `planned` | 32 | 213 | 36 | 316 |
+| `planned` | 31 | 213 | 36 | 316 |
 | `to plan` | 2 | 8 | 1 | 5 |
 | `not applicable` | 22 | 339 | 7 | 71 |
 | all | 153 | 890 | 111 | 817 |
@@ -72,7 +72,7 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Progress and cancel while indexing | `Progress`, `SegCancelledError`, `ProgressStep` | Progress bar with Cancel: the status bar's while a file is indexed or its index cache read, and the Jobs window's | built; not applicable (`SegCancelledError`, `ProgressStep`: a cancelled job ends as cancelled, whatever the library raises) |
 | Index cache for instant reopening | `OpenOptions.cache`, `saveIndex`, `f.fromCache` | Instant stepping between files in the file browser: the open job reads and saves caches on the local disk (`<cache>/index`, never beside the file, kept under 4 GiB); the next file of the list is opened through it in the background ("Prepare the next file") | built (Files; File → Prepare the next file) |
 | Per-trace geometry keys, all or on demand | `keys = true`, `ensureKeys`, `traceKeys(traces)`, `traceKeysInto`, `hasKeys` | The open file's source and receiver positions in the survey (`traceKeysInto` on a job after each open), drawn on the map as rings; status bar, gathers (keys built when first needed); the CSV table of a file's edit list (each edited trace's record and channel) | built (positions, map); to plan (priority 3: a large file opened without keys, built when first needed with `ensureKeys`) |
-| Original per-trace keys from held headers | `headerKeysInto` | Output window: keep the file's own positions in the written headers, names and text templates, and check whether the default SEG-Y text header needs the survey positions card | planned |
+| Original per-trace keys from held headers | `headerKeysInto` | Output window: keep the file's own positions in the written headers, names and text templates, and check whether the default SEG-Y text header needs the survey positions card | built |
 | Open options: force the standard, verify every header, two's-complement mantissas (SEG-D 8015, SEG-2 format 3), demux folder | `OpenOptions(kind, verify: vfFull, twosComplement8015, demuxDir)`, `VerifyMode` | File > Reopen with options…, and its button on the Headers window's Summary (which says so when the file is not recognised): the standard, every header checked, two's-complement mantissas, mapped or not, the demultiplexed copy's folder; the Summary says how the file was opened | built |
 | Files on a network share read without a map | `FileAccess` (`faAuto`, `faMapped`, `faUnmapped`), `OpenOptions.access`, `DefaultAccess`, `f.access` | Every open (from the menus, the file list, the next file prepared): `faAuto`, the default, reads a file on a network file system through parseSEG's block cache instead of a map, so a share that stops answering fails a read, which is tried again, instead of holding the program in a page fault; the Headers window's Summary tab says which access an open used ("How it was opened", "Reading"), and Reopen with options chooses it (automatic, mapped, unmapped) | built |
 | Multiplexed SEG-D read transparently | `openSeismic` (demux copy), `f.demuxPath`, `dcMultiplexed` | Opens like any file; a log note says a temporary copy is used | internal (`demuxPath`: a demultiplexed copy's index is not cached); to plan (priority 7: the open path takes such a file, and parseSEG's note goes to Messages, but no multiplexed file has been opened in the viewer yet) |

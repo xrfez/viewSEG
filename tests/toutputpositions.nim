@@ -32,12 +32,20 @@
 ## the path with a file holding the joined point hid the card on a station-only join.
 ## Removing the point comparison added a card for an unchanged SEG-2 point. Removing
 ## the SEG-2 decoder choice, in-memory bypass, or SEG-D extension bound stopped the write.
+## With keep-own reopening the source, a replacement supplied receiver X 87500
+## for the held samples. The same writes run again after unlinking the input.
+## Sniffing held inputs for batch planning opened the old path. Ignoring the
+## keep-own tick or the writer kind produced position notes for the wrong write.
 
 import std/[assertions, math, options, os, strutils, tempfiles]
+when not defined(windows):
+  import std/atomics
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[edits, filememory, filesystem, jobs, join, outputbatch, outputjobs,
   sigtypes, stationmoves]
+when not defined(windows):
+  import viewSEG/core/outputnames
 import viewSEG/core/records/storethread
 import utils/[fixtures, waiting]
 
@@ -206,6 +214,8 @@ proc runCases(fx: Fixtures; outDir: string) =
     let dest = outDir / "joined.sgy"
     let got = runWrite(f, path, dest, OutputOptions(format: ofSegy))
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+    doAssert not says(got.wrote.lines, "session's positions were not written"),
+      "a write that used session positions claimed it kept the file's own positions"
     var back = openSeismic(dest, keys = true)
     doAssert "POSITIONS: from the project's survey" in back.textHeader,
       "single joined write lost the survey positions card"
@@ -236,6 +246,8 @@ proc runCases(fx: Fixtures; outDir: string) =
     for line in got.wrote.lines:
       if holds(line, "session's positions were not written"): said = true
     doAssert said, "the result did not say positions were not written: " & $got.wrote.lines
+    doAssert not says(got.wrote.lines, "file's own positions were written from its header keys"),
+      "the template path claimed it wrote positions from keys"
     var back = openSeismic(dest, keys = true)
     doAssert near(back.traceKeys(0).rcvX, 1) and near(back.traceKeys(2).rcvX, 1),
       "the option off wrote the session position " & $back.traceKeys(2).rcvX
@@ -499,6 +511,96 @@ proc checkRelationOutput(dest: string; withReceiver = false; card = true) =
     if card: "the SPS X join lost the survey positions card"
     else: "the unchanged source point claimed survey positions"
 
+when not defined(windows):
+  var heldPathOpened: Atomic[bool]
+
+  proc noteHeldOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+    if op == foOpen and path.extractFilename == "held.sgd":
+      heldPathOpened.store(true)
+
+  proc runHeldKeepOwnCases(outDir: string) =
+    let root = currentSourcePath().parentDir.parentDir
+    let inDir = outDir / "held-in"
+    createDir(inDir)
+    let leaf = "held.sgd"
+    let src = inDir / leaf
+    block twoTraces:
+      var sample = openSeismic(root / "samples" / "vib" / "vib_uncorrelated.sgd", keys = true)
+      defer: sample.close()
+      let first = sample.traceKeys(0)
+      var writer = openSeismicWriter(src, SegdOutputOptions(sampleIntervalUs: first.intervalUs,
+        numSamples: int(sample.traceEntry(0).numSamples)))
+      for t in 0 .. 1:
+        let trace = sample.readTraces(t .. t)
+        var row = newSeq[float32](trace.shape[1])
+        for j in 0 ..< row.len:
+          row[j] = trace[0, j]
+        writer.writeTrace(sample.traceKeys(t), row, channelType = sctSeismic)
+      let log = writer.close()
+      doAssert log.len == 0, $log
+    var f = openSeismic(src, keys = true, opts = OpenOptions(access: faMapped))
+    defer: f.close()
+    doAssert f.len == 2 and f.access == faMapped
+    let original = [f.traceKeys(0), f.traceKeys(1)]
+    doAssert original[0].srcPoint == 103.0 and original[0].rcvX != 87500.0
+    for t in 0 ..< f.len:
+      f.mindex.keys[t].srcPoint = FirstSrcPoint
+      f.mindex.markJoined(t, {jgSourceStation})
+    doAssert f.traceKeys(0).srcPoint == FirstSrcPoint
+    moveFile(src, src & ".moved")
+    discard segdAt(inDir, leaf, 87500.0, 2, point = FirstSrcPoint)
+    let opts = OutputOptions(format: ofSegy, writeSessionPositions: false)
+    let openFiles = @[(src, addr f, FileEdits(), SignatureFacts())]
+    let pattern = OutputPattern(separator: nsDot, parts: @[NamePart(kind: npSrcPoint, pad: 4)])
+    heldPathOpened.store(false)
+    setFsHook(noteHeldOpen)
+    defer: setFsHook(nil)
+
+    proc checkOwn(dest: string) =
+      var back = openSeismic(dest, keys = true)
+      defer: back.close()
+      doAssert back.len == original.len
+      for t in 0 ..< back.len:
+        let key = original[t]
+        let got = back.traceKeys(t)
+        doAssert near(got.rcvX, key.rcvX), "keep-own wrote receiver X " & $got.rcvX
+        doAssert got.srcPoint == key.srcPoint, "keep-own wrote source point " & $got.srcPoint
+        let expected = f.readTraces(t .. t)
+        let written = back.readTraces(t .. t)
+        doAssert written.shape == expected.shape
+        for j in 0 ..< written.shape[1]:
+          doAssert written[0, j] == expected[0, j], "keep-own changed the held samples"
+      doAssert "POSITIONS: from the project's survey" notin back.textHeader
+
+    for part in ["replaced", "removed"]:
+      let dest = outDir / (part & "-single.sgy")
+      let single = runWrite(f, src, dest, opts)
+      doAssert single.st == jsDone, single.wrote.reason
+      checkOwn(dest)
+
+      var ask = BatchAsk(root: inDir, items: @[BatchItem(source: src, relative: leaf)],
+        destRoot: outDir / (part & "-batch"), options: opts)
+      let batch = runIt(ask, openFiles)
+      doAssert batch.written == 1, $batch.items
+      doAssert not heldPathOpened.load(), "batch planning opened the path of a held input"
+      checkOwn(batch.items[0].destination)
+
+      ask.destRoot = outDir / (part & "-named")
+      ask.pattern = pattern
+      let named = runIt(ask, openFiles)
+      doAssert named.written == 1, $named.items
+      doAssert named.items[0].destination.extractFilename == "0103.sgy",
+        "keep-own used the wrong source point in the name: " & named.items[0].destination
+      checkOwn(named.items[0].destination)
+
+      let joinedDest = outDir / (part & "-survey.sgy")
+      let joined = runWrite(f, src, joinedDest, OutputOptions(format: ofSegy))
+      doAssert joined.st == jsDone, joined.wrote.reason
+      checkRelationOutput(joinedDest)
+      if part == "replaced":
+        removeFile(src)
+        removeFile(src & ".moved")
+
 proc runJoinedConversionCases(outDir: string) =
   var survey = relationSurvey(true)
   let opts = OutputOptions(format: ofSegy, writeSessionPositions: true)
@@ -748,6 +850,8 @@ proc main*() =
       runCases(fx, outDir)
       runBatchCases(fx, outDir)
     runJoinedConversionCases(outDir)
+    when not defined(windows):
+      runHeldKeepOwnCases(outDir)
   finally:
     removeDir(outDir)
 

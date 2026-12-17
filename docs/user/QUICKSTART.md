@@ -800,8 +800,9 @@ file's notes say the same. **Keep the file's own positions**
 is off: a survey join or a station move in an open file is written into the headers on
 every path, including when headers are built from the trace keys. The notes say how many
 traces changed, or that the positions were written where the format has a place for them,
-or that they could not be written. Tick it to write the file's own positions from its
-header keys; the notes say so. A file the batch opens itself
+or that they could not be written. Tick it to write the file's original header positions.
+The write, its file name pattern and its text template read those positions from the open
+input, even if its path has since been renamed, replaced or removed. A file the batch opens itself
 takes the project's survey join and station moves, for its own traces, as an open file
 does, and the notes say so; a file the survey does not cover is written with its own
 positions, and the notes say that. The [default SEG-Y text header](text-header.md) adds

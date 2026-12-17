@@ -5,6 +5,7 @@
 ## Seen to fail: with only the first trace compared, shots.sgy's Record was
 ## one value (`Record is one value`); with the file's own keys ignored,
 ## Source point was the session station (`the session station was used`);
+## with header positions forced for every name, an auxiliary-only file skipped a trace;
 ## with the sweep ignored, Controller was not an int 4321. With the clock
 ## ignored, shots.sgy record 1 was `20260301T000000000000Z` (`a whole-second
 ## clock kept a fraction`). With an auxiliary trace compared, source line NaN
@@ -46,7 +47,7 @@ proc main*() =
 
   block oneRecord:
     var f = openSeismic(vib, keys = true)
-    let v = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false, nil)
+    let v = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false)
     doAssert v[npStem].state == nvText and v[npStem].text == "vib_uncorrelated"
     doAssert v[npSrcLine].state == nvNumber and v[npSrcLine].number == 2001.0
     doAssert v[npSrcPoint].state == nvNumber and v[npSrcPoint].number == 103.0
@@ -63,7 +64,7 @@ proc main*() =
 
   block twoShots:
     var f = openSeismic(segy, keys = true)
-    let v = nameValuesOf(f, segy, SignatureFacts(), FileEdits(), false, nil)
+    let v = nameValuesOf(f, segy, SignatureFacts(), FileEdits(), false)
     doAssert v[npRecord].state == nvMixed, "Record is one value"
     doAssert v[npSrcIndex].state == nvMissing, "SEG-Y index was written"
     doAssert v[npRcvIndex].state == nvMissing
@@ -80,7 +81,7 @@ proc main*() =
     for t in 0 ..< f.len:
       if f.mindex.keys[t].record != 1.0: drop.add t
     discard edits.change(teKilled, drop, true)
-    let v = nameValuesOf(f, segy, SignatureFacts(), edits, true, nil)
+    let v = nameValuesOf(f, segy, SignatureFacts(), edits, true)
     doAssert v[npTime].state == nvTimeUs and v[npTime].wholeSeconds,
       "a whole-second clock kept a fraction"
     let named = render(OutputPattern(name: "Time", separator: nsDot,
@@ -88,7 +89,7 @@ proc main*() =
     doAssert named.problem.len == 0, named.problem
     doAssert named.name == "20260301T000000Z.sgy", named.name
     f.mindex.keys[0].noteRecordedTime(toHeaderSubsec, v[npTime].timeUs)
-    let fraction = nameValuesOf(f, segy, SignatureFacts(), edits, true, nil)
+    let fraction = nameValuesOf(f, segy, SignatureFacts(), edits, true)
     doAssert fraction[npTime].state == nvTimeUs and not fraction[npTime].wholeSeconds,
       "a microsecond clock was dropped"
     let shown = render(OutputPattern(name: "Time", separator: nsDot,
@@ -99,10 +100,10 @@ proc main*() =
   block recordZero:
     var f = openSeismic(vib, keys = true)
     for t in 0 ..< f.len: f.mindex.keys[t].record = 0.0
-    let v = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false, nil)
+    let v = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false)
     doAssert v[npRecord].state == nvMissing, "record 0 was a value"
     f.mindex.keys[0].record = 2.0
-    let mixed = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false, nil)
+    let mixed = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false)
     doAssert mixed[npRecord].state == nvMixed, "record 0 beside 2 was one value"
     f.close()
 
@@ -112,10 +113,10 @@ proc main*() =
     var drop = newSeq[int]()
     for t in 1 ..< f.len: drop.add t
     discard edits.change(teKilled, drop, true)
-    let kept = nameValuesOf(f, vib, SignatureFacts(), edits, true, nil)
+    let kept = nameValuesOf(f, vib, SignatureFacts(), edits, true)
     doAssert kept[npRcvPoint].state == nvNumber and kept[npRcvPoint].number == 101.0,
       "a killed trace was compared"
-    let all = nameValuesOf(f, vib, SignatureFacts(), edits, false, nil)
+    let all = nameValuesOf(f, vib, SignatureFacts(), edits, false)
     doAssert all[npRcvPoint].state == nvMixed, "a kept kill was skipped"
     f.close()
 
@@ -128,7 +129,7 @@ proc main*() =
     for t in 0 ..< f.len:
       if f.mindex.keys[t].status != tsAuxiliary:
         f.mindex.keys[t].noteRecordedTime(toHeaderSeconds, 1_772_366_400_000_000)
-    let v = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false, nil)
+    let v = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false)
     doAssert v[npSrcLine].state == nvNumber and v[npSrcLine].number == 2001.0,
       "an auxiliary trace decided the source line"
     let named = render(OutputPattern(name: "Line", separator: nsDot,
@@ -141,21 +142,19 @@ proc main*() =
       "an auxiliary trace decided the source index"
     doAssert v[npTime].wholeSeconds, "an auxiliary clock decided the time"
     for t in 0 ..< f.len: f.mindex.keys[t].status = tsAuxiliary
-    let only = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false, nil)
+    let only = nameValuesOf(f, vib, SignatureFacts(), FileEdits(), false)
     doAssert only[npSrcLine].state == nvMixed, "an auxiliary-only file skipped a trace"
     f.close()
 
   block ownPositions:
     var session = openSeismic(vib, keys = true)
-    var own = openSeismic(vib, keys = false)
     for t in 0 ..< session.len: session.mindex.keys[t].srcPoint = 999.0
-    let joined = nameValuesOf(session, vib, SignatureFacts(), FileEdits(), false, nil)
-    doAssert joined[npSrcPoint].number == 999.0
-    let kept = nameValuesOf(session, vib, SignatureFacts(), FileEdits(), false, addr own)
+    let joined = nameValuesOf(session, vib, SignatureFacts(), FileEdits(), false)
+    doAssert joined[npSrcPoint].number == 999.0, "session positions were replaced by header positions"
+    let kept = nameValuesOf(session, vib, SignatureFacts(), FileEdits(), false, ownPositions = true)
     doAssert kept[npSrcPoint].state == nvNumber and kept[npSrcPoint].number == 103.0,
       "the session station was used"
     doAssert kept[npRecord].number == 1.0, "own keys replaced the record"
-    own.close()
     session.close()
 
   block signature:
@@ -164,7 +163,7 @@ proc main*() =
       serialFrom: sfFile, controller: 4321, vibrator: 0, fileNumber: 0,
       line: 0, station: 8, shotId: 0, sweepId: 3, sourceIndex: 0,
       triggerNs: 1_000_000_500))
-    let v = nameValuesOf(closed, "/line/shot.dat", dat, FileEdits(), false, nil)
+    let v = nameValuesOf(closed, "/line/shot.dat", dat, FileEdits(), false)
     doAssert v[npStem].text == "shot"
     doAssert v[npController].state == nvInt and v[npController].intValue == 4321
     doAssert v[npVibrator].state == nvMissing, "vibrator 0 was written"
@@ -177,19 +176,19 @@ proc main*() =
     doAssert v[npRecord].state == nvMissing, "a signature used trace keys"
     let unnamed = SignatureFacts(kind: sgDat, info: SweepInfo(kind: sgDat,
       serialFrom: sfNone, controller: 99, fileNumber: -1))
-    let missing = nameValuesOf(closed, "a.dat", unnamed, FileEdits(), false, nil)
+    let missing = nameValuesOf(closed, "a.dat", unnamed, FileEdits(), false)
     doAssert missing[npController].state == nvMissing, "a controller with no source was written"
     doAssert missing[npFileNumber].state == nvMissing, "file number -1 was written"
     let paired = SignatureFacts(kind: sgVib, pair: "a.dat", pairTriggerNs: 2_500_000_000,
       info: SweepInfo(kind: sgVib, timeIsStart: true, triggerNs: 9_000_000_000,
         serialFrom: sfPair, controller: 7))
-    let pair = nameValuesOf(closed, "a.vib", paired, FileEdits(), false, nil)
+    let pair = nameValuesOf(closed, "a.vib", paired, FileEdits(), false)
     doAssert pair[npController].intValue == 7
     doAssert pair[npTime].timeUs == 2_500_000 and not pair[npTime].wholeSeconds,
       "the start second was used"
     let lone = SignatureFacts(kind: sgVib, info: SweepInfo(kind: sgVib,
       timeIsStart: true, triggerNs: 3_000_000_000, serialFrom: sfNone))
-    let start = nameValuesOf(closed, "b.vib", lone, FileEdits(), false, nil)
+    let start = nameValuesOf(closed, "b.vib", lone, FileEdits(), false)
     doAssert start[npTime].timeUs == 3_000_000 and start[npTime].wholeSeconds,
       "a lone start second kept a fraction"
     doAssert start[npController].state == nvMissing
@@ -199,7 +198,7 @@ proc main*() =
       let path = vibFile(fx.dir / "2026" / "1207", "0001.VIB")
       let s = openSignature(path)
       var closed: SeismicFile
-      let v = nameValuesOf(closed, path, s.signature, FileEdits(), false, nil)
+      let v = nameValuesOf(closed, path, s.signature, FileEdits(), false)
       doAssert v[npController].state == nvMissing, "controller " & $v[npController].intValue
       let named = render(OutputPattern(parts: @[part(npController, 4)]), v, ".sgy")
       doAssert named.name.len == 0 and "is not in this file" in named.problem, $named
@@ -222,8 +221,7 @@ proc main*() =
     let want = {npSensorSerial}
     proc valueOf(path: string; wanted: set[NamePartKind]): NameValue =
       var f = openSeismic(path, keys = true)
-      result = nameValuesOf(f, path, SignatureFacts(), FileEdits(), false, nil,
-        wanted)[npSensorSerial]
+      result = nameValuesOf(f, path, SignatureFacts(), FileEdits(), false, wanted = wanted)[npSensorSerial]
       f.close()
     let same = valueOf(one, want)
     doAssert same.state == nvText and same.text == "N0042", $same.state
@@ -237,8 +235,8 @@ proc main*() =
     var closed: SeismicFile
     let dat = SignatureFacts(kind: sgDat, info: SweepInfo(kind: sgDat, serialFrom: sfFile,
       controller: 1))
-    doAssert nameValuesOf(closed, "a.dat", dat, FileEdits(), false, nil,
-      want)[npSensorSerial].state == nvMissing
+    doAssert nameValuesOf(closed, "a.dat", dat, FileEdits(), false, wanted = want)[
+        npSensorSerial].state == nvMissing
     removeDir(dir)
 
   block vendorSerial:
@@ -276,8 +274,8 @@ proc main*() =
         for m in load.registry.maps:
           if m.name == map: reg.addMap m
         var f = openSeismic(path, keys = true)
-        result = nameValuesOf(f, path, SignatureFacts(), FileEdits(), false, nil,
-          {npSensorSerial}, reg)[npSensorSerial]
+        result = nameValuesOf(f, path, SignatureFacts(), FileEdits(), false,
+          wanted = {npSensorSerial}, vendors = reg)[npSensorSerial]
         f.close()
       let found = serialWith(mine, "vendor-s")
       doAssert found.state == nvText and found.text == "176", "the vendor field was not read"
@@ -309,8 +307,8 @@ proc main*() =
     doAssert load.registry.maps.len == 1, load.foldersText
     proc valueOf(path: string): NameValue =
       var f = openSeismic(path, keys = true)
-      result = nameValuesOf(f, path, SignatureFacts(), FileEdits(), false, nil,
-        {npSensorSerial}, load.registry)[npSensorSerial]
+      result = nameValuesOf(f, path, SignatureFacts(), FileEdits(), false,
+        wanted = {npSensorSerial}, vendors = load.registry)[npSensorSerial]
       f.close()
     let first = valueOf(both)
     doAssert first.state == nvText and first.text == "N0042",

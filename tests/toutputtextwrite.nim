@@ -29,6 +29,9 @@
 ##
 ## Without writing the survey positions card after close, the joined ASCII output failed
 ## with "joined: wrong survey positions card".
+## With keep-own reopening the input, a text template failed after the input was unlinked.
+## With the session's keys used for template ranges, the held range became 999-999.
+## Without translating a truncated header read, the cut template reported the library's words.
 ##
 ## Runs on a copy of samples/land/shots.sgy and samples/land/shots.sgd and on
 ## small files written here.
@@ -36,6 +39,8 @@
 import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
 import parseSEG/model/traceindex
+when not defined(windows):
+  from viewSEG/core/cutfile import cutWords
 import viewSEG/core/[edits, jobs, outputbatch, outputjobs, outputtext, processing, state,
   vendormaps]
 from viewSEG/core/references import PilotRule
@@ -75,14 +80,14 @@ proc encodingOf(path: string): TextEncoding =
   f.close()
 
 proc writeSmall(path: string; encoding: TextEncoding; records: openArray[float64];
-    dead = -1; aux = -1; text = @["SMALL SOURCE"]) =
+    dead = -1; aux = -1; text = @["SMALL SOURCE"]; lastPoint = 103.0) =
   ## One trace per record number.
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1,
     textEncoding: encoding, text: text))
   for i, r in records:
     var k = initTraceKeys()
     k.record = r
-    k.srcPoint = 103.0
+    k.srcPoint = if i == records.high: lastPoint else: 103.0
     k.channel = float64(i + 1)
     k.intervalUs = 2000.0
     if i == dead: (k.traceCode, k.status) = (2'i16, tsDead)
@@ -579,11 +584,13 @@ proc main*() =
     # A join changed the keys; with the session's positions off the headers
     # keep the file's own, and so does the template.
     let small = inDir / "joined.sgy"
-    writeSmall(small, teEbcdic, [5.0, 5.0])
+    writeSmall(small, teEbcdic, repeat(5.0, 65), lastPoint = 104.0)
     let dest = dir / "joined-out.sgy"
     var open = openSeismic(small, keys = true)
     for t in 0 ..< open.len: open.mindex.keys[t].srcPoint = 999.0
     open.mindex.joined = true
+    when not defined(windows):
+      removeFile(small)
     let jobs = initJobs()
     let sink = OutputSink()
     let opts = OutputOptions(format: ofSegy, writeSessionPositions: false,
@@ -593,7 +600,30 @@ proc main*() =
     doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}), "no end"
     doAssert jobs.state(id) == jsDone, jobs.info(id).get.error & sink.result.reason
     open.close()
-    doAssert cardsOf(dest)[0] == padded("C 1 POINT 103"), cardsOf(dest)[0]
+    doAssert cardsOf(dest)[0] == padded("C 1 POINT 103-104"),
+      "keep-own template used the wrong range: " & cardsOf(dest)[0]
+
+  when not defined(windows):
+    block ownTemplateCutShort:
+      let small = inDir / "cut-template.sgy"
+      writeSmall(small, teAscii, [5.0, 5.0])
+      var file = openSeismic(small, keys = true)
+      defer: file.close()
+      file.mindex.keys[0].srcPoint = 999.0
+      file.mindex.joined = true
+      writeFile(small, "")
+      doAssert file.cutShort
+      let dest = dir / "cut-template.sgy"
+      let jobs = initJobs()
+      let sink = OutputSink()
+      let opts = OutputOptions(format: ofSegy, writeSessionPositions: false,
+        headerText: tpl(teAscii, "C 1 POINT {srcPoint}"))
+      let id = jobs.submit(outputSpec(small, dest),
+        outputWork(addr file, small, dest, opts, FileEdits(), @[small], addr sink[]))
+      doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}), "no end"
+      doAssert jobs.state(id) == jsFailed, "a cut file supplied template values"
+      doAssert sink.result.reason.startsWith(cutWords(false) & "."), sink.result.reason
+      doAssert not fileExists(dest)
 
   block charsetWords:
     let small = inDir / "ascii-words.sgy"

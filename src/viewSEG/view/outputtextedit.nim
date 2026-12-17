@@ -181,5 +181,6 @@ proc valuesOfFile*(file: SeismicFile; source: string; facts: SignatureFacts;
   elif file.len > PreviewLimit: result.why = PreviewTooBig
   else:
     result.ok = true
-    result.values = textValuesOf(file, source, facts, edits, true, nowUs(), nil,
-      e.wantedParts, currentVendors(), e.toTemplate.vendorFieldsOf)
+    result.values = textValuesOf(file, source, facts, edits, true, nowUs(),
+      wanted = e.wantedParts, vendors = currentVendors(),
+      vendorFields = e.toTemplate.vendorFieldsOf)

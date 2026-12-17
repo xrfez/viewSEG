@@ -126,7 +126,7 @@ proc tallyHas(f: FrameInfo; text: string): bool =
 proc renderedName(path: string): string =
   ## The leaf the editor's three-part pattern writes for `path` as SEG-D.
   var seismic = openSeismic(path, keys = true)
-  let values = nameValuesOf(seismic, path, SignatureFacts(), FileEdits(), true, nil)
+  let values = nameValuesOf(seismic, path, SignatureFacts(), FileEdits(), true)
   seismic.close()
   let pattern = OutputPattern(name: "Line", separator: nsDot, parts: @[
     NamePart(kind: npSrcLine, pad: 5),

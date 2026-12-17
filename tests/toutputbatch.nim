@@ -46,6 +46,7 @@
 ## samples/vib/vib_uncorrelated.sgd.
 ## Without the survey positions card after close, the joined open file failed with
 ## "the joined batch lost the survey positions card".
+## Reading original point keys for every name used the file's own point for a survey write.
 
 import std/[assertions, atomics, options, os, sequtils, strutils, tables, times]
 when defined(windows):
@@ -847,6 +848,8 @@ proc main*() =
         edits: FileEdits(), signature: SignatureFacts())])
       let joinedItem = itemOf(joinedRun.wrote, "joined.sgd")
       doAssert joinedItem.outcome == boWritten, joinedItem.why
+      doAssert joinedItem.destination.extractFilename == "0999.sgy",
+        "a write with survey positions used the file's own point in the name"
       var survey = openSeismic(joinedItem.destination, keys = true)
       defer: survey.close()
       doAssert survey.traceKeys(0).srcPoint == 999.0

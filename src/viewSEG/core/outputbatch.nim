@@ -293,8 +293,8 @@ proc outputBatchSpec*(ask: BatchAsk): JobSpec =
   ## The job that writes `ask`: background, reading each source, needing
   ## each planned destination to itself. Does not touch the file system,
   ## so no kind is known and a kept extension is not in these names; the
-  ## job plans again from each file's first bytes. An open file passed to
-  ## the job must use that item's `source` as its path, so `reads` keeps a
+  ## job plans again from open files' kinds and the other files' first bytes.
+  ## An open file passed to the job must use that item's `source` as its path, so `reads` keeps a
   ## close from taking it. When a pattern is set, the rendered leaf is not
   ## known until the file is opened, so the exclusive resource is the
   ## destination folder as an absolute, normalised path (no link resolution,
@@ -532,11 +532,9 @@ proc positionsJoined(file: SeismicFile): bool =
     if groups.card > 0: return true
   false
 
-proc openOwnKeys(file: SeismicFile; source: string): SeismicFile =
-  ## The file's own header keys. A join has replaced the keys the session
-  ## holds, and the writer is not exported, so a name that keeps those
-  ## positions reads them again the same way: a file in memory is copied,
-  ## a disk file is read through `fs` first.
+proc openRuleKeys(file: SeismicFile; source: string): SeismicFile =
+  # An independent file for matching rules on survey positions when the
+  # batch opens the source itself and keeps its own positions in the output.
   let opts = OpenOptions(vendors: currentVendors())
   if file.inMemory:
     let n = file.mappedSize
@@ -550,7 +548,8 @@ proc openOwnKeys(file: SeismicFile; source: string): SeismicFile =
     result = openSeismic(source, keys = false, opts = opts)
 
 proc renderedLeaf(ask: BatchAsk; plan: Plan; file: SeismicFile; source: string;
-    facts: SignatureFacts; fileEdits: FileEdits; own, ruleKeys: ptr SeismicFile): string =
+    facts: SignatureFacts; fileEdits: FileEdits; ownPositions: bool;
+    ruleKeys: ptr SeismicFile): string =
   ## The planned parent with the pattern's leaf. Raises `ValueError` with
   ## the sentence when the file cannot be named, or the path would leave
   ## the destination folder. The first and last trace written are those of the
@@ -560,8 +559,8 @@ proc renderedLeaf(ask: BatchAsk; plan: Plan; file: SeismicFile; source: string;
   for part in ask.pattern.parts: wanted.incl part.kind
   let edits = if ruleKeys != nil: foldedEdits(ask.options.rules, ruleKeys[], fileEdits).edits
               else: foldedEdits(ask.options.rules, file, fileEdits).edits
-  let values = nameValuesOf(file, source, facts, edits, ask.options.dropKilled, own, wanted,
-    currentVendors())
+  let values = nameValuesOf(file, source, facts, edits, ask.options.dropKilled, ownPositions,
+    wanted, currentVendors())
   let named = render(ask.pattern, values, extOf(ask.options.format),
     vendorValuesOf(file, facts, edits, ask.options.dropKilled, vendorFieldsOf(ask.pattern),
       currentVendors()))
@@ -732,8 +731,17 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
   let count = writing.items.len
   if count == 0: return
   var kinds = newSeq[FileKind](count)
+  var held = newSeq[int](count)
   for i, item in writing.items:
-    if item.source.len > 0:
+    let at = passed(openFiles, item.source)
+    held[i] = at
+    if at >= 0:
+      let input = openFiles[at]
+      kinds[i] = case input.signature.kind
+        of sgNone: fileKind(input.file[].kind)
+        of sgDat: fkDat
+        of sgVib: fkVib
+    elif item.source.len > 0:
       kinds[i] = sniff(item.source)
   let plans = planned(writing, kinds)
   if ctx.cancelled: stopBatch(sink, writing, plans, 0)
@@ -779,8 +787,6 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
     var s: Session = nil
     var outSink: OutputSink = nil
     var itemLines: seq[string] = @[]
-    var ownFile: SeismicFile
-    var openedOwn = false
     var ruleFile: SeismicFile ## the keys the rules are matched on (`rulesNeedJoin`)
     var openedRules = false
     try:
@@ -791,7 +797,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
       var edits: FileEdits
       var signature = SignatureFacts()
       let pair = controllerOf(item, scanned)
-      let at = passed(openFiles, item.source)
+      let at = held[i]
       if at >= 0:
         file = openFiles[at].file
         edits = openFiles[at].edits
@@ -822,7 +828,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
           notes.add BatchRulesOnOwnStations
         itemLines.add notes
         if file != nil and file[].isOpen and rulesNeedJoin(writing, signature):
-          ruleFile = openOwnKeys(file[], item.source)
+          ruleFile = openRuleKeys(file[], item.source)
           openedRules = true
           joinForRules(ctx, addr ruleFile, item.source, writing)
       let ruleKeys = if openedRules: addr ruleFile else: nil
@@ -831,15 +837,10 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
       if patternOn(writing):
         if file == nil or not file[].isOpen:
           raise newException(ValueError, "The source file is not open.")
-        if not signature.isSignature and not writing.options.writeSessionPositions and
-            positionsJoined(file[]):
-          ownFile = openOwnKeys(file[], item.source)
-          openedOwn = true
-          if ownFile.len != file[].len:
-            raise newException(ValueError, "The file's own positions could not be read.")
-        let own = if openedOwn: addr ownFile else: nil
-        dest = renderedLeaf(writing, plans[i], file[], item.source, signature, edits, own,
-          ruleKeys)
+        let ownPositions = not signature.isSignature and
+          not writing.options.writeSessionPositions and positionsJoined(file[])
+        dest = renderedLeaf(writing, plans[i], file[], item.source, signature, edits,
+          ownPositions, ruleKeys)
         let key = destKey(dest)
         if taken.hasKey(key):
           raise newException(ValueError, dest.extractFilename &
@@ -892,7 +893,6 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
         for x in outSink.result.lines: lines.add x
       note(sink, item.relative, dest, boFailed, 0, 0, lines, why)
     finally:
-      if openedOwn: ownFile.close()
       if openedRules: ruleFile.close()
       s = nil
       clearCycleRoots()

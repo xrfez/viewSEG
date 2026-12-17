@@ -41,8 +41,9 @@
 ## stored. SEG-D's template writer keeps each record whole and in input
 ## order, so a sort that would cross records, or a killed trace left out, is
 ## written from the trace keys instead, and the result says so. With the
-## tick on, that path writes the file's own header positions, not the
-## session's. Display-only gain is never applied.
+## tick on, that path reads the original positions from the held input's
+## headers. Text templates use those same positions. Display-only gain is
+## never applied.
 ##
 ## An open vibrator signature file written as SEG-D, with no option that
 ## changes samples or which traces are written, is written by the library's
@@ -531,21 +532,6 @@ func withOwnGeometry(session, own: TraceKeys): TraceKeys =
   result.rcvIndex = own.rcvIndex
   result.component = own.component
 
-proc openHeaderKeys(file: SeismicFile; source: string): SeismicFile =
-  ## The file's own header keys. A file in memory is copied; its path is not
-  ## opened. A disk file is read through `fs` first.
-  let opts = OpenOptions(vendors: currentVendors())
-  if file.inMemory:
-    let n = file.mappedSize
-    if n < 0 or n > int64(high(int)):
-      raise newException(ValueError, "The file is too large to read its own positions.")
-    var bytes = file.copyBytes(0, int(n))
-    result = openSeismicBytes(bytes, source, keys = false, opts = opts)
-  else:
-    fs.refuseDbFile(source)
-    fs.mappedRead(source)
-    result = openSeismic(source, keys = false, opts = opts)
-
 proc kindOf(format: OutputFormat): SeismicKind =
   if format == ofSegy: skSegy else: skSegd
 
@@ -775,22 +761,11 @@ func escapedText(s: string): string =
     if c in {' ' .. '~'}: result.add c
     else: result.add "\\x" & toHex(ord(c), 2)
 
-proc inputSourcePoint(file: SeismicFile; trace: int): float64 =
-  # Conversions to SEG-Y use SEG-D or SEG-2 input. Decode the original point
-  # from the held headers, even if the path now names a different file.
+proc sourcePointDiffers(file: SeismicFile; trace: int; point: float64): bool =
   if not file.inMemory: fs.mappedRead(file.path, headers = true)
-  if file.kind == skSeg2:
-    result = traceKeys(file.index.seg2, file.seg2Trace(trace)).srcPoint
-  else:
-    let entry = file.traceEntry(trace)
-    template record: untyped = file.index.segdRecords[entry.record]
-    # A Rev 3 trace can name its own source in the blocks after extension #1.
-    # The decoder already knows when to use the record's source headers instead.
-    let headerBytes = int(entry.headerBytes)
-    let extensionsAt = min(headerBytes, SegdTraceHeaderSize + SegdBlockSize)
-    let extensions = file.copyBytes(entry.offset + int64(extensionsAt), headerBytes - extensionsAt)
-    let header = SegdTrace(layout: record.layout, channelSet: -1, extensions: extensions)
-    result = traceKeys(record, header).srcPoint
+  var raw: array[1, TraceKeys]
+  file.headerKeysInto([trace], raw)
+  result = point != raw[0].srcPoint
 
 proc segyKeysPositionsStored(file: SeismicFile; edits: FileEdits; opts: OutputOptions): bool =
   # The standard keys writer stores source point, but has no slot for the other
@@ -801,7 +776,7 @@ proc segyKeysPositionsStored(file: SeismicFile; edits: FileEdits; opts: OutputOp
       let cmp = opts.revision != orSegy0
       if surveyPositionsStored(pwKeys, k, groups, cmp) or
           (jgSourceStation in groups and abs(k.srcPoint) < Inf and
-          k.srcPoint != inputSourcePoint(file, t)):
+          sourcePointDiffers(file, t, k.srcPoint)):
         return true
   result = false
 
@@ -866,9 +841,6 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
   var claimed = false
   var part = ""
   var lines: seq[string] = @[]
-  var headerKeys: SeismicFile
-  var openedHeader = false
-  var ownForText = false ## `headerKeys` was opened for the template's values
   try:
     {.cast(gcsafe).}:
       var opens = openPaths
@@ -1198,11 +1170,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         lines.add HeaderNotCarried
       let positions = sessionPositions(file[])
       let carryPositions = like and opts.writeSessionPositions and positions.any
-      if like and not opts.writeSessionPositions and positions.any:
-        lines.add PositionsNotWritten
-      if not like and not opts.writeSessionPositions and positions.any:
-        headerKeys = openHeaderKeys(file[], source)
-        openedHeader = true
+      let ownPositions = not opts.writeSessionPositions and positions.any
+      if like and ownPositions: lines.add PositionsNotWritten
       var samples = newSeq[float32]()
       var plans: TracePlans # one compiled filter per interval, not per trace
       var correlatedOver: seq[HeaderOverride] = @[]
@@ -1236,13 +1205,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         var wanted: set[NamePartKind] = {}
         for line in t.lines:
           if "{sensorSerial" in line: wanted.incl npSensorSerial
-        if like and not opts.writeSessionPositions and positions.any and not openedHeader:
-          # The headers keep the file's own positions: so do the values.
-          headerKeys = openHeaderKeys(file[], source)
-          ownForText = true
         var values = textValuesOf(file[], source, signature, edits, opts.dropKilled,
-          nowUs(), if openedHeader or ownForText: addr headerKeys else: nil, wanted,
-          currentVendors(), vendorFieldsOf(t))
+          nowUs(), ownPositions, wanted, currentVendors(), vendorFieldsOf(t))
         values.edits = provenance.edits
         values.reference = provenance.reference
         let why = renderProblem(t, values)
@@ -1458,9 +1422,9 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
               w.writeTrace(file[], t, samples)
           else:
             var keys = file[].traceKeys(t)
-            if openedHeader:
+            if ownPositions:
               var own: array[1, TraceKeys]
-              headerKeys.traceKeysInto([t], own)
+              file[].headerKeysInto([t], own)
               keys = withOwnGeometry(keys, own[0])
             let channel = if keys.status == tsAuxiliary: sctOther else: sctSeismic
             if correlating:
@@ -1594,7 +1558,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           if batch.len > 0: flush(batch)
         if stopAsked(ctx): abort(sink, dest, part, claimed, "Cancelled.", true)
         let log = w.close()
-        if openedHeader:
+        if not like and ownPositions:
           lines.add OwnPositionsWritten
         elif opts.writeSessionPositions and positions.any:
           var gaps: GapCounts
@@ -1673,10 +1637,9 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     raise
   except CatchableError as e:
     if sink != nil and sink.result.reason.len == 0:
-      abort(sink, dest, part, claimed, e.msg, false)
+      let why = if e of SegTruncatedError: readProblem(e) & "." else: e.msg
+      abort(sink, dest, part, claimed, why, false)
     raise
-  finally:
-    if openedHeader or ownForText: headerKeys.close()
 
 proc outputWork*(file: ptr SeismicFile; source, dest: string; opts: OutputOptions;
     edits: FileEdits; openPaths: seq[string]; sink: ptr OutputSinkObj;

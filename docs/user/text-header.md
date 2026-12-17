@@ -116,6 +116,8 @@ with no single value is a problem.
 | `{vendor:NAME}` | a vendor field by name; lowest-highest when a number differs |
 
 Record and geometry tokens share values with [name patterns](output-file-names.md).
+With **Keep the file's own positions** on, geometry tokens use the original headers of
+the input held open for the write.
 
 `{vendor:NAME}` writes a field of a vendor header map (see Vendor header maps) over the traces
 that go into the file. `NAME` is the name a display line lists for the field: the bare name
