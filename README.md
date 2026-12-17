@@ -102,7 +102,8 @@ and job counts. Reopening restores the survey from that database.
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
 for locating moved data folders across Linux and Windows, merging or replacing surveys,
 updating changed originals, importing a missing survey again, and maintaining the database.
-On startup, named files open after the project's survey check and any restore attempt.
+On startup, named files wait for the project's database and survey checks, including any
+question about reusing its database.
 
 **Personal settings.** [Files and Map choices](docs/user/QUICKSTART.md#what-viewseg-remembers)
 and saved [Seismic display choices](docs/plot-window.md) override site defaults even when

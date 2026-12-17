@@ -2631,6 +2631,8 @@ proc followRules(state: var AppState; docChanged: bool) =
 proc listsEditProblem(state: AppState): string =
   if state.importRunning:
     result = "a records database import is running"
+  elif state.dbFind.waits(state.project.dir):
+    result = "the project is waiting for its records database"
   elif state.lists.opening or (not state.inProject and state.project.job != NoJob):
     result = StillOpeningWords
 
@@ -7070,7 +7072,8 @@ proc apply*(state: var AppState; cmd: Command) =
 
 proc applyReady(state: var AppState) =
   # Applies commands queued during project open when they can run.
-  for cmd in state.projectGap.takeReady(state.surveyBusy): state.apply cmd
+  let waiting = state.surveyBusy or state.dbFind.waits(state.project.dir)
+  for cmd in state.projectGap.takeReady(waiting): state.apply cmd
 
 proc answerLeave*(state: var AppState; goOn: bool) =
   ## Answers the question of `leaveAsking`: with `goOn` the project change is

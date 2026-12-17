@@ -30,6 +30,7 @@
 ## Without rechecking the premise on Yes, a restored folder lost its database.
 ## Without excluding the destination's key, an interrupted take offered its own database.
 ## With an unchecked directory walk, a file in place of the source directory was renamed.
+## Without the list-edit refusal during the question, a kept trace rule was accepted and lost.
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -38,7 +39,8 @@ import viewSEG/core/records/[projectdbfiles, travelnames]
 from viewSEG/core/flows/files import surveyBusy
 from viewSEG/core/store/db import close, open, dmReadWrite
 from viewSEG/core/records/schema import Migrations, RecordsAppId
-from viewSEG/remote/tools import Frontend, stateReport
+from viewSEG/core/tracerules import len
+from viewSEG/remote/tools import Frontend, runCommand, stateReport
 import utils/[fixtures, records, waiting]
 
 proc start(config: string): AppState =
@@ -118,6 +120,15 @@ proc main*() =
       let part = st.projectPart
       doAssert part["recordsQuestion"].getStr == words, $part
       doAssert part["survey"]["notice"].getStr == "", "the survey notice while asking"
+      st.agentLevel = alKeep
+      var applied = false
+      let request = """{"kind":"trace rule","ruleLine":1001,"rulePoint":101,"ruleIndex":1,
+        "ruleComponent":12,"ruleKind":"killed","ruleOn":true,"ruleFrom":1772323230}"""
+      let reply = parseJson(st.runCommand(Frontend(), request, applied))
+      let result = parseJson(reply["content"][0]["text"].getStr)
+      doAssert applied and result["ignored"].getBool, "a trace rule was accepted while asking"
+      doAssert "the project is waiting for its records database" in $result["messages"], $result
+      doAssert st.traceRules.len == 0 and st.project.doc.traceRules.len == 0
       st.answer(yes = false)
       doAssert st.recordsFile == dbOf(config, renamed), st.recordsFile
       doAssert not st.project.surveyHeld, "no took the old database"

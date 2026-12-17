@@ -34,7 +34,8 @@ question says how many). Use it here renames that database's folder to the new k
 project's survey and records come back; New empty database starts an empty one, as before,
 leaves the kept one where it is, and the question is asked again at the next open while the
 new database holds no records. While the question waits no records database is open (the
-project is open, and nothing waits on a job); leaving the project drops it. Before a take,
+project is open, and nothing waits on a job). The project refuses station move and trace
+rule edits while it waits for its database. Leaving the project drops the question. Before a take,
 viewSEG checks the offered database again and confirms that its recorded folder is still
 gone. If the take is refused, Messages gives the reason and the project opens its own
 database as usual. An archived database or other extra file in the destination folder
@@ -209,7 +210,8 @@ opens once with a notice showing the file count and the import date in UTC when 
 systems, options and units, each original for the kinds of record it still gave (a combined
 file whose relations a later file replaced gives its points alone). A project without an id
 has no records database and so holds no survey: it shows no notice, and `import survey
-again` is refused for it. It tries each recorded project-relative path first, then the
+again` is refused for it. Import again requires a writable records database. It tries
+each recorded project-relative path first, then the
 last absolute path. If any cannot be opened, the window lists them and nothing is imported.
 Restore access and click **Import again** to retry. Generated O records are rebuilt from X
 and do not count as originals. You can also bring the survey with **Database > Import**.
@@ -980,7 +982,8 @@ Files supplied on the command line or dropped at startup wait for the project th
 So does what is asked, in the window or by an agent, while that project is being opened: a
 seismic, survey or shot log file to open or list, and every underlay action (an underlay
 added then is kept in that project).
-Startup arguments and drops open once the database check and any survey restore attempt finish.
+Startup arguments and drops open once the database question, if asked, is answered and
+the database check and any survey restore attempt finish.
 The default project never joins Recent projects and reopening the last project skips it.
 **Close project** in the default project changes nothing and says in Messages that it stays open.
 

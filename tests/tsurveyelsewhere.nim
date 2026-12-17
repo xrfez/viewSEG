@@ -14,6 +14,8 @@
 ## refusal names `import survey again`, not "join geometry". Seen to fail: with the id check
 ## left out, the notice was shown; with the database check left out of the Import again arm,
 ## the line named "join geometry".
+## A store that failed to open still has an ID. With no check that the store is writable,
+## Import again was admitted for that store and only failed on its job.
 import std/[assertions, importutils, json, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[agentlevels, crsdef, jobs, join, project, projectnif, state]
@@ -21,6 +23,7 @@ import viewSEG/core/app/[surveyrequest, surveystate]
 from viewSEG/core/survey import SurveyContent
 from viewSEG/core/appstate import AppState
 from viewSEG/core/records/storeprotocol import RequestId
+from viewSEG/core/records/travelnames import localDir, projectKey, canonicalFolder, WorkingName
 from viewSEG/core/flows/files import surveyBusy
 from viewSEG/remote/tools import Frontend, runCommand, stateReport
 import utils/[fixtures, waiting]
@@ -167,6 +170,28 @@ proc main*() =
       let line = none.ignoredLine
       doAssert line == "Ignored \"import survey again\": the project's records database is " &
         "unavailable.", line
+
+    block failedDatabase:
+      let cfg = fx.dir / "broken config"
+      let broken = fx.dir / "Broken"
+      createDir(broken)
+      let missing = ProjectDoc(id: doc.id, name: "Broken", unheld: @[
+        SurveyEntry(kind: jkSps, original: ProjectPath(absolute: s))])
+      writeFile(documentOf(broken), projectDocument(missing))
+      let store = localDir(cfg, projectKey(doc.id, canonicalFolder(broken))) / WorkingName
+      createDir(store.parentDir)
+      writeFile(store, "invalid records database")
+      var failed = initAppState()
+      failed.rememberFilesIn(cfg)
+      defer: failed.shutdown()
+      failed.agentLevel = alKeep
+      failed.apply Command(kind: ckOpenProject, projectPath: broken)
+      doAssert failed.settle(failed.inProject and failed.recordsStatus.state == ssUnavailable and
+        not failed.surveyBusy and failed.jobs.active.len == 0)
+      doAssert failed.report["notice"].getStr.len > 0
+      failed.again(ignored = true)
+      doAssert failed.ignoredLine ==
+        "Ignored \"import survey again\": the project's records database is unavailable."
 
 when isMainModule:
   main()

@@ -30,6 +30,8 @@
 ## A start with kept settings opens the default project, made in the settings folder, and the
 ## command line's file in it. Seen to fail: with the start browsing the command line's file
 ## and opening no project, "the start did not open the default project".
+## Without the database question in the startup gate, a command-line file opened while the
+## project still waited for an answer.
 ##
 ## When startup paths went through the ordinary file listing, the default project opened first.
 ## With a refused agent open returning before any job, the new copy had no project.
@@ -63,7 +65,7 @@
 ## Needs a display for the steps after SDL video: run under
 ## `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[monotimes, options, os, strutils, times]
+import std/[assertions, monotimes, options, os, strutils, times]
 when defined(posix):
   import std/posix
 when defined(linux):
@@ -71,10 +73,10 @@ when defined(linux):
 import sdl3_nim
 import utils/[faultyfs, waiting]
 import viewSEG
-import viewSEG/core/[filesystem, persist, projectnif, settingsnif, state]
+import viewSEG/core/[filesystem, jobs, persist, projectnif, settingsnif, state]
 from viewSEG/core/geometry import vec2
 from viewSEG/core/log import sevWarning
-import viewSEG/core/app/[defaultproject, relaunch]
+import viewSEG/core/app/[dbfind, defaultproject, relaunch]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
 import viewSEG/ui/imgui/startup
@@ -261,6 +263,31 @@ proc main*() =
         "the start did not open the default project: " & project
       doAssert shown, "the command line's file was not opened in the default project"
       doAssert fileExists(config / DefaultProjectName / "project.nif")
+
+    block startupWaitsForDatabaseAnswer:
+      let config = tmp / "database-start"
+      let old = tmp / "Database original"
+      let moved = tmp / "Database moved"
+      let field = tmp / "Database data"
+      createDir(field)
+      var st = initAppState()
+      st.rememberFilesIn(config)
+      st.apply Command(kind: ckNewProject, projectPath: old, dataFolders: @[field])
+      doAssert st.settle(st.inProject and st.recordsStatus.state == ssReady and
+        st.jobs.active.len == 0), "the original project did not open"
+      discard st.shutdown()
+      moveDir(old, moved)
+      st = initAppState()
+      defer: discard st.shutdown()
+      st.rememberFilesIn(config)
+      st.keepDefaultProjectIn(config)
+      st.openStartupProject(some(moved), coWindow, @[record])
+      doAssert st.settle(st.dbFind.asking and st.jobs.active.len == 0),
+        "startup did not reach the database question"
+      doAssert st.sessions.len == 0, "a command-line file opened before the database answer"
+      st.answerDbFind(yes = true)
+      doAssert st.settle(not st.dbFind.waits(moved) and st.sessions.len == 1 and
+        st.sessions[0].path == record), "the command-line file was not opened after the answer"
 
     block refusedStartProject:
       let config = tmp / "refused-start"

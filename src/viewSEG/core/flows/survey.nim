@@ -1238,7 +1238,7 @@ proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
   ## Stations they omit stay in the held survey and are counted. Ignored, with its line in the log,
   ## while a job-count commit runs, with no project, or no original changed.
   ## `ckImportAgain` merges all listed originals when no survey is held; ignored, by its own
-  ## name, for a project without an id and when the records database is unavailable.
+  ## name, for a project without an id or a writable records database.
   if state.busyJobCounts(cmd): return
   template p: untyped = state.project
   if not state.inProject: state.ignore(cmd, "no project is open")
@@ -1247,7 +1247,7 @@ proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
       state.ignore(cmd, "this project has no id, so it has no records database to import into")
     elif state.surveyNotice.len == 0:
       state.ignore(cmd, "the project has no missing survey to import")
-    elif state.projectSurveyAccess.isNone:
+    elif state.recordsState != ssReady or state.projectSurveyAccess.isNone:
       state.ignore(cmd, "the project's records database is unavailable")
     else:
       let request = Command(kind: ckJoin, origin: cmd.origin, joinOptions: p.doc.options,
