@@ -8,6 +8,7 @@
 ## the page. Clearing receivers alone left the source. Without dropping a staging
 ## table left by a merge that raised, the next merge in that transaction failed.
 ## Removing stale codes of every file, this one's too, lost a.r's own points.
+## A held file's page in key order put a.r's record 4 before its record 2.
 ## The conflict example printed Nim's text of the positions ("some(40.0)", "none(float64)")
 ## and the station's keys, not the line and point as read.
 
@@ -235,6 +236,12 @@ proc main*() =
   doAssert rows[3].file == b and rows[3].key.line == rows[0].key.line and
     rows[3].point.lineName == "1001.0", "1001.0 did not join 1001"
   doAssert db.surveyPointPage(spSource, 10).len == 1, "the source kind changed on receiver merge"
+  # a.r keeps 1001/2002 (its record 2) and 1001/2001 index 2 (its record 4): its page is in
+  # its own order, not the key order (record 4 first), and a page starts after the record named
+  doAssert db.filePointPage(spReceiver, a, 10).mapIt(it.point.n) == @[2, 4],
+    "a held file's page is not in the file's order"
+  doAssert db.filePointPage(spReceiver, a, 10, after = 2).mapIt(it.point.n) == @[4]
+  doAssert db.filePointPage(spReceiver, b, 1).mapIt(it.point.n) == @[1]
 
   let page = db.surveyPointPage(spReceiver, 2)
   doAssert page == rows[0..1] and

@@ -1763,7 +1763,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   The tables `preplot_receiver` and `preplot_source` hold SPS point records keyed by
   canonical line, canonical point, index and code. Each record keeps the input
   station fields, coordinates and ordinal and links to `survey_file`. At import those
-  fields come from the parser. At restore the worker places them in the project system.
+  fields come from the parser. At restore the worker places them in the project system:
+  it reads each held file's points a page at a time in the file's order (an index on
+  `(file, n)`) and builds its layer as it reads, so a restore holds one page of points, not
+  the survey's.
   The schema also provides `survey_header` and `survey_part`. The packed store
   (`core/records/surveyparts`) stages X and O relations and SEG P1 records in parts of at most
   65,536 records. Each part has an XXH64 of its kind, record count and payload. A read

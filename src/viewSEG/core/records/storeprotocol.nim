@@ -19,7 +19,7 @@ import ../store/db
 import ../[edits, stationmoves, tracerules, treatas]
 import ./[foldread, jobcountread, jobcountwrite, jobqueries, queries, surveyparts]
 
-from surveypoints import SurveyPointKind, SurveyPointKey, HeldSurveyPoint
+from surveypoints import SurveyPointKind, HeldSurveyPoint
 
 type
   StoreId* = distinct int32
@@ -201,21 +201,21 @@ type
     rqStageSurveyPart ## Stages one packed part of an incoming file (bulk).
     rqSurveyPartPage ## Reads one packed part of a held file (bulk).
     rqHeldSurveyFiles ## Lists held survey files and their headers (bulk).
-    rqSurveyPointPage ## Reads one page of held points (bulk).
+    rqSurveyPointPage ## Reads one page of a held file's points, in the file's order (bulk).
     rqDropSurveyDraft ## Discards a staged file (bulk).
 
   Request* = object
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
     store*: StoreId
     kind*: RequestKind
-    path*: string                       ## `rqOpen`; `rqListsRead`: a file to read, else the open store
-    storeKind*: StoreKind               ## `rqOpen`
-    mode*: DatabaseMode                 ## `rqOpen`
-    stamp*: OpenStamp                   ## `rqOpen` of a project's database: what is recorded of the project
-    items*: seq[LookupItem]             ## `rqLookup`
+    path*: string                     ## `rqOpen`; `rqListsRead`: a file to read, else the open store
+    storeKind*: StoreKind             ## `rqOpen`
+    mode*: DatabaseMode               ## `rqOpen`
+    stamp*: OpenStamp                 ## `rqOpen` of a project's database: what is recorded of the project
+    items*: seq[LookupItem]           ## `rqLookup`
     ids*: seq[ContentId]
       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare; `rqCompact`: the plan
-    ops*: seq[WriteOp]                  ## `rqWrite`
+    ops*: seq[WriteOp]                ## `rqWrite`
     whole*: bool
       ## `rqWrite`: all or none: an edits write another program came first to (`ewConflict`)
       ## or whose content is gone (`ewGone`) rolls every write of the request back
@@ -237,12 +237,14 @@ type
     dropClose*: bool ## `rqClose`: give up a close still held; the connection stays
 
     surveyDraft*: SurveyFileDraft ## `rqBeginSurveyFile`.
-    surveyFile*: int64 ## `rqStageSurveyPart`, `rqSurveyPartPage`, `rqDropSurveyDraft`.
+    surveyFile*: int64
+      ## `rqStageSurveyPart`, `rqSurveyPartPage`, `rqSurveyPointPage`, `rqDropSurveyDraft`.
     partNumber*: Natural ## `rqStageSurveyPart`: ordinal of the incoming part.
     surveyPart*: SurveyPart ## `rqStageSurveyPart`: the packed records of one part.
     afterPart*: int64 ## `rqSurveyPartPage`: ordinal before the first part to take.
     surveyPointKind*: SurveyPointKind ## Point kind for `rqSurveyPointPage`.
-    afterPoint*: Option[SurveyPointKey] ## Cursor for `rqSurveyPointPage`.
+    afterRecord*: int64 = -1
+      ## `rqSurveyPointPage`: the file's record (`n`) before the first point to take.
 
   Compacted* = object
     ## What a removal of old records did. The file is not rebuilt: it keeps its size and a

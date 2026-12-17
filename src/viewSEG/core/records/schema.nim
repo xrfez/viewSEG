@@ -432,6 +432,9 @@ CREATE TABLE preplot_source(
   file INTEGER NOT NULL REFERENCES survey_file(id),
   PRIMARY KEY(line_key, point_key, idx, code)
 ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX preplot_receiver_file ON preplot_receiver(file, n);
+CREATE INDEX preplot_source_file ON preplot_source(file, n);
 """]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once

@@ -150,6 +150,16 @@ proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;
   db.mergeSurveyPoints(kind, file, points, report)
   result = report.conflicts
 
+proc heldPoint(st: Statement): HeldSurveyPoint =
+  ## The row `st` stands on, read as `PointColumns` lists them.
+  let key = SurveyPointKey(line: st.columnText(0), point: st.columnText(1),
+    idx: int(st.columnInt(2)), code: st.columnText(3))
+  let point = SurveyPoint(idx: key.idx, code: key.code, n: int(st.columnInt(4)),
+    lineName: st.columnText(5), pointName: st.columnText(6), line: st.readReal(7),
+    point: st.readReal(8), easting: st.readReal(9), northing: st.readReal(10),
+    elevation: st.readReal(11))
+  HeldSurveyPoint(key: key, point: point, file: st.columnInt(12))
+
 proc surveyPointPage*(db: Database; kind: SurveyPointKind; limit: Positive;
     after = none(SurveyPointKey)): seq[HeldSurveyPoint] =
   ## Reads up to `limit` points in primary-key order, strictly after `after` if given.
@@ -159,14 +169,19 @@ proc surveyPointPage*(db: Database; kind: SurveyPointKind; limit: Positive;
   if after.isSome: st.bindKey(after.get)
   st.bindInt(5, limit)
   result = @[]
-  while st.step():
-    let key = SurveyPointKey(line: st.columnText(0), point: st.columnText(1),
-      idx: int(st.columnInt(2)), code: st.columnText(3))
-    let point = SurveyPoint(idx: key.idx, code: key.code, n: int(st.columnInt(4)),
-      lineName: st.columnText(5), pointName: st.columnText(6), line: st.readReal(7),
-      point: st.readReal(8), easting: st.readReal(9), northing: st.readReal(10),
-      elevation: st.readReal(11))
-    result.add HeldSurveyPoint(key: key, point: point, file: st.columnInt(12))
+  while st.step(): result.add st.heldPoint()
+
+proc filePointPage*(db: Database; kind: SurveyPointKind; file: int64; limit: Positive;
+    after = -1'i64): seq[HeldSurveyPoint] =
+  ## Reads up to `limit` points that held file `file` supplies, in the file's order (`n`),
+  ## after its record `after` (-1: from the first).
+  let st = db.prepare("SELECT " & PointColumns & " FROM " & PointTables[kind] &
+    " WHERE file=?1 AND n>?2 ORDER BY n LIMIT ?3")
+  st.bindInt(1, file)
+  st.bindInt(2, after)
+  st.bindInt(3, limit)
+  result = @[]
+  while st.step(): result.add st.heldPoint()
 
 proc clearSurveyPoints*(db: Database) =
   ## Clears both kinds in the caller's transaction.

@@ -148,7 +148,7 @@ const
   UserCountRead = "the user's own database holds no job counts: they belong to a project"
   UserLists = "the user's own database does not hold station moves or trace rules"
 
-from surveypoints import surveyPointPage
+from surveypoints import filePointPage
 
 type
   Waiter = object
@@ -926,7 +926,8 @@ proc surveyPartTurn(w: Worker; q: var Queued) =
       of rqHeldSurveyFiles:
         ans.surveyFiles = db.heldSurveyFiles()
       of rqSurveyPointPage:
-        ans.surveyPoints = db.surveyPointPage(q.req.surveyPointKind, PartRecords, q.req.afterPoint)
+        ans.surveyPoints = db.filePointPage(q.req.surveyPointKind, q.req.surveyFile, PartRecords,
+          q.req.afterRecord)
       of rqDropSurveyDraft:
         db.dropSurveyDraft(q.req.surveyFile)
       else:

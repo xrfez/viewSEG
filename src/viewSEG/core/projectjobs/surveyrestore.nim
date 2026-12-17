@@ -1,7 +1,7 @@
 ## Restores the survey and map layers from the records database, and plans
 ## joins for newly opened files against the restored geometry.
 
-import std/[algorithm, json, jsonutils, math, monotimes, options, strutils, tables, times]
+import std/[json, jsonutils, math, monotimes, options, strutils, times]
 import parseSEG
 from ../coordreport import buildFlaggedStationTable, discardFlaggedInput
 from ../numbertext import toFloatGuarded
@@ -39,17 +39,18 @@ func p1Number(lineName: string): float64 =
     try: result = toFloatGuarded(lineName.strip)
     except ValueError: discard
 
-proc heldPoints(access: RecordsAccess; kind: SurveyPointKind; ctx: JobContext):
-    Table[int64, seq[SurveyPoint]] =
-  var after = none(SurveyPointKey)
-  result = initTable[int64, seq[SurveyPoint]]()
+iterator heldPoints(access: RecordsAccess; kind: SurveyPointKind; id: int64;
+    ctx: JobContext): seq[HeldSurveyPoint] =
+  ## Yields the points of held file `id` page by page, in the file's order: one file's
+  ## page is all a restore keeps of them at once.
+  var after = -1'i64
   while true:
     ctx.checkCancelled()
-    var page = access.surveyAnswer(Request(kind: rqSurveyPointPage, surveyPointKind: kind,
-      afterPoint: after)).surveyPoints
+    let page = access.surveyAnswer(Request(kind: rqSurveyPointPage, surveyPointKind: kind,
+      surveyFile: id, afterRecord: after)).surveyPoints
     if page.len == 0: break
-    after = some(page[^1].key)
-    for row in page.mitems: result.mgetOrPut(row.file, @[]).add move row.point
+    after = page[^1].point.n
+    yield page
 
 func pointOf(p: SurveyPoint; kind: SurveyPointKind): SpsPoint =
   SpsPoint(kind: if kind == spReceiver: pkReceiver else: pkSource, index: p.idx,
@@ -75,8 +76,6 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
   let began = getMonoTime()
   result = ProjectNews(dir: dir, kind: pnSurvey)
   let files = access.surveyAnswer(Request(kind: rqHeldSurveyFiles)).surveyFiles
-  var points: array[SurveyPointKind, Table[int64, seq[SurveyPoint]]]
-  for role in SurveyPointKind: points[role] = access.heldPoints(role, ctx)
   let opts = doc.options
   var g = new SurveyGeometry
   g[] = initSurveyGeometry()
@@ -130,22 +129,17 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
         refusePlacement(path, e)
         continue
     for role in SurveyPointKind:
-      var records: seq[SurveyPoint] = @[]
-      if points[role].pop(held.id, records):
-        records.sort(proc (a, b: SurveyPoint): int = cmp(a.n, b.n))
-        for start in countup(0, records.high, PartRecords):
-          ctx.checkCancelled()
-          let stop = min(start + PartRecords, records.len)
-          sps.points = newSeqOfCap[SpsPoint](stop - start)
-          for i in start ..< stop: sps.points.add pointOf(records[i], role)
-          placing.place(sps)
-          g[].addSps(sps)
-          if layers:
-            for q in sps.points:
-              let r = if role == spReceiver: prReceiver else: prSource
-              builder.addPoint(r, builder.lineOf(q.lineName, q.line), q.point,
-                pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
-        sps.points.setLen 0
+      for page in access.heldPoints(role, held.id, ctx):
+        sps.points = newSeqOfCap[SpsPoint](page.len)
+        for row in page: sps.points.add pointOf(row.point, role)
+        placing.place(sps)
+        g[].addSps(sps)
+        if layers:
+          for q in sps.points:
+            let r = if role == spReceiver: prReceiver else: prSource
+            builder.addPoint(r, builder.lineOf(q.lineName, q.line), q.point,
+              pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
+      sps.points.setLen 0
     var p1: PLogicalFile
     var pf = P1File(name: draft.name)
     for part in access.heldParts(held.id, ctx):

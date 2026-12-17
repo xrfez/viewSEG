@@ -84,9 +84,12 @@ proc start(config: string): AppState =
   result.rememberFilesIn(config)
 
 proc showFile(st: var AppState; path: string) =
+  ## Shows `path` and waits for its match to the project's survey: an import is refused
+  ## while survey work runs.
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
   doAssert st.settle(st.sessions.anyIt(it.path == path) and st.panel(MainPanel).laidOut and
-    st.decided(path) and not st.remembering(path).looking), "not shown: " & path
+    st.decided(path) and not st.remembering(path).looking and not st.surveyBusy),
+    "not shown: " & path
 
 proc kill(st: var AppState; trace: int) =
   st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
