@@ -31,6 +31,8 @@
 ## row"; with the row's path not compared to `recPath`, "the shown file's facts kept another
 ## row"; with `ownKeys` not asked, "the facts of joined keys gave the row its kind".
 ## Without `kindFromOpen` in `takeKinds`, "the row listed after the read has no kind".
+## Copying a known late probe's order to the row or cache in `takeKinds` failed the
+## corresponding order check with a forced kind.
 
 import std/[assertions, importutils, options, os, sequtils, strutils, times]
 import parseSEG
@@ -277,11 +279,18 @@ proc main*() =
       doAssert st.kindOf(cont) == some(rkShotGather), "the shown file's facts kept another row"
       st.files.entries[c] = before
       st.kindCache.remember(had.get, st.vendorGen, st.files)
-      # a kind the user chose is shown over both
+      # A forced kind leaves the order from the open intact.
+      let openOrder = st.recordingFacts.order
+      let probeOrder = TraceOrder(grouping: tgNone, subSort: tsByStation)
+      doAssert probeOrder != openOrder
       st.apply Command(kind: ckTreatAs, treatPath: sliced, treatKind: "shot")
       st.late KindAnswer(path: path, size: info.size, modified: info.lastWriteTime,
-        state: ksKnown, kind: rkReceiverContinuous)
+        state: ksKnown, kind: rkReceiverContinuous, order: probeOrder)
       doAssert st.kindOf(sliced) == some(rkShotGather), "the kind the user chose did not win"
+      doAssert st.orderOf(sliced) == openOrder, "the known probe changed the row's order"
+      let after = st.kindCache.cachedKind(e, st.vendorGen)
+      doAssert after.isSome and after.get.order == openOrder,
+        "the known probe changed the cached order"
       st.apply Command(kind: ckTreatAs, treatPath: sliced, treatKind: "automatic")
       doAssert st.kindOf(sliced) == some(rkReceiverSliced)
 
