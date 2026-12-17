@@ -998,6 +998,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `vibrator weights` | keep | yes |
 | `station move` | keep | yes |
 | `trace rule` | keep | yes |
+| `trace rules action` | never | no |
 | `sensor` | keep | yes |
 | `own position` | look | yes |
 | `receiver gather` | change | yes |
