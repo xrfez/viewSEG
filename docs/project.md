@@ -695,9 +695,11 @@ Click a column header to sort by it, or click it again to reverse the order.
 
 The project keeps the last 32 undo steps in memory across trace rules, station moves and plot
 roles. A changed rule edit is one step, including an edit made through the agent's
-`trace rule` command. Rule steps restore the rules in effect and the rules kept by the project
-as they were at that step. Session-only rules stay session-only after undo or redo. The file's
-trace-edit history is separate. Leaving, opening or making a project clears the history,
+`trace rule` command. The Trace rules window command treats removing a selection or setting
+it on or off as one step. Its Undo rules and Redo rules actions move the newest rule step
+in their direction and leave station moves and plot roles in place. Rule steps restore the rules in effect and the rules kept by the
+project as they were at that step. Session-only rules stay session-only after undo or redo.
+The file's trace-edit history is separate. Leaving, opening or making a project clears the history,
 including when the same project is reopened. Closing the Trace rules window or reopening a
 seismic file preserves it. Importing a replacement records database clears the rule history and
 discards session-only rules. A failed open or a failed import that leaves the rules unchanged

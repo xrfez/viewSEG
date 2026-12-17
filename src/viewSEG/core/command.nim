@@ -114,6 +114,13 @@ type
     siaKeep = "keep"     ## leave them in the table
     siaCancel = "cancel" ## import nothing
 
+  TraceRulesAction* = enum ## The operations of the Trace rules window.
+    traRemove              ## Remove the selected entries.
+    traSetOn               ## Switch the selected entries on.
+    traSetOff              ## Switch the selected entries off.
+    traUndo                ## Restore the previous rule lists.
+    traRedo                ## Restore the rule lists of the last undone rule edit.
+
   CommandKind* = enum
     ckOpen = "open"                      ## open files (one interactive job each) and keep them open
     ckBrowse = "browse"                  ## list files and folders in the file list
@@ -334,6 +341,9 @@ type
       ## say that a receiver's component is reversed, killed, excluded from the plot's
       ## filters or filtered from a record on, or take such a rule away; kept in the project,
       ## never written into a seismic file
+    ckTraceRulesAction = "trace rules action"
+      ## Change a group of selected trace rules, or undo or redo the newest rule step.
+      ## The Trace rules window supplies the revision it is showing.
     ckSensor = "sensor"
       ## type the sensitivity of the sensor of one component (as wired, in the unit it was
       ## typed in), or take that row away; kept in the project, for the amplitude readout in
@@ -832,6 +842,10 @@ type
       ruleForget*: bool
         ## ckTraceRule: take away the entry of this station, component, kind and `ruleFrom`
         ## (with `ruleAlways`: the always entry; `ruleOn` and the filter are then not used)
+    of ckTraceRulesAction:
+      rulesAction*: TraceRulesAction ## The operation requested by the Trace rules window.
+      rulesKeys*: seq[RuleKey] ## Distinct displayed keys for a group edit.
+      rulesRevision*: int ## Revision of the trace rules on screen when the action was chosen.
     of ckSensor:
       sensorComponent*: int
         ## ckSensor: the component (`componentOf`: 2 vertical geophone, 1 hydrophone, ...) whose

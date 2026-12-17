@@ -162,6 +162,17 @@ proc main*() =
       if wait mod 6 == 3: f.click(f.markOf("plot.menu.reverse.rule.all").centre)
       false)
 
+    proc undoRules(f: FrameInfo) =
+      f.apply Command(kind: ckTraceRulesAction, rulesAction: traUndo,
+        rulesRevision: f.core.rulesRevision)
+    proc redoRules(f: FrameInfo) =
+      f.apply Command(kind: ckTraceRulesAction, rulesAction: traRedo,
+        rulesRevision: f.core.rulesRevision)
+    step("Undo rules restores the All records rule", undoRules, proc (f: FrameInfo): bool =
+      f.core.traceRules.len == 1 and f.core.traceRules[0].always)
+    step("Redo rules removes the All records rule again", redoRules, proc (f: FrameInfo): bool =
+      f.core.traceRules.len == 0)
+
     var at = 0
     var started = false
     var failed = ""

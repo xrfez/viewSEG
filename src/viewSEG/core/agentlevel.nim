@@ -158,6 +158,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckVibWeights: nKeep,
     ckStationMove: nKeep,
     ckTraceRule: nKeep,
+    ckTraceRulesAction: nNever,
     ckSensor: nKeep,
     ckOwnPosition: nLook,
     ckReceiverGather: nChange,
@@ -205,15 +206,15 @@ const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
       ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckCompactDatabase, ckNewProject,
       ckAddLeap, ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps,
-      ckAnswerShotImport}
+      ckAnswerShotImport, ckTraceRulesAction}
     ## The kinds the schema does not offer. A write is asked at write, and the
     ## level sentence refuses it below write. A never stays refused: the answer to
     ## a shot-log import's open question (`ckAnswerShotImport`) is the user's, in the
-    ## window; an agent gives its own with its import (`logAnswer`, a keep). What the
-    ## project stores (the survey, the shot-log copy, the references, and
-    ## removing, clearing or editing that copy) is a keep and is
-    ## not named here. With no project the door raises the survey, the shot
-    ## log and the references to write.
+    ## window; an agent gives its own with its import (`logAnswer`, a keep).
+    ## Only the user can edit selected rules or traverse their history (`ckTraceRulesAction`).
+    ## What the project stores (the survey, the shot-log copy, the references, and removing,
+    ## clearing or editing that copy) is a keep. With no project the door raises the survey,
+    ## the shot log and the references to write.
   RaisedWithoutProject* = {ckUpdateSurvey, ckImportShotLog, ckStoreReference,
       ckGenerateReference, ckPilotReference, ckDeleteReference, ckRenameReference,
       ckCopyReference}

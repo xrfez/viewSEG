@@ -5,6 +5,12 @@
 ## was allowed while the database was being imported. Without replacement invalidation
 ## an equal import left the overlay, and without the opening guard an edit changed the
 ## rules before the store could read them.
+## Removing the origin check let an agent undo through the window command. Without the
+## revision check an old group changed the rules. Ignoring a refused group's validation
+## changed its kept entries even though the whole group was invalid. With the pair equality
+## check removed, a normalized no-op advanced the revision. Without the initial-open refusal
+## a single edit was replayed into the new project. Without the group's busy check a removal
+## ran during import.
 
 import std/[assertions, importutils, json, os, strutils, tables]
 from parseSEG/model/traceindex import stationKey
@@ -13,8 +19,8 @@ import viewSEG/core/app/listsync
 from viewSEG/core/flows/files import surveyBusy
 import viewSEG/core/records/[storeprotocol, storethread]
 import viewSEG/core/store/db
-import utils/[faultyfs, fixtures, listprojects, records, waiting]
-import viewSEG/remote/tools
+import utils/[faultyfs, fixtures, listprojects, records, vibfiles, waiting]
+import viewSEG/remote/[schema, tools]
 
 func ruleCmd(line: float64; origin = coWindow; on = true; forget = false): Command =
   Command(kind: ckTraceRule, origin: origin, ruleLine: line, rulePoint: 1,
@@ -153,6 +159,10 @@ proc replacedDatabase(root: string) =
     "history traversal was allowed during import"
   doAssert state.rulesRevision == before and state.traceRules.lines == @[1.0, 2.0],
     "a trace-rule edit was allowed during import"
+  state.apply Command(kind: ckTraceRulesAction, rulesAction: traRemove,
+    rulesKeys: @[state.traceRules[0].ruleKey], rulesRevision: state.rulesRevision)
+  doAssert state.traceRules.lines == @[1.0, 2.0],
+    "a group edit was allowed during import"
   doAssert state.settle(not state.importRunning and state.recordsReady and
     state.said("Imported the records database", serial))
   doAssert state.traceRules.lines == @[1.0], "replacement with equal kept rules left the overlay"
@@ -180,6 +190,11 @@ proc writeRefused(root: string) =
     "a trace-rule edit was allowed while lists were opening"
   doAssert not state.undoKeptEdit() and not state.redoKeptEdit(),
     "history traversal was allowed while lists were opening"
+  state.apply Command(kind: ckTraceRulesAction, rulesAction: traRemove,
+    rulesKeys: @[ruleKey(stationKey(1, 1, 0), 2, rkKilled, 0, true)],
+        rulesRevision: state.rulesRevision)
+  doAssert state.traceRules.lines == @[1.0],
+    "a group edit was allowed while opening"
   doAssert state.settle(state.recordsStatus.state == ssReadOnly)
   doAssert state.traceRules.lines == @[1.0]
   doAssert state.redoKeptEdit() and state.traceRules.lines == @[1.0, 2.0],
@@ -216,6 +231,140 @@ proc boundaries() =
     replacedDatabase(fx.dir / "import")
     writeRefused(fx.dir / "readonly")
     writeFailed(fx.dir / "failed")
+
+proc rulesAction(state: var AppState; action: TraceRulesAction;
+    keys: seq[RuleKey] = @[]; origin = coWindow) =
+  state.apply Command(kind: ckTraceRulesAction, rulesAction: action,
+    rulesKeys: keys, rulesRevision: state.rulesRevision, origin: origin)
+
+proc groups(root: string) =
+  var state = start(root / "config")
+  defer: state.shutdown()
+  state.openProject(root / "project", make = true)
+  var filter = ruleCmd(1)
+  filter.ruleKind = rkFilter
+  filter.rulePlace = fpInstead
+  filter.ruleProcessing = Processing(notches: @[NotchFilter(on: true, hz: 50, widthHz: 2,
+    harmonics: 3)])
+  state.apply filter
+  state.useLiveAgentLevel(alChange)
+  filter.origin = coAgent
+  filter.rulePlace = fpAfter
+  filter.ruleProcessing.notches[0].hz = 60
+  state.apply filter
+  state.apply ruleCmd(2, coAgent)
+  doAssert state.listsWritten()
+  let keptBefore = state.project.doc.traceRules
+  let liveBefore = state.traceRules
+  let keys = @[liveBefore[1].ruleKey, liveBefore[0].ruleKey]
+  let revision = state.rulesRevision
+  let projectRevision = state.project.revision
+  let serial = state.log.nextSerial
+  state.rulesAction(traSetOff, keys)
+  doAssert state.rulesRevision == revision + 1 and state.project.revision == projectRevision + 1,
+    "a group did not advance each revision once"
+  doAssert state.recRequests.len == 1, "a group did not queue exactly one list write"
+  doAssert state.said("1 to keep, 1 for this session", serial)
+  doAssert not state.traceRules[0].on and not state.traceRules[1].on
+  doAssert state.traceRules[0].filter == liveBefore[0].filter
+  doAssert state.project.doc.traceRules.len == 1
+  doAssert not state.project.doc.traceRules[0].on
+  doAssert state.project.doc.traceRules[0].filter == keptBefore[0].filter
+  doAssert state.listsWritten()
+
+  state.rulesAction(traUndo)
+  doAssert state.traceRules == liveBefore and state.project.doc.traceRules == keptBefore
+  doAssert state.listsWritten()
+  let undone = state.rulesRevision
+  state.rulesAction(traSetOn, keys)
+  state.rulesAction(traRemove, @[keys[1], keys[1]])
+  state.rulesAction(traRemove, @[keys[1], ruleKey(stationKey(99, 1, 0), 2, rkKilled, 0, true)])
+  doAssert state.rulesRevision == undone and state.recRequests.len == 0,
+    "an invalid or equal group changed the revision or queued a write"
+  state.apply Command(kind: ckTraceRulesAction, rulesAction: traRemove,
+    rulesKeys: keys, rulesRevision: revision)
+  doAssert state.rulesRevision == undone and state.recRequests.len == 0,
+    "a stale group changed the revision or queued a write"
+  state.rulesAction(traRedo)
+  doAssert not state.traceRules[0].on and not state.traceRules[1].on,
+    "a refused or equal group cleared redo"
+
+  state.rulesAction(traSetOn, keys)
+  doAssert state.traceRules == liveBefore and state.project.doc.traceRules == keptBefore
+  state.rulesAction(traRemove, keys)
+  doAssert state.traceRules.len == 0 and state.project.doc.traceRules.len == 0
+  state.rulesAction(traUndo)
+  doAssert state.traceRules == liveBefore and state.project.doc.traceRules == keptBefore,
+    "one undo did not restore the entire removed group"
+  state.rulesAction(traRedo)
+  doAssert state.traceRules.len == 0 and state.project.doc.traceRules.len == 0
+  doAssert state.listsWritten()
+
+proc windowOnly() =
+  var state = initAppState()
+  defer: state.shutdown()
+  state.useLiveAgentLevel(alWrite)
+  state.apply ruleCmd(1)
+  state.rulesAction(traUndo, origin = coAgent)
+  doAssert state.traceRules.lines == @[1.0], "an agent undid a rule through the window command"
+  var applied = false
+  let raw = state.runCommand(Frontend(), $(%*{"kind": "trace rules action",
+    "rulesAction": "traUndo"}), applied)
+  doAssert not applied and "The user does this in the window." in raw, raw
+  doAssert ckTraceRulesAction notin Offered
+  doAssert takes(ckTraceRulesAction).len == 0
+  doAssert %($ckTraceRulesAction) notin commandSchema()["properties"]["kind"]["enum"]
+  state.rulesAction(traUndo)
+  doAssert state.traceRules.len == 0
+
+proc staleAfterOpen(root: string) =
+  let project = root / "project"
+  makeIdless(project, root / "prepare")
+  var state = start(root / "config")
+  defer: state.shutdown()
+  state.apply ruleCmd(1)
+  let selection = @[state.traceRules[0].ruleKey]
+  state.apply Command(kind: ckOpenProject, projectPath: project)
+  state.rulesAction(traSetOff, selection)
+  state.apply ruleCmd(7)
+  doAssert state.settle(state.inProject and
+    state.said("the trace rules have changed, so select them again")),
+    "a queued rules action was not refused at its old revision after opening"
+  doAssert state.traceRules.len == 0 and not state.undoTraceRules(),
+    "a single rule was replayed into the opening project"
+
+proc plotRoleAndFileHistory(fx: Fixtures) =
+  var state = initAppState()
+  defer: state.shutdown()
+  let path = fx.vibPlainSegy()
+  state.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert state.settle(state.sessions.len == 1 and state.panel(MainPanel).laidOut)
+  let trace = state.sessions[0].base
+  state.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[trace], on: true)
+  state.apply ruleCmd(1)
+  state.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+    plotTraces: @[trace, trace + 1, trace + 2, trace + 3])
+  doAssert state.settle(state.plots.len == 1 and state.plots[0].result.gen > 0 and
+    not state.plots[0].waiting)
+  var params = state.plots[0].params
+  swap(params.roles.groundForce, params.roles.baseplate)
+  state.apply Command(kind: ckPlotDisplay, plot: state.plots[0].id, plotParams: params)
+  let roles = state.vibRoleChoices()
+  doAssert roles.len == 1
+  state.rulesAction(traUndo)
+  doAssert state.traceRules.len == 0
+  doAssert state.vibRoleChoices() == roles, "Undo rules undid a plot role"
+  doAssert state.editsOf(0).has(teKilled, 0), "Undo rules undid a file edit"
+  state.rulesAction(traRedo)
+  state.apply Command(kind: ckUndoEdit, panel: MainPanel)
+  doAssert not state.editsOf(0).has(teKilled, 0)
+  doAssert state.traceRules.lines == @[1.0] and state.vibRoleChoices() == roles
+  var reopen = Command(kind: ckReopen, reopenPath: path)
+  reopen.openChoice.verifyAll = true
+  state.apply reopen
+  doAssert state.settle(state.sessions.len == 1 and state.sessions[0].facts.opened.choice.verifyAll)
+  state.rulesAction(traUndo)
+  doAssert state.traceRules.len == 0, "reopening the seismic file cleared rule history"
 
 proc main*() =
   block everyActor:
@@ -315,6 +464,11 @@ proc main*() =
       "the shared history did not evict its oldest rule"
 
   boundaries()
+  windowOnly()
+  withFixtures fx:
+    groups(fx.dir / "group")
+    staleAfterOpen(fx.dir / "stale")
+    plotRoleAndFileHistory(fx)
 
 when isMainModule:
   main()

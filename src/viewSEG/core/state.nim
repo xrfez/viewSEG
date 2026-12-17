@@ -7837,6 +7837,34 @@ proc keptListCommand(state: var AppState; cmd: Command) =
   elif cmd.kind == ckStationMove: state.stationMove(cmd)
   else: state.traceRuleCommand(cmd)
 
+proc traceRulesAction(state: var AppState; cmd: Command) =
+  let why = state.listsEditProblem()
+  if cmd.origin != coWindow:
+    state.ignore(cmd, "the user does this in the Trace rules window")
+  elif why.len > 0:
+    state.ignore(cmd, why)
+  elif cmd.rulesRevision != state.rulesRevision:
+    state.ignore(cmd, "the trace rules have changed, so select them again")
+  else:
+    case cmd.rulesAction
+    of traUndo: discard state.undoTraceRules()
+    of traRedo: discard state.redoTraceRules()
+    of traRemove, traSetOn, traSetOff:
+      let action = case cmd.rulesAction
+        of traRemove: raRemove
+        of traSetOn: raSetOn
+        else: raSetOff
+      let hasStore = state.inProject and isProjectId(state.project.doc.id) and
+        state.recordsStore != NoStore
+      var edit = editRuleGroup(state.ruleOverlay.value, state.project.doc.traceRules,
+        state.ruleOverlay.on, cmd.rulesKeys, action, hasStore)
+      var step = edit.takeStep()
+      if edit.problem.len > 0:
+        state.ignore(cmd, edit.problem)
+      elif step.isSome:
+        state.log.add(sevInfo, "project", edit.words & ".")
+        state.rememberRuleEdit(move step.get, cmd.origin)
+
 const
   NeedProjectBinaries* = "Open or make a project to keep binary header sets."
     ## said when a binary header set is saved, deleted or chosen with no project open
@@ -9733,6 +9761,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckFileAuxMark: state.fileAuxMark(cmd)
   of ckProjectAuxMark: state.projectAuxMark(cmd)
   of ckStationMove, ckTraceRule: state.keptListCommand(cmd)
+  of ckTraceRulesAction: state.traceRulesAction(cmd)
   of ckSensor: state.sensorCommand(cmd)
   of ckOwnPosition: state.askOwnPosition(cmd)
   of ckVibProfile: state.storeVibProfile(cmd.origin, cmd.vibProfile)

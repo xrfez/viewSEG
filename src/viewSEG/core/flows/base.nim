@@ -239,7 +239,7 @@ proc editOverlay*[T](state: var AppState; origin: CommandOrigin; need: KeepNeed;
     result = state.applyEdit(origin, need, document, document, false, edit)
 
 proc pushKept*(state: var AppState; step: KeptStep) =
-  ## Remembers a window edit so undo can put both copies back.
+  ## Adds one step to the shared list history and discards the redo branch.
   state.keptRedo.setLen 0
   state.keptUndo.add step
   if state.keptUndo.len > KeptUndoCap: state.keptUndo.delete 0

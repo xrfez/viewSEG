@@ -551,7 +551,8 @@ macro commandCodec(offered, decoded: static[set[CommandKind]]): untyped =
       ## The fields of the variant's branches of the kinds offered.
       `fieldsBody`
 
-commandCodec(Offered, Offered + FileRefusal)
+# The Trace rules window's command takes canonical selection keys that never cross the door.
+commandCodec(Offered, Offered + (FileRefusal - {ckTraceRulesAction}))
 
 proc commandFields*(): seq[CommandField] =
   ## The fields of the kinds offered, in `Command`'s order, each with the
