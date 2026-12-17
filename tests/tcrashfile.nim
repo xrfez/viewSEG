@@ -58,6 +58,10 @@
 ## worker gave a raise on the main thread the worker's live fault
 ## ("workernoted"); using the note on any thread gave a worker's raise the
 ## main thread's ("mainnoted").
+## Without the stack faultline has each thread keep for the handlers of its
+## overflow (`SetThreadStackGuarantee`), the main thread kept none once armed
+## ("reserve child failed 12"), and without the thread callback a worker kept
+## none ("reserve child failed 13").
 ## Without the stack reserve rule a write that faulted in a worker's own stack
 ## reserve, as real Windows reports a worker's stack overflow, said only
 ## "access violation" ("stackreserve"); without its upper bound a write just
@@ -159,7 +163,7 @@ when defined(windows) and not defined(console):
     STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, Handle, setHandleInformation, HANDLE_FLAG_INHERIT,
     createEvent, setEvent, createFileW, GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS,
     FILE_ATTRIBUTE_NORMAL, INVALID_HANDLE_VALUE
-  from viewSEG/platform/faultline import armFaultLine, disarmFaultLine
+  from viewSEG/platform/faultline import armFaultLine, disarmFaultLine, OverflowReserve
   from viewSEG/platform/trayguard import guardFatalSignals, guardUnhandled
 
   type
@@ -199,6 +203,8 @@ when defined(windows) and not defined(console):
   proc sleepFor(ms: int32) {.stdcall, dynlib: "kernel32", importc: "Sleep".}
   proc getCurrentThreadStackLimits(low, high: ptr uint) {.stdcall, dynlib: "kernel32",
     importc: "GetCurrentThreadStackLimits".}
+  proc setThreadStackGuarantee(size: ptr culong): int32 {.stdcall, dynlib: "kernel32",
+    importc: "SetThreadStackGuarantee".}
   proc getModuleHandleA(name: cstring): Handle {.stdcall, dynlib: "kernel32",
     importc: "GetModuleHandleA".}
   proc getProcAddress(module: Handle; name: cstring): pointer {.stdcall, dynlib: "kernel32",
@@ -269,6 +275,16 @@ when defined(windows) and not defined(console):
     var frame {.volatile.}: array[2048, int]
     frame[depth mod frame.len] = depth
     result = overflow(depth + 1) + frame[0]
+
+  proc keptStack(): int =
+    ## The stack the calling thread keeps for the handlers of its overflow.
+    var size = 0.culong # 0 asks without changing it
+    doAssert setThreadStackGuarantee(addr size) != 0
+    result = int(size)
+
+  var workerKept: int ## `keptStack` of the latest `keptWorker`
+
+  proc keptWorker() {.thread.} = workerKept = keptStack()
 
   proc failWorker() {.thread.} =
     raise newException(ValueError, "worker failed")
@@ -786,6 +802,10 @@ proc child(mode, session: string) =
       discard closeHandle(other)
     of "blocked":
       if errorMessageWriter != writer or outOfMemHook != memory: quit(5)
+    of "reserve": # each thread keeps stack for the handlers of its overflow
+      if keptStack() < OverflowReserve: quit(12)
+      run(keptWorker)
+      if workerKept < OverflowReserve: quit(13)
     of "clean": # the crash file of a run without standard error is still empty
       let path = session.changeFileExt("crash")
       if fileExists(path) != (errorMessageWriter != writer): quit(2)
@@ -863,7 +883,7 @@ proc main*() =
       ("signal", Raised), ("workersignal", Raised),
       ("main", "main thread failed"), ("worker", "worker failed"),
       ("defect", "main thread defect"), ("memory", "out of memory"),
-      ("open", ""), ("clean", ""),
+      ("open", ""), ("clean", ""), ("reserve", ""),
       ("heaplock", NilStore), ("loaderlock", NilStore), ("together", NilStore),
       ("translated", NilStore), ("handled", Raised),
       ("mainnoted", Raised), ("workernoted", Raised)]

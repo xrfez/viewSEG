@@ -169,6 +169,17 @@ line names it, with the code Windows gave:
 Fault: stack overflow, access violation writing address 0x000000F29AC00980 in the thread's stack reserve (exception 0xC0000005) at 0x00007FF66C46CB36, image base 0x00007FF66C310000, worker thread 6744
 ```
 
+Every thread keeps 32 KiB at the end of its stack for the handlers of its own
+overflow (Windows' `SetThreadStackGuarantee`): the overflow is raised while
+that much is left, so Windows has room to copy the registers and the line's
+handlers have room to run. Without it a thread whose frames are small ran out
+before any handler: under wine the main thread hung and a worker ended with no
+line. The main thread takes it when the line is armed at start, every later
+thread through a thread callback that Windows calls on each new thread before
+it runs (MinGW-w64's start-up code, which both the release build and the test
+builds use). It works through the guard page, so a stack with none left gains
+nothing from it.
+
 A `SIGSEGV`, `SIGILL` or `SIGFPE` that a C library raises itself (`raise`) on a
 worker thread leaves no line: the C runtime keeps those signals' handlers per
 thread, a new thread starts with the defaults, and the default ends the program

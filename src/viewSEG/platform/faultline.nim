@@ -31,6 +31,17 @@
 ## be that end: its line says "stack overflow, access violation ... in the
 ## thread's stack reserve", with the code Windows gave.
 ##
+## Each thread keeps `OverflowReserve` bytes at the end of its stack for the
+## handlers of its own overflow (`SetThreadStackGuarantee`): Windows raises
+## the overflow while that much is left, and copies the registers there and
+## runs the handlers on it. Without it only what the last frame left was there,
+## and a dispatch that did not fit ended the process with no handler run. The
+## main thread is given it by `armFaultLine`, every thread started after that
+## by a thread callback the C runtime has Windows call on each new thread
+## before it runs (MinGW-w64's start-up code; not built for MSVC). The reserve
+## works through the guard page, so a stack with none left (above) gains
+## nothing from it.
+##
 ## Some start-up code (MinGW-w64's, where it does not ask the C runtime's own
 ## filter) calls the signal's handler itself, without the exception the
 ## runtime would otherwise keep for it. So a vectored handler, asked first
@@ -103,6 +114,10 @@ when defined(windows):
   proc getCurrentThreadStackLimits(low, high: ptr uint) {.stdcall,
     importc: "GetCurrentThreadStackLimits", dynlib: "kernel32", raises: [].}
     ## The calling thread's stack reserve, from its own thread record.
+  proc setThreadStackGuarantee(size: ptr culong): int32 {.stdcall,
+    importc: "SetThreadStackGuarantee", header: "<windows.h>", raises: [].}
+    ## Has the calling thread keep at least `size` bytes of stack for the
+    ## handlers of its stack overflow; `size` then holds the previous amount.
   proc getModuleHandleW(name: pointer): pointer {.stdcall, importc: "GetModuleHandleW",
     header: "<windows.h>", raises: [].}
   proc addVectoredExceptionHandler(first: culong; handler: TopLevelFilter): pointer {.stdcall,
@@ -123,7 +138,16 @@ when defined(windows):
     SIGFPE {.importc, header: "<signal.h>".}: cint
     SIGABRT {.importc, header: "<signal.h>".}: cint
 
-  const ExceptionContinueSearch = 0.clong
+  const
+    ExceptionContinueSearch = 0.clong
+    OverflowReserve* = 32 * 1024
+      ## Bytes of stack each thread keeps for the handlers of its stack
+      ## overflow (`SetThreadStackGuarantee`), so the overflow is raised while
+      ## that much is left. Windows copies the registers onto it first (a
+      ## `CONTEXT` with the AVX-512 state, about 4 KiB, and its own dispatch
+      ## frames, about 2 KiB); this module's handlers then take less than 2 KiB
+      ## (the deepest call chain of a debug build). The rest is a margin for
+      ## the system's filter, which the line's filter runs inside.
 
   var
     lineHandle = INVALID_HANDLE_VALUE
@@ -253,6 +277,19 @@ when defined(windows):
       for i in 0 ..< size:
         result = (result xor start[i]) * 1099511628211'u
 
+  proc reserveOverflowStack() =
+    ## Has the calling thread keep `OverflowReserve` bytes for the handlers.
+    var size = culong(OverflowReserve)
+    discard setThreadStackGuarantee(addr size)
+
+  proc onThreadStart(module: pointer; reason: uint32; reserved: pointer) {.stdcall,
+      exportc: "viewSEGThreadStart".} =
+    ## The program's thread callback: Windows calls it on each new thread,
+    ## on that thread, before its start routine runs (and holds the loader's
+    ## lock meanwhile).
+    const DllThreadAttach = 2'u32
+    if reason == DllThreadAttach: reserveOverflowStack()
+
   proc onException(info: ptr ExceptionPointers): clong {.stdcall.} =
     ## The vectored handler: notes the main thread's exception, nothing else.
     if getCurrentThreadId() == mainId:
@@ -344,6 +381,14 @@ when defined(windows):
 
   {.pop.}
 
+  when not defined(vcc):
+    # The C runtime's start-up code (MinGW-w64's) has Windows call every
+    # pointer in the sections .CRT$XLA to .CRT$XLZ for each thread it starts.
+    # The section is read-only once loaded, so the pointer is set in C.
+    var threadCallback {.noinit, used, codegenDecl: "__attribute__((section(\".CRT$$XLB\"), " &
+        "used)) $# const $# = viewSEGThreadStart".}:
+      proc (module: pointer; reason: uint32; reserved: pointer) {.stdcall, raises: [].}
+
   proc armFaultLine*(handle: Handle): bool {.raises: [].} =
     ## Installs the filter, the signal handlers and the note taker of the
     ## module doc in front of the current ones; the first fault will write its
@@ -354,6 +399,7 @@ when defined(windows):
     ## that stays open until `disarmFaultLine`.
     result = false
     if not installed and handle notin [0, INVALID_HANDLE_VALUE]:
+      reserveOverflowStack()
       lineHandle = handle
       imageBase = cast[uint](getModuleHandleW(nil))
       mainId = getCurrentThreadId()
