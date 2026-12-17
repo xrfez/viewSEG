@@ -2,6 +2,7 @@
 ## With the fit refusal removed, a read under stale columns published an unplaced station.
 ## Without the coordinate and relation field predicates, incomplete records could open Import.
 ## Reporting binary lines separately gave two messages for the refused forced read.
+## Counting a revision alone as chosen columns refused a header-only file.
 ## With the unread records still staged, an Update blanked a held station's northing.
 
 import std/[assertions, json, options, os, sequtils, strutils]
@@ -32,14 +33,15 @@ proc finished(st: var AppState; serial: int) =
   doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0),
     "the import did not end"
 
-proc refused(st: AppState; held: seq[SurveyCopy]; logStart: int; name: string) =
+proc refused(st: AppState; held: seq[SurveyCopy]; logStart: int; name, needs: string) =
   doAssert st.joinReport.outcome == joFailed, "a file with no fitting line was imported"
   doAssert st.project.doc.survey == held, "a refused import changed the held files"
   doAssert st.project.doc.store.receivers == 1, "a refused import changed the held points"
   var messages: seq[string] = @[]
   for entry in st.log.since(logStart):
     if entry.source == "survey" or entry.source == name: messages.add entry.text
-  doAssert messages.len == 1 and name in messages[0] and "nothing was imported" in messages[0],
+  doAssert messages.len == 1 and name in messages[0] and "nothing imported" in messages[0] and
+      "set its columns in Import survey" in messages[0] and needs in messages[0],
     "the fit refusal should give one sentence: " & $messages
   readDb(st.recordsFile, proc(db: Database) =
     let drafts = db.prepare("SELECT count(*) FROM survey_file WHERE state=0")
@@ -86,7 +88,7 @@ proc main*() =
         "joinFiles": [{"path": original}]}), applied)
       doAssert applied and not parseJson(answer)["isError"].getBool, answer
       st.finished(serial)
-      st.refused(held, logStart, "original.r")
+      st.refused(held, logStart, "original.r", "an easting and northing")
 
     block update_kept_choices:
       st.lookAtOriginals()
@@ -95,7 +97,7 @@ proc main*() =
       let logStart = st.log.nextSerial
       st.apply Command(kind: ckUpdateSurvey)
       st.finished(serial)
-      st.refused(held, logStart, "original.r")
+      st.refused(held, logStart, "original.r", "an easting and northing")
 
     block hand_picked_relation:
       let xcols = specRelationColumns(sps21)
@@ -109,7 +111,7 @@ proc main*() =
       let logStart = st.log.nextSerial
       st.importFiles(@[JoinFile(path: extra), JoinFile(path: inputs.x, choices: some(chosen))])
       st.finished(serial)
-      st.refused(held, logStart, inputs.x.extractFilename)
+      st.refused(held, logStart, inputs.x.extractFilename, "a field record, source")
 
     block forced_kind:
       writeFile(forced, "stations for the north field\n\x01\x02\x03\n")
@@ -118,7 +120,7 @@ proc main*() =
       let logStart = st.log.nextSerial
       st.importFiles(@[JoinFile(path: forced, choices: some(chosen))])
       st.finished(serial)
-      st.refused(held, logStart, "forced.txt")
+      st.refused(held, logStart, "forced.txt", "an easting and northing")
 
     block late_fitting_line:
       let noNames = cols[pfLine]
@@ -149,6 +151,13 @@ proc main*() =
       st.importFiles(@[JoinFile(path: inputs.x, choices: some(chosen))])
       st.finished(serial)
       doAssert st.joinReport.outcome == joMapOnly, "revision 1.0 relation names must fit"
+
+    block revision_only_choice:
+      writeFile(headerOnly, Header21)
+      serial = st.joinReport.serial
+      st.importFiles(@[JoinFile(path: headerOnly, choices: some(initSpsChoices(sps21)))])
+      st.finished(serial)
+      doAssert st.joinReport.outcome == joMapOnly, "a chosen revision alone refused a file"
 
     block standard_header_only:
       writeFile(headerOnly, Header21)

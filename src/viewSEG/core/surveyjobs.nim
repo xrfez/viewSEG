@@ -236,7 +236,7 @@ proc next(r: var ChunkReader; c: var Chunk): bool =
 
 proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p: var Problems;
     onPart: proc (part: var SpsFile); prefix = "";
-    onBytes: proc (bytes: openArray[char]) = nil) =
+    onBytes: proc (bytes: openArray[char]) = nil; database = false) =
   ## Reads the SPS file `input.path` (open as `f`, `size` bytes) a chunk at a time
   ## and hands each chunk's records to `onPart`, in the file's order, as
   ## `readSurvey` reads them (the first chunk's revision and layout
@@ -327,11 +327,11 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
       deinitCond w.cond
       deinitLock w.lock
   # A database import counts blanked lines with the other unread lines in its outcome.
-  if binary > 0 and onBytes == nil:
+  if binary > 0 and not database:
     p.say(sevWarning, (if binary == 1: "1 line of " & p.name & " holds" else: $binary &
       " lines of " & p.name & " hold") & " binary data (bytes no text holds), passed by.")
   if stopped >= 0:
-    if onBytes != nil:
+    if database:
       raise newException(IOError, p.name & " turns into other data at byte " & $stopped)
     p.say(sevWarning, p.name & " turns into other data (" &
       $(JunkChunks * SurveyChunk div (1024 * 1024)) & " MiB with no SPS records), so it " &
@@ -873,11 +873,20 @@ func relationFits(r: SpsRelation; revision: SpsRevision): bool =
     nameHolds(r.fromReceiver, r.fromReceiverName, revision) and
     nameHolds(r.toReceiver, r.toReceiverName, revision)
 
+func fitWords(c: SpsChoices): string =
+  ## The values a line needs to fit the chosen layout, for the refusal of a file with none.
+  var needs: seq[string] = @[]
+  if c.pointColumns.isSome or c.readAs != sraLetter: needs.add "an easting and northing"
+  if c.relationColumns.isSome:
+    needs.add "a field record, source, channel range and receiver range"
+  result = needs.join(" or ")
+
 proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): ParsedSurveyFile =
   ## Reads one regular SPS or P1 file in order on a worker. Delivers packed parts
   ## to `stage` as they are parsed and returns the original identities and points.
-  ## Raises on a failed or incomplete read, or if selected SPS choices fit no data line.
+  ## Raises on a failed or incomplete read, or if chosen columns or a forced kind fit no data line.
+  ## A record that does not fit them is counted unread and not staged.
   ## The caller owns rollback of staged parts.
   assertWorkerThread()
   let path = spec.path
@@ -902,7 +911,8 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   if prefix.len > 0: prefix.setLen fs.readBuffer(f, path, addr prefix[0], prefix.len)
   hashBytes(prefix)
   let kind = fileKindOf(prefix.toOpenArrayByte(0, prefix.high), name, whole = offset == info.size)
-  let selected = spec.choices != SpsChoices()
+  let selected = spec.choices.pointColumns.isSome or spec.choices.relationColumns.isSome or
+    spec.choices.readAs != sraLetter
   var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
@@ -964,10 +974,10 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
           stage(packRelations(records, section), records)
           start = stop
     let input = spec.forCopy(if kind in SpsKinds: kind else: fkSps)
-    eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes)
+    eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes, database = true)
     if selected and fitting == 0:
-      raise newException(IOError, name & " has no line with the values required by its SPS " &
-        "reading choices, so nothing was imported.")
+      raise newException(IOError, name & " has no line with " & fitWords(spec.choices) &
+        ": nothing imported; set its columns in Import survey")
     if contents == {} and parsed.draft.headers.len > 0:
       let named = spsByName(name)
       if named == fkSpsReceiver: contents.incl scReceivers

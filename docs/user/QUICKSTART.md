@@ -1886,8 +1886,10 @@ changed**. The **Import survey** window goes in the order of the work:
   reading choices uses the SPS specification.
   With selected columns or a forced record kind, the file needs at least one line with the
   required values. A station needs easting and northing. A relation needs its record number,
-  source, channel range and receiver range. The import counts unread lines and leaves the
-  project survey as it was if no line fits.
+  source, channel range and receiver range. The import counts the lines that do not fit as
+  unread and does not merge them, so a held station keeps its position. If no line fits,
+  Messages names the missing values and says to set the columns in Import survey; the
+  project survey stays as it was.
   Name one X relation file per import. When names or reading choices identify two X files,
   the import stops before reading the survey data and leaves the map and project as they were.
   X records (field records,

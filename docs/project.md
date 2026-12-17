@@ -437,10 +437,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 
   Import survey and `join geometry` use the SPS choices held for each original
   when the request supplies no choices. The latest reading supplies each original's saved choices.
-  A selected SPS layout must fit at least one line anywhere in the file. A point's
+  A selected SPS layout (chosen columns or a forced record kind; a revision or header-line count alone is not one) must fit at least one line anywhere in the file. A line that does not fit is counted as unread and is not merged, so a held station keeps its position. A point's
   easting and northing suffice. A relation needs its field record, source line and point,
   channel range, receiver line and receiver range. If no line fits, Messages names the
-  file once and the entire import leaves the held survey as it was.
+  file once, says which values the line needs and that its columns are set in Import survey,
+  and the entire import leaves the held survey as it was.
   Opening the project restores the survey from its records database on a job ("Load the
   project's survey"). It first asks the database whether it holds a survey file: when it
   holds none, no job starts and nothing is said, and the map stays empty. Until it answers,
@@ -617,7 +618,7 @@ the restore job fails with that reason, and the other files' layers come back.
 **When an original changes.** After open, a separate background job checks each
 original against its latest import. The Project window offers **Update from the
 original** for a changed file. Update merges its stations using its saved reading choices.
-Stations omitted by the new version stay in the survey, and Messages counts them once
+Stations omitted by the new version stay in the survey, and Messages counts them (only when some are omitted) once
 the map shows the updated survey. An original can be moved or deleted and its held
 records still supply the map and matches.
 

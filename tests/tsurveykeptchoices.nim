@@ -299,7 +299,7 @@ proc checkShrunkOriginal() =
           ^1].choices ==
         choices.get, "Update lost omitted stations or kept choices"
       let words = toSeq(st.log.since(fromLog)).filterIt("Survey imported with" in it.text)
-      doAssert words.len == 1 and "no longer name 1 of those stations" in words[0].text,
+      doAssert words.len == 1 and "no longer name 1 stations" in words[0].text,
         "Update did not count the station omitted by this original"
       doAssert not st.project.offer, "Update still offered the shrunk original"
     block reopened:

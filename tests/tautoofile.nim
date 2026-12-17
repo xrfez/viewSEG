@@ -193,6 +193,10 @@ proc main*() =
       let answer = st.runCommand(Frontend(), args, applied)
       doAssert applied and not parseJson(answer)["isError"].getBool and words in answer, answer
       doAssert st.project.doc.store == store, "the answer must precede publication"
+      for e in st.log:
+        doAssert not ("Survey imported with" in e.text and "no longer name" in e.text),
+          "a sentence counted omitted stations when none were omitted"
+      doAssert "holds no relations" notin answer, "an overwrite with an X file warned of none"
       doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
       doAssert st.kept(4)
       st.checkO("one.ops")
@@ -201,6 +205,9 @@ proc main*() =
       st.importAll(sps(second.r, fx.dir / "missing.x"), overwrite = true)
       doAssert st.joinReport.outcome == joFailed and st.project.doc.survey == held,
         "a failed overwrite replaced the held survey"
+      doAssert st.said("X: 1 file)."), "the overwrite sentence did not count one X file"
+      doAssert st.times("the project then holds no relations") == 1,
+        "an overwrite naming an X file warned of no relations"
       st.checkO("one.ops")
 
       block rollback:
