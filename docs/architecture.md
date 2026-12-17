@@ -89,9 +89,6 @@ nothing that outlives the call (a `var` parameter they fill is the caller's). Th
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
 of them, the kept join, the map copies kept in step with the records thread and
 the shot table's sort step write, so they stay in `core/state`.
-`ui/imgui/settingswindow.nim` presents the Metric or Imperial units choice that controls plot displays and boxes while stored values stay in SI.
-`ui/imgui/stationmovemenu.nim` offers a receiver station's header position, a typed position, or removal of its move, and records moves only in the project.
-`ui/imgui/listkeys.nim` routes list navigation keys through the focused list while Tab and Shift + Tab move among the window's controls.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
 It also reads whether a command keeps or stores what is saved, what an agent below keep
@@ -110,7 +107,6 @@ or reversed by the file's own edit or by a rule; and whether the shown file's fa
 whole, tell a row of Files its kind and trace order (`openTells`). If the read finished before
 the folder was listed, `takeKinds` uses those facts to fill the row and cache when the probe
 answers. The user's **Treat as** choices still take precedence.
-The `core/noisearea.nim` module maps the noisy-trace test settings and findings from processSEG's exclusion rules into the viewer's words.
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow
@@ -274,6 +270,8 @@ record's noise check and the map filters. It starts and cancels pick jobs, takes
 results, and keeps track of the results and guides each panel uses. It calls `plots` to
 refresh and resample panels that scale traces around the expected first break.
 It also combines the record and survey reads for `templateView` and `filterHits`.
+The `core/noisearea.nim` module maps the noisy-trace test settings and findings from
+processSEG's exclusion rules into the viewer's words.
 It handles commands to store the vibrator QC profile and weights and to set or clear
 project QC limits. The profile and weights can also be held for the session.
 The flow uses `base` for refusals and `survey` to mark the project document changed.
@@ -1692,10 +1690,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   first: `AppState.persist`, once per frame, hands over what was logged since
   (`MessageLog.since`), and `shutdown` the rest. The disk thread flushes each append.
   On a deliberate quit, the frontend hands over the quit line before leaving the
-  frame loop. It pumps events for up to 200 ms, enough for an ordinary local append
-  without holding up the shutdown saves on a stalled drive. The writer counts append
-  batches in order, including a merged batch only once. The wait ends when that batch
-  has flushed or failed, even if other work remains. Without a session log it is skipped.
+  frame loop. The append queues behind the tasks already waiting on the disk thread;
+  the UI pumps events for up to 200 ms for those writes and this batch, enough for an
+  ordinary local append without holding up the shutdown saves on a stalled drive. A
+  timeout leaves the batch queued. The writer counts append batches in order, including
+  a merged batch only once. The wait ends when that batch has flushed or failed, even if
+  other work remains. Without a session log it is skipped.
   The in-memory limit of 10,000 entries does not cap the file size.
   The frontend echoes the log to stdout
   only when it is a terminal. Tests do not write one unless they ask
@@ -2518,7 +2518,8 @@ type
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
     survey: SurveyState      # core/app/surveystate: the survey's own data, held as one field
                              # before `jobs`, so it is destroyed after them:
-      layers: Survey # the survey files loaded, the open files' and shot logs' positions
+      layers: Survey # core/survey: the survey files loaded, the open files' and shot logs'
+                      # positions
       loading: seq[Loading] # the jobs that fill the survey
       droppedLoads: seq[JobId] # cancelled survey loads whose posted layers must not be taken
       loadSerial: int # last serial given to an ask or a layer taken
@@ -2526,14 +2527,24 @@ type
       leftChecks: seq[tuple[job: JobId; relations: ref SurveyGeometry]] # cancelled checks still running
       joining: Joining # the join under way
       joins: seq[Joined] # open files joined with survey files, and how
-      joinReports: JoinReports # last join to end and last direct import
+      joinReports: JoinReports # core/app/joinreports: last join to end and last direct
+                               # import
       batchSurvey: SurveyHolds # geometries and other objects held for jobs, and the join kept for the next scan
-      qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]] # relations and station geometry held for record QC
+      qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
+        # relations and stations geometry held for record QC (the file's join's, else the
+        # project's survey)
       loadNamed: tuple[paths: seq[string]; surveyBusy: bool; chosen: string] # files asked for by the listing
       saidPositions: HashSet[string] # open-file position problems already reported per folder
       surveyLeave: SurveyLeave # project close or open held until survey work ends
-      surveyDbJobs: seq[JobId] # accepted survey reads and database writes still listed
-      surveyCount: SurveyCount # X files and relations last submitted to the records database
+      surveyDbJobs: seq[JobId] # accepted survey reads and database writes still listed:
+                               # while one is, survey commands are refused and a project
+                               # close or open waits (`surveyLeave`)
+      surveyCount: SurveyCount # core/app/surveycount: X files and relations last submitted
+                               # to the records database
+      unread: seq[string] # originals awaiting the project's survey restore
+      keptShown: seq[string] # the project's copies shown for files the last import could not
+                             # read: a match to the project's survey says what it takes
+                             # from them
     map: MapState            # core/mapstate: the map's view, the views before it, the
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
