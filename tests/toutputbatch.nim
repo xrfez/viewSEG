@@ -19,6 +19,9 @@
 ## Seen to fail: with the store's edits not applied, "a killed trace was written".
 ## Seen to fail: with `plain` a byte-identical copy of `edited` at the same
 ## time, `back.len == src.len` (that kill is this file's too).
+## With the previous role words restored, the same reference trace was called
+## `the aux reference` with aux 1 and `the recorded reference` with trace 4.
+## Appending `of the record` unconditionally repeated it for trace 4.
 ##
 ## A chosen pattern replaces the leaf after the open. Seen to fail: with the
 ## rendered leaf ignored, the one-record file was `one.sgy` not
@@ -42,7 +45,7 @@
 ## Runs on copies of samples/land/shots.sgy, samples/land/shots.sgd and
 ## samples/vib/vib_uncorrelated.sgd.
 
-import std/[atomics, options, os, sequtils, strutils, tables, times]
+import std/[assertions, atomics, options, os, sequtils, strutils, tables, times]
 when defined(windows):
   from std/winlean import nil
 import parseSEG
@@ -956,8 +959,7 @@ proc main*() =
   block correlated:
     ## Seen to fail: with the correlation left off the write, `x.len == listen`
     ## was "trace 0 64 vs 48". Without the generated default, the batch
-    ## header did not name its stored sweep. With the REFERENCE line still
-    ## saying "record pilot", the aux write failed `aux reference provenance was lost`.
+    ## header did not name its stored sweep.
     let src = dir / "corr-src"
     let dest = dir / "corr-out"
     let alone = dir / "corr-alone"
@@ -1007,16 +1009,21 @@ proc main*() =
     doAssert "REFERENCE: ref.sgy" in unnamedFile.textHeader, "unnamed sweep lost its filename"
     unnamedFile.close()
 
-    var pilot = ask
-    pilot.destRoot = dir / "corr-pilot"
-    pilot.correlate = BatchCorrelate(on: true, name: "First auxiliary",
-      pilot: some(PilotRule(name: "First auxiliary", aux: true, trace: 1, spanMs: 32.0)))
-    let pilotRun = runBatch(pilot, RecordsAccess(), @[])
-    doAssert pilotRun.wrote.written == 2, pilotRun.error & " " & $pilotRun.wrote.items
-    var pilotFile = openSeismic(pilot.destRoot / "a.sgy", keys = false)
-    doAssert "REFERENCE: the aux reference (auxiliary trace 1): First auxiliary" in
-      pilotFile.textHeader, "aux reference provenance was lost"
-    pilotFile.close()
+    var referenceCards: seq[string] = @[]
+    for (aux, trace) in [(true, 1), (false, 4)]:
+      var pilot = ask
+      pilot.destRoot = dir / ("corr-pilot-" & $trace)
+      pilot.correlate = BatchCorrelate(on: true, name: "First auxiliary",
+        pilot: some(PilotRule(name: "First auxiliary", aux: aux, trace: trace, spanMs: 32.0)))
+      let pilotRun = runBatch(pilot, RecordsAccess(), @[])
+      doAssert pilotRun.wrote.written == 2, pilotRun.error & " " & $pilotRun.wrote.items
+      var pilotFile = openSeismic(pilot.destRoot / "a.sgy", keys = false)
+      referenceCards.add pilotFile.index.segy.text.card(3).strip()
+      pilotFile.close()
+    doAssert referenceCards == @[
+      "C 3 REFERENCE: auxiliary trace 1 of the record: First auxiliary",
+      "C 3 REFERENCE: trace 4 of the record: First auxiliary"],
+      "record reference cards: " & $referenceCards
 
   block intervalMismatch:
     ## Seen to fail: with the correlation left off the write, the other interval
