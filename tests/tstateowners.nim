@@ -182,14 +182,14 @@ const
   LongRoutines = [
     ("shutdown", 101),
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
-    ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 90),
+    ("endMemoryWork", 67), ("takeImported", 64), ("takeMade", 66), ("takeRecords", 87),
     ("takeOpened", 175), ("leaveProject", 60),
     ("takeProject", 62), ("underlayCommand", 99), ("takeUnderlay", 64), ("followRecordQc", 87),
     ("onFinished", 192),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
     ("outputBinary", 78), ("stepTrace", 61),
-    ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 305),
+    ("takeReferences", 89), ("treatAs", 67), ("applyCmdDisplay", 67), ("applyCommand", 302),
     ("drainInbox", 246)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []

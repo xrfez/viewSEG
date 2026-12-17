@@ -554,7 +554,7 @@ proc dropHeld(state: var AppState; follow = true; roles = false) =
   let moves = state.moveOverlay.on
   let rules = state.ruleOverlay.on
   state.moveOverlay.on = false
-  state.ruleOverlay.on = false
+  reset state.ruleOverlay
   state.subfolderOverlay.on = false
   state.patternOverlay.on = false
   state.textOverlay.on = false
@@ -2649,6 +2649,19 @@ proc followRules(state: var AppState; docChanged: bool) =
   for j in 0 ..< state.panels.len:
     if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
 
+proc listsEditProblem(state: AppState): string =
+  if state.importRunning:
+    result = "a records database import is running"
+  elif state.lists.opening or (not state.inProject and state.project.job != NoJob):
+    result = StillOpeningWords
+
+proc adoptRuleBaseline(state: var AppState; rules: TraceRules) =
+  state.keptUndo.keepItIf(it.kind != kuRules)
+  state.keptRedo.keepItIf(it.kind != kuRules)
+  reset state.ruleOverlay
+  state.project.doc.traceRules = rules
+  state.followRules(false)
+
 proc rememberRuleEdit(state: var AppState; step: sink RuleStep; origin: CommandOrigin) =
   let stored = step.stored
   if origin == coAgent and (step.agentEntry or not stores(origin, knKeep, state.agentLevel)):
@@ -2660,7 +2673,9 @@ proc rememberRuleEdit(state: var AppState; step: sink RuleStep; origin: CommandO
 proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigin) =
   ## Replaces the live list with `rules`. With keep authority, replaces the kept list too.
   ## A changed pair makes one history step and has the panels read their records again.
+  ## Leaves both copies alone while the lists are opening or the database is being imported.
   assertUiThread()
+  if state.listsEditProblem().len > 0: return
   var step = replaceTraceRules(state.ruleOverlay.value, state.project.doc.traceRules,
     state.ruleOverlay.on, rules,
     stores(origin, knKeep, state.agentLevel))
@@ -3571,14 +3586,11 @@ proc takeRecords(state: var AppState; m: sink Msg) =
         state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
           state.settings.recordsAgeDays, state.spared)
       if state.lists.takeStatus(st):
-        # the panels are read again only when the lists read differ from the document's
-        let differ = st.stationMoves != state.project.doc.stationMoves or
-          st.traceRules != state.project.doc.traceRules
-        state.project.doc.stationMoves = st.stationMoves
-        state.project.doc.traceRules = st.traceRules
-        if differ:
+        if st.stationMoves != state.project.doc.stationMoves:
+          state.project.doc.stationMoves = st.stationMoves
           state.followMoves(false)
-          state.followRules(false)
+        if st.traceRules != state.project.doc.traceRules:
+          state.adoptRuleBaseline(st.traceRules)
       if st.state == ssUnavailable:
         if not state.recordsSaid:
           state.recordsSaid = true
@@ -7123,15 +7135,14 @@ proc retryListing(state: var AppState) =
 proc apply*(state: var AppState; cmd: Command) =
   ## Carries out `cmd`. Anything slow it starts runs as a job; `drainInbox`
   ## takes in the result. While no project is open and one is being opened, every
-  ## command waits until that open is answered. A window command waits; an agent is
-  ## answered "the project is opening" and is not queued. A cancel or remove still
-  ## runs, so the open can be stopped.
+  ## window command waits until that open is answered. An agent command or a single trace-rule
+  ## edit is refused while opening. A cancel or remove still runs, so the open can be stopped.
   assertUiThread()
   if cmd.kind in {ckJoin, ckUpdateSurvey, ckClearSurvey, ckLoadSurvey} and state.refuseSurveyWork():
     return
   if not state.inProject and state.project.job != NoJob and
       cmd.kind notin {ckCancelJob, ckRemoveJob}:
-    if cmd.origin == coAgent:
+    if cmd.origin == coAgent or cmd.kind == ckTraceRule:
       state.ignore(cmd, "the project is opening")
     else:
       state.projectGap.waitFor([cmd])
@@ -7688,6 +7699,8 @@ proc walkKeptHistory(state: var AppState; back, rulesOnly: bool): bool =
   let at = if back: newestKeptStep(state.keptUndo, rulesOnly)
            else: newestKeptStep(state.keptRedo, rulesOnly)
   if at < 0: return false
+  let kind = if back: state.keptUndo[at].kind else: state.keptRedo[at].kind
+  if kind in {kuMoves, kuRules} and state.listsEditProblem().len > 0: return false
   let step =
     if back:
       let step = move state.keptUndo[at]
@@ -7817,6 +7830,12 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
     let keptIn = state.keptWhere(cmd.origin, EditKept(agentEntry: step.get.agentEntry))
     state.log.add(sevInfo, "project", edit.words & ", " & keptIn & ".")
     state.rememberRuleEdit(move step.get, cmd.origin)
+
+proc keptListCommand(state: var AppState; cmd: Command) =
+  let why = state.listsEditProblem()
+  if why.len > 0: state.ignore(cmd, why)
+  elif cmd.kind == ckStationMove: state.stationMove(cmd)
+  else: state.traceRuleCommand(cmd)
 
 const
   NeedProjectBinaries* = "Open or make a project to keep binary header sets."
@@ -8813,6 +8832,7 @@ proc finishDbImport(state: var AppState; entry: sink LogEntry) =
     if source == ImportSwapped:
       state.dropOldRecords()
       state.dropImportedEdits()
+      state.adoptRuleBaseline(state.project.doc.traceRules)
       state.importReopenOnClose = false
       state.adoptRecords(force = true)
       state.project.geometry = nil
@@ -9712,10 +9732,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckTreatAs: state.treatAs(cmd)
   of ckFileAuxMark: state.fileAuxMark(cmd)
   of ckProjectAuxMark: state.projectAuxMark(cmd)
-  of ckStationMove, ckTraceRule:
-    if state.lists.opening: state.ignore(cmd, StillOpeningWords)
-    elif cmd.kind == ckStationMove: state.stationMove(cmd)
-    else: state.traceRuleCommand(cmd)
+  of ckStationMove, ckTraceRule: state.keptListCommand(cmd)
   of ckSensor: state.sensorCommand(cmd)
   of ckOwnPosition: state.askOwnPosition(cmd)
   of ckVibProfile: state.storeVibProfile(cmd.origin, cmd.vibProfile)
