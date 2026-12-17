@@ -998,6 +998,18 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]): EditLists =
   var outside = 0
   readEditsCsv(text, name, problems, high(int), outside)
 
+proc importSaid*(replace: bool; label, target: string; given, takenOff: int;
+    undoText: string; sizeOnly: bool): string =
+  ## What an import of edits onto `target` says: the counts when `label` replaces the
+  ## file's edits (`replace`), else `undoText`. With `sizeOnly` (a NIF whose content
+  ## hashes could not be compared) it adds that only the file's size was compared.
+  let said = if replace and label.len > 0:
+      target & "'s edits became " & label & ": " & $given &
+        (if given == 1: " edit" else: " edits") & " given, " & $takenOff &
+        (if takenOff == 1: " edit" else: " edits") & " taken off. Edit > Undo takes it back."
+    else: undoText.capitalizeAscii & "."
+  if sizeOnly: said[0 .. ^2] & " (only its size was compared)." else: said
+
 proc readEdits*(content, name: string; doc: openArray[NifNode]; docError: string;
     traces: int; problems: var seq[string]; identity: var FileIdentity; hasIdentity: var bool;
     outside: var int; target = ""): EditLists =

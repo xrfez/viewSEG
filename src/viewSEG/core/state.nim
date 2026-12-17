@@ -3106,8 +3106,7 @@ proc importEdits(state: var AppState; cmd: Command) =
 
 proc takeImported(state: var AppState; m: sink Msg) =
   ## A file's list a job read: its edits added to those of the file it was
-  ## asked for, as one step (undone at once with Ctrl+Z). When a NIF's
-  ## content hashes could not be compared, the import says only the size was.
+  ## asked for, as one step (undone at once with Ctrl+Z).
   var w = -1
   for j, x in state.editImports:
     if x.job == m.job: w = j
@@ -3165,15 +3164,9 @@ proc takeImported(state: var AppState; m: sink Msg) =
       " were on " & target & " already." else: "Every edit in " & name & " was on " & target &
       " already."))
   else:
-    let hashesCompared = hasId and id.quick != 0 and at >= 0 and
-      state.remembered[at].state notin {rsReading, rsSession}
-    var said = if replace and label.len > 0: target & "'s edits became " & label & ": " &
-        plural(given, "edit") & " given, " & plural(takenOff, "edit") &
-        " taken off. Edit > Undo takes it back."
-      else: e.undoText.capitalizeAscii & "."
-    if hasId and not hashesCompared:
-      said = said[0 .. ^2] & " (only its size was compared)."
-    state.log.add(sevInfo, target, said)
+    state.log.add(sevInfo, target, importSaid(replace and label.len > 0, label, target,
+      given, takenOff, e.undoText, hasId and (id.quick == 0 or at < 0 or
+      state.remembered[at].state in {rsReading, rsSession})))
     state.editsChanged(path, e.nextUndo)
 
 proc listMemory(state: var AppState) =
