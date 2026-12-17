@@ -30,13 +30,16 @@
 ## `headerWeights` finds trace code 20 for a 3e15 lb baseplate and refuses a NaN reaction
 ## mass. With 1,000,000 lb treated as unusable, that row has no ground force.
 ## With `usableWeight` always true, `usable` accepts 1,000,001 lb.
+## Without the early return in `vibratorOf`, `noForce` gets a verdict instead of the bad
+## weight. Requiring four traces for set A or choosing them before the profile is applied
+## leaves set B's accelerations in set A's window.
 
 import std/[assertions, json, os, sequtils, strutils]
 import parseSEG
 import parseSSVIB
 import parseSEG/model/indexwalk
-import viewSEG/core/[filejobs, filekinds, properties, signatures, sigjudge, sigtypes,
-  state, sweepinfo, vendormaps, vibfolderqc]
+import viewSEG/core/[analysis, filejobs, filekinds, properties, signatures, sigjudge, sigtypes,
+  state, sweepinfo, vendormaps, vibfolderconf, vibfolderjobs, vibfolderqc]
 import viewSEG/remote/tools
 import utils/[chosenref, faultyfs, fixtures, sigfiles, waiting]
 
@@ -117,9 +120,6 @@ proc checkWindow(st: var AppState; context, holdExact: string) =
   let pct = st.plots[0].result.qc.hundredPct
   let agent = st.stateReport(Frontend(), """{"parts":["plots"]}""").body["plots"][^1]
   let hold = st.sessions[0].signature.info.weights.holdDownLb
-  if st.plots[0].params.roles.groundForce < 0:
-    doAssert pct != pct, context & ": judged a force with no ground-force trace " & $pct
-    return
   doAssert agent.hasKey("hundredForce"), context & ": no hundredForce"
   let force = agent["hundredForce"].getStr
   if unusableWeight(hold):
@@ -142,7 +142,72 @@ proc checkWindow(st: var AppState; context, holdExact: string) =
     doAssert words.len == 0 and force.len == 0, context & ": " & words & " / " & force
     doAssert pct != pct, context & ": a zero or negative hold-down set a force"
 
+proc checkNoForce(st: var AppState; accelSet: AccelSet; sentence: string; before = 0'u64) =
+  doAssert st.settle(st.plots.len == 1 and st.plots[0].result.gen > before and
+    not st.plots[0].waiting), "no Vibrator result"
+  let w = st.plots[0]
+  doAssert w.params.accelSet == accelSet, "wrong accelerometer set"
+  let roles = w.params.roles
+  doAssert roles.groundForce == -1, "wrong ground-force trace"
+  let codes = st.traceCodes()
+  let shown = w.traces.mapIt(codes[it - st.sessions[0].base])
+  let expected = if accelSet == asA: (258'i16, 257'i16) else: (18'i16, 19'i16)
+  doAssert shown[roles.reference] == 21
+  doAssert (shown[roles.mass], shown[roles.baseplate]) == expected, $shown
+  doAssert w.result.problem == sentence, "missing weight problem on set " & $accelSet
+  doAssert w.result.used == 0 and w.result.plots.len == 0
+  doAssert w.result.qc.rows.len == 0 and w.result.judged.len == 0
+  let plot = st.stateReport(Frontend(), """{"parts":["plots"]}""").body["plots"][0]
+  doAssert plot["problem"].getStr == sentence, $plot
+  for key in ["verdict", "judged", "qcLimits", "hundredForce", "forceScale"]:
+    doAssert not plot.hasKey(key), key
+
 proc main*() =
+  block noForce:
+    for which in ["baseplate", "reaction-mass"]:
+      withFixtures fx:
+        var synth = SynthVib()
+        if which == "baseplate": synth.header.baseplateLb = 3e15
+        else: synth.header.massLb = 3e15
+        let sentence = "The " & which &
+          " weight is unavailable, so the ground force is not computed."
+        let folder = fx.dir / "sweeps"
+        let path = vibFile(folder, "0001.VIB", synth)
+        var st = initAppState(indexCache = fx.dir / "cache")
+        defer: st.shutdown()
+        st.readyArchive(fx.dir / "config")
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+        doAssert st.settle(st.inProject)
+        var settings = st.settings
+        settings.forceScale.vibAccMvPerCount = 12.5
+        st.apply Command(kind: ckSettings, settings: settings)
+        doAssert st.openIt(path)
+        let traces = @[st.sessions[0].base]
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: traces,
+          plotParams: AnalysisParams(accelSet: asA))
+        st.checkNoForce(asA, sentence)
+        for accelSet in [asB, asA]:
+          let before = st.plots[0].result.gen
+          var params = st.plots[0].params
+          params.accelSet = accelSet
+          st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: params)
+          st.checkNoForce(accelSet, sentence, before)
+          doAssert st.settle(vibQcConfig(st).configured and vibQcConfig(st).blocked.len == 0)
+          doAssert vibQcConfig(st).ask.accelSet == accelSet
+          st.apply Command(kind: ckRunVibratorQc, vibFolder: folder)
+          doAssert st.settle(st.folderRun(frVibrator).stage == rsDone), st.folderRun(frVibrator).why
+          let table = FolderQcSink(st.folderRun(frVibrator).sink).result
+          doAssert table.rows.len == 1
+          let row = table.rows[0]
+          doAssert row.outcome == foProblem and row.problem == sentence, $row
+          doAssert row.measures.len == 0 and row.forceWhy.len == 0
+        st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: traces)
+        st.checkNoForce(asA, sentence)
+        let before = st.plots[0].result.gen
+        doAssert st.openIt(vibFile(folder, "0002.VIB", synth))
+        st.checkNoForce(asA, sentence, before)
+
   block usable:
     doAssert usableWeight(0.0) and usableWeight(-5.0) and usableWeight(1_000_000.0)
     doAssert not usableWeight(1_000_001.0) and not usableWeight(Inf) and not usableWeight(NaN)
@@ -435,7 +500,6 @@ proc main*() =
             toSeq(it["lines"].items).anyIt(it["value"].getStr == header)), $props
           let holdExact = if field == 0 and not unusableWeight(weight) and weight >
               0: exact else: ""
-          checkWindow(st, context, holdExact)
           if skipsGroundForce(field, weight):
             let which = if field == 1: "baseplate" else: "reaction-mass"
             let sentence = "The " & which &
@@ -454,12 +518,12 @@ proc main*() =
             doAssert "traces 2-4" notin shown, context
             doAssert "pound-counts" notin shown, context
             doAssert sentence in shown, context
-            doAssert st.plots[0].params.roles.groundForce < 0, context
-            for row in st.plots[0].result.qc.rows:
-              if $row.limit in ["average force", "peak force"]:
-                doAssert $row.status == "not judged", context & ": " & $row.limit &
-                  " " & $row.status
-          elif field > 0 and weight == 1_000_000.0:
+            st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+              plotTraces: @[s.base])
+            st.checkNoForce(asB, sentence)
+          else:
+            checkWindow(st, context, holdExact)
+          if field > 0 and weight == 1_000_000.0:
             doAssert s.signature.groundForceGiven, context
             doAssert 20'i16 in traceCodes(st), context
             doAssert "the ground force (trace 4) is computed from" in note, note
