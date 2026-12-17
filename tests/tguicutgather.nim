@@ -41,6 +41,7 @@
 ## press on the dim button started the folder job ("a press on the dim button started the
 ## folder job"). Removing the missing-log reason from `drawFolder` fails the missing-log tip
 ## check after the valid length is restored and the folder is checked.
+## Swapping "shot log" to "log shot" in that tip also fails the text check.
 ## Not covered: a cut running (the file the cut needs is closed there) and a
 ## correlation that is not possible (the tick is not drawn without a shown file).
 ##
@@ -133,15 +134,38 @@ proc pressRelease(f: FrameInfo; live: Rect; p: var Press): bool =
     p.phase = released
   result = p.phase == released
 
+proc tooltipTextIs(window: ptr ImGuiWindow; text: string): bool =
+  # ImGui's draw data contains positioned glyphs. Generate the expected glyphs
+  # at the tooltip's text origin and compare them to its content, after the window border.
+  let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
+  defer: ImDrawList_destroy(expected)
+  expected.ImDrawList_ResetForNewFrame()
+  expected.ImDrawList_PushClipRectFullScreen()
+  expected.ImDrawList_AddText_Vec2(window.DC.CursorStartPos, high(ImU32), text.cstring, nil)
+  let draw = window.DrawList
+  let commands = cast[ptr UncheckedArray[ImDrawCmd]](draw.CmdBuffer.Data)
+  # imguin builds Dear ImGui with 32-bit indices.
+  let indices = cast[ptr UncheckedArray[uint32]](draw.IdxBuffer.Data)
+  let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
+  let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
+  let clip = window.InnerClipRect
+  let content = ImVec4_c(x: clip.Min.x, y: clip.Min.y, z: clip.Max.x, w: clip.Max.y)
+  for i in 0..<draw.CmdBuffer.Size:
+    let cmd = commands[i]
+    if cmd.ClipRect == content and cmd.ElemCount > 0:
+      let first = cmd.VtxOffset.int + indices[cmd.IdxOffset.int].int
+      if draw.VtxBuffer.Size.int - first != expected.VtxBuffer.Size.int:
+        return false
+      for j in 0..<expected.VtxBuffer.Size:
+        if glyphs[first + j].uv != want[j].uv or glyphs[first + j].pos != want[j].pos:
+          return false
+      return true
+
 proc tipIs(text: string): bool =
-  ## The tooltip drawn now is `text` on one line: its window is as wide as the text and
-  ## the window's padding.
   for i in 0 .. 3:
     let w = igFindWindowByName(("##Tooltip_0" & $i).cstring)
-    if w != nil and w.Active and (w.Flags and ImGui_WindowFlags_Tooltip.cint) != 0:
-      let want = igCalcTextSize(text.cstring, nil, false, -1).x +
-        2 * igGetStyle().WindowPadding.x
-      return abs(w.Size.x - want) < 1.5
+    if w != nil and w.Active and not w.Hidden and (w.Flags and ImGui_WindowFlags_Tooltip.cint) != 0:
+      return tooltipTextIs(w, text)
 
 block the_first_open_takes_the_remembered_length:
   # A new session: the settings hold the length the last session left, and the window
