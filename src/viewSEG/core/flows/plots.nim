@@ -400,11 +400,19 @@ proc askAgain*(state: var AppState; w: int): bool =
 
 
 
-func killedNow(state: AppState; sw: SpectrumWindow): (bool, seq[int], int) =
+type
+  KilledNow = object
+    ## The kills among an FFT window's traces now, against what it asked.
+    changed: bool    ## true when the kill set differs from the one it asked with
+    killed: seq[int] ## killed traces now, ascending, if the edits moved; else empty
+    revision: int    ## edits' revision if they moved; else the one already seen
+
+func killedNow(state: AppState; sw: SpectrumWindow): KilledNow =
   ## Whether the kills among FFT window `sw`'s traces changed since it
-  ## asked (its file's edits moved on); the killed ones now, ascending, and
-  ## the edits' revision. Its file not open: unchanged.
-  result = (false, @[], sw.editsSeen)
+  ## asked (`changed`; its file's edits moved on); the killed ones now,
+  ## ascending (`killed`), and the edits' revision (`revision`). Its file
+  ## not open: unchanged.
+  result = KilledNow(revision: sw.editsSeen)
   let i = state.findTrace(if sw.traces.len > 0: sw.traces[0] else: -1)
   if i >= 0:
     let s = state.sessions[i]
@@ -415,7 +423,8 @@ func killedNow(state: AppState; sw: SpectrumWindow): (bool, seq[int], int) =
         if t in s: traces.add t - s.base
       var killed = state.killedOf(i, e, traces)
       killed.sort()
-      result = (killed != sw.killed, killed, state.editsStamp(e))
+      result = KilledNow(changed: killed != sw.killed, killed: killed,
+        revision: state.editsStamp(e))
 
 
 proc followLive(state: var AppState) =
@@ -2353,7 +2362,7 @@ proc followSpectrumFilters(state: var AppState; w, k: int) =
   template sw: untyped = state.spectra[w]
   if state.panels[k].layers.len == 0 or sw.traces.len == 0: return
   let pr = spectrumFilters(state.panels[k])
-  let (_, _, revision) = state.killedNow(sw)
+  let revision = state.killedNow(sw).revision
   var ownMoved = false
   var fileTraces: seq[int] = @[]
   var killed: seq[int] = @[]
