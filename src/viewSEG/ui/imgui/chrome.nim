@@ -15,7 +15,7 @@
 
 import std/[algorithm, math, strutils, unicode]
 import imguin/cimgui
-import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors]
+import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors, spectrumdocs]
 from ../../core/project import lastPart
 import ../../view/[agentwords, jobstatus, theme]
 import fonts, icons, marks, menus, plotviews, style, symbols
@@ -138,13 +138,11 @@ type
     ## A control line with the Freeze pin reserved at the right of its first row.
     left*, top*, right*, rowRight*, size*: float32
 
-const FreezeWord = "Freeze"
-
 proc freezeWidth(size: float32): float32 =
   ## The Freeze pin's width: its icon's square, the word after it and a
   ## frame's padding at the end.
   let style = igGetStyle()
-  round(size + style.ItemSpacing.x + igCalcTextSize(FreezeWord, nil, false, -1).x +
+  round(size + style.ItemSpacing.x + igCalcTextSize(FreezeLabel, nil, false, -1).x +
     style.FramePadding.x)
 
 proc beginControlLine*(): ControlLine =
@@ -182,11 +180,11 @@ proc drawFreeze*(line: ControlLine; id, tipText, mark: string; frozen: bool; t: 
   ImDrawList_AddText_FontPtr(igGetWindowDrawList(), font, px,
     ImVec2_c(x: round(pos.x + (line.size - ts.x) / 2), y: round(pos.y + (line.size - ts.y) / 2)),
     u32(col), IconPin.cstring, nil, 0, nil)
-  let word = igCalcTextSize(FreezeWord, nil, false, -1)
+  let word = igCalcTextSize(FreezeLabel, nil, false, -1)
   ImDrawList_AddText_FontPtr(igGetWindowDrawList(), font, igGetFontSize(),
     ImVec2_c(x: round(pos.x + line.size + igGetStyle().ItemSpacing.x),
       y: round(pos.y + (line.size - word.y) / 2)),
-    u32(col), FreezeWord.cstring, nil, 0, nil)
+    u32(col), FreezeLabel.cstring, nil, 0, nil)
   tooltip(tipText, "", t)
   let y = max(after.y, line.top + line.size + igGetStyle().ItemSpacing.y)
   igSetCursorScreenPos(ImVec2_c(x: line.left, y: y))

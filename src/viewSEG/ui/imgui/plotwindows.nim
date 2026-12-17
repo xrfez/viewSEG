@@ -20,7 +20,7 @@
 import std/[math, sets, strutils, tables]
 import imguin/cimgui
 import ../../core/[colourmaps, explain, geometry, plotcursor, plotoptions,
-  spectrogramdocs, state, units,
+  spectrogramdocs, spectrumdocs, state, units,
   vibprofile]
 import ../../view/[analysisview, axisfit, curveplot, theme]
 import chrome, curveplot as curves, explainmenu, fittext, overflow, icons, marks, placement,
@@ -284,7 +284,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
     of avVibrator: discard
     line.drawReset(w, name, marks, p, changed)
     let freezeTip = if w.view == avSpectrogram: spectrogramWords(sgoFreeze).explain
-                    else: "Freeze: " & PlotFreeze
+                    else: FreezeTip
     if line.drawFreeze(name, freezeTip, name & ".freeze", frozen, t, marks):
       frozen = not frozen
       changed = true

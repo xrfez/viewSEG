@@ -41,9 +41,13 @@
 ## Routing Reset or Freeze to the analysis window's generic words fails the Spectrogram
 ## draw checks.
 
+## Binding the Processed widget to the Response row fails the Spectrum draw check.
+## Drawing Files rows through a private sweep filter fails the shared filter check.
+
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
-    processing, sigtypes, spectra, spectrumdocs, state, traceorder, underlaystate, underlays, windowbook]
+  processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state, traceorder,
+  underlaystate, underlays, windowbook]
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
 import viewSEG/view/filetable
@@ -416,9 +420,7 @@ proc main*() =
       st.files.entries = @[entry]
       var table = FileTable()
       let book = st.windows.files
-      table.update(st.fileList, book.filter, FileOrder(), SweepFilter(
-        hide: not st.settings.files.listSignatureFiles, controller: book.controller.get(-1'i64),
-        vibrator: book.vibrator.get(-1)))
+      table.update(st.fileList, book.filter, FileOrder(), st.filesSweepFilter)
       doAssert (table.rows.len > 0) == shown, "Files table: " & message
       let answer = st.stateReport(Frontend(), """{"parts":["fileList"]}""")
       let data = parseJson(parseJson(answer)["content"][0]["text"].getStr)
@@ -459,6 +461,8 @@ proc main*() =
 
     # Individual row tooltips have no text mark. Check the argument passed to the tooltip.
     const window = staticRead("../src/viewSEG/ui/imgui/filelist.nim")
+    doAssert "ui.table.update(f, ui.filterText, order, st.filesSweepFilter)" in window,
+      "Files must draw rows through its shared sweep filter"
     doAssert "tip(e.path & \"\\n\" & sizeText(e.size) & \", modified \" & dateText(e.modified)" in
       window, "the Files row tooltip must describe the individual file"
 
@@ -477,12 +481,23 @@ proc main*() =
         ("soResponse", "lockedCheck("), ("soPhase", "lockedCheck("),
         ("soTime", "igCheckbox("), ("soReset", "igSmallButton((")]:
       let name = o[2 .. ^1].toLowerAscii & "Row"
-      doAssert (widget & name & ".label") in window and ("tip(" & name & ".explain)") in window,
+      doAssert ("let " & name & " = row(" & o & ")") in window and
+        (widget & name & ".label") in window and ("tip(" & name & ".explain)") in window,
         "Spectrum must draw the " & o & " label and tip from its option row"
-    doAssert "tip(phasePictureRow.explain)" in window or
+    doAssert "igBeginCombo(\"##phase picture\", ($d.phasePicture).cstring" in window and
       "tip(row(soPhasePicture).explain)" in window
-    doAssert "drawFreeze(name, \"Freeze: \" & FreezeSentence," in window
-    doAssert "igSmallButton(auxRow.label.cstring)" in window and "tip(auxRow.explain)" in window
+    doAssert "drawFreeze(name, row(soFreeze).explain," in window
+    const chrome = staticRead("../src/viewSEG/ui/imgui/chrome.nim")
+    doAssert "style.ItemSpacing.x + igCalcTextSize(FreezeLabel," in chrome and
+      "FreezeLabel.cstring" in chrome and "tooltip(tipText, \"\", t)" in chrome,
+      "the pin must draw and measure its shared words"
+    let spectrum = SpectrumWindow().spectrumRow(soFreeze)
+    let spectrogram = spectrogramWords(sgoFreeze)
+    doAssert spectrum.label == FreezeLabel and spectrogram.label == FreezeLabel and
+      spectrum.explain == FreezeTip and spectrogram.explain == FreezeTip,
+      "both Freeze rows must use the pin's words"
+    doAssert "let auxRow = w.spectrumRow(soAux)" in window and
+      "igSmallButton(auxRow.label.cstring)" in window and "tip(auxRow.explain)" in window
     for literal in ["\"dB\"", "\"Linear\"", "\"Log frequency\"", "\"Raw\"", "\"Processed\"",
         "\"Response\"", "\"Phase\"", "\"Visible time\"", "Reset options", "Filter the Aux"]:
       doAssert (literal & ",") notin window and (literal & ")") notin window,

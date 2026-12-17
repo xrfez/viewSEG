@@ -27,6 +27,9 @@
 ## popup is shut, "the closed popup's place". With an empty Place defaulting to the
 ## current record in the read, "the open popup's cleared Place must read empty" failed.
 ##
+## Without clearing the popup state before the window is drawn, the hidden plot's Place
+## still reads the popup text.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves records-*.png there.
 ##
@@ -163,19 +166,18 @@ proc main*() =
         if wait == 15: f.pressKey(skEnter, false)
         reach("goto place", 0)
       of 14:
-        if wait <= 6: f.click("plot.record") # the record's number opens the popup too
-        if wait == 10:
-          at = f.markOf("goto.ffid").centre
-          f.moveMouse(at)
-        if wait == 12: f.pressMouse(at, true)
-        if wait == 14: f.pressMouse(at, false)
-        if wait == 16: f.typeText($(FirstRecord + 1))
-        if wait == 18: f.pressKey(skEnter, true)
-        if wait == 19: f.pressKey(skEnter, false)
+        # The record's number opens the popup too. Wait for the FFID box before clicking it.
+        if wait > 6 and f.markOf("goto.ffid").size.x > 0: next "goto ffid open"
+        else: f.click("plot.record", focusing = true)
+      of 15:
+        f.click("goto.ffid")
+        if wait == 8: f.typeText($(FirstRecord + 1))
+        if wait == 10: f.pressKey(skEnter, true)
+        if wait == 11: f.pressKey(skEnter, false)
         if wait > 20 and f.gatherShown == 1 and f.laidOut:
           if shots.len > 0: discard f.savePng(shots / "records-survey.png")
           next "goto ffid"
-      of 15: # the popup is shut: the named read gives the place of the record shown
+      of 16: # the popup is shut: the named read gives the place of the record shown
         if wait > 12:
           var record, place, ffid = "(missing)"
           for row in f.frontend.seismicOptions():
@@ -194,10 +196,45 @@ proc main*() =
       userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     const order = ["listed", "click", "up", "home", "end", "plot", "page up", "page down",
-      "plot home", "plot end", "previous", "next", "goto open", "goto place", "goto ffid",
-      "goto closed"]
+      "plot home", "plot end", "previous", "next", "goto open", "goto place", "goto ffid open",
+      "goto ffid", "goto closed"]
     for i, s in order:
       doAssert reached.len > i, "stopped before " & s & ": reached " & $reached
+
+    # A popup draft belongs to a drawn plot. Hide the plot while Place is empty.
+    (stage, wait, since) = (0, 0, getMonoTime())
+    var hiddenChecked = false
+    proc onHidden(f: FrameInfo) =
+      inc wait
+      template nextStage() = (stage, wait, since) = (stage + 1, 0, getMonoTime())
+      case stage
+      of 0:
+        if f.laidOut and f.markOf("plot.data").size.x > 0: nextStage()
+      of 1:
+        f.click("plot.data")
+        if wait == 8: f.pressKey(skCtrl, true, {smCtrl})
+        if wait == 9: f.pressKey(skG, true, {smCtrl})
+        if wait == 10: f.pressKey(skG, false, {smCtrl})
+        if wait == 11: f.pressKey(skCtrl, false)
+        if wait > 14 and f.markOf("goto.position").size.x > 0: nextStage()
+      of 2:
+        if wait == 2: f.key(skBackspace)
+        if wait > 4 and f.placeValue == "":
+          f.apply Command(kind: ckFilter, panel: MainPanel,
+            filter: TraceFilter(seismic: false, auxiliary: true))
+          nextStage()
+      of 3:
+        if f.markOf("plot.data").size.x == 0:
+          doAssert f.gatherShown == 0 and f.placeValue == "1",
+            "the hidden plot's Place still reads the popup text"
+          hiddenChecked = true
+          f.stop()
+      else: discard
+      if overdue(wait, 3000, since): f.stop()
+    let hiddenCode = run(RunOptions(openPaths: @[fx.surveySegy()],
+      windowSize: (1600, 1000), indexCacheDir: some(fx.dir / "cache"), theme: forceDark,
+      userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onHidden))
+    doAssert hiddenCode == 0 and hiddenChecked, "stopped before hiding the plot at stage " & $stage
 
     # 100 000 records: End, then the wheel over the list.
     let many = fx.manyRecordsSegy()

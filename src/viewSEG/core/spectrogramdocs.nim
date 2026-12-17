@@ -25,7 +25,7 @@ const Words: array[SpectrogramOption, OptionDoc] = [
   sgoReset: OptionDoc(id: "reset", label: "Reset options",
     explain: "Back to the built-in options for this kind of plot. They are then what a " &
       "new window of this kind opens with"),
-  sgoFreeze: OptionDoc(id: "freeze", label: "Freeze", explain: "Freeze: " & FreezeSentence)]
+  sgoFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip)]
 
 func spectrogramWords*(option: SpectrogramOption): OptionDoc {.inline.} =
   ## The label, unit and tooltip for the control as drawn, without its window's value.

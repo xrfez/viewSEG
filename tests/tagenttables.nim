@@ -113,6 +113,8 @@
 ## Spectrogram options fail when the named part is absent, a different plot is included,
 ## or the named-only check is removed.
 
+## Omitting stored FFT windows from spectrumDocs drops the stored FFT controls.
+
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils]
 import parseSEG
@@ -729,6 +731,38 @@ proc main*() =
       "spectrumOptions"), "a different named part includes Spectrum options"
     doAssert not st.stateReport(Frontend(), "{}").body.hasKey("spectrumOptions"),
       "the overview includes Spectrum options"
+
+  block storedFftOptionsNamed:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      let path = fx.spectrumAuxSegy()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.panel(MainPanel).laidOut), "the spectrum fixture was not shown"
+      var pr = st.panel(MainPanel).layers[0].processing
+      pr.dc = dcMean
+      st.apply Command(kind: ckProcessing, panel: MainPanel, processing: pr)
+      let base = st.sessions[0].base
+      st.apply Command(kind: ckSpectrum, spectrumOf: MainPanel, spectrumTraces: @[base])
+      st.apply Command(kind: ckSpectrum, spectrumOf: MainPanel,
+        spectrumTraces: toSeq(base ..< base + 5))
+      doAssert st.settle(st.spectra.len == 3 and not st.spectra[1].waiting and
+        not st.spectra[2].waiting and st.spectra[2].spectrum.raw.len > 0),
+        "the stored FFT windows were not answered"
+      let answer = st.stateReport(Frontend(), """{"parts":["spectrumOptions"]}""")
+      const first = ["db", "linear", "log", "raw", "processed", "response", "phase",
+        "phase.picture", "time"]
+      var expected: seq[string]
+      for id in 0..2:
+        let prefix = "spectrum." & $id & "."
+        for suffix in first: expected.add prefix & suffix
+        if id != 0: expected.add prefix & "reset"
+        expected.add prefix & "freeze"
+        if id == 2: expected.add prefix & "filter-aux"
+      let rows = answer.body["spectrumOptions"]["options"]
+      let ids = rows.elems.mapIt(it["id"].getStr)
+      doAssert ids == expected, "the named read dropped or reordered stored FFT controls: " & $ids
+      doAssert rows[^1]["change"].getStr.contains("with aux: true")
 
   block reopenOptionsNamed:
     var st = initAppState()

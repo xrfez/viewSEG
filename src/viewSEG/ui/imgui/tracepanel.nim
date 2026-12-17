@@ -1450,6 +1450,7 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
   ## lower case ("seismic"). Its controls, then the start screen, a note, or
   ## the plot. Returns the commands and actions it asks for, and what lies
   ## under the mouse.
+  tp.stripUi.resetGoToShown()
   result.pick = noPick()
   let name = st.windowTitle(panel)
   let pk = st.findPanel(panel)

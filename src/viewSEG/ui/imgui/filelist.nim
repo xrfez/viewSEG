@@ -104,11 +104,6 @@ proc takeFilter(ui: var FileListUi; book: string) =
       zeroMem(addr ui.filter[0], ui.filter.len)
       if book.len > 0: copyMem(addr ui.filter[0], addr book[0], book.len)
 
-func sweepFilter(ui: FileListUi; st: AppState): SweepFilter =
-  SweepFilter(hide: not st.settings.files.listSignatureFiles,
-    controller: st.windows.files.controller.get(-1'i64),
-    vibrator: st.windows.files.vibrator.get(-1))
-
 proc refreshValues(ui: var FileListUi; f: FileList) =
   ## The listing's controllers, vibrators and counts, made again when its entries or pairs
   ## changed (a paired `.vib` takes its `.dat`'s).
@@ -526,13 +521,13 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   # signature files; while a filter hides rows the lines its wrapped sentence takes (and the
   # button's), at most FooterFilterLines
   let button = f.scanning and f.job != NoJob
-  let hiding = filtersHiding(f, ui.filterText, ui.sweepFilter(st))
+  let hiding = filtersHiding(f, ui.filterText, st.filesSweepFilter)
   let hides = hiding.name or hiding.controller or hiding.vibrator
   var lines = if button or ui.signatures > 0: 2 else: 1
   if hides:
     var colour: Rgba
     let text = footerText(f, ui.table.rows.len, ui.signatures,
-      st.settings.files.listSignatureFiles, ui.filterText, ui.sweepFilter(st), t, colour)
+      st.settings.files.listSignatureFiles, ui.filterText, st.filesSweepFilter, t, colour)
     let wrapped = igCalcTextSize(text.cstring, nil, false, igGetContentRegionAvail().x)
     let needed = int(wrapped.y / igGetTextLineHeight() + 0.5) + (if button: 1 else: 0)
     lines = max(lines, min(needed, FooterFilterLines))
@@ -635,7 +630,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       tip(filesSortTip(name))
   igPopItemFlag()
   let order = ui.syncSort(st, colAt, igTableGetSortSpecs(), res.commands, pressed)
-  ui.table.update(f, ui.filterText, order, ui.sweepFilter(st))
+  ui.table.update(f, ui.filterText, order, st.filesSweepFilter)
   let chosenRow = ui.table.chosenRow(f, f.chosen)
   let today = getTime()
   ui.keys.beforeRows()
@@ -855,7 +850,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     ui.keys.afterLast()
     ui.drawRows(st, f, t, marks, result)
     footer(st, f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles,
-      ui.filterText, ui.sweepFilter(st), t, marks, ui.keys, result)
+      ui.filterText, st.filesSweepFilter, t, marks, ui.keys, result)
     marks.mark("files.footer")
     let wait = st.listingWait()
     if wait.kind != wkNone:

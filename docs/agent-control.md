@@ -296,8 +296,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   including controls in its popovers. The `options` rows carry stable IDs, labels, current values,
   availability and any reason a control is unavailable, plus the tooltip where the window shows
   one. `change` names the command and its arguments, or `refused` gives the reason there is no
-  command. Place gives the text in the open Go to record popup, including an empty value if
-  cleared. When the popup is closed, Place gives the current record's one-based position.
+  command. While the Go to record popup is drawn, Place gives its text, including an empty
+  value if cleared. Otherwise, Place gives the current record's one-based position.
   The read includes the active preset rename, trace filter and time shift drafts while their
   popovers are open. The overview omits this part.
 - `mapOptions`: Use `{"parts":["mapOptions"]}` for the Map window's controls in draw order: the
@@ -335,9 +335,10 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   fields of the Seismic read, with the window's own words: `explain` is its tooltip, and the
   tooltips of Processed, Response, Phase and Visible time say what the window does now, so a
   box that cannot be ticked (`available` false) has its reason as `whyNot`. A locked box reads
-  `off` as it is drawn. `change` is the `spectrum display` command that sets the control
-  (`spectrum` the window's id, `spectrumShow` the field); Reset options has `refused`. The
-  overview omits this part.
+  `off` as it is drawn. Use `spectrum display` with `spectrum` (the window's id) and the
+  corresponding field in `spectrumShow`, or the top-level `frozen` for Freeze. Filter the Aux
+  traces too uses `processing` with the window's `panel` and `processing.aux: true`.
+  Reset options gives a `refused` reason. The overview omits this part.
 - `spectrogramOptions`: Use `{"parts":["spectrogramOptions"]}` for the controls of each open
   Spectrogram window. Rows use the window's plot ID (`spectrogram.2.frame`, for example) and
   follow draw order: Frame, overlap, floor, colour map, Reset options and Freeze. The numeric

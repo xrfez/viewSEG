@@ -637,9 +637,10 @@ SEG kind (`core/filekinds`: `fkDat`, `fkVib`), never by their extension. Both go
   ground force (`AnalysisAsk.forceNote`).
 - **A folder of sweeps.** The scan and the watch read each signature file's header through `fs`
   (`core/sweepinfo`: a `.dat`'s first two blocks and its last, a `.vib`'s 47 bytes) into
-  `FileEntry.sweep`; no sample is decoded. `view/filetable` has the sweep columns (`sweepCell`),
-  the Trigger sort (`sweepKey`) and the controller / vibrator / tick filter (`SweepFilter`); the
-  tick is `Settings.files.listSignatureFiles` and costs no scan. `core/sweeppairs` pairs a `.dat`
+  `FileEntry.sweep`; no sample is decoded. `view/filetable` has the sweep columns (`sweepCell`)
+  and the Trigger sort (`sweepKey`). The controller, vibrator and signature-file filters live
+  in `core/filefilters` (`SweepFilter`, `fileRowMatches`, `hasFileRows`).
+  The tick is `Settings.files.listSignatureFiles` and costs no scan. `core/sweeppairs` pairs a `.dat`
   and a `.vib` by time (`pairSweeps`, pure, O(n log n); the list's pairs are made again on the UI
   thread when a signature entry is added, removed or changed) and searches for the partner of a file
   opened alone (`findPairWork`, a background job, `mkPaired`). `ckOpenPair` shows the partner in the

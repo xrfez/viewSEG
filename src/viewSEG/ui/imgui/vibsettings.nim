@@ -3,6 +3,7 @@
 
 import std/[math, strutils, tables]
 import imguin/cimgui
+from ../../core/spectrumdocs import FreezeTip
 import ../../core/[plotoptions, state, units, vibprofile]
 import ../../view/analysisview
 import ../../view/theme
@@ -763,7 +764,7 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
       selected = igIsPopupOpen_Str("##wheel", 0), tipText = wheelTip,
       markName = name & ".wheel", badge = findings.len > 0):
     igOpenPopup_Str("##wheel", 0)
-  if strip.drawFreeze(name, "Freeze: " & PlotFreeze, name & ".freeze", frozen, t, marks):
+  if strip.drawFreeze(name, FreezeTip, name & ".freeze", frozen, t, marks):
     frozen = not frozen
     changed = true
   # the roles asked for from the polarity line: the popover opens at the ground force's row

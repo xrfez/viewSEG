@@ -28,7 +28,7 @@ type
     position: array[16, char] ## a place in the file, from 1
     ffid: array[16, char]     ## a field record number
     problem: string           ## why the last number typed went nowhere
-    shown: bool               ## the popup is open after the last draw
+    shown: bool               ## the popup is drawn and remains open this frame
 
   TraceStripUi* = object                    ## Keeps the strip's inputs and layout between
                                             ## frames, and the gear and Go to popups' state.
@@ -67,6 +67,10 @@ proc seismicInputs*(s: TraceStripUi): SeismicInputs =
   if s.sortKeys.open:
     result.sortDraft = some(s.sortKeys.draft)
     result.sortVendorFilter = sortVendorText()
+
+proc resetGoToShown*(s: var TraceStripUi) {.inline.} =
+  ## Clears the last frame's popup state before drawing the trace panel.
+  s.goto.shown = false
 
 proc askGoTo*(s: var TraceStripUi) {.inline.} =
   ## Opens the Go to record popup the next time it is drawn.

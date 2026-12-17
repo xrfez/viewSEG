@@ -1338,9 +1338,9 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
-  ## Reopen, Seismic and Map give their controls only when `reopenOptions`,
-  ## `seismicOptions`, `mapOptions` or `spectrumOptions` is named, respectively.
-  ## Spectrogram gives its controls only when `spectrogramOptions` is named.
+  ## Reopen, Seismic, Map, Spectrum and Spectrogram give their controls only when
+  ## `reopenOptions`, `seismicOptions`, `mapOptions`, `spectrumOptions` or
+  ## `spectrogramOptions` is named, respectively.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

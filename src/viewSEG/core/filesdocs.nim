@@ -244,6 +244,12 @@ func treatChange(o: FilesOption; command: Command): string =
     result.add '.'
   result.add " Requires change. At keep the choice is remembered with the file."
 
+func filesSweepFilter*(st: AppState): SweepFilter =
+  ## The signature-file filter used by the Files table and its option read.
+  let book = st.windows.files
+  SweepFilter(hide: not st.settings.files.listSignatureFiles,
+    controller: book.controller.get(-1'i64), vibrator: book.vibrator.get(-1))
+
 proc filesDocs*(st: AppState; overview = false): seq[OptionDoc] =
   ## Options in window order. The row menu reports the chosen seismic file's choices.
   ## An overview gives the controls through the sort header. A named read includes the
@@ -317,9 +323,7 @@ proc filesDocs*(st: AppState; overview = false): seq[OptionDoc] =
       if list.folder.len == 0 or list.subfolders.len == 0: d.whyNot = "No subfolder rows"
     of foFile:
       d.value = list.chosen
-      let sweep = SweepFilter(hide: not listed, controller: book.controller.get(-1'i64),
-        vibrator: book.vibrator.get(-1))
-      if not list.hasFileRows(book.filter, sweep): d.whyNot = "No file rows"
+      if not list.hasFileRows(book.filter, st.filesSweepFilter): d.whyNot = "No file rows"
       d.change = "command \"" & $ckShowFile & "\": path, panel. For survey files use load survey."
     of foTreat..foTime:
       d.whyNot = menuWhy

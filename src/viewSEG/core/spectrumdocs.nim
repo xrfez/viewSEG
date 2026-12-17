@@ -5,7 +5,6 @@
 ## "spectrum.2.db" the second FFT window's. The words that depend on the window (what the
 ## plot's filters do, the time a frozen window is on) are made here from the window itself.
 
-import std/strutils
 import command, optiondocs, phasepicture, spectra, state, valuetext
 
 type
@@ -24,8 +23,11 @@ type
     soAux
 
 const
+  FreezeLabel* = "Freeze" ## The text beside the pin.
   FreezeSentence* = "keep these traces while the plot moves on"
-    ## what Freeze's tooltip says after "Freeze: "
+    ## The sentence after the label in the Freeze tooltip.
+  FreezeTip* = FreezeLabel & ": " & FreezeSentence
+    ## The tooltip of the Freeze pin in the spectrum and analysis windows.
   NoFilterOn = "No filter is on in the plot"
   ChangeLevel = ". Requires change."
   DisplayChange = "command \"" & $ckSpectrumDisplay & "\": spectrum (the window's id: "
@@ -50,25 +52,24 @@ const
     soTime: OptionDoc(id: "time", label: "Visible time"),
     soReset: OptionDoc(id: "reset", label: "Reset options", explain: "Back to the built-in " &
       "options for an FFT window. They are then what a new FFT window opens with"),
-    soFreeze: OptionDoc(id: "freeze", label: "Freeze",
-      explain: "Freeze: " & FreezeSentence),
+    soFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip),
     soAux: OptionDoc(id: "filter-aux", label: "Filter the Aux traces too", explain: "Ticks " &
       "\"Filter the Aux traces too\" in the Seismic window's Filters, so its auxiliary " &
       "traces go through the filters in the plot and in the spectra (untick it there to " &
       "undo)")]
 
-func processedReady*(w: SpectrumWindow): bool =
-  ## Whether Processed can be ticked: a processed curve is there, or the
-  ## plot's filters change the samples and the answer in hand has not
-  ## already said they produced none. A trace's own filter is part of the
-  ## raw curve, not processing, so it does not unlock the box.
+func processedReady(w: SpectrumWindow): bool =
+  # Whether Processed can be ticked: a processed curve is there, or the
+  # plot's filters change the samples and the answer in hand has not
+  # already said they produced none. A trace's own filter is part of the
+  # raw curve, not processing, so it does not unlock the box.
   if w.spectrum.processed.len > 0: return true
   if not w.processing.hasFilters: return false
   if w.spectrum.raw.len > 0 and not w.waiting: return false
   true
 
-func processedTip*(w: SpectrumWindow): string =
-  ## The Processed box's tooltip: what the curve went through, or why there is none.
+func processedTip(w: SpectrumWindow): string =
+  # The Processed box's tooltip: what the curve went through, or why there is none.
   if w.processedReady and w.spectrum.filters.len > 0:
     "Through the plot's filters: " & w.spectrum.filters
   elif not w.processing.hasFilters: NoFilterOn
@@ -87,13 +88,13 @@ func responseTip*(w: SpectrumWindow): string =
     "The filters reached none of these traces: their response is not drawn"
   else: "The plot has no pass band or notch to draw"
 
-func phaseTip*(w: SpectrumWindow): string =
-  ## The Phase box's tooltip.
+func phaseTip(w: SpectrumWindow): string =
+  # The Phase box's tooltip.
   if w.hasPhase: "The phase of this trace, under its amplitude. " & PhaseHelp
   else: "The phase is drawn for the spectrum of one trace"
 
-func timeTip*(w: SpectrumWindow): string =
-  ## The Visible time box's tooltip; a frozen FFT window names the time it is frozen on.
+func timeTip(w: SpectrumWindow): string =
+  # The Visible time box's tooltip; a frozen FFT window names the time it is frozen on.
   if w.id == LiveSpectrum or not w.frozen:
     "The time the Seismic window shows; off: the whole trace"
   else:
