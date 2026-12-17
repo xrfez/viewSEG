@@ -246,10 +246,6 @@ proc mapOptions*(mu: MapUi; st: AppState): seq[OptionDoc] =
     inputs.foldWhy[kind] = mu.folds.foldWhy(st, kind)
   st.mapDocs(inputs)
 
-func drawnWords*(mu: MapUi): seq[DrawnWord] =
-  ## Every word the Layers and gear popovers and the strip were last drawn with (for tests).
-  result = mu.strip.drawn & mu.folds.foldDrawn & mu.unders.underlayDrawn
-
 func foldLayerLine*(mu: MapUi): lent string {.inline.} = mu.folds.foldLayerLine
   ## The pre-plot fold layer's line in the Layers popover as drawn last (for tests).
 

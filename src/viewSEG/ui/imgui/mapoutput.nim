@@ -21,15 +21,51 @@ type
       ## a row's **Find...** was chosen: the underlay it names; the app shows the file dialog
       ## and relinks it to the file chosen
 
-type DrawnWord* = object
-  ## The words a control was last drawn with, for the tests that compare them with its row.
-  id*, label*, tip*: string
+when defined(testMapWords):
+  type
+    DrawnWord* = object
+      ## The arguments used to draw one Map control, in submission order.
+      id*: string    ## Its option row ID.
+      label*: string ## The caption passed to the widget, if it has one.
+      tip*: string   ## The help passed to the tooltip, if it has one.
+      value*: string ## The preview or value text passed to the widget, if captured.
 
-proc say*(drawn: var seq[DrawnWord]; id, label, tip: string): string {.discardable.} =
-  ## Notes the label and the tooltip a control is drawn with, and gives the tooltip back to be
-  ## drawn, so that what is noted is what is drawn.
-  drawn.add DrawnWord(id: id, label: label, tip: tip)
-  result = tip
+    WordKind = enum
+      wkLabel, wkTip, wkValue
+
+  var frameWords {.threadvar.}: seq[DrawnWord]
+
+  proc beginMapWords*() =
+    ## Starts the Map's argument capture for this frame.
+    frameWords.setLen(0)
+
+  proc mapDrawnWords*(): lent seq[DrawnWord] =
+    ## Borrows the Map control arguments captured in the most recent frame.
+    result = frameWords
+
+  proc captureWord(id, text: string; kind: WordKind): string =
+    if frameWords.len == 0 or frameWords[^1].id != id:
+      frameWords.add DrawnWord(id: id)
+    case kind
+    of wkLabel: frameWords[^1].label = text
+    of wkTip: frameWords[^1].tip = text
+    of wkValue: frameWords[^1].value = text
+    result = text
+
+template mapLabelArg*(id, text: string): string =
+  ## Passes the actual widget label through the test capture.
+  when defined(testMapWords): captureWord(id, text, wkLabel)
+  else: text
+
+template mapTipArg*(id, text: string): string =
+  ## Passes the actual tooltip argument through the test capture.
+  when defined(testMapWords): captureWord(id, text, wkTip)
+  else: text
+
+template mapValueArg*(id, text: string): string =
+  ## Passes the actual widget preview or value text through the test capture.
+  when defined(testMapWords): captureWord(id, text, wkValue)
+  else: text
 
 proc tip*(text: string) =
   ## Wraps map help at `TipWidth`, including during a press. A tip near the

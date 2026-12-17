@@ -211,12 +211,12 @@ const
         "off the map"),
       ucUp: row("up", "Up", "Move this underlay up: it is drawn over the ones below it"),
       ucDown: row("down", "Down", "Move this underlay down"),
-      ucChooseSystem: row("system", "Choose system...", "Choose the coordinate system the " &
+      ucChooseSystem: row("system", $riChooseSystem, "Choose the coordinate system the " &
         "file's numbers are in, when it states none or states the wrong one"),
-      ucAsTheFileSays: row("file-system", "As the file says",
+      ucAsTheFileSays: row("file-system", $riAsTheFileSays,
         "Go back to the system the file states"),
-      ucFind: row("find", "Find...", "Say where this file is now"),
-      ucRemove: row("remove", "Remove from the map",
+      ucFind: row("find", $riFind, "Say where this file is now"),
+      ucRemove: row("remove", $riRemove,
         "Take the underlay off the map (the file is not touched)")]
 
 template mapWords*(o: MapOption): untyped =
@@ -236,8 +236,9 @@ func rulerTip*(unit: string): string =
 
 func shotsLabel*(sources, withFile: int): string =
   ## The Shots in the folder tick: how many of the survey's sources have a file.
-  if sources == 0: "Shots in the folder (with a survey file's sources loaded)"
-  else: "Shots in the folder: " & $withFile & " of " & $sources & " sources have a file"
+  let title = Words[moShots].label
+  if sources == 0: result = title & " (with a survey file's sources loaded)"
+  else: result = title & ": " & $withFile & " of " & $sources & " sources have a file"
 
 func described(o: MapOption; value: string; change = ""; refused = ""; why = ""; label = "";
     explain = ""): OptionDoc =
@@ -254,7 +255,7 @@ func described(o: MapOption; value: string; change = ""; refused = ""; why = "";
 
 func lengthLabel*(m: MapLengths; own: string): string =
   ## The line of a length unit in the gear popover; `own` names the survey's unit.
-  if m == dlSurvey: "As the survey gives them (" & own & ")"
+  if m == dlSurvey: Words[moLenSurvey].label & " (" & own & ")"
   else:
     case m
     of dlMetres: Words[moLenMetres].label
@@ -280,6 +281,11 @@ func toleranceUnit*(st: AppState): SurveyUnit =
   ## The unit of the position tolerance box, from the active check or the survey.
   let g = st.recordQc.geometry
   if g.ready and g.tolerance > 0: g.positionUnit else: st.surveyUnit
+
+func underlayControl*(item: RowItem): UnderlayControl =
+  ## The option row matching an underlay menu item.
+  result = [riChooseSystem: ucChooseSystem, riAsTheFileSays: ucAsTheFileSays,
+    riFind: ucFind, riRemove: ucRemove][item]
 
 func underlayControlId*(c: UnderlayControl; id: int): string =
   ## Identifies a control by the underlay's ID, which survives reorder and relinking.
@@ -377,7 +383,7 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
     why = box)
   result.add described(moTemplateCrossline, $m.spreadTemplate.crosslineHalf, shape &
     "crosslineHalf)" &
-    NeedsKeep, why = box, label = "across " & st.unitsOf)
+    NeedsKeep, why = box, label = Words[moTemplateCrossline].label & " " & st.unitsOf)
   let fold = "command \"" & $ckMapOptions & "\": mapOptions (fold: "
   result.add described(moFoldStored, onOff(m.foldStored), fold & "stored)" & NeedsKeep)
   for o in [moFoldPreplot, moFoldActual, moFoldDifference]:
@@ -413,16 +419,14 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
   for u in underlayRows(st.underlays, inputs.underlayPieces):
     let kept = st.inProject and not u.sessionOnly
     result.add underlayRow(u, ucShow, kept, hidden)
-    result.add underlayRow(u, ucOpacity, kept, hidden)
     result.add underlayRow(u, ucMenu, kept, hidden)
+    for item in u.menu:
+      result.add underlayRow(u, underlayControl(item.item), kept, hidden,
+        (if item.enabled: "" else: "Not on offer for this underlay now"))
+    result.add underlayRow(u, ucOpacity, kept, hidden)
     result.add underlayRow(u, ucUp, kept, hidden, (if u.canMoveUp: "" else: "It is the top one"))
     result.add underlayRow(u, ucDown, kept, hidden,
       (if u.canMoveDown: "" else: "It is the last one"))
-    for item in u.menu:
-      let c = [riChooseSystem: ucChooseSystem, riAsTheFileSays: ucAsTheFileSays,
-        riFind: ucFind, riRemove: ucRemove][item.item]
-      result.add underlayRow(u, c, kept, hidden,
-        (if item.enabled: "" else: "Not on offer for this underlay now"))
   # The filters, the position tolerance after its filter, then the noise exclusion.
   var tolerance = mapWords(moTolerance)
   tolerance.value = mapNumberText(positionTolerance(st.positionToleranceSetting, st.toleranceUnit))
@@ -449,7 +453,8 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
   let convertible = not metresPerUnit(st.surveyUnit).isNaN
   for (o, l) in [(moLenSurvey, dlSurvey), (moLenMetres, dlMetres), (moLenFeet, dlFeet),
       (moLenUsFeet, dlUsFeet)]:
+    let why = if l != dlSurvey and not convertible: NotConvertible else: ""
     result.add described(o, onOff(m.lengths == l), refused = NoLocalCommand, label = lengthLabel(l,
       (if st.surveyUnit == suNotGiven: "not given" else: $st.surveyUnit & ", " &
         st.surveyUnit.abbreviation)),
-      why = (if l != dlSurvey and not convertible: NotConvertible else: ""))
+      why = why, explain = why)

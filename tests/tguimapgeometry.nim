@@ -34,7 +34,7 @@ import std/[math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[maplayers, theme]
-import utils/[fixtures, waiting]
+import utils/[fixtures, mapwords, waiting]
 
 type
   Step = object
@@ -125,12 +125,15 @@ proc runMain() =
         doAssert filterLabel(mfPositionOff, h[mfPositionOff]) ==
           "Header position disagrees with the survey  (1)"
         doAssert f.markOf("map.filter tolerance").size.x > 0, "no tolerance box"
-        let ids = f.frontend.mapOptions().mapIt(it.id)
+        let rows = f.frontend.mapOptions()
+        let ids = rows.mapIt(it.id)
         const tick = "map.filter.header-position-disagrees-with-the-survey"
         let index = ids.find(tick)
         doAssert index >= 0 and index + 2 < ids.len and ids[index + 1] == tick & ".select" and
           ids[index + 2] == "map.filter.tolerance",
-          "Map options did not put Select before the position tolerance")
+          "Map options did not put Select before the position tolerance"
+        doAssertDrawnAreRows(mapDrawnWords(), rows, [tick, tick & ".select",
+            "map.filter.tolerance"]))
     proc typeTolerance(text: string; want: float64; marked: int) =
       # point at the box, click it, wait for the keyboard, empty it, type, Enter: a key a
       # frame; when the setting has not followed after a while, Escape and all again

@@ -21,9 +21,8 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-filters-*.png there.
-## The words the strip and the Layers popover were drawn with are the rows' words of the named
-## `mapOptions` read. Seen to fail: with the drawn colour-by tip changed to a literal, "map.colour.by:
-## drawn tip" failed.
+## The Map option read follows the widget arguments in submission order. With the
+## Colour by widget's text changed to "Wrong label", its row comparison failed.
 ## Seen to fail: with the empty map skipping the renderer, the Layers popover showed plain
 ## "Noisy" and "Killed" labels instead of "not checked".
 
@@ -134,11 +133,12 @@ proc runMain() =
     step("the drawn words are the rows' words", noop, proc (f: FrameInfo): bool =
       result = wait > 1
       if result:
-        doAssertDrawnAreRows(f.mapWindow.drawnWords, f.frontend.mapOptions(),
+        doAssertDrawnAreRows(mapDrawnWords(), f.frontend.mapOptions(),
           ["map.layers", "map.zoom.out", "map.zoom.in", "map.fit", "map.back", "map.ruler",
             "map.more", "map.colour.by", "map.group.preplot", "map.group.recorded",
             "map.group.underlays", "map.template", "map.fold.stored", "map.fold.preplot",
-            "map.fold.actual", "map.fold.difference", "map.shots"]))
+            "map.fold.actual", "map.fold.difference", "map.shots",
+            "map.filter.dead-in-the-headers", "map.filter.dead-in-the-headers.select"]))
     step("ringed", proc (f: FrameInfo) =
       f.pressKey(skEscape, true)
       f.pressKey(skEscape, false)

@@ -19,7 +19,6 @@ type
     toleranceSet: bool                     # Whether the input has been synced with the setting.
     filterLabels: array[MapFilter, string] # The filter labels the Layers popover last drew.
     stripWidths: array[4, float32]         # Each group's width as drawn last frame.
-    drawn: seq[DrawnWord]                  # The words the controls were last drawn with.
 
   MapAskKind* = enum ## View changes requested by the strip.
     maNone,          ## Leave the view as it is.
@@ -160,18 +159,18 @@ proc numberEntry(id: string; value: float64; format: string; typed: var float64)
   typed = float64(v)
   igIsItemDeactivatedAfterEdit()
 
-proc drawTemplateRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var MapOutput) =
+proc drawTemplateRow(st: AppState; marks: var Marks; res: var MapOutput) =
   ## The template box's tick, under the Preplot: what the planned spreads
   ## come from, and the template they are generated from when no relation
   ## file is loaded.
   var s = st.settings
   var on = s.map.templateBox
   let words = mapWords(moTemplate)
-  if igCheckbox(words.label.cstring, addr on):
+  if igCheckbox(mapLabelArg(words.id, words.label).cstring, addr on):
     s.map.templateBox = on
     res.commands.add Command(kind: ckSettings, settings: s)
   marks.mark("map.template")
-  tip(p.drawn.say(words.id, words.label, words.explain))
+  tip(mapTipArg(words.id, words.explain))
   if not on: return
   igIndent(0)
   let listed = st.survey.listedLayer(st.shownDomain)
@@ -186,8 +185,8 @@ proc drawTemplateRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var
     igTextUnformatted("Template (no relation file is loaded):", nil)
     for (shape, o) in [(tsPatch, moTemplatePatch), (tsBox, moTemplateBox)]:
       let label = mapWords(o).label
-      p.drawn.say(mapWords(o).id, label, "")
-      if igRadioButton_Bool(label.cstring, t.shape == shape) and t.shape != shape:
+      if igRadioButton_Bool(mapLabelArg(mapWords(o).id, label).cstring, t.shape == shape) and
+          t.shape != shape:
         t.shape = shape
         changed = true
       marks.mark("map.template " & (if shape == tsPatch: "patch" else: "box"))
@@ -200,15 +199,15 @@ proc drawTemplateRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var
         (t.lines, changed) = (int(clamp(typed, 1, MaxTemplateLines)), true)
       marks.mark("map.template lines")
       igSameLine(0, -1)
-      p.drawn.say(mapWords(moTemplateLines).id, mapWords(moTemplateLines).label, "")
-      igTextUnformatted(mapWords(moTemplateLines).label.cstring, nil)
+      igTextUnformatted(mapLabelArg(mapWords(moTemplateLines).id, mapWords(
+          moTemplateLines).label).cstring, nil)
       igSameLine(0, -1)
       if numberEntry("##channels", float64(t.channels), "%.0f", typed):
         (t.channels, changed) = (int(clamp(typed, 1, MaxTemplateChannels)), true)
       marks.mark("map.template channels")
       igSameLine(0, -1)
-      p.drawn.say(mapWords(moTemplateChannels).id, mapWords(moTemplateChannels).label, "")
-      igTextUnformatted(mapWords(moTemplateChannels).label.cstring, nil)
+      igTextUnformatted(mapLabelArg(mapWords(moTemplateChannels).id, mapWords(
+          moTemplateChannels).label).cstring, nil)
     of tsBox:
       igTextUnformatted("±", nil)
       igSameLine(0, 2)
@@ -216,22 +215,21 @@ proc drawTemplateRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var
         (t.inlineHalf, changed) = (typed, true)
       marks.mark("map.template inline")
       igSameLine(0, -1)
-      p.drawn.say(mapWords(moTemplateInline).id, mapWords(moTemplateInline).label, "")
-      igTextUnformatted(mapWords(moTemplateInline).label.cstring, nil)
+      igTextUnformatted(mapLabelArg(mapWords(moTemplateInline).id, mapWords(
+          moTemplateInline).label).cstring, nil)
       igSameLine(0, 2)
       if numberEntry("##crossline", t.crosslineHalf, "%.1f", typed) and typed > 0:
         (t.crosslineHalf, changed) = (typed, true)
       marks.mark("map.template crossline")
       igSameLine(0, -1)
       let across = mapWords(moTemplateCrossline).label & " " & st.unitsOf
-      p.drawn.say(mapWords(moTemplateCrossline).id, across, "")
-      igTextUnformatted(across.cstring, nil)
+      igTextUnformatted(mapLabelArg(mapWords(moTemplateCrossline).id, across).cstring, nil)
     if changed:
       s.map.spreadTemplate = bounded(t)
       res.commands.add Command(kind: ckSettings, settings: s)
   igUnindent(0)
 
-proc drawShotsRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var MapOutput) =
+proc drawShotsRow(st: AppState; marks: var Marks; res: var MapOutput) =
   ## The folder's shots' tick, under the Recorded: how many of the survey's
   ## sources have a file, and how far the files' reading is.
   var s = st.settings
@@ -242,11 +240,11 @@ proc drawShotsRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var Ma
     if st.survey.layers[i].origin == loSurveyFile:
       sources += st.survey.layers[i].points[prSource].len
   let label = shotsLabel(sources, x.pointRefs.len)
-  if igCheckbox(label.cstring, addr on):
+  if igCheckbox(mapLabelArg(mapWords(moShots).id, label).cstring, addr on):
     s.map.folderShots = on
     res.commands.add Command(kind: ckSettings, settings: s)
   marks.mark("map.shots")
-  tip(p.drawn.say(mapWords(moShots).id, label, mapWords(moShots).explain))
+  tip(mapTipArg(mapWords(moShots).id, mapWords(moShots).explain))
   if on and sources > 0:
     igIndent(0)
     let left = x.pending.len + x.jobPaths.len
@@ -292,7 +290,7 @@ proc toleranceRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var Ma
     (p.toleranceFor, p.toleranceSet) = (shown, true)
   igIndent(0)
   igAlignTextToFramePadding()
-  igTextUnformatted(mapWords(moTolerance).label.cstring, nil)
+  igTextUnformatted(mapLabelArg(mapWords(moTolerance).id, mapWords(moTolerance).label).cstring, nil)
   igSameLine(0, -1)
   if binBox("##positiontolerance", p.toleranceBuf, mapNumberText(positionTolerance(0, unit))):
     let v = boxValue(p.toleranceBuf)
@@ -306,8 +304,7 @@ proc toleranceRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var Ma
     p.toleranceSet = false # (refused: the box shows the tolerance in force again)
   marks.mark("map.filter tolerance")
   marks.mark("map.filter tolerance " & mapNumberText(shown))
-  tip(p.drawn.say(mapWords(moTolerance).id, mapWords(moTolerance).label,
-    mapWords(moTolerance).explain))
+  tip(mapTipArg(mapWords(moTolerance).id, mapWords(moTolerance).explain))
   igSameLine(0, -1)
   let words = if unit.abbreviation.len > 0: unit.abbreviation & " from the survey"
               else: "from the survey (in its unit)"
@@ -347,18 +344,18 @@ proc drawFilters(p: var MapStripUi; st: AppState; hits: array[MapFilter, FilterH
     var on = f in st.settings.map.filters
     let h = if on: hits[f] else: FilterHits()
     p.filterLabels[f] = filterLabel(f, h)
-    if igCheckbox(filterLabel(f, h).cstring, addr on):
+    if igCheckbox(mapLabelArg(filterId(f), p.filterLabels[f]).cstring, addr on):
       var s = st.settings
       if on: s.map.filters.incl f else: s.map.filters.excl f
       res.commands.add Command(kind: ckSettings, settings: s)
     marks.mark("map.filter " & $f)
-    tip(filterTip(f, h, st.amplitudeInEffect.outlierZ))
+    tip(mapTipArg(filterId(f), filterTip(f, h, st.amplitudeInEffect.outlierZ)))
     if on and h.traces.len > 0:
       igSameLine(0, -1)
-      if igSmallButton(FilterSelectLabel.cstring):
+      if igSmallButton(mapLabelArg(filterId(f) & ".select", FilterSelectLabel).cstring):
         res.commands.add Command(kind: ckSelect, traces: h.traces, mode: smReplace)
       marks.mark("map.filter select " & $f)
-      tip(filterSelectTip(h.traces.len))
+      tip(mapTipArg(filterId(f) & ".select", filterSelectTip(h.traces.len)))
     if f == mfPositionOff and on: p.toleranceRow(st, marks, res)
     igPopID()
   let geometry = geometryShown(st)
@@ -383,7 +380,7 @@ proc colourPick(id, mark, now: string; items, itemMarks: openArray[string]; pick
   result = -1
   igSetNextItemWidth(round(igCalcTextSize("Crossline".cstring, nil, false, -1).x +
     2 * igGetStyle().FramePadding.x + 24))
-  if igBeginCombo(id.cstring, now.cstring, 0):
+  if igBeginCombo(id.cstring, mapValueArg(id[2..^1], now).cstring, 0):
     for k, item in items:
       if igSelectable_Bool((item & "##" & id & $k).cstring, k == picked, 0,
           ImVec2_c(x: 0, y: 0)):
@@ -392,10 +389,10 @@ proc colourPick(id, mark, now: string; items, itemMarks: openArray[string]; pick
     igEndCombo()
   marks.mark(mark)
 
-proc drawColourBy(p: var MapStripUi; st: AppState; marks: var Marks; res: var MapOutput) =
+proc drawColourBy(st: AppState; marks: var Marks; res: var MapOutput) =
   ## Colour by stored faults or mean RMS, in the Layers list, before the groups.
   igAlignTextToFramePadding()
-  igTextUnformatted(mapWords(moColourBy).label.cstring, nil)
+  igTextUnformatted(mapLabelArg(mapWords(moColourBy).id, mapWords(moColourBy).label).cstring, nil)
   igSameLine(0, 8)
   var s = st.settings
   const byItems = ColourByItems
@@ -403,8 +400,7 @@ proc drawColourBy(p: var MapStripUi; st: AppState; marks: var Marks; res: var Ma
     ["map.colour by off", "map.colour by faults", "map.colour by mean"], ord(s.map.colourBy),
     marks)
   if by >= 0: s.map.colourBy = ColourBy(by)
-  tip(p.drawn.say(mapWords(moColourBy).id, mapWords(moColourBy).label,
-    mapWords(moColourBy).explain))
+  tip(mapTipArg(mapWords(moColourBy).id, mapWords(moColourBy).explain))
   if s.map.colourBy != cbOff:
     igSameLine(0, 8)
     const sides = ColourSides
@@ -440,17 +436,17 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("map.units disagree")
-  p.drawColourBy(st, marks, res)
+  drawColourBy(st, marks, res)
   for g in MapGroup:
     var on = g notin st.settings.map.hiddenGroups
     let words = mapWords(groupWords[g])
-    let label = $g & GroupLabels[g]
-    if igCheckbox(label.cstring, addr on):
+    let label = words.label
+    if igCheckbox(mapLabelArg(words.id, label).cstring, addr on):
       var s = st.settings
       if on: s.map.hiddenGroups.excl g else: s.map.hiddenGroups.incl g
       res.commands.add Command(kind: ckSettings, settings: s)
     marks.mark("map.group " & ($g).toLowerAscii)
-    tip(p.drawn.say(words.id, label, words.explain))
+    tip(mapTipArg(words.id, words.explain))
     igIndent(0)
     var any = false
     igBeginDisabled(not on)
@@ -474,9 +470,9 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
       igTextDisabled("%s", none.cstring)
     case g
     of mgPreplot:
-      p.drawTemplateRow(st, marks, res)
+      drawTemplateRow(st, marks, res)
       folds.drawFoldRow(st, marks, res.commands)
-    of mgRecorded: p.drawShotsRow(st, marks, res)
+    of mgRecorded: drawShotsRow(st, marks, res)
     of mgUnderlays: discard
     igUnindent(0)
   var shotLogs = false # a log with positions only: no entry, not even an empty one, else
@@ -510,10 +506,6 @@ proc placePopover(at: ImVec2_c; width: float32) =
   igSetNextWindowSizeConstraints(ImVec2_c(x: 0, y: 0), ImVec2_c(x: vp.WorkSize.x,
     y: max(igGetFrameHeight() * 4, vp.WorkPos.y + vp.WorkSize.y - at.y - 8)), nil, nil)
 
-func drawn*(p: MapStripUi): lent seq[DrawnWord] {.inline.} =
-  ## The words the strip and its popovers were last drawn with (for tests).
-  p.drawn
-
 proc layersWidth(layers: openArray[MapLayerView]; words: openArray[string]): float32 =
   # Reserve the scrollbar too. Fold totals can make the popover scroll during
   # a click, when spilling into a separate window would lose the press.
@@ -536,43 +528,46 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
   ## and whether the ruler button was clicked.
   let right = igGetCursorScreenPos().x + igGetContentRegionAvail().x
   var under: array[2, ImVec2_c] # below the Layers button and below the gear
-  p.drawn.setLen(0)
+  when defined(testMapWords): beginMapWords()
 
   p.stripGroup(0, right, 0):
-    if button(IconLayers & "  Layers##layers", marks, "map.layers"):
+    const layersLabel = IconLayers & "  " & mapWords(moLayers).label & "##layers"
+    if button(mapLabelArg(mapWords(moLayers).id, layersLabel), marks, "map.layers"):
       igOpenPopup_Str(layersId, 0)
     under[0] = ImVec2_c(x: igGetItemRectMin().x, y: igGetItemRectMax().y)
-    tip(p.drawn.say(mapWords(moLayers).id, mapWords(moLayers).label, mapWords(moLayers).explain))
+    tip(mapTipArg(mapWords(moLayers).id, mapWords(moLayers).explain))
   p.stripGroup(1, right, 14):
-    if button(IconZoomOut & "##zoomout", marks, "map.zoom out"): result.ask = maZoomOut
-    tip(p.drawn.say(mapWords(moZoomOut).id, mapWords(moZoomOut).label,
-      mapWords(moZoomOut).explain))
+    if button(mapLabelArg(mapWords(moZoomOut).id, IconZoomOut & "##zoomout"), marks,
+        "map.zoom out"): result.ask = maZoomOut
+    tip(mapTipArg(mapWords(moZoomOut).id, mapWords(moZoomOut).explain))
     igSameLine(0, 2)
-    if button(IconZoomIn & "##zoomin", marks, "map.zoom in"): result.ask = maZoomIn
-    tip(p.drawn.say(mapWords(moZoomIn).id, mapWords(moZoomIn).label,
-      mapWords(moZoomIn).explain))
+    if button(mapLabelArg(mapWords(moZoomIn).id, IconZoomIn & "##zoomin"), marks,
+        "map.zoom in"): result.ask = maZoomIn
+    tip(mapTipArg(mapWords(moZoomIn).id, mapWords(moZoomIn).explain))
     igSameLine(0, 2)
-    if button(IconFit & "##fit", marks, "map.fit"): result.ask = maFit
-    tip(p.drawn.say(mapWords(moFit).id, mapWords(moFit).label, mapWords(moFit).explain))
+    if button(mapLabelArg(mapWords(moFit).id, IconFit & "##fit"), marks,
+        "map.fit"): result.ask = maFit
+    tip(mapTipArg(mapWords(moFit).id, mapWords(moFit).explain))
     igSameLine(0, 2)
     igBeginDisabled(st.map.back.len == 0)
-    if button(IconPrevious & "##back", marks, "map.back"):
+    if button(mapLabelArg(mapWords(moBack).id, IconPrevious & "##back"), marks, "map.back"):
       result.output.commands.add Command(kind: ckMapBack)
     igEndDisabled()
-    tip(p.drawn.say(mapWords(moBack).id, mapWords(moBack).label, mapWords(moBack).explain))
+    tip(mapTipArg(mapWords(moBack).id, mapWords(moBack).explain))
   p.stripGroup(2, right, 14):
     if rulerOn:
       igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(t.roles[rlSelection]))
       igPushStyleColor_Vec4(ImGui_Col_ButtonHovered.cint, vec4(t.roles[rlHover]))
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
-    result.rulerClicked = button(IconRuler & "  Ruler##ruler", marks, "map.ruler button")
+    const rulerLabel = IconRuler & "  " & mapWords(moRuler).label & "##ruler"
+    result.rulerClicked = button(mapLabelArg(mapWords(moRuler).id, rulerLabel), marks, "map.ruler button")
     if rulerOn: igPopStyleColor(3)
-    tip(p.drawn.say(mapWords(moRuler).id, mapWords(moRuler).label,
-      rulerTip(lengthUnitName(st.shownLengths.unit))))
+    tip(mapTipArg(mapWords(moRuler).id, rulerTip(lengthUnitName(st.shownLengths.unit))))
   p.stripGroup(3, right, 14):
-    if button(IconSettings & "##more", marks, "map.more"): igOpenPopup_Str(moreId, 0)
+    if button(mapLabelArg(mapWords(moMore).id, IconSettings & "##more"), marks,
+        "map.more"): igOpenPopup_Str(moreId, 0)
     under[1] = ImVec2_c(x: igGetItemRectMin().x, y: igGetItemRectMax().y)
-    tip(p.drawn.say(mapWords(moMore).id, mapWords(moMore).label, mapWords(moMore).explain))
+    tip(mapTipArg(mapWords(moMore).id, mapWords(moMore).explain))
   placePopover(under[0], layersWidth(layers, noiseLines(st)))
   if igBeginPopup(layersId, 0):
     p.drawLayers(st, layers, marks, hits, t, folds, unders, result.output)
@@ -582,19 +577,20 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
   if igBeginPopup(moreId, 0):
     igSeparatorText("Underlays")
     let add = mapWords(moAddUnderlay)
-    if igMenuItem_Bool(add.label.cstring, nil, false, true): result.output.addUnderlay = true
+    if igMenuItem_Bool(mapLabelArg(add.id, add.label).cstring, nil, false,
+        true): result.output.addUnderlay = true
     marks.mark("map.more.add underlay")
-    tip(p.drawn.say(add.id, add.label, add.explain))
+    tip(mapTipArg(add.id, add.explain))
     igSeparatorText("The point under the pointer")
     let now = st.settings.map.info
     for (m, o) in [(miPopup, moInfoPopup), (miStrip, moInfoStrip)]:
       let label = mapWords(o).label
-      if igRadioButton_Bool(label.cstring, now == m) and now != m:
+      if igRadioButton_Bool(mapLabelArg(mapWords(o).id, label).cstring, now == m) and now != m:
         var s = st.settings
         s.map.info = m
         result.output.commands.add Command(kind: ckSettings, settings: s)
       marks.mark("map.more." & $m)
-      tip(p.drawn.say(mapWords(o).id, label, mapWords(o).explain))
+      tip(mapTipArg(mapWords(o).id, mapWords(o).explain))
     igSeparatorText("Lengths (the scale bar, the ruler)")
     let u = st.surveyUnit
     let convertible = not metresPerUnit(u).isNaN
@@ -602,18 +598,20 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     for (m, o) in [(dlSurvey, moLenSurvey), (dlMetres, moLenMetres), (dlFeet, moLenFeet),
         (dlUsFeet, moLenUsFeet)]:
       let label = lengthLabel(m, own)
-      let lengthTip = p.drawn.say(mapWords(o).id, label, mapWords(o).explain)
-      igBeginDisabled(m != dlSurvey and not convertible)
+      let disabled = m != dlSurvey and not convertible
+      igBeginDisabled(disabled)
       let now = st.settings.map.lengths
-      if igRadioButton_Bool(label.cstring, now == m) and now != m:
+      if igRadioButton_Bool(mapLabelArg(mapWords(o).id, label).cstring, now == m) and now != m:
         var s = st.settings
         s.map.lengths = m
         result.output.commands.add Command(kind: ckSettings, settings: s)
       igEndDisabled()
       marks.mark("map.more." & $m)
-      if m != dlSurvey and not convertible and igIsItemHovered(
+      let lengthTip = mapTipArg(mapWords(o).id,
+        (if disabled: NotConvertible else: mapWords(o).explain))
+      if disabled and igIsItemHovered(
           ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-        igTextUnformatted(NotConvertible.cstring, nil)
+        igTextUnformatted(lengthTip.cstring, nil)
         igEndTooltip()
       elif igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
         igTextUnformatted(lengthTip.cstring, nil)

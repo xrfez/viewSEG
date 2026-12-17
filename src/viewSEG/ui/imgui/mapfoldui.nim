@@ -33,7 +33,6 @@ type
     stored: StoredFold                                 # the stored fold layer drawn
     diffWhy: string # why the stored difference cannot be drawn (`differenceWhy`)
     storedSaid: string                                 # the note under the Stored fold ticks
-    drawn: seq[DrawnWord]                              # the words the controls were drawn with
 
 proc keepForStragglers*(fu: FoldUi) =
   ## Keeps fold data alive for jobs still running at quit.
@@ -183,7 +182,7 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
     fu.foldSplitSet = true
     fu.foldSplitError = ("", "")
   var changed = false
-  igTextUnformatted(mapWords(moOffsets).label.cstring, nil)
+  igTextUnformatted(mapLabelArg(mapWords(moOffsets).id, mapWords(moOffsets).label).cstring, nil)
   igSameLine(0, -1)
   if splitBox("##foldoffsets", fu.foldSplitBufs.offsets, "all, or 0, 1000, 2000", 22):
     let text = bufText(fu.foldSplitBufs.offsets)
@@ -194,23 +193,23 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
       if good != s.map.foldOffsets: (s.map.foldOffsets, s.map.foldOffsetClass) = (good, 0)
       changed = true
   marks.mark("map.fold offsets")
-  tip(fu.drawn.say(mapWords(moOffsets).id, mapWords(moOffsets).label, SplitTip))
+  tip(mapTipArg(mapWords(moOffsets).id, SplitTip))
   igSameLine(0, -1)
   igTextUnformatted(unit.cstring, nil)
   if fu.foldSplitError.offsets.len > 0: wrapped(fu.foldSplitError.offsets)
   if s.map.foldOffsets.len > 0:
     igIndent(0)
-    igTextUnformatted(mapWords(moOffsetPick).label.cstring, nil)
+    igTextUnformatted(mapLabelArg(mapWords(moOffsetPick).id, mapWords(moOffsetPick).label).cstring, nil)
     igSameLine(0, -1)
     let edges = parseEdges(s.map.foldOffsets).edges
     let k = splitPick(FoldSplit(kind: spOffset, edges: edges, pick: s.map.foldOffsetClass - 1),
       "##foldoffsetpick", "map.fold offsets pick", unit, s.map.foldOffsetClass, marks)
-    tip(fu.drawn.say(mapWords(moOffsetPick).id, mapWords(moOffsetPick).label, SplitTip))
+    tip(mapTipArg(mapWords(moOffsetPick).id, SplitTip))
     if k >= 0:
       (s.map.foldOffsetClass, changed) = (k, true)
       if k > 0: s.map.foldSector = 0
     igUnindent(0)
-  igTextUnformatted(mapWords(moSectors).label.cstring, nil)
+  igTextUnformatted(mapLabelArg(mapWords(moSectors).id, mapWords(moSectors).label).cstring, nil)
   igSameLine(0, -1)
   if splitBox("##foldsectors", fu.foldSplitBufs.sectors, "all", 3):
     let sectors = parseSectors(bufText(fu.foldSplitBufs.sectors))
@@ -220,16 +219,16 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
         sectors.sectors, 0)
       changed = true
   marks.mark("map.fold sectors")
-  tip(fu.drawn.say(mapWords(moSectors).id, mapWords(moSectors).label, SplitTip))
+  tip(mapTipArg(mapWords(moSectors).id, SplitTip))
   if fu.foldSplitError.sectors.len > 0: wrapped(fu.foldSplitError.sectors)
   if s.map.foldSectors >= MinSectors:
     igIndent(0)
-    igTextUnformatted(mapWords(moSectorPick).label.cstring, nil)
+    igTextUnformatted(mapLabelArg(mapWords(moSectorPick).id, mapWords(moSectorPick).label).cstring, nil)
     igSameLine(0, -1)
     let k = splitPick(FoldSplit(kind: spAzimuth, sectors: s.map.foldSectors,
       pick: s.map.foldSector - 1), "##foldsectorpick", "map.fold sectors pick", unit,
       s.map.foldSector, marks)
-    tip(fu.drawn.say(mapWords(moSectorPick).id, mapWords(moSectorPick).label, SplitTip))
+    tip(mapTipArg(mapWords(moSectorPick).id, SplitTip))
     if k >= 0:
       (s.map.foldSector, changed) = (k, true)
       if k > 0: s.map.foldOffsetClass = 0
@@ -271,7 +270,9 @@ proc foldTick(fu: var FoldUi; st: AppState; marks: var Marks; commands: var seq[
   fu.foldLabels[kind] = fu.foldWords(st, kind)
   if kind == fkPreplot: fu.foldLabel = fu.foldLabels[kind]
   igBeginDisabled(reason.len > 0 and not on)
-  if igCheckbox((fu.foldLabels[kind] & "###fold" & $ord(kind)).cstring, addr on):
+  template words: untyped = mapWords([moFoldPreplot, moFoldActual, moFoldDifference][ord(kind)])
+  let label = fu.foldLabels[kind] & "###fold" & $ord(kind)
+  if igCheckbox(mapLabelArg(words.id, label).cstring, addr on):
     (s.map.foldLayer, s.map.foldActual, s.map.foldDifference) = (false, false, false)
     case kind
     of fkPreplot: s.map.foldLayer = on
@@ -282,8 +283,7 @@ proc foldTick(fu: var FoldUi; st: AppState; marks: var Marks; commands: var seq[
   marks.mark(["map.fold", "map.fold actual", "map.fold difference"][ord(kind)])
   # The tip can open its own window on mouse-down. Filtering that window's
   # focus in frames keeps the tick active through release.
-  tip(fu.drawn.say(mapWords([moFoldPreplot, moFoldActual, moFoldDifference][ord(kind)]).id,
-    fu.foldLabels[kind], if reason.len > 0: reason else: FoldTips[kind]))
+  tip(mapTipArg(words.id, if reason.len > 0: reason else: words.explain))
   if reason.len > 0 and not on and (kind == fkPreplot or st.survey.foldReason.len == 0):
     igIndent(0)
     wrapped(reason)
@@ -295,15 +295,14 @@ proc drawFoldRow*(fu: var FoldUi; st: AppState; marks: var Marks; commands: var 
   ## files cannot give one; the bin sizes and the totals under them once one is ticked.
   ## Stored fold draws the project's bins instead, and does not follow the files.
   var stored = st.settings.map.foldStored
-  fu.drawn.setLen(0)
-  if igCheckbox((mapWords(moFoldStored).label & "###foldstored").cstring, addr stored):
+  const label = mapWords(moFoldStored).label & "###foldstored"
+  if igCheckbox(mapLabelArg(mapWords(moFoldStored).id, label).cstring, addr stored):
     var turned = st.settings
     turned.map.foldStored = stored
     if stored and not turned.map.foldAny: turned.map.foldActual = true
     commands.add Command(kind: ckSettings, settings: turned)
   marks.mark("map.fold stored")
-  tip(fu.drawn.say(mapWords(moFoldStored).id, mapWords(moFoldStored).label,
-    mapWords(moFoldStored).explain))
+  tip(mapTipArg(mapWords(moFoldStored).id, mapWords(moFoldStored).explain))
   for kind in FoldKind: fu.foldTick(st, marks, commands, kind)
   var s = st.settings
   if s.map.foldAny:
@@ -315,8 +314,7 @@ proc drawFoldRow*(fu: var FoldUi; st: AppState; marks: var Marks; commands: var 
       fu.foldBufsSet = true
     let unit = st.unitsOf
     var changed = false
-    fu.drawn.say(mapWords(moBinAlong).id, mapWords(moBinAlong).label, "")
-    igTextUnformatted(mapWords(moBinAlong).label.cstring, nil)
+    igTextUnformatted(mapLabelArg(mapWords(moBinAlong).id, mapWords(moBinAlong).label).cstring, nil)
     igSameLine(0, -1)
     if binBox("##foldalong", fu.foldBufs.along, "natural"):
       let v = boxValue(fu.foldBufs.along)
@@ -325,8 +323,7 @@ proc drawFoldRow*(fu: var FoldUi; st: AppState; marks: var Marks; commands: var 
     marks.mark("map.fold along")
     igSameLine(0, -1)
     igTextUnformatted(unit.cstring, nil)
-    fu.drawn.say(mapWords(moBinAcross).id, mapWords(moBinAcross).label, "")
-    igTextUnformatted(mapWords(moBinAcross).label.cstring, nil)
+    igTextUnformatted(mapLabelArg(mapWords(moBinAcross).id, mapWords(moBinAcross).label).cstring, nil)
     igSameLine(0, -1)
     if binBox("##foldacross", fu.foldBufs.across, "natural"):
       let v = boxValue(fu.foldBufs.across)
@@ -479,7 +476,3 @@ func foldBinLine*(fu: FoldUi; drawn: ref FoldResult; bin: int; unit: string): st
   ## Describes a bin of `drawn`, including any error attached to the stored fold.
   result = drawn[].foldText(bin, unit)
   if drawn == fu.stored.shown: result.add fu.stored.errorText(bin)
-
-func foldDrawn*(fu: FoldUi): lent seq[DrawnWord] {.inline.} =
-  ## The words the fold controls were last drawn with (for tests).
-  fu.drawn

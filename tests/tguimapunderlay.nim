@@ -73,6 +73,7 @@
 ##
 ## With the named read using the last Layers draw, the underlay is absent before the first
 ## opening and its opacity stays at 50% after a closed-menu change to 75%.
+## Putting opacity before the menu in the read failed the widget submission-order check.
 ## With the hidden-group check omitted, the underlay tick reads available while disabled.
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`
 ## (the tester does). `VIEWSEG_SCREENSHOTS=<dir>` saves the scenes as PNG files there.
@@ -635,11 +636,10 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
           doAssert f.markOf("map.underlay " & what & " " & UnderlayName).size.x > 0, what
         doAssert f.rowsNow[0].percent == 100 and f.rowsNow[0].tick
         let rows = f.frontend.mapOptions()
-        doAssertDrawnAreRows(f.mapWindow.drawnWords, rows, ["map.underlay.show." &
-            $f.core.underlays[0].id,
-          "map.underlay.opacity." & $f.core.underlays[0].id, "map.underlay.up." & $f.core.underlays[
-              0].id,
-          "map.underlay.down." & $f.core.underlays[0].id])
+        let id = "." & $f.core.underlays[0].id
+        doAssertDrawnAreRows(mapDrawnWords(), rows, ["map.underlay.show" & id,
+          "map.underlay.menu" & id, "map.underlay.opacity" & id, "map.underlay.up" & id,
+          "map.underlay.down" & id])
         f.shot("underlay-layers.png"))
     add("the row's menu", proc (f: FrameInfo) =
       f.click(f.markOf("map.underlay menu " & UnderlayName).centre),
@@ -649,9 +649,10 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
         for item in ["Choose system...", "As the file says"]:
           doAssert f.markOf("map.underlay item " & item).size.x > 0, item
         doAssert f.markOf("map.underlay item Find...").size.x == 0, "Find... for a file there"
-        doAssertDrawnAreRows(f.mapWindow.drawnWords, f.frontend.mapOptions(),
-          ["map.underlay.system." & $f.core.underlays[0].id, "map.underlay.remove." &
-              $f.core.underlays[0].id]))
+        let id = "." & $f.core.underlays[0].id
+        doAssertDrawnAreRows(mapDrawnWords(), f.frontend.mapOptions(),
+          ["map.underlay.menu" & id, "map.underlay.system" & id, "map.underlay.remove" & id,
+            "map.underlay.opacity" & id]))
     add("the menu seen", noop, proc (f: FrameInfo): bool =
       result = stepWait > 5
       if result: f.shot("underlay-menu.png"))
@@ -930,7 +931,7 @@ proc windowAdd(fx: Fixtures; tif, second, fake, floated: string; shots: string) 
     add("the gear", gear, proc (f: FrameInfo): bool =
       result = f.gearOpen
       if result:
-        doAssertDrawnAreRows(f.mapWindow.drawnWords, f.frontend.mapOptions(),
+        doAssertDrawnAreRows(mapDrawnWords(), f.frontend.mapOptions(),
           ["map.more.add-underlay", "map.more.info.popup", "map.more.info.strip",
             "map.more.lengths.survey", "map.more.lengths.metres", "map.more.lengths.feet",
             "map.more.lengths.us-feet"])

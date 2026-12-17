@@ -43,7 +43,6 @@ type
     chooser: CrsChooser
     chooseFor: string              ## the underlay (its key) the chooser is open for
     rows: seq[UnderlayRowView]     ## the rows as drawn last
-    drawn: seq[DrawnWord]          ## the words the rows were drawn with
 
 func gives(r: UnderlayRow): bool =
   ## Whether the tracker can be given the underlay: opened and placed.
@@ -220,7 +219,9 @@ proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var 
     findUnderlay: var string) =
   ## The row's menu button and its items.
   let id = "##underlaymenu"
-  if igSmallButton("...##menu"): igOpenPopup_Str(id.cstring, 0)
+  const label = UnderlayWords[ucMenu].label & "##menu"
+  if igSmallButton(mapLabelArg(underlayControlId(ucMenu, v.id), label).cstring): igOpenPopup_Str(
+      id.cstring, 0)
   marks.mark("map.underlay menu " & v.name)
   # Opened with its right edge under the button, inside the main window: past its edge a
   # popup becomes a window of its own, which takes the keyboard focus.
@@ -231,11 +232,13 @@ proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var 
   igSetNextWindowPos(ImVec2_c(x: max(vp.WorkPos.x, min(igGetItemRectMax().x - room,
     vp.WorkPos.x + vp.WorkSize.x - room)), y: igGetItemRectMax().y), ImGui_Cond_Always.cint,
     ImVec2_c(x: 0, y: 0))
-  tipOf(UnderlayWords[ucMenu].explain)
+  tipOf(mapTipArg(underlayControlId(ucMenu, v.id), UnderlayWords[ucMenu].explain))
   if igBeginPopup(id.cstring, 0):
     for m in v.menu:
       let on = m.enabled
-      if igMenuItem_Bool(($m.item).cstring, nil, false, on):
+      let control = underlayControl(m.item)
+      if igMenuItem_Bool(mapLabelArg(underlayControlId(control, v.id),
+          UnderlayWords[control].label).cstring, nil, false, on):
         case m.item
         of riChooseSystem:
           u.chooser.open()
@@ -244,12 +247,7 @@ proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var 
         of riFind: findUnderlay = v.key
         of riRemove: cmds.add command(v.key, uaRemove)
       marks.mark("map.underlay item " & $m.item)
-      let control = case m.item
-        of riChooseSystem: ucChooseSystem
-        of riAsTheFileSays: ucAsTheFileSays
-        of riFind: ucFind
-        of riRemove: ucRemove
-      tipOf(u.drawn.say(underlayControlId(control, v.id), $m.item, m.item.itemTip(on)))
+      tipOf(mapTipArg(underlayControlId(control, v.id), m.item.itemTip(on)))
     igEndPopup()
 
 proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
@@ -261,14 +259,15 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(
       if v.tone == tnWarning: t.roles[rlWarning] else: t.roles[rlTextDisabled]))
   var shown = on
-  if igCheckbox((v.name & "##tick").cstring, addr shown):
+  let tickLabel = v.name & "##tick"
+  if igCheckbox(mapLabelArg(underlayControlId(ucShow, v.id), tickLabel).cstring, addr shown):
     var c = command(v.key, uaShow)
     c.underlayShown = shown
     cmds.add c
   if v.tone != tnNormal: igPopStyleColor(1)
   marks.mark("map.underlay " & v.name)
   let rowTip = if v.tooltip.len > 0: v.tooltip else: UnderlayWords[ucShow].explain
-  tipOf(u.drawn.say(underlayControlId(ucShow, v.id), v.name, rowTip))
+  tipOf(mapTipArg(underlayControlId(ucShow, v.id), rowTip))
   igSameLine(0, -1)
   igSetCursorPosX(igGetCursorPosX() + max(0'f32,
     igGetContentRegionAvail().x - igGetFrameHeight() * 1.5))
@@ -283,28 +282,27 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
       c.underlayOpacity = float64(snapped) / 100
       cmds.add c
   marks.mark("map.underlay opacity " & v.name)
-  tipOf(u.drawn.say(underlayControlId(ucOpacity, v.id), UnderlayWords[ucOpacity].label,
-    UnderlayWords[ucOpacity].explain))
+  tipOf(mapTipArg(underlayControlId(ucOpacity, v.id), UnderlayWords[ucOpacity].explain))
   igSameLine(0, -1)
   let label = $(clamp(percent, 0, 100)) & "%"
   let labelWidth = igCalcTextSize("100%", nil, false, -1).x
   igSetCursorPosX(igGetCursorPosX() + labelWidth - igCalcTextSize(label.cstring, nil, false, -1).x)
   igAlignTextToFramePadding()
-  igTextUnformatted(label.cstring, nil)
+  igTextUnformatted(mapValueArg(underlayControlId(ucOpacity, v.id), label).cstring, nil)
   igSameLine(0, -1)
   igBeginDisabled(not v.canMoveUp)
-  if igArrowButton("##up", ImGui_Dir_Up): cmds.add command(v.key, uaMoveUp)
+  if igArrowButton(mapLabelArg(underlayControlId(ucUp, v.id), "##up").cstring,
+      ImGui_Dir_Up): cmds.add command(v.key, uaMoveUp)
   igEndDisabled()
   marks.mark("map.underlay up " & v.name)
-  tipOf(u.drawn.say(underlayControlId(ucUp, v.id), UnderlayWords[ucUp].label,
-    UnderlayWords[ucUp].explain))
+  tipOf(mapTipArg(underlayControlId(ucUp, v.id), UnderlayWords[ucUp].explain))
   igSameLine(0, -1)
   igBeginDisabled(not v.canMoveDown)
-  if igArrowButton("##down", ImGui_Dir_Down): cmds.add command(v.key, uaMoveDown)
+  if igArrowButton(mapLabelArg(underlayControlId(ucDown, v.id), "##down").cstring,
+      ImGui_Dir_Down): cmds.add command(v.key, uaMoveDown)
   igEndDisabled()
   marks.mark("map.underlay down " & v.name)
-  tipOf(u.drawn.say(underlayControlId(ucDown, v.id), UnderlayWords[ucDown].label,
-    UnderlayWords[ucDown].explain))
+  tipOf(mapTipArg(underlayControlId(ucDown, v.id), UnderlayWords[ucDown].explain))
   if v.status.len > 0:
     sentence(v.status, v.tone, t)
     marks.mark("map.underlay status " & v.name)
@@ -329,7 +327,6 @@ proc drawRows*(u: var UnderlayUi; st: AppState; marks: var Marks; cmds: var seq[
   ## The rows of the Underlays group, the top underlay first. **Find...** on a missing row
   ## sets `findUnderlay` to that row's key.
   u.rows = underlayRows(st.underlays, u.pieces(st))
-  u.drawn.setLen(0)
   for v in u.rows:
     u.row(v, u.said.getOrDefault(v.id).text, marks, cmds, t, findUnderlay)
 
@@ -347,7 +344,3 @@ proc drawChooser*(u: var UnderlayUi; st: AppState; t: Theme; marks: var Marks;
     c.underlayCode = code
     cmds.add c
     u.chooseFor = ""
-
-func underlayDrawn*(u: UnderlayUi): lent seq[DrawnWord] {.inline.} =
-  ## The words the underlay rows were last drawn with (for tests).
-  u.drawn
