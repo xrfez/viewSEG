@@ -33,11 +33,13 @@
 ##   model, "project document". With a window-edge pick kept and compared when
 ##   `abs(pick - model) <= band`, the guided 100 m error said "median -20.0 ms" and compared
 ##   46 traces instead of "no pick within 20 ms".
+## With the settings writer omitting the break-show defaults, the plot section was missing
+## `(breakShowPicks true)`.
 
-import std/[math, strutils]
+import std/[assertions, math, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[breakmodel, firstbreakjobs, firstbreaks, join, project, projectnif,
-  settingsnif, settings, panels, geometry]
+  settingsnif, settings, panels, geometry, nif]
 import utils/[breakfiles, fixtures]
 
 const Truth = BreakModel(source: bmGiven, v1: 2500, interceptMs: 20)
@@ -271,9 +273,20 @@ proc main*() =
     doAssert asPreset(d).breakShowPicks, "a preset keeps the switch"
     doAssert not withPreset(d, DisplaySettings()).breakShowPicks
     doAssert DisplaySettings().breakShowPicks and DisplaySettings().breakShowModel
-    doAssert settingsDocument(Settings()).count("breakShow") == 0, "defaults are not written"
+    let defaults = settingsDocument(Settings())
+    let root = parseNif(defaults, "settings.nif").filterIt(it.isTree("settings"))
+    doAssert root.len == 1, "expected one settings section"
+    let flags = parseNif("(breakShowPicks true) (breakShowModel true) (breakShowWeak false)",
+      "display defaults")
+    for name in ["plot", "aux"]:
+      let section = root[0].kids.filterIt(it.isTree(name))
+      doAssert section.len == 1, "expected one " & name & " section"
+      for flag in flags:
+        let written = section[0].kids.filterIt(it.isTree(flag.tag))
+        doAssert written == @[flag], name & " must write (" & flag.tag & " " &
+          flag.kids[0].text & ")"
     d.breakShowPicks = true
-    doAssert settingsDocument(Settings()).count("breakPickColour") == 0, "defaults are not written"
+    doAssert defaults.count("breakPickColour") == 0, "defaults are not written"
     doAssert asPreset(d).breakSize == bzMedium and asPreset(d).breakPickColour.a == 0,
       "a preset keeps no size"
     doAssert withPreset(d, DisplaySettings()).breakSize == bzLarge
@@ -281,8 +294,7 @@ proc main*() =
     # Seen to fail: with the weak picks' switch or the picking choice left out of the settings
     # writer, "the weak picks' switch was not kept" and "the picking choice was not kept".
     doAssert not DisplaySettings().breakShowWeak and DisplaySettings().breakPickOn == pbSmoothed
-    doAssert settingsDocument(Settings()).count("breakShowWeak") == 0 and
-      settingsDocument(Settings()).count("breakPickOn") == 0, "defaults are not written"
+    doAssert defaults.count("breakPickOn") == 0, "the default picking choice is omitted"
     d.breakShowWeak = true
     d.breakPickOn = pbAsRecorded
     s.plot.display = d
