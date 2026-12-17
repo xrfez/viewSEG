@@ -18,6 +18,8 @@
 ## Seen to fail: with the failing stretches left out, "no error-colour pixel in the phase
 ## plot"; with Judge left inside Setup, "the Judge box is inside Setup"; with Details ignored,
 ## "details did not happen".
+## With the Details tooltip hardcoded to "recorded reference", "the Details tip reads"
+## reported the wrong noun for a seismic auxiliary trace.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -83,6 +85,18 @@ proc main*() =
         f.moveMouse(c)
         f.pressMouse(c, true)
         f.pressMouse(c, false), after(4))
+    proc checkDetailsTip(status: string) =
+      const mark = "new plot 1.details"
+      const prefix = mark & " tip "
+      let expected = prefix & "Details (" & status & "): off, the judged signal alone, " &
+        "one force plot, the limits table. | On, the other ground force, M and B, " &
+        "the aux reference and the harmonics too, and a table of every signal"
+      step("Details tip " & status, proc (f: FrameInfo) =
+        f.moveMouse(f.markOf(mark).centre), proc (f: FrameInfo): bool =
+        let tips = f.markNames(prefix)
+        result = tips.len > 0
+        if result:
+          doAssert tips == @[expected], "the Details tip reads " & $tips)
     proc errorPixels(f: FrameInfo; plot: int): int =
       ## The pixels of the error colour in the plotting area of plot `plot`.
       let d = f.markOf("new plot 1.plot " & $plot & ".data")
@@ -177,6 +191,7 @@ proc main*() =
       let shot = getEnv("VIBSIMPLE_SHOT")
       if shot.len > 0: discard f.savePng(shot)
       true)
+    checkDetailsTip("off")
     click("new plot 1.details")
     step("details on", noop, proc (f: FrameInfo): bool =
       let w = f.core.plots[0]
@@ -189,6 +204,7 @@ proc main*() =
           "GF from M and B" in names and "M" in names,
           $names)
     step("settle details", noop, after(25))
+    checkDetailsTip("on")
     step("the Details view", noop, proc (f: FrameInfo): bool =
       let shot = getEnv("VIBSIMPLE_SHOT_DETAILS")
       if shot.len > 0: discard f.savePng(shot)

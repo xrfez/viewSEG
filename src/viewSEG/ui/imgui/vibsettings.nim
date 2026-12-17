@@ -142,7 +142,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     if found >= 0 and not st.references.entries[found].missing:
       projectName = st.references.entries[found].name
   let projectLabel = ProjectReferencePrefix & projectName
-  let ownNoun = st.vibRefNoun(w) # "recorded reference" or "aux reference"
+  let ownLabel = fileReferenceName(st.vibRefNoun(w))
   let projectOn = projectName.len > 0 and p.projectReference
   let refCombo = if projectName.len > 0:
                    max(combo, round(igCalcTextSize(projectLabel.cstring, nil, false, -1).x +
@@ -183,7 +183,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
       let now = p.roles.field
       let fileRef = role == "Ref" and fileRefPlace >= 0
       let shown = if project and projectOn: projectLabel
-                  elif fileRef and now == fileRefPlace: "This record's " & ownNoun
+                  elif fileRef and now == fileRefPlace: ownLabel
                   elif now in 0 ..< names.len: names[now]
                   else: "none"
       if igBeginCombo(("##" & role).cstring, shown.cstring, 0):
@@ -197,8 +197,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
             "measured against it too (Ref (recorded))")
         if fileRef:
           let on = now == fileRefPlace and not projectOn
-          let ownLabel = ("This record's " & ownNoun).cstring
-          if igSelectable_Bool(ownLabel, on, 0, ImVec2_c(x: 0, y: 0)) and not on:
+          if igSelectable_Bool(ownLabel.cstring, on, 0, ImVec2_c(x: 0, y: 0)) and not on:
             (p.roles.field, changed) = (fileRefPlace, true)
             if project: p.projectReference = false
           marks.mark(name & ".role Ref file")

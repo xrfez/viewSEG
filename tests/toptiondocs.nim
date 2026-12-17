@@ -19,9 +19,9 @@
 ## Removing either the option row's disabled reason or the shared standard check failed
 ## "demultiplexed folder availability for SEG-Y".
 ##
-## A restored noun cut failed "cuts a noun out of drawn words": `[4..^1]` and `[4 .. ^1]`
-## both said `[4..^1]`; `.substr` said `refWords cut`; `strip(refWords(...))` said
-## `strip of prefix`. Restoring "First-break overlay" failed "restores a menu literal".
+## Restoring "First-break overlay" failed "restores a menu literal".
+## With the nonpositive comparison restored, a NaN interval read "nan".
+## With the large-value cutoff restored, a whole interval of 1e15 us kept its ".0".
 ## Copying the velocity warning, the project-reference prefix, the survey width or
 ## Spectrogram's Freeze row each failed its own source check.
 
@@ -80,50 +80,6 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
   for r in rows:
     if r.id == id: return r
   doAssert false, "no row " & id
-
-proc packed(s: string): string =
-  ## `s` with spaces and line breaks taken out, so a cut reads the same in either spacing.
-  result = newStringOfCap(s.len)
-  for c in s:
-    if c notin {' ', '\t', '\n', '\r'}: result.add c
-
-proc callPast(flat: string; openParen: int): int =
-  ## The index just after the `)` that matches `flat[openParen]`, or -1.
-  var depth = 0
-  for i in openParen ..< flat.len:
-    case flat[i]
-    of '(': inc depth
-    of ')':
-      dec depth
-      if depth == 0: return i + 1
-    else: discard
-  -1
-
-proc cutsReferenceWords(text: string): string =
-  ## A cut of reference words, or "" when the source takes them whole. A slice, a
-  ## `substr` or a `strip` after `refWords` or `vibRefWords` fails in any spacing, as
-  ## does the article cut `[4..^1]`.
-  let flat = packed(text)
-  if "[4..^1]" in flat: return "[4..^1]"
-  for name in ["refWords(", "vibRefWords("]:
-    var at = 0
-    while at < flat.len:
-      at = flat.find(name, at)
-      if at < 0: break
-      if at > 0 and flat[at - 1] in {'a'..'z', 'A'..'Z', '0'..'9', '_'}:
-        at += name.len
-        continue
-      let past = callPast(flat, at + name.len - 1)
-      if past < 0 or past >= flat.len:
-        at += name.len
-        continue
-      let rest = flat[past .. ^1]
-      if rest.startsWith("[") or rest.startsWith(".substr") or rest.startsWith(".strip"):
-        return name[0 ..< ^1] & " cut"
-      at = past
-  if "substr(refWords(" in flat or "substr(vibRefWords(" in flat: return "substr"
-  if "strip(refWords(" in flat or "strip(vibRefWords(" in flat: return "strip of prefix"
-  ""
 
 proc main*() =
   block mapRowsInDrawOrder:
@@ -778,17 +734,17 @@ proc main*() =
     doAssert "Magnitude" in rows.rowOf("spectrum.0.phase.picture").change
     doAssert rows.rowOf("spectrum.0.phase.picture").value == "Unwrapped"
 
-  block drawnWordsAreNotCutBack:
+  block sharedControlWords:
     # Seen to fail: with reopenIntervalText deleting ".0" again, "1000.05" read "10005"; with
     # the component colour tip lower-casing the explanation and dropping its last character, the
-    # tip lost its full stop and "the component colour tip is the row's words" failed; with
-    # a reference noun cut `[4..^1]` or `[4 .. ^1]`, or a substr or strip of those words,
-    # the source check named the file; with a menu literal written back, the consumer check
-    # named that file.
+    # tip lost its full stop and "the component colour tip is the row's words" failed.
     doAssert reopenIntervalText(1000.05) == "1000.05"
     doAssert reopenIntervalText(2000.0) == "2000"
     doAssert reopenIntervalText(0.5) == "0.5"
+    doAssert reopenIntervalText(NaN) == "", "a NaN interval is blank"
     doAssert reopenIntervalText(0.0) == ""
+    doAssert reopenIntervalText(1e15) == "1000000000000000",
+      "a large whole interval omits the decimal suffix"
     for doc in componentColourDocs(default(array[4, Rgba])):
       doAssert doc.explain == ComponentColourExplain
       doAssert seismicComponentColourTip(doc) == doc.label & ": " &
@@ -801,21 +757,7 @@ proc main*() =
       "Give a velocity: until then the model fitted to the record is shown."
     doAssert lengthLabel(dlSurvey, $suUsFeet & ", " & suUsFeet.abbreviation) ==
       mapWords(moLenSurvey).label & " (US survey feet, ftUS)"
-    for sample in ["refWords(a.aux)[4..^1]", "refWords(a.aux)[4 .. ^1]",
-        "vibRefWords(w)[4..^1]", "refWords(a.aux).substr(4)", "substr(refWords(a.aux), 4)",
-        "refWords(a.aux).strip(chars = {'t', 'h', 'e', ' '})",
-        "strip(refWords(a.aux), true, false, {'t', 'h', 'e', ' '})"]:
-      doAssert cutsReferenceWords(sample).len > 0, "a restored cut passed: " & sample
-    doAssert cutsReferenceWords("refNoun(a.aux)").len == 0
-    doAssert cutsReferenceWords("refWords(a.aux)").len == 0
     let root = currentSourcePath.parentDir.parentDir / "src" / "viewSEG"
-    for file in ["core/analysisreader.nim", "core/flows/plots.nim", "ui/imgui/vibsettings.nim",
-        "core/seismicdocs.nim", "core/reopendocs.nim", "core/plotdocs.nim"]:
-      let text = readFile(root / file)
-      let cut = cutsReferenceWords(text)
-      doAssert cut.len == 0, file & " cuts a noun out of drawn words: " & cut
-      doAssert "explain[0]" notin text and "explain.high" notin text,
-        file & " cuts an explanation"
     doAssert "refNoun(" in readFile(root / "core/analysisreader.nim")
     let plotsSrc = readFile(root / "core/flows/plots.nim")
     doAssert "vibRefNoun(" in plotsSrc

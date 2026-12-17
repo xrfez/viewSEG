@@ -3,7 +3,7 @@
 ## Signature Cancel has no tooltip. The disabled demultiplexed folder's reason
 ## is given in the read, while the dialog keeps its existing tooltip.
 
-import std/math
+from std/strutils import removeSuffix
 from parseSEG import faMapped, faUnmapped
 import optiondocs, state
 from reads/survey import chosenSignature
@@ -138,9 +138,10 @@ func reopenDemuxAvailable*(choice: OpenChoice): bool {.inline.} =
 
 func reopenIntervalText*(us: float64): string =
   ## The initial text of the signature interval box, before any edits.
-  if us <= 0: ""
-  elif us == floor(us) and us < 1e15: $int64(us)
-  else: $us
+  ## Nonpositive or NaN values give a blank box. Whole values omit a trailing `.0`.
+  if not (us > 0): return ""
+  result = $us
+  result.removeSuffix(".0")
 
 func onOff(on: bool): string =
   if on: "on" else: "off"

@@ -58,7 +58,7 @@
 ##   with why (common names, `len`, `add`, stay the row's to make true);
 ## - a row that says `built` or `internal` (also in part) names a window
 ##   ("the Headers window") or a menu item ("File → Import → Survey") that the
-##   toolkit code's string literals do not name (each item a label, or the
+##   string literals in toolkit code and shared option tables do not name (each item a label, or the
 ##   submenu's word and the item's together, "Import survey..."), but for a
 ##   window its status names in a later part ("planned (the processing
 ##   window)");
@@ -341,7 +341,7 @@ func stringLiterals*(s: string): seq[string] =
 
 type UiNames* = object
   ## What the viewer's windows and menus are called, from the string
-  ## literals of its toolkit code (`src/viewSEG/ui`).
+  ## literals of its toolkit code and shared option tables.
   windows*: HashSet[string] ## window titles ("Headers" of "  Headers###headers") and names
   labels*: HashSet[string] ## every literal, trimmed and without a closing "..."
 
@@ -350,18 +350,22 @@ func trimmedLabel(s: string): string =
   for tail in ["...", "…"]:
     if result.endsWith(tail): result = result[0 ..< result.len - tail.len].strip
 
+proc addUiNames(names: var UiNames; path: string) =
+  for literal in stringLiterals(readFile(path)):
+    let label = trimmedLabel(literal)
+    if label.len > 0:
+      names.labels.incl label
+      names.windows.incl label
+    let k = literal.find("###")
+    if k > 0 and literal[0 ..< k].strip.len > 0:
+      names.windows.incl literal[0 ..< k].strip
+
 proc uiNames*(dir: string): UiNames =
   ## The window and menu names of the toolkit code under `dir`.
   result = UiNames(windows: initHashSet[string](), labels: initHashSet[string]())
   for path in walkDirRec(dir):
     if path.endsWith(".nim"):
-      for l in stringLiterals(readFile(path)):
-        let label = trimmedLabel(l)
-        if label.len > 0:
-          result.labels.incl label
-          result.windows.incl label
-        let k = l.find("###")
-        if k > 0 and l[0 ..< k].strip.len > 0: result.windows.incl l[0 ..< k].strip
+      result.addUiNames(path)
 
 func windowsNamed*(feature: string): seq[string] =
   ## The windows a "Viewer feature" cell names: "Headers" of "the Headers
@@ -1129,8 +1133,12 @@ proc run*(root: string; work = ""): Result =
       if s.next: result.next.add libs[i] else: result.libs.add libs[i]
     result.page = parsePage(readFile(root / PageFile))
     let src = sourceNames(root / "src")
+    let viewer = root / "src" / "viewSEG"
+    var ui = uiNames(viewer / "ui")
+    # The Analysis and View menus also use labels from the Seismic controls.
+    ui.addUiNames(viewer / "core" / "seismicdocs.nim")
     result.coverage = check(result.page, result.libs, result.next, src,
-      sourceDeclared(root / "src"), uiNames(root / "src" / "viewSEG" / "ui"))
+      sourceDeclared(root / "src"), ui)
     for (name, _) in KnownHomonyms:
       if normName(name) notin src:
         result.coverage.problems.add "tools/coverage.nim: KnownHomonyms lists `" & name &

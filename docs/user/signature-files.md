@@ -111,6 +111,9 @@ the estimated trigger is wrong). **Use these for every .dat file of this listing
 to every file of that kind shown from the list, for this run only. The SEG-Y and SEG-D options
 are not shown, and an agent's reopen with them is refused.
 
+The initial interval text keeps fractional microseconds and omits a trailing `.0` for a whole
+interval.
+
 ## Writing one out
 
 **File > Output...** writes an open signature file like any other open file. As SEG-Y, the file

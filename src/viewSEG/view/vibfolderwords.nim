@@ -326,6 +326,7 @@ func profileLines*(p: VibQcProfile): seq[string] =
   if not p.topHz.isNaN:
     line.add " Top " & sensible(p.topHz) & " Hz."
   if p.referenceId.len > 0:
+    # This profile summary gives the saved ID in running text.
     line.add " Project's reference " & p.referenceId & "."
   line.add " Ground force: each file layout's own choice (recorded when none was made)."
   result = @[line]

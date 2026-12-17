@@ -1693,8 +1693,9 @@ proc noPilotWord() =
     let lined = alignStored(plan, plan, planSweep().dtMs, own)
     doAssert lined.found and lined.words.startsWith("the project's reference aligned to " &
       own & ": "), lined.words
-    doAssert startsTogether(0, own[4 .. ^1]).startsWith("no " & own[4 .. ^1] & " to align"),
-      startsTogether(0, own[4 .. ^1])
+    let noun = refNoun(aux)
+    let noAlignment = startsTogether(0, noun)
+    doAssert noAlignment.startsWith("no " & noun & " to align"), noAlignment
     let noRef = vibratorOf(rows, @["R", "GF"], [vsReference: -1, vsGroundForce: 1, vsMass: -1,
       vsBaseplate: -1], good().dtMs, AnalysisParams(), -1, 100.0, plan = PlanAsk(aux: aux))
     doAssert noRef.problem == "no Ref: give the trace that holds " & own & " that role",

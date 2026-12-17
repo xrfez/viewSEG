@@ -59,8 +59,8 @@ stops while the sweep still runs is a warning: the file passes on the part recor
 not judged when under half.
 See [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder), the
 [sweep comparison](docs/user/signature-files.md#the-vibrator-window-on-a-signature-file) and the
-[vibrator signature files guide](docs/user/signature-files.md) for header weights and how they
-are displayed.
+[vibrator signature files guide](docs/user/signature-files.md) for header weights and
+[sample interval options](docs/user/signature-files.md#reopen-with-options).
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
 
