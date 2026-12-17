@@ -380,7 +380,8 @@ share one value (same unit, same curve).
   (pounds-force with the Units setting), for the display and the verdict only; the samples stay as
   recorded. The scale is a local setting and ships with nothing. With a scale, the 100 % force
   is the controller's target force (a `.dat`, once you have typed the drive level in this window)
-  or the header's hold-down weight (a `.vib`), unless you typed one.
+   or the header's hold-down weight (a `.vib`), unless you typed one. A hold-down the window
+   cannot show as a number gives no 100 % force; the note says unavailable.
 - **The drive level (Target force %).** On a signature file's window the box is empty until you
   type the level the sweep was set to; the limits then take 100. It belongs to the window: it is
   not remembered for the next window, it follows the window to the next file, Reset options and
@@ -404,7 +405,9 @@ share one value (same unit, same curve).
   in the accelerometer sensitivities alone is told in the same way, as sensitivities. Sweeps whose
   vibrator is not known are listed and not compared. It is a finding only: nothing is corrected
   or rescaled. The settings wheel, fleet lines and Properties show non-finite weights and
-  weights too large to format as “unavailable”. Folder QC uses the same wording when it
+   weights too large to format as “unavailable”. The 100 % force taken from the hold-down
+   uses that judge too: an unusable hold-down gives no 100 % force, and the note says
+   unavailable. Folder QC uses the same wording when it
   reports a weight mismatch. Properties and agent reads preserve the precision of usable
   weights. The file table, its clipboard and File headers > Vendor show the raw values.
 - **The force note.** The ground-force analysis describes the header weights used to compute

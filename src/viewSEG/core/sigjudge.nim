@@ -45,8 +45,9 @@ type
     scaleWords*: string ## "8 counts per lbf" / "the accelerometer constant 12.5": "" for none
     hundredN*: float64 = NaN
       ## the force that is 100 % when the user typed none, from the file itself (the
-      ## controller's target force, the header's hold-down weight), in newtons
-    hundredWords*: string ## where `hundredN` comes from
+      ## controller's target force, a usable header hold-down weight), in newtons.
+      ## NaN when the file gives none, or the hold-down is unusable
+    hundredWords*: string ## where `hundredN` comes from; unavailable if the hold-down is not usable
     hundredHint*: string ## what to type for the file to give `hundredN` ("" when it does)
     ctlFrom*: string ## "this file" / "the .dat of this sweep"; "" when there is no QC record
     ctl*: SweepQc
@@ -56,7 +57,8 @@ type
     madeReaction*, madeBaseplate*: float64 = NaN
       ## the weights the ground force is made from M and B with, as the file stands: a
       ## `.dat`'s two force channels are weighted already (1 and 1: their plain sum), a
-      ## `.vib`'s are its header's (pounds); NaN: none
+      ## `.vib`'s are its header's (pounds) when the judge can show them; NaN: none, or an
+      ## unusable header weight
 
 const
   VibSetAMassCode* = 258'i16        ## a .vib's reaction-mass acceleration, set A
@@ -67,16 +69,24 @@ const
   InPhaseWithinDeg = 45.0
   OppositeWithinDeg = 135.0
 
+func weightShown(lb: float64): bool =
+  judgedWeightText(lb, "0") != "unavailable"
+
 proc applyFileScale*(into: var SignatureAsk; kind: SignatureKind;
     datCountsPerLbf, vibAccMvPerCount: float64; weights: VibWeights; setA: bool;
     qcValid: bool; targetForceLbf: int; targetPct: float64) =
   ## The force scale and the file's own 100 % force, as the Vibrator window
   ## sets them. A `.dat` takes 100 % from the controller's target force when a
   ## drive level was typed. A `.vib` takes 100 % from the header hold-down when
-  ## the accelerometer constant is set.
+  ## the accelerometer constant is set. An unusable hold-down leaves `hundredN`
+  ## unset and the note says unavailable. A zero or negative hold-down gives no
+  ## 100 % line. An unusable baseplate or reaction-mass weight is not copied
+  ## into the masses the made force uses.
   case kind
   of sgDat: (into.madeReaction, into.madeBaseplate) = (1.0, 1.0)
-  of sgVib: (into.madeReaction, into.madeBaseplate) = (weights.massLb, weights.baseplateLb)
+  of sgVib:
+    if weightShown(weights.massLb): into.madeReaction = weights.massLb
+    if weightShown(weights.baseplateLb): into.madeBaseplate = weights.baseplateLb
   of sgNone: discard
   case kind
   of sgDat:
@@ -99,10 +109,12 @@ proc applyFileScale*(into: var SignatureAsk; kind: SignatureKind;
         into.gfToN = factor * NPerLbf
         into.scaleWords = "accelerometer constant " & sensible(vibAccMvPerCount)
         let hold = weights.holdDownLb
-        if hold > 0 and hold < Inf:
+        let text = judgedWeightText(hold, sensible(hold))
+        if text != "unavailable" and hold > 0:
           into.hundredN = hold * NPerLbf
-          into.hundredWords = "100 % from the file's hold-down weight (" &
-            sensible(hold) & " lb)"
+          into.hundredWords = "100 % from the file's hold-down weight (" & text & ")"
+        elif text == "unavailable":
+          into.hundredWords = "100 % from the file's hold-down weight (unavailable)"
   of sgNone: discard
 
 func degText(x: float64): string =

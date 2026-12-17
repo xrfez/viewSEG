@@ -733,7 +733,8 @@ project that cannot be written is not opened, so its QC settings are not changed
 
 Every file gives its own 100 % force where it can: a `.dat` from its target force (needs the
 counts-per-pound scale and the drive level), a `.vib` from its header's hold-down weight (needs
-the accelerometer constant). A file whose force limits could not be judged says which piece is
+the accelerometer constant). A hold-down the window cannot show as a number gives none, and the
+note says unavailable. A file whose force limits could not be judged says which piece is
 missing in its warnings, its Verdict reads "pass (force not judged)", the totals say "N with
 force not judged", and a line above the table says that some force limits were not judged.
 

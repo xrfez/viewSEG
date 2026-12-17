@@ -616,11 +616,11 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
           ": type it again"
   let typedHundred = hundredFor > 0 and hundredFor < Inf
   let fileHundred = sig.hundredN > 0 and sig.hundredN < Inf
-  # (a typed force not applied is said, and the file's own does not take its place unseen)
+  # (a typed force not applied is said, and the file's own does not take its place unseen.
+  # an unusable hold-down still says so, and sets no 100 % force)
   if sig.given and (judged == vsGroundForce or sameUnit) and scaled and not typedHundred and
-      fileHundred and
-      result.hundredProblem.len == 0:
-    (hundredFor, hundredFromFile) = (sig.hundredN, true)
+      result.hundredProblem.len == 0 and (fileHundred or sig.hundredWords.len > 0):
+    if fileHundred: (hundredFor, hundredFromFile) = (sig.hundredN, true)
     result.hundredWords = sig.hundredWords
   if sig.given and not typedHundred and not hundredFromFile and result.hundredProblem.len == 0:
     result.hundredHint = sig.hundredHint

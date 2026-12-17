@@ -22,7 +22,8 @@
 ## ignoring `forceNote`, the masses made a GF (M, B); with the shot block not added to the
 ## in-memory SEG-Y, `shotBlock` found no block for the shipped maps to decode.
 ## With the shared weight check removed, `headerWeights` raises OverflowDefect on an infinite
-## weight read from a .vib header.
+## weight read from a .vib header. With the hold-down taken as a 100 % force before the
+## judge, `headerWeights` shows an overflow text and a finite hundredN for a 1e30 hold-down.
 
 import std/[assertions, json, os, sequtils, strutils]
 import parseSEG
@@ -54,6 +55,75 @@ proc openIt(st: var AppState; path: string): bool =
 proc shownPath(st: AppState): string =
   let i = st.shownFile(st.findPanel(MainPanel))
   if i >= 0: st.sessions[i].path else: ""
+
+func unusableWeight(lb: float64): bool =
+  lb != lb or lb == Inf or lb == NegInf or lb >= 9.0e18 or lb <= -9.0e18
+
+proc scaledAsk(weights: VibWeights): SignatureAsk =
+  result = SignatureAsk()
+  result.applyFileScale(sgVib, NaN, 12.5, weights, false, false, 0, NaN)
+
+proc checkAsk(weights: VibWeights; context: string) =
+  ## Every number `applyFileScale` derives from these header weights.
+  let ask = scaledAsk(weights)
+  if unusableWeight(weights.holdDownLb):
+    doAssert ask.hundredN != ask.hundredN, context & ": hundredN " & $ask.hundredN
+    doAssert "unavailable" in ask.hundredWords, context & ": " & ask.hundredWords
+    doAssert "-9223372036854775808" notin ask.hundredWords, ask.hundredWords
+  elif weights.holdDownLb > 0:
+    doAssert ask.hundredN > 0 and ask.hundredN < Inf, context & ": " & $ask.hundredN
+    doAssert "unavailable" notin ask.hundredWords, ask.hundredWords
+  else:
+    doAssert ask.hundredN != ask.hundredN, context & ": a zero or negative hold-down set a force"
+    doAssert ask.hundredWords.len == 0, context & ": " & ask.hundredWords
+  if unusableWeight(weights.massLb):
+    doAssert ask.madeReaction != ask.madeReaction, context & ": reaction mass used as a mass"
+  else:
+    doAssert ask.madeReaction == weights.massLb, context & ": " & $ask.madeReaction
+  if unusableWeight(weights.baseplateLb):
+    doAssert ask.madeBaseplate != ask.madeBaseplate, context & ": baseplate used as a mass"
+  else:
+    doAssert ask.madeBaseplate == weights.baseplateLb, context & ": " & $ask.madeBaseplate
+
+proc checkWindow(st: var AppState; context, holdExact: string) =
+  ## The Vibrator settings line and the agent's hundredForce, with the accelerometer
+  ## constant set. `holdExact` is the judged hold-down text when that field was changed
+  ## and is usable; "" when another weight was changed.
+  st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+    plotTraces: @[st.sessions[0].base])
+  doAssert st.settle(st.plots.len == 1 and st.plots[0].result.plots.len > 0 and
+    not st.plots[0].waiting), context & ": " & st.plots[0].result.problem
+  let before = st.plots[0].result.gen
+  var settings = st.settings
+  settings.forceScale.vibAccMvPerCount = 12.5
+  st.apply Command(kind: ckSettings, settings: settings)
+  doAssert st.settle(st.plots[0].result.gen > before and not st.plots[0].waiting and
+    st.plots[0].result.scaleWords.len > 0), context & ": the scale was not applied"
+  let words = st.plots[0].result.hundredWords
+  let pct = st.plots[0].result.qc.hundredPct
+  let agent = st.stateReport(Frontend(), """{"parts":["plots"]}""").body["plots"][^1]
+  doAssert agent.hasKey("hundredForce"), context & ": no hundredForce"
+  let force = agent["hundredForce"].getStr
+  let hold = st.sessions[0].signature.info.weights.holdDownLb
+  if unusableWeight(hold):
+    doAssert pct != pct, context & ": window set a 100 % force " & $pct
+    doAssert "unavailable" in words, context & ": " & words
+    doAssert "unavailable" in force, context & ": agent " & force
+    doAssert "-9223372036854775808" notin words, words
+    doAssert "-9223372036854775808" notin force, force
+    if agent.hasKey("windowStats"):
+      doAssert agent["windowStats"]["hundredPctForce"].kind == JNull, $agent["windowStats"]
+  elif hold > 0:
+    doAssert pct > 0 and pct < Inf, context & ": " & $pct
+    doAssert "unavailable" notin words, words
+    doAssert "unavailable" notin force, force
+    doAssert "hold-down weight" in words, words
+    doAssert force == words, context & ": agent " & force
+    if holdExact.len > 0:
+      doAssert holdExact in words, context & ": " & words
+  else:
+    doAssert words.len == 0 and force.len == 0, context & ": " & words & " / " & force
+    doAssert pct != pct, context & ": a zero or negative hold-down set a force"
 
 proc main*() =
   block layout:
@@ -301,6 +371,7 @@ proc main*() =
           let path = vibFile(fx.dir, "0002.VIB", synth)
           let listed = readSweepInfo(path, sgVib, getFileSize(path))
           doAssert listed.kind == sgVib and listed.problem.len == 0, context & ": " & listed.problem
+          checkAsk(listed.weights, context)
 
           var groups = ["40 000 lb", "6 000 lb", "4 000 lb"]
           groups[field] = grouped
@@ -339,6 +410,9 @@ proc main*() =
             let props = st.stateReport(Frontend(), """{"parts":["properties"]}""").body["properties"]
             doAssert toSeq(props["sections"].items).anyIt(
               toSeq(it["lines"].items).anyIt(it["value"].getStr == header)), $props
+            let holdExact = if field == 0 and not unusableWeight(weight) and weight >
+                0: exact else: ""
+            checkWindow(st, context, holdExact)
           else:
             let h = synth.header
             let rawWeights = "the header's weights are " & $float64(h.baseplateLb) & " and " &
