@@ -33,7 +33,7 @@ decoded with the vendor's own field names, and
 [two traces compared](docs/user/QUICKSTART.md#compare-two-traces). See
 [looking at a record](docs/user/QUICKSTART.md#look-at-a-record). You can
 [reopen a file with different options](docs/user/QUICKSTART.md#reopen-with-options)
-and keep each window on its record.
+and keep the Seismic window on the same record, with the Aux window following it.
 Use the [Files window](docs/user/QUICKSTART.md#step-through-a-folder) to filter a folder by name,
 check recording kinds and trace orders, and step through the results.
 

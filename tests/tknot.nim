@@ -54,6 +54,8 @@
 ## project" (and the old file opened in the next project for New, Open and Close
 ## project); with it not telling the watch, "the watch still reports the file left
 ## behind".
+## With Aux waiting on its own, choosing another file in Seismic left the
+## cut file open with neither window showing it.
 
 import std/[assertions, atomics, importutils, locks, options, os, sequtils, strutils, times]
 import parseSEG
@@ -67,6 +69,9 @@ import viewSEG/core/references
 import viewSEG/core/state {.all.}
 import viewSEG/core/appstate
 import viewSEG/core/watch {.all.}
+from viewSEG/remote/stateparts import pictureOf
+from viewSEG/remote/toolargs import Frontend
+from utils/auxfiles import twoRecordsSegy
 import utils/[faultyfs, fixtures, waiting]
 
 privateAccess(AppState)
@@ -333,6 +338,75 @@ proc checkWatchedCut(change: WatchChange) =
             "a waiting panel did not lay out its gather"
     doAssert not st.log.has("is busy"), "the close triggered a warning"
 
+type AuxChange {.pure.} = enum
+  MoveWhileOpening, MoveWhileWaiting, CloseThenMove, StableLater, StableNow, OpenWhileWaiting,
+  CloseWhileWaiting, CloseWhileOpening, RetryOpen, AskAgain, ReopenWithOptions, Rewritten
+
+proc checkWatchedCut(change: AuxChange) =
+  withFixtures fx:
+    let path = twoRecordsSegy(fx.dir)
+    let other = fx.spectrumAuxSegy()
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    defer: st.shutdown()
+    st.showIt(path)
+    let old = st.sessions[0].id
+    let gather = if change in {StableNow, RetryOpen, AskAgain}: 1 else: 0
+    st.apply(Command(kind: ckGather, panel: MainPanel, gather: gather))
+    if change != OpenWhileWaiting:
+      st.apply(Command(kind: ckAuxWindow, onScreen: true))
+      doAssert st.settle(st.shownFile(st.auxIndex) == 0 and
+        st.panels[st.auxIndex].layers[0].source.gather == gather)
+    let size = st.sessions[0].size
+    var look = WatchedFile(path: path, exists: true, kind: fkSegy,
+      modified: st.sessions[0].modified + initDuration(seconds = 1),
+      size: if change == Rewritten: size else: size - 1,
+      changing: change notin {StableNow, Rewritten})
+    let before = st.opens(path.extractFilename)
+    let movedEarly = change in {MoveWhileWaiting, CloseThenMove}
+    if look.changing:
+      st.mailbox.post(Msg(kind: mkWatched, watched: @[look]))
+      doAssert st.settle(st.sessions.len == 0 and st.closing.len == 0 and st.jobsIdle)
+      if change in {CloseWhileWaiting, CloseThenMove, OpenWhileWaiting}:
+        st.apply(Command(kind: ckAuxWindow, onScreen: change == OpenWhileWaiting))
+      if movedEarly:
+        st.showIt(other)
+      elif change == StableLater:
+        doAssert st.pictureOf(st.findPanel(MainPanel), Frontend()) ==
+          "waiting for its file to stop changing"
+        doAssert st.pictureOf(st.auxIndex, Frontend()) == "nothing shown", "Aux reported a wait"
+      look.changing = false
+    st.mailbox.post(Msg(kind: mkWatched, watched: @[look]))
+    discard st.drainInbox()
+    if not movedEarly:
+      doAssert st.reopening(MainPanel) == (path, false), $change
+      doAssert st.reopening(st.panels[st.auxIndex].id) == ("", false), $change
+    case change
+    of MoveWhileOpening: st.apply(Command(kind: ckShowFile, panel: MainPanel, path: other))
+    of CloseWhileOpening: st.apply(Command(kind: ckAuxWindow, onScreen: false))
+    of RetryOpen: st.apply(Command(kind: ckRetry, panel: MainPanel))
+    of AskAgain: st.apply(Command(kind: ckShowFile, panel: MainPanel, path: path))
+    of ReopenWithOptions:
+      st.apply(Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true)))
+    else: discard
+    doAssert st.settle(st.jobsIdle and st.opening.len == 0)
+    let moved = movedEarly or change == MoveWhileOpening
+    if moved:
+      doAssert st.sessions.allIt(it.path != path),
+        "the cut file stayed open after moving: " & $change
+    doAssert st.sessions.len == 1, $change
+    let expectedOpens = if movedEarly: 0 elif change in {RetryOpen, ReopenWithOptions}: 2 else: 1
+    doAssert st.opens(path.extractFilename) == before + expectedOpens, $change
+    let shown = st.sessions[0]
+    doAssert shown.id != old and shown.path == (if moved: other else: path), $change
+    if change == ReopenWithOptions: doAssert shown.facts.opened.choice.verifyAll
+    doAssert st.settle(st.laidOutAt(MainPanel, shown.id, gather)), $change
+    if change in {CloseWhileWaiting, CloseWhileOpening, CloseThenMove}:
+      doAssert st.panels[st.auxIndex].layers.len == 0, $change
+    else:
+      doAssert st.settle(st.shownFile(st.auxIndex) == 0 and st.panels[st.auxIndex].laidOut and
+        st.panels[st.auxIndex].layers[0].source.gather == gather), $change
+    doAssert not st.log.has("is busy"), $change
+
 proc checkOrdinaryOpenOrder() =
   withFixtures fx:
     let path = fx.surveySegy()
@@ -385,6 +459,8 @@ proc checkProjectForgetsWaits(move: ProjectMove) =
     doAssert st.settle(st.sessions.len == 1 and st.jobsIdle)
     st.apply Command(kind: ckShowFile, panel: second, path: path)
     let old = st.sessions[0].id
+    st.apply(Command(kind: ckAuxWindow, onScreen: true))
+    doAssert st.shownFile(st.auxIndex) == 0
     doAssert st.settle(st.laidOutAt(MainPanel, old, 0) and st.laidOutAt(second, old, 0))
     var look = WatchedFile(path: path, exists: true, kind: fkSegy,
       size: st.sessions[0].size - 1, modified: getTime(), changing: true)
@@ -490,6 +566,7 @@ proc checkWriter(slice: bool) =
 
 proc main*() =
   block watchedCutReturns:
+    for change in AuxChange: checkWatchedCut(change)
     for change in WatchChange: checkWatchedCut(change)
 
   block ordinaryOpenOrder:

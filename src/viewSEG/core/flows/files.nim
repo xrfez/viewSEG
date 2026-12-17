@@ -404,10 +404,10 @@ proc notify*(state: var AppState; severity: Severity; text: string)
   ## Queue a notice for the frontend, dropping the oldest above `MaxNotices`.
 
 proc reopen*(state: var AppState; i: int; now: bool)
-  ## Open file `sessions[i]` changed on disk: its panels let it go at once
-  ## (keeping their display and view), and show it again, opened anew, now,
-  ## or with `now` false once it stops changing. A derived view is not a
-  ## file on disk: the origin is opened again.
+  ## Releases the changed file `sessions[i]` at once, keeping the display and view.
+  ## Seismic reopens it now or, with `now` false, once it stops changing. Aux follows
+  ## Seismic without waiting for the file itself. For a derived view, the origin
+  ## is opened again.
 
 proc showAgain*(state: var AppState; path: string)
   ## Shows `path` again in each waiting panel, at the gather it showed before.
@@ -1141,7 +1141,7 @@ proc reopen*(state: var AppState; i: int; now: bool) =
   let held = state.correlateOn and state.derivedShown(path)
   for k in 0 ..< state.panels.len:
     template p: untyped = state.panels[k]
-    if p.layers.len > 0 and p.layers[0].shows(s.id):
+    if p.role != prAux and p.layers.len > 0 and p.layers[0].shows(s.id):
       if held and p.id == MainPanel: continue
       state.reopens.add Reopen(path: path, panel: p.id, gather: p.layers[0].source.gather)
   if held:

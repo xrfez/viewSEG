@@ -907,10 +907,9 @@ the name filter use it.
 anew once it stops changing, in the same panels, at the same record and scales, with the
 same layers (`closeSession(keepLayers)`, `Reopen`); one that is shorter is let go of at
 once, since reading the map past the file's new end ends the program (SIGBUS), and shown
-again once it stops changing. A single open job keeps each waiting panel and its gather
-until adoption; a Retry of that open, and an open of the same file already asked for in
-another panel, keep the list. Closing a panel or choosing a different file in it withdraws
-its request; leaving the project withdraws them all.
+again once it stops changing. The Seismic window keeps its gather through the wait,
+the open and Retry, unless the user chooses another file or leaves the project.
+The Aux window follows Seismic through `followAux` and has no wait of its own.
 The panel's reader also `stat`s the file before each read
 from it, and reads nothing of a file shorter than it was opened. What remains (POSIX
 only: Windows does not let a mapped file be cut): a file cut short by another program
