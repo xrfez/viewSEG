@@ -240,12 +240,11 @@ func cmpKeys(a, b: RuleKey): int =
 
 func changeGroup*(rules: var TraceRules; keys: openArray[RuleKey];
     action: RuleAction): GroupResult =
-  ## Applies `action` to the entries `keys` name, in one pass over the sorted list, each
-  ## entry keeping its filter and placement (`raSetOn` and `raSetOff` change `on` alone), and
-  ## the list stays sorted. `grRefused`, and the list untouched, when `keys` is empty, a key
-  ## is not valid (as `put` and `forget` judge a station, a component and a time), a key
-  ## repeats, or an entry is missing: a group is applied whole or not at all. `grUnchanged`
-  ## when a set finds every entry already so. A key made by hand need not be rounded.
+  ## Validates `keys` before merging them with the sorted list in one pass. Publishes the
+  ## result only when every key matches. `raSetOn` and `raSetOff` change `on` alone.
+  ## Returns `grRefused` for an empty group, an invalid station, component or time, a repeated
+  ## key, or a missing entry. Returns `grUnchanged` when every entry already has the requested
+  ## `on` value. A station in a key made by hand need not be rounded.
   ## The group never grows the list, so the caps do not apply.
   if keys.len == 0: return grRefused
   var sorted = newSeqOfCap[RuleKey](keys.len)
@@ -256,28 +255,31 @@ func changeGroup*(rules: var TraceRules; keys: openArray[RuleKey];
   sorted.sort(cmpKeys)
   for i in 1 ..< sorted.len:
     if cmpKeys(sorted[i - 1], sorted[i]) == 0: return grRefused
-  var found = newSeqOfCap[int](sorted.len)
-  var at = slot(rules, sorted[0].station, sorted[0].component, sorted[0].kind,
-    sorted[0].always, sorted[0].fromTime)
-  for k in sorted:
-    while at < rules.list.len and cmpKeys(ruleKey(rules.list[at]), k) < 0: inc at
-    if at >= rules.list.len or cmpKeys(ruleKey(rules.list[at]), k) != 0: return grRefused
-    found.add at
+  let on = action == raSetOn
+  var candidate = newSeqOfCap[TraceRule](rules.len)
+  var next = 0
+  var changed = false
+  for entry in rules:
+    if next < sorted.len and cmpRule(entry, sorted[next].station, sorted[next].component,
+        sorted[next].kind, sorted[next].always, sorted[next].fromTime) == 0:
+      inc next
+      case action
+      of raRemove:
+        changed = true
+      of raSetOn, raSetOff:
+        changed = changed or entry.on != on
+        var updated = entry
+        updated.on = on
+        candidate.add(updated)
+    else:
+      candidate.add(entry)
+
+  if next != sorted.len:
+    return grRefused
+  if not changed:
+    return grUnchanged
+  rules.list = candidate
   result = grApplied
-  case action
-  of raRemove:
-    var gone = 0
-    for i in 0 ..< rules.list.len:
-      if gone < found.len and found[gone] == i: inc gone
-      else: rules.list[i - gone] = rules.list[i]
-    rules.list.setLen(rules.list.len - found.len)
-  of raSetOn, raSetOff:
-    let on = action == raSetOn
-    result = grUnchanged
-    for i in found:
-      if rules.list[i].on != on:
-        rules.list[i].on = on
-        result = grApplied
 
 func inForce*(rules: TraceRules; station: StationKey; component: int; kind: RuleKind;
     time: float64): Option[TraceRule] =

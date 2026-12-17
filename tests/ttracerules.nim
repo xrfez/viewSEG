@@ -22,6 +22,11 @@
 ## dated zero is the always entry's key); with a set rebuilding the entry without its filter,
 ## "the notch was lost"; with a missing key skipped instead of refusing the group, a stale group
 ## partly applied ("a stale group changed the list").
+## With key validation removed, a stored key with its line set to NaN matched and removed a rule
+## ("a NaN key changed the list").
+## Removing the key bounds check indexed past the group. Removing the exact-match check switched
+## another entry for a dated-zero key. Removing the no-op check reported an applied change
+## ("a no-op was applied").
 ##
 ## Seen to fail: with the lookup taking `fromTime < time`, "the time itself is in"; with
 ## `effectiveEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
@@ -614,14 +619,15 @@ proc main*() =
     doAssert not now[at].on and now[at].filter == notch.filter, "the notch was lost"
     doAssert now[at].filter.spec.notches.len == 1 and now[at].filter.place == fpInstead
     # a set already so changes nothing
-    doAssert rules.changeGroup([ruleKey(notch)], raSetOff) == grUnchanged
+    doAssert rules.changeGroup([ruleKey(notch)], raSetOff) == grUnchanged, "a no-op was applied"
     doAssert rules.changeGroup([ruleKey(all)], raSetOn) == grUnchanged
     # a stale group (one key gone) is refused whole
     let stale = ruleKey(rule(rkKilled, 300.0))
     let kept = rules.listOf
     for action in RuleAction:
-      doAssert rules.changeGroup([ruleKey(rule(rkKilled, 200.0)), stale], action) == grRefused
+      let status = rules.changeGroup([ruleKey(rule(rkKilled, 200.0)), stale], action)
       doAssert rules.listOf == kept, "a stale group changed the list: " & $action
+      doAssert status == grRefused, "a stale group was accepted: " & $action
     # refused too: empty, a repeated key, a bad station, component, time
     doAssert rules.changeGroup([], raRemove) == grRefused
     doAssert rules.changeGroup([ruleKey(notch), ruleKey(notch)], raRemove) == grRefused
@@ -631,6 +637,11 @@ proc main*() =
     doAssert rules.changeGroup([ruleKey(rule(rkKilled, 100.0,
       station = StationKey(line: NaN, point: 1, index: 1)))], raRemove) == grRefused
     doAssert rules.listOf == kept
+    var invalid = ruleKey(rules[ka])
+    invalid.station.line = NaN
+    let invalidResult = rules.changeGroup([ruleKey(notch), invalid], raRemove)
+    doAssert rules.listOf == kept, "a NaN key changed the list"
+    doAssert invalidResult == grRefused, "a group with a NaN key was accepted"
     # remove: keys in any order, the rest keep their order
     doAssert rules.changeGroup([ruleKey(rule(rkKilled, 100.0, station = other)),
       ruleKey(all), ruleKey(notch)], raRemove) == grApplied
