@@ -7159,8 +7159,8 @@ proc apply*(state: var AppState; cmd: Command) =
   state.followMoves()
 
 proc applyReady(state: var AppState) =
-  ## Applies what waited for a project's open, once it is answered.
-  for cmd in state.projectGap.takeReady(): state.apply cmd
+  # Applies commands queued during project open when they can run.
+  for cmd in state.projectGap.takeReady(state.surveyBusy): state.apply cmd
 
 proc answerLeave*(state: var AppState; goOn: bool) =
   ## Answers the question of `leaveAsking`: with `goOn` the project change is

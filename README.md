@@ -99,6 +99,7 @@ edits, shot table and job counts.
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
 for locating moved data folders across Linux and Windows, importing surveys with saved
 reading options and maintaining the database.
+On startup, named files open after the project's survey check and any restore attempt.
 
 **Personal settings.** [Files and Map choices](docs/user/QUICKSTART.md#what-viewseg-remembers)
 and saved [Seismic display choices](docs/plot-window.md) override site defaults even when

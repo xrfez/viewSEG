@@ -308,6 +308,7 @@ type
     dir: string ## the default project's folder; "" when this run has none
     waiting: seq[Command] ## applied once an open is answered, opened or not
     ready: bool ## an open was answered: `waiting` may be applied
+    startupBrowse: bool ## the first command lists files supplied at startup
 
 proc keepIn*(g: var ProjectGap; settingsDir: string) =
   ## From now on the default project is the folder `default` in
@@ -330,9 +331,11 @@ func failureWords*(g: ProjectGap; dir, reason: string; making = false): string =
     (if home: "; no project is open." else: ".")
 
 proc browseFirst*(g: var ProjectGap; paths: sink seq[string]; quiet: bool) =
-  ## Startup paths precede files requested while the job was checking them.
+  ## Startup paths precede files requested while the job was checking them. They
+  ## wait for the project's survey check and any restore.
   if paths.len > 0:
     g.waiting.insert(Command(kind: ckBrowse, paths: paths, showFirst: not quiet, quiet: quiet), 0)
+    g.startupBrowse = true
 
 proc waitFor*(g: var ProjectGap; cmds: openArray[Command]) =
   ## `cmds` are applied, after those already waiting, once a project's open
@@ -348,12 +351,14 @@ proc abandonOpen*(g: var ProjectGap) =
   ## Drops the waiting commands when startup cannot open a project.
   g.waiting.setLen 0
   g.ready = false
+  g.startupBrowse = false
 
-proc takeReady*(g: var ProjectGap): seq[Command] =
-  ## The commands to apply now, in the order given; none while no open was
-  ## answered since they were given.
-  if g.ready:
+proc takeReady*(g: var ProjectGap; surveyBusy = false): seq[Command] =
+  ## Takes commands in order after the project open is answered. When startup
+  ## paths lead the queue, it also waits for survey work to finish.
+  if g.ready and not (g.startupBrowse and surveyBusy):
     g.ready = false
+    g.startupBrowse = false
     result = move g.waiting
 
 type

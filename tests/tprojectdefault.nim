@@ -425,9 +425,10 @@ proc main*() =
       var st = start(config)
       defer: st.finish()
       st.openStartupProject(some(asked), coWindow, @[segy])
-      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      # The database can still owe a held-survey answer when no job is active.
+      doAssert st.settled(st.inProject and st.sessions.anyIt(it.path == segy) and
+        st.jobs.active.len == 0), "the startup file did not open in default"
       doAssert st.project.dir == home
-      doAssert st.sessions.anyIt(it.path == segy), "the startup file did not open in default"
       doAssert asked in st.openRefusal and "there is no project.nif" in st.openRefusal,
         st.openRefusal
       let opened = st.jobs.list.filterIt(it.spec.title == "Open the startup project")

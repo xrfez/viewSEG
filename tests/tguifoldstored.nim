@@ -19,9 +19,12 @@
 ## once: Colour by's choices were never sent as settings). The reopened grid has no bins:
 ## Clear dropped them.
 ##
+## With startup dispatch ahead of the held-survey check, the named SPS files were refused
+## and stage 0 never got a map.
+##
 ## Needs a display.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import viewSEG/core/[foldjobs, geometry, state]
 import viewSEG/core/app/[mapcounts, mapfold]
 import viewSEG/core/store/db
@@ -129,7 +132,8 @@ proc main*() =
       proc due(): bool = wait == 1 or wait mod 12 == 0
       case stage
       of 0:
-        if f.core.survey.layers.len >= 3 and f.mapWindow.mapImagesDrawn > 0 and
+        if f.core.survey.findFile(sps.s) >= 0 and f.core.survey.findFile(sps.r) >= 0 and
+            f.core.survey.findFile(xps) >= 0 and f.mapWindow.mapImagesDrawn > 0 and
             f.mapWindow.mapShown.isSet and f.markOf("map.layers").size.x > 0:
           f.layer(fkPreplot)
           next()
