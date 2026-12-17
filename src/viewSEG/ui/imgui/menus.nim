@@ -540,7 +540,7 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
       else: input.editsWait, "menu." & $maImportEdits)
   item(maExportEdits, res, ready)
   tip(if input.gatherEditsWhy.len > 0:
-        "the file on disk is not open. Show a source file to export its edits."
+        "A receiver gather is made in memory: show a source file to export its edits."
       elif ready: "Write the file's trace edits as a CSV table or a NIF document. " &
         "Edit > Import trace edits opens either format."
       else: input.editsWait, "menu." & $maExportEdits)

@@ -18,9 +18,11 @@
 ## With the integer parsing exception uncaught, an oversized trace aborted the CSV.
 ## Without the old shift layout fallback, its row was rejected. With the original
 ## filename warning, a different name was reported as proof of different data.
+## With shifts written to 17 digits, 5 ms was "5.0000000000000000" and 0.1 ms was
+## "0.10000000000000001".
 
 import std/[os, strutils, times]
-import viewSEG/core/[edits, filememory, identity, nif]
+import viewSEG/core/[edits, filememory, identity, nif, processing]
 
 func lists(killed, reversed: openArray[int]; all = false): EditLists =
   result.lists[teKilled] = @killed
@@ -197,8 +199,8 @@ proc main*() =
       let mixed = "file;edit;trace\nshot.sgy;kill;1\nfirst.sgy;kill;2\nlast.sgy;kill;3\n"
       doAssert readEditsCsv(mixed, "list.csv", problems, 10, outside, "shot.sgy") ==
         lists([0, 1, 2], [])
-      doAssert problems == @["list.csv names another file (first.sgy) in its file column. " &
-        "The open file is shot.sgy."], "the CSV warning did not describe the name comparison"
+      doAssert problems == @["list.csv names first.sgy in its file column, not the open " &
+        "file's name shot.sgy."], "the CSV warning did not describe the name comparison"
       problems.setLen(0)
       let changedCase = "trace,edit,file\n1,kill,SHOT.SGY\n"
       doAssert readEditsCsv(changedCase, "list.csv", problems, 10, outside, "shot.sgy") ==
@@ -206,8 +208,44 @@ proc main*() =
       when defined(windows):
         doAssert problems.len == 0, "the CSV compared filenames case-sensitively on Windows"
       else:
-        doAssert problems.len == 1 and "names another file (SHOT.SGY)" in problems[0],
+        doAssert problems.len == 1 and "names SHOT.SGY in its file column, not the open " &
+          "file's name shot.sgy" in problems[0],
           "the CSV missed a different spelling of the name"
+    block csvShortNumbers:
+      ## Ordinary shifts and corners stay short, and a 17-digit value still comes back.
+      const long = 1.0000000000000002
+      var l: EditLists
+      l.shifts = @[
+        ShiftEntry(trace: 0, ms: 0.1),
+        ShiftEntry(trace: 1, ms: 5.0),
+        ShiftEntry(trace: 2, ms: -12.5),
+        ShiftEntry(trace: 3, ms: long),
+      ]
+      l.filters = @[FilterEntry(trace: 4, filter: bounded(OwnFilter(spec: Processing(
+        band: pbBandPass, f1: 2.123456, f2: 8.0, f3: 20.0, f4: 30.0))))]
+      let csv = editsCsv(l, [], [], "shot.sgy")
+      var ms: seq[string]
+      var corners: seq[string]
+      for line in csv.splitLines:
+        if line.len > 0:
+          let cells = csvCells(line, ',')
+          if cells.len > 3 and cells[3] == "shifted": ms.add cells[^1]
+          elif cells.len > 11 and cells[3] == "filtered": corners = cells[8 .. 11]
+      doAssert ms.len == 4, $ms
+      doAssert ms[0] == "0.1", ms[0]
+      doAssert ms[1] in ["5", "5.0"], ms[1]
+      doAssert "000000000000000" notin ms[1], ms[1]
+      doAssert ms[2] == "-12.5", ms[2]
+      doAssert ms[3] == $long and ms[3].len > 10, ms[3]
+      doAssert corners.len == 4, $corners
+      doAssert corners[0] == "2.123456", corners[0]
+      doAssert corners[1] in ["8", "8.0"], corners[1]
+      doAssert "000000000000000" notin corners[1], corners[1]
+      var problems: seq[string]
+      let back = readEditsCsv(csv, "short.csv", problems)
+      doAssert problems.len == 0, $problems
+      doAssert back.shifts == l.shifts, $back.shifts
+      doAssert back.filters == l.filters, $back.filters
     block bounded:
       # a list from elsewhere naming far more traces than the file has: cut
       # at the file's last trace before anything is expanded (eight runs of

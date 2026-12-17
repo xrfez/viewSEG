@@ -731,8 +731,8 @@ proc notchesText(ns: openArray[NotchFilter]): string =
   parts.join(";")
 
 func csvFloat(value: float64): string =
-  # Preserve enough significant digits to read the same value back.
-  formatFloat(value, ffDefault, 17)
+  # Shortest form that reads back as the same float64.
+  $value
 
 proc editsCsv*(l: EditLists; records, channels: openArray[float64]; file: string): string =
   ## `l` as a CSV table: a row per trace and edit, ascending; `records`
@@ -744,7 +744,8 @@ proc editsCsv*(l: EditLists; records, channels: openArray[float64]; file: string
   ## whose edit is `filtered`, with the filter's columns after the file's
   ## name (left out when no trace has one, so an older table is unchanged).
   ## `shifted` and `auxMarked` rows give their shift in the `ms` column.
-  ## Shifts and own-filter corners are written at round-trip precision.
+  ## Shifts and own-filter corners are written in the shortest form that
+  ## reads back as the same value.
   ## `auxMarked` and `auxUnmarked` use the auxiliary position from 1 in
   ## the `trace` column and leave record and channel empty.
   const filterColumns = ",place,band,dc,f1,f2,f3,f4,notches"
@@ -838,8 +839,8 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
   ## cannot use are problems; traces from `upTo` on (past the file's last)
   ## are left out and counted in `outside`. The old shift layout with one
   ## missing filter cell is accepted. With a `target` file name, a different
-  ## name in the `file` column is reported in `problems`. The name comparison
-  ## ignores ASCII case on Windows.
+  ## name in the `file` column is reported in `problems` (that name, and the
+  ## open file's name). The name comparison ignores ASCII case on Windows.
   var lines = text.splitLines
   if lines.len > 0 and lines[0].startsWith("\xEF\xBB\xBF"): lines[0] = lines[0][3 .. ^1]
   var traceCol, editCol, placeCol, bandCol, dcCol = -1
@@ -989,8 +990,8 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
     result.shifts.sort(proc (a, b: ShiftEntry): int = cmp(a.trace, b.trace))
   result.auxMarks.sortAuxMarks()
   if otherFile.len > 0 and not result.isEmpty:
-    problems.insert(name & " names another file (" & otherFile & ") in its file column. " &
-      "The open file is " & target & ".", 0)
+    problems.insert(name & " names " & otherFile &
+      " in its file column, not the open file's name " & target & ".", 0)
 
 proc readEditsCsv*(text, name: string; problems: var seq[string]): EditLists =
   ## `readEditsCsv` with every trace kept.

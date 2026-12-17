@@ -2983,6 +2983,7 @@ Use **Edit > Export trace edits...** to save the shown file's edits as CSV or NI
 **Edit > Import trace edits...** applies a list to the shown file in one undo step.
 Wait for the file's edits to finish being checked before transferring a list. Messages
 reports differences in CSV file names and in the file information stored in a NIF.
+When a NIF's content hashes could not be compared, it says only the size was compared.
 Open a source file to transfer its edits when working in a receiver gather.
 See [Handing a list over](../plot-window.md#handing-a-list-over) for format and comparison details.
 

@@ -138,6 +138,12 @@ proc main*() =
     var auxProblems: seq[string]
     let fromAuxTable = readEditsCsv(auxTable, "aux.csv", auxProblems)
     var failures: seq[string]
+    var shiftCell = ""
+    for line in csv.splitLines:
+      let cells = csvCells(line, ',')
+      if cells.len > 3 and cells[3] == "shifted": shiftCell = cells[^1]
+    if shiftCell != "-1.0625":
+      failures.add("the shift was written as " & shiftCell)
     if fromCsv.shifts != rec.edits.shifts:
       failures.add("the CSV changed the shift")
     if fromCsv.filters != rec.edits.filters:

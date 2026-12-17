@@ -2153,7 +2153,8 @@ the record's level taken again, so that the gain leaves the killed trace out.
 A name ending in `.nif` (in any case) selects NIF, which carries the file's identity.
 Other names select CSV, and the save dialog adds `.csv` to an extensionless name.
 Messages counts any session-only edits left out of the export. In a receiver gather,
-both transfer commands are disabled. Open a source file to transfer its edits.
+both transfer commands are disabled. Export's tip says a receiver gather is made in
+memory: show a source file to export its edits.
 Project trace rules stay in the project's database.
 
 The CSV columns start with `trace,record,channel,edit,file`. Trace numbers start at 1.
@@ -2161,8 +2162,9 @@ The record and channel come from each trace's headers, and `all` means reverse a
 traces. An own filter uses a `filtered` row with filter columns. A `shifted` row gives
 the time shift in `ms`. Auxiliary rows use the one-based auxiliary position in `trace`,
 with `auxMarked` and its shift in `ms`, or `auxUnmarked` for an explicit unmark.
-Exports preserve the precision of shift values and own-filter corners. Shift rows
-from older exports with a missing filter cell can also be imported.
+Exports write shift values and own-filter corners in the shortest form that reads
+back as the same value. Shift rows from older exports with a missing filter cell can
+also be imported.
 
 **Edit > Import trace edits...** uses the same extension rule and applies the list
 to the file shown in one step. **Edit > Undo** takes it back. A CSV needs a `trace`
@@ -2173,10 +2175,12 @@ trace. Reading and writing run in the background. The transfer commands are avai
 once the file's edits have been checked.
 
 Messages reports the first different name it finds in the CSV's `file` column,
-ignoring ASCII case on Windows. A renamed copy can therefore give a name warning.
+and names that name and the open file's name, ignoring ASCII case on Windows.
+A renamed copy can therefore give a name warning.
 For a NIF, Messages warns if the stored size differs from the open file's size, or
-if the available content hashes differ. If the records database cannot open, Messages
-says the edits are kept for this session only and the NIF comparison uses file size.
+if the available content hashes differ. When those hashes could not be compared,
+the import says only its size was compared. If the records database cannot open,
+Messages says the edits are kept for this session only.
 The import still applies edits by trace number or auxiliary position.
 
 ## Spectra

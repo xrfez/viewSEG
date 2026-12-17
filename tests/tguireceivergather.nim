@@ -14,7 +14,8 @@
 ## trace left out of the gather (as before it was kept), "the gather has 2 traces, not 3". With
 ## the header-position choice on a gather still saying the header is being read, "the header tip
 ## still says it is being read". With the trace-edit transfer items enabled on the
-## gather, "a trace edits picker opened on the gather".
+## gather, "a trace edits picker opened on the gather". With Export's tip still saying
+## the file on disk is not open, "the gather transfer tooltip did not say why".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves rcvgather-menu.png and rcvgather-shown.png there.
@@ -218,7 +219,8 @@ proc main*() =
       of 25:
         let item = TransferItems[transferIndex]
         let expected = if transferIndex == 0: "a receiver gather takes no list of edits"
-                       else: "the file on disk is not open"
+                       else: "A receiver gather is made in memory: show a source file to " &
+                         "export its edits."
         if wait == 1: f.moveMouse(f.markOf(item).centre)
         for tip in f.markNames(item & ".tip:"):
           if expected in tip: transferTip = true

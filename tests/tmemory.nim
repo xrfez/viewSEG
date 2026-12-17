@@ -39,6 +39,8 @@
 ## Without `exportEdits` checking whether edits wait, "the export did not say why it must wait".
 ## With NIF export as the fallback, a .txt export could not be imported. Without comparing
 ## sizes for a session-only file, the NIF carrying a different size gave no warning.
+## With no note when hashes could not be compared, a NIF imported with no records database
+## did not say only the size was compared.
 
 import std/[atomics, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, jobs, processing, state]
@@ -266,22 +268,32 @@ proc main*() =
         fullNif[firstDigit + 16..^1])
       st.apply Command(kind: ckClearEdits, panel: MainPanel)
       for list in [otherExt, csv, nif, other, otherNif, sizeOnly]:
-        let nameWarnings = st.said("names another file", sevWarning)
+        let nameWarnings = st.said("in its file column", sevWarning)
         let warnings = st.said("file identity differs", sevWarning)
         st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: list)
         doAssert st.settle(st.editsOf(0).has(teKilled, 3) or "Cannot import" in st.lastError)
         doAssert st.editsOf(0).has(teKilled, 3), "not imported: " & list & " " & st.lastError
         if list == other:
-          doAssert st.said("names another file", sevWarning) == nameWarnings + 1 and
+          doAssert st.said("in its file column", sevWarning) == nameWarnings + 1 and
             a.extractFilename in st.lastWarning and b.extractFilename in st.lastWarning,
             "the other CSV file was not named in a warning"
           doAssert st.said("was made on another file", sevWarning) == 0,
             "a CSV name comparison claimed the data differed"
+          doAssert st.said("only its size was compared") == 0,
+            "a CSV import said a size was compared"
         elif list == otherNif:
           doAssert st.said("file identity differs", sevWarning) == warnings + 1
+          doAssert st.said("only its size was compared") == 0,
+            "hashes were compared, so the import should not say only the size was"
+        elif list == sizeOnly:
+          doAssert st.said("file identity differs", sevWarning) == warnings
+          doAssert st.said("only its size was compared", sevInfo) == 1,
+            "a zero quick hash was treated as compared"
         else:
           doAssert st.said("file identity differs", sevWarning) == warnings,
             "unexpected warning on " & list.extractFilename
+          doAssert st.said("only its size was compared") == 0,
+            "only the size was claimed compared on " & list.extractFilename
         doAssert st.editsOf(0).has(teReversed, 5) and st.editsOf(0).allReversed and
           st.panel(MainPanel).layers[0].reversed
         doAssert "3 edits imported from " & list.extractFilename in
@@ -324,15 +336,25 @@ proc main*() =
       doAssert st.settle(fileExists(csv))
       st.apply Command(kind: ckClearEdits, panel: MainPanel)
       doAssert st.editsOf(0).isEmpty
+      let beforeCsv = st.said("only its size was compared")
       st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: csv)
       doAssert st.settle(st.editsOf(0).shown == expected), $st.editsOf(0).shown
+      doAssert st.said("only its size was compared") == beforeCsv,
+        "a CSV import said a size was compared"
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       doAssert st.editsOf(0).isEmpty, "one undo did not remove the mixed CSV edits"
       let nif = fx.dir / "other.nif"
+      let beforeNif = st.said("only its size was compared")
       st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: nif)
       doAssert st.settle(st.editsOf(0).has(teKilled, 3))
       doAssert st.said("file identity differs", sevWarning) == 0
       doAssert st.said("stored file size differs", sevWarning) == 0
+      doAssert st.said("only its size was compared", sevInfo) == beforeNif + 1,
+        "no records database: the import did not say only the size was compared"
+      var note = ""
+      for e in st.log:
+        if e.severity == sevInfo and "only its size was compared" in e.text: note = e.text
+      doAssert nif.extractFilename in note, note
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       let sizeList = fx.dir / "different-size.nif"
       let size = getFileSize(b)
@@ -340,10 +362,13 @@ proc main*() =
       let sizeField = "(size " & $size & ")"
       doAssert sizeField in exported
       writeFile(sizeList, exported.replace(sizeField, "(size " & $(size + 1) & ")"))
+      let beforeSize = st.said("only its size was compared")
       st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: sizeList)
       doAssert st.settle(st.editsOf(0).has(teKilled, 3))
       doAssert st.said("stored file size differs", sevWarning) == 1 and
         sizeList.extractFilename in st.lastWarning, "the session-only NIF size mismatch was silent"
+      doAssert st.said("only its size was compared", sevInfo) == beforeSize + 1,
+        "a size mismatch with no records did not say only the size was compared"
       st.shutdown()
     block driveDoesNotAnswer:
       var st = start(config)
