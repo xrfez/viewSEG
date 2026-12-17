@@ -822,8 +822,8 @@ The table says, for each kind, its class and whether it is offered today.
 | `map view` | change | yes |
 | `map back` | change | yes |
 | `map filters` | keep | yes |
-| `map options` | keep | yes |
 | `follow latest` | keep | yes |
+| `map options` | keep | yes |
 | `noise options` | keep | yes |
 | `headers options` | keep | yes |
 | `shot log options` | keep | yes |

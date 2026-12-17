@@ -24,7 +24,7 @@ const
     StatePart(name: "program",
       about: "The program's folders, theme, versions and author, and the shortcuts when named."),
     StatePart(name: "fileList",
-      about: "The file list.", args: @["limit"]),
+      about: "The file list and the Follow the latest file setting.", args: @["limit"]),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
