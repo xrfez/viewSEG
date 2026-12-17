@@ -10,7 +10,6 @@ import refoutput
 
 type
   GenerateUi* = object        ## The Generate dialog's own state between frames.
-
     genAsk: bool
     genWide: bool             ## the Generate dialog had its settings and plots side by side last frame
     genName: string

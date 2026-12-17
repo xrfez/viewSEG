@@ -13,7 +13,7 @@ export ReferencesOutput, StoreDialog, openStore, drawStore
 export RefSort
 
 type
-  ReferencesUi* = object
+  ReferencesUi* = object ## The References window's own state between frames.
     archive: ArchiveUi
     askSeen: int         ## the state's `indexAskSerial` already asked about
     overwrite: Command   ## the store or generate "Overwrite index" sends again

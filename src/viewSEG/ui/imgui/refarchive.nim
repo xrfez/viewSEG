@@ -44,7 +44,7 @@ proc open*(ui: var ArchiveUi) =
   ui.shown = true
   ui.bringUp = true
 
-proc placeAgain*(ui: var ArchiveUi) =
+proc placeAgain*(ui: var ArchiveUi) {.inline.} =
   ## Asks the archive window to take its first place again next frame.
   ui.placeAgain = true
 
