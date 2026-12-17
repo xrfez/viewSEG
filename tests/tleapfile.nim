@@ -12,6 +12,9 @@
 ## With a failed save that did not end in "this run only", that test did not
 ## finish. With a file over 1 MB still read, `calls(foRead, path)` was not 0.
 ## With one note per parser problem, a refused file had more than one sentence.
+## With a leap generation published before "cancelReread" and `VIEWSEG_JOB_DELAY_MS=100`,
+## the hold of the open file failed ("the open file could not be held") until the test waited
+## for the open-time re-read to end.
 
 import std/[math, monotimes, os, strutils, times]
 import parseSEG
@@ -342,6 +345,9 @@ proc main*() =
       st.apply Command(kind: ckOpen, paths: @[segd])
       doAssert st.settle(st.sessions.len == 1), "the file to cancel did not open"
       let before = st.sessions[0].file.traceKeys(0).time
+      # a leap generation published by an earlier block makes the open queue a re-read
+      # of the file: hold it only once that has ended
+      doAssert st.settle(st.jobs.active.len == 0), "the open-time re-read did not end"
       doAssert st.jobs.hold(segd), "the open file could not be held"
       st.apply Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: 1)
       var id = NoJob
