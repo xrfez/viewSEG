@@ -203,6 +203,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `reopenOptions` | no | The Reopen with options controls and their current values, only when named. |  |
 | `seismicOptions` | no | The Seismic window's controls and their current values, only when named. |  |
 | `mapOptions` | no | The Map window's controls and their current values, only when named. |  |
+| `spectrumOptions` | no | The Spectrum window's controls and their current values, only when named. |  |
+| `spectrogramOptions` | no | Each Spectrogram window's controls and their current values, only when named. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -217,7 +219,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `displayPresets` | no | The named display presets. |  |
 | `plots` | no | The analysis windows (New plot), with their settings and numbers. | `limit` |
 | `project` | no | The open project, its data folders and survey, and the grid folders. |  |
-| `projectDatabases` | no | The last list from Project databases: name, project folder, last opened, size with side files, state and why unreachable, and the list's status. |  |
+| `projectDatabases` | no | The last list from Project databases: name, project folder, last opened, size with side files, state and the database read error if any, and the list's status. |  |
 | `properties` | no | The properties of the file the Seismic window shows. |  |
 | `compare` | no | The compare window: slots A and B, the correlation table and the Explain texts. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
@@ -971,6 +973,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `vibrator weights` | keep | yes |
 | `station move` | keep | yes |
 | `trace rule` | keep | yes |
+| `trace rules action` | never | no |
 | `sensor` | keep | yes |
 | `own position` | look | yes |
 | `receiver gather` | change | yes |
