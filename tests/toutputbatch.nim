@@ -956,7 +956,8 @@ proc main*() =
   block correlated:
     ## Seen to fail: with the correlation left off the write, `x.len == listen`
     ## was "trace 0 64 vs 48". Without the generated default, the batch
-    ## header did not name its stored sweep.
+    ## header did not name its stored sweep. With the REFERENCE line still
+    ## saying "record pilot", the aux write failed `aux reference provenance was lost`.
     let src = dir / "corr-src"
     let dest = dir / "corr-out"
     let alone = dir / "corr-alone"
@@ -1013,8 +1014,8 @@ proc main*() =
     let pilotRun = runBatch(pilot, RecordsAccess(), @[])
     doAssert pilotRun.wrote.written == 2, pilotRun.error & " " & $pilotRun.wrote.items
     var pilotFile = openSeismic(pilot.destRoot / "a.sgy", keys = false)
-    doAssert "REFERENCE: record pilot (auxiliary trace 1): First auxiliary" in
-      pilotFile.textHeader, "record pilot provenance was lost"
+    doAssert "REFERENCE: the aux reference (auxiliary trace 1): First auxiliary" in
+      pilotFile.textHeader, "aux reference provenance was lost"
     pilotFile.close()
 
   block intervalMismatch:

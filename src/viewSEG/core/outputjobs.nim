@@ -757,8 +757,8 @@ func referenceForText(correlation: Option[OutputCorrelation]): string =
     let loaded = correlation.get
     if loaded.pilot.isSome:
       let pilot = loaded.pilot.get
-      let trace = (if pilot.aux: "auxiliary trace " else: "trace ") & $pilot.trace
-      result = "record pilot (" & trace & "): " & pilot.name
+      let which = if pilot.aux: "the aux reference" else: "the recorded reference"
+      result = which & " (" & pilotWords(pilot.aux, pilot.trace) & "): " & pilot.name
     elif loaded.referenceName.len > 0:
       result = loaded.referenceName
     else:
