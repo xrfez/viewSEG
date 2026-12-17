@@ -772,7 +772,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         let values = sliceTextValues(dest, numbered.numbers, held.shots, rcvKeys, nowUs(),
           (if correlating: opts.sweepName else: ""))
         let why = renderProblem(t, values)
-        if why.len > 0: headerNotes.add textNotUsed(textName, why)
+        if why.len > 0: headerNotes.add sliceTextNotUsed(textName, why)
         else:
           cardsProvenance = sliceProvenance(source.extractFilename, opts.logName,
             held.shots.len, opts.startMs, t.encoding, opts.sweepName, listen)
@@ -889,7 +889,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         of csSegy:
           let opened = openKeysSegy(part, cards, cardsEncoding, provenance.lines, binOver)
           w = opened.w
-          if opened.textWhy.len > 0: headerNotes.add textNotUsed(textName, opened.textWhy)
+          if opened.textWhy.len > 0: headerNotes.add sliceTextNotUsed(textName, opened.textWhy)
           if opened.binWhy.len > 0: headerNotes.add binaryNotUsed(binName, opened.binWhy)
           elif binUsable:
             headerNotes.add binaryUsed(binName, opened.over.len)

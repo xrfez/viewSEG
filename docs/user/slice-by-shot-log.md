@@ -270,7 +270,8 @@ choose the folder again.
   shot, `{reference}` the name of the stored sweep of a correlated slice (none otherwise), `{edits}`
   (always none: a slice applies no trace edits), and `{date}` and `{clock}` the time of writing. A token with no value (the shot log has
   no source line, the file has no index or serial) means the template is not used for the file:
-  the header is the one without it and Messages says why, as the Output window does. The two
+  the header is the one a slice writes without a template, and Messages says why and names
+  that header. The two
   lines about the slice are still written, on the cards after the template's last non-empty
   line; when they do not both fit in the cards the template leaves free (it may use 38), they are
   left out and Messages says so: no line of the template is ever overwritten. The set's fields

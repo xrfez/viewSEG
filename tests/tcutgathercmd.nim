@@ -11,11 +11,13 @@
 ## was the passing line, and the file existed). With the command leaving the options'
 ## `treatKind` empty, "the chosen kind was not used". With the refusal of a slice
 ## while the shot table holds no shot left out (`cutProblem`), the command read the
-## missing table and the test crashed (SIGSEGV in `cutGatherCmd`).
+## missing table and the test crashed (SIGSEGV in `cutGatherCmd`). With the
+## slice using Output's unused-template sentence, a failed template said the
+## viewSEG default text header was written.
 
-import std/[os, sequtils, sets, strutils]
+import std/[options, os, sequtils, sets, strutils]
 import parseSEG
-import viewSEG/core/[cutgather, jobs, recordingkind, shotlog]
+import viewSEG/core/[cutgather, jobs, outputtext, recordingkind, shotlog]
 import viewSEG/core/state {.all.}
 import utils/waiting
 
@@ -325,6 +327,38 @@ proc main*() =
     doAssert st.jobs.list.allIt(not it.spec.title.endsWith("as a recording"))
     doAssert st.recordingWhy == NoSampleIntervalWords
     discard st.shutdown()
+
+  block a_failed_template_names_the_slice_header:
+    # Seen failing before the slice had its own sentence: Messages said the
+    # viewSEG default text header was written, and the file held the slice's.
+    proc cutText(lines: seq[string]; dest: string): tuple[said, text: string] =
+      var st = start(dir)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: rec)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
+        "the recording was not shown"
+      st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
+      doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0),
+        "the log was not read"
+      var o = initCutOptions(1000.0, 0.0, standard = csSegy)
+      o.headerText = some(OutputText(name: "Src", encoding: teAscii, lines: lines))
+      st.apply Command(kind: ckCutGather, cutOptions: o, cutDest: dest)
+      doAssert st.settle(not st.cutRunning and fileExists(dest)),
+        "the cut did not write: " & st.cutOutcome
+      for e in st.log: result.said.add e.text & "\n"
+      var f = openSeismic(dest, keys = false)
+      result.text = f.textHeader
+      f.close()
+      discard st.shutdown()
+    let missing = cutText(@["SOURCE LINE {srcLine}"], dir / "out" / "badtpl.sgy")
+    doAssert "The header it would have had was written." in missing.said, missing.said
+    doAssert "The viewSEG default text header was written." notin missing.said, missing.said
+    doAssert "SLICED BY viewSEG" in missing.text and "WRITTEN BY parseSEG" in missing.text,
+      missing.text
+    doAssert "WRITTEN BY viewSEG" notin missing.text, missing.text
+    # a rendered template the library refuses (an ASCII header read as a tape label)
+    let refused = cutText(@["0001SYTEST", repeat(' ', 48) & "CX"], dir / "out" / "label.sgy")
+    doAssert "The header it would have had was written." in refused.said, refused.said
+    doAssert "The viewSEG default text header was written." notin refused.said, refused.said
 
 when isMainModule:
   main()

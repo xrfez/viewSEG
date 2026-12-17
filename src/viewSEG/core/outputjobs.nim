@@ -132,10 +132,18 @@ const
 
 func textUsed*(name: string): string = "Text header: template '" & name & "'."
 
-func textNotUsed*(name, why: string): string =
-  ## The viewSEG default text header written when a template cannot be used.
+func textNotUsedLine(name, why, written: string): string =
   "Text header: template '" & name & "' was not used for this file: " &
-    (if why.endsWith('.'): why else: why & ".") & " The viewSEG default text header was written."
+    (if why.endsWith('.'): why else: why & ".") & " " & written
+
+func textNotUsed*(name, why: string): string {.inline.} =
+  ## The viewSEG default text header written when a template cannot be used.
+  textNotUsedLine(name, why, "The viewSEG default text header was written.")
+
+func sliceTextNotUsed*(name, why: string): string {.inline.} =
+  ## The result line when a slice does not use template `name`, with `why`.
+  ## The file keeps the header a slice writes without the template.
+  textNotUsedLine(name, why, "The header it would have had was written.")
 
 func binaryUsed*(name: string; count: int): string =
   "Binary header: set '" & name & "' (" & $count & (if count == 1: " field)." else: " fields).")

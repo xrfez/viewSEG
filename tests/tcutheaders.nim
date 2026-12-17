@@ -13,6 +13,8 @@
 ## Seen failing: the template not passed to the writer ("cards[0]"); the notes written over
 ## the template's cards ("a card of the template was overwritten"); the notes written with no
 ## room ("no free card"); a render problem ignored ("not used"); the set not passed ("jobId").
+## With the slice using Output's sentence, a failed template said the viewSEG default
+## text header was written.
 
 import std/[assertions, options, os, sequtils, strutils]
 import parseSEG
@@ -141,6 +143,9 @@ proc main*() =
     doAssert r.ok, r.res.reason
     doAssert r.res.lines.anyIt(it.startsWith("Text header: template 'Src' was not used for " &
       "this file: ")), $r.res.lines
+    doAssert r.res.lines.anyIt("The header it would have had was written." in it), $r.res.lines
+    doAssert not r.res.lines.anyIt("The viewSEG default text header was written." in it),
+      $r.res.lines
     doAssert not ("Text header: template 'Src'." in r.res.lines)
     doAssert readFile(dir / "prob.sgy") == plainBytes, "the header is not the one with none"
 
@@ -166,6 +171,9 @@ proc main*() =
     let r = runCut(jobs, f, src, dir / "label.sgy", o)
     doAssert withSet.ok and r.ok, r.res.reason
     doAssert r.res.lines.anyIt(it.startsWith("Text header: template 'L' was not used")),
+      $r.res.lines
+    doAssert r.res.lines.anyIt("The header it would have had was written." in it), $r.res.lines
+    doAssert not r.res.lines.anyIt("The viewSEG default text header was written." in it),
       $r.res.lines
     doAssert "Binary header: set 'Job' (1 field)." in r.res.lines
     doAssert readFile(dir / "label.sgy") == readFile(dir / "set.sgy"),
