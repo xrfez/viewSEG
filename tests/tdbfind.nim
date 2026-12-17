@@ -26,6 +26,10 @@
 ## `adoptRecords` ("a records database is open while the question waits"), the quiet notice
 ## ("the survey notice while asking"), the records home check ("looked under the working
 ## folder"), and the take's refusals (`moveProjectDb`, `moveDbFolder`).
+## With destination removal before source validation, a nested source erased the destination.
+## Without rechecking the premise on Yes, a restored folder lost its database.
+## Without excluding the destination's key, an interrupted take offered its own database.
+## With an unchecked directory walk, a file in place of the source directory was renamed.
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -64,6 +68,19 @@ proc keyOf(dir: string): string = projectKey(idOf(dir), canonicalFolder(dir))
 
 proc dbOf(config, dir: string): string = localDir(config, keyOf(dir)) / WorkingName
 
+var
+  refusedPath {.threadvar.}: string
+  sourceLists {.threadvar.}: int
+
+proc moveFault(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foWrite and path == refusedPath:
+    raise newException(OSError, "injected rename failure")
+  if op == foList and path.lastPathPart == "not a folder": inc sourceLists
+
+proc unreachableFolder(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foStat and path.lastPathPart == "Job":
+    raiseOSError(OSErrorCode(13), path)
+
 proc answer(st: var AppState; yes: bool) =
   st.answerDbFind(yes)
   doAssert st.settle(not st.dbFind.asking and not st.dbFind.taking and st.recordsReady and
@@ -87,6 +104,7 @@ proc main*() =
     let renamed = fx.dir / "Job renamed"
     moveDir(job, renamed)
     let id = idOf(renamed)
+    let offered = ProjectDb(key: oldDb.parentDir.lastPathPart, folder: job)
 
     block renamedNo:
       st = start(config)
@@ -107,6 +125,139 @@ proc main*() =
       doAssert st.said("This project uses a new empty records database")
       doAssert st.projectPart["recordsQuestion"].getStr == ""
       st.shutdown()
+
+    block refusedTakeKeepsFiles:
+      let own = dbOf(config, renamed)
+      let archive = own.parentDir / "records-old-schema-1.vsdb"
+      copyFile(oldDb, archive)
+      let saved = readFile(archive)
+      let nested = oldDb.parentDir / "inside"
+      createDir(nested)
+      st = start(config)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking
+      st.answer(yes = true)
+      doAssert fileExists(archive), "a refused take deleted the archived database"
+      doAssert readFile(archive) == saved, "a refused take changed the archived database"
+      doAssert fileExists(oldDb) and dirExists(nested), "a refused take moved the source"
+      doAssert st.said(nested & " is not a plain file"), "the nested source was not reported"
+      st.shutdown()
+      removeDir(nested)
+      let empty = readFile(own)
+      let moved = moveProjectDb(config, offered, keyOf(renamed))
+      doAssert moved.why.endsWith(archive.lastPathPart), "the archive did not refuse the take"
+      doAssert readFile(own) == empty and readFile(archive) == saved and fileExists(oldDb),
+        "the archive refusal changed the databases"
+      removeFile(archive)
+
+    block failedRenameRestores:
+      let own = dbOf(config, renamed)
+      let empty = readFile(own)
+      let saved = readFile(oldDb)
+      refusedPath = own.parentDir
+      setFsHook(moveFault)
+      let moved = moveProjectDb(config, offered, keyOf(renamed))
+      setFsHook(nil)
+      refusedPath = ""
+      doAssert moved.why == "injected rename failure", moved.why
+      doAssert fileExists(own), "the failed rename did not put back the empty database"
+      doAssert readFile(own) == empty and readFile(oldDb) == saved,
+        "the failed rename changed the databases"
+
+    block asideExists:
+      let own = dbOf(config, renamed)
+      let aside = own.parentDir & ".before-take"
+      createDir(aside)
+      let moved = moveProjectDb(config, offered, keyOf(renamed))
+      doAssert moved.why == aside & " exists already", moved.why
+      doAssert fileExists(oldDb) and fileExists(own) and dirExists(aside)
+      removeDir(aside)
+
+    block oldFolderReturned:
+      st = start(config)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking
+      createDir(job)
+      st.answer(yes = true)
+      doAssert fileExists(oldDb), "Yes took the database of a folder that came back"
+      doAssert not st.project.surveyHeld, "Yes opened the database of a folder that came back"
+      doAssert st.said("the recorded project folder is present"), "no explanation for refusal"
+      st.shutdown()
+      removeDir(job)
+
+    block offeredDatabaseGone:
+      st = start(config)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking
+      let hidden = fx.dir / WorkingName
+      moveFile(oldDb, hidden)
+      st.answer(yes = true)
+      doAssert st.said("the offered database is no longer there"), "no missing database refusal"
+      doAssert fileExists(hidden) and dirExists(oldDb.parentDir), "Yes moved the source folder"
+      st.shutdown()
+      moveFile(hidden, oldDb)
+
+    block recordedFolderChanged:
+      let other = fx.dir / "other missing folder"
+      var c = open(oldDb, RecordsAppId, Migrations, dmReadWrite)
+      c.writeTravelMeta(TravelMeta(projectId: id, projectFolder: other))
+      c.close()
+      let moved = moveProjectDb(config, offered, keyOf(renamed))
+      doAssert moved.why == "the offered database no longer records " & job, moved.why
+      doAssert fileExists(oldDb)
+      c = open(oldDb, RecordsAppId, Migrations, dmReadWrite)
+      c.writeTravelMeta(TravelMeta(projectId: id, projectFolder: job))
+      c.close()
+
+    block recordedFolderUnreachable:
+      setFsHook(unreachableFolder)
+      let moved = moveProjectDb(config, offered, keyOf(renamed))
+      setFsHook(nil)
+      doAssert moved.why == "the recorded project folder cannot be reached", moved.why
+      doAssert fileExists(oldDb)
+
+    block interruptedTake:
+      let config2 = fx.dir / "interrupted"
+      let own = localDir(config2, keyOf(renamed)) / WorkingName
+      createDir(own.parentDir)
+      copyFile(dbOf(config, renamed), own)
+      var c = open(own, RecordsAppId, Migrations, dmReadWrite)
+      c.writeTravelMeta(TravelMeta(projectId: id, projectFolder: job))
+      c.close()
+      let self = ProjectDb(key: keyOf(renamed), folder: job)
+      let mistaken = moveProjectDb(config2, self, self.key)
+      doAssert mistaken.why == "the offered database already has this project folder's key",
+        "a take into its own key was not refused"
+      st = start(config2)
+      st.openProject(renamed)
+      doAssert not st.dbFind.asking, "reopening after a take offered its own database"
+      doAssert fileExists(own), "reopening after a take removed its own database"
+      st.shutdown()
+
+    block unlistableSource:
+      let source = fx.dir / "not a folder"
+      let dest = fx.dir / "move destination"
+      writeFile(source, "file")
+      sourceLists = 0
+      setFsHook(moveFault)
+      try:
+        doAssertRaises(OSError):
+          discard fs.moveDbFolder(source, dest)
+      finally:
+        setFsHook(nil)
+      doAssert sourceLists == 1, "the move reported the source listing more than once"
+      doAssert fileExists(source) and not fileExists(dest), "an unlistable source moved"
+
+    block takeIntoRecords:
+      let into = id & "-1111111111111111"
+      let own = localDir(config, into) / WorkingName
+      createDir(own.parentDir)
+      copyFile(oldDb, own)
+      let moved = moveProjectDb(config, offered, into)
+      doAssert moved.why == "this project folder's records database holds records now",
+        moved.why
+      doAssert fileExists(own) and fileExists(oldDb)
+      removeDir(own.parentDir)
 
     block renamedYes:
       st = start(config)
@@ -195,29 +346,10 @@ proc main*() =
       f.offer(third, gone, config, "")
       doAssert f.asking
 
-    block takeIntoRecords:
-      let held = projectKey(id, canonicalFolder(renamed)) # its survey's
-      let moved = moveProjectDb(config, id & "-ffffffffffffffff", held)
-      doAssert moved.why == "this project folder's records database holds records now",
-        moved.why
-      doAssert fileExists(localDir(config, held) / WorkingName) and
-        fileExists(localDir(config, id & "-ffffffffffffffff") / WorkingName)
-
     block takeRefused:
       let into = id & "-1111111111111111"
-      doAssert moveProjectDb(config, "nope", into).why ==
+      doAssert moveProjectDb(config, ProjectDb(key: "nope"), into).why ==
         "it is not the name of a project database"
-      createDir(localDir(config, into))
-      copyFile(recordsFileIn(config), localDir(config, into) / WorkingName) # (no records)
-      writeFile(localDir(config, into) / "note.txt", "")
-      let moved = moveProjectDb(config, id & "-ffffffffffffffff", into)
-      doAssert moved.why.startsWith("this project folder's empty records database cannot " &
-        "be removed"), moved.why
-      doAssert fileExists(localDir(config, id & "-ffffffffffffffff") / WorkingName)
-      createDir(localDir(config, id & "-ffffffffffffffff") / "inside")
-      doAssertRaises(IOError):
-        discard fs.moveDbFolder(localDir(config, id & "-ffffffffffffffff"), fx.dir / "out")
-      removeDir(localDir(config, id & "-ffffffffffffffff") / "inside")
       st = start(config)
       st.openProject(third) # its database holds no records: asked again
       st.answer(yes = false) # its database is open now: the store holds it

@@ -34,7 +34,11 @@ question says how many). Use it here renames that database's folder to the new k
 project's survey and records come back; New empty database starts an empty one, as before,
 leaves the kept one where it is, and the question is asked again at the next open while the
 new database holds no records. While the question waits no records database is open (the
-project is open, and nothing waits on a job); leaving the project drops it. A database whose
+project is open, and nothing waits on a job); leaving the project drops it. Before a take,
+viewSEG checks the offered database again and confirms that its recorded folder is still
+gone. If the take is refused, Messages gives the reason and the project opens its own
+database as usual. An archived database or other extra file in the destination folder
+blocks replacing its empty working database. A database whose
 folder is still there (a copy of the project), or one whose folder does not answer, is not
 offered; a project with no id asks nothing. An agent sees the question in the `project`
 part (`recordsQuestion`) and cannot answer it: taking a database is the user's click only.

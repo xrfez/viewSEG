@@ -313,8 +313,8 @@ proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
   ## `folder` has a database that holds records (one made empty by an earlier "no" does
   ## not count: the question is asked again), or when no database of `id` records a folder
   ## that is gone: one that does not answer in `limit` is not gone, and a database that
-  ## records no folder, or whose folder's name is not a key, is not offered. Reads the
-  ## databases read-only. Never raises.
+  ## records no folder, whose folder's name is not a key, or that already has this
+  ## folder's key is not offered. Reads the databases read-only. Never raises.
   result = FoundDb(into: projectKey(id, canonicalFolder(folder)))
   let root = config / RecordsFolder / ProjectsFolder
   let own = localDir(config, result.into) / WorkingName
@@ -323,7 +323,7 @@ proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
   try:
     for kind, path in fs.walkDirChecked(root):
       let key = path.lastPathPart
-      if kind == pcDir and isProjectKey(key) and key.startsWith(id & "-"):
+      if kind == pcDir and key != result.into and isProjectKey(key) and key.startsWith(id & "-"):
         keys.add key
   except OSError:
     return # (nothing listed, nothing offered)
@@ -345,29 +345,46 @@ proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
         result.offered = d
         result.offered.place = dpGone
 
-proc moveProjectDb*(config, key, into: string): DbMove =
-  ## Renames the project database folder `key` under `config` to `into`, with every file in
-  ## it (`moveDbFolder`): the database of a folder that is gone, taken by the folder of the
-  ## key `into`. A database `into` that holds no records (after an earlier "no") is
-  ## removed first (`removeProjectDb`). Nothing is moved when `into` holds records or
-  ## cannot be removed whole, when a file of either is open in this program, or when the
-  ## folder `key` holds anything but plain files (`why`). Never raises.
+proc moveProjectDb*(config: string; offered: ProjectDb; into: string): DbMove =
+  ## Takes the offered database after confirmation, renaming its folder to `into`.
+  ## Rechecks that the offered database is still there, records the same missing project
+  ## folder, and has a different key. An empty working database at `into` can be replaced
+  ## with the take. Other files there, including archives, refuse the move and stay in place.
+  ## Returns the reason if the take could not proceed.
+  let key = offered.key
   result = DbMove(key: key, into: into)
   if not isProjectKey(key) or not isProjectKey(into):
     result.why = "it is not the name of a project database"
     return
-  let own = localDir(config, into) / WorkingName
-  if fs.fileExists(own):
-    if holdsRecords(own):
-      result.why = "this project folder's records database holds records now"
-      return
-    let removed = removeProjectDb(config, into)
-    if removed.why.len > 0 or not removed.folderGone:
-      result.why = "this project folder's empty records database cannot be removed (" &
-        (if removed.why.len > 0: removed.why else: removed.left.join("; ")) & ")"
-      return
+  if key == into:
+    result.why = "the offered database already has this project folder's key"
+    return
+  let source = localDir(config, key)
+  let main = source / WorkingName
+  if not fs.fileExists(main):
+    result.why = "the offered database is no longer there"
+    return
+  var current = ProjectDb(key: key)
+  current.readMeta(main)
+  if current.folder.len == 0 or current.folder != offered.folder:
+    result.why = "the offered database no longer records " & offered.folder
+    return
+  case reachAll([current.folder], ReachLimit)[0]
+  of rPresent:
+    result.why = "the recorded project folder is present"
+    return
+  of rWaiting, rUnreachable:
+    result.why = "the recorded project folder cannot be reached"
+    return
+  of rGone: discard
+  let dest = localDir(config, into)
+  let own = dest / WorkingName
+  let replacing = fs.fileExists(own)
+  if replacing and holdsRecords(own):
+    result.why = "this project folder's records database holds records now"
+    return
   try:
-    if not fs.moveDbFolder(localDir(config, key), localDir(config, into)):
+    if not fs.moveDbFolder(source, dest, emptyDb = if replacing: WorkingName else: ""):
       result.why = "this project folder has a records database already"
   except CatchableError as e:
     result.why = e.msg

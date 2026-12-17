@@ -70,11 +70,11 @@ proc drop*(f: var DbFind) =
   f.dir = ""
   f.taking = NoJob
 
-proc takeWork(config, key, into: string; to: Poster): JobWork {.jobMaker.} =
+proc takeWork(config: string; found: FoundDb; to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkDbTaken`: what the take did.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "renaming its folder"
-    let moved = moveProjectDb(config, key, into)
+    let moved = moveProjectDb(config, found.offered, found.into)
     to.post Msg(job: ctx.id, kind: mkDbTaken, dbTaken: moved)
 
 proc answer*(f: var DbFind; yes: bool; jobs: var Jobs; to: Poster; log: var MessageLog;
@@ -88,7 +88,7 @@ proc answer*(f: var DbFind; yes: bool; jobs: var Jobs; to: Poster; log: var Mess
       localDir(config, f.found.into) / WorkingName]
     f.taking = jobs.submit(JobSpec(title: "Take the project's records database",
       lane: jlInteractive, cancellable: false, userWrite: true, exclusive: paths),
-      takeWork(config, f.found.offered.key, f.found.into, to))
+      takeWork(config, f.found, to))
     result = false
   else:
     log.add(sevInfo, LogSource, "This project uses a new empty records database. The one " &

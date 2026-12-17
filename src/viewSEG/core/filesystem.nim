@@ -1427,22 +1427,8 @@ proc setAsideClosedDb*(_: FileSystem; path, aside: string; moveSides = false): P
     raise
   syncFolderOf(aside)
 
-proc moveDbFolder*(_: FileSystem; dir, dest: string): bool {.raises: [IOError, OSError].} =
-  ## Renames the folder `dir` of a closed database, with every file in it, to `dest`
-  ## when `dest` does not exist, and syncs the folder that holds it; true when it did.
-  ## False when `dest` exists, an empty folder too: nothing is changed. Every database
-  ## file in `dir`, side files included, must pass `closedProblem` without the side
-  ## file rule (they move together), and every other entry must be a plain file:
-  ## else `IOError` and nothing is moved. Raises `OSError` when the rename fails
-  ## (`dest` on another drive, a folder that cannot be listed). Never copies.
-  ##
-  ## The caller serialises: call it only from the thread that opens databases, and
-  ## never while any connection of ours has a file of `dir` open.
-  enter(foList, dir)
-  for kind, path in walkDir(dir):
-    if kind != pcFile: raise newException(IOError, path & " is not a plain file")
-    if hasDbName(path): requireClosed(path, false)
-  enter(foWrite, dest)
+proc renameDbDir(dir, dest: string): bool {.raises: [IOError, OSError].} =
+  # Renames a directory on the same volume without replacing an existing directory.
   when defined(windows):
     result = moveNoReplaceRaw(dir, dest) # (a folder is never copied across drives)
   else:
@@ -1455,6 +1441,54 @@ proc moveDbFolder*(_: FileSystem; dir, dest: string): bool {.raises: [IOError, O
       proc cRename(a, b: cstring): cint {.importc: "rename", header: "<stdio.h>".}
       if cRename(cstring(dir), cstring(dest)) != 0: failWith(int(posix.errno))
       result = true
+
+proc moveDbFolder*(_: FileSystem; dir, dest: string; emptyDb = ""): bool {.
+    raises: [IOError, OSError].} =
+  ## Renames a closed database's folder and syncs its parent. Every source entry must be
+  ## a plain file, and every database file must be closed. Raises when a check or rename
+  ## fails. Returns false if the destination exists at the rename.
+  ##
+  ## If the caller verified the destination's working database is empty, pass its basename
+  ## as `emptyDb`. Only that file and its WAL and SHM may be set aside and removed. An
+  ## archive or any other entry in the destination refuses the move, as does a destination
+  ## that is a link. The previous folder is restored if the take fails, or kept aside if it
+  ## cannot be put back.
+  ##
+  ## The caller serialises database opens and moves for both folders. The move never copies.
+  for kind, path in fs.walkDirChecked(dir):
+    if kind != pcFile: raise newException(IOError, path & " is not a plain file")
+    if hasDbName(path): requireClosed(path, false)
+  if emptyDb.len == 0:
+    enter(foWrite, dest)
+    result = renameDbDir(dir, dest)
+  else:
+    if fs.getFileInfo(dest, followSymlink = false).kind != pcDir:
+      raise newException(IOError, dest & " is not a plain directory")
+    let allowed = [emptyDb, emptyDb & "-wal", emptyDb & "-shm"]
+    var files: seq[string] = @[]
+    for _, path in fs.walkDirChecked(dest):
+      let name = path.lastPathPart
+      if name notin allowed:
+        raise newException(IOError, "this project folder's records directory also contains " & name)
+      requireClosed(path, false)
+      files.add name
+    let aside = dest & ".before-take"
+    enter(foWrite, aside)
+    if not renameDbDir(dest, aside):
+      raise newException(IOError, aside & " exists already")
+    try:
+      enter(foWrite, dest)
+      result = renameDbDir(dir, dest)
+    finally:
+      if not result and not renameDbDir(aside, dest):
+        raise newException(IOError, "cannot put the empty records database back from " & aside)
+    if result:
+      for name in files:
+        try:
+          fs.removeClosedDb(aside / name)
+        except OSError, IOError:
+          discard # The take succeeded. Leave any file that could not be removed.
+      discard fs.tryRemoveEmptyDir(aside)
   if result: discard syncFolderOf(dest)
 
 # ------------------------------------- checked writes, files that are new --

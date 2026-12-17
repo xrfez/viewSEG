@@ -9,6 +9,8 @@
 ## map, which the seam cannot see. `MapReadsOnUi` lists allowed call lines by file,
 ## with one entry per call. Removing the old interval allowances exposed
 ## sampleIntervalUs in both the plot request and the time shift.
+## Without refusing a linked destination folder, taking a database deleted the working
+## database at the link target.
 ##
 ## Seen to fail: with `fs.walkDir` in `core/watch` written back as the
 ## `std/os` call, `everyCallGoesThroughTheSeam` names that line; with the
@@ -331,6 +333,22 @@ proc main*() =
     doAssert readFile(dir / "from.txt") == "stays"
     doAssert not fileExists(dir / "bad-move.txt")
     release(dir / "bad-move.txt")
+
+  when defined(posix):
+    block aTakeRefusesALinkedDestination:
+      let source = dir / "take-source"
+      let target = dir / "take-target"
+      let dest = dir / "take-link"
+      const name = "records.vsdb"
+      createDir(source)
+      createDir(target)
+      writeFile(source / name, "offered")
+      writeFile(target / name, "kept")
+      createSymlink(target, dest)
+      doAssertRaises(IOError):
+        discard fs.moveDbFolder(source, dest, emptyDb = name)
+      doAssert symlinkExists(dest) and readFile(target / name) == "kept"
+      doAssert readFile(source / name) == "offered"
 
   block aFailingCallFails:
     fault(far, fkFail)
