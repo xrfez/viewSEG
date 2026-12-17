@@ -545,12 +545,13 @@ proc main*() =
     const output = staticRead("../src/viewSEG/ui/imgui/plotoutput.nim")
     const vibWindow = staticRead("../src/viewSEG/ui/imgui/vibsettings.nim")
     const sgDocs = staticRead("../src/viewSEG/core/spectrogramdocs.nim")
+    const vibDocs = staticRead("../src/viewSEG/core/vibdocs.nim")
     doAssert "PlotFreeze" notin window and "PlotFreeze" notin output,
       "the old Freeze sentence constant must stay removed"
     doAssert "ResetTip*" notin vibWindow,
       "Reset's tip lives in core"
     doAssert "igSmallButton((ResetLabel & \"##reset\")" in vibWindow and
-      "\"Reset options##reset\"" notin vibWindow and "\", and \" & ResetLabel" in vibWindow,
+      "\"Reset options##reset\"" notin vibWindow and "\", and \" & ResetLabel" in vibDocs,
       "the vibrator wheel must draw Reset's shared label"
     doAssert colourMapWords() == "\"grey\", \"red-white-blue\", \"viridis\" or \"red-black\""
     doAssert "\"grey\", \"red-white-blue\"" notin sgDocs, "the colour maps come from the enum"

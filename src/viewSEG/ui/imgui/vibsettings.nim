@@ -4,7 +4,7 @@
 import std/[math, strutils, tables]
 import imguin/cimgui
 from ../../core/plotdocs import PhaseLabel, ResetLabel, ResetTip
-from ../../core/spectrumdocs import FreezeTip
+import ../../core/vibdocs
 import ../../core/[plotoptions, state, units, vibjudge, vibprofile]
 import ../../view/analysisview
 import ../../view/theme
@@ -14,14 +14,11 @@ import chrome, icons, marks, plotoutput, style
 type
   VibSettingsUi* = object
     ## The vibrator windows' settings between frames: findings under the verdict,
-    ## the Roles button's words, which roles row to open, the popovers' sizes and
+    ## which roles row to open, the popovers' sizes and
     ## the folder's weights.
     findings: Table[int, seq[string]]
       # per Vibrator window id: what its settings wheel's groups hold that is a finding, told
       # under the verdict (the wheel carries a warning mark while there is one)
-    how: Table[int, string]
-      # per Vibrator window id: what its numbers are measured against and what they are, in
-      # words, which is the Roles button's tooltip
     rolesAsk: Table[int, string]
       # per Vibrator window id: the roles popover is to open, pointing at this row (the
       # polarity line's "Roles..." button)
@@ -36,18 +33,13 @@ proc askRoles*(ui: var VibSettingsUi; id: int; row: string) =
   ## Asks the roles popover of window `id` to open, pointing at `row`.
   ui.rolesAsk[id] = row
 
-proc noteHow*(ui: var VibSettingsUi; id: int; text: string) =
-  ## Keeps `text` as window `id`'s Roles button tooltip.
-  ui.how[id] = text
-
 proc noteFindings*(ui: var VibSettingsUi; id: int; found: seq[string]) =
   ## Keeps `found` as the findings shown under window `id`'s verdict.
   ui.findings[id] = found
 
 proc forget*(ui: var VibSettingsUi; id: int) =
-  ## Drops window `id`'s findings, tooltip words and roles popover row.
+  ## Drops window `id`'s findings and roles popover row.
   ui.findings.del id
-  ui.how.del id
   ui.rolesAsk.del id
   ui.rolesRow.del id
 
@@ -81,20 +73,6 @@ proc cachedWeightFindings(ui: var VibSettingsUi; st: AppState): FleetWeights =
       ui.weights.entries != list.entries.len:
     ui.weights = (list.revision, list.pairs.len, list.entries.len, st.vibWeightFindings())
   ui.weights.found
-
-func broken(text: string; cols = 70): string =
-  ## `text` with a line break at a space near every `cols` characters, for a tooltip (which
-  ## does not wrap).
-  var width = 0
-  for word in text.splitWhitespace:
-    if width > 0 and width + 1 + word.len > cols:
-      result.add '\n'
-      width = 0
-    elif width > 0:
-      result.add ' '
-      inc width
-    result.add word
-    width += word.len
 
 func weightsFinding(found: FleetWeights): string =
   ## The weights finding in one line, for under the verdict ("" for none).
@@ -176,6 +154,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
       discard igTableSetColumnIndex(0)
       igAlignTextToFramePadding()
       igTextUnformatted(role, nil)
+      marks.mark(name & ".role " & role & " name")
       tip(what)
       discard igTableSetColumnIndex(1)
       let project = role == "Ref" and projectName.len > 0
@@ -232,43 +211,34 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     # (a signature file's channels are named by its codes: its traces are not chosen, but a
     # polarity is)
     igBeginDisabled(forceNote.len > 0)
-    roleRow("Ref", reference, "Ref: the phase origin. It is the project's reference when " &
-      "that is in use. Otherwise it is the recorded reference, or the aux reference")
+    roleRow("Ref", reference, vibWords(voRef).explain)
     discard igTableSetColumnIndex(2)
-    if planeAt >= 0 and igSmallButton("Roles from the codes##codes"):
+    if planeAt >= 0 and igSmallButton((vibWords(voRolesFromCodes).label & "##codes").cstring):
       p.roles = st.codeRoles(planeAt)
       changed = true
     marks.mark(name & ".roles from codes")
-    tip("Ref is as recorded. This button: the roles as the traces' identification codes " &
-      "give them, and the choice remembered for this file layout forgotten")
+    tip(vibWords(voRolesFromCodes).explain)
     igEndDisabled()
     igBeginDisabled(forceNote.len > 0)
-    roleRow("GF", groundForce, "The ground force, as recorded")
+    roleRow("GF", groundForce, vibWords(voGroundForce).explain)
     igEndDisabled()
-    polarityCombo("GF", groundForcePolarity, "Reversed: times -1, for this analysis only: the " &
-      "samples and the file stay as recorded. Remembered for this file layout. Automatic " &
-      "(not for a signature file): reversed when its mean phase to Ref is past " &
-      "±90° (wiring)")
+    polarityCombo("GF", groundForcePolarity, vibWords(voGfPolarity).explain)
     igBeginDisabled(forceNote.len > 0)
-    roleRow("M", mass, "The reaction mass's acceleration")
+    roleRow("M", mass, vibWords(voMass).explain)
     igEndDisabled()
-    polarityCombo("M", massPolarity, "M's and B's polarity, together (the baseplate moves " &
-      "against the mass). Automatic needs both and both masses: it is decided from the " &
-      "force they make")
+    polarityCombo("M", massPolarity, vibWords(voMPolarity).explain)
     igBeginDisabled(forceNote.len > 0)
-    roleRow("B", baseplate, "The baseplate's acceleration")
+    roleRow("B", baseplate, vibWords(voBaseplate).explain)
     discard igTableSetColumnIndex(2)
-    if igSmallButton("Swap mass and baseplate##swap"):
+    if igSmallButton((vibWords(voSwap).label & "##swap").cstring):
       swap(p.roles.mass, p.roles.baseplate)
       changed = true
     marks.mark(name & ".swap")
-    tip("B has M's polarity. This button: the mass takes the baseplate's trace and the " &
-      "baseplate the mass's. Remembered for files of this layout (the record's trace " &
-      "count and codes), in the project when one is open")
+    tip(vibWords(voSwap).explain)
     igEndDisabled()
     igEndTable()
   if forceNote.len > 0:
-    igTextDisabled("from the controller's channels (trace codes)")
+    igTextDisabled(SignatureChannels)
   igEndPopup()
 
 proc drawGroundForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
@@ -722,28 +692,20 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
   let size = strip.size
   # Roles
   let rolesAt = ImVec2_c(x: strip.left, y: strip.top + size)
-  let rolesTip = (if planeAt >= 0: st.vibRolesLine(w).broken & "\n" else: "") &
-    "Roles: which trace is Ref, GF, M and B, their polarity (the one place to reverse the " &
-    "ground force), and the project's reference" &
-    (if forceNote.len > 0: "\n" & forceNote.broken else: "") &
-    (if ui.how.getOrDefault(w.id).len > 0: "\n" & ui.how[w.id].broken else: "")
-  if iconButton(IconTable, "Roles", "", size, t, marks,
-      selected = igIsPopupOpen_Str("##roles", 0), tipText = rolesTip, markName = name & ".roles"):
+  if iconButton(IconTable, vibWords(voRoles).label, "", size, t, marks,
+      selected = igIsPopupOpen_Str("##roles", 0), tipText = st.vibTip(w, voRoles), markName = name & ".roles"):
     igOpenPopup_Str("##roles", 0)
   # Limits
   igSameLine(0, 2)
   let limitsAt = ImVec2_c(x: igGetCursorScreenPos().x, y: strip.top + size)
-  if iconButton(IconRuler, "Limits...", "", size, t, marks,
-      selected = igIsPopupOpen_Str("##limits", 0), tipText = "Limits...: the limits of " &
-      "the verdict, and the length of the windows they are judged in",
+  if iconButton(IconRuler, vibWords(voLimits).label, "", size, t, marks,
+      selected = igIsPopupOpen_Str("##limits", 0), tipText = vibWords(voLimits).explain,
       markName = name & ".limits"):
     igOpenPopup_Str("##limits", 0)
   # Details
   igSameLine(0, 2)
-  if iconButton(IconList, "Details", "", size, t, marks, selected = p.details,
-      tipText = "Details" & (if p.details: " (on)" else: " (off)") & ": off, the judged signal " &
-      "alone, one force plot, the limits table.\nOn, the other ground force, M and B, the " &
-      st.vibRefNoun(w) & " and the harmonics too, and a table of every signal",
+  if iconButton(IconList, vibWords(voDetails).label, "", size, t, marks, selected = p.details,
+      tipText = st.vibTip(w, voDetails),
       markName = name & ".details"):
     p.details = not p.details
     changed = true
@@ -751,16 +713,13 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
   let wheelX = strip.rowRight - size
   igSetCursorScreenPos(ImVec2_c(x: wheelX, y: strip.top))
   let wheelAt = ImVec2_c(x: wheelX + size, y: strip.top + size)
-  let wheelTip = "Settings: the ground force judged, harmonics, phase picture and top " &
-    "frequency" & (if forceNote.len == 0: ", the masses" else: "") &
-    ", the force" & (if kind == sgVib: ", the accelerometer set, the header's weights" else: "") &
-    ", and " & ResetLabel & (if findings.len > 0: "\nFindings kept here:\n" &
+  let wheelTip = st.vibTip(w, voSettings) & (if findings.len > 0: "\nFindings kept here:\n" &
     findings.join("\n").broken else: "")
-  if iconButton(IconSettings, "Settings", "", size, t, marks,
+  if iconButton(IconSettings, vibWords(voSettings).label, "", size, t, marks,
       selected = igIsPopupOpen_Str("##wheel", 0), tipText = wheelTip,
       markName = name & ".wheel", badge = findings.len > 0):
     igOpenPopup_Str("##wheel", 0)
-  if strip.drawFreeze(name, FreezeTip, name & ".freeze", frozen, t, marks):
+  if strip.drawFreeze(name, vibWords(voFreeze).explain, name & ".freeze", frozen, t, marks):
     frozen = not frozen
     changed = true
   # the roles asked for from the polarity line: the popover opens at the ground force's row

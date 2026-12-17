@@ -20,6 +20,7 @@
 ## With the frontend reporting every plot mark as drawn, "Headers explains a graph it did not draw".
 ## Removing the Map plot check gives "a closed Map has an explanation".
 ## Replacing the drawn F-K From tooltip with "First time" fails the named-read comparison.
+## Replacing the drawn Vibrator Details tooltip with "More" fails the same comparison.
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -76,7 +77,9 @@ proc drawsTooltip(text: string): bool =
         let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
         let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
         for j in 0..<count:
-          if glyphs[first + j].uv != want[j].uv or glyphs[first + j].pos != want[j].pos:
+          # (the glyph and its place in the line; a line's height differs by a few pixels
+          # where a line holds a glyph of the fallback font, so y is not compared)
+          if glyphs[first + j].uv != want[j].uv or glyphs[first + j].pos.x != want[j].pos.x:
             return false
         return true
 
@@ -314,6 +317,24 @@ proc main*() =
       step("F-K " & id & " tooltip matches the named read", start, proc (f: FrameInfo): bool =
         drawsTooltip(expected))
 
+    proc vibOptionTip(id, mark: string) =
+      # the drawn tooltip of the control on `mark` equals the named read's `explain` of `id`
+      const part = """{"parts":["vibratorOptions"]}"""
+      let full = "new plot 1." & mark
+      var expected = ""
+      proc start(f: FrameInfo) =
+        let rect = f.markOf(full)
+        doAssert rect.size.x > 0, full & " is not shown"
+        let reply = f.report(part)
+        doAssert reply.hasKey("vibratorOptions"), "the named Vibrator read was refused"
+        for row in reply["vibratorOptions"]["options"]:
+          if row["id"].getStr == "vibrator.1." & id:
+            expected = row["explain"].getStr
+        doAssert expected.len > 0, "no explanation for " & full
+        f.moveMouse(rect.centre)
+      step("Vibrator " & id & " tooltip matches the named read", start,
+        proc (f: FrameInfo): bool = drawsTooltip(expected))
+
     # --- each analysis window, one at a time, every pane
     proc window(view: AnalysisView) =
       step("open the " & $view, proc (f: FrameInfo) =
@@ -356,6 +377,19 @@ proc main*() =
         f.core.plots.len == 1 and not f.core.plots[0].waiting and
           f.core.plots[0].result.problem.len == 0 and f.core.plots[0].result.plots.len == 4 and
           f.markOf("new plot 1.explain").size.x > 0)
+    for (id, mark) in [("roles", "roles"), ("limits", "limits"), ("details", "details"),
+        ("settings", "wheel"), ("freeze", "freeze")]:
+      vibOptionTip(id, mark)
+    click("new plot 1.roles")
+    step("the roles opened", noop, proc (f: FrameInfo): bool =
+      f.markOf("new plot 1.role Ref").size.x > 0)
+    for (id, mark) in [("role.ref", "role Ref name"), ("roles.codes", "roles from codes"),
+        ("role.gf", "role GF name"), ("polarity.gf", "polarity GF"), ("role.m", "role M name"),
+        ("polarity.m", "polarity M"), ("role.b", "role B name"), ("swap", "swap")]:
+      vibOptionTip(id, mark)
+    click("new plot 1.verdict")
+    step("the roles closed", noop, proc (f: FrameInfo): bool =
+      f.markOf("new plot 1.role Ref").size.x == 0)
     hoverAll("new plot 1", proc (f: FrameInfo): int = f.core.plots[0].result.plots.len,
       proc (f: FrameInfo; pane: int): string = f.core.explainPane(f.core.plots[0], pane),
       reach = true)

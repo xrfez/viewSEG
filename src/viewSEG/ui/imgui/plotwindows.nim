@@ -629,10 +629,6 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
       (w.result.qc.rows.len > 0 or w.result.qc.plan.delayFails):
     drawIdentity(w, name, t, marks)
     drawVerdict(name, w.result.qc, t, marks)
-    let how = (if w.result.against.len > 0: w.result.against & ". " else: "") &
-      (if w.result.note.len > 0: shownNote(w.result.note, w.params.reactionMassKg,
-        w.params.baseplateMassKg, st.settings.units) else: "")
-    ui.vib.noteHow(w.id, how)
     ui.drawPolarity(w, name, st.vibSignature(st.findPlot(w.id)) != sgNone, t, marks)
     if w.result.judgeWarning.len > 0:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
