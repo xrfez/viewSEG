@@ -355,10 +355,10 @@ proc drawFilters(p: var MapStripUi; st: AppState; hits: array[MapFilter, FilterH
     tip(filterTip(f, h, st.amplitudeInEffect.outlierZ))
     if on and h.traces.len > 0:
       igSameLine(0, -1)
-      if igSmallButton("Select"):
+      if igSmallButton(FilterSelectLabel.cstring):
         res.commands.add Command(kind: ckSelect, traces: h.traces, mode: smReplace)
       marks.mark("map.filter select " & $f)
-      tip("Select these " & $h.traces.len & " traces in the plot")
+      tip(filterSelectTip(h.traces.len))
     if f == mfPositionOff and on: p.toleranceRow(st, marks, res)
     igPopID()
   let geometry = geometryShown(st)

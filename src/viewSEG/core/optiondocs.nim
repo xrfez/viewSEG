@@ -19,8 +19,8 @@ type
   OptionDoc* = object
     ## One option of a window, described for the window's tooltip and for the agent.
     id*: string
-      ## stable, lower case, dotted: "map.filter.dead", "map.layer.highlight"; a layer's ends
-      ## with its number, so two files of one name differ
+      ## stable, lower case, dotted: "map.filter.dead", "map.layer.highlight"; layer and underlay IDs end
+      ## with their number, so two files with the same name still differ
     label*: string ## as the window shows it
     explain*: string ## what it does, in the tooltip's words
     unit*: string ## "" when it has none
@@ -106,6 +106,16 @@ func slug(s: string): string =
   ## A word for an id: lower case, spaces as dashes.
   s.toLowerAscii.replace(' ', '-')
 
+const FilterSelectLabel* = "Select" ## The filter button that selects its traces.
+
+func filterId*(f: MapFilter): string =
+  ## The stable ID of a filter's checkbox.
+  result = "map.filter." & slug($f)
+
+func filterSelectTip*(count: int): string =
+  ## The tooltip for selecting the traces found by a filter.
+  result = "Select these " & $count & " traces in the plot"
+
 func filterLabel*(f: MapFilter; h: FilterHits): string =
   ## A filter's line in the Layers list: its name and what it found,
   ## "noisy  (3)", "missing from the template  (computing...)".
@@ -156,18 +166,22 @@ func lacks(st: AppState; f: MapFilter): string =
     if st.qcRelations(domain)[0].isNil and (domain != rdReceiver or st.surveyXSource.isNil):
       result = "needs a relation file: the template says which stations a record plans for"
 
-func filterDocs*(st: AppState): seq[OptionDoc] =
-  ## The map's filters, in the order the window lists them, with their state now.
+iterator filterRows*(st: AppState): (MapFilter, FilterHits, OptionDoc) =
+  ## Yields each filter, its effective hits and its checkbox doc in draw order.
   let hits = st.filterHits
   for f in FilterOrder:
     let on = f in st.settings.map.filters
     let h = if on: hits[f] else: FilterHits()
     let blocked = on and h.state == fsNotChecked
     let why = if blocked: h.note elif on: "" else: st.lacks(f)
-    result.add OptionDoc(id: "map.filter." & slug($f),
+    yield (f, h, OptionDoc(id: filterId(f),
       label: filterLabel(f, h), explain: filterTip(f, h, st.amplitudeInEffect.outlierZ),
       value: (if on: "on" else: "off"),
-      available: why.len == 0, whyNot: why, change: FilterChange)
+      available: why.len == 0, whyNot: why, change: FilterChange))
+
+func filterDocs*(st: AppState): seq[OptionDoc] =
+  ## The map's filter checkboxes, in draw order, with their state now.
+  for (_, _, doc) in st.filterRows: result.add doc
 
 func noiseDocs*(noise: NoiseSettings): array[3, OptionDoc] =
   ## The global noise exclusion options and the command that keeps them.

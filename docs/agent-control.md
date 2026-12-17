@@ -290,7 +290,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 - `mapOptions`: Use `{"parts":["mapOptions"]}` for the Map window's controls in draw order: the
   strip, the Layers popover (the colour choices, the group ticks, the template, the fold layers
   and their bins, offsets and sectors, the shots in the folder, the underlay rows, the filters with
-  the position tolerance, the noise exclusion) and the gear popover. Each row has the fields of
+  their Select buttons and position tolerance, and the noise exclusion) and the gear popover.
+  Each row has the fields of
   the Seismic read, with the window's own words. The values follow the Map as its controls
   change, including when the popovers are closed. Underlay controls are disabled while the
   Underlays group is hidden. Each underlay's rows carry its own ID, even when file names match.

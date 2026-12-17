@@ -10,7 +10,8 @@
 ##   template plans that the record lacks; a receiver further along the
 ##   dead one's line is not marked.
 ## - The point under the pointer says which filters mark it.
-## - Select selects the filter's traces in the plot.
+## - Select selects the filter's traces in the plot. Leaving its row out of the
+##   named read lost the action despite the window drawing it.
 ##
 ## Seen to fail: with no style given for the filters' sets (so they are not
 ## drawn), "ringed" found no ring of the dead filter's colour at (1, 2).
@@ -26,7 +27,7 @@
 ## Seen to fail: with the empty map skipping the renderer, the Layers popover showed plain
 ## "Noisy" and "Killed" labels instead of "not checked".
 
-import std/[math, monotimes, options, os, strutils]
+import std/[math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[maplayers, theme]
@@ -159,7 +160,20 @@ proc runMain() =
         doAssert "Marked: " & $mfDead in f.mapWindow.pointTexts, $f.mapWindow.pointTexts)
     step("the popover again", proc (f: FrameInfo) =
       f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
-      wait > 3 and f.markOf("map.filter select " & $mfDead).size.x > 0)
+      result = wait > 3 and f.markOf("map.filter select " & $mfDead).size.x > 0
+      if result:
+        let rows = f.frontend.mapOptions()
+        let filter = "map.filter.dead-in-the-headers"
+        let ids = rows.mapIt(it.id)
+        let index = ids.find(filter)
+        doAssert index >= 0 and index + 1 < ids.len and ids[index + 1] == filter & ".select",
+          "Map options lost Select after the dead-trace filter"
+        let action = rows[index + 1]
+        doAssert action.label == "Select" and action.explain == "Select these 1 traces in the plot"
+        doAssert action.available and action.change.startsWith("command \"select\"") and
+          "replace" in action.change
+        doAssert "map.filter.not-decodable.select" notin ids,
+          "Map options offered Select with no traces")
     step("Select", proc (f: FrameInfo) =
       f.click(f.markOf("map.filter select " & $mfDead).centre), proc (f: FrameInfo): bool =
       result = f.core.selection.selected.len == 1 and wait > 2

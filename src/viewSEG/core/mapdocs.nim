@@ -329,7 +329,6 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
   let m = st.settings.map
   let relation = st.survey.listedLayer(rdSource) >= 0
   let foldAny = m.foldLayer or m.foldActual or m.foldDifference
-  var tolerance: OptionDoc
   result.add described(moLayers, "", refused = NoPopoverCommand)
   let view = "command \"" & $ckMapView & "\": mapView (centre: x, y; perPixel: survey " &
     "units a pixel)"
@@ -425,16 +424,21 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
       result.add underlayRow(u, c, kept, hidden,
         (if item.enabled: "" else: "Not on offer for this underlay now"))
   # The filters, the position tolerance after its filter, then the noise exclusion.
-  tolerance = mapWords(moTolerance)
+  var tolerance = mapWords(moTolerance)
   tolerance.value = mapNumberText(positionTolerance(st.positionToleranceSetting, st.toleranceUnit))
   tolerance.available = mfPositionOff in m.filters
   tolerance.whyNot = if tolerance.available: "" else: "Shown once the header position " &
     "filter is on"
   tolerance.change = "command \"" & $ckQcLimits & "\": qcSetTolerance true, " &
     "qcPositionTolerance (0 for the built-in default). Requires keep and a project"
-  for f in st.filterDocs:
-    result.add f
-    if f.id == "map.filter." & ($mfPositionOff).toLowerAscii.replace(' ', '-'):
+  for (filter, hits, doc) in st.filterRows:
+    result.add doc
+    if hits.traces.len > 0:
+      result.add OptionDoc(id: doc.id & ".select", label: FilterSelectLabel,
+        explain: filterSelectTip(hits.traces.len), available: true,
+        change: "command \"" & $ckSelect & "\": traces (the survey-wide IDs in " &
+          "map.filters[" & escapeJson($filter) & "].traces), mode \"replace\"")
+    if filter == mfPositionOff:
       result.add tolerance
   for n in st.settings.noise.noiseDocs: result.add n
   result.add described(moAddUnderlay, "", UnderlayChange &

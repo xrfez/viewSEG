@@ -4,6 +4,8 @@
 ##
 ## - In the Layers popover, under "Filters: the record shown", ticking "header position
 ##   disagrees with the survey" lists it with its count (1: the moved receiver).
+##   With Select left out of the named read, the position filter's action was missing
+##   between its tick and the tolerance.
 ## - That receiver is marked in the filter's colour; one along the line is not.
 ## - The point under the pointer says the filter marks it.
 ## - Beside the filter, the tolerance box says "more than 5 m from the survey"; 40 typed into
@@ -28,7 +30,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-geometry-ringed.png there.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[maplayers, theme]
@@ -122,7 +124,13 @@ proc runMain() =
         doAssert h[mfPositionOff].traces == @[base + MovedChannel], $h[mfPositionOff].traces
         doAssert filterLabel(mfPositionOff, h[mfPositionOff]) ==
           "Header position disagrees with the survey  (1)"
-        doAssert f.markOf("map.filter tolerance").size.x > 0, "no tolerance box")
+        doAssert f.markOf("map.filter tolerance").size.x > 0, "no tolerance box"
+        let ids = f.frontend.mapOptions().mapIt(it.id)
+        const tick = "map.filter.header-position-disagrees-with-the-survey"
+        let index = ids.find(tick)
+        doAssert index >= 0 and index + 2 < ids.len and ids[index + 1] == tick & ".select" and
+          ids[index + 2] == "map.filter.tolerance",
+          "Map options did not put Select before the position tolerance")
     proc typeTolerance(text: string; want: float64; marked: int) =
       # point at the box, click it, wait for the keyboard, empty it, type, Enter: a key a
       # frame; when the setting has not followed after a while, Escape and all again
