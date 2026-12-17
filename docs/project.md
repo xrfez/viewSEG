@@ -798,6 +798,15 @@ receivers in `cache/`, by identity, so the map shows what was recorded across th
 project without opening every file, and Files steps from the last record of one folder to
 the first of the next.
 
+### Trace rules
+
+The Trace rules window lists the project's rules by receiver, component, edit and start time.
+Click a column header to sort by it, or click it again to reverse the order.
+
+The toolkit-free table model in `view/ruleslist` keeps selections by canonical `RuleKey` and
+returns the selected keys in display order. It keeps those keys through sorting and clears them
+when the caller supplies a different rules revision with `syncRevision`.
+
 ### The project's coordinate system
 
 The **Project** window has a **Coordinate system** section (it is also there with no project

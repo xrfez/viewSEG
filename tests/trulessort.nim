@@ -14,10 +14,15 @@
 ## user's file changed. Seen: with the writer leaving it out, "a saved layout had no
 ## (windows (rules (order"; with the reader not knowing `(rules`, "(rules ...) in (windows)
 ## is not known".
+## With ticks applied to the old row positions, reversing the sort changed the selected keys.
+## Clearing on every revision sync also lost the ticks after reversing the sort.
 
-import std/[json, options, os, strutils]
+import std/[assertions, json, options, os, strutils]
+import parseSEG/model/traceindex
 import viewSEG/core/[layouts, project, state]
+from viewSEG/core/tracerules import TraceRule, TraceRules, put, rkKilled, ruleKey
 import viewSEG/remote/tools
+import viewSEG/view/ruleslist
 import utils/waiting
 
 func squeezed(s: string): string =
@@ -40,6 +45,28 @@ proc setOrder(st: var AppState; column: RulesColumn; descending = false;
       rulesOrder: some(RulesOrder(column: column, descending: descending))))
 
 proc main*() =
+  block selectionFollowsSort:
+    var rules: TraceRules
+    for (point, component) in [(1.0, 1), (2.0, 1), (3.0, 1), (4.0, 2)]:
+      doAssert rules.put(TraceRule(station: StationKey(line: 1, point: point, index: 1),
+        component: component, kind: rkKilled, on: true, always: true))
+    var rows = ruleRows(rules)
+    rows.sortRows(rcComponent)
+    let first = ruleKey(rows[0].rule)
+    let third = ruleKey(rows[2].rule)
+    let last = ruleKey(rows[3].rule)
+    var selection: RuleSelection
+    selection.syncRevision(1)
+    selection.incl(third)
+    selection.incl(last)
+    selection.incl(first)
+    doAssert selection.selectedKeys(rows) == @[first, third, last],
+      "selected keys follow ascending rows and skip the unticked tie"
+    rows.sortRows(rcComponent, descending = true)
+    selection.syncRevision(1)
+    doAssert selection.selectedKeys(rows) == @[last, first, third],
+      "reversing the sort keeps the same ticks in the new row order"
+
   block roundTrip:
     let l = Layout(name: "R", imgui: "[Window][x]\n", windows: rulesBook(rucApplies, true))
     let text = squeezed(layoutDocument(l))

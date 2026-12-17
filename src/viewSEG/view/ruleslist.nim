@@ -1,8 +1,9 @@
 ## The rows of the Trace rules window: one per entry of the project's trace rules, worded
 ## as the trace menu words them, in the order a header asks for, and the command that takes
 ## an entry away. Drawing lives in the frontend; nothing here needs a toolkit.
+## Selection keeps canonical keys through sorting and clears them on a revision change.
 
-import std/[algorithm, options, strutils]
+import std/[algorithm, hashes, options, sets, strutils]
 import ../core/[rulewords, state, stationmoves, tracerules]
 export rulewords
 
@@ -30,6 +31,37 @@ type
   RuleRow* = object
     rule*: TraceRule                              ## the entry
     station*, component*, what*, applies*: string ## the cells' words
+
+  RuleSelection* = object ## A set of canonical rule keys for one rules revision.
+    keys: HashSet[RuleKey]
+    revision: int
+
+proc incl*(selection: var RuleSelection; key: RuleKey) {.inline.} =
+  ## Selects a key produced by `ruleKey` for the current list.
+  selection.keys.incl(key)
+
+proc excl*(selection: var RuleSelection; key: RuleKey) {.inline.} =
+  ## Unselects a key. A key that is already unticked has no effect.
+  selection.keys.excl(key)
+
+proc clear*(selection: var RuleSelection) {.inline.} =
+  ## Clears all ticks for the current revision.
+  selection.keys.clear()
+
+func len*(selection: RuleSelection): int {.inline.} =
+  ## Returns the number of selected keys.
+  selection.keys.len
+
+func contains*(selection: RuleSelection; key: RuleKey): bool {.inline.} =
+  ## Returns whether the canonical key is selected.
+  key in selection.keys
+
+proc syncRevision*(selection: var RuleSelection; revision: int) =
+  ## Call with the current rules revision before using the selection with the list.
+  ## A new revision clears every tick. Sorting uses the same revision.
+  if selection.revision != revision:
+    selection.clear()
+    selection.revision = revision
 
 proc ruleRows*(rules: TraceRules): seq[RuleRow] =
   ## One row for each entry, in the list's own order (station, component, kind, time).
@@ -65,6 +97,14 @@ proc sortRows*(rows: var seq[RuleRow]; by: RuleColumn; descending = false) =
   ## whichever way it runs).
   rows.sort(proc (a, b: RuleRow): int = cmpRows(a, b, by),
     if descending: Descending else: Ascending)
+
+func selectedKeys*(selection: RuleSelection; rows: seq[RuleRow]): seq[RuleKey] =
+  ## Returns the selected keys in the current display order of `rows`.
+  result = newSeqOfCap[RuleKey](selection.len)
+  for row in rows:
+    let key = ruleKey(row.rule)
+    if key in selection:
+      result.add(key)
 
 func countWords*(n: int): string =
   ## "1 trace rule in this project." or "3 trace rules in this project."

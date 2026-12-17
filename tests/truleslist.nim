@@ -6,10 +6,12 @@
 ## Seen to fail: with the station column sorted as text, "stations sort as numbers" failed
 ## ("12/1007" before "2/5"); with `forgetCommand` leaving `ruleAlways` unset, "an
 ## all-records entry is removed" failed.
+## With revision invalidation skipped, "a same-length replacement clears every tick" failed.
+## With key membership ignored, "unselected rows are skipped" failed.
 
-import std/[strutils]
+import std/[assertions, strutils]
 import parseSEG/model/traceindex
-import viewSEG/core/[state, stationindex, tracerules]
+import viewSEG/core/[state, tracerules]
 import viewSEG/view/ruleslist
 
 proc rule(line, point: float64; comp: int; kind: RuleKind; always: bool;
@@ -80,6 +82,47 @@ proc main*() =
       doAssert c.ruleAlways == row.rule.always, "an all-records entry is removed"
       doAssert c.ruleFrom == (if row.rule.always: 0.0 else: row.rule.fromTime)
       doAssert c.ruleKind == row.rule.kind and c.ruleComponent == row.rule.component
+
+  block selecting:
+    var rules: TraceRules
+    doAssert rules.put(rule(2, 5, 1, rkKilled, true))
+    doAssert rules.put(rule(2, 5, 1, rkKilled, false))
+    let rows = ruleRows(rules)
+    let all = ruleKey(rows[0].rule)
+    let dated = ruleKey(rows[1].rule)
+    var selection: RuleSelection
+    selection.syncRevision(1)
+    doAssert selection.len == 0
+    doAssert selection.selectedKeys(rows).len == 0, "unselected rows are skipped"
+    selection.incl(all)
+    selection.incl(all)
+    doAssert selection.len == 1, "selecting twice adds only one tick"
+    doAssert all in selection and dated notin selection, "dated zero has its own tick"
+    selection.excl(dated)
+    doAssert selection.selectedKeys(rows) == @[all], "unselecting dated zero keeps All records"
+    selection.incl(dated)
+    selection.excl(all)
+    doAssert selection.selectedKeys(rows) == @[dated], "unselecting removes only its key"
+    selection.clear()
+    doAssert selection.len == 0 and dated notin selection
+
+  block replacement:
+    var rules = build()
+    let before = ruleRows(rules)
+    let removed = before[0].rule
+    let kept = ruleKey(before[1].rule)
+    var selection: RuleSelection
+    selection.syncRevision(1)
+    selection.incl(ruleKey(removed))
+    selection.incl(kept)
+    doAssert rules.forget(removed.station, removed.component, removed.kind,
+      removed.fromTime, removed.always)
+    doAssert rules.put(rule(1, 1, 1, rkKilled, true))
+    let after = ruleRows(rules)
+    doAssert after.len == before.len
+    selection.syncRevision(2)
+    doAssert selection.len == 0 and kept notin selection and
+      selection.selectedKeys(after).len == 0, "a same-length replacement clears every tick"
 
   echo "truleslist: ok"
 

@@ -72,8 +72,8 @@ as SEG-D or SEG-Y, correlated with the sweep if you wish.
 **Receiver gathers and trace edits.** Gather
 [one receiver across the listed files](docs/user/QUICKSTART.md#receiver-gather-across-files);
 kill, reverse, filter or shift traces there and the edit goes to the file each came from.
-Project trace rules apply a kill, reversal, filter or exclusion to a receiver's component
-from a record on, or in all records.
+[Project trace rules](docs/project.md#trace-rules) apply a kill, reversal, filter or exclusion
+to a receiver's component from a record on, or in all records.
 
 **First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws
 each picked break against a refraction model and flags the traces that are off it or off
