@@ -37,7 +37,7 @@
 ## - An identical pair with a changed keyword is counted under moved.
 ## - A surplus copy is printed only, under `surplus copy of`.
 ## - Drift (check d): a destination that mentions a type must reach, through
-##   `import` or `export` (lists, `lib/[a, b]` groups, any number of statements,
+##   top-level `import` or `export` (lists, `lib/[a, b]` groups, any number of statements,
 ##   re-exports), every module that defines `==`, `<`, `<=`, `$`, `cmp` or `hash`
 ##   for it. Named types anywhere in the operator's parameters count, with
 ##   operands of `typeof(...)` and `type(...)` skipped. `except` removes the
@@ -73,8 +73,8 @@
 ## ignores underscores and folds ASCII case, including the first letter.
 ##
 ## An item starts at a line whose first character is not a space, not `#` and
-## not a closing bracket, and which is not inside a string or a `#[ ]#`
-## comment. Comment lines and blank lines at column 0 directly above an item
+## not a closing bracket, and which is outside strings and block comments.
+## Comment lines and blank lines at column 0 directly above an item
 ## belong to it. A `type`, `const`, `var` or `let` section whose keyword is
 ## alone on its line is cut into entries. The keyword that governs an entry
 ## is the nearest such line at column 0 above it. That keyword line belongs
@@ -186,6 +186,9 @@ proc step(c: var Cursor, text: string) =
   elif ch == '#' and i + 1 < text.len and text[i + 1] == '[':
     c.blockDepth = 1
     c.i += 2
+  elif text.continuesWith("##[", i):
+    c.blockDepth = 1
+    c.i += 3
   elif ch == '#':
     while c.i < text.len and text[c.i] != '\n':
       inc c.i
@@ -1283,18 +1286,21 @@ type Spec = object
   blocked: seq[string] ## normalised
 
 proc statementBodies(kind, text: string): seq[string] =
-  ## The text after `kind` of each statement that starts a line (indented or
-  ## not), comments dropped, continuation lines joined with a space.
+  ## Top-level `kind` statements, with comments dropped and continuation
+  ## lines joined with a space.
   result = @[]
   let lines = text.splitLines
+  var scan: Cursor
   var n = 0
   while n < lines.len:
     let s = lines[n].strip
-    if s.startsWith(kind) and s.len > kind.len and s[kind.len] in {' ', '\t'}:
+    if not scan.inside and isItemStart(lines[n]) and
+        s.startsWith(kind) and s.len > kind.len and s[kind.len] in {' ', '\t'}:
       var body = ""
       var depth = 0
       var more = true
       while more and n < lines.len:
+        scan.feedLine(lines[n])
         var line = lines[n].strip
         if n > 0 and body.len > 0 and line.startsWith("#"):
           line = ""
@@ -1312,6 +1318,7 @@ proc statementBodies(kind, text: string): seq[string] =
         inc n
       result.add body
     else:
+      scan.feedLine(lines[n])
       inc n
 
 proc readPath(body: string, i: var int): string =
@@ -1450,12 +1457,10 @@ proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: 
   for rel in listNim(repo, headRev, root):
     known.incl moduleId(rel)
     let text = readNim(repo, headRev, root, rel)
-    var exports: seq[Spec] = @[]
+    let exports = specsOf("export", text)
     var ops: seq[tuple[op, typeName: string]] = @[]
     for it in splitItems(text):
-      if it.kind == "export":
-        exports.add specsOf("export", it.text)
-      elif it.kind in routineKinds and normIdent(it.name) in driftOps:
+      if it.kind in routineKinds and normIdent(it.name) in driftOps:
         for ty in paramTypes(it.text):
           ops.add (it.name, ty)
     mods.add SrcMod(rel: rel, exports: exports, ops: ops)

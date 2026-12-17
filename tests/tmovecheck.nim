@@ -74,6 +74,8 @@
 ## reported "new.nim mentions nil, whose == is defined in correlateview.nim".
 ## Without balancing the query's parentheses, `drift_type_query_keeps_later_named_parameter`
 ## lost the expected `TypeOf` drift.
+## Before imports and exports were restricted to top-level code,
+## `drift_requires_top_level_reach` returned exit 0 for a conditional import.
 
 import std/[assertions, os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -181,10 +183,10 @@ proc toolExe(): string =
     root / "tools" / "movecheck.nim"]))
   doAssert build.exitCode == 0, build.output
 
-proc runCheck(repo, mapText: string): tuple[output: string, code: int] =
+proc runCheck(repo, mapText: string; srcDir = "src"): tuple[output: string, code: int] =
   writeFile(repo / "map.txt", mapText)
-  let ran = execCmdEx(quoteShell(toolExe()) & " check --base:HEAD " &
-    quoteShell(repo / "map.txt"), workingDir = repo,
+  let ran = execCmdEx(quoteShellCommand([toolExe(), "check", "--base:HEAD", "--src:" & srcDir,
+    repo / "map.txt"]), workingDir = repo,
     options = {poStdErrToStdOut, poUsePath})
   result = (ran.output, ran.exitCode)
 
@@ -800,6 +802,29 @@ proc `==`*(a: """ & query & """(pick($(")"), fileCount)); b: TypeOf): bool = fal
     let joined = filesRepo({"one.nim": one}, {"one.nim": "", "a.nim": a,
       "b.nim": "import a\nproc alpha(u: Unit) =\n  discard u == u\n"})
     doAssert checkMove(joined, "HEAD", "", splitMap, joined).drift.len == 0
+
+  block drift_requires_top_level_reach:
+    let a = """
+type Unit = object
+proc `==`*(a, b: Unit): bool = true
+"""
+    let b = "proc alpha(u: Unit) = discard u == u\n"
+    let splitMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\n"
+    let expected = "drift: b.nim mentions Unit, whose == is defined in a.nim, " &
+      "which it does not import"
+    var failures: seq[string] = @[]
+    for kind in ["import", "export"]:
+      let edge = kind & " a\n"
+      for (label, prefix) in [
+          ("when defined(windows)", "when defined(windows):\n  " & edge),
+          ("when false", "when false:\n  " & edge),
+          ("triple string", "const text = \"\"\"\n" & edge & "\"\"\"\n"),
+          ("doc block", "##[\n" & edge & "]##\n")]:
+        let repo = filesRepo({"one.nim": a & b}, {"one.nim": "", "a.nim": a, "b.nim": prefix & b})
+        let (output, code) = runCheck(repo, splitMap, ".")
+        if code != 1 or expected notin output:
+          failures.add label & " " & kind & ": expected drift and exit 1, got exit " & $code
+    doAssert failures.len == 0, failures.join("\n")
 
   block nameless_arrival_shows_code:
     let repo = filesRepo({"one.nim": "privateAccess(AppState)\n"},

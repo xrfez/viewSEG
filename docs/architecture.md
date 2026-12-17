@@ -340,9 +340,10 @@ The checker also reports drift: a new file that mentions a type whose `==`, `<`,
 `$`, `cmp` or `hash` is defined in a module the file does not reach. An operator counts
 for every named type in its parameter list (`ref Unit`, a second parameter). The checker
 skips the operands of `typeof(...)` and `type(...)` in that list. A file reaches a
-module through `import` or `export` (comma lists, `lib/[a, b]` groups, any number of
-statements, re-exports), but not through `from m import x`, and not for an operator the
-statement leaves out with `import m except ==`. A split is checked the same way: a
+module through top-level `import` or `export` statements, including comma lists,
+`lib/[a, b]` groups and re-exports. The checker ignores imports and exports inside
+`when` blocks, strings and comments. `from m import x` does not reach the module,
+and `import m except ==` leaves out the named operator. A split is checked the same way: a
 destination that mentions a type must reach the module that defines its operator, even
 when that module is another destination.
 
