@@ -48,7 +48,7 @@ be taken for a reason other than another copy holding it does not stop the start
 | `gpu` | OpenGL 3 objects behind small procs: upload a sample tile as `R32F` textures (`textures`), the density shader and its colour-map LUT (`density`), the wiggle shader (`wiggle`), the plot's image that draws a panel's tiles with them (`plotimage`), the pictures under the map, drawn as textured triangles in pieces with premultiplied blending (`mapunderlay`), and the map's image of the survey's points (`mappoints`). It loads the GL functions it needs itself (`gpu/gl`), through a loader the frontend passes in (`SDL_GL_GetProcAddress`), so it imports no GL binding package | `ui`, any toolkit (OpenGL itself is allowed) |
 | `platform` | `winres` (compile-time manifest, icon, version info), window chrome (`chrome`: DWM attributes and icons on a native window handle), the tray's cleanup on a handled fatal signal (`trayguard`), Windows fatal error reporting (`crashfile`, with a fault's one line from `faultline` and its crash dump from `crashdump`), config paths, free space of the drive a folder is on (`diskspace`: Linux and Windows; a folder that does not exist yet is answered from its nearest existing parent), the start of a new copy of the program that outlives this one (`newcopy`: a project change), and whatever else needs raw OS APIs. Services the windowing library already has (SDL3: file dialogs, system theme, tray) are wrapped in `ui/<toolkit>/shell` instead, because only `ui` may import SDL | `ui`, `core`, any toolkit |
 | `remote` | Agent control (below, "Agent control"): the Model Context Protocol subset, the server thread and its socket, the tools, the command schema made from `Command`, and the stdio bridge an MCP client starts. A front end beside the windows: it reads `AppState` and posts `Command`s, on the UI thread, when the frontend calls it once per frame | `ui`, `gpu`, `view`, `platform`, any toolkit |
-| `ui/imgui` | The frame loop, docking layout and viewports, widgets that draw view models, input → `Command`, and `shell` (SDL3's file dialog, system theme and tray; results come back as inbox messages), `startup` (the start-up steps, the message of a failed one and its log, the claim on the data folder), `mainwindow` (creating the main window and filling a screen), `lookstate` (the theme in use, its preview from View > Theme, its fonts and the display scale, in a `Look` that keeps its fields to itself), `siminput` (the keys, pointer, wheel, text and dropped files a GUI test queues on a frame, handed to SDL one button change a frame, in a `SimInput` that keeps its fields to itself) and `layoutflow` (the docking layout, Save layout, and bringing windows back onto a screen, in a `LayoutFlow` that keeps its fields to itself), `trayflow` (the tray icon, why it could not be shown, and the main window hidden in the tray, in a `TrayFlow` that keeps its fields to itself), `notices` (the notices of ended jobs on screen, in a `Notices` that keeps its fields to itself) and `dropzone` (the paths of a drop, where the drag was seen, its hint, and opening it or adding its GeoTIFF files to the map, in a `DropZone` that keeps its fields to itself), `uistate` (`Ui`, the frontend's state between frames, with its fields public because in the program only `app`, `uievents` and `uicontent` import it; each part it holds keeps its own fields private), `quitflow` (the quit question and the reason logged once when the quit goes ahead), `uievents` (what a menu action, a shell event, a quit, the agent-control switch and View > Draw less often when idle do to the `Ui`) and `uicontent` (what one frame of the main window draws: the menu, the toolbar, each docked window that is shown, a floating window, a modal, the Aux window and the status line); starts agent control and gives it the screenshot and the drawn view | (top layer) |
+| `ui/imgui` | The frame loop, docking layout and viewports, widgets that draw view models, input → `Command`, and `settingswindow` (the Units choice and other settings), `stationmovemenu` (the plot menu for a receiver station's moves), `listkeys` (keyboard navigation for the Files and Records lists), and `shell` (SDL3's file dialog, system theme and tray; results come back as inbox messages), `startup` (the start-up steps, the message of a failed one and its log, the claim on the data folder), `mainwindow` (creating the main window and filling a screen), `lookstate` (the theme in use, its preview from View > Theme, its fonts and the display scale, in a `Look` that keeps its fields to itself), `siminput` (the keys, pointer, wheel, text and dropped files a GUI test queues on a frame, handed to SDL one button change a frame, in a `SimInput` that keeps its fields to itself) and `layoutflow` (the docking layout, Save layout, and bringing windows back onto a screen, in a `LayoutFlow` that keeps its fields to itself), `trayflow` (the tray icon, why it could not be shown, and the main window hidden in the tray, in a `TrayFlow` that keeps its fields to itself), `notices` (the notices of ended jobs on screen, in a `Notices` that keeps its fields to itself) and `dropzone` (the paths of a drop, where the drag was seen, its hint, and opening it or adding its GeoTIFF files to the map, in a `DropZone` that keeps its fields to itself), `uistate` (`Ui`, the frontend's state between frames, with its fields public because in the program only `app`, `uievents` and `uicontent` import it; each part it holds keeps its own fields private), `quitflow` (the quit question and the reason logged once when the quit goes ahead), `uievents` (what a menu action, a shell event, a quit, the agent-control switch and View > Draw less often when idle do to the `Ui`) and `uicontent` (what one frame of the main window draws: the menu, the toolbar, each docked window that is shown, a floating window, a modal, the Aux window and the status line); starts agent control and gives it the screenshot and the drawn view | (top layer) |
 
 `core/appstate.nim` owns `AppState`, the types its fields need, and the lookups `shownFile`,
 `findPanel`, `findSession`, `findTrace` and `inProject`. Object types are exported by name
@@ -89,6 +89,9 @@ nothing that outlives the call (a `var` parameter they fill is the caller's). Th
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
 of them, the kept join, the map copies kept in step with the records thread and
 the shot table's sort step write, so they stay in `core/state`.
+`ui/imgui/settingswindow.nim` presents the Metric or Imperial units choice that controls plot displays and boxes while stored values stay in SI.
+`ui/imgui/stationmovemenu.nim` offers a receiver station's header position, a typed position, or removal of its move, and records moves only in the project.
+`ui/imgui/listkeys.nim` routes list navigation keys through the focused list while Tab and Shift + Tab move among the window's controls.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
 It also reads whether a command keeps or stores what is saved, what an agent below keep
@@ -107,6 +110,7 @@ or reversed by the file's own edit or by a rule; and whether the shown file's fa
 whole, tell a row of Files its kind and trace order (`openTells`). If the read finished before
 the folder was listed, `takeKinds` uses those facts to fill the row and cache when the probe
 answers. The user's **Treat as** choices still take precedence.
+The `core/noisearea.nim` module maps the noisy-trace test settings and findings from processSEG's exclusion rules into the viewer's words.
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow
@@ -2514,42 +2518,22 @@ type
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
     survey: SurveyState      # core/app/surveystate: the survey's own data, held as one field
                              # before `jobs`, so it is destroyed after them:
-      layers: Survey         # core/survey: the survey files loaded, the open files' and the
-                             # shot logs' positions
-                             # loading: the jobs that fill the survey
-                             # droppedLoads: survey file loads cancelled with what wanted them;
-                             # a layer one still posts is not taken
-                             # loadSerial: the last serial given to an ask or a layer taken
-                             # checking: the relations each record check, and each derivation of
-                             # the O records from the X records, reads in place, kept until it
-                             # ends
-                             # leftChecks: those of checks (and of the map's record checks,
-                             # `qcHeld`) listed cancelled while their work still ran, kept until
-                             # the work is back
-      joining: Joining       # the join under way (its geometry too, destroyed after `jobs`):
-                             # its jobs, plan and paused panels
-      joins: seq[Joined]     # the open files joined with survey files, and how
-      joinReports: JoinReports # core/app/joinreports: the last join to end, and the last
-                             # direct import
-                             # batchSurvey: the geometries each job given their addresses reads,
-                             # and the other objects given so, until it ends; the join kept for
-                             # the next scan
-                             # qcHeld: the relation records and the stations geometry (the file's
-                             # join's, else the project's survey) each check of the record shown
-                             # for the map's filters reads in place, kept until it ends
-                             # loadNamed: the files the listing was asked for, loaded when it
-                             # finds them survey files, unless survey work is refused then or was
-                             # when they were named; `chosen` when only a file was named
-                             # saidPositions: what was said of open files' positions, once a
-                             # folder: no coordinates (or auxiliary ones only), and each list of
-                             # position problems
-                             # surveyLeave: a project close or open held until the survey work ends
-                             # surveyDbJobs: accepted survey reads and database writes still listed
-                             # (the project's survey load, the records database's fill and clear,
-                             # the survey's removal); while one is, survey commands are refused and
-                             # a close or open waits
-      surveyCount: SurveyCount # core/app/surveycount: the X files and relations last submitted
-                             # to the records database
+      layers: Survey # the survey files loaded, the open files' and shot logs' positions
+      loading: seq[Loading] # the jobs that fill the survey
+      droppedLoads: seq[JobId] # cancelled survey loads whose posted layers must not be taken
+      loadSerial: int # last serial given to an ask or a layer taken
+      checking: seq[tuple[job: JobId; relations: ref SurveyGeometry]] # relations held for checks and O-record derivations
+      leftChecks: seq[tuple[job: JobId; relations: ref SurveyGeometry]] # cancelled checks still running
+      joining: Joining # the join under way
+      joins: seq[Joined] # open files joined with survey files, and how
+      joinReports: JoinReports # last join to end and last direct import
+      batchSurvey: SurveyHolds # geometries and other objects held for jobs, and the join kept for the next scan
+      qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]] # relations and station geometry held for record QC
+      loadNamed: tuple[paths: seq[string]; surveyBusy: bool; chosen: string] # files asked for by the listing
+      saidPositions: HashSet[string] # open-file position problems already reported per folder
+      surveyLeave: SurveyLeave # project close or open held until survey work ends
+      surveyDbJobs: seq[JobId] # accepted survey reads and database writes still listed
+      surveyCount: SurveyCount # X files and relations last submitted to the records database
     map: MapState            # core/mapstate: the map's view, the views before it, the
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
