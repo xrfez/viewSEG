@@ -726,8 +726,10 @@ proc append*(x: DiskIo; path: string; text: sink string; what: string;
   ## its own, never one an earlier run wrote: under the first name no file has
   ## (`path`, or `-2`, `-3` ... before its extension); the later appends to `path`
   ## go to that file. A file that could not be written is said once and not
-  ## tried again this run. With `tick`, give this batch up to 200 ms to
-  ## flush or fail, calling `tick` between checks. A timeout leaves it queued.
+  ## tried again this run. With `tick`, the calling thread waits up to 200 ms
+  ## for this batch to flush or fail, calling `tick` before each 1 ms check; a
+  ## timeout leaves it queued. Only the quit path passes `tick`, so `tick` runs
+  ## on the UI thread only (it pumps the events there).
   if x.p != nil and (text.len > 0 or entries.len > 0):
     var batch = 0
     discard x.leave(Task(kind: tkAppend, path: path, text: text, what: what, entries: entries,
