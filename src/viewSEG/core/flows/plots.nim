@@ -15,7 +15,8 @@
 ## The analysis windows are read by the windows: the list and a window by id (`plots`,
 ## `findPlot`), what waits for an answer (`analysisQueued`, `plotsWaiting`), a window's traces
 ## named (`traceNames`); the file reference of a record and the words said of it
-## (`hasFileReference`, `fileReferenceName`, `vibReferencePlace`, `vibRefWords`), and a
+## (`hasFileReference`, `fileReferenceName`, `vibReferencePlace`, `vibRefWords`,
+## `vibRefNoun`), and a
 ## vibrator's identity, profile and converter (`vibTopKey`, `vibratorOf`, `vibProfileOf`,
 ## `vibConverter`). A window is opened on a panel's traces (`plotsCanOpen`, `openPlot`), its
 ## numbers asked of the analysis reader, a thread started when first needed (`askPlot`),
@@ -1104,12 +1105,21 @@ proc holdsRecordedReference(s: Session): bool =
     for t in 0 ..< min(5, s.filePtr[].len): codes.add s.filePtr[].traceKeys(t).traceCode
   s.isSignature or isConverterLayout(codes)
 
+proc holdsAuxReference(state: AppState; w: AnalysisWindow): bool =
+  # the window's record holds its reference on an auxiliary trace, not as a recorded one
+  let at = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
+  not (at >= 0 and state.sessions[at].holdsRecordedReference)
+
 proc vibRefWords*(state: AppState; w: AnalysisWindow): string =
   ## What the reference the window's record holds is called: "the recorded reference" on a
   ## signature file or a converter's SEG-Y, else (a seismic record's auxiliary trace) "the
   ## aux reference". The file decides, not the window's traces.
-  let at = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
-  refWords(not (at >= 0 and state.sessions[at].holdsRecordedReference))
+  refWords(state.holdsAuxReference(w))
+
+proc vibRefNoun*(state: AppState; w: AnalysisWindow): string =
+  ## `vibRefWords` without its article ("recorded reference", "aux reference"), for a label
+  ## that brings its own: "Use this record's aux reference".
+  refNoun(state.holdsAuxReference(w))
 
 proc askPlot*(state: var AppState; w: int): bool =
   ## Requests the filtered traces for `plots[w]`. The reference check uses the

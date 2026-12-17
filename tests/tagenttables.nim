@@ -57,8 +57,8 @@
 ## The trace rule and station move parts, seen to fail: without them, "parts: each is one of";
 ## with the list in the `project` part again, "the project part still lists the rules"; with
 ## each branch of `kept` and its note removed in turn (a failed write, no project,
-## no id, a change below keep, still opening), the check of that case; without the past-the-end note or the
-## named-in-parts note, the check of that reply.
+## no id, a change below keep, still opening), the check of that case; without the
+## past-the-end note or the named-in-parts note, the check of that reply.
 ##
 ## The stored job counts (`jobCounts`): pending, unavailable and failed say so in words;
 ## an empty table says no counts yet, a stale cursor says to start again; a page gives the
@@ -116,6 +116,12 @@
 ## picture's tip is not read from the window.
 ## Envelope options fail when the named part is absent, another window's rows are included,
 ## or the Phase row's value or availability is not read from the window.
+## The reference rows' reasons (`referenceWhyNotIsTheHeldReason`), each seen to fail: with
+## `envelopeOf` not keeping `notUsed`, "the envelope did not say why"; with the Envelope row
+## available whenever the window names a reference, the row of the reference whose file is
+## gone; with the reason cut at its first full stop, the 0.5 ms record's row ("...is 2 ms, this
+## file is 0."); with the Correlation row not reading the answer's problem, the refused
+## Correlation's row.
 ## Spectrogram options fail when the named part is absent, a different plot is included,
 ## or the named-only check is removed.
 
@@ -778,89 +784,94 @@ proc main*() =
       doAssert not st.stateReport(fe, "{}").body.hasKey("envelopeOptions"),
         "the overview includes Envelope options"
 
-  block envelopeWhyNotIsTheWindowsReason:
-    ## A 4 ms reference on a 2 ms record: the row's whyNot is the window's own sentence,
-    ## not "No reference is chosen". Seen to fail with that invented sentence.
+  block referenceWhyNotIsTheHeldReason:
+    ## The reference row's `whyNot` equals the reason the window's answer holds, through the
+    ## real flow: a 0.5 ms and a 0.25 ms record against a 2 ms reference (an Envelope with
+    ## Phase against the reference and of the trace itself, and a refused Correlation), and a
+    ## reference whose file is gone, which only the reader finds.
+    proc answered(st: AppState; w: int): bool =
+      st.plots.len > w and not st.plots[w].waiting and st.plots[w].result.gen > 0
+    proc referenceRow(st: AppState; kind: string; w: int): JsonNode =
+      ## The reference row of window `plots[w]`, read as an agent reads it.
+      result = nil
+      let rows = st.stateReport(Frontend(), $(%*{"parts": [kind & "Options"]})).body[
+        kind & "Options"]["options"]
+      for row in rows:
+        if row["id"].getStr == kind & "." & $st.plots[w].id & ".reference": result = row
+      doAssert result != nil, "no reference row of the " & kind & " window: " & $rows
+    proc chooseGenerated(st: var AppState; name: string; dtMs: float64): string =
+      ## Generates reference `name` at `dtMs`, selects it and returns its file's name.
+      st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(name: name,
+        law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 200, dtMs: dtMs, amplitude: 1))
+      doAssert st.settle(st.references.entries.anyIt(it.name == name)),
+        "the reference was not generated"
+      let e = st.references.entries.filterIt(it.name == name)[0]
+      st.apply Command(kind: ckSelectReference, refId: e.id)
+      e.file
+    proc noBreak(i: int; k: var TraceKeys): float64 = NaN
+
+    for (dtMs, said) in [(0.5, "0.5 ms"), (0.25, "0.25 ms")]:
+      withFixtures fx:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.readyArchive(fx.dir / "refs")
+        st.apply Command(kind: ckShowFile, panel: MainPanel,
+          path: fx.customShot("fine.sgy", 4, noBreak, dtMs))
+        doAssert st.settle(st.panel(MainPanel).laidOut), "the record was not shown"
+        let base = st.sessions[0].base
+        st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base])
+        doAssert st.settle(st.answered(0)), "the envelope did not answer"
+        var row = st.referenceRow("envelope", 0)
+        doAssert not row["available"].getBool and row["whyNot"].getStr == ChooseReference, $row
+        doAssert "; " & ChooseReference & ". " in st.plots[0].result.note,
+          "the note and the row share the sentence: " & st.plots[0].result.note
+        discard st.chooseGenerated("two ms", 2.0)
+        let reason = "the project's reference is 2 ms, this file is " & said
+        doAssert st.settle(st.answered(0) and st.plots[0].result.notUsed.len > 0),
+          "the envelope did not say why: " & st.plots[0].result.note
+        doAssert st.plots[0].result.notUsed == reason, st.plots[0].result.notUsed
+        doAssert st.plots[0].result.note.startsWith("The reference was not used: " & reason &
+          ". "), st.plots[0].result.note
+        row = st.referenceRow("envelope", 0)
+        doAssert not row["available"].getBool and row["whyNot"].getStr == reason, $row
+        # Phase of the trace itself: the note no longer says it, the answer still holds it
+        var p = st.plots[0].params
+        p.phaseAgainst = paSelf
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
+        doAssert st.settle(st.answered(0) and "not used" notin st.plots[0].result.note),
+          st.plots[0].result.note
+        row = st.referenceRow("envelope", 0)
+        doAssert not row["available"].getBool and row["whyNot"].getStr == reason, $row
+        # a Correlation is refused for the same reason: its problem, whole
+        st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base + 1])
+        doAssert st.settle(st.answered(1)), "the correlation did not answer"
+        doAssert st.plots[1].result.problem == reason, st.plots[1].result.problem
+        row = st.referenceRow("correlation", 1)
+        doAssert not row["available"].getBool and row["whyNot"].getStr == reason, $row
+        doAssert row["value"].getStr.startsWith("Project's reference: "), $row
+
     withFixtures fx:
+      # the reader's own reason: the chosen reference is listed and at the record's interval,
+      # so the window names it, and its file is gone when the plot is worked out
       var st = initAppState()
       defer: st.shutdown()
       st.readyArchive(fx.dir / "refs")
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
       doAssert st.settle(st.panel(MainPanel).laidOut), "the record was not shown"
-      var g = GeneratedReference(name: "other interval", law: rlLinear, f1Hz: 8, f2Hz: 40,
-        durationMs: 200, dtMs: 4.0, amplitude: 1)
-      st.apply Command(kind: ckGenerateReference, refGenerate: g)
-      doAssert st.settle(st.references.entries.len >= 1), "the reference was not generated"
-      var other = ""
-      for e in st.references.entries:
-        if e.name == "other interval": other = e.id
-      doAssert other.len > 0, "the generated reference was not listed"
-      st.apply Command(kind: ckSelectReference, refId: other)
-      let base = st.sessions[0].base
-      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base])
-      doAssert st.settle(st.plots.len > 0 and st.plots[0].result.gen > 0 and
-        not st.plots[0].waiting), "the envelope did not answer"
-      let note = st.plots[0].result.note
-      doAssert "The reference was not used:" in note, note
-      let rows = st.stateReport(Frontend(), """{"parts":["envelopeOptions"]}""").body[
-        "envelopeOptions"]["options"]
-      var why = ""
-      for row in rows:
-        if row["id"].getStr.endsWith(".reference"): why = row["whyNot"].getStr
-      doAssert why.len > 0 and why != "No reference is chosen" and "No reference is chosen" notin
-        why, why
-      doAssert why in note, why & " is not the window's sentence: " & note
-      doAssert "the project's reference is 4 ms" in why and "this file is 2 ms" in why, why
-
-  block phaseOptionsNamed:
-    withFixtures fx:
-      var st = initAppState()
-      defer: st.shutdown()
-      const part = """{"parts":["phaseOptions"]}"""
-      let fe = Frontend()
-      let empty = st.stateReport(fe, part)
-      doAssert not empty.isError, "the named phaseOptions part was refused"
-      doAssert empty.body["phaseOptions"]["options"].len == 0
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
-      doAssert st.settle(st.panel(MainPanel).laidOut), "the record was not shown"
-      st.useLiveAgentLevel(alChange)
-      var applied = false
-      for view in ["phase spectrum", "envelope", "phase spectrum"]:
-        let opened = st.runCommand(fe, $(%*{"kind": "open plot", "plotView": view,
-          "plotOf": int(MainPanel), "plotTraces": [0]}), applied)
-        doAssert applied and not opened.isError, opened
-      let first = st.plots[0].id
-      let second = st.plots[2].id
-      proc check(rows: JsonNode; plot: int; start: int; values: array[4, string]) =
-        const ids = ["within", "picture", "reset", "freeze"]
-        for i, id in ids:
-          let row = rows[start + i]
-          doAssert row["id"].getStr == "phase." & $plot & "." & id, "the named read " &
-            "dropped or reordered " & id & ": " & $row
-          doAssert row["value"].getStr == values[i] and row["explain"].getStr.len > 0, $row
-          doAssert row["available"].getBool, $row
-          let change = row{"change"}.getStr
-          if id == "reset":
-            doAssert change.len == 0 and "phaseWithinDb 20" in row{"refused"}.getStr, $row
-          else:
-            doAssert change.startsWith("command \"plot display\": plot (the window's id: " &
-              $plot & ")") and row{"refused"}.getStr.len == 0, $row
-      let initial = st.stateReport(fe, part).body["phaseOptions"]["options"]
-      doAssert initial.len == 8, "the named read must include only the two Phase windows"
-      doAssert initial[0]{"unit"}.getStr == "dB of the peak" and initial[0]["label"].getStr ==
-        "Phase where within" and initial[1]["label"].getStr == PhaseLabel
-      check(initial, first, 0, ["20", "Unwrapped", "", "off"])
-      let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
-        "plotParams": {"phaseWithinDb": 33.5, "phasePicture": "Delay removed"},
-        "plotFrozen": true}), applied)
-      doAssert applied and not edited.isError, edited
-      let changed = st.stateReport(fe, part).body["phaseOptions"]["options"]
-      check(changed, first, 0, ["33.5", "Delay removed", "", "on"])
-      check(changed, second, 4, ["20", "Unwrapped", "", "off"])
-      doAssert changed[1]["explain"].getStr == phasePictureTip(ppDelayRemoved)
-      doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("phaseOptions")
-      doAssert not st.stateReport(fe, "{}").body.hasKey("phaseOptions"),
-        "the overview includes Phase options"
+      let file = st.chooseGenerated("same.interval v1.2", DtMs)
+      removeFile(st.referencesHome / file)
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[st.sessions[0].base])
+      doAssert st.settle(st.answered(0)), "the envelope did not answer"
+      let held = st.plots[0].result.notUsed
+      doAssert held.startsWith("the reference \"same.interval v1.2\" is no longer in the " &
+        "archive ("), "the reader did not say the file is gone: " & st.plots[0].result.note
+      doAssert st.plots[0].reference.len > 0, "the window was refused before the reader read"
+      doAssert st.plots[0].result.note.startsWith("The reference was not used: " & held & ". "),
+        st.plots[0].result.note
+      let row = st.referenceRow("envelope", 0)
+      doAssert not row["available"].getBool and row["whyNot"].getStr == held, $row
+      doAssert row["value"].getStr == "Project's reference: " & st.plots[0].reference,
+        "the bar still names the reference: " & $row
 
   block correlationOptionsNamed:
     withFixtures fx:
@@ -905,6 +916,9 @@ proc main*() =
       doAssert initial[3]["label"].getStr == "lags ±" and initial[3]{"unit"}.getStr == "ms"
       doAssert not initial[2]["available"].getBool and initial[2]["whyNot"].getStr.len > 0,
         "the record has no reference trace"
+      doAssert not initial[0]["available"].getBool and
+        initial[0]["whyNot"].getStr == NoReferenceChosen, "the reference row must say the " &
+        "window's problem: " & $initial[0]
       let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
         "plotParams": {"maxLagMs": 40.5, "phaseShow": "Signed"}, "plotFrozen": true}), applied)
       doAssert applied and not edited.isError, edited
@@ -943,16 +957,20 @@ proc main*() =
         if id.endsWith(".freeze"): freezeAt = i
         elif id.endsWith(".references.area"):
           refsAt = i
-          doAssert row["label"].getStr == "References", $row
-          doAssert row["explain"].getStr ==
-            "Open References, where the project's reference is chosen", $row
-          doAssert row{"change"}.getStr.len == 0 and row{"refused"}.getStr.len > 0, $row
+          let bar = correlationWords(cwReferences)
+          doAssert row["label"].getStr == bar.label and row["explain"].getStr == bar.explain and
+            row["refused"].getStr == bar.refused, "the area's References button is the " &
+            "bar's row again: " & $row
+          doAssert row{"change"}.getStr.len == 0 and row["available"].getBool, $row
         elif id.endsWith(".filereference.area"):
           recordAt = i
-          doAssert row["label"].getStr == "Use this record's recorded reference", $row
+          let bar = st.correlationRow(st.plots[0], cwFileReference)
+          doAssert row["label"].getStr == "Use this record's recorded reference" and
+            row["label"].getStr == bar.label, $row
           doAssert row["explain"].getStr == "The record's trace with the vibrator " &
-            "reference code (21), whole, as the reference", $row
-          doAssert "fileReference" in row{"change"}.getStr, $row
+            "reference code (21), whole, as the reference" and
+            bar.explain.startsWith(row["explain"].getStr & ", "), $row
+          doAssert row["change"].getStr == bar.change and "fileReference" in bar.change, $row
       doAssert freezeAt >= 0 and refsAt > freezeAt and recordAt > refsAt,
         "the error area's second pair must follow Freeze"
       var p = st.plots[0].params

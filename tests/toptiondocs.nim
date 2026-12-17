@@ -42,7 +42,14 @@
 ## draw checks. Drawing the Phase's box through literals fails `phaseDrawsOptionWords`.
 ## Drawing the Correlation's lags through literals fails `correlationDrawsOptionWords`.
 ## Drawing the Envelope's Phase or reference through literals fails
-## `envelopeDrawsOptionWords`.
+## `envelopeDrawsOptionWords`; so does drawing the reference only while its row is available
+## (the bar names a reference the answer did not use, and the note says why).
+## The reference rows on hand-made answers (`referenceRowsSayTheHeldReason`), each seen to
+## fail: with the reason cut at its first full stop; with an awaited answer's old reason read
+## ("that answer is of the plot before"); with the fallback said while the window waits
+## ("nothing is said while it works"); with the Correlation row not reading the problem; with
+## the error area's References row written out again ("a second copy of the words"); with its
+## record row built apart from the bar's.
 
 ## Binding the Processed widget to the Response row fails the Spectrum draw check.
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
@@ -547,6 +554,8 @@ proc main*() =
         "unit(reference.value)", "st.envelopeRow(w, eoFileReference)", "tip(row.explain)",
         "tip(PhaseAgainstTips[v])"]:
       doAssert needle in window, "Envelope must draw from its option rows: " & needle
+    doAssert "if reference.value.len > 0" in window and "if reference.available" notin window,
+      "the bar names the reference whenever the row has one, used or not"
     doAssert "PhaseAgainstTips = [" notin window, "the Phase tips live in core"
     const vib = staticRead("../src/viewSEG/ui/imgui/vibsettings.nim")
     doAssert "PhaseLabel" in vib and "tip(PhaseShowTip)" in vib
@@ -571,7 +580,7 @@ proc main*() =
         "unit(lags.unit)"]:
       doAssert needle in window, "Correlation must draw from its option rows: " & needle
     doAssert "The lags shown either side" notin window, "the Correlation tips live in core"
-    for needle in ["let areaReferences = st.correlationAreaReferences(w)",
+    for needle in ["let areaReferences = correlationAreaReferences(w)",
         "tip(areaReferences.explain)", "let areaRecord = st.correlationAreaRecord(w)",
         "tip(areaRecord.explain)"]:
       doAssert needle in window, "the error area must draw from its rows: " & needle
@@ -582,6 +591,65 @@ proc main*() =
     doAssert "let row " in buttonBody and
       buttonBody.find("let row ") < buttonBody.find("row.available"),
       "the record button must bind its row once before testing availability"
+
+  block referenceRowsSayTheHeldReason:
+    ## The reference row of an Envelope and of a Correlation window on hand-made answers: the
+    ## reason comes whole (full stops, decimals and a dotted name in it), and nothing is said
+    ## of an answer still awaited.
+    var st = initAppState()
+    defer: st.shutdown()
+    const reason = "the reference \"same.interval v1.2\" is 0.5 ms. This file is 2 ms"
+    var env = AnalysisWindow(id: 3, view: avEnvelope, reference: "same.interval v1.2",
+      result: AnalysisResult(view: avEnvelope, notUsed: reason,
+        note: "The reference was not used: " & reason & ". This turns once per cycle."))
+    var row = st.envelopeRow(env, eoReference)
+    doAssert not row.available and row.whyNot == reason, row.whyNot
+    doAssert row.value == "Project's reference: same.interval v1.2", "the bar still names it"
+    env.waiting = true
+    row = st.envelopeRow(env, eoReference)
+    doAssert row.available and row.whyNot.len == 0, "that answer is of the plot before"
+    env.waiting = false
+    env.result.notUsed = ""
+    row = st.envelopeRow(env, eoReference)
+    doAssert row.available and row.whyNot.len == 0, "a reference in use has no reason"
+    env.reference = ""
+    row = st.envelopeRow(env, eoReference)
+    doAssert not row.available and row.whyNot == ChooseReference and row.value.len == 0
+    env.waiting = true
+    row = st.envelopeRow(env, eoReference)
+    doAssert not row.available and row.whyNot.len == 0, "nothing is said while it works"
+
+    var corr = AnalysisWindow(id: 4, view: avCorrelation, reference: "half ms",
+      result: AnalysisResult(view: avCorrelation, problem: reason))
+    row = st.correlationRow(corr, cwReference)
+    doAssert not row.available and row.whyNot == reason, row.whyNot
+    doAssert row.value == "Project's reference: half ms", "the bar still names it"
+    corr.waiting = true
+    row = st.correlationRow(corr, cwReference)
+    doAssert row.available and row.whyNot.len == 0, "that problem is of the plot before"
+    corr.waiting = false
+    let bar = correlationWords(cwReferences)
+    let area = correlationAreaReferences(corr)
+    doAssert area.id == "correlation.4.references.area" and area.available and
+      area.label == bar.label and area.explain == bar.explain and area.refused == bar.refused,
+      "the error area's References button is the bar's row under another id"
+    let barRecord = st.correlationRow(corr, cwFileReference)
+    let areaRecord = st.correlationAreaRecord(corr)
+    doAssert areaRecord.id == barRecord.id & ".area" and areaRecord.label == barRecord.label and
+      areaRecord.change == barRecord.change and
+      barRecord.explain.startsWith(areaRecord.explain & ", "),
+      "the error area's record button is the bar's row with the shorter tip"
+    corr.result.problem = ""
+    row = st.correlationRow(corr, cwReference)
+    doAssert row.available and row.whyNot.len == 0, "a correlation that drew has no reason"
+    # one source for each of the words: no row reads the note or cuts a drawn sentence
+    const docs = staticRead("../src/viewSEG/core/plotdocs.nim")
+    doAssert ".note" notin docs, "a row must read the reason the answer holds, not its note"
+    doAssert "[4 .. ^1]" notin docs, "a row must not cut the article off drawn words"
+    for once in ["Open References, where", "The button opens the References window",
+        "reference code (21)"]:
+      doAssert docs.count(once) == 1, "a second copy of the words: " & once
+    doAssert "choose a reference to compare" notin docs, "that sentence is the analysis's"
 
   block spectrumRowsSayWhatTheyDo:
     var st = initAppState()

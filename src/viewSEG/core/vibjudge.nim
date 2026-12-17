@@ -346,10 +346,12 @@ func finishLine(q: var QcReport; on: string) =
       (if noScale.len > 0: " (" & noScale & ")" else: "")
 
 const
-  RecordedRefWords* = "the recorded reference"
+  RecordedRefNoun = "recorded reference"
+  AuxRefNoun = "aux reference"
+  RecordedRefWords* = "the " & RecordedRefNoun
     ## what a vibrator's own record (a signature file, a converter SEG-Y) calls the reference
     ## it holds
-  AuxRefWords* = "the aux reference"
+  AuxRefWords* = "the " & AuxRefNoun
     ## what a seismic record calls the reference on one of its auxiliary traces
   OwnPilotWords* = "judged against the recorded reference: this shows the vibrator followed " &
     "the recorded reference, not that the recorded reference is the planned sweep"
@@ -373,6 +375,11 @@ func refWords*(aux: bool): string =
   ## The name of the reference a record holds: "the aux reference" on a seismic record's
   ## auxiliary trace, else "the recorded reference" (a signature file or a converter SEG-Y).
   if aux: AuxRefWords else: RecordedRefWords
+
+func refNoun*(aux: bool): string =
+  ## `refWords` without its article, for a sentence that brings its own: "aux reference" or
+  ## "recorded reference".
+  if aux: AuxRefNoun else: RecordedRefNoun
 
 func ownWords*(aux: bool): string =
   ## `OwnPilotWords` for the reference the record holds (`refWords`).

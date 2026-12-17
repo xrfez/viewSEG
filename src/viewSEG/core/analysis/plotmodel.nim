@@ -271,6 +271,10 @@ type
       ## by because Filters > Filter the Aux traces too is off
     dtMs*: float64
     note*: string ## what the numbers are, in words (shown under the plot)
+    notUsed*: string
+      ## an envelope's: why the reference the window has was not used, as a value of its own
+      ## (the note says it too when Phase is against the reference); "" when it was used or
+      ## the window has none
     warning*: string
       ## a trace that cannot be matched to the whole of its reference, one line each (shown
       ## first, in the warning colour): shorter than it, or its signal stops early

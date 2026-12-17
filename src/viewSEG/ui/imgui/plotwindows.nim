@@ -194,7 +194,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       tip(against.explain)
       if p.phaseAgainst == paReference: line.phaseShowCombo(name, marks, p, changed)
       let reference = st.envelopeRow(w, eoReference)
-      if reference.available:
+      if reference.value.len > 0: # named even when the answer did not use it: the note says why
         line.follow(textBoxWidth(reference.value, 0))
         unit(reference.value) # no same-line: Reset options decides its own
       if p.phaseAgainst == paReference: line.fileReferenceButton(st.envelopeRow(w, eoFileReference))
@@ -760,7 +760,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   var wraps = false # the readout wrapped: two lines are kept for it
   if refProblem:
     igTextWrapped("%s", r.problem.cstring)
-    let areaReferences = st.correlationAreaReferences(w)
+    let areaReferences = correlationAreaReferences(w)
     if igSmallButton((areaReferences.label & "##area").cstring): res.openReferences = true
     marks.mark(name & ".references")
     tip(areaReferences.explain)
@@ -847,8 +847,8 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     if scrolls and not inWindow: igEndChild()
     if w.view == avVibrator and areas.len == plots.len and plots.len > 1:
       # The plots' tick labels differ in width: adjust each frame so that the time axes
-      # of the stacked plots line up. Worked from the edges the plot would have with no change, so that nothing
-      # accumulates.
+      # of the stacked plots line up. Worked from the edges the plot would have with no
+      # change, so that nothing accumulates.
       var left = float32(-Inf)
       var right = float32(Inf)
       for i, a in areas:

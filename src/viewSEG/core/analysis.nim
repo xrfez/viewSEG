@@ -218,6 +218,9 @@ proc paddedTo(x: openArray[float32]; n: int): seq[float32] =
   result = newSeq[float32](n)
   for i in 0 ..< min(x.len, n): result[i] = x[i]
 
+const ChooseReference* = "choose a reference to compare"
+  ## What an envelope says, in its own-phase help, when its window has no reference.
+
 proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
     p = AnalysisParams(); reference: openArray[float32] = []; referenceName = "";
     notUsed = ""; haveReference = false): AnalysisResult =
@@ -232,8 +235,9 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   ## in the plot's `aside` and the note. The frequency plot keeps the trace's
   ## own, with the reference's dim beside it. The shorter of the two is
   ## zero-padded to the longer. Otherwise the trace's own phase, as ever.
-  ## `notUsed` says why a reference given to the window was not used;
-  ## `haveReference` that the window has one, which the own-phase help names.
+  ## `notUsed` says why a reference given to the window was not used: the result keeps it
+  ## as its `notUsed`, and the note says it when Phase is against the reference.
+  ## `haveReference` says that the window has one, which the own-phase help names.
   result = AnalysisResult(view: avEnvelope, dtMs: dtMs, used: 1)
   if x.len < 2:
     result.problem = "the trace has no samples"
@@ -334,8 +338,9 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
       for cv in plot[].curves.mitems: cv.ys.setLen x.len
   else:
     result.note = "This turns once per cycle; " & (if haveReference or reference.len >= 2:
-      "choose \"Against the reference\" to compare" else: "choose a reference to compare") &
+      "choose \"Against the reference\" to compare" else: ChooseReference) &
       ". " & result.note
+  result.notUsed = notUsed
   if notUsed.len > 0 and p.phaseAgainst == paReference:
     result.note = "The reference was not used: " & notUsed & ". " & result.note
   if against:

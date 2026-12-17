@@ -595,8 +595,9 @@ state of its own (`PlotGearUi`); `tracestrip` opens and places it.
 The analysis windows (New plot) are `ui/imgui/plotwindows`. What one asks its caller for
 (`PlotWindowsOutput`), a window's mark, and the number boxes, limit
 boxes and popover placement the windows share, live in `ui/imgui/plotoutput`. Freeze's
-words live in `core/spectrumdocs`; Reset's words, and the Envelope, Phase and Correlation
-tables, live in `core/plotdocs`. `plotwindows`
+label and tip live in `core/spectrumdocs`, Reset's in `core/optiondocs`; the Envelope, Phase
+and Correlation tables, and the plot windows' Reset and Freeze rows made from those words,
+live in `core/plotdocs`. `plotwindows`
 re-exports `PlotWindowsOutput` and `markName`. A vibrator window's roles
 table, settings wheel and the findings those hold live in `ui/imgui/vibsettings`
 (`VibSettingsUi`, private fields). `plotwindows` holds that state as one field and does
@@ -2237,8 +2238,11 @@ The controls' words (label, tooltip, value, availability, the command that sets 
 table in `core/spectrumdocs`: the window draws from it and `state`'s `spectrumOptions` part
 reads it. The Spectrogram window draws from `core/spectrogramdocs`. The named
 `spectrogramOptions` read uses the same table, with current values for each open window.
-`core/plotdocs` holds the Reset and Freeze words every plot window shares, and the Envelope
-window's, Phase window's and Correlation window's tables for their named reads.
+`core/plotdocs` holds the Envelope window's, Phase window's and Correlation window's tables
+for their named reads, and the Reset and Freeze rows every plot window shares: Reset's label
+and tip come from `core/optiondocs`, Freeze's from `core/spectrumdocs`. A reference row's
+`whyNot` there is the reason the window's answer holds (`AnalysisResult.notUsed` of an
+envelope, `problem` of a correlation), never words taken out of the note the window draws.
 
 **Killed traces hidden** (`Settings.hideKilled`): the reader leaves them out of the
 positions as it applies the trace filter (`ReaderSource.hidden`); after every change,

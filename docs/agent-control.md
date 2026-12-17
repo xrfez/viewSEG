@@ -357,10 +357,12 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   the `plot display` command with the `plotParams` field (`phaseAgainst`, `phaseShow`,
   `fileReference`) or the top-level `plotFrozen`; the reference row and Reset options have
   `refused` (the project's reference is chosen with `select reference`). When that reference
-  row is unavailable, `whyNot` is the window's own sentence (the one beginning "The reference
-  was not used:", or "choose a reference to compare" when the window does not show that
-  sentence). It stays empty while the window is still working the plot out. The overview omits
-  this part.
+  row is unavailable, `whyNot` is the reason the window's answer holds for not using the
+  reference, whole (the window's note says the same after "The reference was not used:" when
+  Phase is against the reference), or "choose a reference to compare" when the window has no
+  reference and no reason. A reference the row names in `value` can be unavailable: one whose
+  file is gone or unreadable is found when the plot is worked out. `whyNot` stays empty while
+  the window is still working the plot out. The overview omits this part.
 - `phaseOptions`: Use `{"parts":["phaseOptions"]}` for the controls of each open Phase window
   (`phase.5.within`, for example), in draw order: Phase where within (dB of the peak, as `unit`),
   the Phase picture drop-down, Reset options and Freeze. `change` is the `plot display` command
@@ -374,9 +376,11 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   `maxLagMs`, `phaseShow` or `fileReference` in `plotParams`, or the top-level `plotFrozen`;
   the reference and the References button have `refused` (the reference is chosen with
   `select reference`), and Reset options gives the built-in values. When the window shows a
-  reference problem and no plot, rows after Freeze name the error area: `references.area`
-  (References; `refused`, it opens References) and, when the record's own reference is offered
-  and not on, `filereference.area`. That record row's tip is the shorter one: the record's
+  reference problem and no plot, the reference row is unavailable and its `whyNot` is that
+  problem, as the window says it (none chosen, gone, at another interval), and rows after
+  Freeze name the error area: `references.area` (the References row again; `refused`, it opens
+  References) and, when the record's own reference is offered and not on, `filereference.area`
+  (the record button's row again). That record row's tip is the shorter one: the record's
   trace with the vibrator reference code (21), whole, as the reference. The overview omits
   this part.
 - `spectra`: The spectrum windows (`spectra`: the live panel first, id 0, then the FFT windows: each one's title, whether it is on screen, frozen, how it is shown, what chose its traces and which, its filters, whether it waits for an answer, and its spectrum: the traces asked about, averaged, and left out (killed, dead, unreadable, at another interval), how many were read from the file for it, the interval, the time window, the bins' spacing, Nyquist, and per curve (`raw`, `processed`) the amplitude at most `limit` points from 0 Hz to Nyquist, each the largest of `step` bins, and its peak's frequency, amplitude and dB; what the processed curve went through: `filtersAsked` (the plot's filters, in words; a trace's own filter is named in `filterWords`, not here), `processedWith` (the same when there is a processed curve, else ""), `filterAux`, `filtered` (traces through the filters, those the processed curve is of), `passedBy` (auxiliary traces the filters passed by, the Aux toggle off: in the raw curve only), `filterNote` (what Nyquist cut), `filterProblem` (why the filters did not run), `cursor` (`held` false, or held: its `bin`, `hz`, `curve`, and the `raw` and `processed` `amplitude` and `db` at it), `response` (the gain the filters apply, measured through them, on a grid of its own: `hz` and `gain` at most `limit` points, each the smallest of its run so a notch is kept, and `points`, the grid's size; null when they have no pass band or notch or did not run), and `filterWords`, the window's own line about it, and `explain`, what its plots tell you, as their Explain icons say it).
