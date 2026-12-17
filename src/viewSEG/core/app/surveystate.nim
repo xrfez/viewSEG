@@ -9,6 +9,7 @@ import ../command, ../jobs, ../join, ../panels, ../recordqc, ../session, ../spre
 import ../threads
 import joinreports, surveycount, surveywork
 from shottable import ShotTableLogId
+from ../records/storeprotocol import NoRequest, RequestId, `==`
 
 type
   SurveyHolds* = ref object
@@ -155,11 +156,28 @@ type
       ## load, the records database's fill and clear, the survey's removal from the
       ## project). While one is, survey commands are refused and a project close or open
       ## waits for it (`surveyLeave`).
+    heldAsk: RequestId = NoRequest
+      ## the open project's question to its records database: does it hold a survey file?
+      ## Its survey is restored only when it does. While it is asked, survey work waits.
     surveyCount*: SurveyCount ## the X files and relations last submitted to the records database
     unread: seq[string] ## originals awaiting the result of the project's survey restore
     keptShown: seq[string]
       ## the project's copies shown in place of files the last import could not read: a
       ## match to the project's survey says what it takes from them
+
+func askingHeld*(survey: SurveyState): bool {.inline.} =
+  ## Whether the open project's records database is asked for the survey files it holds.
+  survey.heldAsk != NoRequest
+
+proc askedHeld*(survey: var SurveyState; request: RequestId) {.inline.} =
+  ## Keeps `request` as the question to the records database (`askingHeld`).
+  survey.heldAsk = request
+
+proc tookHeld*(survey: var SurveyState; request: RequestId): bool =
+  ## Whether `request` is the question asked (`askedHeld`); true once, and the question is
+  ## no longer asked.
+  result = request != NoRequest and request == survey.heldAsk
+  if result: survey.heldAsk = NoRequest
 
 proc holdGeometry*(survey: SurveyState; job: JobId; geometry: ref SurveyGeometry) =
   ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own

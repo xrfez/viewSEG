@@ -729,13 +729,8 @@ proc projectSurveyAccess(state: AppState): RecordsAccess =
 
 proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool
 
-proc restoreSurvey*(state: var AppState; layers: bool) =
-  ## Reads the held survey for this project on a background job.
+proc submitRestore(state: var AppState; access: RecordsAccess; layers: bool) =
   template p: untyped = state.project
-  let access = state.projectSurveyAccess
-  if access.isNone: return
-  # Report invalid inputs in an interrupted import without replaying it.
-  discard state.refuseProjectImport(SurveyKeep(resume: p.doc.importing))
   p.survey = srLoading
   p.surveyJob = state.jobs.submit(JobSpec(title: "Load the project's survey",
     lane: jlBackground, exclusive: @[state.recordsPath], ordered: true, cancellable: false),
@@ -743,6 +738,35 @@ proc restoreSurvey*(state: var AppState; layers: bool) =
       state.inbox.poster))
   state.survey.surveyDbJobs.add p.surveyJob
   inc p.revision
+
+proc restoreSurvey*(state: var AppState; layers: bool) =
+  ## Reads the held survey for this project on a background job.
+  let access = state.projectSurveyAccess
+  if access.isNone: return
+  # Report invalid inputs in an interrupted import without replaying it.
+  discard state.refuseProjectImport(SurveyKeep(resume: state.project.doc.importing))
+  state.submitRestore(access, layers)
+
+proc askHeldSurvey*(state: var AppState) =
+  ## At a project's open: asks its records database for the survey files it holds, and
+  ## restores the survey only when it holds one (`takeHeldAsk`). One that holds none
+  ## starts no job and says nothing: the map stays empty.
+  let access = state.projectSurveyAccess
+  if access.isNone: return
+  discard state.refuseProjectImport(SurveyKeep(resume: state.project.doc.importing))
+  let request = state.records.send(Request(store: access.store, kind: rqHeldSurveyFiles))
+  if request == NoRequest: state.submitRestore(access, layers = true)
+  else: state.survey.askedHeld(request)
+
+proc takeHeldAsk*(state: var AppState; ans: Answer): bool =
+  ## The answer to `askHeldSurvey`; false for any other. A database that could not say
+  ## is restored as before, and the restore says why.
+  result = state.survey.tookHeld(ans.request)
+  if not result: return
+  let access = state.projectSurveyAccess
+  if not access.isNone and access.store == ans.store and state.project.surveyJob == NoJob and
+      (ans.kind != akOk or ans.surveyFiles.len > 0):
+    state.submitRestore(access, layers = true)
 
 proc reportUnread*(state: var AppState) =
   ## Completes the import report and Messages from the final copies and their map layers.

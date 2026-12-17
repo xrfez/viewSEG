@@ -93,9 +93,11 @@ proc kill(st: var AppState; trace: int) =
     edited: @[st.sessions[0].base + trace], on: true)
 
 proc openProject(st: var AppState; job: string) =
+  ## Opens `job` and waits for its held survey to be restored: an import is refused while
+  ## survey work runs.
   st.apply Command(kind: ckOpenProject, projectPath: job)
-  doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady),
-    "the project did not open"
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady and
+    not st.surveyBusy), "the project did not open"
 
 proc newProject(st: var AppState; job, field: string) =
   st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
@@ -170,15 +172,15 @@ const
   Land = "samples/land/land"
   SurveyBusy = "Survey work is running: try again when it ends"
 
-proc fillRunning(st: AppState): bool =
-  ## Only the survey's fill is left: its import has ended.
+proc importRunsHeld(st: AppState): bool =
+  ## A survey import runs: its write of the records database waits on the store.
   privateAccess(AppState)
-  st.survey.surveyDbJobs.len > 0 and not st.importing
+  st.importing and st.jobs.active.len > 0
 
-proc countsNoted(st: AppState): bool =
-  ## Whether a fill's survey is kept as the one the records database was last given.
+proc heldLayers(st: AppState): int =
+  ## The survey layers on the map.
   privateAccess(AppState)
-  not st.survey.surveyCount.writtenGeometry.isNil
+  st.survey.layers.layers.len
 
 proc refusedDuring(st: AppState; serial: int; what: string) =
   ## `what`, asked while the Import runs, is refused with D410's words and starts nothing.
@@ -677,6 +679,7 @@ proc main*() =
           "  Read the shot table: done\n" &
           "  Count what the records database holds: done\n" &
           "notices\n" &
+          "  Load the project's survey is done.\n" &
           "  Backup the records database is done.\n" &
           "log\n" &
           "  The records database was not replaced: the close did not answer in time, so it " &
@@ -865,8 +868,9 @@ proc main*() =
       st.shutdown()
 
     block surveyWorkRefuses:
-      # The survey's fill waits on a paused store: Import from the window and from an
-      # agent is refused with D410's words and nothing is imported; once it ends, Import runs.
+      # The survey import's write waits on a paused store: Import from the window and from
+      # an agent is refused with D410's words and nothing is imported; once it ends, Import
+      # runs, and the map shows the replaced database's survey: none.
       let surveyJob = fx.dir / "JobSurvey"
       var st = start(config)
       st.newProject(surveyJob, field)
@@ -881,12 +885,12 @@ proc main*() =
         doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the pause"
         st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r",
           Land & ".s", Land & ".x"))
-        doAssert st.settle(st.fillRunning),
-          "the survey's fill did not start: " & st.saidText()
+        doAssert st.settle(st.importRunsHeld),
+          "the survey import did not start: " & st.saidText()
         let serial = st.log.nextSerial
         st.doImport()
         doAssert st.said(SurveyBusy, serial), st.saidText(serial)
-        doAssert not st.importRunning, "the import started while the fill ran"
+        doAssert not st.importRunning, "the import started while the survey import ran"
         st.agentLevel = alKeep
         var applied = false
         let asked = parseJson(textOf(st.runCommand(Frontend(),
@@ -895,18 +899,19 @@ proc main*() =
         let agentSerial = st.log.nextSerial
         st.takeAsks()
         doAssert st.said(SurveyBusy, agentSerial), st.saidText(agentSerial)
-        doAssert not st.importRunning, "the agent's import started while the fill ran"
+        doAssert not st.importRunning, "the agent's import started while the survey import ran"
       finally:
         pauseRelease.store(1_000_000)
         pauseGate = false
       doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0), st.saidText()
-      doAssert st.countsNoted, "the fill did not note its survey"
+      doAssert st.heldLayers > 0, "the survey import did not show its survey"
       let serial = st.log.nextSerial
       st.doImport()
       doAssert st.settle(st.said("Imported the records database", serial) and
         not st.importRunning and st.recordsReady), st.saidText(serial)
-      # the copy was backed up before the survey: the next Update must not compare with it
-      doAssert not st.countsNoted, "the replaced database's survey is still noted"
+      # the copy was backed up before the survey: the map shows the database's survey, none
+      doAssert st.settle(not st.surveyBusy and st.heldLayers == 0),
+        "the replaced database's survey is still shown"
       st.shutdown()
 
     block surveyWorkWaitsForImport:
@@ -973,12 +978,16 @@ proc main*() =
         st.doImport()
         doAssert waitUntil(importHeld.isOpen), "the second import did not reach the check"
         let named = st.log.nextSerial
+        let jobsBefore = st.jobs.list.len
         st.apply Command(kind: ckBrowse, paths: @[Land & ".x"])
         holdImport.open()
         doAssert st.settle(st.said("Imported the records database", again) and
           not st.importRunning and not st.fileList.scanning and st.said(SurveyBusy, named)),
           "the survey file named during the import was not refused: " & st.saidText(named)
-        doAssert not st.surveyBusy, "the survey file named during the import was loaded"
+        # the replaced database's survey is restored; the named file is not loaded
+        doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0), st.saidText(named)
+        doAssert st.jobs.list[jobsBefore .. ^1].allIt(it.spec.title != "Load land.x"),
+          "the survey file named during the import was loaded"
       finally:
         setJobHook(nil)
         holdImport.open()
@@ -987,7 +996,7 @@ proc main*() =
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: all)
       doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0), st.saidText(after)
       doAssert not st.said(SurveyBusy, after), st.saidText(after)
-      doAssert st.countsNoted, "no fill ran after the import"
+      doAssert st.heldLayers > 0, "no survey was imported after the import"
       st.shutdown()
 
 

@@ -423,7 +423,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 
   Import survey and `join geometry` use the SPS choices held for each original
   when the request supplies no choices. Update uses the same saved choices.
-  Opening the project restores the survey from its records database.
+  Opening the project restores the survey from its records database on a job ("Load the
+  project's survey"). It first asks the database whether it holds a survey file: when it
+  holds none, no job starts and nothing is said, and the map stays empty.
 
   `crs` is the project's coordinate reference system: its code, a snapshot of its definition
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)

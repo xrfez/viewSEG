@@ -3609,7 +3609,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
       discard state.mapFold.take(m.recAnswer)
     if m.kind == mkRecordsPage and state.jobCountPoll.take(state.records, m.recAnswer): return
     if m.kind == mkRecordsPage:
-      if state.jobCounts.job.take(m.recAnswer): return
+      if state.takeHeldAsk(m.recAnswer) or state.jobCounts.job.take(m.recAnswer): return
       for tab in state.jobCounts.tabs.mitems:
         if tab.take(m.recAnswer): return
     var w: RecWrite
@@ -4913,8 +4913,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     let start = p.lastFolderStart(first)
     state.lastFolderTried = (start, if start != first: first else: "")
     state.startListing(@[start], start, "", by)
-  if not news.created and state.recordsPath != state.userRecordsPath:
-    state.restoreSurvey(layers = true)
+  if not news.created and state.recordsPath != state.userRecordsPath: state.askHeldSurvey()
   if news.created:
     for s in state.sessions:
       if state.surveyMatchable and not s.gathered and state.joinedOf(s.id) < 0:

@@ -1004,8 +1004,9 @@ END;
     st.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert st.settle(st.project.dir == job and st.recordsReady and st.jobs.active.len == 0)
     let db = st.recordsFile
-    doAssert st.project.survey == srNone and not st.surveyInEffect,
-      "the new database unexpectedly restored survey layers"
+    # The document still names the two files the new database lacks; nothing is restored.
+    doAssert st.project.survey == srNone and st.survey.layers.len == 0 and
+      st.project.doc.survey.len == 2, "the new database unexpectedly restored survey layers"
     doAssert st.jobs.list.allIt(it.spec.title != fillSurveySpec(db).title),
       "opening a project with a new database submitted a survey fill"
     for table in ["preplot_receiver", "preplot_source", "job_source", "job_receiver"]:

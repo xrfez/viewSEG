@@ -11,10 +11,21 @@
 ## With a Windows last folder joined as written, Linux misses the nested folder. With
 ## the stored spelling ignored when remembering it again, the reopen rewrites that path.
 ##
+## A reopened project whose records database holds no survey file starts no survey job and
+## says nothing of one: no "Load the project's survey" in Jobs, no notice, no Messages line,
+## and the map stays empty. Seen to fail: with the open restoring unasked (the open's
+## `askHeldSurvey` replaced by `restoreSurvey(layers = true)`), the job is listed and its
+## "is done." notice is said. With the question left out of `surveyBusy`, survey work does
+## not wait for it; with the answer's file count not checked, an empty answer starts the job.
+##
 ## Quick; headless.
 
-import std/[assertions, os]
-import viewSEG/core/[jobs, project, projectnif, state]
+import std/[assertions, importutils, os, sequtils, strutils]
+import viewSEG/core/[appstate, jobs, project, projectnif, state]
+import viewSEG/core/app/surveystate
+import viewSEG/core/records/storeprotocol
+from viewSEG/core/flows/files import surveyBusy
+from viewSEG/core/flows/survey import takeHeldAsk
 import utils/[fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -50,6 +61,32 @@ proc main*() =
       doAssert st.fileList.folder == nested, "reopen missed the remembered nested data folder"
       doAssert st.project.doc.lastFolder == doc.lastFolder,
         "reopen rewrote the remembered folder's spelling"
+
+  block surveyless:
+    withFixtures fx:
+      let job = fx.dir / "Plain"
+      let config = fx.dir / "config"
+      var st = start(config)
+      st.apply(Command(kind: ckNewProject, projectPath: job))
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+      st.shutdown()
+      st = start(config)
+      defer: st.shutdown()
+      st.apply(Command(kind: ckOpenProject, projectPath: job))
+      doAssert st.settle(st.inProject and not st.surveyBusy and st.jobs.active.len == 0),
+        "the reopen did not settle"
+      const title = "Load the project's survey"
+      doAssert st.jobs.list.allIt(it.spec.title != title), "a survey-less reopen made a job"
+      doAssert st.notices.allIt(title notin it.text), "a survey-less reopen said a notice"
+      doAssert st.log.toSeq.allIt(title notin it.text), "a survey-less reopen said a message"
+      doAssert st.project.survey == srNone and st.survey.layers.len == 0
+      # While the question is out, survey work waits for it (a close, an open, an import).
+      block asking:
+        privateAccess(AppState)
+        st.survey.askedHeld(RequestId(1_000_000))
+        doAssert st.surveyBusy, "survey work did not wait for the question"
+        doAssert st.takeHeldAsk(Answer(store: st.recordsStore, request: RequestId(1_000_000)))
+        doAssert not st.surveyBusy and st.jobs.active.len == 0, "an empty answer started work"
 
   withFixtures fx:
     let job = fx.dir / "Job"
