@@ -9,11 +9,10 @@
 ##   and at its survey files' originals; with a
 ##   `NewProject`, it makes the folder, takes its lock before writing the document, and copies in
 ##   what the program remembers about the files of its data folders.
-## - `keepSurveyWork` (background lane) copies the survey files imported
-##   into the project and writes `survey.bin` from the copies;
-##   `updateSurveyWork` copies the originals that changed again.
-## - `clearSurveyWork` (background lane) takes the survey's copies and
-##   `survey.bin` out of the project folder again (Clear survey).
+## - `keepSurveyWork`, `updateSurveyWork` and `clearSurveyWork` (`projectjobs/surveycopies`)
+##   are an earlier version's copies and `survey.bin`: Import survey, Update from the original
+##   and Clear survey no longer start them. The survey is held in the records database
+##   (`projectjobs/surveyimport`, `restoreWork`).
 ## - `restoreWork` (background lane) places the held survey from its records
 ##   database, making the map layers and match geometry in one result (`pnSurvey`).
 ## - `planWork` (interactive lane) works out a file's join with the project's

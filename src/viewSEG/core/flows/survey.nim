@@ -1452,8 +1452,8 @@ proc takeJoined*(state: var AppState; m: Msg) =
         " where " & $j.plan.changes & " were expected (parseSEG: " & $m.stats & ").")
 
 proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
-  ## `ckUpdateSurvey`: the project's survey copies are updated, on a background job, from the
-  ## originals that changed since they were copied in. Ignored, with its line in the log,
+  ## `ckUpdateSurvey`: the originals that changed since they were imported are imported
+  ## again into the held survey (`startHeldImport`). Ignored, with its line in the log,
   ## while a job-count commit runs, with no project, or no original changed.
   if state.busyJobCounts(cmd): return
   template p: untyped = state.project

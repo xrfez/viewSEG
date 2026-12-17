@@ -72,6 +72,8 @@
 ## Adding an empty cleanup clause misreports a refused creation that cleaned up completely.
 ## Folder names differ by more than case: on Windows, New's retry in "Empty" made the project
 ## that Open's "empty" case then found ("empty: no reason logged", seen under wine).
+## A changed original was said in the retired copies' words ("copied into the project; the
+## project uses its copy"), not the held survey's.
 import std/[algorithm, atomics, locks, monotimes, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -848,6 +850,9 @@ proc main*() =
       doAssert st.settle(st.project.offer and st.project.originals.anyIt(
         it.path == survey.s and it.state == osChanged)),
         $st.project.originals
+      doAssert st.log.toSeq.anyIt("survey.s has changed since it was imported into the " &
+        "project" in it.text and "the project uses what is held in the records database" in
+        it.text), "the changed original was not said in the held survey's words"
       let sources = st.project.doc.store.sources
       doAssert sources == Shots, "the change was taken without asking"
       doAssert st.surveyBusy, "the restore ended before Update was asked"

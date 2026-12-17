@@ -4664,8 +4664,9 @@ proc sayOriginals(state: var AppState) =
   if changed.len > 0:
     state.log.add(sevWarning, "project", (if changed.len == 1: changed[0] & " has" else:
       changed.join(", ") & " have") & " changed since " & (if changed.len == 1: "it was" else:
-      "they were") & " copied into the project " & p.doc.name & "; the project uses its " &
-      "copy until you choose Update from the original (the Project window).")
+      "they were") & " imported into the project " & p.doc.name & "; the project uses " &
+      "what is held in the records database until you choose Update from the original " &
+      "(the Project window).")
 
 proc reloadVendorMaps(state: var AppState; loud = false; prepare = "") =
   ## Reads vendor maps on the peeks lane so a stalled folder cannot hold up project opening.

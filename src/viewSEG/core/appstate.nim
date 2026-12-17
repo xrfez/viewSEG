@@ -103,9 +103,9 @@ type
   SurveyRestore* = enum
     ## Where a project's survey stands.
     srNone = "none"       ## none imported
-    srLoading = "loading" ## being made from `survey.bin`
+    srLoading = "loading" ## being made from what the records database holds
     srLoaded = "loaded"   ## on the map, and every file opened is matched to it
-    srKeeping = "keeping" ## being copied into the project, `survey.bin` written
+    srKeeping = "keeping" ## being imported: held in the records database, then its map made
     srFailed = "failed"   ## could not be made (`ProjectState.surveyNote` says why)
 
   ProjectState* = object
@@ -123,7 +123,7 @@ type
     offer*: bool ## originals changed since they were copied: "Update from the original" is offered
     survey*: SurveyRestore
     surveyNote*: string ## why the survey failed
-    restoreMs*: float64 ## how long its survey took to be made from `survey.bin` last
+    restoreMs*: float64 ## how long its survey took to be made from the records database last
     revision*: int ## bumped on every change
     lock: FileLock
     job: JobId = NoJob ## the open (or the making) of a project under way; `NoJob` for none

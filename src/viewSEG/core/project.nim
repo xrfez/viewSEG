@@ -12,8 +12,10 @@
 ##                        controller and vibrator, and the Records and Trace rules
 ##                        windows' sorts
 ##   files/               what is remembered about each data file (`core/filememory`)
-##   survey/files/        copies of the survey files imported
-##   survey/survey.bin    the survey as imported (`core/surveystore`)
+##   survey/files/        copies of survey files an earlier version kept; neither read nor
+##                        written (the survey is held in the records database)
+##   survey/survey.bin    the survey an earlier version wrote (`core/surveystore`); neither
+##                        read nor written
 ##   cache/               what can be made again
 ##   vendormaps/          the project's vendor header maps (`core/vendormaps`)
 ##   shotlogs/            shot-log copies an earlier version kept; neither read nor written
@@ -119,10 +121,12 @@ type
       ## fields beside the map this version does not know, written back
 
   StoreInfo* = object
-    ## `survey.bin` as written: none while `bytes` is 0.
+    ## The survey as held in the records database: its station and relation counts.
+    ## `format`, `bytes` and `hash` describe a `survey.bin` an earlier version wrote; 0 since
+    ## the survey is held in the records database.
     format*: int
     bytes*: int64
-    hash*: uint64           ## XXH64 of the whole file
+    hash*: uint64 ## XXH64 of the whole file
     sources*, receivers*: int
     relations*: int
       ## the X records (source-domain relations; `(relations n)` in the document, as
