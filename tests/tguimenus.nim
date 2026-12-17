@@ -29,6 +29,9 @@
 ## seven pixels below the main window and got its own viewport. Reading
 ## the main framebuffer counted plot pixels as a tick before the reversal.
 ##
+## The bounds check in `tick` guards the pixel read of the all-traces item:
+## an item at `r.pos.x = float32(f.width)` trips it before any pixel read.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, times]
