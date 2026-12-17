@@ -1,6 +1,6 @@
 ## The plot window of seismic traces is titled "Seismic" in the running
 ## frontend, headless, and keeps the ImGui ID `###plot` that saved layouts
-## name: started on the `settings.nif` and `layout.nif` a build of 0.1.0
+## name: started on the `settings.nif` and `layout.nif` (now the default project's) a build of 0.1.0
 ## wrote (`tests/data/saved-0.1.0`, when the window was "Plot"; its recent
 ## folder made the fixtures' folder), every window is docked where that
 ## layout puts it (each window's `DockId` in the arrangement Dear ImGui
@@ -23,7 +23,7 @@
 import std/[monotimes, options, os, strutils, tables]
 import viewSEG/core/state
 import viewSEG/ui/imgui/[app, icons]
-import utils/[fixtures, waiting]
+import utils/[defaultproj, fixtures, waiting]
 
 const saved = currentSourcePath().parentDir / "data" / "saved-0.1.0"
 
@@ -58,8 +58,10 @@ proc main*() =
     let config = fx.dir / "config"
     createDir(config)
     discard fx.surveySegy() # the last folder listed: the fixtures', not the one 0.1.0 listed
-    for f in [SettingsFileName, LayoutFileName]:
-      writeFile(config / f, readFile(saved / f).replace("/workspaces/viewSEG/exampleFiles", fx.dir))
+    discard makeDefaultProject(config) # the layout is the default project's
+    writeFile(config / SettingsFileName, readFile(saved / SettingsFileName).replace(
+      "/workspaces/viewSEG/exampleFiles", fx.dir))
+    writeFile(defaultLayoutIn(config), readFile(saved / LayoutFileName))
     var problems: seq[string]
     let old = readLayout(readFile(saved / LayoutFileName), LayoutFileName, problems).imgui
     doAssert problems.len == 0 and dockIds(old)["plot"] == "0x00000007", $problems
@@ -121,7 +123,7 @@ proc main*() =
     doAssert "Wide plot" in checked and "Side by side" in checked and "Plot and map" in checked,
       $checked
     # what this build saves at exit names the window as before
-    let now = readLayout(readFile(config / LayoutFileName), LayoutFileName, problems).imgui
+    let now = readLayout(readFile(defaultLayoutIn(config)), LayoutFileName, problems).imgui
     doAssert "[Window][plot]" in now and "Seismic" notin now, now
     echo "tguititles: in place: ", checked.join(", ")
 

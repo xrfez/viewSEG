@@ -19,6 +19,8 @@
 ## - the Project window draws no station moves (the Trace rules window lists them), in a
 ##   project with an id and in one whose file has none.
 ##
+## Seen to fail: with the New project window not reporting the arrangement before Make, "Lagging"
+## was in the new project's layout.nif.
 ## Seen to fail: with the project entries still under File, "Project > New
 ## project..." did not happen. With the Project window not brought forward
 ## when the project offers an update, "the Project window offers the update"
@@ -42,7 +44,7 @@
 import std/[assertions, math, monotimes, options, os, strutils, times]
 from viewSEG/core/projectnif import projectDocument
 import parseSEG
-import viewSEG/core/[geometry, persist, settingsnif, state, stationmoves, tracerules]
+import viewSEG/core/[geometry, layouts, persist, settingsnif, state, stationmoves, tracerules]
 import viewSEG/core/app/listsync
 import viewSEG/core/records/storethread
 import viewSEG/core/store/db
@@ -221,8 +223,21 @@ proc main*() =
         doAssert mark == Expected, "Unexpected tooltip mark: " & mark
         return true
       result = false)
+    # The core's copy of the arrangement lags the real one by up to a second: Make takes the
+    # real one.
+    proc lag(f: FrameInfo) =
+      f.apply Command(kind: ckLayout, arrangement: "[Window][Lagging]\nPos=1,2\n\n")
+    step("the core's arrangement is out of date", lag,
+      proc (f: FrameInfo): bool = "Lagging" in f.core.arrangement)
     press("newproject.make", @[], proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == dir and f.windowTitle == "viewSEG - field")
+    proc nothing(f: FrameInfo) = discard
+    proc layoutIsNow(f: FrameInfo): bool =
+      var problems: seq[string] = @[]
+      let text = readLayout(readFile(dir / "layout.nif"), "layout.nif", problems).imgui
+      doAssert "Lagging" notin text and "[Docking]" in text, text
+      result = true
+    step("the new project's layout is the arrangement now", nothing, layoutIsNow)
     # A project change closes the files open (D368): the record is opened again in it.
     proc showRecord(f: FrameInfo) =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: record)

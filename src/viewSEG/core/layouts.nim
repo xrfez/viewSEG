@@ -18,9 +18,9 @@
 ## window's sort order, filter, controller and vibrator (`core/windowbook`).
 ## Three places hold layouts:
 ##
-## - `<config>/layout.nif`: the arrangement when the program last closed,
-##   restored at start (`loadLayoutFile`, which moves a damaged file aside as
-##   `loadSettings` does);
+## - `<config>/layout.nif`: the arrangement when the program last closed; the start does
+##   not read it (the project's own `layout.nif` is read, by `loadLayoutFile`, which moves a
+##   damaged file aside as `loadSettings` does);
 ## - `<config>/layouts/<name>.nif`: the layouts the user saved by name;
 ## - `<assets>/layouts/*.nif`: presets that ship with the program.
 

@@ -178,6 +178,8 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
     if button("Make the project", "newproject.make", "Make the folder, then start viewSEG " &
         "again in the project", why.len == 0 and dir.len > 0 and inside.len == 0, marks) and
         ui.focus.acts:
+      # The arrangement as it is now: the frontend reports it up to a second late.
+      res.commands.add Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
       res.commands.add Command(kind: ckNewProject, projectPath: dir, projectName: name,
         dataFolders: ui.data, takePresets: ui.takePresets)
       ui.making = false

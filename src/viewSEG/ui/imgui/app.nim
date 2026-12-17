@@ -930,10 +930,6 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   installDpiScaling(window)
   installFrames(window) # the OS frames of the viewport windows, in the theme's colours
 
-  # Read the saved layout before this becomes the UI thread.
-  # With --reset-windows the windows start as at a first start: no layout.
-  let last = if opts.persist and not opts.resetWindows: loadLayoutFile(configDir /
-      LayoutFileName) else: LoadedLayout()
   if ssProject in opts.simulate: return opts.fail(ssProject, "")
   var ui = initUi(window, opts, loaded, configDir, start.log)
   for n in start.notes: ui.core.report(n.severity, "viewSEG", n.text)
@@ -942,11 +938,6 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   if place.note.len > 0: ui.core.report(place.severity, "window", place.note)
   for n in leapNotes: ui.core.report(n.severity, "leap seconds", n.text)
   ui.layout.notePlaced(place.moved) # its place now is saved after the first frame
-  for (severity, text) in last.notes: ui.core.report(severity, "layouts", text)
-  if last.found:
-    ui.layout.arrange(ui.windows, last.layout.imgui)
-    ui.core.takeWindows(last.layout.windows)
-    ui.core.noteLayoutFile()
   ui.look.setTheme(ui.core)
   when defined(windows):
     ui.say(framesNote(windowsVersionNow()))
@@ -1048,6 +1039,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       if not ui.core.inProject:
         startupFailure = some(ui.core.openRefusal)
         break
+      # The project's arrangement (or default docking) is in place before the first picture.
+      ui.layout.followLayouts(ui.windows, ui.core)
       discard SDL_ShowWindow(window)
       openingStart = false
     if openingStart:

@@ -1988,8 +1988,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   which `core` never reads) in a NIF document. The frontend reports the arrangement when
   Dear ImGui says it changed (`ckLayout`; `io.IniFilename` is nil, so ImGui writes no file
   itself) and at exit; `persist` saves it as `<config>/layout.nif` a second after a change,
-  and the frontend applies it before the first frame (`loadLayoutFile`; a damaged file is
-  moved aside as for the settings). Whether that file is already on disk is remembered
+  and nothing reads it back at the start: the start arranges the windows as the layout of the
+  project it opens says (default docking when it has none) before it shows the main window,
+  so the first picture drawn is that arrangement. Whether that file is already on disk is remembered
   from the read (`noteLayoutFile`) and from a write handed to the disk thread, so a book
   returned to the defaults is still written over it and the window's thread does not look.
   Named layouts: `ckSaveLayout` writes `<config>/layouts/<name>.nif`; `ckLoadLayout` and
@@ -2003,7 +2004,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   the screen it is on when no screen is as large, and opened in the middle of the primary
   screen at its default size when it is off every screen (`core/screens.mainWindowAtStart`;
   the log says what was corrected, and the place it then has is saved). `--reset-windows`
-  (`RunOptions.resetWindows`) reads no layout and opens the main window that last way;
+  (`RunOptions.resetWindows`) arranges no layout (default docking) and opens the main window that last way;
   the settings are read as always. **Which windows are hidden** is in the toolkit's text too, in a section
   of the frontend's own (`[viewSEG][Windows]`, `Hidden=` and the windows' IDs), which Dear
   ImGui writes and reads through a settings handler (`ui/imgui/windows`): a layout without
