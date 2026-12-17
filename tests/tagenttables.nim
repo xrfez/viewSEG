@@ -84,6 +84,10 @@
 ## Without the part's selection check, a request for `program` includes the leap table.
 ## With the window's NotSaved edited, "the unsaved leap table lost its path message".
 ## With a bare path when settings are absent, "the unsaved leap table lost its path message".
+##
+## Without registration of `projectDatabases`, its named state read is refused.
+## Without its part selection check, a request for `project` includes the list.
+## With the shared `dpThis` wording edited, the open database's state words changed.
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils]
@@ -98,13 +102,15 @@ from viewSEG/core/leapfile import installLeap, pathLine
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 import viewSEG/core/[agentlevel, tracerules]
+from viewSEG/core/properties import bytesText
 from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/project import VibJobWeights
-import viewSEG/core/app/[listsync, shottable]
-import viewSEG/core/records/[jobcountread, storeprotocol, storethread]
+import viewSEG/core/app/[listsync, projectdbs, shottable]
+import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
 import utils/[breakfiles, fixtures, listprojects, waiting]
+from utils/records import recordsReady
 
 const
   FirstBreakGuide = staticRead("../docs/user/prompts/check-first-breaks.md")
@@ -514,6 +520,45 @@ proc flaggedShotRow() =
     doAssert saw, "no flagged row: " & $st.shotTableState.problems.items
 
 proc main*() =
+  const ProjectDatabases = """{"parts":["projectDatabases"]}"""
+  block projectDatabasesPart:
+    var st = initAppState()
+    defer: st.shutdown()
+    let named = st.stateReport(Frontend(), ProjectDatabases)
+    doAssert not named.isError, "the named projectDatabases part was refused"
+    let part = named.body["projectDatabases"]
+    doAssert part["databases"] == newJArray()
+    doAssert not st.projectDbs.listed and not st.projectDbs.listing,
+      "reading state started a listing"
+    doAssert st.stateReport(Frontend(), "{}").body["projectDatabases"] == part
+    let project = st.stateReport(Frontend(), """{"parts":["project"]}""").body
+    doAssert not project.hasKey("projectDatabases"), "a request for project includes the list"
+
+  block projectDatabaseWords:
+    withFixtures fx:
+      let config = fx.dir / "config"
+      let path = fx.dir / "field"
+      let unnamed = projectKey("old", canonicalFolder(fx.dir / "old"))
+      createDir(localDir(config, unnamed))
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(config)
+      st.apply Command(kind: ckNewProject, projectPath: path)
+      doAssert st.settle(st.inProject and st.recordsReady), "the project did not open"
+      st.listProjectDbs()
+      doAssert st.settle(st.projectDbs.listed and not st.projectDbs.listing), "no list came"
+      let revision = st.projectDbs.dbsRevision
+      let rows = st.stateReport(Frontend(), ProjectDatabases).body["projectDatabases"]["databases"]
+      doAssert rows.len == 2, $rows
+      doAssert rows[0]["state"].getStr == "this project", "the open database's state words changed"
+      let db = st.projectDbs.dbs[0]
+      doAssert rows[0] == %*{"name": "field", "path": st.project.dir,
+        "lastOpened": openedText(db.lastOpened), "size": bytesText(db.size),
+            "state": "this project"}
+      doAssert rows[1] == %*{"name": unnamed, "path": "", "lastOpened": "", "size": "0 bytes",
+        "state": "unnamed"}, "the unnamed database differs from the window"
+      doAssert st.projectDbs.dbsRevision == revision, "reading state changed the listing"
+
   block leapSecondsPart:
     let previous = currentLeapTable()
     defer: useLeapTable(previous)

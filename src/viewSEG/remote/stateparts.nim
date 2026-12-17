@@ -7,6 +7,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   mapunits, optiondocs, properties, reportdocs, shortcuts, state, traceorder, tracerules, treatas,
   units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
+from ../core/app/projectdbs import dbs, openedText, shownName
 from ../core/leapfile import dateText, pathLine
 from ../core/qclimits import LimitsKeepCounts
 from ../core/records/jobcountread import MaxCountPage, crAll
@@ -56,6 +57,9 @@ const
       about: "The analysis windows (New plot), with their settings and numbers.", args: @["limit"]),
     StatePart(name: "project",
       about: "The open project, its data folders and survey, and the grid folders."),
+    StatePart(name: "projectDatabases",
+      about: "The last list from Project databases: name, project folder, last opened, " &
+        "size with side files, and state."),
     StatePart(name: "properties",
       about: "The properties of the file the Seismic window shows."),
     StatePart(name: "compare",
@@ -1231,6 +1235,13 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     for w in state.plots: list.add plotJson(w, fe, state.settings.units, limit)
     r["plots"] = list
   if "project" in wanted: r["project"] = state.projectJson(limit)
+  if "projectDatabases" in wanted:
+    var databases = newJArray()
+    for d in state.projectDbs.dbs:
+      databases.add %*{"name": d.shownName, "path": d.folder, "lastOpened": openedText(
+          d.lastOpened),
+        "size": bytesText(d.size), "state": $d.place}
+    r["projectDatabases"] = %*{"databases": databases}
   if "generate" in wanted: r["generate"] = fe.generateJson
   if "references" in wanted: r["references"] = state.referencesJson(fe)
   if "compare" in wanted: r["compare"] = state.compareJson(fe)
@@ -1297,6 +1308,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
   ## The Leap seconds part gives the current table in the window's order.
+  ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
   ## change sends no read: its `jobCounts` part says it was not asked.
   reportOf(state, fe, arguments, nil)

@@ -9,9 +9,9 @@
 ## database may be the one), while the list is being read (the listing has databases open
 ## read-only) and while another deletion runs; the store's own check refuses any database the
 ## program has open. Its outcome is said in Messages, and the window reads the list again.
-## An agent has no way to it: nothing is deleted without the user's click and the question.
+## The state read shares the window's list. Deletion requires the user's click and confirmation.
 
-import std/[os, strutils]
+import std/[os, strutils, times]
 import ../[inbox, jobs, log]
 import ../records/[projectdbfiles, travelnames]
 
@@ -27,6 +27,19 @@ type
     revision: int
 
 const LogSource = "project databases"
+
+func shownName*(d: ProjectDb): string =
+  ## The project's name as displayed, or the database key if no name is known.
+  if d.name.len > 0: d.name else: d.key
+
+proc openedText*(ns: int64): string =
+  ## The displayed last-opened time (Unix nanoseconds) as a local date and time.
+  ## An unknown time is empty.
+  if ns <= 0: return
+  try:
+    result = (ns div 1_000_000_000).fromUnix.local.format("yyyy-MM-dd HH:mm")
+  except CatchableError:
+    result = $ns
 
 func dbs*(p: ProjectDbs): lent seq[ProjectDb] {.inline.} =
   ## The databases of the last listing, by key.

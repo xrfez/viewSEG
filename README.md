@@ -146,7 +146,7 @@ viewSEG is released often. Later:
 
 - [Quick start and user guide](docs/user/QUICKSTART.md)
 - [Agent control](docs/agent-control.md): let an AI assistant work the running program while
-  you watch; off by default and local only.
+  you watch, including reading the last Project databases list. Off by default and local only.
   [MCP prompts](docs/agent-control.md#shipped-prompts) offer guides to first-break QC,
   receiver-position QC and map filters that clients can read through the bridge on Linux and
   macOS before the desktop program starts.

@@ -7,7 +7,7 @@
 ## A floating window, as "File memory" is. The list is read on a job when the window
 ## opens, on Refresh, and after a deletion. Nothing is deleted without the question.
 
-import std/[algorithm, strutils, times]
+import std/[algorithm, strutils]
 import imguin/cimgui
 import ../../core/properties
 import ../../core/state
@@ -69,17 +69,6 @@ proc button(label, mark, help: string; enabled: bool; marks: var Marks): bool =
   marks.mark(mark)
   if not enabled: marks.mark(mark & ".disabled")
   tip(help)
-
-proc openedText(ns: int64): string =
-  ## `ns` (Unix nanoseconds) as a local date and time; "" when there is none.
-  if ns <= 0: return
-  try:
-    result = (ns div 1_000_000_000).fromUnix.local.format("yyyy-MM-dd HH:mm")
-  except CatchableError:
-    result = $ns
-
-proc shownName(d: ProjectDb): string =
-  if d.name.len > 0: d.name else: d.key
 
 proc ordered(dbs: seq[ProjectDb]; col: int; down: bool): seq[int] =
   result.setLen(dbs.len)

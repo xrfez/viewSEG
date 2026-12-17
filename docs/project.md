@@ -69,6 +69,8 @@ folder is not touched. The open project's database cannot be deleted. A folder t
 not answer is "not reachable". A database made before names were stored is unnamed, or
 takes the name of a recent project whose folder matches. The records database used with
 no project is not listed and cannot be deleted here.
+The [`projectDatabases` state part](agent-control.md#what-the-parts-hold) reads the window's
+last list for this session.
 
 On first use, the Project window aims to show the section headers through **QC limits**.
 It uses at most 85% of the main window's work area height. Scroll to reach any sections
