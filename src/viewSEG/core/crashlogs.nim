@@ -120,6 +120,13 @@ proc holdsData(path: string): bool =
   except OSError:
     false
 
+proc emptyFile(path: string): bool =
+  ## A file whose size reads as 0. One whose size cannot be read is not.
+  try:
+    fs.getFileSize(path) == 0
+  except OSError:
+    false
+
 proc modified(path: string): Time =
   try:
     fs.getLastModificationTime(path)
@@ -139,15 +146,18 @@ proc previousRun(dir: string): seq[Note] =
   ## The newest unrenamed nonempty crash file and the newest empty one, each
   ## by the time it was written, not by the time in its name. The nonempty file
   ## is warned about, with its dump when that file holds data and the crash
-  ## file does not say the dump is missing; otherwise that line is quoted. The
+  ## file does not say the dump is missing; otherwise that line is quoted and
+  ## the dump, left unfinished by the fault, is removed. The
   ## empty one is said
   ## and removed when it is also newer than every other crash file; other empty
   ## files are removed unsaid, with their dumps. Seen files, and dumps whose
-  ## crash file is gone, count toward the five kept; a crash file goes with its dump.
+  ## crash file is gone, count toward the five kept; a crash file goes with its
+  ## dump. An empty dump was never written: it is removed and counts nowhere.
   result = @[]
   var crashes: seq[string] = @[]
   var seen: seq[string] = @[]
   var dumps: seq[string] = @[]
+  var unwritten: seq[string] = @[] # empty dumps
   var newest = ""
   var newestAt = initTime(0, 0)
   var newestEmpty = ""
@@ -156,7 +166,8 @@ proc previousRun(dir: string): seq[Note] =
     let name = path.extractFilename
     if kind == pcFile and name.startsWith(SessionLogPrefix):
       if name.endsWith(".dmp"):
-        dumps.add path
+        if emptyFile(path): unwritten.add path
+        else: dumps.add path
       elif name.endsWith(".seen.crash"):
         seen.add path
       elif name.endsWith(".crash"):
@@ -169,6 +180,7 @@ proc previousRun(dir: string): seq[Note] =
         elif newer(path, at, newest, newestAt):
           newest = path
           newestAt = at
+  for path in unwritten: discard fs.tryRemoveFile(path)
   let sayEmpty = newestEmpty.len > 0 and
     (newest.len == 0 or not newer(newest, newestAt, newestEmpty, newestEmptyAt))
   var keep: seq[string] = @[]
@@ -196,7 +208,10 @@ proc previousRun(dir: string): seq[Note] =
     let dump = dumpOf(newest)
     let missing = missingDump(newest)
     if missing.len > 0:
+      # The fault's thread removes nothing (platform/crashdump): what it left
+      # of a dump it says is missing goes here.
       told.add " " & missing
+      discard fs.tryRemoveFile(dump)
     elif holdsData(dump):
       told.add " Crash dump: " & dump
     result.add (sevWarning, told)
@@ -218,7 +233,8 @@ proc startCrashLog*(session: string;
   ## and dumps without a crash file included; a crash file's dump goes with it).
   ## The newest file is the one written last. A nonempty file that has not been
   ## renamed is a warning, naming its dump when that file holds data and the
-  ## crash file does not say it is missing, else quoting that line, which stays until its row is visible in
+  ## crash file does not say it is missing, else quoting that line and removing
+  ## the unfinished dump; an empty dump is removed too. The warning stays until its row is visible in
   ## the Messages list and this run returns normally (`finishCrashLog` renames
   ## that file `.seen.crash`). When the newest crash file is empty, the line "The last run
   ## ended without a message" is said as well, and the file removed. A session log does not mark it, and

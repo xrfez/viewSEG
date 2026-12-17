@@ -41,7 +41,8 @@
 ## are the check that the dump cannot leave the program hanging there.
 ## A worker faulting while the loader lock is held leaves, under wine, a dump
 ## not finished in time, and the next start quotes the crash file's
-## "No crash dump: not finished within 10 s" ("latedump"). Without quoting
+## "No crash dump: not finished within 10 s" and removes the file the fault
+## left ("latedump"; that removal is seen to fail in tcrashlogs). Without quoting
 ## that line, the next start named the unfinished dump ("latequote named an
 ## unfinished dump"); without requiring the dump to hold data, it named an
 ## empty one ("empty named an empty dump").
@@ -582,8 +583,9 @@ when defined(windows) and not defined(console):
 
   proc checkLateDump(dir: string) =
     ## A fault while the loader lock is held. Under wine the dump does not
-    ## finish: the next start quotes the crash file's line instead of naming
-    ## a dump. Where the dump is written, the next start names that file.
+    ## finish, and the faulting thread leaves its file: the next start quotes
+    ## the crash file's line instead of naming a dump, and removes that file.
+    ## Where the dump is written, the next start names it.
     let sub = dir / "late"
     createDir(sub)
     let session = sub / "viewSEG-20261215-000003-1.log"
@@ -597,6 +599,7 @@ when defined(windows) and not defined(console):
     finishCrashLog()
     doAssert notes.len == 1, "latedump: " & $notes
     if "\nNo crash dump: not finished within 10 s\n" in text:
+      doAssert not fileExists(dump), "latedump: the next start left the unfinished dump"
       doAssert "No crash dump: not finished within 10 s" in notes[0].text,
         "latedump: " & $notes
       doAssert "Crash dump:" notin notes[0].text,

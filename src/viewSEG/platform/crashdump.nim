@@ -16,7 +16,8 @@
 ## or the file system blocks on a lock a faulting thread holds, the wait ends
 ## and `dumpFault` says so: the line's writer then says the dump is missing and
 ## ends the process (`faultline`). The faulting thread removes nothing: the
-## file of a dump not written stays, empty or cut short.
+## file of a dump not written stays, empty or cut short, until the next start
+## removes it (core/crashlogs).
 ##
 ## Nothing here ends the process except at quit: a normal return that finds a
 ## fault already under way (`endAfterFault`) waits for that fault's dump at
@@ -136,9 +137,9 @@ when defined(windows):
     ## On the thread whose fault has the line: has the dump written, with the
     ## fault's `EXCEPTION_POINTERS` (nil for a raised signal), and waits for it,
     ## at most `DumpWait`. `dumpOff` when not armed or after the disarm.
-    ## A dump not written leaves its file, empty or cut short: nothing is
-    ## removed here, as deleting a file takes the process heap, whose lock a
-    ## fault may hold for good.
+    ## A dump not written leaves its file, empty or cut short, for the next
+    ## start to remove: nothing is removed here, as deleting a file takes the
+    ## process heap, whose lock a fault may hold for good.
     result = dumpOff
     var expected = armed
     if stage.compareExchange(expected, dumping):

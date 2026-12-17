@@ -1658,7 +1658,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   those renamed `.seen.crash` and dumps whose crash file is gone, and drops older
   empty files; a crash file's `.dmp` goes with it, and the warning names it when
   it holds data and the crash file does not say it is missing, else quotes that
-  line. The newest file is the
+  line and removes what is left of that dump; an empty dump is removed and not
+  counted. The newest file is the
   one written last, not the latest name and not a session log. A nonempty file that
   has not been renamed is reported in Messages. That warning counts as told only
   when that row is visible inside the Messages list; that run's normal return
@@ -1671,7 +1672,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   fault wrote the line wakes it and waits for the dump, a bounded time, before
   handing the fault on; a dump not written is said on the next line, and when
   it was not finished in that time the faulting thread ends the process. That
-  thread removes nothing: the file of such a dump stays. The redirect tells the core
+  thread removes nothing: the file of such a dump stays until the next start,
+  which removes an empty dump, and the dump of the crash file it reports when
+  that file says the dump is missing. The redirect tells the core
   whether Nim's diagnostics moved to the file (`diagnostics`); its cleanup also
   ends the dump's thread, and when a fault already has the line it ends the
   process instead (`crashdump.endAfterFault`: the dump waited for, a grace,

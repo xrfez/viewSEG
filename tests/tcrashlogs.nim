@@ -28,6 +28,11 @@
 ## of the fault's own line.
 ## The dump of an empty crash file that was said and removed did not count, so
 ## the oldest kept crash survived ("oldest kept: empty dump did not count").
+## The fault's thread removes nothing, so the next start does. Seen to fail, one
+## at a time: without removing the dump of a crash file that says it is missing
+## ("late: unfinished dump left"); with an empty dump kept like any other
+## ("empty: unfinished dump left", and with that case left out of the loop,
+## "empty dump left").
 
 import std/[assertions, os, strutils, tempfiles, times]
 from viewSEG/core/log import sevWarning
@@ -290,6 +295,44 @@ proc main*() =
       "oldest kept: empty dump did not count"
     for path in kept[1..4]:
       doAssert fileExists(path) and fileExists(path.changeFileExt("dmp")), path
+
+  block unfinished:
+    # The faulting thread removes nothing: the next start removes the dump its
+    # crash file says is missing, and an empty one, and names neither.
+    for (name, said, held) in [
+        ("late", "No crash dump: not finished within 10 s", "MDMP cut short"),
+        ("failed", "No crash dump: dbghelp could not write it", "MD"), ("empty", "", "")]:
+      let folder = dir / ("unfinished-" & name)
+      createDir(folder)
+      let crash = folder / "viewSEG-20261222-080001-1.crash"
+      writeFile(crash, FaultLine & "\n" & (if said.len > 0: said & "\n" else: ""))
+      writeFile(crash.changeFileExt("dmp"), held)
+      let notes = start(folder / "viewSEG-20261222-090000-2.log")
+      doAssert notes.len == 1 and notes[0].text == "An earlier run ended unexpectedly. " &
+        crash & " — " & FaultLine & (if said.len > 0: " " & said else: ""), name & ": " & $notes
+      doAssert not fileExists(crash.changeFileExt("dmp")), name & ": unfinished dump left"
+      doAssert fileExists(crash), name & ": crash file removed"
+    # An empty dump whose crash file is gone counts nowhere, a written one stays.
+    let folder = dir / "unfinished-count"
+    createDir(folder)
+    var kept: seq[string] = @[]
+    for i in 1..5:
+      let path = folder / ("viewSEG-20261222-08000" & $i & "-1.crash")
+      writeFile(path, "Error: kept " & $i)
+      writeFile(path.changeFileExt("dmp"), "MDMP")
+      stamp(path, 6 - i)
+      kept.add path
+    let orphan = folder / "viewSEG-20261222-085959-1.dmp"
+    let foreign = folder / "other.dmp"
+    for path in [orphan, foreign]: writeFile(path, "")
+    let notes = start(folder / "viewSEG-20261222-090000-2.log")
+    doAssert notes.len == 1 and notes[0].text.endsWith(" — Error: kept 5 Crash dump: " &
+      kept[4].changeFileExt("dmp")), $notes
+    doAssert not fileExists(orphan), "empty dump left"
+    doAssert fileExists(foreign), "removed a dump not of ours"
+    for path in kept:
+      doAssert fileExists(path) and fileExists(path.changeFileExt("dmp")),
+        "an empty dump took a kept crash's place: " & path
 
   block longFile:
     # A file far over the bound is read from its end only, and the quote stays short.

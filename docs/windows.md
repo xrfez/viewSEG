@@ -113,7 +113,8 @@ time in its name and not by a session log. It keeps five, counting files already
 renamed `.seen.crash`. Empty files older than the newest crash file are removed with no line.
 A [crash dump](#crash-dumps) is kept and removed with its crash file; a dump
 whose crash file is gone (a console run, or an empty file said and removed)
-counts as one of the five itself. Only files named `viewSEG-...` are touched.
+counts as one of the five itself. A dump that is empty was never written: it is
+removed and counts nowhere. Only files named `viewSEG-...` are touched.
 
 If the newest nonempty file has not been renamed, **Messages** says that an
 earlier run ended unexpectedly. The warning quotes the line that names the error,
@@ -124,12 +125,13 @@ for in the file's first 512 bytes too) comes before it, joined by ` — `. With
 neither, it is the last line that is not blank. The warning also gives the path
 of the file, and then `Crash dump: <path>` when the run left a dump that holds
 data and the crash file does not say the dump is missing. A line starting
-`No crash dump:` is quoted instead of naming a dump. Open it for the frames. The
-warning counts as seen when at least half its row's height is visible inside the
-list. Hidden, heavily clipped, and off-screen rows leave the warning unread, as
-does a closed window. On a normal exit after the warning was seen, viewSEG renames
-the file to `.seen.crash`. If the warning stayed unread, viewSEG keeps the file
-and shows the warning again on the next start.
+`No crash dump:` is quoted instead of naming a dump, and what the run left of
+that dump is removed. Open it for the frames. The warning counts as seen when at
+least half its row's height is visible inside the list. Hidden, heavily clipped,
+and off-screen rows leave the warning unread, as does a closed window. On a normal
+exit after the warning was seen, viewSEG renames the file to `.seen.crash`. If the
+warning stayed unread, viewSEG keeps the file and shows the warning again on the
+next start.
 
 If the newest crash file is empty, Messages says once, as well, that the last run
 ended without a message, and the file is then removed. An older nonempty file is
@@ -259,7 +261,9 @@ lock that the fault, or another thread, holds and that Windows' own handling
 would wait for too, so the faulting thread then ends the program itself, with
 the exception's code: the program never hangs on its dump. The faulting thread
 removes nothing, so the `.dmp` of a dump not written stays beside the crash file,
-empty or cut short; the next start does not name it.
+empty or cut short, until the next start: that start removes a `.dmp` that is
+empty, and the `.dmp` of the crash file it warns about when that file says
+`No crash dump:`, and names neither.
 
 If the fault comes while the program is quitting normally, the quit does not
 finish as a clean exit: it waits for that dump (at most 10 seconds) and 2
@@ -273,7 +277,7 @@ leaving the line and the dump or the line saying it is missing. Under wine the
 dump is then missing and the program ends after 10 seconds. A worker faulting
 while the loader lock is held ends the same way; under wine the dump is not
 finished, and the next start quotes `No crash dump: not finished within 10 s`
-instead of naming a dump.
+instead of naming a dump, and removes the unfinished file.
 
 To report such an end, send the three files of that run from the logs folder:
 the `.crash`, the `.dmp` when the warning names one, and the session log `.log` of
