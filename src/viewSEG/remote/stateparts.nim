@@ -7,7 +7,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   mapunits, optiondocs, properties, reportdocs, shortcuts, state, traceorder, tracerules, treatas,
   units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
-from ../core/leapfile import dateText
+from ../core/leapfile import dateText, pathLine
 from ../core/qclimits import LimitsKeepCounts
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
@@ -1279,14 +1279,13 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
           it.keepsSomething), "why": page.planWhy}}}
   if "leapSeconds" in wanted:
     let path = state.leapFilePath()
-    let displayedPath = if path.len == 0: "Not saved: there is no settings folder." else: path
     let leaps = currentLeapTable()
     var entries = newJArray()
     for i in countdown(leaps.entries.high, 0):
       let entry = leaps.entries[i]
       let date = dateText(LeapDate(year: entry.year, month: entry.month, day: entry.day))
       entries.add %*{"date": date, "gpsMinusUtc": entry.gpsMinusUtc}
-    r["leapSeconds"] = %*{"path": displayedPath,
+    r["leapSeconds"] = %*{"path": pathLine(path),
       "knownCompleteThrough": dateText(leaps.checkedTo), "entries": entries}
   textResult($r)
 

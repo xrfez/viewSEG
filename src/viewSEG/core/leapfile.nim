@@ -43,6 +43,13 @@ func dateText*(d: LeapDate): string =
   ## `d` as `2027-01-01`.
   $d.year & "-" & two(d.month) & "-" & two(d.day)
 
+const NotSaved* = "Not saved: there is no settings folder."
+  ## What the window and the agent say when the table has no file.
+
+func pathLine*(path: string): string =
+  ## Where the table is saved, or `NotSaved` when `path` is empty.
+  if path.len == 0: NotSaved else: path
+
 proc leapPath*(configDir: string): string =
   ## The user table in `configDir`; "" when there is no settings folder.
   if configDir.len == 0: "" else: configDir / LeapFileName

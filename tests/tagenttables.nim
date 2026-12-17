@@ -82,9 +82,11 @@
 ##
 ## Without registration of `leapSeconds`, the named state read is refused.
 ## Without the part's selection check, a request for `program` includes the leap table.
+## With the window's NotSaved edited, "the unsaved leap table lost its path message".
 ## With a bare path when settings are absent, "the unsaved leap table lost its path message".
 
-import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils, strutils]
+import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
+  strutils]
 import parseSEG
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
@@ -92,7 +94,7 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   viewport]
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
-from viewSEG/core/leapfile import installLeap
+from viewSEG/core/leapfile import installLeap, pathLine
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 import viewSEG/core/[agentlevel, tracerules]
@@ -529,6 +531,8 @@ proc main*() =
       doAssert not unsaved.isError, "the named leapSeconds part was refused: " & unsaved
       doAssert unsaved.body["leapSeconds"]["path"].getStr ==
         "Not saved: there is no settings folder.", "the unsaved leap table lost its path message"
+      doAssert pathLine("") == unsaved.body["leapSeconds"]["path"].getStr,
+        "the agent's unsaved-path words differ from the window's"
 
       st.keepSettingsIn(fx.dir, LoadedSettings(saveable: true))
       let part = st.stateReport(Frontend(), Named).body["leapSeconds"]

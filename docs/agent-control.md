@@ -238,7 +238,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 
 - `leapSeconds`: The table in Tools > Leap seconds. `path` is the `leapseconds.nif` path shown
   in the window, or “Not saved: there is no settings folder.” `knownCompleteThrough` is
-  the informational date shown under “Known complete through”. Each entry gives its `date` and
+  the date the window shows after “Known complete through”. Each entry gives its `date` and
   `gpsMinusUtc` in seconds, newest first.
 
 - `program`: The program's own folder and working folder (`program`: see "Paths" below; with the theme the settings name, `theme`, "" when it follows the system, the themes there are, `themes`, whether idle drawing is on (`idleDraw`), when the program `started` (ISO-8601 UTC with nine fractional digits, so starts within the same second can be distinguished: a new instance after a restart answers with a later time), and the `versions` of viewSEG, parseSEG, processSEG and Nim, and the build, the `author`, `email` and `copyright` line Help > About shows, and, when `program` is named in `parts`, `shortcuts`, the keyboard and mouse gestures Help lists, each with its `group`, `keys` and `what`; without `parts`, only their number, `shortcutCount`).
