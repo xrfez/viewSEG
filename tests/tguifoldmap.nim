@@ -54,6 +54,9 @@
 ## Seen to fail: with the layers press dropped on "the popover without X", that step failed
 ## ("the popover without X: release seen false, effect false"), not a later "popover closed".
 ##
+## Seen to fail: with the Fit button's maFit request removed, both Fit presses were seen
+## but left the map cropped.
+##
 ## Seen to fail: without the platform focus filter, the In metres tip and the
 ## wrapped fold tip each opened a window on mouse-down. Dear ImGui followed
 ## keyboard focus to it on release, clearing the pressed item (release seen
@@ -170,6 +173,23 @@ proc pressRelease(f: FrameInfo; live: Rect; p: var Press): bool =
   elif p.phase == upQueued and not mouseDown():
     p.phase = released
   result = p.phase == released
+
+proc zoomBeforeFit(): Step =
+  var beforeZoom = 0.0
+  result = Step(name: "zoom crops the map before Fit", act: proc (f: FrameInfo) =
+    beforeZoom = f.mapWindow.mapShown.perPixel
+    let at = f.mapWindow.mapPlot.centre
+    f.moveMouse(at)
+    f.scrollWheel(at, 4), done: proc (f: FrameInfo): bool =
+    let shown = f.mapWindow.mapShown
+    shown.perPixel < beforeZoom and not shown.showsAll(f.core.map.limits))
+
+proc fitSeen(f: FrameInfo; press: var Press): bool =
+  let live = f.markOf("map.fit")
+  if press.phase == aim and live.size.x > 0: press.at = live.centre
+  let released = f.pressRelease(live, press)
+  let fitted = f.mapWindow.mapShown.showsAll(f.core.map.limits)
+  pressDid("Fit shows the whole map", released, fitted and f.mapWindow.foldBlocksDrawn > 0)
 
 proc typeWhenFocused(f: FrameInfo; mark, text: string; t: var Typed): bool =
   ## True once `text` is queued, only after `mark` has the keyboard and the
@@ -419,14 +439,13 @@ proc main*() =
         let released = f.tapSeen("map.ruler button")
         result = pressDid("the ruler turns on", released, f.mapWindow.rulerOn)
         if result: igGetStyle().HoverFlagsForTooltipMouse = tooltipFlags)
+      steps.add zoomBeforeFit()
       var fitPress = Press()
       step("fitted", proc (f: FrameInfo) =
         let live = f.markOf("map.fit")
         fitPress = Press(at: live.centre)
         f.moveMouse(fitPress.at), proc (f: FrameInfo): bool =
-        let live = f.markOf("map.fit")
-        if fitPress.phase == aim and live.size.x > 0: fitPress.at = live.centre
-        result = f.pressRelease(live, fitPress) and f.mapWindow.foldBlocksDrawn > 0)
+        f.fitSeen(fitPress))
 
       step("the bins are drawn where the grid puts them", noop, proc (f: FrameInfo): bool =
         result = wait > 4 and f.markOf("map.fold legend").size.x > 0
@@ -785,14 +804,13 @@ proc main*() =
         result = f.mapWindow.foldStatus == fmReady and not r.isNil and r.maxCells == 4
         if result:
           for l in r.levels: doAssert l.factor == 0 or (l.cols <= 4 and l.rows <= 4))
+      steps.add zoomBeforeFit()
       var fitSmall = Press()
       steps.add Step(name: "fitted", act: proc (f: FrameInfo) =
         let p = f.markOf("map.fit")
         fitSmall = Press(at: p.centre)
         f.moveMouse(fitSmall.at), done: proc (f: FrameInfo): bool =
-        let live = f.markOf("map.fit")
-        if fitSmall.phase == aim and live.size.x > 0: fitSmall.at = live.centre
-        result = f.pressRelease(live, fitSmall) and f.mapWindow.foldBlocksDrawn > 0
+        result = f.fitSeen(fitSmall)
         if result:
           doAssert "graphics card" in f.mapWindow.foldResult[].totalsText("m")
           if shots.len > 0:
