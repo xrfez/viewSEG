@@ -48,6 +48,8 @@ type
     dkExportLayout = "Export layout",          ## a NIF file to write (a save dialog)
     dkImportLayout = "Import layout",          ## a NIF file to read
     dkExportLog = "Export messages"            ## a text file to write (a save dialog)
+    dkImportEdits = "Import trace edits"       ## a CSV or NIF list to read
+    dkExportEdits = "Export trace edits"       ## a CSV or NIF list to write
     dkJoinFiles = "Add survey files"           ## survey files to import: SPS, SEG P1, CSV tables
     dkOpenProject = "Open project"             ## a project's folder
     dkProjectPlace = "Place of the project"    ## the folder a new project is made in
@@ -83,6 +85,8 @@ func pickerName*(kind: DialogKind): string =
   of dkExportLayout: "exportLayout"
   of dkImportLayout: "importLayout"
   of dkExportLog: "exportMessages"
+  of dkImportEdits: "importEdits"
+  of dkExportEdits: "exportEdits"
   of dkJoinFiles: "joinFiles"
   of dkOpenProject: "openProject"
   of dkProjectPlace: "projectPlace"
@@ -114,7 +118,7 @@ func isFolderDialog*(kind: DialogKind): bool =
 
 func isSaveDialog*(kind: DialogKind): bool =
   ## Whether the dialog names a file to write.
-  kind in {dkExportSettings, dkExportLayout, dkExportLog, dkExportMissing,
+  kind in {dkExportSettings, dkExportLayout, dkExportLog, dkExportEdits, dkExportMissing,
     dkExportQuality, dkExportVibFolder, dkExportShotSps, dkOutputLog}
 
 type
@@ -326,6 +330,12 @@ let joinFilters = [
   SDL_DialogFileFilter(name: "Tables of stations (*.csv, *.txt)", pattern: "csv;txt;tsv"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
 
+let editsFilters = [
+  SDL_DialogFileFilter(name: "Trace edits (*.csv, *.nif)", pattern: "csv;nif"),
+  SDL_DialogFileFilter(name: "CSV table (*.csv)", pattern: "csv"),
+  SDL_DialogFileFilter(name: "viewSEG trace edits (*.nif)", pattern: "nif"),
+  SDL_DialogFileFilter(name: "All files", pattern: "*")]
+
 let logFilters = [
   SDL_DialogFileFilter(name: "Text (*.log, *.txt)", pattern: "log;txt"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
@@ -399,6 +409,12 @@ proc showDialog*(kind: DialogKind; parentWindowId = 0'u32; location = "") =
   of dkExportLog, dkOutputLog:
     SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr logFilters[0],
       logFilters.len.cint, at)
+  of dkImportEdits:
+    SDL_ShowOpenFileDialog(onDialogResult, userdata, parent, addr editsFilters[0],
+      editsFilters.len.cint, at, false)
+  of dkExportEdits:
+    SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr editsFilters[0],
+      editsFilters.len.cint, at)
   of dkJoinFiles:
     SDL_ShowOpenFileDialog(onDialogResult, userdata, parent, addr joinFilters[0],
       joinFilters.len.cint, at, true)

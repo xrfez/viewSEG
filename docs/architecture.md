@@ -1930,8 +1930,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** (`ckExportEdits`:
   CSV with each trace's record and channel from its keys, read on a job; or a NIF document,
   `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
-  `importEditsWork`, one step). No menu sends either and both are refused to an agent; the
-  Project window's Apply them to this file sends `ckImportEdits` with an offer's key.
+  `importEditsWork`, one step). Edit > Export trace edits and Edit > Import trace edits
+  send those commands after the user chooses a list. Both commands require the user.
+  The Project window's Apply them to this file sends `ckImportEdits` with an offer's key.
 - **The project** (`project.md`; `core/project`, `core/projectnif`, `core/surveystore`,
   `core/projectjobs`, `ui/imgui/projectwindow`). `core/projectjobs/jobpost.nim` holds
   the posting and path helpers the project jobs share (`post`, `writeWhole`, `realPath`,

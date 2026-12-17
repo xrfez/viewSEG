@@ -10,7 +10,8 @@
 ## Import survey, Import shot log and Clear survey, the settings (with their import,
 ## export and reset), Close project); Edit undoes, redoes and clears the trace edits of the file the
 ## Seismic window shows. The undo and redo keys go to a focused text field, Trace rules
-## or editable Shot log when one takes them. Edit also opens File memory (what is remembered about
+## or editable Shot log when one takes them. Edit also imports and exports the file's trace
+## edits and opens File memory (what is remembered about
 ## files: it is about files on disk); View shows, hides and brings forward each
 ## window and holds the theme; Analysis makes new plots, compares two traces and
 ## holds the references; Tools holds the vendor maps, the messages' export and
@@ -52,6 +53,7 @@ type
     maImportLayout = "Import layout...",
     maExportLog = "Export messages...", maExportSettings = "Export settings...",
     maExportLayout = "Export layout...",
+    maImportEdits = "Import trace edits...", maExportEdits = "Export trace edits...",
     maFileMemory = "File memory...",
     maNewProject = "New project...", maOpenProject = "Open project...",
     maProject = "Project...", maCloseProject = "Close project",
@@ -188,6 +190,7 @@ const
     maImportSettings: 0,
     maImportLayout: 0,
     maExportLog: 0, maExportSettings: 0, maExportLayout: 0,
+    maImportEdits: 0, maExportEdits: 0,
     maFileMemory: 0, maNewProject: 0, maOpenProject: 0, maProject: 0, maCloseProject: 0,
     maSettings: 0, maResetSettings: 0,
     maQuit: ImGui_Mod_Ctrl.cint or ImGui_Key_Q.cint,
@@ -216,7 +219,8 @@ const
     maImportSettings: IconSliders,
     maImportLayout: IconLayout,
     maExportLog: IconExport, maExportSettings: IconSliders,
-    maExportLayout: IconLayout, maFileMemory: IconMemory,
+    maExportLayout: IconLayout, maImportEdits: IconWriting, maExportEdits: IconWriting,
+    maFileMemory: IconMemory,
     maNewProject: IconProject, maOpenProject: IconProject, maProject: IconProject,
     maCloseProject: IconClose, maSettings: IconSettings,
     maResetSettings: IconReset, maQuit: IconQuit, maUndo: IconUndo, maRedo: IconRedo,
@@ -527,6 +531,13 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
   tip("Select every trace the Seismic window shows (as its Seismic / Aux switches and the " &
     "hidden killed traces leave them)")
   igSeparator()
+  let ready = input.editsWait.len == 0
+  item(maImportEdits, res, ready)
+  tip(if ready: "Apply trace edits from a CSV or NIF list to the file shown. Edit > Undo takes " &
+      "the import back in one step." else: input.editsWait)
+  item(maExportEdits, res, ready)
+  tip(if ready: "Write the file's trace edits as a CSV table or a NIF document. " &
+      "Edit > Import trace edits opens either format." else: input.editsWait)
   if igMenuItem_Bool(label(maClearEdits).cstring, nil, false,
       input.edited and input.editsWait.len == 0):
     res.actions.incl maClearEdits

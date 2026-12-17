@@ -2147,6 +2147,33 @@ a large record, the same, from the samples already read). Otherwise only the vie
 tiles are made again. A kill, or a restore, also has
 the record's level taken again, so that the gain leaves the killed trace out.
 
+#### Handing a list over
+
+**Edit > Export trace edits...** writes the file edits kept for the file shown in Seismic.
+Choose `.csv` for a spreadsheet or `.nif` for a list with the file's identity. Messages
+counts any session-only edits left out of the export. Open an individual source file
+to export its edits when working in a receiver gather. Project trace rules stay in the
+project's database.
+
+The CSV columns start with `trace,record,channel,edit,file`. Trace numbers start at 1.
+The record and channel come from each trace's headers, and `all` means reverse all
+traces. An own filter uses a `filtered` row with filter columns. A `shifted` row gives
+the time shift in `ms`. Auxiliary rows use the one-based auxiliary position in `trace`,
+with `auxMarked` and its shift in `ms`, or `auxUnmarked` for an explicit unmark.
+
+**Edit > Import trace edits...** applies either format to the file shown in one step.
+**Edit > Undo** takes it back. A CSV needs a `trace` column near the top. Without an
+`edit` column, it kills the listed traces. Quoted cells, a UTF-8 byte order mark, tabs,
+and semicolon separators are accepted. Messages reports traces beyond the end of the
+file. Reading and writing run in the background. The transfer commands are available once the file's
+edits have been checked.
+
+Messages warns when the CSV's `file` column names another file or when the NIF's
+identity differs from the checked file. The import still applies the edits by trace
+number or auxiliary position. If the records database cannot open, Messages says the
+edits are kept for this session only. In that state, the CSV name check still works
+and a NIF import proceeds without a file identity warning.
+
 ## Spectra
 
 **FFT windows.** New plot > FFT (the plot's menu, or `F` over a trace) opens the

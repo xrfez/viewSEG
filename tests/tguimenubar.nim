@@ -16,13 +16,16 @@
 ## left out of the bar's names, "File shows @[..., "Quit", "Reports"]"; with the
 ## Missing traces window left out of View, "View shows @[..., "window.aux",
 ## "window.missing", "window.quality", "window.vibfolder", "window.join", ...]". With
-## the trace edits' import and export items still in Edit, "Edit shows @["Undo", "Redo", "Select
-## all traces", "Import trace edits...", ...]".
+## the trace edit transfer items missing, "Edit shows" listed neither import nor export.
+## Always appending .csv failed with "an explicit NIF extension gained .csv".
+## Without a save picker the suggested file name was missing. Without the no-file
+## check, Export hit an invalid session index. Sending Import to the export
+## picker left the listed kill unapplied.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[monotimes, options, os, strutils]
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[edits, geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -53,6 +56,7 @@ const
       "Clear survey", "Clear job counts...", "Close project", "Settings...",
       "Import settings...", "Export settings...", "Reset the settings"]),
     ("Edit", @["Undo", "Redo", "Select all traces",
+      "Import trace edits...", "Export trace edits...",
       "Clear all edits for this file", "File memory..."]),
     ("View", @["window.plot", "window.files", "window.records", "window.map", "window.headers",
       "window.jobs", "window.Messages", "window.spectrum", "window.aux", "window.missing",
@@ -83,6 +87,11 @@ proc main*() =
   withFixtures fx:
     let path = fx.surveySegy()
     let config = fx.dir / "config"
+    let imported = fx.dir / "import.csv"
+    let exported = fx.dir / "export"
+    let exportedNif = fx.dir / "export.nif"
+    var exports = 0
+    writeFile(imported, "trace,edit\n2,kill\n")
     createDir(config)
     let opts = RunOptions(openPaths: @[path], windowSize: (1400, 900),
       theme: forceDark, persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
@@ -115,6 +124,19 @@ proc main*() =
         f.shown.len == 0)
     for (menu, items) in Items:
       menuSteps(menu, items)
+    proc transfer(title: string; done: proc (f: FrameInfo): bool) =
+      let mark = "menu." & title
+      step(title & " is ready", proc (f: FrameInfo) =
+        f.click(f.markOf("menu.Edit").centre), proc (f: FrameInfo): bool =
+        f.core.checkingWords(path).len == 0 and mark in f.markNames("menu."))
+      step(title & " runs", proc (f: FrameInfo) = f.click(f.markOf(mark).centre), done)
+    transfer("Import trace edits...", proc (f: FrameInfo): bool =
+      f.core.editsOf(f.core.findPanel(MainPanel)).has(teKilled, 1))
+    transfer("Export trace edits...", proc (f: FrameInfo): bool =
+      fileExists(exported & ".csv"))
+    transfer("Export trace edits...", proc (f: FrameInfo): bool =
+      doAssert not fileExists(exportedNif & ".csv"), "an explicit NIF extension gained .csv"
+      fileExists(exportedNif))
     const IdleItem = "Draw less often when idle"
     step("idle item", proc (f: FrameInfo) =
       doAssert f.core.settings.idleDraw, "idle drawing starts off"
@@ -123,6 +145,13 @@ proc main*() =
     step("idle clicked", proc (f: FrameInfo) =
       f.click(f.markOf("menu." & IdleItem).centre), proc (f: FrameInfo): bool =
       result = not f.core.settings.idleDraw and f.shown.len == 0)
+    step("the file closes", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClose, file: f.core.sessions[0].id)), proc (f: FrameInfo): bool =
+      f.core.shownFile(f.core.findPanel(MainPanel)) < 0)
+    transfer("Export trace edits...", proc (f: FrameInfo): bool =
+      result = false
+      for entry in f.core.log:
+        if entry.text == "No file is shown in Seismic.": return true)
 
     var at = 0
     var started = false
@@ -145,11 +174,25 @@ proc main*() =
             $f.core.settings.idleDraw
           f.stop()
     var o = opts
+    o.dialogs = proc (kind: DialogKind; location: string): seq[string] =
+      case kind
+      of dkImportEdits:
+        doAssert location == path.parentDir & DirSep, "the import picker did not start by the file"
+        result = @[imported]
+      of dkExportEdits:
+        inc exports
+        let suggested = path.parentDir / (path.splitFile.name & "-edits.csv")
+        doAssert location == suggested, "the export picker did not suggest " & suggested
+        result = @[if exports == 1: exported else: exportedNif]
+      else: doAssert false, "unexpected file dialog: " & $kind
     o.onFrame = onFrame
     let code = run(o)
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    doAssert exports == 2, "a picker opened with no file shown"
+    doAssert ",killed," & path.extractFilename in readFile(exported & ".csv")
+    doAssert "(killed \"2\")" in readFile(exportedNif)
     let saved = readFile(config / SettingsFileName)
     doAssert "(idleDraw false" in saved, saved
 

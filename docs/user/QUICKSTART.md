@@ -2988,14 +2988,19 @@ keyboard. Deleting `layout.nif` in the folder of the project viewSEG opens at th
 default project's is `default/layout.nif` in the settings folder) also works, with viewSEG
 closed.
 
-**Your kills, polarity reversals and per-trace filters are remembered with each file**, by what the file
-holds, not by its name: rename or move a file, open it again (in this run or the next),
-and its edits are back, as Messages says. A copy with one byte changed is another file
-and gets none. They are kept in `files/` in the settings folder, one small file per data
-file; the data file itself is never changed. What you undo and redo is for this run
+**Your kills, polarity reversals and per-trace filters are remembered with each file**
+by its content. Rename or move a file and open it again to see its edits. Messages
+says when it brings them back. The records database keeps the edits and the seismic
+file opens read-only. What you undo and redo is for this run
 only: the next run starts with the edits as you left them, and nothing to undo. Edits an
 AI agent makes through agent control are remembered like yours at agent level keep or write
 (Edit > Undo takes them back); at change they are for this session only.
+
+Use **Edit > Export trace edits...** to save the shown file's edits as CSV or NIF.
+**Edit > Import trace edits...** applies a list to the shown file in one undo step.
+Wait for the file's edits to finish being checked before transferring a list. Messages
+warns if a CSV names a different file. See [Handing a list over](../plot-window.md#handing-a-list-over)
+for file identity checks and the CSV columns.
 
 **Edit > File memory...** lists what is remembered: each file's name when you last saw
 it, when you last opened it, what is kept, its size, the entry's size, and whether the

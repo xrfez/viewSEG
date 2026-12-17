@@ -10,6 +10,7 @@
 ##
 ## Seen to fail: with the shortcut loop of `drawMainMenu` not skipping the edit keys while the
 ## file waits, "a command that was ignored was sent: 2".
+## With either trace edits menu item enabled during the check, "a trace edits picker opened".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -60,6 +61,7 @@ proc main*() =
     var since = getMonoTime()
     var under = -1
     var tipFrames = 0
+    var picked: seq[DialogKind]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
     proc noop(f: FrameInfo) = discard
@@ -108,7 +110,8 @@ proc main*() =
         if result and shots.len > 0 and item == "menu.Undo":
           doAssert f.savePng(shots / "editwait-menu.png"))
       step(item & " is clicked", proc (f: FrameInfo) = f.click(f.markOf(item).centre), closeMenus)
-    for item in ["menu.Undo", "menu.Redo", "menu.Clear all edits for this file"]:
+    for item in ["menu.Undo", "menu.Redo", "menu.Import trace edits...",
+        "menu.Export trace edits...", "menu.Clear all edits for this file"]:
       editItem(item)
     step("the plot menu opens", noop, proc (f: FrameInfo): bool =
       if not openPlotMenu(f): return false
@@ -164,9 +167,13 @@ proc main*() =
           failed = steps[at].name & " did not happen"
           for e in f.core.log: echo "  log: ", e.text
           f.stop()
+    o.dialogs = proc (kind: DialogKind; location: string): seq[string] =
+      picked.add(kind)
+      result = @[]
     holdStep(Phase)
     let code = run(o)
     releaseStep(Phase)
+    doAssert picked.len == 0, "a trace edits picker opened while the file was checked: " & $picked
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name

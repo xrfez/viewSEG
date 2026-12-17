@@ -129,6 +129,12 @@ proc onShellEvent*(ui: var Ui; ev: ShellEvent) =
     of dkExportLog:
       let path = if ev.paths[0].splitFile.ext.len == 0: ev.paths[0] & ".log" else: ev.paths[0]
       ui.core.apply Command(kind: ckExportLog, docPath: path)
+    of dkImportEdits:
+      ui.core.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: ev.paths[0])
+    of dkExportEdits:
+      let chosen = ev.paths[0]
+      let path = if chosen.splitFile.ext.len == 0: chosen & ".csv" else: chosen
+      ui.core.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: path)
     of dkJoinFiles:
       ui.join.addFiles(ev.paths)
     of dkExportMissing:
@@ -214,6 +220,17 @@ proc openReopen*(ui: var Ui) =
     let s = ui.core.sessions[i]
     ui.reopen.open(s.path, ui.core.openChoiceOf(s.path), s.facts.opened, s.signature.kind)
 
+proc askTraceEdits(ui: var Ui; action: MenuAction) =
+  let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
+  if i < 0:
+    ui.say("No file is shown in Seismic.", mlWarning)
+  else:
+    let path = ui.core.sessions[i].path
+    if action == maImportEdits:
+      ui.ask(dkImportEdits, path.parentDir & DirSep)
+    else:
+      ui.ask(dkExportEdits, path.parentDir / (path.splitFile.name & "-edits.csv"))
+
 proc onActions*(ui: var Ui; actions: set[MenuAction]) =
   ## Carries out the menu actions chosen this frame, in order: a dialog asked for, a window
   ## opened or brought forward, a command applied, a quit requested.
@@ -246,6 +263,7 @@ proc onActions*(ui: var Ui; actions: set[MenuAction]) =
     of maUndo: ui.core.apply Command(kind: ckUndoEdit, panel: MainPanel)
     of maRedo: ui.core.apply Command(kind: ckRedoEdit, panel: MainPanel)
     of maSelectAll: ui.core.apply Command(kind: ckSelect, all: true, mode: smReplace)
+    of maImportEdits, maExportEdits: ui.askTraceEdits(a)
     of maClearEdits: ui.core.apply Command(kind: ckClearEdits, panel: MainPanel)
     of maFileMemory:
       if ui.memory.shown: ui.memory.shown = false else: ui.memory.open()
