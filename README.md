@@ -94,6 +94,9 @@ project folder, so it can travel with the job, and Import loads it on another co
 [projects](docs/project.md) for locating moved data folders across Linux and Windows, how updates
 reuse survey files' reading options and how to maintain the database.
 
+**Personal settings.** [Files and Map choices](docs/user/QUICKSTART.md#what-viewseg-remembers)
+override site defaults even when you turn an option off or clear a value.
+
 **Work across screens.** Panels dragged out of the main window get system
 frames on Windows and X11. When a monitor disconnects, viewSEG brings stranded panels
 back to the main window's screen. See [window frames](docs/windows.md).

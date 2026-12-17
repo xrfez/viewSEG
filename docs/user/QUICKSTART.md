@@ -3010,8 +3010,13 @@ is damaged, viewSEG says so in the Messages window, moves it aside as
 `settings.nif.<date-time>.bak` and starts from the defaults; a setting it cannot use (a
 typing mistake, say) keeps its default, with the line it is on, and a copy of the file as
 it was is kept the same way. If the file can neither be read nor moved aside, viewSEG
-leaves it as it is and saves no settings in that run, saying so. A release folder may carry a `config/settings.nif` of site
-defaults: settings a user has not set come from it.
+leaves it as it is and saves no settings in that run, saying so.
+
+A release folder may carry site defaults in `config/settings.nif`. At startup, viewSEG
+reads those first, then your own settings. A missing setting keeps its site value.
+Your saved Files and Map choices override it even when you turn an option off or clear
+a box. For example, clear the fold bin sizes to use the natural bins again. That choice
+survives a restart even if the site specifies bin sizes.
 
 ## Database backup and import
 

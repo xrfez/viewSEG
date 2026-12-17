@@ -31,10 +31,14 @@
 ## "unusable noise value: inf". With the age limit's bounds left out of the reader, "an
 ## age limit of -1 days was read"; with its clamp left out of `cleaned`, "a change of the
 ## age limit was not brought into the range".
+## Omitting cleared Files and Map choices brought the site's values back after shutdown.
+## The old bin minimum also rejected small positive sizes accepted by the map.
+## Refusing empty offsets, zero sectors or zero tolerance made a saved file report problems.
+## Dropping the lower bounds accepted negative bins, one sector or too small a tolerance.
 ##
 ## Runs alone: it bounds the time taking in an import holds a frame (25 ms).
 
-import std/[math, monotimes, os, random, sequtils, strutils, times]
+import std/[assertions, math, monotimes, os, random, sequtils, strutils, times]
 import viewSEG/core/[foldsplit, geometry, itempool, nif, outputrevision, state]
 import utils/[fixtures, owntime, waiting]
 
@@ -243,6 +247,21 @@ proc main*() =
       "(colourComponent 4)))", "settings.nif", Settings(), problems)
     doAssert s.map.colourBy == cbOff and s.map.colourSide == 0 and s.map.colourComponent == -1 and
       problems.len == 3, $s.map.colourSide & " " & $s.map.colourComponent & " " & $problems
+
+  block foldBounds:
+    let base = Settings(map: MapOptions(foldAlong: 25, foldAcross: 50, foldSectors: 8,
+      positionTolerance: 10, foldOffsets: "0, 100"))
+    var problems: seq[string] = @[]
+    let bad = readSettings("""
+      (settings (version 1) (map (foldAlong -1) (foldAcross -1) (foldSectors 1)
+        (positionTolerance 0.01) (foldOffsets false) (foldOffsets "" "extra")))
+      """, "settings.nif", base, problems)
+    doAssert bad.map == base.map and problems.len == 6, "invalid fold or tolerance accepted"
+    doAssert "or 0" in problems[2], problems[2]
+    doAssert "or 0" in problems[3], problems[3]
+    let small = Settings(map: MapOptions(foldAlong: 1e-7, foldAcross: 2e-7))
+    let (back, errors) = roundTrip(small)
+    doAssert errors.len == 0 and back.map == small.map, $errors
 
   block foldRestriction:
     # The fold layers' restriction: edges that do not ascend, a class or sector count out of
@@ -699,6 +718,33 @@ proc main*() =
     doAssert broken.settings.theme == "" and broken.settings.readout == @[rfAmplitude]
     doAssert "site's default settings could not be read" in broken.notes[0].text
     doAssert fileExists(site), "a site file is never moved"
+
+  block clearedOverSite:
+    let dir = tmp / "cleared"
+    createDir(dir)
+    let site = dir / "site.nif"
+    let user = dir / SettingsFileName
+    let defaults = Settings(files: FilesView(subfolders: true, listSignatureFiles: false),
+      map: MapOptions(foldLayer: true, foldActual: true, foldDifference: true, foldStored: true,
+        colourBy: cbRms, colourSide: 1, colourComponent: 2, foldAlong: 25, foldAcross: 50,
+        foldOffsets: "0, 100, 200, 300", foldOffsetClass: 3, foldSectors: 8, foldSector: 2,
+        positionTolerance: 10))
+    writeFile(site, settingsDocument(defaults))
+    let first = loadSettings(user, site)
+    doAssert first.notes.len == 0, $first.notes
+    doAssert first.settings.files == defaults.files and first.settings.map == defaults.map
+    var st = initAppState()
+    st.keepSettingsIn(dir, first)
+    st.apply Command(kind: ckSubfolders, subfolders: false)
+    var s = st.settings
+    s.files.listSignatureFiles = true
+    s.map = MapOptions()
+    st.apply Command(kind: ckSettings, settings: s)
+    st.shutdown()
+    let next = loadSettings(user, site)
+    doAssert next.notes.len == 0, $next.notes
+    doAssert next.settings.files == FilesView(), $next.settings.files
+    doAssert next.settings.map == MapOptions(), $next.settings.map
 
   block debounce:
     let dir = tmp / "app2"

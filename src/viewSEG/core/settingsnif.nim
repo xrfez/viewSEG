@@ -36,7 +36,7 @@
 ##  (messages (autoScroll true) (hide info))
 ##  (cursorLine false)
 ##  (idleDraw true)
-##  (files (followLatest false) (prepareNext true) (listSignatureFiles false))
+##  (files (followLatest false) (subfolders false) (prepareNext true) (listSignatureFiles false))
 ##  (map (info popup) (lengths survey) (hide recorded) (templateBox false) (folderShots true)
 ##   (foldLayer true) (foldAlong 25.0) (foldAcross 25.0) (foldOffsets "0, 1000, 2000")
 ##   (foldOffsetClass 2) (foldSectors 8) (foldSector 3)
@@ -395,8 +395,8 @@ proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
   w.close()
 
 proc settingsDocument*(s: Settings): string =
-  ## `s` as a NIF document, every setting written (a calibration or a
-  ## float that is not finite is not: `cleaned` drops them first).
+  ## Writes `s` as a NIF document. Files and Map choices are written even
+  ## when cleared so they override site defaults on the next start.
   var w = initNifWriter()
   w.open("settings")
   w.value("version", SettingsVersion)
@@ -492,9 +492,9 @@ proc settingsDocument*(s: Settings): string =
   w.value("idleDraw", s.idleDraw)
   w.open("files")
   w.value("followLatest", s.files.followLatest)
-  if s.files.subfolders: w.value("subfolders", true)
+  w.value("subfolders", s.files.subfolders)
   w.value("prepareNext", s.files.prepareNext)
-  if not s.files.listSignatureFiles: w.value("listSignatureFiles", false)
+  w.value("listSignatureFiles", s.files.listSignatureFiles)
   w.close()
   w.open("map")
   w.choice("info", MapInfoNames[s.map.info])
@@ -504,23 +504,23 @@ proc settingsDocument*(s: Settings): string =
   w.close()
   w.value("templateBox", s.map.templateBox)
   w.value("folderShots", s.map.folderShots)
-  if s.map.foldLayer: w.value("foldLayer", true)
-  if s.map.foldActual: w.value("foldActual", true)
-  if s.map.foldDifference: w.value("foldDifference", true)
-  if s.map.foldStored: w.value("foldStored", true)
-  if s.map.colourBy != cbOff: w.choice("colourBy", ColourByNames[s.map.colourBy])
-  if s.map.colourSide != 0: w.value("colourSide", s.map.colourSide)
-  if s.map.colourComponent >= 0: w.value("colourComponent", s.map.colourComponent)
-  if s.map.foldAlong > 0: w.value("foldAlong", s.map.foldAlong)
-  if s.map.foldAcross > 0: w.value("foldAcross", s.map.foldAcross)
-  if s.map.foldOffsets.len > 0: w.value("foldOffsets", s.map.foldOffsets)
-  if s.map.foldOffsetClass > 0: w.value("foldOffsetClass", s.map.foldOffsetClass)
-  if s.map.foldSectors > 0: w.value("foldSectors", s.map.foldSectors)
-  if s.map.foldSector > 0: w.value("foldSector", s.map.foldSector)
+  w.value("foldLayer", s.map.foldLayer)
+  w.value("foldActual", s.map.foldActual)
+  w.value("foldDifference", s.map.foldDifference)
+  w.value("foldStored", s.map.foldStored)
+  w.choice("colourBy", ColourByNames[s.map.colourBy])
+  w.value("colourSide", s.map.colourSide)
+  w.value("colourComponent", s.map.colourComponent)
+  w.value("foldAlong", s.map.foldAlong)
+  w.value("foldAcross", s.map.foldAcross)
+  w.value("foldOffsets", s.map.foldOffsets)
+  w.value("foldOffsetClass", s.map.foldOffsetClass)
+  w.value("foldSectors", s.map.foldSectors)
+  w.value("foldSector", s.map.foldSector)
   w.open("filters")
   for f in s.map.filters: w.ident MapFilterNames[f]
   w.close()
-  if s.map.positionTolerance > 0: w.value("positionTolerance", s.map.positionTolerance)
+  w.value("positionTolerance", s.map.positionTolerance)
   w.open("template")
   w.choice("shape", TemplateShapeNames[s.map.spreadTemplate.shape])
   w.value("lines", s.map.spreadTemplate.lines)
@@ -615,25 +615,28 @@ proc single(r: var Reading; n: NifNode; needs: string): bool =
     r.problem(n, "(" & n.tag & ") needs " & needs & ", not " & $n.kids.len &
       " values; that setting keeps its value.")
 
-proc number(r: var Reading; n: NifNode; lo, hi: float64; x: var float64; loOpen = false) =
-  ## `(tag v)`: stores a number between the bounds, excluding `lo` when `loOpen`.
-  let needs = if loOpen: "a number above " & $lo & " and at most " & $hi
+proc number(r: var Reading; n: NifNode; lo, hi: float64; x: var float64;
+    loOpen = false; allowZero = false) =
+  var needs = if loOpen: "a number above " & $lo & " and at most " & $hi
     else: "a number from " & $lo & " to " & $hi
+  if allowZero: needs.add " or 0"
   if r.single(n, needs):
     let v = n.kids[0]
     let f = case v.kind
       of nkFloat: v.floatVal
       of nkInt: float64(v.intVal)
       else: NaN
-    if (if loOpen: f > lo else: f >= lo) and f <= hi: x = f
+    let above = if loOpen: f > lo else: f >= lo
+    if (allowZero and f == 0) or (above and f <= hi): x = f
     else: r.unusable(v, n.tag, needs)
 
-proc integer(r: var Reading; n: NifNode; lo, hi: int; x: var int) =
-  ## `(tag v)`: `x` = v when it is an integer in `lo .. hi`.
-  let needs = "a whole number from " & $lo & " to " & $hi
+proc integer(r: var Reading; n: NifNode; lo, hi: int; x: var int; allowZero = false) =
+  var needs = "a whole number from " & $lo & " to " & $hi
+  if allowZero: needs.add " or 0"
   if r.single(n, needs):
     let v = n.kids[0]
-    if v.kind == nkInt and v.intVal >= lo and v.intVal <= hi: x = int(v.intVal)
+    if v.kind == nkInt and ((allowZero and v.intVal == 0) or v.intVal in lo..hi):
+      x = int(v.intVal)
     else: r.unusable(v, n.tag, needs)
 
 proc flag(r: var Reading; n: NifNode; x: var bool) =
@@ -1154,8 +1157,8 @@ proc readDisplayPresets*(n: NifNode; name: string; problems: var seq[string]):
 
 proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
-  ## The settings document `doc` (`parseNif`) taken over `base`: each
-  ## setting it holds replaces `base`'s, the others keep theirs. What could
+  ## Applies `doc` from `parseNif` over `base`. Missing settings keep their
+  ## values. Explicit clears such as empty fold offsets replace them. What could
   ## not be used is added to `problems`, one line each (past the first
   ## `WordedProblems`, an empty line each). Raises `NifError` when `doc` is
   ## not a settings document at all.
@@ -1252,23 +1255,28 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
           elif k.isTree("colourBy"): r.choice(k, ColourByNames, result.map.colourBy)
           elif k.isTree("colourSide"): r.integer(k, 0, 1, result.map.colourSide)
           elif k.isTree("colourComponent"): r.integer(k, -1, 3, result.map.colourComponent)
-          elif k.isTree("foldAlong"): r.number(k, 1e-6, 1e12, result.map.foldAlong)
-          elif k.isTree("foldAcross"): r.number(k, 1e-6, 1e12, result.map.foldAcross)
+          elif k.isTree("foldAlong"): r.number(k, 0, 1e12, result.map.foldAlong)
+          elif k.isTree("foldAcross"): r.number(k, 0, 1e12, result.map.foldAcross)
           elif k.isTree("foldOffsets"):
-            var text = ""
-            r.text(k, text)
-            let edges = parseEdges(text)
-            if edges.error.len == 0 and edges.edges.len >= 2:
-              result.map.foldOffsets = edgesText(edges.edges)
-            elif text.len > 0:
-              r.problem(k, "(foldOffsets) needs ascending offsets such as \"0, 1000, 2000\"; " &
-                "that setting keeps its value.")
+            if k.kids.len == 1 and k.kids[0] == NifNode(kind: nkString, text: ""):
+              result.map.foldOffsets = ""
+            else:
+              var text = ""
+              r.text(k, text)
+              let edges = parseEdges(text)
+              if edges.error.len == 0 and edges.edges.len >= 2:
+                result.map.foldOffsets = edgesText(edges.edges)
+              elif text.len > 0:
+                r.problem(k, "(foldOffsets) needs ascending offsets such as \"0, 1000, 2000\"; " &
+                  "that setting keeps its value.")
           elif k.isTree("foldOffsetClass"):
             r.integer(k, 0, MaxClasses, result.map.foldOffsetClass)
-          elif k.isTree("foldSectors"): r.integer(k, MinSectors, MaxSectors, result.map.foldSectors)
+          elif k.isTree("foldSectors"):
+            r.integer(k, MinSectors, MaxSectors, result.map.foldSectors, allowZero = true)
           elif k.isTree("foldSector"): r.integer(k, 0, MaxSectors, result.map.foldSector)
           elif k.isTree("positionTolerance"):
-            r.number(k, MinPositionTolerance, MaxPositionTolerance, result.map.positionTolerance)
+            r.number(k, MinPositionTolerance, MaxPositionTolerance, result.map.positionTolerance,
+              allowZero = true)
           elif k.isTree("filters"):
             var on: set[MapFilter]
             for v in k.kids:
