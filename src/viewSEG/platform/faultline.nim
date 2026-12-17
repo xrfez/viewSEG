@@ -46,11 +46,17 @@
 ## heap's or the loader's lock, or have almost no stack left. So the line is
 ## formatted into a fixed buffer of this module (no allocation, no Nim string,
 ## no frame bookkeeping, no check that could raise), the handle, the image base
-## and the main thread's id are taken at start, and the only calls are
-## `GetCurrentThreadId`, `GetCurrentThreadStackLimits` (looked up at start),
-## one `WriteFile` and the C runtime's pointer to the signal's exception: none
-## of them takes either lock or loads a library (the dump's own calls are made on
-## the dump's thread). The
+## and the main thread's id are taken at start. The calls the faulting thread
+## makes in `report`, in order, are `GetCurrentThreadId`,
+## `GetCurrentThreadStackLimits` (looked up at start; only for an access
+## violation in the thread's stack reserve) and one `WriteFile` for the line;
+## then `GetCurrentThreadId`, `SetEvent` and `WaitForSingleObject` in
+## `dumpFault` (only `WaitForSingleObject` in `awaitDump`); then a second
+## `WriteFile` for a dump not written and, when its wait ran out,
+## `GetCurrentProcess` and `TerminateProcess`. `onSignal` calls the C runtime's
+## pointer to the
+## signal's exception before `report`. None of them takes either lock or loads
+## a library; the dump itself is written on the dumper thread. The
 ## note is three words that only the main thread writes and reads. The first
 ## fault claims the buffer; a second one, on another thread or inside the
 ## first's writing, writes nothing and is handed on at once, so lines never
