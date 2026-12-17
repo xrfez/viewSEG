@@ -189,7 +189,8 @@ proc historyKeys() =
       f.apply Command(kind: ckUndoEdit, panel: MainPanel)
     step("both file directions and rule redo are available", seedFileHistory,
       proc (f: FrameInfo): bool =
-      f.fileHistory.undoText.len > 0 and f.fileHistory.redoText.len > 0 and f.core.rulesRedoable == 1)
+      f.fileHistory.undoText.len > 0 and f.fileHistory.redoText.len > 0 and
+        f.core.rulesRedoable == 1)
     ruleKey("Ctrl+Y with both histories", skY, {smCtrl}, 1, 1)
     ruleKey("Ctrl+Y with empty rule redo", skY, {smCtrl}, 0, 1)
     ruleKey("Ctrl+Shift+Z with empty rule redo", skZ, {smCtrl, smShift}, 0, 1)

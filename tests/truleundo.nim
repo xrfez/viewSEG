@@ -16,6 +16,8 @@
 ## Without counting kept rules only when the store is writable, a read-only group's words said
 ## "to keep". Without the description on the rule step, "Undo names the agent's change" failed
 ## ("remove 3 rules" stayed after the agent edit).
+## With the tick count passed to groupSaid, Set on with two of three already on
+## failed with "Set on counted the ticks instead of the changed rule".
 
 import std/[assertions, importutils, json, os, strutils, tables]
 from parseSEG/model/traceindex import stationKey
@@ -383,6 +385,17 @@ proc groups(root: string) =
   state.rulesAction(traRedo)
   doAssert state.traceRules.len == 0 and state.project.doc.traceRules.len == 0
   doAssert state.listsWritten()
+
+  state.apply ruleCmd(10)
+  state.apply ruleCmd(11)
+  state.apply ruleCmd(12, on = false)
+  doAssert state.listsWritten()
+  let rules = state.traceRules
+  doAssert rules.len == 3 and rules[0].on and rules[1].on and not rules[2].on
+  let selected = @[rules[0].ruleKey, rules[1].ruleKey, rules[2].ruleKey]
+  state.rulesAction(traSetOn, selected)
+  doAssert state.traceRules[2].on and state.rulesUndoWords == "set 1 rule on",
+    "Set on counted the ticks instead of the changed rule: " & state.rulesUndoWords
 
 proc windowOnly() =
   var state = initAppState()

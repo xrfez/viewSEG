@@ -212,7 +212,7 @@ proc drawTools(ui: var RulesUi; st: AppState; marks: var Marks; commands: var se
   ui.drawHistoryButton(marks, commands, traRedo, redos, "redo", redoSaid, redoShown, redoFull)
 
 proc historyKeys(ui: RulesUi; st: AppState; commands: var seq[Command]) =
-  if ui.focused and not igGetIO_Nil().WantTextInput:
+  if ui.focused:
     const undo = ImGui_Mod_Ctrl.cint or ImGui_Key_Z.cint
     const redo = undo or ImGui_Mod_Shift.cint
     const redoAlternate = ImGui_Mod_Ctrl.cint or ImGui_Key_Y.cint
