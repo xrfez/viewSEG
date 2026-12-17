@@ -183,7 +183,7 @@ const
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 61), ("takeMade", 66), ("takeRecords", 87),
     ("takeOpened", 174), ("leaveProject", 60),
-    ("underlayCommand", 99), ("takeUnderlay", 64), ("followRecordQc", 86),
+    ("underlayCommand", 99), ("takeUnderlay", 64), ("followRecordQc", 84),
     ("onFinished", 186),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),

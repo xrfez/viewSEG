@@ -1399,9 +1399,10 @@ from a time on.
     the position in force, by any distance; the item ends with the distance, for example
     "41.8 m from the survey's position". The read uses the open file's headers, including
     the held copy of a multiplexed SEG-D file, and needs no index cache. Renaming, replacing
-    or removing the original path after opening leaves the held headers available. When the
-    two positions agree, the header gives no position, or the header cannot be read, the item
-    is dim and its tooltip says why.
+    or removing the original path after opening leaves the held headers available. Reopen the
+    file to use a new vendor map layout for these positions. The item is dim when the two
+    positions agree, the header gives no position, or the header cannot be read. Its tooltip
+    says why.
     It is dim, with the reason in its tooltip, when the file's positions are in another unit
     than the survey's (type the position instead). An elevation of exactly 0 in the header
     counts as not given. It holds for every trace of the station: a move of the station from
@@ -1745,10 +1746,10 @@ not joined to the project's survey is compared with it by the stations its heade
 the list says so. Receiver and source positions come from the held headers, including those
 in a multiplexed SEG-D file's held copy. The check can use them without an index cache and
 after the original path is renamed, replaced or removed. A successful read is kept while the
-record is open and repeated after the vendor maps are reloaded. If a read fails, the next
-check tries again. A trace whose station the survey does not have
-is not judged: the list says how many ("12 traces' stations are not in the survey: not
-judged") and does not mark them.
+file is open. The positions use the vendor map layout selected when the file was opened.
+Reopen the file to use a new layout. If a read fails, the next check tries again. A trace
+whose station the survey does not have is not judged. The list says how many ("12 traces'
+stations are not in the survey: not judged") and leaves them unmarked.
 
 The first-break overlay's flags are filters too: **first break off the model** (the pick is
 farther from the record's model than the record's own scatter allows, or the break was found

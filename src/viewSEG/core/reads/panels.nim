@@ -447,10 +447,10 @@ func stationsOf*(state: AppState; i: int): ref SurveyGeometry =
 
 func ownHeadersAt*(state: AppState; session: SessionId; traces: Slice[int]): int =
   ## Where the own header positions of record `traces` of open file `session` are kept in
-  ## `ownHeaders`, read with the vendor maps in force; -1 when nowhere.
+  ## `ownHeaders`; -1 when nowhere.
   result = -1
   for k, e in state.ownHeaders:
-    if e.session == session and e.traces == traces and e.own.vendors == state.vendor.gen:
+    if e.session == session and e.traces == traces:
       return k
 
 func bytesOf*(own: OwnHeaders): int =

@@ -1477,13 +1477,12 @@ proc keepOwnHeaders(state: var AppState; session: SessionId; traces: Slice[int];
     read: sink OwnHeaders) =
   ## Keeps the own header positions a record job read of record `traces` of open file
   ## `session`; the oldest records go once all of them pass `MaxOwnHeaderBytes`. A read that
-  ## failed is not kept, whatever the reason (no index for the file: one may be made later), so
-  ## the next job tries again; nor is one made with vendor maps no longer in force.
+  ## failed is tried again by the next job (a drive that failed may answer later).
   if not state.sessions.anyIt(it.id == session): return # (closed meanwhile)
-  if read.rows.len != traces.len or read.vendors != state.vendor.gen: return
+  if read.rows.len != traces.len: return
   let k = state.ownHeadersAt(session, traces)
   if k >= 0: state.ownHeaders.delete(k)
-  state.ownHeaders.add (session, traces, OwnHeaders(rows: move read.rows, vendors: read.vendors))
+  state.ownHeaders.add (session, traces, OwnHeaders(rows: move read.rows))
   var total = 0
   for e in state.ownHeaders: total += bytesOf(e.own)
   while total > MaxOwnHeaderBytes and state.ownHeaders.len > 1:
@@ -4684,7 +4683,6 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   state.vendor.job = NoJob
   state.vendor.load = move m.vendorLoad
   inc state.vendor.gen
-  state.ownHeaders.setLen 0 # (read with the maps before: the record's check reads them again)
   template load: untyped = state.vendor.load
   publishVendors(load.registry, state.vendor.choice)
   state.refetchVendorLines()
@@ -5839,8 +5837,7 @@ proc followRecordQc(state: var AppState) =
   let key = (s.id, g.gather, s.keysRevision, (if rel.isNil: nil else: cast[pointer](rel)),
     domain, state.settings.join.traceMatch, placed, samples,
     ownKeyOf(state.editsAt(s.path), gatherTraces, state.rulesRevision), work.settings, work.key,
-        share, ask,
-    state.vendor.gen, state.amplitudeInEffect)
+    share, ask, state.amplitudeInEffect)
   if key == q.key: return
   if q.job != NoJob:
     discard state.jobs.cancel(q.job)
@@ -5862,8 +5859,7 @@ proc followRecordQc(state: var AppState) =
     lane: jlBackground, auto: true, reads: @[s.path]), recordQcWork(s.filePtr, s.path, s.id, s.base,
     g.gather, s.gathers[g.gather].traces, domain, (if rel.isNil: nil else: addr rel[]), against,
     state.settings.join.traceMatch, placed, samples,
-    own, reversed, shifts, work, state.inbox.poster, s.correlatedView, ask,
-    state.vendor.gen, cached,
+    own, reversed, shifts, work, state.inbox.poster, s.correlatedView, ask, cached,
     amplitude = state.amplitudeInEffect))
   if not rel.isNil: state.survey.qcHeld.add (q.job, rel)
   if not stations.isNil: state.survey.qcHeld.add (q.job, stations)

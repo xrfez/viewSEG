@@ -1,7 +1,7 @@
 ## The geometry check of the record shown, for the map's filter "header position disagrees
 ## with the survey" (`mfPositionOff`): the file's own header receiver and source positions
-## (read from the file on disk, not the keys in memory, which a join or a station move may have
-## replaced) against the positions in force: the survey's station the keys name, or the station
+## (read from the held file's own headers) against the positions in force: the survey's
+## station the keys name, or the station
 ## move that applies to that receiver. Every format. And whether a file's offsets and coordinates
 ## are lengths of one unit, for the trace table's computed columns (`geometryUnits`).
 ##
@@ -45,8 +45,7 @@ type
       ## the project's station moves: a receiver's position in force where one applies
 
   OwnHeader* = object
-    ## A trace's positions as the file on disk gives them (not the keys in memory, which a join
-    ## or a station move may have replaced): what the geometry check compares.
+    ## A trace's positions as the held file's headers give them, for the geometry check.
     rcvX*, rcvY*, srcX*, srcY*: float64
 
   OwnHeaders* = object
@@ -56,7 +55,6 @@ type
       ## the file's own positions; empty: not read (`why` says why)
     why*: string
       ## why `rows` could not be read; "" when read or not asked
-    vendors*: int ## the vendor maps' load (`AppState.vendorGen`) `rows` were read with
 
   GeometrySummary* = object
     ## What the geometry check found in the record shown.

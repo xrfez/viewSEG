@@ -73,11 +73,10 @@ type
     key*: tuple[file: SessionId; gather, keys: int; relations: pointer; domain: RelationDomain;
         traceMatch: TraceMatch; placed: Placed; samples: bool;
         own: string; noise: NoiseSettings; breaks: BreakKey; share: int;
-        geometry: GeometryAsk; vendors: int; amplitude: AmplitudeParams]
+        geometry: GeometryAsk; amplitude: AmplitudeParams]
       ## what the job, or `hits`, were made from (`noise`, `breaks` and `share` only when the
       ## noisy-trace test runs: `share` 0 finds the first breaks itself, 1 waits for the
-      ## overlay's job to end, 2 takes the overlay's result; `vendors` the vendor maps' load the
-      ## file's own headers are read with)
+      ## overlay's job to end, 2 takes the overlay's result)
     hits*: array[MapFilter, FilterHits] ## of the filters in `TraceFilters`
     record*: int64 = -1
       ## the relation record (X: a shot's; O: the first of a receiver's) the job
@@ -436,7 +435,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     against: string; traceMatch: TraceMatch; placed: Placed;
     samples: bool; own: seq[FilterEntry]; reversed: seq[int]; shifts: seq[ShiftEntry];
     noise: NoiseWork; to: Poster; view: CorrelateView = CorrelateView();
-    geometry = GeometryAsk(); vendorGen = 0; cachedOwn = OwnHeaders();
+    geometry = GeometryAsk(); cachedOwn = OwnHeaders();
     amplitude = AmplitudeParams()): JobWork {.jobMaker.} =
   ## The work of a job that reads gather `gather` (`traces`) of open file
   ## `session` (`file`, at `path`; its trace 0 is survey-wide `base`) and
@@ -459,8 +458,8 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
   ## record, and `path` (the virtual path) is not mapped. `geometry` says what the geometry
   ## filters are given (`core/geometryqc`): they are found from the keys and from the file's
   ## own header positions, only when `geometry.own`: `cachedOwn`, what an earlier job read of
-  ## them, else read from the held headers, tried again by every job until read. New rows
-  ## carry `vendorGen` for the caller's cache. Without `geometry.own` the position check does
+  ## them, else read from the held headers with the layout used at open. A failed read is
+  ## retried by the next job. Without `geometry.own` the position check does
   ## not judge. Geometry is posted first (`qcGeometryOnly`), so a record whose samples
   ## cannot be read, or whose read hangs, still has them.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -487,7 +486,6 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
         ctx.setPhase "reading the record's own header positions"
         ownHeaders.why = ownRowsOf(file, path, traces,
           proc (): bool {.gcsafe, raises: [].} = ctx.cancelled, ownHeaders.rows)
-        ownHeaders.vendors = vendorGen
         fresh = true
       var geometrySummary = checkGeometryOf(f, traces, base, geometry, ownHeaders, hits)
       var first: array[MapFilter, FilterHits]

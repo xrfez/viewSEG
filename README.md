@@ -44,8 +44,6 @@ receivers, and stations that are not where the survey says. Choose the project's
 [coordinate system](docs/user/QUICKSTART.md#the-projects-coordinate-system) to transform survey
 files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
 [underlays](docs/plot-window.md#underlays).
-[Station moves](docs/user/QUICKSTART.md#station-moves) and geometry checks read positions
-from the open file's own headers.
 
 ![The Trace quality report beside the map, with the recorded fold](docs/images/mapqc.png)
 

@@ -54,7 +54,7 @@ type
     mkTraceRead
       ## one trace's keys and header fields, read on a job (`readTraceHeaders`)
     mkOwnPosition
-      ## the receiver position one trace's own header gives, read from the file on disk
+      ## the receiver position one trace's own header gives, read from the held file's header
     mkIdentified
       ## an opened file's quick identity and what the records database holds of its stamp
       ## (`core/memoryjobs`)

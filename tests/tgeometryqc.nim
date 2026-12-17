@@ -1,6 +1,7 @@
 ## The geometry filter "header position disagrees with the survey" and the trace table's
 ## computed columns (`keys.distance`, `keys.offsetError`, the position error), in `core`,
-## without a window.
+## without a window. With the vendor reload clearing retained headers, the reload case
+## read the same held headers again.
 ##
 ## On SEG-Y files made here (24 traces of one record, the source at (1000, 5000), the receivers
 ## 100 apart east of it):
@@ -602,12 +603,13 @@ proc main*() =
       doAssert calls(foHeaders, path) == before, "the own headers read again: " &
         $(calls(foHeaders, path) - before)
       doAssert st.filterHits[mfPositionOff].state == fsDone
-      # the vendor maps loaded again: what was read with the others is read again
+      # The held file keeps its layout across a reload of the maps.
       let gen = st.vendorGen
       st.apply Command(kind: ckReloadVendors)
-      doAssert st.settle(st.vendorGen > gen and st.checked and st.recordQc.geometry.ready and
-        st.jobs.active.len == 0)
-      doAssert calls(foHeaders, path) > before, "the own headers kept over a load of the maps"
+      doAssert st.settle(st.vendorGen > gen and st.jobs.active.len == 0)
+      st.on({mfPositionOff})
+      doAssert st.settle(st.checked and st.recordQc.geometry.ready)
+      doAssert calls(foHeaders, path) == before, "the vendor reload reread held headers"
       doAssert st.filterHits[mfPositionOff].state == fsDone
       st.shutdown()
 

@@ -280,7 +280,7 @@ proc ownRowsOf*(file: ptr SeismicFile; path: string; traces: Slice[int];
   if cancelled(): raise newException(JobCancelledError, "cancelled")
   if traces.a < 0 or traces.a > file[].len or traces.b >= file[].len:
     return "the requested traces are outside the open file"
-  var keys = newSeq[TraceKeys](max(traces.a, traces.b + 1) - traces.a)
+  var keys = newSeq[TraceKeys](traces.len)
   try:
     readOwnKeys(file[], path, traces, keys)
   except CatchableError as e:
