@@ -36,6 +36,16 @@
 ## when the close finished in between. Suppressing every warning hid a writer.
 ## Retrying after a writer finished showed the panels without another request.
 ## Refusing the prepared file while a different file closed held back the main panel.
+## When the pending open kept only its last panel, a cut followed by a stable look
+## lost the main panel or the second panel's gather. Opening for a panel already
+## closed failed with an index of -1. Asking to show each return separately lost
+## the first panel's pending open. Attaching returns to an already adopted file
+## left records missing after the close. Attaching a survey's return to a recording
+## open that did not start indexed an empty list. Ignoring the panels on a fallback
+## open lost the second panel. Selecting a closed replacement panel reopened the
+## file after both panels were closed. When adoption withdrew no wait, the first
+## pending open was assigned to the wrong panel; when it cancelled ordinary opens,
+## the newer ordinary open was lost.
 
 import std/[assertions, atomics, importutils, options, os, sequtils, strutils, times]
 import parseSEG
@@ -197,6 +207,131 @@ func laidOutAt(st: AppState; panel: PanelId; file: SessionId; gather: int): bool
   result = p.laidOut and p.layout.traces > 0 and p.layers.len > 0 and
     p.layers[0].source.file == file and p.layers[0].source.gather == gather
 
+type WatchChange {.pure.} = enum
+  SinglePanel, SameGather, AlreadyStable, ClosedBeforeStable, ClosedFirst, ClosedSecond,
+  ClosedBoth, ChoseBeforeStable, AdoptedBeforeStable, AdoptedDuringOpen, ChoseFirst,
+  ChoseSecond, AskedFirstAgain, AskedSecondAgain, ReclassifiedAsSurvey
+
+proc forgetPanel(st: var AppState; panel: PanelId) =
+  # A second seismic panel has no close command. Remove its panel and reader
+  # together to exercise adoption after the panel disappears.
+  let k = st.findPanel(panel)
+  doAssert k >= 0
+  st.readers.delete(k)
+  st.tiles.delete(k)
+  st.panels.delete(k)
+
+proc checkWatchedCut(change: WatchChange) =
+  withFixtures fx:
+    let path = fx.surveySegy()
+    let other = fx.oneTraceSegy()
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    defer:
+      if change == AdoptedDuringOpen: faultyfs.releaseAll()
+      st.shutdown()
+    let first = if change in {ClosedBeforeStable, ClosedFirst, ClosedBoth}: st.addPanel()
+                else: MainPanel
+    let second = if change in {SinglePanel, ReclassifiedAsSurvey}: NoPanel else: st.addPanel()
+    st.apply Command(kind: ckShowFile, panel: first, path: path)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(first).laidOut and st.jobsIdle)
+    let old = st.sessions[0].id
+    let firstGather = if change == SameGather: 0 else: 2
+    let secondGather = if change == SameGather: 0 else: 1
+    st.apply Command(kind: ckGather, panel: first, gather: firstGather)
+    if second != NoPanel:
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      st.apply Command(kind: ckGather, panel: second, gather: secondGather)
+    doAssert st.settle(st.laidOutAt(first, old, firstGather) and
+      (second == NoPanel or st.laidOutAt(second, old, secondGather)))
+    let look = WatchedFile(path: path, exists: true, kind: fkSegy, size: st.sessions[0].size - 1,
+      modified: getTime(), changing: change != AlreadyStable)
+    st.mailbox.post Msg(kind: mkWatched, watched: @[look])
+    if look.changing:
+      doAssert st.settle(st.sessions.len == 0 and st.closing.len == 0 and st.jobsIdle),
+        "the cut file stayed open"
+      if change == ClosedBeforeStable: st.forgetPanel(first)
+      if change in {ChoseBeforeStable, AdoptedBeforeStable}:
+        if change == ChoseBeforeStable:
+          st.apply Command(kind: ckShowFile, panel: first, path: other)
+        else:
+          st.apply Command(kind: ckOpen, paths: @[other])
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == other and
+          st.laidOutAt(first, st.sessions[0].id, 0)), "the other file was not adopted during the wait"
+      if change == AdoptedDuringOpen:
+        faultyfs.install()
+        fault(other, fkHang, {foMapped})
+        st.apply Command(kind: ckOpen, paths: @[other])
+        doAssert waitUntil(hung() > 0), "the other file was not held before adoption"
+      if change == ReclassifiedAsSurvey:
+        copyFile(fx.mapSps().r, path)
+        st.files.entries = @[FileEntry(path: path, name: path.extractFilename, kind: fkSpsReceiver)]
+      var stable = look
+      stable.changing = false
+      st.mailbox.post Msg(kind: mkWatched, watched: @[stable])
+    discard st.drainInbox()
+    if change == ReclassifiedAsSurvey:
+      doAssert st.opening.len == 0 and st.sessions.len == 0,
+        "a file listed as a survey started a recording open"
+      return
+    let primary = if change in {ClosedBeforeStable, ChoseBeforeStable, AdoptedBeforeStable}:
+                    second
+                  else: first
+    doAssert st.reopening(primary) == (path, false), "the first waiting panel lost its pending open"
+    case change
+    of ClosedFirst: st.forgetPanel(first)
+    of ClosedSecond: st.forgetPanel(second)
+    of ClosedBoth:
+      st.forgetPanel(second)
+      st.forgetPanel(first)
+    of ChoseFirst: st.apply Command(kind: ckShowFile, panel: first, path: other)
+    of ChoseSecond: st.apply Command(kind: ckShowFile, panel: second, path: other)
+    of AdoptedDuringOpen: faultyfs.releaseAll()
+    of AskedFirstAgain: st.apply Command(kind: ckShowFile, panel: first, path: path)
+    of AskedSecondAgain: st.apply Command(kind: ckShowFile, panel: second, path: path)
+    else: discard
+    doAssert st.settle(st.jobsIdle and st.opening.len == 0), "the opens did not finish"
+    let fresh = st.sessions.filterIt(it.path == path and it.id != old)
+    if change == ClosedBoth:
+      doAssert fresh.len == 0, "the file reopened after both panels were closed"
+    else:
+      doAssert fresh.len == 1, "the waiting panels did not get one new session"
+    for (panel, gather) in [(first, firstGather), (second, secondGather)]:
+      if panel != NoPanel and st.findPanel(panel) >= 0:
+        let choseOther = (panel == first and change in {ChoseBeforeStable, AdoptedBeforeStable,
+          AdoptedDuringOpen, ChoseFirst}) or (panel == second and change == ChoseSecond)
+        let shown = st.shownFile(st.findPanel(panel))
+        if choseOther:
+          doAssert shown >= 0 and st.sessions[shown].path == other,
+            "the returning file replaced a newer choice"
+          doAssert st.settle(st.laidOutAt(panel, st.sessions[shown].id, 0))
+        else:
+          doAssert shown >= 0 and st.sessions[shown].id == fresh[0].id,
+            "a waiting panel did not get the new session"
+          doAssert st.panel(panel).layers[0].source.gather == gather,
+            "a waiting panel lost its gather"
+          doAssert st.settle(st.laidOutAt(panel, fresh[0].id, gather)),
+            "a waiting panel did not lay out its gather"
+    doAssert not st.log.has("is busy"), "the close triggered a warning"
+
+proc checkOrdinaryOpenOrder() =
+  withFixtures fx:
+    let path = fx.surveySegy()
+    let first = fx.oneTraceSegy()
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    defer:
+      faultyfs.releaseAll()
+      st.shutdown()
+    faultyfs.install()
+    fault(first, fkHang, {foMapped})
+    st.apply Command(kind: ckOpen, paths: @[first])
+    doAssert waitUntil(hung() > 0), "the first open was not held"
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+    faultyfs.releaseAll()
+    doAssert st.settle(st.jobsIdle and st.opening.len == 0)
+    let shown = st.shownFile(st.findPanel(MainPanel))
+    doAssert shown >= 0 and st.sessions[shown].path == path,
+      "adopting the first file cancelled an ordinary pending open"
+
 var closeEnded {.threadvar.}: bool
 
 proc finishClose(jobs: Jobs; id: JobId) {.nimcall, gcsafe, raises: [].} =
@@ -274,6 +409,12 @@ proc checkWriter(slice: bool) =
     st.shutdown()
 
 proc main*() =
+  block watchedCutReturns:
+    for change in WatchChange: checkWatchedCut(change)
+
+  block ordinaryOpenOrder:
+    checkOrdinaryOpenOrder()
+
   block closeEndsBeforeAdopt:
     checkCloseOrder(beforeAdopt = true, twoPanels = true)
     checkCloseOrder(beforeAdopt = true, twoPanels = false)
@@ -294,9 +435,19 @@ proc main*() =
       let path = fx.surveySegy()
       var st = initAppState(watchEvery = initDuration(hours = 1))
       st.showIt(path)
+      let old = st.sessions[0].id
+      let second = st.addPanel()
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      st.apply Command(kind: ckGather, panel: second, gather: 1)
+      doAssert st.settle(st.laidOutAt(second, old, 1))
       let before = st.letWatchGo(path, OpenChoice(standard: scSegd))
       faultyfs.releaseAll()
       st.revived(path, before, "no new Open after the failed reopen")
+      let fresh = st.sessions[0].id
+      doAssert st.panel(second).layers[0].source.file == fresh,
+        "the fallback open lost the second panel"
+      doAssert st.settle(st.laidOutAt(MainPanel, fresh, 0) and st.laidOutAt(second, fresh, 1)),
+        "the fallback open did not restore both gathers"
       st.shutdown()
     faultyfs.releaseAll()
 

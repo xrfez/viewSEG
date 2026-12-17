@@ -23,8 +23,11 @@
 ## the watch not sniffing a file again when it changes (a file too short to
 ## tell at first), `newFilesAreListed` never showed the file written in two
 ## parts; with `onDisk` not letting go of a file that was cut short,
-## `openFileCutShort` found the file as it was opened still shown; with the
-## reader's check against the old stat removed and parseSEG's guard not there,
+## `openFileCutShort` found the file as it was opened still shown; with only
+## one pending panel retained in `showAgain`, `openFileCutShort` found the main
+## panel missing from the new session. Without bounding the returning gather, it
+## found the second panel beyond the last remaining gather. With the reader's
+## check against the old stat removed and parseSEG's guard not there,
 ## `readerReadsOnPastTheEnd` would end in "Bus error" (SIGBUS, the crash of the
 ## original finding); against the old reader it found no "cut short while it
 ## was open" line.
@@ -33,7 +36,7 @@
 ##   (250 ms), the frame that takes in a new file (10 ms) and those that take
 ##   in 4 000 (100 ms).
 
-import std/[algorithm, monotimes, os, strutils, times]
+import std/[algorithm, assertions, monotimes, os, strutils, times]
 import viewSEG/core/state
 import viewSEG/view/filetable
 import utils/[fixtures, owntime, waiting]
@@ -223,8 +226,13 @@ proc main*() =
       var st = start(dir, fx)
       let path = dir / "shot1.sgy"
       st.unmappedOnWindows(path)
+      let old = st.sessions[st.shownFile(0)].id
+      let second = st.addPanel()
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      st.apply Command(kind: ckGather, panel: second, gather: 2)
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
-      doAssert st.settle(st.panel(MainPanel).layers[0].source.gather == 1 and st.laidOut)
+      doAssert st.settle(st.panel(MainPanel).layers[0].source.gather == 1 and st.laidOut and
+        st.panel(second).layers[0].source.gather == 2 and st.panel(second).laidOut)
       var d = st.panel(MainPanel).layers[0].display
       d.gainDb = 4
       st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
@@ -237,7 +245,16 @@ proc main*() =
         discard st.drainInbox()
         sleep 5
       doAssert st.settle(st.log.has("was cut short", sevWarning))
-      # Shown again as it is now (half the traces), at the same gather, gain kept.
+      # The second panel lays out the reopened file. The main panel must be
+      # attached to that same session, keeping its own gather and display.
+      doAssert st.settle(st.shownFile(st.findPanel(second)) >= 0 and st.panel(second).laidOut)
+      let fresh = st.panel(second).layers[0].source.file
+      doAssert fresh != old
+      doAssert st.panel(second).layers[0].source.gather == 1,
+        "the second panel did not fall back to the last remaining gather"
+      doAssert st.panel(second).layout.traces > 0
+      doAssert st.panel(MainPanel).layers[0].source.file == fresh,
+        "the main panel is missing from the new session"
       doAssert st.settle(st.shownPath == path and st.laidOut)
       let i = st.shownFile(0)
       doAssert st.sessions[i].size == getFileSize(path)

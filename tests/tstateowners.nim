@@ -212,8 +212,7 @@ const
     ("core/flows/plots.nim", "repick", 88),
     ("core/flows/files.nim", "startCorrelate", 63),
     ("core/flows/files.nim", "carryOver", 70),
-    ("core/flows/files.nim", "adoptOpened", 142),
-    ("core/flows/files.nim", "showPath", 65),
+    ("core/flows/files.nim", "adoptOpened", 155),
     ("core/flows/mapqc.nim", "followFirstBreaks", 86),
     ("core/flows/mapqc.nim", "filterHits", 71)]
   # (module.Type, its exported fields). Shrinks only.
