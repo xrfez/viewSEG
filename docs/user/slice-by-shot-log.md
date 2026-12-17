@@ -387,6 +387,9 @@ The default SEG-Y text header of a one-step correlated slice names the recording
 and gives the sweep name and listen length in samples. With two steps, Output's own provenance
 cards come first. They name the sliced file as the source and give the trace edits, the reference
 used and the viewSEG version. The slice's original text cards follow as space permits.
+When the slice stores a joined or moved receiver position in a trace header, the default header
+also has the card `POSITIONS: from the project's survey` after those provenance cards; a slice
+that keeps the recording's own positions has none. See [the text header](text-header.md).
 
 In SEG-D, the one-step external header carries one line more than the two-step header, naming
 the sweep and the listen length. With the tick on, a **SEG-D recording's headers are built from

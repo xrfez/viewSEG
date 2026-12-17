@@ -13,7 +13,12 @@ an ellipsis.
 
 When an Output write or a slice stores a position from a survey join or a station move
 in a trace header, the default header adds `POSITIONS: from the project's survey`.
-Keeping the file's own positions leaves this card out. A template uses its own cards.
+The card is one of the writer's own cards: it follows SOURCE, EDITS, REFERENCE, WRITTEN BY
+and the first source record, and the source's carried cards follow it, each one card lower with
+its own text. When all 38 cards are used, the card takes the place of the last carried source
+card. A carried source card that already reads `POSITIONS: from the project's survey` is
+dropped, so a copy never claims the positions of an earlier write. Keeping the file's own
+positions leaves this card out. A template uses its own cards.
 
 The right pane of the Output window has a **Text header** row, shown while **Format** is
 SEG-Y. Its drop-down lists the templates of the project and **viewSEG default**, the
