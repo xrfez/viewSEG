@@ -29,8 +29,10 @@ import ../../core/shortcuts as shortcutTable
 import ../../view/[missingwords, outputwords, qualitywords, shotlogwords, vibfolderwords,
   theme]
 from ../../core/app/relaunch import CloseProjectHelp
+from ../../core/filesdocs import FollowHelp, FollowWords
 from ../../view/cutwords import CutMenuTip
 from ../../view/ruleslist import RuleListTip
+export FollowHelp, FollowWords
 import clearjobcounts, clearsurvey, icons, marks, plotviews, thememenu, windows
 
 type
@@ -235,12 +237,6 @@ const
     awShotLog: IconTable, awRules: IconTable]
 
 const
-  FollowWords* = "Follow the latest file"
-    ## The action's words, in the menu and on the Files button
-  FollowHelp* = "On: each file that appears in the folder listed is shown in the " &
-    "plot once it is completely written (its size has stopped changing and it is whole). " &
-    "Off: the plot stays on the file you chose; new files are marked in Files."
-    ## The tooltip of Follow the latest file, in the menu and in Files
   ReopenTip* = "Open the file the plot window shows again, with other options: its " &
     "standard when it is read as the wrong one, every trace header checked, " &
     "two's-complement mantissas, mapped or not. Its kills and polarity reversals stay"

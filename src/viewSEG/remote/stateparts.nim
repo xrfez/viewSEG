@@ -4,8 +4,8 @@
 import std/[algorithm, json, math, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
-  mapunits, optiondocs, properties, reportdocs, shortcuts, state, traceorder, tracerules, treatas,
-  units, versions]
+  filesdocs, mapunits, optiondocs, properties, reportdocs, shortcuts, state, traceorder,
+  tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/projectdbs import dbs, openedText, readStatus, shownName
 from ../core/leapfile import dateText, pathLine
@@ -1132,7 +1132,11 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
       problems.add "no argument " & escapeJson(key.substr(0, 79))
   if problems.len > 0: return refused(problems)
   var r = newJObject()
-  if "fileList" in wanted: r["fileList"] = state.fileListJson(limit)
+  if "fileList" in wanted:
+    r["fileList"] = state.fileListJson(limit)
+    var options = newJArray()
+    for o in state.filesDocs: options.add optionJson(o)
+    r["fileList"]["options"] = options
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:

@@ -26,7 +26,8 @@
 ##   of those it covers) and encoded off the UI thread; a picture too large,
 ##   an encoder that fails or none is an error.
 ##
-## Seen to fail: with `prefill` not taking the panel's display, the check
+## Seen to fail: with the `options` of the `fileList` part left out of `state`, "the files part
+## lists every option with its value"; with `prefill` not taking the panel's display, the check
 ## that a display given in part keeps the gain amount; with `kindOf` letting
 ## the kinds that write a file through, "export messages was not refused";
 ## with `nestingDepth` returning 0, the depth checks; with the docs read from
@@ -217,7 +218,7 @@ import utils/[fixtures, jobcountfiles, noisefiles, shotinputs, sigfiles,
   waiting]
 from utils/breakfiles import arrivalMs, customShot
 
-const OverviewBytes = 55_000
+const OverviewBytes = 60_000
   ## What a `state` call for all parts may be, however many traces and stations there are.
 
 proc body(answer: string): JsonNode =
@@ -1485,6 +1486,12 @@ proc main*() =
       doAssert st.fileList.chosen == newest, "follow latest chose another file when already on"
       let report = st.stateReport(fe, $(%*{"parts": ["fileList"]})).body["fileList"]
       doAssert report["followLatest"] == %true
+      var filesOptions = initTable[string, JsonNode]()
+      for o in report["options"]: filesOptions[o["id"].getStr] = o
+      doAssert filesOptions.len == 10 and filesOptions["files.follow"]["value"] == %"on" and
+        filesOptions["files.follow"]["explain"].getStr.len > 0 and
+        "follow latest" in filesOptions["files.follow"]["change"].getStr,
+        "the files part lists every option with its value: " & $report["options"]
       st.flushFiles()
       doAssert loadSettings(settingsPath).settings.files.followLatest
       let off = %*{"kind": "follow latest", "followLatest": false}

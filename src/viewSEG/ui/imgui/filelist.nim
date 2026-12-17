@@ -31,7 +31,7 @@
 
 import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
-import ../../core/[geometry, project, recordingkind, state, traceorder, treatas]
+import ../../core/[filesdocs, geometry, project, recordingkind, state, traceorder, treatas]
 import ../../view/[editwait, filetable, recordingwords, theme]
 import chrome, focus, icons, listkeys, menus, style, surveycrsline, tablesort
 from windows import awFiles, beginClosable
@@ -236,8 +236,7 @@ proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; mark
   ui.keys.afterFirst()
   marks.mark("files.folder")
   focused(marks)
-  tip(if f.title.len > 0: f.title & "\nThe folders opened before are in this list."
-      else: "The folders opened before are in this list.")
+  tip(foFolder.filesTip(st))
   igSameLine(0, -1)
   drawStar(f, st, t, button, marks, res)
   igSameLine(0, -1)
@@ -245,7 +244,7 @@ proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; mark
     res.actions.incl maOpenFolder
   marks.mark("files.open folder")
   focused(marks)
-  tip(menuLabel(maOpenFolder) & "\nShortcut: " & shortcutName(maOpenFolder), t.roles[rlTextDim])
+  tip(foOpenFolder.filesTip(st) & "\nShortcut: " & shortcutName(maOpenFolder), t.roles[rlTextDim])
   igSameLine(0, -1)
   let asked = if f.folder.len > 0: @[f.folder] else: f.asked
   igBeginDisabled(asked.len == 0)
@@ -254,12 +253,9 @@ proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; mark
   igEndDisabled()
   marks.mark("files.refresh")
   focused(marks)
-  tip("List the folder again")
+  tip(foRefresh.filesTip(st))
   igSameLine(0, -1)
-  let (up, why) =
-    if f.folder.len == 0: (false, "The list holds chosen files, not a folder")
-    elif f.folder.isRootDir: (false, "The folder is at the top of its drive")
-    else: (true, "List the folder above this one")
+  let (up, why) = st.upState
   igBeginDisabled(not up)
   if igButton((IconArrowUp & "##upfolder").cstring, ImVec2_c(x: button, y: button)):
     res.commands.add Command(kind: ckBrowse, paths: @[f.folder.parentDir])
@@ -301,8 +297,7 @@ proc drawSweepFilters(ui: var FileListUi; st: AppState; t: Theme; marks: var Mar
       igEndCombo()
     marks.mark("files.controller")
     focused(marks)
-    tip("Show only this controller's sweeps. A .vib takes its controller from the .dat of its " &
-      "sweep, never from the folder it is in. A .vib with no .dat has no controller.")
+    tip(foController.filesTip(st))
   if showVib:
     if showCtl: igSameLine(0, -1)
     igSetNextItemWidth(w)
@@ -318,8 +313,7 @@ proc drawSweepFilters(ui: var FileListUi; st: AppState; t: Theme; marks: var Mar
       igEndCombo()
     marks.mark("files.vibrator")
     focused(marks)
-    tip("Show only this vibrator's sweeps (the vibrator ID in the .dat's QC record; a .vib " &
-      "takes it from the .dat of its sweep)")
+    tip(foVibrator.filesTip(st))
 
 proc cellText(text: string; pending: bool; dim: Rgba) =
   ## A cell's words; the mark of a choice no job uses yet is drawn dimmed after them.
@@ -830,7 +824,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     let w = igCalcTextSize(label.cstring, nil, false, -1).x + 2 * style.FramePadding.x
     igSetNextItemWidth(max(4 * igGetFontSize(), igGetContentRegionAvail().x - w -
       style.ItemSpacing.x))
-    if igInputTextWithHint("##filter", (IconFilter & "  Filter by name").cstring,
+    if igInputTextWithHint("##filter", (IconFilter & "  " & foFilter.filesLabel).cstring,
         cast[cstring](addr ui.filter[0]), csize_t(ui.filter.len), 0, nil, nil):
       # the user's edit, and only that, goes to the book; until it lands the rows follow
       # the buffer
@@ -840,8 +834,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
           windowPatch: WindowPatch(filter: some(typed)))
     marks.mark("files.filter")
     focused(marks)
-    tip("Show only the files whose names (or, with the subfolders included, whose " &
-      "subfolders) hold every word typed here")
+    tip(foFilter.filesTip(st))
     igSameLine(0, -1)
     if following: # drawn selected, as the plot's toggles are
       igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(t.roles[rlSelection]))
@@ -850,25 +843,22 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     if following: igPopStyleColor(2)
     marks.mark("files.follow")
     focused(marks)
-    tip(FollowWords & ": " & (if following: "on" else: "off") & ".\n" & FollowHelp)
+    tip(foFollow.filesTip(st))
     var subs = st.includesSubfolders
-    if igCheckbox("Include subfolders##filesubs", addr subs):
+    if igCheckbox((foSubfolders.filesLabel & "##filesubs").cstring, addr subs):
       result.commands.add Command(kind: ckSubfolders, subfolders: subs)
     marks.mark("files.subfolders")
     focused(marks)
-    tip("List the seismic files of every folder below this one too, with the folder " &
-      "each is in shown in the Folder column. Kept with the project when one is open, " &
-      "else in the settings.")
+    tip(foSubfolders.filesTip(st))
     ui.refreshValues(f)
     if ui.signatures > 0 or not st.settings.files.listSignatureFiles:
       igSameLine(0, -1)
       var listed = st.settings.files.listSignatureFiles
-      if igCheckbox("Signature files##filesigs", addr listed): result.toggleSignatures = true
+      if igCheckbox((foSignatures.filesLabel & "##filesigs").cstring,
+          addr listed): result.toggleSignatures = true
       marks.mark("files.signatures")
       focused(marks)
-      tip("List a vibrator controller's .dat and .vib signature files, step through them and " &
-        "follow them like seismic files. Off: they stay in the scan, counted, and are left out " &
-        "of the table, the arrow keys and Follow the latest; an explicit open always works.")
+      tip(foSignatures.filesTip(st))
     ui.drawSweepFilters(st, t, marks, result.commands)
     ui.keys.afterLast()
     ui.drawRows(st, f, t, marks, result)
@@ -895,7 +885,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
       ui.keys.underList()
       marks.mark("files.wait.retry")
       focused(marks)
-      tip("List the folder again")
+      tip(foRefresh.filesTip(st))
     ui.keys.afterControls()
     ui.handleKeys(f, result)
     # The file a step down would show, prepared in the background (core
