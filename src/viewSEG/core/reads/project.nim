@@ -17,6 +17,7 @@ import ../jobs
 import ../project
 import std/options
 from ../app/surveystate import askingHeld
+from ../app/dbfind import waits
 import ../outputbinary
 import ../outputnames
 import ../outputtext
@@ -63,10 +64,11 @@ proc readRow*(row: EditsRow; problems: var seq[string]): EditLists =
 
 proc surveyNotice*(state: AppState): string =
   ## One notice after the database check, while the project lists originals but holds none.
-  ## An older document may have no import date.
+  ## An older document may have no import date. None while the question of a database kept
+  ## for the project's folder that is gone waits: no database is open to check.
   result = ""
   if not state.project.surveyHeld and not state.survey.askingHeld and
-      state.project.survey != srLoading:
+      state.project.survey != srLoading and not state.dbFind.waits(state.project.dir):
     result = state.project.doc.missingSurveyWords
 
 func contentsListed*(state: AppState; path: string): set[SurveyContent] =

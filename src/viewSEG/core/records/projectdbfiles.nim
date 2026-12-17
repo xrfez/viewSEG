@@ -19,8 +19,11 @@
 ##   Another viewSEG on this configuration folder is refused at start (`instance.lock`). A
 ##   side file that cannot be removed is named in the outcome, and the folder stays, so the
 ##   next listing still shows what is left.
+## - `findGoneDb` finds, for a project folder that has no database here, the database of the
+##   same project id whose recorded folder is gone (the folder was renamed or moved on this
+##   computer); `moveProjectDb` takes it for the folder's key once the user said yes.
 
-import std/[algorithm, atomics, monotimes, os, times]
+import std/[algorithm, atomics, monotimes, os, strutils, times]
 import ../filesystem
 import ../store/db
 import queries, schema, travelnames
@@ -70,6 +73,18 @@ type
   OpenProject* = object
     ## What the listing is told of the project open now: its database is not read.
     key*, name*, folder*: string
+
+  FoundDb* = object
+    ## What `findGoneDb` found for a project folder with no database of its own.
+    offered*: ProjectDb
+      ## the database offered: the last opened of `gone`; its `key` is "" when none is
+    gone*: int    ## how many databases of the project's id have a folder that is gone
+    into*: string ## the folder's own key, which a taken database is renamed to
+
+  DbMove* = object
+    ## What `moveProjectDb` did (`mkDbTaken`).
+    key*, into*: string ## the database's key, and the key it was to take
+    why*: string        ## why it was not moved, and so nothing was; "" when it was
 
   ProjectDbsMail* = object
     ## A job's answer (`mkProjectDbs`).
@@ -265,3 +280,94 @@ proc removeProjectDb*(config, key: string): DbRemoval =
     else:
       result.left.add name & " (not a database file, left as it is)"
   result.folderGone = fs.tryRemoveEmptyDir(dir)
+
+# ------------------------------------------------- a folder renamed or moved ---
+
+proc holdsRecords(path: string): bool =
+  ## Whether the database at `path` holds a row in a table other than `meta` and
+  ## `job_meta` (one row the schema makes), read as `readMeta` reads; one that cannot be read
+  ## holds some.
+  result = true
+  try:
+    let logged = fs.fileExists(path & "-wal")
+    var c = db.open(path, RecordsAppId, Migrations, dmReadOnly, busyMs = MetaBusyMs,
+      immutable = not logged)
+    try:
+      var tables: seq[string] = @[]
+      let names = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      while names.step(): tables.add names.columnText(0)
+      result = false
+      for t in tables:
+        if t notin ["meta", "job_meta"] and not t.startsWith("sqlite_"):
+          let rows = c.prepare("SELECT EXISTS (SELECT 1 FROM \"" & t & "\")")
+          if rows.step() and rows.columnInt(0) != 0: return true
+    finally:
+      c.close()
+  except CatchableError:
+    result = true
+
+proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
+  ## The database under `config` of the project `id` that the project folder `folder` may
+  ## take: one whose recorded folder (its meta's) is gone, `dpGone`. Of several, the last
+  ## opened is offered and `gone` counts them. None when `id` is not a project id, when
+  ## `folder` has a database that holds records (one made empty by an earlier "no" does
+  ## not count: the question is asked again), or when no database of `id` records a folder
+  ## that is gone: one that does not answer in `limit` is not gone, and a database that
+  ## records no folder, or whose folder's name is not a key, is not offered. Reads the
+  ## databases read-only. Never raises.
+  result = FoundDb(into: projectKey(id, canonicalFolder(folder)))
+  let root = config / RecordsFolder / ProjectsFolder
+  let own = localDir(config, result.into) / WorkingName
+  if not fs.dirExists(root) or (fs.fileExists(own) and holdsRecords(own)): return
+  var keys: seq[string] = @[]
+  try:
+    for kind, path in fs.walkDirChecked(root):
+      let key = path.lastPathPart
+      if kind == pcDir and isProjectKey(key) and key.startsWith(id & "-"):
+        keys.add key
+  except OSError:
+    return # (nothing listed, nothing offered)
+  keys.sort()
+  var dbs: seq[ProjectDb] = @[]
+  for key in keys:
+    let main = localDir(config, key) / WorkingName
+    if fs.fileExists(main):
+      var d = ProjectDb(key: key)
+      d.readMeta(main)
+      if d.folder.len > 0: dbs.add d
+  var folders: seq[string] = @[]
+  for d in dbs: folders.add d.folder
+  let reach = reachAll(folders, limit)
+  for i, d in dbs:
+    if reach[i] == rGone:
+      inc result.gone
+      if result.offered.key.len == 0 or d.lastOpened > result.offered.lastOpened:
+        result.offered = d
+        result.offered.place = dpGone
+
+proc moveProjectDb*(config, key, into: string): DbMove =
+  ## Renames the project database folder `key` under `config` to `into`, with every file in
+  ## it (`moveDbFolder`): the database of a folder that is gone, taken by the folder of the
+  ## key `into`. A database `into` that holds no records (after an earlier "no") is
+  ## removed first (`removeProjectDb`). Nothing is moved when `into` holds records or
+  ## cannot be removed whole, when a file of either is open in this program, or when the
+  ## folder `key` holds anything but plain files (`why`). Never raises.
+  result = DbMove(key: key, into: into)
+  if not isProjectKey(key) or not isProjectKey(into):
+    result.why = "it is not the name of a project database"
+    return
+  let own = localDir(config, into) / WorkingName
+  if fs.fileExists(own):
+    if holdsRecords(own):
+      result.why = "this project folder's records database holds records now"
+      return
+    let removed = removeProjectDb(config, into)
+    if removed.why.len > 0 or not removed.folderGone:
+      result.why = "this project folder's empty records database cannot be removed (" &
+        (if removed.why.len > 0: removed.why else: removed.left.join("; ")) & ")"
+      return
+  try:
+    if not fs.moveDbFolder(localDir(config, key), localDir(config, into)):
+      result.why = "this project folder has a records database already"
+  except CatchableError as e:
+    result.why = e.msg

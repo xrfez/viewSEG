@@ -9,6 +9,12 @@
 ##   default project, and the same project opened again (a later time); a name over 65536
 ##   bytes or a negative time is refused and writes nothing;
 ##
+## - the find for a project folder with no database here (`findGoneDb`) offers the database
+##   of its id whose folder is gone: not one whose folder is present, nor one whose folder does
+##   not answer in time (not waited for), nor another id's; of two gone, the one opened last;
+##   it changes no file. Seen to fail: with the time limit's answer taken as gone, the slow
+##   folder's (opened later) was offered; with the first found kept, the older one was.
+##
 ## - a deletion is refused for the open project's database, while a project is opening,
 ##   while the list is being read, and while the store holds the file; a side file that
 ##   cannot be removed is named and the folder stays; a deletion that succeeds removes the
@@ -209,6 +215,39 @@ proc main*() =
       let me = list.byKey(mine)
       doAssert me.place == dpThis and me.name == "Mine" and me.why == "", $me
       doAssert listProjectDbs(fx.dir / "none", OpenProject(), @[]).dbs.len == 0
+
+    block goneFound:
+      # a project folder with no database here: the database of its id whose folder is gone
+      let cfg = fx.dir / "found"
+      let id = 'a'.repeat(32)
+      let here = fx.dir / "Here"
+      let present = fx.dir / "Present"
+      createDir(here)
+      createDir(present)
+      let t1 = 1_700_000_000_000_000_000'i64
+      # two gone: the one opened last is offered, though its key sorts last
+      let (first, last) =
+        if projectKey(id, canonicalFolder(fx.dir / "Gone")) <
+            projectKey(id, canonicalFolder(fx.dir / "Gone too")): ("Gone", "Gone too")
+        else: ("Gone too", "Gone")
+      discard made(cfg, id, fx.dir / first, OpenStamp(folder: fx.dir / first, at: t1))
+      let gone = made(cfg, id, fx.dir / last, OpenStamp(folder: fx.dir / last, at: t1 + 1))
+      discard made(cfg, id, fx.dir / "Slow", OpenStamp(folder: fx.dir / "Slow", at: t1 + 2))
+      discard made(cfg, id, present, OpenStamp(folder: present, at: t1 + 3))
+      discard made(cfg, 'b'.repeat(32), fx.dir / "Other gone",
+        OpenStamp(folder: fx.dir / "Other gone", at: t1 + 4))
+      let before = filesUnder(cfg)
+      setFsHook(slowShare)
+      let t0 = getMonoTime()
+      let found = findGoneDb(cfg, id, here, limit = initDuration(milliseconds = 300))
+      let took = getMonoTime() - t0
+      setFsHook(nil)
+      doAssert found.offered.key == gone and found.offered.place == dpGone and
+        found.offered.folder == fx.dir / last and found.gone == 2, $found
+      doAssert found.into == projectKey(id, canonicalFolder(here)), $found
+      doAssert took < initDuration(milliseconds = 1200), "the slow folder was waited for"
+      doAssert filesUnder(cfg) == before, "the find changed files"
+      doAssert findGoneDb(cfg, 'c'.repeat(32), here).offered.key == "", "another id's offered"
 
     block listedByTheWindow:
       var st = start(config)

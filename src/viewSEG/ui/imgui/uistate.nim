@@ -8,7 +8,8 @@ import sdl3_nim
 import ../../core/[state, watchdog]
 import ../../remote/control
 import aboutbox, chrome, clearjobcounts, clearshotlog, clearsurvey, dropzone, filelist,
-  headerswindow, icons, importdb, joindialog, layoutflow, leapdialog, lookstate, mapwindow,
+  dbfinddialog, headerswindow, icons, importdb, joindialog, layoutflow, leapdialog, lookstate,
+  mapwindow,
   memorywindow, messages, missingwindow, notices, outputwindow, plotwindows, projectdbswindow,
   projectwindow, qualitywindow, quitflow, recordlist, references, reopendialog, ruleswindow,
   settingswindow, shell, shortcutswindow, shotimportmap, shotlogwindow, siminput,
@@ -79,6 +80,7 @@ type
     quit*: QuitFlow                   ## the quit question and its log entry
     clearShotLog*: ClearShotLogUi     ## Clear shot log's confirmation
     importDb*: ImportDbUi             ## Import's confirmation
+    dbFind*: DbFindUi                 ## the question of a database kept for a folder that is gone
     memory*: MemoryUi                 ## the "File memory" window
     projectDbs*: ProjectDbsUi         ## the "Project databases" window
     refs*: ReferencesUi               ## the Reference archive window and Generate

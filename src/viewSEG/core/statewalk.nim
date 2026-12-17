@@ -9,7 +9,7 @@
 ## and a type a step further down are not in it.
 
 import appstate
-import app/[browsedrop, comparestate, crsstate, defaultproject, gatheredits, gathersources,
+import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gatheredits, gathersources,
   jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveypreview,
   surveystate]
@@ -49,6 +49,7 @@ refuseWalk(BreakFilterFind)
 refuseWalk(BrowseDrop)
 refuseWalk(CompareState)
 refuseWalk(CrsState)
+refuseWalk(DbFind)
 refuseWalk(SurveyPreviewState)
 refuseWalk(GatherEdits)
 refuseWalk(GatherSources)

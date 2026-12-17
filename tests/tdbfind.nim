@@ -1,0 +1,252 @@
+## A project folder renamed or moved on this computer finds its records database again, by one
+## question (D615): its folder has no database, and this computer holds the one of the same
+## project id whose recorded folder is gone.
+##
+## - renamed: the question names the old folder; no records database is open while it waits
+##   and no job waits on it; the survey notice is quiet; the agent's project part shows it.
+##   No: a new empty database, the old one stays, and the next open asks again. Yes: the old
+##   database is renamed to this folder's key (the empty one goes) and the survey is back; the
+##   next open asks nothing (this folder's database holds records).
+## - the old folder still present (a copy of the project): no question.
+## - two databases of the id whose folders are gone: the one opened last is offered and the
+##   question says how many; a database that records no folder is never offered.
+## - leaving drops the question, and a take whose project was left is not waited for.
+## - an answer with nothing asked does nothing; the database open now is not offered; a take
+##   into a folder whose database holds records moves nothing.
+## - a project without an id: no question.
+##
+## Seen to fail first (today's open, before the question): the renamed project opened a new
+## empty database, "the renamed project's survey is gone". Each guard removed alone failed:
+## the records check of this folder's database ("asked though the folder's database holds
+## records"), `job_meta` counted as records ("not asked again after no"), the gone check ("the
+## survey did not come back"), the recorded-folder and key-name checks (the unnamed or odd
+## database offered), the open database's exclusion ("the database open now was offered"),
+## the answer with nothing asked ("started a take"), the take no longer waited for ("was
+## waited for"), the drop at a leave ("the question outlived its project"), the wait in
+## `adoptRecords` ("a records database is open while the question waits"), the quiet notice
+## ("the survey notice while asking"), the records home check ("looked under the working
+## folder"), and the take's refusals (`moveProjectDb`, `moveDbFolder`).
+
+import std/[assertions, json, os, strutils, times]
+import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
+import viewSEG/core/app/dbfind
+import viewSEG/core/records/[projectdbfiles, travelnames]
+from viewSEG/core/flows/files import surveyBusy
+from viewSEG/core/store/db import close, open, dmReadWrite
+from viewSEG/core/records/schema import Migrations, RecordsAppId
+from viewSEG/remote/tools import Frontend, stateReport
+import utils/[fixtures, records, waiting]
+
+proc start(config: string): AppState =
+  result = initAppState()
+  result.rememberFilesIn(config)
+
+proc projectPart(st: AppState): JsonNode =
+  let reply = parseJson(st.stateReport(Frontend(), """{"parts":["project"]}"""))
+  parseJson(reply["content"][0]["text"].getStr)["project"]
+
+proc said(st: AppState; words: string): bool =
+  for e in st.log:
+    if words in e.text: return true
+
+proc settled(st: var AppState): bool =
+  st.settle(st.projectOpening.len == 0 and not st.surveyBusy and st.jobs.active.len == 0)
+
+proc openProject(st: var AppState; dir: string) =
+  st.apply Command(kind: ckOpenProject, projectPath: dir)
+  doAssert st.settled and st.inProject and st.project.dir == dir, "not opened: " & dir
+
+proc idOf(dir: string): string =
+  var problems: seq[string] = @[]
+  readProject(readFile(documentOf(dir)), ProjectFileName, problems).id
+
+proc keyOf(dir: string): string = projectKey(idOf(dir), canonicalFolder(dir))
+
+proc dbOf(config, dir: string): string = localDir(config, keyOf(dir)) / WorkingName
+
+proc answer(st: var AppState; yes: bool) =
+  st.answerDbFind(yes)
+  doAssert st.settle(not st.dbFind.asking and not st.dbFind.taking and st.recordsReady and
+    not st.surveyBusy and st.jobs.active.len == 0), "the answer did not end"
+
+proc main*() =
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let field = fx.dir / "field"
+    createDir(field)
+    let paths = fx.surveySps()
+    let job = fx.dir / "Job"
+    var st = start(config)
+    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+      JoinFile(path: paths.r, kind: jkSps), JoinFile(path: paths.s, kind: jkSps)])
+    doAssert st.settle(st.project.surveyHeld and not st.surveyBusy and st.jobs.active.len == 0)
+    let oldDb = st.recordsFile
+    st.shutdown()
+    let renamed = fx.dir / "Job renamed"
+    moveDir(job, renamed)
+    let id = idOf(renamed)
+
+    block renamedNo:
+      st = start(config)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking, "the renamed project's survey is gone: " & st.recordsFile
+      let words = st.dbFind.question
+      doAssert words == "This project's database was kept for " & job &
+        ", which is gone. Use it here?", words
+      doAssert st.recordsFile == "", "a records database is open while the question waits"
+      doAssert st.jobs.active.len == 0, "a job waits for the answer"
+      let part = st.projectPart
+      doAssert part["recordsQuestion"].getStr == words, $part
+      doAssert part["survey"]["notice"].getStr == "", "the survey notice while asking"
+      st.answer(yes = false)
+      doAssert st.recordsFile == dbOf(config, renamed), st.recordsFile
+      doAssert not st.project.surveyHeld, "no took the old database"
+      doAssert fileExists(oldDb), "no moved the old database"
+      doAssert st.said("This project uses a new empty records database")
+      doAssert st.projectPart["recordsQuestion"].getStr == ""
+      st.shutdown()
+
+    block renamedYes:
+      st = start(config)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking, "not asked again after no"
+      st.answer(yes = true)
+      doAssert st.recordsFile == dbOf(config, renamed), st.recordsFile
+      doAssert st.project.surveyHeld and st.project.doc.store.receivers > 0,
+        "the survey did not come back"
+      doAssert not dirExists(oldDb.parentDir), "the old database's folder is still there"
+      doAssert st.said("This project uses the records database kept for " & job)
+      st.shutdown()
+      # another database of the id whose folder is gone: still not offered
+      let other = localDir(config, id & "-2222222222222222")
+      createDir(other)
+      copyFile(dbOf(config, renamed), other / WorkingName)
+      var c = open(other / WorkingName, RecordsAppId, Migrations, dmReadWrite)
+      c.writeTravelMeta(TravelMeta(projectId: id, projectFolder: fx.dir / "Elsewhere"))
+      c.close()
+      st = start(config)
+      st.openProject(renamed)
+      doAssert not st.dbFind.asking, "asked though the folder's database holds records"
+      doAssert st.project.surveyHeld
+      st.shutdown()
+      removeDir(other)
+
+    let copy = fx.dir / "Job copy"
+    block oldFolderPresent:
+      copyDir(renamed, copy)
+      st = start(config)
+      st.openProject(copy)
+      doAssert not st.dbFind.asking, "asked though the old folder is there"
+      doAssert st.recordsFile == dbOf(config, copy) and not st.project.surveyHeld
+      st.shutdown()
+
+    let third = fx.dir / "Third"
+    block twoGone:
+      # a database of the id that records no folder, opened last of all: never offered
+      let unnamed = localDir(config, id & "-ffffffffffffffff")
+      createDir(unnamed)
+      copyFile(dbOf(config, renamed), unnamed / WorkingName)
+      var c = open(unnamed / WorkingName, RecordsAppId, Migrations, dmReadWrite)
+      c.writeTravelMeta(TravelMeta(projectId: id,
+        lastOpenedAt: (getTime() + initDuration(hours = 1)).toUnix * 1_000_000_000))
+      c.close()
+      # and one in a folder whose name is not a key: never offered either
+      let odd = localDir(config, id & "-odd")
+      createDir(odd)
+      copyFile(unnamed / WorkingName, odd / WorkingName)
+      c = open(odd / WorkingName, RecordsAppId, Migrations, dmReadWrite)
+      c.writeTravelMeta(TravelMeta(projectId: id, projectFolder: fx.dir / "nowhere",
+        lastOpenedAt: (getTime() + initDuration(hours = 2)).toUnix * 1_000_000_000))
+      c.close()
+      createDir(fx.dir / "aside")
+      moveDir(renamed, fx.dir / "aside" / "Job renamed")
+      moveDir(copy, third)
+      st = start(config)
+      st.openProject(third)
+      doAssert st.dbFind.asking
+      let words = st.dbFind.question
+      doAssert ("kept for " & copy & ",") in words and "2 databases" in words, words
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.recordsReady)
+      doAssert not st.dbFind.asking, "the question outlived its project"
+      doAssert st.recordsFile == recordsFileIn(config), st.recordsFile
+      st.shutdown()
+
+    block leftWhileTaking:
+      st = start(config)
+      st.openProject(third)
+      doAssert st.dbFind.asking
+      st.answerDbFind(yes = true)
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.recordsReady and st.jobs.active.len == 0)
+      doAssert not st.said("This project uses the records database kept for"),
+        "a take whose project was left was waited for"
+      doAssert st.recordsFile == recordsFileIn(config), st.recordsFile
+      st.shutdown()
+
+    block openNotOffered:
+      var f = DbFind()
+      let gone = FoundDb(offered: ProjectDb(key: keyOf(third), folder: copy), gone: 1,
+        into: id & "-0000000000000000")
+      f.offer(third, gone, config, dbOf(config, third))
+      doAssert not f.asking, "the database open now was offered"
+      f.offer(third, gone, config, "")
+      doAssert f.asking
+
+    block takeIntoRecords:
+      let held = projectKey(id, canonicalFolder(renamed)) # its survey's
+      let moved = moveProjectDb(config, id & "-ffffffffffffffff", held)
+      doAssert moved.why == "this project folder's records database holds records now",
+        moved.why
+      doAssert fileExists(localDir(config, held) / WorkingName) and
+        fileExists(localDir(config, id & "-ffffffffffffffff") / WorkingName)
+
+    block takeRefused:
+      let into = id & "-1111111111111111"
+      doAssert moveProjectDb(config, "nope", into).why ==
+        "it is not the name of a project database"
+      createDir(localDir(config, into))
+      copyFile(recordsFileIn(config), localDir(config, into) / WorkingName) # (no records)
+      writeFile(localDir(config, into) / "note.txt", "")
+      let moved = moveProjectDb(config, id & "-ffffffffffffffff", into)
+      doAssert moved.why.startsWith("this project folder's empty records database cannot " &
+        "be removed"), moved.why
+      doAssert fileExists(localDir(config, id & "-ffffffffffffffff") / WorkingName)
+      createDir(localDir(config, id & "-ffffffffffffffff") / "inside")
+      doAssertRaises(IOError):
+        discard fs.moveDbFolder(localDir(config, id & "-ffffffffffffffff"), fx.dir / "out")
+      removeDir(localDir(config, id & "-ffffffffffffffff") / "inside")
+      st = start(config)
+      st.openProject(third) # its database holds no records: asked again
+      st.answer(yes = false) # its database is open now: the store holds it
+      doAssertRaises(IOError):
+        discard fs.moveDbFolder(st.recordsFile.parentDir, fx.dir / "out")
+      doAssert fileExists(st.recordsFile)
+      st.shutdown()
+
+    block noRecordsHome:
+      # a run that keeps no records looks for none, not under its working folder
+      let here = getCurrentDir()
+      setCurrentDir(config)
+      var bare = initAppState()
+      bare.openProject(third)
+      doAssert not bare.dbFind.asking, "looked under the working folder"
+      bare.shutdown()
+      setCurrentDir(here)
+
+    block noId:
+      let plain = fx.dir / "Plain"
+      createDir(plain)
+      writeFile(documentOf(plain), projectDocument(ProjectDoc(name: "Plain")))
+      st = start(config)
+      st.openProject(plain)
+      doAssert not st.dbFind.asking
+      doAssert st.recordsFile == recordsFileIn(config), st.recordsFile
+      st.answerDbFind(yes = true)
+      doAssert st.jobs.active.len == 0, "an answer with nothing asked started a take"
+      st.shutdown()
+
+when isMainModule:
+  main()

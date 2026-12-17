@@ -18,8 +18,9 @@ import records/[storeprotocol, storethread]
 import records/queries except JoinOutcome
 from writeest import sizeWords
 import command
-import app/[browsedrop, comparestate, crsstate, defaultproject, gatheredits, gathersources,
-  jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
+import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gatheredits,
+  gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
+  messagefile,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
   rulechanges, surveypreview, surveystate]
 
@@ -703,6 +704,7 @@ type
     compare: CompareState
     recordsPage: RecordsPage # core/app/recordspage: File memory's look at the database itself
     projectDbs: ProjectDbs # core/app/projectdbs: this computer's project databases, for their window
+    dbFind: DbFind # core/app/dbfind: a folder renamed or moved, offered its database again
     jobCounts: JobCountsState ## the job counts' shared preview (D326)
     reportRuns: ReportRuns ## the folder reports' latest runs (core/reportrun)
     shotTable: ShotTable # core/app/shottable: the shot table's view, its load and edit history

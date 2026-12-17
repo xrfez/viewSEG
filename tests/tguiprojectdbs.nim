@@ -3,6 +3,13 @@
 ## by size, Delete is off for the open project's database, Cancel keeps a database, and
 ## Delete removes the one confirmed and leaves the project folder.
 ##
+## A project folder moved on this computer, opened: the question of the database kept for its
+## old folder, which is gone, shows in the middle of the window; Use it here renames that
+## database to the folder's key and opens it. With `VIEWSEG_SCREENSHOTS` set, a picture of the
+## question is saved there (`records-find.png`). Leaving the project closes the question.
+## Seen to fail: with the dialog left out of the frame, "Project databases stopped at the
+## moved project's question".
+##
 ## Seen to fail: with the menu item left out, "Project databases did not open". With the
 ## open project's Delete left enabled, "the open project's Delete was on". With Cancel
 ## deleting, "Cancel removed the database". With the confirm button sending no deletion,
@@ -12,8 +19,8 @@
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[monotimes, options, os, strutils]
-import viewSEG/core/[geometry, state]
-import viewSEG/core/app/projectdbs
+import viewSEG/core/[geometry, project, projectnif, state]
+import viewSEG/core/app/[dbfind, projectdbs]
 import viewSEG/core/records/[projectdbfiles, queries, schema, travelnames]
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
@@ -62,6 +69,13 @@ proc main*() =
       tOlder + 86_400_000_000_000'i64)
     writeFile(localDir(config, older) / (WorkingName & "-wal"), "x".repeat(2_000_000))
     let olderDb = localDir(config, older) / WorkingName
+    # a project moved on this computer: its database is kept for the folder it left
+    let movedId = 'c'.repeat(32)
+    let moved = fx.dir / "Moved"
+    createDir(moved)
+    writeFile(documentOf(moved), projectDocument(ProjectDoc(id: movedId, name: "Moved")))
+    let kept = plant(config, movedId, fx.dir / "Was here", "Moved", tOlder)
+    let takenDb = localDir(config, projectKey(movedId, canonicalFolder(moved))) / WorkingName
     let opts = RunOptions(windowSize: (1600, 1000), theme: forceDark, persist: true,
       configDir: some(config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
@@ -147,6 +161,31 @@ proc main*() =
       false
     step("Delete", proc (f: FrameInfo) =
       f.click(f.markOf("projectdbs.confirm.delete").centre), gone)
+    step("the moved project's question", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOpenProject, projectPath: moved)),
+      proc (f: FrameInfo): bool =
+        f.core.dbFind.asking and f.hasMark("records.find.use") and
+          f.core.project.dir == moved)
+    step("left: the question goes", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckCloseProject)),
+      proc (f: FrameInfo): bool =
+        f.core.project.dir != moved and f.core.projectOpening.len == 0 and
+          not f.core.dbFind.asking and not f.hasMark("records.find"))
+    step("asked again", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOpenProject, projectPath: moved)),
+      proc (f: FrameInfo): bool =
+        f.core.dbFind.asking and f.hasMark("records.find.use") and
+          f.core.project.dir == moved)
+    proc picture(f: FrameInfo) =
+      let shots = getEnv("VIEWSEG_SCREENSHOTS")
+      if shots.len > 0:
+        createDir(shots)
+        doAssert f.savePng(shots / "records-find.png"), "cannot save the screenshot"
+    step("its picture", picture, proc (f: FrameInfo): bool = true)
+    step("Use it here", proc (f: FrameInfo) = f.click(f.markOf("records.find.use").centre),
+      proc (f: FrameInfo): bool =
+      not f.core.dbFind.asking and not f.core.dbFind.taking and f.core.recordsReady and
+        f.core.recordsFile == takenDb)
     var at = 0
     var started = false
     var failed = ""
@@ -175,6 +214,8 @@ proc main*() =
     doAssert not fileExists(olderDb), "Delete did not remove the database"
     doAssert fileExists(localDir(config, newer) / WorkingName), "another database was removed"
     doAssert dirExists(projectDir), "the project folder was removed"
+    doAssert fileExists(takenDb) and not dirExists(localDir(config, kept)),
+      "the kept database was not taken"
 
 when isMainModule:
   main()

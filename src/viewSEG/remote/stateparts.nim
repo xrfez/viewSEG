@@ -11,6 +11,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/projectdbs import dbs, openedText, readStatus, shownName
+from ../core/app/dbfind import question, taking
 from ../core/leapfile import dateText, pathLine
 from ../core/qclimits import LimitsKeepCounts
 from ../core/records/jobcountread import MaxCountPage, crAll
@@ -969,6 +970,7 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       "restoreMs": p.restoreMs, "missingGrids": state.missingGridsJson},
     "displayPresets": (if p.doc.hasPresets: p.doc.displayPresets.len else: -1),
     "filters": p.doc.hasProcessing, "opening": state.projectOpening,
+    "recordsQuestion": state.dbFind.question, "recordsTaking": state.dbFind.taking,
     "earlierOutputs": earlier, "gridFolders": state.gridFolders}
   let settings = state.projectSettingsJson
   for k, v in settings.pairs: result[k] = v

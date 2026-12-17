@@ -30,6 +30,7 @@ import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputb
 from records/jobqueries import SurveyPreplot
 from session import SessionId
 from records/travelnames import FolderCopyName
+from records/projectdbfiles import FoundDb
 from app/surveygrids import SurveyGrids
 from app/surveyrequest import SpsChoices
 
@@ -316,6 +317,7 @@ type
       windows*: WindowBook               ## its window book; the default when the file has none
       layoutFound*: bool                 ## a layout file was read
       created*: bool                     ## made by New project
+      found*: FoundDb                    ## no records database here: one to offer (`findGoneDb`)
     of pnInspected:
       openProblem*: string               ## the startup refusal sentence, or "" when usable
     of pnSurvey:

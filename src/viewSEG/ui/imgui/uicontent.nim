@@ -10,7 +10,8 @@ from ../../core/editmarks import shiftWords
 import ../../remote/control
 import ../../view/[editwait, jobstatus, outputwords, vibfolderwords]
 import aboutbox, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey,
-  comparewindow, cutgatherdialog, dropzone, filelist, headerswindow, icons, importdb,
+  comparewindow, cutgatherdialog, dbfinddialog, dropzone, filelist, headerswindow, icons,
+  importdb,
   jobswindow, joindialog, layoutflow, leapdialog, leavedialog, lookstate, mapwindow,
   memorywindow, menus, messages, missingwindow, notices, outputwindow, plotwindows,
   projectdbswindow, projectwindow, qualitywindow, recordlist, references, reopendialog,
@@ -430,6 +431,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     ui.core.apply c
   for c in ui.importDb.drawImportDb(ui.marks):
     ui.core.apply c
+  ui.core.takeAnswer(ui.dbFind.drawDbFind(ui.core, ui.marks))
   for c in ui.clearJobCounts.drawClearJobCounts(ui.core, ui.marks):
     ui.core.apply c
   for c in ui.clearSurvey.drawClearSurvey(ui.marks):

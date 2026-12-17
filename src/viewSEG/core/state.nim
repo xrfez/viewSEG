@@ -152,7 +152,7 @@ import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
 import app/[gathersources, gatheredits, layoutreads]
-import app/[joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
+import app/[dbfind, joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
   surveypreview, surveyrequest, surveywork]
 import app/refindexask
 import app/rulechanges
@@ -3261,6 +3261,10 @@ proc listProjectDbs*(state: var AppState) =
   state.projectDbs.list(state.jobs, state.inbox.poster, state.recordsHome, state.recordsPath,
     state.project.doc.name, state.project.dir, state.settings.recentProjects)
 
+func dbFind*(state: AppState): lent DbFind {.inline.} =
+  ## The question of a database kept for this project's folder that is gone, and its take.
+  state.dbFind
+
 proc deleteProjectDb*(state: var AppState; key: string) =
   ## Deletes the listed project database `key`, which the user confirmed, on a job.
   state.projectDbs.remove(state.jobs, state.inbox.poster, state.log, state.recordsHome, key,
@@ -4518,10 +4522,14 @@ proc adoptRecords(state: var AppState; force = false) =
   ## pending is handed to the one open first, so a write queued before the switch lands there,
   ## and that one is closed only after. A failed open of a project never reaches here. The same
   ## file is left as it is. `force` closes and opens it again without handing edits over:
-  ## Import has replaced the file, or closed it and left the old one.
+  ## Import has replaced the file, or closed it and left the old one. While the project's
+  ## question of a database kept for a folder that is gone waits (`core/app/dbfind`), the one
+  ## open is handed what is pending and closed the same way, and none is open until the
+  ## answer.
   if state.records.isNone: return
-  let path = state.recordsWanted
-  if path.len == 0 or (not force and path == state.recordsPath): return
+  let waiting = state.dbFind.waits(state.project.dir)
+  let path = if waiting: "" else: state.recordsWanted
+  if not waiting and (path.len == 0 or (not force and path == state.recordsPath)): return
   let kind = if path == state.userRecordsPath: skUser else: skProject
   if not force:
     state.sayUnwritten(state.handOverRecords(HandOverWait),
@@ -4529,6 +4537,11 @@ proc adoptRecords(state: var AppState; force = false) =
   state.dropShotTableView()
   if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
   state.recordsPath = path
+  if waiting:
+    (state.recordsStore, state.recordsState, state.recordsWhy, state.recordsSaid) =
+      (NoStore, ssClosed, "", false)
+    state.lists.restart(NoStore, false)
+    return
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
   state.recordsStore = state.records.openStore(path, kind, stamp = if kind == skUser:
     OpenStamp() else: OpenStamp(folder: state.project.dir, name: state.project.doc.name,
@@ -4548,6 +4561,22 @@ proc reopenIfImportClosed(state: var AppState; store: StoreId) =
   state.importReopenOnClose = false
   state.adoptRecords(force = true)
 
+proc takeChosenRecords(state: var AppState) =
+  ## The question of `core/app/dbfind` is answered: the project's records database opens,
+  ## and its survey is asked for as at the open.
+  state.adoptRecords()
+  if state.recordsPath != state.userRecordsPath: state.askHeldSurvey()
+
+proc takeDbTaken(state: var AppState; m: sink Msg) =
+  ## What the take of `core/app/dbfind` did: the project's records database opens.
+  if state.dbFind.take(state.log, m): state.takeChosenRecords()
+
+proc answerDbFind*(state: var AppState; yes: bool) =
+  ## The user's answer to the question of a database kept for this project's folder that is
+  ## gone: yes takes it, on a job; no opens a new empty one. Never an agent's (D615).
+  if state.dbFind.answer(yes, state.jobs, state.inbox.poster, state.log, state.recordsHome):
+    state.takeChosenRecords()
+
 proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) =
   ## Saves and closes the project, dropping any pending profile change note.
   ## At a switch, the next project adopts its store and layout.
@@ -4566,6 +4595,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   for job in [p.surveyJob, p.lookJob, p.originalsJob]:
     if job != NoJob: discard state.jobs.cancel(job, force = true)
   state.survey.dropHeldAsk() # a leave does not wait for its answer
+  state.dbFind.drop()
   state.releaseLock()
   state.refsHome = state.mainRefsHome
   state.refs = state.mainRefs
@@ -4821,6 +4851,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.jobCounts.leavePreview(state.jobs)
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
+  state.dbFind.offer(dir, move news.found, state.recordsHome, state.recordsPath)
   state.adoptRecords()
   if carried.len > 0:
     p.doc.stationMoves = carried # (the open files already follow them)
@@ -9842,6 +9873,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkMemoryLooked: state.takeLooked(move m)
     of mkRecordsInfo: state.recordsPage.take(state.log, move m)
     of mkProjectDbs: state.projectDbs.take(state.log, move m)
+    of mkDbTaken: state.takeDbTaken(move m)
     of mkSaved: state.takeSaved(m)
     of mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged, mkRecordsPage,
         mkRecordsPlan, mkRecordsDone:

@@ -7,6 +7,8 @@
 ## - a write queued before the switch lands in the database that was open;
 ## - a failed open switches nothing;
 ## - a quit during a switch loses nothing already handed to the old database;
+## - a write queued before a renamed project's question (`core/app/dbfind`) lands in the
+##   database that was open, and none is open while the question waits;
 ## - a project with no id keeps the user's database. Allowing a survey fill
 ##   by removing the id and database checks queued a write there.
 ##   This pins the outcome (no survey is held without an id); the `isProjectId` checks in
@@ -25,6 +27,7 @@ from viewSEG/core/flows/survey import submitSurveyFill, submitSurveyClear
 from viewSEG/core/records/jobqueries import SurveyPreplot
 import std/[assertions, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
+from viewSEG/core/app/dbfind import asking
 import viewSEG/core/[project, projectnif]
 import viewSEG/core/records/[storeprotocol, storethread, travelnames]
 import utils/[fixtures, records, waiting]
@@ -167,6 +170,29 @@ proc main*() =
       doAssert editsIn(db, a).lists[teKilled] == @[5, 7, 9], dumpOf(db)
       doAssert 9 notin editsAt(config, a).lists[teKilled], dumpRows(config)
       doAssert noVsdb(job) and noVsdb(other)
+
+    block queuedBeforeQuestion:
+      # a project renamed on this computer is opened while a write waits: its question holds
+      # its database back, and the write lands in the database that was open
+      var made = start(config)
+      made.newProject(fx.dir / "Renamed before", field)
+      made.shutdown()
+      moveDir(fx.dir / "Renamed before", fx.dir / "Renamed")
+      var st = start(config)
+      st.openProject(job)
+      let db = st.recordsFile
+      st.showFile(a)
+      st.holdStore(3000)
+      st.kill 11
+      st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "Renamed")
+      doAssert st.settle(st.inProject and st.project.dir == fx.dir / "Renamed" and
+        st.dbFind.asking), "the renamed project asked nothing"
+      doAssert st.recordsFile == "", st.recordsFile
+      doAssert waitUntil(editsIn(db, a).lists[teKilled] == @[5, 7, 9, 11]), dumpOf(db)
+      st.answerDbFind(yes = false)
+      doAssert st.settle(st.recordsReady)
+      doAssert st.recordsFile == projectDb(config, fx.dir / "Renamed"), st.recordsFile
+      st.shutdown()
 
     block noIdKeepsUser:
       let bare = fx.dir / "Bare"

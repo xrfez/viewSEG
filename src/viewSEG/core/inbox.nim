@@ -86,6 +86,8 @@ type
     mkProjectDbs
       ## this computer's project databases, or what a deletion of one did, from a job of the
       ## Project databases window (`core/app/projectdbs`)
+    mkDbTaken
+      ## what the take of a database kept for a folder that is gone did (`core/app/dbfind`)
     mkEditsList ## a file's list of edits, as the text of the file it is exported to
     mkEditsRead ## a file's list of edits the user imports, read
     mkSpectrum ## a spectrum window's spectrum, from the spectrum reader
@@ -370,6 +372,8 @@ type
       recordsLook*: RecordsLook
     of mkProjectDbs:
       projectDbs*: ProjectDbsMail
+    of mkDbTaken:
+      dbTaken*: DbMove
     of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone:
       recAnswer*: Answer
         ## carries its store and its request's id: a receiver drops one it no longer waits for

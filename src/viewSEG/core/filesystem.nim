@@ -1427,6 +1427,36 @@ proc setAsideClosedDb*(_: FileSystem; path, aside: string; moveSides = false): P
     raise
   syncFolderOf(aside)
 
+proc moveDbFolder*(_: FileSystem; dir, dest: string): bool {.raises: [IOError, OSError].} =
+  ## Renames the folder `dir` of a closed database, with every file in it, to `dest`
+  ## when `dest` does not exist, and syncs the folder that holds it; true when it did.
+  ## False when `dest` exists, an empty folder too: nothing is changed. Every database
+  ## file in `dir`, side files included, must pass `closedProblem` without the side
+  ## file rule (they move together), and every other entry must be a plain file:
+  ## else `IOError` and nothing is moved. Raises `OSError` when the rename fails
+  ## (`dest` on another drive, a folder that cannot be listed). Never copies.
+  ##
+  ## The caller serialises: call it only from the thread that opens databases, and
+  ## never while any connection of ours has a file of `dir` open.
+  enter(foList, dir)
+  for kind, path in walkDir(dir):
+    if kind != pcFile: raise newException(IOError, path & " is not a plain file")
+    if hasDbName(path): requireClosed(path, false)
+  enter(foWrite, dest)
+  when defined(windows):
+    result = moveNoReplaceRaw(dir, dest) # (a folder is never copied across drives)
+  else:
+    case renameStep(dir, dest)
+    of srMoved: result = true
+    of srExists: result = false
+    of srUnsupported:
+      # no rename that refuses to replace: one that replaces an empty folder only
+      if lookAt(dest).there: return false
+      proc cRename(a, b: cstring): cint {.importc: "rename", header: "<stdio.h>".}
+      if cRename(cstring(dir), cstring(dest)) != 0: failWith(int(posix.errno))
+      result = true
+  if result: discard syncFolderOf(dest)
+
 # ------------------------------------- checked writes, files that are new --
 
 proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}

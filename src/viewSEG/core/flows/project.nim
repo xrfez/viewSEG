@@ -73,7 +73,8 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
       state.openRefusal = ""
       inspectProjectWork(dir, state.inbox.poster)
     else:
-      openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, orMake)
+      openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, orMake,
+        state.recordsHome)
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive, showWaitingRemove: not make), work)
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
@@ -145,4 +146,5 @@ proc openStartupProject*(state: var AppState; project: Option[string]; by: Comma
   state.project.jobBy = by
   state.project.job = state.jobs.submit(JobSpec(title: "Open the startup project",
     lane: jlInteractive, cancellable: false), startProjectWork(request, named,
-    state.projectGap, state.defaultProjectOptions, denied, state.inbox.poster))
+    state.projectGap, state.defaultProjectOptions, denied, state.inbox.poster,
+    state.recordsHome))

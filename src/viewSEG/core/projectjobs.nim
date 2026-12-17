@@ -32,6 +32,7 @@ import diskio, displaypresets, filesystem, identity, inbox, jobs, layouts, persi
   project, projectnif, vendormaps
 import app/[defaultproject, relaunch]
 import projectjobs/[dbtransfer, jobpost, surveyrestore]
+from records/projectdbfiles import findGoneDb
 export dbtransfer.backupDatabaseWork, dbtransfer.importDatabaseWork, dbtransfer.importCloseAskMs,
   dbtransfer.ImportSwapped, dbtransfer.ImportReopen, dbtransfer.ImportIdle,
   dbtransfer.ImportCloseLeft, dbtransfer.ImportCloseLater, dbtransfer.ClosedMeanwhile,
@@ -262,7 +263,7 @@ proc projectDocumentExists(path: string): bool =
       raise newException(IOError, ProjectFileName & " cannot be read (" & e.msg.splitLines()[0] & ")")
 
 proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
-    np: NewProject; probe = false): ProjectNews =
+    np: NewProject; probe = false; records = ""): ProjectNews =
   result = ProjectNews(dir: dir, kind: pnOpened, created: make)
   var made = ProjectCreation()
   let lockPath = dir / LockName
@@ -334,6 +335,9 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         for n in l.notes: result.problems.add n.text
       ctx.setPhase "looking at its folders"
       looks(result.doc, dir, result.folders)
+      if records.len > 0: # (not a folder relative to this program's own)
+        ctx.setPhase "looking for its records database"
+        result.found = findGoneDb(records, result.doc.id, dir)
     except JobCancelledError:
       if result.lock.locked: fs.unlock(result.lock)
       raise
@@ -346,7 +350,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         fs.unlock(result.lock)
 
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
-    writes: ptr DiskIo = nil; orMake = false): JobWork {.jobMaker.} =
+    writes: ptr DiskIo = nil; orMake = false; records = ""): JobWork {.jobMaker.} =
   ## Opens a project on a job and posts its document and lock. With `make` it locks the
   ## destination and makes the project if the folder is empty. With `orMake` it makes
   ## the project only if there is no project document.
@@ -357,9 +361,12 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   ## An open that is refused posts the reason and fails the job.
   ## After taking the lock, it removes abandoned survey backups and temporaries.
+  ## With `records` (the configuration folder of the records databases), a project opened
+  ## with no records database there notes the one of its id whose folder is gone
+  ## (`ProjectNews.found`): it is offered, never taken here.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if not make and writes != nil: writes.flush()
-    var news = readOrMakeProject(ctx, dir, make, orMake, np)
+    var news = readOrMakeProject(ctx, dir, make, orMake, np, records = records)
     if news.refusal.len > 0:
       news.refusal = projectRefusal(news.doc.name, dir, news.refusal)
     let failure = news.failure & news.refusal
@@ -391,7 +398,7 @@ proc isStartupProject(path, dir, defaultDir: string): bool =
     result = true # Opening the project reports the document error.
 
 proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGap;
-    np: NewProject; keepRefusal: string; to: Poster): JobWork {.jobMaker.} =
+    np: NewProject; keepRefusal: string; to: Poster; records = ""): JobWork {.jobMaker.} =
   ## Classifies startup paths and opens the chosen project on the same job.
   ## On refusal, opens the default and returns the first reason with the result: a
   ## requested project that cannot be written gets the one sentence of an open in this
@@ -399,6 +406,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
   ## The refusal fails the job even when the default opens.
   ## The opened project's abandoned survey backups and temporaries are removed.
   ## If creation of a new default fails, takes back what it just made and reports any leftovers.
+  ## `records` notes a database to offer, as `openProjectWork`'s does.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var classified: seq[StartPath] = @[]
     for path in paths:
@@ -414,7 +422,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
       if denied.len > 0:
         result = ProjectNews(kind: pnOpened, dir: dir, failure: denied)
       else:
-        result = readOrMakeProject(ctx, dir, false, makeDefault, np)
+        result = readOrMakeProject(ctx, dir, false, makeDefault, np, records = records)
       if result.failure.len == 0 and result.refusal.len > 0:
         result.failure =
           if makeDefault: gap.failureWords(dir, result.refusal, result.created)

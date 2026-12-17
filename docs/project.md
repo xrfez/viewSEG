@@ -26,7 +26,19 @@ program's own database and are not shown in the project; they are shown with no 
 open. Edits made with no project are not brought into a new project. A database written by
 an older version, the project's or the user's, is renamed beside that file (under the
 configuration folder, not in the project folder) and a new empty one starts; a newer one is
-left unopened. A project whose folder cannot be written is refused before it opens, so its
+left unopened. A project folder renamed or moved on this computer has no database under its
+new key: when this computer holds the database of the same project id whose recorded folder
+is gone, the open asks one question, "This project's database was kept for <old folder>,
+which is gone. Use it here?" (of several such databases, the one opened last, and the
+question says how many). Use it here renames that database's folder to the new key and the
+project's survey and records come back; New empty database starts an empty one, as before,
+leaves the kept one where it is, and the question is asked again at the next open while the
+new database holds no records. While the question waits no records database is open (the
+project is open, and nothing waits on a job); leaving the project drops it. A database whose
+folder is still there (a copy of the project), or one whose folder does not answer, is not
+offered; a project with no id asks nothing. An agent sees the question in the `project`
+part (`recordsQuestion`) and cannot answer it: taking a database is the user's click only.
+A project whose folder cannot be written is refused before it opens, so its
 database is not used. A file this process already holds is not judged again. A header that
 cannot be read is not called older; the open says why the file could not be used. A file
 with the program's id and no schema yet (version 0, no table ever made: another open is
