@@ -449,7 +449,8 @@ proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVe
   ## The fold's colour bar in the plot's bottom-right corner: 0 to the highest fold, or for
   ## the difference the diverging bar from the most short of the plan to the most more than
   ## planned. Where it would cover the scale bar (`scale`, bottom-left: a narrow window) it
-  ## stands above it.
+  ## stands above it. A title wider than the plot wraps at the plot's width, so the legend
+  ## stays inside the map.
   let r = fu.foldNow(st)
   fu.foldLegend = ""
   if r.isNil or foldKey == 0: return
@@ -461,9 +462,10 @@ proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVe
   let top = if diff: $r.maxFold & " short" else: "0"
   let mid = if diff: "0" else: ""
   let high = if diff: $r.maxFold & " more" else: $r.maxFold
-  let ts = igCalcTextSize(title.cstring, nil, false, -1)
-  let hs = igCalcTextSize(high.cstring, nil, false, -1)
   let pad = 6'f32
+  let wrapW = max(1'f32, size.x - 20 - 2 * pad) # the plot less the corner gap and the padding
+  let ts = igCalcTextSize(title.cstring, nil, false, wrapW)
+  let hs = igCalcTextSize(high.cstring, nil, false, -1)
   let barW = if diff: 150'f32 else: 110'f32
   let barH = 10'f32
   let w = max(barW, ts.x) + 2 * pad
@@ -474,7 +476,8 @@ proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVe
   let lo = ImVec2_c(x: hi.x - w, y: hi.y - h)
   ImDrawList_AddRectFilled(dl, lo, hi, u32(withAlpha(ink.background, 210)), 3, 0)
   let c = u32(ink.outline)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: lo.y + pad), c, title.cstring, nil)
+  ImDrawList_AddText_FontPtr(dl, igGetFont(), igGetFontSize(),
+    ImVec2_c(x: lo.x + pad, y: lo.y + pad), c, title.cstring, nil, wrapW, nil)
   let y0 = lo.y + pad + ts.y + 2
   let steps = 32
   for k in 0 ..< steps:

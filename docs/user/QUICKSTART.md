@@ -1639,7 +1639,7 @@ was recorded than planned, a light grey where the two agree (so the bins as plan
 white map), the largest difference at either end of the legend "Fold difference (planned -
 recorded)", labelled "short" and "more"; a bin with no plan and no trace is clear. Zoomed far
 out, a block of bins shows its largest difference, the shortfall where a block holds a
-shortfall and an excess of one size. In a narrow window the legend stands above the scale bar.
+shortfall and an excess of one size. In a narrow window the legend stands above the scale bar, and a title wider than the map wraps to stay inside it.
 Its description says "2 short of the plan" or "2 more than planned". Only one of the three fold
 layers is drawn at a time: ticking one unticks the others. Both are dim, with the reason, when
 the survey cannot give a pre-plot fold or no seismic file is listed ("No seismic files are

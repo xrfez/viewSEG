@@ -36,6 +36,10 @@
 ## ticked did not happen"; with the legend left in the corner of a narrow window, "the legend
 ## covers the scale bar".
 ##
+## Seen to fail (the small window, 1024x768): with the legend title not wrapped, "the legend
+## leaves the map at (1024, 768)"; with the sampling not leaving out the bins under the source
+## and receiver marks, "the difference's colours at (1024, 768): 25 of 64 right".
+##
 ## Seen to fail: with a press held 500 ms and frames of 30 ms, "a click on the dim tick"
 ## counted seven frames from queueing, so the click landed after the X file and turned the
 ## layer on; "refused entered" accepted the old edges while Enter was still queued, and the
@@ -69,7 +73,7 @@
 ## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
 ## the bins are not single. `VIEWSEG_SCREENSHOTS=<dir>` saves map-fold-*.png there.
 
-import std/[assertions, math, monotimes, options, os, strformat, strutils, tables]
+import std/[assertions, math, monotimes, options, os, sequtils, strformat, strutils, tables]
 import parseSEG
 import viewSEG/core/[colourmaps, foldgrid, foldjobs, geometry, state]
 import viewSEG/ui/imgui/app
@@ -95,6 +99,7 @@ type
     sent: bool
 
 const Land = "samples/land/land"
+const MarkerReach = 6.0 ## pixels from a source or receiver mark that cover a bin's centre
 
 var wait = 0 ## frames since the step began
 var since = getMonoTime() ## when the step began
@@ -236,9 +241,11 @@ func unpack(c: uint32): Rgba =
     a: uint8(c shr 24))
 
 proc probe(f: FrameInfo; r: FoldResult; bins: seq[int];
-    want: proc (bin: int): Rgba): tuple[tried, right: int] =
+    want: proc (bin: int): Rgba; marked: seq[Vec2] = @[]): tuple[tried, right: int] =
   ## How many of a sample of `bins` that are on the screen have the colour `want(bin)` at
-  ## their centre.
+  ## their centre. A bin within `MarkerReach` pixels of a point of `marked` (screen points
+  ## where a source or receiver mark is drawn over the bins) is left out: in a small map
+  ## the marks cover the bins' centres.
   let plot = f.mapWindow.mapPlot
   let stride = max(1, bins.len div 60)
   var k = 0
@@ -246,7 +253,8 @@ proc probe(f: FrameInfo; r: FoldResult; bins: seq[int];
     let (x, y) = binCentre(r, bins[k])
     let p = f.screen(x, y)
     if p.x > plot.pos.x + 4 and p.x < plot.pos.x + plot.size.x - 4 and
-        p.y > plot.pos.y + 4 and p.y < plot.pos.y + plot.size.y - 4:
+        p.y > plot.pos.y + 4 and p.y < plot.pos.y + plot.size.y - 4 and
+        not marked.anyIt(abs(it.x - p.x) < MarkerReach and abs(it.y - p.y) < MarkerReach):
       inc result.tried
       if near(f.readPixel(int(round(p.x)), int(round(p.y))), want(bins[k]), 8): inc result.right
     k += stride
@@ -816,16 +824,26 @@ proc main*() =
         pressDid("In metres", seen, f.core.settings.map.lengths == dlMetres))
       runStages(fx, fx.dir / ("units-" & $inside), @[sFile, rFile], steps, size = size)
 
-    block narrow:
-      # Allow time to aim and press even with slow frames. The release waits
+    for (winSize, winTag) in [((1280, 800), "narrow"), ((1024, 768), "small")]:
+      let (size, tag) = (winSize, winTag)
+      # The small main window: the difference legend's long title must wrap inside the map and
+      # the colours still be read off the bins (below). Allow time to aim and press even with slow frames. The release waits
       # for the count so the scrollbar appears while the button is down.
-      shotFile(fx.dir / "shot3.sgy", 3, sources, receivers)
+      # The small window runs with a shot file missing, so the difference has colours to read.
+      if tag == "narrow": shotFile(fx.dir / "shot3.sgy", 3, sources, receivers)
+      else: removeFile fx.dir / "shot3.sgy"
+      let shotCount = if tag == "narrow": 6 else: 5
       putEnv("VIEWSEG_JOB_DELAY_MS", $(350 + 40 * frameSleepMs()))
       var steps: seq[Step]
       proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
         steps.add Step(name: name, act: act, done: done)
       var layers = Press()
       var tap = Press()
+      proc noop(f: FrameInfo) = discard
+      proc shot(f: FrameInfo; name: string) =
+        if shots.len > 0:
+          createDir(shots)
+          discard f.savePng(shots / name)
       proc browse(f: FrameInfo) = f.apply Command(kind: ckBrowse, paths: @[fx.dir])
       proc listed(f: FrameInfo): int =
         for e in f.core.fileList.entries:
@@ -834,7 +852,7 @@ proc main*() =
         f.core.survey.layers.len == 3 and f.mapWindow.mapImagesDrawn > 0 and
           f.mapWindow.mapShown.isSet and f.core.jobs.active.len == 0)
       step("the shot files listed", browse, proc (f: FrameInfo): bool =
-        f.listed == 6 and not f.core.fileList.scanning)
+        f.listed == shotCount and not f.core.fileList.scanning)
       step("the popover", proc (f: FrameInfo) =
         layers = Press(at: f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
         let released = f.pressRelease(f.markOf("map.layers"), layers)
@@ -877,8 +895,36 @@ proc main*() =
         let m = f.core.settings.map
         pressDid("Fold difference ticked", tap.phase == released, m.foldDifference and
           not m.foldActual and f.mapWindow.foldStatus == fmReady))
-      runStages(fx, fx.dir / "config-narrow", @[sFile, rFile, xFile], steps,
-        size = (1280, 800))
+      step("the popover closed", proc (f: FrameInfo) =
+        f.pressKey(skEscape, true)
+        f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
+        wait > 4 and f.markOf("map.fold").size.x == 0)
+      proc legendInside(f: FrameInfo): bool =
+        result = wait > 6 and f.markOf("map.fold legend").size.x > 0 and
+          f.mapWindow.foldLegendTitle == "Fold difference (planned − recorded)" and
+          f.mapWindow.foldBlocksDrawn > 0
+        if result:
+          f.shot("map-fold-difference-" & tag & ".png")
+          let (legend, plot) = (f.markOf("map.fold legend"), f.mapWindow.mapPlot)
+          doAssert legend.pos.x >= plot.pos.x and legend.pos.y >= plot.pos.y and
+            legend.pos.x + legend.size.x <= plot.pos.x + plot.size.x and
+            legend.pos.y + legend.size.y <= plot.pos.y + plot.size.y,
+            "the legend leaves the map at " & $size & ": " & $legend & " in " & $plot
+          if tag == "narrow": return true # no shot is missing: no colours to read
+          let r = f.mapWindow.foldResult[]
+          var bins: seq[int] = @[]
+          for k in 0 ..< r.counts.len:
+            if r.counts[k] != 0 or r.planned[k] != 0: bins.add k
+          var marked: seq[Vec2] = @[]
+          for spot in sources.values: marked.add f.screen(spot.x, spot.y)
+          for spot in receivers.values: marked.add f.screen(spot.x, spot.y)
+          let (tried, right) = f.probe(r, bins, proc (k: int): Rgba =
+            unpack(diffColour(r.counts[k], r.maxFold)), marked)
+          doAssert tried >= 12, "too few bins on the screen to probe at " & $size & ": " & $tried
+          doAssert right * 10 >= tried * 6, "the difference's colours at " & $size & ": " &
+            $right & " of " & $tried & " right"
+      step("the legend inside the map", noop, legendInside)
+      runStages(fx, fx.dir / ("config-" & tag), @[sFile, rFile, xFile], steps, size = size)
 
 when isMainModule:
   main()
