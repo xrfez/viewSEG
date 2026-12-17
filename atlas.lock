@@ -3,7 +3,7 @@
     "parseSEG": {
       "dir": "$deps/parseSEG",
       "url": "https://github.com/xrfez/parseSEG",
-      "commit": "1b214d31204e7269fd5bd00f3f44b78bf5af365b",
+      "commit": "e522799486afd61e988a1aa56c31681a95430385",
       "version": ""
     },
     "processSEG": {
