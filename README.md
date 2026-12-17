@@ -34,8 +34,8 @@ decoded with the vendor's own field names, and
 [looking at a record](docs/user/QUICKSTART.md#look-at-a-record). You can
 [reopen a file with different options](docs/user/QUICKSTART.md#reopen-with-options)
 and keep each window on its record.
-Use the [Files window](docs/user/QUICKSTART.md#step-through-a-folder) to filter a folder by name and
-step through the results.
+Use the [Files window](docs/user/QUICKSTART.md#step-through-a-folder) to filter a folder by name,
+check recording kinds and trace orders, and step through the results.
 
 **Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
 SEG P1) to link the plot and [the map](docs/user/QUICKSTART.md#the-map).

@@ -6708,9 +6708,8 @@ proc refreshPairs(state: var AppState) =
     inc f.revision
 
 proc takeKinds(state: var AppState; m: sink Msg) =
-  ## The kinds a job read: each is kept for the entry it was read for, unless that file changed
-  ## meanwhile (the watch asks for it again) or the shown file's facts are for it (`openTells`):
-  ## a probe that ends after the open's read does not replace what the read found.
+  # Keep each answer for the file as listed. The shown file's own facts take precedence
+  # even when the read finished before there was a row to fill.
   if m.kindsGen != state.files.gen or m.kindsVendors != state.vendor.gen:
     return # a listing, or the vendor maps, replaced since
   template f: untyped = state.files
@@ -6718,12 +6717,14 @@ proc takeKinds(state: var AppState; m: sink Msg) =
     let i = f.find(a.path)
     if i >= 0 and f.entries[i].size == a.size and f.entries[i].modified == a.modified:
       template e: untyped = f.entries[i]
-      let opened = state.openTells(i)
-      if not opened:
+      if state.openTells(i):
+        state.kindFromOpen()
+      else:
         e.kindState = a.state
         if a.state == ksKnown:
           e.recording = a.kind
           e.traceOrder = a.order
+        state.kindCache.remember(a, m.kindsVendors, f)
       # (an open file's own document, once it took one, says what it is treated as)
       let r = state.rememberedAt(a.path)
       # (and once its hash says no document is its own, none is: `takeHashed`)
@@ -6731,7 +6732,6 @@ proc takeKinds(state: var AppState; m: sink Msg) =
         state.loadTreat(a.path, a.treat, a.treatUnconfirmed)
       state.showTreat(e)
       f.changedAt(i)
-      if not opened: state.kindCache.remember(a, m.kindsVendors, f)
 
 proc takeVendorFields(state: var AppState; m: sink Msg) =
   ## The vendor fields a job listed for an open file: kept, unless the maps were loaded again

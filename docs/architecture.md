@@ -104,8 +104,9 @@ record, and the edits of the file at a path; and what a panel's gather leaves ou
 rules in effect, the traces a panel shows, the effective edits kept for it, the killed traces
 and those the record's template does not list (`hiddenOf`), and whether a trace is killed
 or reversed by the file's own edit or by a rule; and whether the shown file's facts, read
-whole, tell a row of Files its kind (`openTells`: then a kind probe that ends later does not
-replace them).
+whole, tell a row of Files its kind and trace order (`openTells`). If the read finished before
+the folder was listed, `takeKinds` uses those facts to fill the row and cache when the probe
+answers. The user's **Treat as** choices still take precedence.
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow

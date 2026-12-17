@@ -30,8 +30,9 @@
 ## facts were not held"; with `recFacts.ready` not asked, "facts that are not ready kept the
 ## row"; with the row's path not compared to `recPath`, "the shown file's facts kept another
 ## row"; with `ownKeys` not asked, "the facts of joined keys gave the row its kind".
+## Without `kindFromOpen` in `takeKinds`, "the row listed after the read has no kind".
 
-import std/[importutils, options, os, sequtils, strutils, times]
+import std/[assertions, importutils, options, os, sequtils, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/state {.all.}
@@ -324,6 +325,32 @@ proc main*() =
         setFsHook(nil)
         setIoHook(nil)
     st.shutdown()
+
+    block sliceReadsBeforeTheFolderIsListed:
+      let folder = fx.dir / "unlisted"
+      let path = writeSpecs(folder, "a", [spec(0, 0), spec(0, 1000), spec(0, 2000)])
+      var opened = initAppState()
+      opened.folderWatch.stop()
+      defer: opened.shutdown()
+      opened.apply Command(kind: ckOpen, paths: @[path])
+      doAssert opened.settle((opened.watchRecording(true); opened.recHave)),
+        "Slice did not read the file"
+      let facts = opened.recordingFacts
+      doAssert facts.ready and facts.ownKeys and facts.kind == rkReceiverContinuous
+      doAssert opened.fileList.entries.len == 0
+      opened.apply Command(kind: ckBrowse, paths: @[folder])
+      doAssert opened.settle((opened.watchRecording(true); opened.kindJob != NoJob)),
+        "the listing did not start a probe"
+      let probe = opened.kindJob
+      doAssert opened.settle((opened.watchRecording(true); opened.kindJob != probe)),
+        "the probe did not finish"
+      doAssert opened.kindOf(path) == some(facts.kind), "the row listed after the read has no kind"
+      let row = opened.fileList.entries[0]
+      doAssert row.traceOrderOf == some(facts.order), "the row did not take the open's order"
+      let cached = opened.kindCache.cachedKind(row, opened.vendorGen)
+      doAssert cached.isSome and cached.get.state == ksKnown and cached.get.kind == facts.kind and
+        cached.get.order == facts.order, "the open's facts were not cached"
+      doAssert opened.kindJob == NoJob, "a second probe started for the same file"
 
     block aVendorMapChangesWhatTheKindsAre:
       # the start times of this file live in a vendor block: without the map every trace is
