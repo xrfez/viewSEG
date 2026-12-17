@@ -1207,7 +1207,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       for edit in appliedEdits: editNames.add $edit
       let provenance = TextValues(source: source, edits: editNames.join(", "),
         reference: referenceForText(opts.correlation))
-      let defaults = if segdOut: DefaultCards() else: defaultTextCards(file[], provenance, firstKept)
+      let defaults = if segdOut: DefaultCards()
+        else: defaultTextCards(file[], provenance, firstKept)
       let defaultCards = defaults.cards
       let defaultEncoding = if like and not segdOut: file[].index.segy.text.encoding else: teEbcdic
       var cards = defaultCards

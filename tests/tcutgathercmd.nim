@@ -201,7 +201,9 @@ proc main*() =
         # The card is numbered and styled as the cards before it, and nothing follows it.
         let cards = result.textHeader.split('\n')
         let at = cards.mapIt("POSITIONS:" in it).find(true)
-        doAssert at > 0, name & ": the card has no place after the slice's cards"
+        # The fixture's slice writes cards 1 and 2, then SHOT LOG as card 3: POSITIONS is C 4.
+        doAssert at == 3, name & ": the card is not C 4: " & $(at + 1)
+        doAssert "SHOT LOG" in cards[2], name & ": C 3 is not the shot log: " & cards[2]
         doAssert cards[at] == alignLeft(cardPrefix(at + 1) & SurveyPositionsText, MaxTextLine),
           name & ": the card's number or style: " & cards[at]
         doAssert cards[at - 1].startsWith(cardPrefix(at)), name & ": the card before it"

@@ -13,9 +13,10 @@ an ellipsis.
 
 When an Output write or a slice stores a position from a survey join or a station move
 in a trace header, the default header adds `POSITIONS: from the project's survey`.
-The card is one of the writer's own cards: it follows SOURCE, EDITS, REFERENCE, WRITTEN BY
-and the first source record, and the source's carried cards follow it, each one card lower with
-its own text. When all 38 cards are used, the card takes the place of the last carried source
+The card is one of the writer's own cards. In an Output write it follows SOURCE, EDITS,
+REFERENCE, WRITTEN BY and the first source record; in a slice it follows SHOT LOG, or the
+correlation note when there is one. The source's carried cards follow it, each one card
+lower with its own text. When all 38 cards are used, the card takes the place of the last carried source
 card. A carried source card that already reads `POSITIONS: from the project's survey` is
 dropped, so a copy never claims the positions of an earlier write. Keeping the file's own
 positions leaves this card out. A template uses its own cards.

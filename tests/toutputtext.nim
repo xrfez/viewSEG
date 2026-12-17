@@ -287,6 +287,14 @@ proc main*() =
       alignLeft("C 3 POSITIONS: from the project's survey", MaxTextLine) &
       original[start + MaxTextLine .. ^1], "the card changed bytes outside card 3"
 
+    # A carried card cut short: nothing is written rather than a header with a torn card.
+    # Written to fail first: with the short-read check removed this wrote the card over it.
+    let torn = prefix & head[0 ..< 5 * MaxTextLine + 30]
+    writeFile(part, torn)
+    doAssertRaises IOError:
+      writeSurveyPositionsCard(part, teAscii, prefix.len, 4, 7, true)
+    doAssert readFile(part) == torn, "a short read of the carried cards changed the file"
+
   block surveyPositionsRule:
     var keys = TraceKeys()
     keys.rcvX = 1.0
