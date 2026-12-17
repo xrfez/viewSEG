@@ -697,24 +697,43 @@ proc main*() =
       let path = fx.dir / "field"
       let unnamed = projectKey("old", canonicalFolder(fx.dir / "old"))
       createDir(localDir(config, unnamed))
+      let damaged = projectKey("bad", canonicalFolder(fx.dir / "bad"))
+      createDir(localDir(config, damaged))
+      writeFile(localDir(config, damaged) / WorkingName, "this is not a database")
+      let recentFolder = fx.dir / "Recent one"
+      createDir(recentFolder)
+      let recent = projectKey("rec", canonicalFolder(recentFolder))
+      createDir(localDir(config, recent))
       var st = initAppState()
       defer: st.shutdown()
       st.rememberFilesIn(config)
       st.apply Command(kind: ckNewProject, projectPath: path)
       doAssert st.settle(st.inProject and st.recordsReady), "the project did not open"
+      var set = st.settings
+      set.recentProjects.add recentFolder
+      st.apply Command(kind: ckSettings, settings: set)
       st.listProjectDbs()
       doAssert st.settle(st.projectDbs.listed and not st.projectDbs.listing), "no list came"
       let revision = st.projectDbs.dbsRevision
       let rows = st.stateReport(Frontend(), ProjectDatabases).body["projectDatabases"]["databases"]
-      doAssert rows.len == 2, $rows
+      doAssert rows.len == 4, $rows
+      proc rowFor(name: string): JsonNode =
+        for r in rows:
+          if r["name"].getStr == name: return r
+        doAssert false, "no row named " & name
       doAssert rows[0]["state"].getStr == "this project", "the open database's state words changed"
       let db = st.projectDbs.dbs[0]
       doAssert rows[0] == %*{"name": "field", "path": st.project.dir,
         "lastOpened": openedText(db.lastOpened), "size": bytesText(db.size),
         "state": "this project", "why": "", "fromRecent": false}
-      doAssert rows[1] == %*{"name": unnamed, "path": "", "lastOpened": "", "size": "0 bytes",
-        "state": "unnamed", "why": st.projectDbs.dbs[1].why, "fromRecent": false},
-        "the unnamed database differs from the window"
+      let unnamedRow = rowFor(unnamed)
+      doAssert unnamedRow["path"].getStr == "" and unnamedRow["state"].getStr == "unnamed" and
+        unnamedRow["fromRecent"].getBool == false, "the unnamed database differs from the window"
+      let bad = rowFor(damaged)
+      doAssert bad["why"].getStr.len > 0, "a damaged database gave no reason"
+      let matched = rowFor("Recent one")
+      doAssert matched["fromRecent"].getBool and matched["path"].getStr == recentFolder,
+        "a recent project's folder did not name its database"
       doAssert st.stateReport(Frontend(), ProjectDatabases).body["projectDatabases"]["status"]
         .getStr == "", "a list with rows has a status"
       doAssert st.projectDbs.dbsRevision == revision, "reading state changed the listing"

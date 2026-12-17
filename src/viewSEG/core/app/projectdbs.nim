@@ -63,7 +63,9 @@ const NotReadText* = "Not read yet: the Project databases window has not listed 
 
 func listStatus*(p: ProjectDbs): string =
   ## The window's words on the list: why it could not be read, that it is being read, or that
-  ## no database exists. "" when the list has rows or none was asked for yet.
+  ## no database exists. A read error of an earlier listing takes precedence while a new one
+  ## runs. "" when the list has rows or none was asked for yet; a list refreshed while it has
+  ## rows keeps them and says "Reading..." until the new one comes.
   if p.listWhy.len > 0: "The list could not be read: " & p.listWhy
   elif p.listing != NoJob: "Reading..."
   elif p.listed and p.dbs.len == 0: "No project database on this computer."

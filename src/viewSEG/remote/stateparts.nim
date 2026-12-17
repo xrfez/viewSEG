@@ -67,7 +67,7 @@ const
       about: "The open project, its data folders and survey, and the grid folders."),
     StatePart(name: "projectDatabases",
       about: "The last list from Project databases: name, project folder, last opened, " &
-        "size with side files, state and why unreachable, and the list's status."),
+        "size with side files, state and the database read error if any, and the list's status."),
     StatePart(name: "properties",
       about: "The properties of the file the Seismic window shows."),
     StatePart(name: "compare",
