@@ -57,6 +57,7 @@
 ## click is not sent while the button's rectangle is outside the window: the
 ## failure names that rectangle.
 ##
+## With no live ruler value, the named option still reads empty after a Ctrl drag.
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-*.png there.
 
@@ -66,7 +67,7 @@ import viewSEG/ui/imgui/app
 import viewSEG/view/maplayers
 import imguin/cimgui
 import privatefiles
-import utils/[fixtures, waiting]
+import utils/[fixtures, mapwords, waiting]
 
 type
   Step = object
@@ -490,6 +491,8 @@ proc runMain() =
           f.mapWindow.rulerText
         doAssert f.core.selection.points.len == 9, "the ruler changed the selection"
         doAssert f.mapWindow.rulerOn, "a Ctrl drag left the Ruler button off"
+        doAssert f.frontend.mapOptions().mapRow("map.ruler").value == "on",
+          "the Ruler option did not turn on after a Ctrl drag"
         measured = f.mapWindow.rulerText
         f.shot("map-fixture-ruler.png"))
 

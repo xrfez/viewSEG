@@ -34,3 +34,14 @@ func shownLengths*(st: AppState): tuple[unit: SurveyUnit; factor: float64] =
     of dlUsFeet: suUsFeet
   if want == u or metresPerUnit(u).isNaN: (u, 1.0)
   else: (want, metresPerUnit(u) / metresPerUnit(want))
+
+func lengthUnitName*(u: SurveyUnit): string =
+  ## The unit a length is stated in, as the ruler's tooltip names it.
+  case u
+  of suMetres: "metres (m)"
+  of suFeet: "feet (ft)"
+  of suUsFeet: "US survey feet (ftUS)"
+  of suNotGiven: "the survey's units"
+  of suDegrees: "degrees"
+  of suArcSeconds: "arc seconds"
+  of suDms: "degrees, minutes and seconds"

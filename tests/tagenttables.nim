@@ -82,6 +82,7 @@
 ##
 ## Without registration of `seismicOptions`, "the named seismicOptions part was refused".
 ## With the part included in the overview, "the overview includes Seismic options".
+## With the read using the rounded readout formatter, it reports 1.23 for 1.234.
 ## Without registration of `mapOptions`, "the named mapOptions part was refused"; with a row
 ## dropped from `mapDocs`, "the named read dropped a Map row"; with the part in the overview,
 ## "the overview includes Map options".
@@ -598,6 +599,19 @@ proc main*() =
         "seismicOptions"), "a different named part includes Seismic options"
       doAssert not st.stateReport(Frontend(), "{}").body.hasKey("seismicOptions"),
         "the overview includes Seismic options"
+  block mapTolerance:
+    var st = initAppState()
+    defer: st.shutdown()
+    var settings = st.settings
+    settings.map.positionTolerance = 1.234
+    settings.map.filters.incl mfPositionOff
+    st.apply Command(kind: ckSettings, settings: settings)
+    let named = st.stateReport(Frontend(), """{"parts":["mapOptions"]}""")
+    let rows = named.body["mapOptions"]["options"]
+    let tolerance = rows.elems.filterIt(it["id"].getStr == "map.filter.tolerance")
+    doAssert tolerance.len == 1 and tolerance[0]["value"].getStr == "1.234",
+      "the named read rounded the tolerance box value: " & $tolerance
+
   block mapOptionsNamed:
     var st = initAppState()
     defer: st.shutdown()

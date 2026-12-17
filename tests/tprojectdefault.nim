@@ -55,7 +55,8 @@ import viewSEG/core/[agentlevels, filesystem, inbox, jobs, project, projectjobs,
   state]
 import viewSEG/core/app/defaultproject
 import viewSEG/remote/[schema, tools]
-import viewSEG/view/[joblist, underlayrows]
+import viewSEG/core/underlayrows
+import viewSEG/view/joblist
 from viewSEG/core/vendormaps import VendorFolderName, VendorReadmeName
 import utils/[faultyfs, fixtures, waiting]
 

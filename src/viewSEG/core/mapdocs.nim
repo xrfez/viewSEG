@@ -2,12 +2,10 @@
 ## control's label and tooltip to the window and to the agent. The layer rows of the Layers
 ## popover are not here (`layerDocs` describes them); the filters and the noise exclusion
 ## come from `filterDocs` and `noiseDocs`. A control with no tooltip has an empty
-## explanation. The window gives the live words (the fold labels, the reasons, the underlay
-## rows) in a `MapInputs`.
+## explanation. The window supplies its fold display, underlay progress and ruler state.
 
 import std/[math, strutils]
-import foldjobs, foldsplit, geometryqc, mapkinds, mapunits, optiondocs, readout, settings,
-  spread, state
+import foldjobs, foldsplit, geometryqc, mapkinds, mapunits, optiondocs, settings, spread, state, underlayrows
 from reads/panels import positionToleranceSetting
 
 type
@@ -63,28 +61,12 @@ type
     ucFind
     ucRemove
 
-  MenuState* = enum ## What an underlay's menu offers of one item.
-    msAbsent
-    msOff
-    msOn
-
-  UnderlayInput* = object
-    ## One underlay row as the window draws it now.
-    key*: string     ## the path it was added with
-    name*: string
-    tick*: bool
-    percent*: int    ## the opacity, 0 to 100
-    canMoveUp*, canMoveDown*: bool
-    tooltip*: string ## the row's status and info lines, "" when none
-    menu*: array[ucChooseSystem .. ucRemove, MenuState]
-
   MapInputs* = object
-    ## What only the window knows: its fold layer lines and reasons, its underlay rows.
-    foldLabels*: array[FoldKind, string] ## "" gives the layer's name
-    foldWhy*: array[FoldKind, string]    ## why a fold layer cannot be ticked, "" when it can
-    underlays*: seq[UnderlayInput]
-    lengthUnit*: string
-      ## the unit the ruler states lengths in, as its tooltip names it
+    ## Display state held by the Map window.
+    foldLabels*: array[FoldKind, string] ## "" gives the layer's name.
+    foldWhy*: array[FoldKind, string]    ## Why a fold layer cannot be ticked, "" when it can.
+    underlayPieces*: seq[UnderlayPieces] ## Progress of the window's underlay reads.
+    rulerOn*: bool                       ## Whether the ruler button is on.
 
 const
   OpacityStep* = 5                   ## the opacity slider moves in steps of this many per cent
@@ -289,17 +271,25 @@ func shotSources(st: AppState): int =
   for l in st.survey.layers:
     if l.origin == loSurveyFile: result += l.points[prSource].len
 
-func underlayRow(u: UnderlayInput; c: UnderlayControl; value, args: string;
-    why = ""): OptionDoc =
-  ## One control of an underlay's row. Its id ends with the underlay's name.
+func mapNumberText*(v: float64): string =
+  ## Formats a number as the map's input box shows it.
+  if v == round(v) and abs(v) < 1e15: $int64(v) else: $v
+
+func toleranceUnit*(st: AppState): SurveyUnit =
+  ## The unit of the position tolerance box, from the active check or the survey.
+  let g = st.recordQc.geometry
+  if g.ready and g.tolerance > 0: g.positionUnit else: st.surveyUnit
+
+func underlayRow(u: UnderlayRowView; c: UnderlayControl; value, args: string;
+    hidden: bool; why = ""): OptionDoc =
   result = UnderlayWords[c]
   result.id &= "." & u.name
   if c == ucShow:
     result.label = u.name
     if u.tooltip.len > 0: result.explain = u.tooltip
   result.value = value
-  result.whyNot = why
-  result.available = why.len == 0
+  result.whyNot = if hidden: "Underlays is hidden" else: why
+  result.available = result.whyNot.len == 0
   result.change = UnderlayChange & args & NeedsKeep
 
 proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
@@ -320,9 +310,9 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
     "scale")
   result.add described(moBack, "", "command \"" & $ckMapBack & "\"",
     why = (if st.map.back.len == 0: "There is no earlier view" else: ""))
-  result.add described(moRuler, "",
+  result.add described(moRuler, onOff(inputs.rulerOn),
       refused = "A measure made by dragging on the map: no command draws it",
-    explain = rulerTip(inputs.lengthUnit))
+    explain = rulerTip(lengthUnitName(st.shownLengths.unit)))
   result.add described(moMore, "", refused = NoPopoverCommand)
   result.add described(moColourBy, $m.colourBy, MapChange &
     "colourBy: \"off\", \"faults\" or \"mean RMS\")" &
@@ -390,30 +380,29 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
     label = shotsLabel(sources, st.shots.pointRefs.len))
   result.add described(moGroupUnderlays, onOff(mgUnderlays notin m.hiddenGroups),
       refused = NoGroupCommand)
-  for u in inputs.underlays:
+  let hidden = mgUnderlays in m.hiddenGroups
+  for u in underlayRows(st.underlays, inputs.underlayPieces):
     let file = ", underlayFile (\"" & u.key & "\")"
-    result.add underlayRow(u, ucShow, onOff(u.tick), "\"show\"" & file & ", underlayShown")
+    result.add underlayRow(u, ucShow, onOff(u.tick), "\"show\"" & file & ", underlayShown", hidden)
     result.add underlayRow(u, ucOpacity, $u.percent & "%",
-        "\"opacity\"" & file & ", underlayOpacity (0 to 1)")
+      "\"opacity\"" & file & ", underlayOpacity (0 to 1)", hidden)
     result.add underlayRow(u, ucMenu, "",
-        "\"system\" or \"clearSystem\" or \"find\" or \"remove\"" & file)
-    result.add underlayRow(u, ucUp, "", "\"moveUp\"" & file, (
-        if u.canMoveUp: "" else: "It is the top one"))
-    result.add underlayRow(u, ucDown, "", "\"moveDown\"" & file, (
-        if u.canMoveDown: "" else: "It is the last one"))
-    for c in ucChooseSystem .. ucRemove:
-      if u.menu[c] != msAbsent:
-        result.add underlayRow(u, c, "", [ucChooseSystem: "\"system\"" & file &
-          ", underlayCode (\"EPSG:32614\")",
-          ucAsTheFileSays: "\"clearSystem\"" & file, ucFind: "\"find\"" & file &
-          ", underlayFound (the path it is now at)",
-          ucRemove: "\"remove\"" & file][c],
-          (if u.menu[c] == msOn: "" else: "Not on offer for this underlay now"))
-  # the filters, the position tolerance after its filter, then the noise exclusion
-  let g = st.recordQc.geometry
-  let unit = if g.ready and g.tolerance > 0: g.positionUnit else: st.surveyUnit
+      "\"system\" or \"clearSystem\" or \"find\" or \"remove\"" & file, hidden)
+    result.add underlayRow(u, ucUp, "", "\"moveUp\"" & file, hidden,
+      (if u.canMoveUp: "" else: "It is the top one"))
+    result.add underlayRow(u, ucDown, "", "\"moveDown\"" & file, hidden,
+      (if u.canMoveDown: "" else: "It is the last one"))
+    for item in u.menu:
+      let c = [riChooseSystem: ucChooseSystem, riAsTheFileSays: ucAsTheFileSays,
+        riFind: ucFind, riRemove: ucRemove][item.item]
+      result.add underlayRow(u, c, "", [ucChooseSystem: "\"system\"" & file &
+        ", underlayCode (\"EPSG:32614\")",
+        ucAsTheFileSays: "\"clearSystem\"" & file, ucFind: "\"find\"" & file &
+        ", underlayFound (the path it is now at)", ucRemove: "\"remove\"" & file][c], hidden,
+        (if item.enabled: "" else: "Not on offer for this underlay now"))
+  # The filters, the position tolerance after its filter, then the noise exclusion.
   tolerance = mapWords(moTolerance)
-  tolerance.value = numberText(positionTolerance(st.positionToleranceSetting, unit))
+  tolerance.value = mapNumberText(positionTolerance(st.positionToleranceSetting, st.toleranceUnit))
   tolerance.available = mfPositionOff in m.filters
   tolerance.whyNot = if tolerance.available: "" else: "Shown once the header position " &
     "filter is on"

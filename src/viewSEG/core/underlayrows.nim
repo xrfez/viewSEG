@@ -12,7 +12,7 @@
 
 import std/[math, os, options]
 import parseSEG/common/diagnostics
-import ../core/[coordreport, underlayjobs, underlayplace, underlays, underlaystate]
+import coordreport, underlayjobs, underlayplace, underlays, underlaystate
 
 type
   RowTone* = enum

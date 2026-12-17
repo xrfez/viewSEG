@@ -41,7 +41,7 @@
 
 import std/[options, os, strutils, times]
 import viewSEG/core/[coords, project, projectnif, spatial, state, underlayplace]
-import viewSEG/view/underlayrows
+import viewSEG/core/underlayrows
 import utils/[faultyfs, fixtures, tiffwrite, waiting]
 
 proc start(config: string): AppState =

@@ -65,10 +65,6 @@ proc binBox*(id: string; buf: var array[24, char]; hint: string): bool =
     csize_t(buf.len), 0, nil, nil)
   igIsItemDeactivatedAfterEdit()
 
-func numberText*(v: float64): string =
-  ## `v` as a box shows it: "5", "0.5".
-  if v == round(v) and abs(v) < 1e15: $int64(v) else: $v
-
 proc fillBox*(buf: var array[24, char]; text: string) =
   ## Copies text into the input buffer, leaving room for a NUL terminator.
   for i in 0 ..< buf.len: buf[i] = '\0'

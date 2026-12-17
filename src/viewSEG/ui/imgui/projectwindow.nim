@@ -14,7 +14,8 @@ import std/[algorithm, math, os, options, strutils, times]
 import imguin/cimgui
 import ../../core/[components, crsdef, join, noisearea, qclimits, sensors, state]
 from ../../core/app/relaunch import CloseProjectHelp
-import ../../view/[theme, underlayrows]
+import ../../core/underlayrows
+import ../../view/theme
 import chrome, clearsurvey, crschooser, focus, icons, jobsection, style
 
 type

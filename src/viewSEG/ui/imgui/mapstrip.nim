@@ -285,17 +285,16 @@ func noiseLines(st: AppState): seq[string] =
 proc toleranceRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var MapOutput) =
   ## Beside the position filter: how far a header position may be from the position in
   ## force, in the survey's unit ("more than [ 5 ] m from the survey"); emptied, the default.
-  let g = st.recordQc.geometry
-  let unit = if g.ready and g.tolerance > 0: g.positionUnit else: st.surveyUnit
+  let unit = st.toleranceUnit
   let shown = positionTolerance(st.positionToleranceSetting, unit)
   if not p.toleranceSet or p.toleranceFor != shown:
-    p.toleranceBuf.fillBox(mapoutput.numberText(shown))
+    p.toleranceBuf.fillBox(mapNumberText(shown))
     (p.toleranceFor, p.toleranceSet) = (shown, true)
   igIndent(0)
   igAlignTextToFramePadding()
   igTextUnformatted(mapWords(moTolerance).label.cstring, nil)
   igSameLine(0, -1)
-  if binBox("##positiontolerance", p.toleranceBuf, mapoutput.numberText(positionTolerance(0, unit))):
+  if binBox("##positiontolerance", p.toleranceBuf, mapNumberText(positionTolerance(0, unit))):
     let v = boxValue(p.toleranceBuf)
     if v == 0 or v in MinPositionTolerance .. MaxPositionTolerance:
       if st.inProject and st.project.doc.qcLimits.hasPositionTolerance:
@@ -306,7 +305,7 @@ proc toleranceRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var Ma
         res.commands.add Command(kind: ckSettings, settings: s)
     p.toleranceSet = false # (refused: the box shows the tolerance in force again)
   marks.mark("map.filter tolerance")
-  marks.mark("map.filter tolerance " & mapoutput.numberText(shown))
+  marks.mark("map.filter tolerance " & mapNumberText(shown))
   tip(p.drawn.say(mapWords(moTolerance).id, mapWords(moTolerance).label,
     mapWords(moTolerance).explain))
   igSameLine(0, -1)

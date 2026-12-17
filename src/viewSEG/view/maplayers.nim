@@ -306,17 +306,6 @@ func coordinatesText*(at: MapPoint; perPixel: float64; units: string): string =
   "E " & fixed(at.x, d) & "   N " & fixed(at.y, d) & (if units.len > 0: " " & units
     else: "  (units not given)")
 
-func lengthUnitName*(u: SurveyUnit): string =
-  ## The unit a length is stated in, as the ruler's tooltip names it.
-  case u
-  of suMetres: "metres (m)"
-  of suFeet: "feet (ft)"
-  of suUsFeet: "US survey feet (ftUS)"
-  of suNotGiven: "the survey's units"
-  of suDegrees: "degrees"
-  of suArcSeconds: "arc seconds"
-  of suDms: "degrees, minutes and seconds"
-
 type
   MapRuler* = object
     ## The map's one ruler, on or off. On, the button is lit and a plain

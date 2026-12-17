@@ -6,16 +6,16 @@
 ## coordinate system. `sync` gives the tracker what the state holds (each opened underlay, its
 ## order, whether it is shown), polls it, and runs its commands on the map renderer's GPU layer;
 ## `draws` says what to draw, bottom first. `drawRows` lists the underlays in the Layers list
-## from `view/underlayrows`: the tick, the name, the opacity, up and down, the status line and
+## from `core/underlayrows`: the tick, the name, the opacity, up and down, the status line and
 ## the row's menu. Every change a row makes is a `ckUnderlay` command; the window never changes
 ## the state itself.
 
 import std/[hashes, monotimes, os, strutils, tables, times]
 import imguin/cimgui
-import ../../core/[mapdocs, mapview, spatial, state, underlaystate, underlayplace, underlays]
+import ../../core/[mapdocs, mapview, spatial, state, underlaystate, underlayplace, underlayrows, underlays]
 import ../../core/underlaytracker except CommandKind
 import ../../gpu/mapunderlay
-import ../../view/[theme, underlayrows]
+import ../../view/theme
 import crschooser, mapoutput, marks, style
 
 export underlayrows.UnderlayRowView
@@ -313,7 +313,7 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
   igUnindent(0)
   igPopID()
 
-proc pieces(u: UnderlayUi; st: AppState): seq[UnderlayPieces] =
+proc pieces*(u: UnderlayUi; st: AppState): seq[UnderlayPieces] =
   ## How far the tracker is with each underlay: the pieces held of those wanted.
   if u.started:
     for r in st.underlays:

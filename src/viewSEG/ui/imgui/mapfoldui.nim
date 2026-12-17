@@ -93,7 +93,7 @@ func foldKindOf(m: MapOptions): FoldKind =
   ## The layer drawn: the difference, else the recorded fold, else the pre-plot.
   if m.foldDifference: fkDifference elif m.foldActual: fkActual else: fkPreplot
 
-proc foldWords(fu: FoldUi; st: AppState; kind: FoldKind): string =
+proc foldWords*(fu: FoldUi; st: AppState; kind: FoldKind): string =
   ## The line of fold layer `kind` in the Layers popover.
   let name = FoldNames[kind]
   if not st.settings.map.foldOn(kind): return name

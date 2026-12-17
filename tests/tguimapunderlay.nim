@@ -71,6 +71,9 @@
 ## pieces drawn in the frame's order, not coarsest first, "a coarse piece under a fine one,
 ## given fine first" failed (the stand-in covered the fine piece).
 ##
+## With the named read using the last Layers draw, the underlay is absent before the first
+## opening and its opacity stays at 50% after a closed-menu change to 75%.
+## With the hidden-group check omitted, the underlay tick reads available while disabled.
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`
 ## (the tester does). `VIEWSEG_SCREENSHOTS=<dir>` saves the scenes as PNG files there.
 ## Polling grid-folder replies inside the popup lost the launch after Cancel.
@@ -79,11 +82,11 @@
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
 import sdl3_nim
-import viewSEG/core/[geometry, mapview, spatial, state, survey, underlaytiles]
+import viewSEG/core/[geometry, mapview, spatial, state, survey, underlayrows, underlaytiles]
 import viewSEG/gpu/[gl, mappoints]
 import viewSEG/ui/imgui/[agentshot, app]
 from viewSEG/ui/imgui/outputwindow import fileUrl
-import viewSEG/view/[maplayers, underlayrows]
+import viewSEG/view/maplayers
 import utils/[faultyfs, fixtures, folderlaunch, mapwords, tiffwrite, waiting]
 
 const
@@ -617,6 +620,8 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
           doAssert out0.same(ink.background, 3), "outside the underlay is the background " & show(
               ink.background) & ": " &
             show(out0)
+          let row = f.frontend.mapOptions().mapRow("map.underlay.show." & UnderlayName)
+          doAssert row.value == "on", "Map options lost the underlay before Layers opened"
           f.shot("underlay-map.png"))
     add("the Layers list", proc (f: FrameInfo) =
       f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
@@ -679,6 +684,29 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
         doAssert c.same(want, 4), "half an underlay over the background: " & show(c) &
           ", wanted " & show(want)
         doAssert not c.same(PictureColour, 8), "opacity 50 % changed nothing")
+    add("the opacity changes while Layers is closed", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: tif,
+        underlayOpacity: 0.75)), proc (f: FrameInfo): bool =
+      result = f.closed and f.core.underlays[0].entry.opacity == 0.75
+      if result:
+        let row = f.frontend.mapOptions().mapRow("map.underlay.opacity." & UnderlayName)
+        doAssert row.value == "75%", "Map options kept the old opacity: " & row.value)
+    add("the group is hidden while Layers is closed", proc (f: FrameInfo) =
+      var settings = f.core.settings
+      settings.map.hiddenGroups.incl mgUnderlays
+      f.apply(Command(kind: ckSettings, settings: settings)), proc (f: FrameInfo): bool =
+      result = f.closed and mgUnderlays in f.core.settings.map.hiddenGroups
+      if result:
+        let row = f.frontend.mapOptions().mapRow("map.underlay.show." & UnderlayName)
+        doAssert row.id.len > 0 and not row.available and row.whyNot == "Underlays is hidden",
+          "Map options offered the tick of an underlay in a hidden group")
+    add("the group is shown again", proc (f: FrameInfo) =
+      var settings = f.core.settings
+      settings.map.hiddenGroups.excl mgUnderlays
+      f.apply(Command(kind: ckSettings, settings: settings))
+      f.apply(Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: tif,
+        underlayOpacity: 0.5)), proc (f: FrameInfo): bool =
+      mgUnderlays notin f.core.settings.map.hiddenGroups and f.core.underlays[0].entry.opacity == 0.5)
     add("the chooser's list", proc (f: FrameInfo) =
       f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
       stepWait > 3 and f.markOf("map.underlay menu " & UnderlayName).size.x > 0)

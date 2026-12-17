@@ -21,3 +21,8 @@ proc doAssertDrawnAreRows*(drawn: seq[DrawnWord]; rows: seq[OptionDoc];
     seen.add w.id
   for id in must:
     doAssert id in seen, "not drawn: " & id
+
+func mapRow*(rows: seq[OptionDoc]; id: string): OptionDoc =
+  ## Finds a Map option by ID, with an empty row for a missing control.
+  for row in rows:
+    if row.id == id: return row

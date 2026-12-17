@@ -24,7 +24,7 @@
 
 import std/[assertions, importutils, options, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
-    state, traceorder, windowbook]
+    state, traceorder, underlaystate, underlays, windowbook]
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/schema
 import viewSEG/view/maplayers
@@ -80,8 +80,11 @@ proc main*() =
     var inputs = MapInputs()
     inputs.foldWhy[fkPreplot] = "needs a relation file"
     inputs.foldLabels[fkActual] = "Actual fold: max fold 7"
-    inputs.underlays = @[UnderlayInput(key: "/a/b.tif", name: "b.tif", tick: true, percent: 40,
-      canMoveDown: true, menu: [msOn, msAbsent, msOff, msOn])]
+    privateAccess(AppState)
+    var entry = initUnderlayEntry("", "/a/b.tif")
+    entry.opacity = 0.4
+    st.underlays = @[UnderlayRow(id: 1, entry: entry, status: usShown),
+      UnderlayRow(id: 2, entry: initUnderlayEntry("", "/a/c.tif"), status: usMissing)]
     let rows = st.mapDocs(inputs)
     doAssert rows.rowOf("map.colour.by").value == "faults"
     doAssert rows.rowOf("map.colour.side").value == "sources"
@@ -101,9 +104,10 @@ proc main*() =
     doAssert not rows.rowOf("map.underlay.up.b.tif").available
     doAssert rows.rowOf("map.underlay.down.b.tif").available
     doAssert rows.rowOf("map.underlay.system.b.tif").available
-    doAssert not rows.rowOf("map.underlay.find.b.tif").available
+    doAssert not rows.rowOf("map.underlay.file-system.b.tif").available
+    doAssert rows.rowOf("map.underlay.find.c.tif").available
     for r in rows:
-      doAssert not r.id.endsWith(".file-system.b.tif"), "an absent menu item has a row"
+      doAssert r.id != "map.underlay.find.b.tif", "an absent menu item has a row"
     s.map.colourBy = cbOff
     st.apply Command(kind: ckSettings, settings: s)
     doAssert not st.mapDocs(MapInputs()).rowOf("map.colour.side").available

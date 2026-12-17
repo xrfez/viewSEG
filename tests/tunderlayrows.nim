@@ -11,7 +11,7 @@
 
 import std/[options, os, times]
 import ../src/viewSEG/core/[crsdef, underlayjobs, underlayplace, underlays, underlaystate]
-import ../src/viewSEG/view/underlayrows
+import ../src/viewSEG/core/underlayrows
 
 proc row(id: int; file: string; status: UnderlayStatus; sentence = ""): UnderlayRow =
   result = UnderlayRow(id: id, entry: initUnderlayEntry("maps" / file, "/job/maps" / file),

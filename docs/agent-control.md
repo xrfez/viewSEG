@@ -291,7 +291,9 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   strip, the Layers popover (the colour choices, the group ticks, the template, the fold layers
   and their bins, offsets and sectors, the shots in the folder, the underlay rows, the filters with
   the position tolerance, the noise exclusion) and the gear popover. Each row has the fields of
-  the Seismic read, with the window's own words. The layer rows of the popover stay in `map`'s
+  the Seismic read, with the window's own words. The values follow the Map as its controls
+  change, including when the popovers are closed. Underlay controls are disabled while the
+  Underlays group is hidden. The layer rows of the popover stay in `map`'s
   `options`. The `map` part still lists the filters, the noise exclusion and the layers. The
   overview omits this part.
 
