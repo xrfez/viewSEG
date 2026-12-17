@@ -7,7 +7,8 @@
 ## Seen to fail: with the cursor ignored, `{stem}` landed at the end of the
 ## text, not inside the line; with the trailing blank lines kept, "a blank
 ## line at the end counted as a line"; with the preview problem left out, a
-## token the file lacks showed no problem.
+## token the file lacks showed no problem. Filling session positions in the preview without
+## the keep-own note hid where the write gets the positions.
 
 import std/[os, strutils]
 import parseSEG
@@ -94,6 +95,18 @@ proc main*() =
     doAssert wantedParts(late) == {}
     late.text = "{sensorSerial}"
     doAssert npSensorSerial in wantedParts(late)
+
+  block keepOwnPreview:
+    let e = initTextEdit(OutputText(name: "Point", lines: @["POINT {srcPoint}"]))
+    var values = sampleValues(1_795_478_400_000_000'i64)
+    values.values[npSrcPoint] = NameValue(state: nvNumber, number: 999.0)
+    let preview = previewOf(e, values, false, keepOwn = true)
+    doAssert preview.lines == @["POINT 999"], $preview.lines
+    doAssert preview.positionsNote ==
+      "The preview shows session positions. The write uses the file's original header positions.",
+      "keep-own preview gave no position warning"
+    doAssert previewOf(e, values, false).positionsNote.len == 0
+    doAssert previewOf(e, values, true, keepOwn = true).positionsNote.len == 0
 
   block vendorToken:
     ## Seen to fail: with the sample preview not filling a vendor field, the sample showed

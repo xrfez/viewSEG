@@ -398,26 +398,22 @@ type PositionsWriter* = enum
   pwSlice ## a slice; each receiver's earliest segment decides, the shot log gives the source
 
 func surveyPositionsStored*(writer: PositionsWriter; keys = TraceKeys();
-    groups: set[JoinGroup] = {}; revisionStoresCmp = false; sourcePointMoved = false;
-    sentence = ""): bool =
-  ## Whether a position from the project's survey or a move was stored: the one rule behind
-  ## the POSITIONS card on every path. `pwLike` reads `sentence` (what the writer said after
-  ## its close): some position was stored unless it is empty or `PositionsUnstored`. The other
-  ## writers read one trace's (or a slice segment's) `keys` and joined `groups`. `pwKeys` also
-  ## stores the source and derived fields, the common midpoint when `revisionStoresCmp`, and a
-  ## source point that differs from the file's own (`sourcePointMoved`); `pwSlice` stores only
-  ## receiver geometry.
+    groups: set[JoinGroup] = {}; revisionStoresCmp = false; sentence = ""): bool =
+  ## Whether the writer stored a position from the project's survey or a station move.
+  ## `pwLike` uses the writer's `sentence` after close. `pwSlice` checks receiver geometry.
+  ## `pwKeys` also checks source geometry and derived fields, including the common midpoint
+  ## when `revisionStoresCmp` is true. The keys writer separately compares a joined source
+  ## point with the input's original header before deciding whether to add the POSITIONS card.
   case writer
   of pwLike: sentence.len > 0 and sentence != PositionsUnstored
   of pwSlice, pwKeys:
     let receiver = (jgReceiverXy in groups and keys.hasReceiverXY) or
       (jgReceiverZ in groups and abs(keys.rcvZ) < Inf)
-    receiver or (writer == pwKeys and (
-      (jgSourceXy in groups and keys.hasSourceXY) or
-      (jgSourceZ in groups and abs(keys.srcZ) < Inf) or
-      (jgDerived in groups and (abs(keys.offset) < Inf or
-        (revisionStoresCmp and (abs(keys.cmpX) < Inf or abs(keys.cmpY) < Inf)))) or
-      (jgSourceStation in groups and sourcePointMoved)))
+    let source = (jgSourceXy in groups and keys.hasSourceXY) or
+      (jgSourceZ in groups and abs(keys.srcZ) < Inf)
+    let derived = jgDerived in groups and (abs(keys.offset) < Inf or
+      (revisionStoresCmp and (abs(keys.cmpX) < Inf or abs(keys.cmpY) < Inf)))
+    receiver or (writer == pwKeys and (source or derived))
 
 proc writeSurveyPositionsCard*(part: string; encoding: TextEncoding; textOffset, provenanceCards,
     cardsUsed: int; positionsStored: bool) =

@@ -818,14 +818,11 @@ proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): De
 
 proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     opts: OutputOptions; fileEdits: FileEdits; openPaths: seq[string]; sink: ptr OutputSinkObj;
-    report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts();
-    ruleKeys: ptr SeismicFile = nil) =
+    report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts()) =
   ## Writes `file` to `dest` on `ctx`'s thread, as `outputWork` does, into `sink`
   ## (nil writes nothing into it). A job that keeps `sink` after this returns
   ## holds it (`holdRef`).
-  ## `ruleKeys` is the file whose keys the project's rules (`opts.rules`) are matched on
-  ## when they are not `file`'s: a copy of it with the project's survey and moves joined,
-  ## as an open file holds them, for a file whose own positions are written. Nil: `file`'s.
+  ## The project's trace rules (`opts.rules`) match the keys in `file`.
   ## `report` is told traces handled of the file's traces, the same numbers
   ## `progress` is told, and false from it cancels. The caller names the
   ## phase. The library path names the write of the part file, so a cancel
@@ -864,8 +861,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         if not file[].hasKeys:
           if not file[].inMemory: fs.mappedRead(source, headers = true)
           file[].ensureKeys()
-        let keyed = if ruleKeys != nil: ruleKeys else: file
-        let folded = foldedEdits(opts.rules, keyed[], fileEdits)
+        let folded = foldedEdits(opts.rules, file[], fileEdits)
         edits = folded.edits
         ruleKilled = folded.ruleKilled
         ruleReversed = folded.ruleReversed

@@ -41,13 +41,14 @@
 import std/[math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
-import edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
+import cutfile, edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
   join, outputjobs, outputnames, outputnamevalues, references, session, signatures,
   sigtypes, stationmoves, surveyjobs, sweepinfo, sweeppairs, threads, tracerules, vendormaps
 import records/[queries, storeprotocol, storethread]
 
 const
-  BatchScale = 1_000_000                                           ## one file's share of the job's progress
+  # One file's share of the job's progress.
+  BatchScale = 1_000_000
   BatchOwnPositions* = "The batch wrote the file's own positions." ## Original header positions.
   BatchJoinedBoth* = "The batch joined the project's survey and applied its station moves to " &
     "the file."
@@ -233,7 +234,7 @@ proc planned(ask: BatchAsk; kinds: openArray[FileKind]): seq[Plan] =
   ## signature files would land on one name, those files keep the source
   ## extension, so they are not written as one file. A file that is not a
   ## signature file keeps the replaced extension. `kinds[i]` is item i's
-  ## kind, told from its first bytes; a shorter `kinds` means the kind is
+  ## kind, from the open file or else its first bytes; a shorter `kinds` means the kind is
   ## not known yet (no file is read here). The sentence is attached only
   ## when that item's name actually changed. Strings only.
   result = newSeq[Plan](ask.items.len)
@@ -566,7 +567,7 @@ proc takeReference(corr: BatchCorrelate): tuple[samples: seq[float32]; dtMs: flo
   (read.samples, dt)
 
 proc joinOpened(ctx: JobContext; file: ptr SeismicFile; signature: SignatureFacts;
-    ask: BatchAsk): seq[string] =
+    ask: BatchAsk; itemPhase: string): seq[string] =
   # Join the file this job opened for trace rules and writing. Return the notes
   # for the positions the output will use.
   let pr = ask.project
@@ -576,6 +577,8 @@ proc joinOpened(ctx: JobContext; file: ptr SeismicFile; signature: SignatureFact
   if not file[].hasKeys:
     if not file[].inMemory: fs.mappedRead(file[].path, headers = true)
     file[].ensureKeys()
+  ctx.setPhase "joining the file to the survey"
+  defer: ctx.setPhase(itemPhase)
   let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not ctx.cancelled
   var did: OwnJoin
   {.cast(gcsafe).}:
@@ -735,7 +738,8 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
   if wantScan: scanned = scannedPairs(ctx, writing, kinds, openFiles)
   if ctx.cancelled: stopBatch(sink, writing, plans, 0)
   for i, item in writing.items:
-    ctx.setPhase(filePhase(i, count, item.relative))
+    let phase = filePhase(i, count, item.relative)
+    ctx.setPhase(phase)
     if ctx.cancelled: stopBatch(sink, writing, plans, i)
     discard ctx.progress(int64(doneFiles) * BatchScale, int64(count) * BatchScale)
     if plans[i].why.len > 0:
@@ -777,7 +781,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
         file = s.filePtr
         edits = savedEdits(ctx, access, item.source, s.modified, itemLines, doneFiles, count)
         if s != nil: signature = s.signature
-        var notes = joinOpened(ctx, file, signature, writing)
+        var notes = joinOpened(ctx, file, signature, writing, phase)
         if writing.project.loading and writing.options.writeSessionPositions and
             not signature.isSignature:
           if notes == @[BatchOwnPositions]: notes = @[]
@@ -820,10 +824,12 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
       {.cast(gcsafe).}:
         writeOutput(ctx, file, item.source, dest, opts, edits, guard,
           addr outSink[], report, signature)
-      var lines = itemLines
-      for x in outSink.result.lines: lines.add x
+      let writerLines = outSink.result.lines
+      if OwnPositionsWritten in writerLines or PositionsNotWritten in writerLines:
+        itemLines.keepItIf(it != BatchOwnPositions)
+      itemLines.add writerLines
       note(sink, item.relative, dest, boWritten, outSink.result.written,
-        outSink.result.dropped, lines, "")
+        outSink.result.dropped, itemLines, "")
     except JobCancelledError:
       dropEmpty(made)
       note(sink, item.relative, dest, boSkipped, 0, 0, itemLines, cancelWhy(outSink))
@@ -840,7 +846,10 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
         stopBatch(sink, writing, plans, i + 1)
       dropEmpty(made)
       var lines = itemLines
-      var why = if e.msg.len > 0: e.msg else: $e.name
+      var why =
+        if e of SegTruncatedError: readProblem(e) & "."
+        elif e.msg.len > 0: e.msg
+        else: $e.name
       if outSink != nil and outSink.result.reason.len > 0:
         why = outSink.result.reason
         for x in outSink.result.lines: lines.add x

@@ -150,7 +150,8 @@ proc main*() =
     var session = openSeismic(vib, keys = true)
     for t in 0 ..< session.len: session.mindex.keys[t].srcPoint = 999.0
     let joined = nameValuesOf(session, vib, SignatureFacts(), FileEdits(), false)
-    doAssert joined[npSrcPoint].number == 999.0, "session positions were replaced by header positions"
+    doAssert joined[npSrcPoint].number == 999.0,
+      "session positions were replaced by header positions"
     let kept = nameValuesOf(session, vib, SignatureFacts(), FileEdits(), false, ownPositions = true)
     doAssert kept[npSrcPoint].state == nvNumber and kept[npSrcPoint].number == 103.0,
       "the session station was used"
@@ -221,7 +222,8 @@ proc main*() =
     let want = {npSensorSerial}
     proc valueOf(path: string; wanted: set[NamePartKind]): NameValue =
       var f = openSeismic(path, keys = true)
-      result = nameValuesOf(f, path, SignatureFacts(), FileEdits(), false, wanted = wanted)[npSensorSerial]
+      result = nameValuesOf(f, path, SignatureFacts(), FileEdits(), false,
+        wanted = wanted)[npSensorSerial]
       f.close()
     let same = valueOf(one, want)
     doAssert same.state == nvText and same.text == "N0042", $same.state

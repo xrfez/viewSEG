@@ -19,7 +19,8 @@
 ## Seen to fail: with `vendorAnswer` not comparing the key, `stale_answer_dropped` found the
 ## old pattern's answer used. With the key lacking the revision, `key_revision` failed; lacking
 ## the session, `key_session` failed; with a cancelled job clearing `asked`,
-## `cancel_not_retried` counted a second submit; with the answer read only for a done job, `pruned_job` failed;
+## `cancel_not_retried` counted a second submit; with the answer read only for a done job,
+## `pruned_job` failed;
 ## with a failed job clearing `asked`, `failed_not_retried` counted a second submit.
 
 import std/[options, os]
@@ -36,7 +37,8 @@ proc patternOf(fields: openArray[string]): OutputPattern =
 proc runName(f: SeismicFile; path: string; p: OutputPattern;
     reg: VendorRegistry): NameResult =
   ## What the output run renders for `f` (as `renderedLeaf` does).
-  let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true, wanted = {npStem}, vendors = reg)
+  let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true,
+    wanted = {npStem}, vendors = reg)
   render(p, values, ".sgd", vendorValuesOf(f, SignatureFacts(), FileEdits(), true,
     vendorFieldsOf(p), reg))
 
@@ -51,7 +53,8 @@ proc jobName(jobs: Jobs; f: var SeismicFile; path: string; p: OutputPattern;
         key, addr sink[]))
   doAssert waitUntil(vendorAnswer(sink, key).isSome), "the job did not answer"
   doAssert id != NoJob
-  let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true, wanted = {npStem}, vendors = reg)
+  let values = nameValuesOf(f, path, SignatureFacts(), FileEdits(), true,
+    wanted = {npStem}, vendors = reg)
   render(p, values, ".sgd", vendorAnswer(sink, key).get)
 
 type Driver = object

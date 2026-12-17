@@ -1643,13 +1643,16 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
       marks.mark("output.text.import.note " & ui.importSay)
     ui.refreshPreview(st)
     let values = if ui.textFilled: ui.textValues else: sampleValues(nowUs())
-    let shown = previewOf(ui.textEdit, values, not ui.textFilled)
+    let shown = previewOf(ui.textEdit, values, not ui.textFilled, ui.book.keepOwn)
     igSeparator()
     igTextUnformatted(PreviewLabel.cstring, nil)
     igSameLine(0, -1)
     let sourceName = if ui.textFilled: extractFilename(ui.textFile) else: ui.textWhy
     igTextUnformatted(("for " & sourceName).cstring, nil)
     marks.mark("output.text.previewfor " & sourceName)
+    if shown.positionsNote.len > 0:
+      wrappedIn(shown.positionsNote, t.roles[rlInfo])
+      marks.mark("output.text.positions " & shown.positionsNote)
     if igBeginChild_Str("##text.preview", ImVec2_c(x: 0, y: igGetTextLineHeight() * 8 +
         igGetStyle().WindowPadding.y * 2), ImGui_ChildFlags_Borders.cint, 0):
       fonts.withFont(frMono, 0):

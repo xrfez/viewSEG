@@ -395,8 +395,8 @@ proc vendorValuesOf*(file: SeismicFile; facts: SignatureFacts; edits: FileEdits;
   ## kept trace is not auxiliary). A trace without the field is ignored, as for `{record}`:
   ## one value when the traces that have it agree; `nvMixed` when they differ (a number
   ## also gives its lowest and highest); missing when no trace has it, the name is unknown
-  ## or ambiguous, or no map applies. A text is cleaned as the sensor serial is. A column is read only
-  ## for a name in `fields`, so none for an empty list. A signature file has no vendor field.
+  ## or ambiguous, or no map applies. A text is cleaned as the sensor serial is. A column is
+  ## read only for a name in `fields`, so none for an empty list. A signature file has no vendor field.
   result = @[]
   if fields.len == 0: return
   var cols = newSeq[VendorCol](fields.len)
@@ -507,7 +507,8 @@ proc textValuesOf*(file: SeismicFile; source: string; facts: SignatureFacts;
   ## `SegTruncatedError` if the held file was cut short.
   result.source = source
   result.writtenUs = writtenUs
-  result.values = nameValuesOf(file, source, facts, edits, dropKilled, ownPositions, wanted, vendors)
+  result.values = nameValuesOf(file, source, facts, edits, dropKilled, ownPositions, wanted,
+    vendors)
   var mixed = false
   for kind in EndParts: mixed = mixed or result.values[kind].state == nvMixed
   if mixed and not facts.isSignature: fillFirstLast(result, file, edits, dropKilled, ownPositions)

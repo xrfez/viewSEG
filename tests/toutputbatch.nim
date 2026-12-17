@@ -50,6 +50,9 @@
 ## With a second open for rules, the worker opened the source more than once.
 ## Skipping the join for keep-own lost the rule's kill. Reporting joined positions for
 ## keep-own changed the batch's position note.
+## Keeping the duplicate batch note made workerJoin report original positions twice.
+## Ignoring cancellation in the join progress callback let the cancelled row say it joined.
+## Leaving the library's raw name error made cutShortName miss the shared cut-short wording.
 
 import std/[assertions, atomics, options, os, sequtils, strutils, tables, times]
 when defined(windows):
@@ -57,7 +60,8 @@ when defined(windows):
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/basic
-import viewSEG/core/[edits, filesystem, identity, jobs, join, outputbatch, outputjobs, outputnames,
+import viewSEG/core/[cutfile, edits, filesystem, identity, jobs, join, outputbatch, outputjobs,
+  outputnames,
   panels, signatures, sigtypes, state, threads, tracerules, vendormaps]
 from viewSEG/core/references import PilotRule
 import viewSEG/core/records/storethread
@@ -179,6 +183,10 @@ proc countRef(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
 proc stopAtSecond(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
   if back or not phase.startsWith("file 2 of"): return
   discard lane.cancel(id)
+
+proc stopAtJoin(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  if not back and phase == "joining the file to the survey":
+    discard lane.cancel(id)
 
 proc itemOf(wrote: BatchResult; relative: string): BatchItemResult =
   for it in wrote.items:
@@ -350,10 +358,45 @@ proc main*() =
             # The writer reads samples from the held map in both cases. Opening the source
             # accounts for exactly one additional mapped read when the worker opens it.
             doAssert reads == heldReads + 1, "the worker opened the source more than once"
-            let note = if surveyPositions: BatchJoinedSurvey else: BatchOwnPositions
-            doAssert note in item.lines, "the batch changed the position note"
+            if surveyPositions:
+              doAssert BatchJoinedSurvey in item.lines, "the batch changed the position note"
+            else:
+              doAssert OwnPositionsWritten in item.lines, $item.lines
+              doAssert BatchOwnPositions notin item.lines, "original positions were reported twice"
           else:
             heldReads = reads
+
+      block likeKeepOwn:
+        var ask = baseAsk
+        ask.destRoot = fx.dir / "like-keep-own"
+        ask.options.format = ofSegd
+        ask.options.dropKilled = false
+        ask.options.writeSessionPositions = false
+        let got = runBatch(ask, RecordsAccess(), @[])
+        let item = itemOf(got.wrote, "rec.sgd")
+        doAssert item.outcome == boWritten, item.why
+        doAssert PositionsNotWritten in item.lines, $item.lines
+        doAssert BatchOwnPositions notin item.lines, "the copy reported original positions twice"
+
+      block cancelJoin:
+        var ask = baseAsk
+        ask.destRoot = fx.dir / "cancel-join"
+        ask.options.writeSessionPositions = true
+        ask.items.add BatchItem(source: source, relative: "second.sgd")
+        lane = initJobs()
+        let sink = BatchSink()
+        setJobHook(stopAtJoin)
+        defer: setJobHook(nil)
+        let id = lane.submit(outputBatchSpec(ask),
+          outputBatchWork(ask, RecordsAccess(), @[], addr sink[]))
+        doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}), "no end"
+        doAssert lane.state(id) == jsCancelled and sink.result.cancelled, $sink.result
+        doAssert sink.result.skipped == 2 and sink.result.written == 0, $sink.result
+        for item in sink.result.items:
+          doAssert item.outcome == boSkipped and item.why == "Cancelled.", $item
+          doAssert BatchJoinedSurvey notin item.lines, "the cancelled join finished planning"
+          doAssert not fileExists(item.destination), "a cancelled file was written"
+        doAssert not partLeft(ask.destRoot), "a cancelled file left a part"
 
       when defined(posix):
         let original = readFile(source)
@@ -929,6 +972,25 @@ proc main*() =
       doAssert it.outcome == boFailed, "an existing destination was written"
       doAssert it.why == "The destination already exists.", it.why
       doAssert readFile(dest / "2001.0103.0001.sgy") == "taken"
+
+    when not defined(windows):
+      block cutShortName:
+        let path = src / "cut-name.sgd"
+        copyFile(one, path)
+        var file = openSeismic(path, keys = true)
+        defer: file.close()
+        file.mindex.markJoined(0, {jgSourceStation})
+        let dest = dir / "named-cut"
+        let ask = BatchAsk(root: src, items: @[BatchItem(source: path, relative: "cut-name.sgd")],
+          destRoot: dest, options: OutputOptions(format: ofSegy, writeSessionPositions: false),
+          pattern: OutputPattern(name: "Point", parts: @[NamePart(kind: npSrcPoint)]))
+        writeFile(path, "")
+        let got = runBatch(ask, RecordsAccess(), @[(path: path, file: addr file,
+          edits: FileEdits(), signature: SignatureFacts())])
+        let item = itemOf(got.wrote, "cut-name.sgd")
+        doAssert item.outcome == boFailed, $item
+        doAssert item.why == cutWords(false) & ".", item.why
+        doAssert not fileExists(item.destination)
 
     block keepOwn:
       let held = src / "joined.sgd"

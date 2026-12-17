@@ -14,7 +14,7 @@ an ellipsis.
 When an Output write or a slice stores a position from a survey join or a station move
 in a trace header, the default header adds `POSITIONS: from the project's survey`.
 When Output converts a file to SEG-Y, a survey source point qualifies if it differs
-from the source point in the input held open for the write.
+from the source point recorded in the input file.
 The card is one of the writer's own cards. In an Output write it follows SOURCE, EDITS,
 REFERENCE, WRITTEN BY and the first source record; in a slice it follows SHOT LOG, or the
 correlation note when there is one. The source's carried cards follow it, each one card
@@ -65,9 +65,10 @@ in use (or an empty one).
   before.
 - **Preview** shows the lines filled in for the file the Seismic window shows, or with
   sample values when none is shown (it says which). The preview shows `none` for edits and
-  reference because those values come from the write. A problem is shown in the warning colour
-  under it: a token the file has no value for, a line too long once filled in, or a
-  character the character set cannot hold.
+  reference because those values come from the write. With **Keep the file's own positions**
+  on, the file preview shows the session's positions and says that the write uses the original
+  header positions. The warning below the preview identifies a token the file has no value
+  for, a line that is too long after filling, or a character the character set cannot hold.
 - **Save** keeps the template in the project and uses it. **Save as new** does the same for
   a name not kept yet. **Delete** removes the template of that name. **Cancel**, Esc and the
   close button leave the project as it was. Ctrl+Enter saves. While the template has a problem

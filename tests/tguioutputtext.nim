@@ -10,11 +10,13 @@
 ## a token is tested in toutputtextedit; here the cursor is at the end.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+## With the keep-own note hidden, the editor's preview gave no position warning.
+##
 ## With VIEWSEG_SCREENSHOTS set, the row and the editor are saved as PNG files there.
 
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
-import viewSEG/core/[geometry, outputtext, state]
+import viewSEG/core/[geometry, outputtext, state, windowbook]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -185,6 +187,19 @@ proc main*() =
       f.shot "editor-preview.png"
       true
     step("the editor is shown with its preview", noop, previewShot)
+
+    proc keepOwn(f: FrameInfo; on: bool): bool =
+      f.apply Command(kind: ckWindows, window: widOutput,
+        windowPatch: WindowPatch(output: OutputPatch(keepOwn: some(on))))
+      true
+    proc keepOwnOn(f: FrameInfo): bool = keepOwn(f, true)
+    proc keepOwnOff(f: FrameInfo): bool = keepOwn(f, false)
+    proc positionsSaid(f: FrameInfo): bool =
+      f.markNames("output.text.positions The preview shows session positions.").len == 1
+    proc positionsQuiet(f: FrameInfo): bool =
+      not f.core.windows.output.keepOwn and f.markNames("output.text.positions").len == 0
+    step("the preview says which positions the write will use", keepOwnOn, positionsSaid)
+    step("the note follows the keep-own tick", keepOwnOff, positionsQuiet)
 
     proc save(f: FrameInfo): bool = clickWhen(f, "output.text.save")
     proc saved(f: FrameInfo): bool =

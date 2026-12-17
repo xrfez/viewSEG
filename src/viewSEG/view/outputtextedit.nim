@@ -59,9 +59,10 @@ type
     original*: string
 
   TextPreview* = object
-    lines*: seq[string] ## the filled-in lines, trailing blank ones left out
+    lines*: seq[string]    ## the filled-in lines, trailing blank ones left out
     problem*: string
-    sample*: bool       ## sample values, not the shown file's
+    sample*: bool          ## sample values, not the shown file's
+    positionsNote*: string ## a note about which positions the preview and write use
 
 func initTextEdit*(t: OutputText): TextEdit =
   TextEdit(name: t.name, encoding: t.encoding, text: t.lines.join("\n"), original: t.name)
@@ -152,9 +153,13 @@ func wantedParts*(e: TextEdit): set[NamePartKind] =
   ## read on request.
   if "{sensorSerial" in e.text: result.incl npSensorSerial
 
-proc previewOf*(e: TextEdit; values: TextValues; sample: bool): TextPreview =
-  ## The lines of `e` filled in from `v`, and why they cannot be written.
+proc previewOf*(e: TextEdit; values: TextValues; sample: bool; keepOwn = false): TextPreview =
+  ## Fills the lines from `values` and reports any rendering problem. A live preview
+  ## in keep-own mode explains where the write takes its positions.
   result.sample = sample
+  if keepOwn and not sample:
+    result.positionsNote = "The preview shows session positions. The write uses the file's " &
+      "original header positions."
   let t = e.toTemplate
   var v = values
   if sample: # no file is shown: a made-up number for each vendor field, to show the shape
@@ -173,9 +178,9 @@ func matchingName*(names: openArray[string]; name: string): bool =
 
 proc valuesOfFile*(file: SeismicFile; source: string; facts: SignatureFacts;
     edits: FileEdits; e: TextEdit): tuple[ok: bool; values: TextValues; why: string] =
-  ## What the shown file gives the tokens, as the write takes them (killed
-  ## traces dropped). Reads only keys already in memory; not ok, with the
-  ## sentence for the preview, when there are none or too many to read here.
+  ## Values from the shown file's in-memory session keys, with killed traces dropped.
+  ## Returns a reason for using sample values when keys are unavailable or the file
+  ## exceeds the preview limit.
   result.ok = false
   if not file.isOpen or not file.hasKeys: result.why = PreviewSample
   elif file.len > PreviewLimit: result.why = PreviewTooBig
