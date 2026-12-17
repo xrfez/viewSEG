@@ -175,7 +175,7 @@ type
     count*: int         ## The number of records in its file, or zero with no file.
 
   SeismicInputs* = object ## The Seismic window's live inputs, when a frontend has drawn it.
-    position*, ffid*: string                       ## The Go to record box's place and field-record input.
+    position*, ffid*: string                       ## Go to record place and FFID (popup open).
     traceScale*, timeScale*: string                ## The scale boxes as shown, including edits.
     monitor*: string                               ## The monitor of the last draw.
     canUseDiagonal*: bool                          ## The monitor reported its dimensions in pixels.
@@ -192,18 +192,19 @@ type
     timeShift*: Option[string]                     ## Text in the current time shift popover.
     sortDraft*: Option[seq[SortKey]]               ## Keys in the open custom sort popover.
     sortVendorFilter*: string                      ## The sort popover's vendor field filter.
-    vendorFilter*: string                          ## The current filter in the display-header submenu.
+    vendorFilter*: string                          ## The display-header submenu's filter.
 
-  SortRowKind* = enum
+  SortRowKind* = enum ## What a row of the sort menu is.
     srFileOrder, srPreset, srSeparator, srCustom
 
   SortRow* = object
+    ## A row of the sort menu, as the window draws it.
     kind*: SortRowKind
-    label*: string
+    label*: string    ## the row's words
     preset*: int = -1 ## index in the presets, for a preset row
-    greyed*: bool
-    inUse*: bool
-    tip*: string
+    greyed*: bool     ## the row is shown but cannot be used
+    inUse*: bool      ## the row's order is the one in force
+    tip*: string      ## the row's tooltip, "" for none
 
   SortPick* = object
     ## What a click on a sort row does. `acts` sends `order` (empty: the
@@ -219,6 +220,11 @@ const
     ## The manual gain choices in draw order.
   AuxMarkHint* = "Right-click an auxiliary trace and mark it for correlation."
     ## what to do when a file of auxiliary traces has none marked
+  GainRows: array[DisplayGain, SeismicOption] = [dgAuto: soGainChoose, dgNone: soGainNone,
+    dgFixed: soGainFixed, dgNormalized: soGainNormalized, dgExponential: soGainExp,
+    dgFloat: soGainFloat, dgAgc: soGainAgc]
+  NoSettingsCommand = "No command sets it: agents are never offered `settings`, so this " &
+    "setting is changed in the window only."
   rawKeyTip = "P toggles raw and processed while the plot has the focus"
   noGainTip = "No gain: the samples as stored. Choose Fixed to scale them."
   dbKeysTip = "] or keypad * for more, [ or keypad / for less; with Shift, " &
@@ -332,14 +338,14 @@ const
       soScalesTab: row("gear.scales", "Scales", "", "", "Only switches the gear's tab", ""),
       soCursorLine: row("look.cursor-line", "Cursor time line",
         "",
-        "", "The cursor time line is a local setting.", ""),
+        "", NoSettingsCommand, ""),
       soAcross: row("look.time-across", "Time across",
         "",
         "command \"display\": display.orientation", "", ""),
       soHideKilled: row("traces.hide-killed", "Hide killed traces",
         "On: killed traces are left out of the plot, the traces beside them close up. " &
       "Off: they are drawn blank. Either way they are left out of the levels and spectra.",
-        "", "Hide killed traces is a local setting.", ""),
+        "", NoSettingsCommand, ""),
       soAutoFields: row("header.automatic", "Automatic fields",
         "",
         "command \"display header\": header.auto", "", ""),
@@ -410,7 +416,8 @@ const
       soComponentReset: row("component-colours.reset", "Reset",
         "The component colours back to hydrophone blue, vertical green, inline yellow, " &
       "crossline teal",
-        "command \"component colours\": componentColours.hydrophone, componentColours.vertical, componentColours.inline, componentColours.crossline",
+        "command \"component colours\": componentColours.hydrophone, " &
+          "componentColours.vertical, componentColours.inline, componentColours.crossline",
             "", ""),
       soColourSwatch: row("colours.swatch", "",
         "",
@@ -433,35 +440,35 @@ const
         "command \"view\": view.traces, view.timeMs", "", ""),
       soInch: row("scale.inch", "inch",
         "",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soCm: row("scale.cm", "centimetre",
         "",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soSpeed: row("scale.speed", "Time as speed",
         "Show time as a speed instead of milliseconds per inch or centimetre",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soDiagonal: row("screen.diagonal", "inch diagonal",
         "The monitor's diagonal, in inches, as its specification gives it",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soUseDiagonal: row("screen.use-diagonal", "Use the diagonal",
         "The picture's size corner to corner, as the monitor's specification gives it",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soRulerLength: row("screen.ruler-length", "Ruler length",
         "How long the ruler you hold to the screen is",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soRulerUnit: row("screen.ruler-unit", "",
         "The ruler's unit",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soRulerPx: row("screen.ruler-pixels", "pixels",
         "Type the bar's length in pixels (50 to 2400) until it matches the ruler you hold to " &
       "the screen",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soUseBar: row("screen.use-bar", "Use the bar",
         "Use the bar's length as this monitor's calibration",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soForgetCalibration: row("screen.forget", "Forget the calibration",
         "Forget this monitor's calibration and use the assumed size",
-        "", "Screen calibration and scale units are local settings.", ""),
+        "", NoSettingsCommand, ""),
       soGainChoose: row("gain.auto", "Let viewSEG choose",
         "AGC on shot and receiver records, none on stacked data. Untick to pick the " &
       "type yourself.",
@@ -592,7 +599,8 @@ const
         "command \"processing\": processing.notches", "", ""),
       soNoFilters: row("filter.reset", "No filters",
         "Takes every filter away (the corners and notches start from their defaults again)",
-        "command \"processing\": processing.dc, processing.band, processing.notches, processing.raw",
+        "command \"processing\": processing.dc, processing.band, processing.notches, " &
+          "processing.raw",
             "", ""),
       soFilters: row("filter", "Filters",
         "",
@@ -716,6 +724,10 @@ template seismicWords*(option: SeismicOption): untyped =
   ## Borrows a control's wording and command route from the static table.
   Words[option]
 
+func velocityLabel*(o: SeismicOption; unit: string): string =
+  ## The label of a first-break model velocity box (`soV1` or `soV2`), with the unit it is in.
+  seismicWords(o).label & ", " & unit
+
 func recordOf*(st: AppState; p: Panel): GatherPlace =
   ## The record (gather) `p` shows and how many its file has, or zeros for none.
   if p.layers.len > 0 and p.layers[0].source.kind == lsRecord:
@@ -832,8 +844,7 @@ func filterRawTip*(pr: Processing): string =
 
 template gainChoiceWords*(gain: DisplayGain): untyped =
   ## The manual gain choice's row.
-  Words[[soGainChoose, soGainNone, soGainFixed, soGainNormalized, soGainExp,
-    soGainFloat, soGainAgc][gain.ord]]
+  Words[GainRows[gain]]
 
 template colourSchemeWords*(scheme: PlotColours): untyped =
   ## The colour scheme's row. The Aux-only scheme has no choice of its own.
@@ -1075,21 +1086,23 @@ proc addBreaks(rows: var seq[OptionDoc]; state: AppState; p: Panel; panel: int) 
     var words = b.modelWords(unit, state.breakUnitFromSurvey(panel))
     if words.len == 0: words = b.statusWords
     elif b.statusWords.len > 0 and not b.isGiven: words.add "\n" & b.statusWords
-    rows.add(soKeyModel, onOff(d.breakShowModel), explain = breakKeyTip(d.breakShowModel, true, words))
-    rows.add(soKeyPicks, onOff(d.breakShowPicks), explain = breakKeyTip(d.breakShowPicks, false, words))
+    rows.add(soKeyModel, onOff(d.breakShowModel),
+      explain = breakKeyTip(d.breakShowModel, true, words))
+    rows.add(soKeyPicks, onOff(d.breakShowPicks),
+      explain = breakKeyTip(d.breakShowPicks, false, words))
     rows.add(soBreakGear)
     let model = d.breakModel
     for source in BreakModelSource:
       rows.add(soModelSource, onOff(model.source == source), label = $source, suffix = $source.ord)
     if model.source == bmGiven:
       let velocity = unit.velocityShort
-      rows.add(soV1, $model.v1, label = "velocity, " & velocity)
+      rows.add(soV1, $model.v1, label = velocityLabel(soV1, velocity))
       rows.add(soIntercept, $model.interceptMs)
       rows.add(soTwoLayers, onOff(model.segments == 2),
         if model.v1 <= 0: "Give a velocity: until then the model fitted to the record is shown."
         else: "")
       if model.segments == 2:
-        rows.add(soV2, $model.v2, label = "second velocity, " & velocity)
+        rows.add(soV2, $model.v2, label = velocityLabel(soV2, velocity))
         rows.add(soCrossover, $model.crossover)
     let fitWhy =
       if b.fitAsModel.v1 > 0: ""
@@ -1123,9 +1136,8 @@ proc addGain(rows: var seq[OptionDoc]; p: Panel) =
     rows.add(soGainChoose, onOff(d.gain == dgAuto))
   for gain in SeismicGainTypes:
     if gain in caps.gains:
-      rows.add [soGainChoose, soGainNone, soGainFixed, soGainNormalized,
-        soGainExp, soGainFloat, soGainAgc][gain.ord].describe(onOff(effective == gain), "",
-          "", gainChoiceTip(gain, d), "")
+      rows.add GainRows[gain].describe(onOff(effective == gain), "", "",
+        gainChoiceTip(gain, d), "")
   case effective
   of dgAgc:
     rows.add(soAgcWindow, $d.agcWindowMs)
@@ -1425,8 +1437,10 @@ proc addGear(rows: var seq[OptionDoc]; state: AppState; p: Panel; inputs: Seismi
       rows.add(soVendorField, onOff(field.ticked), reason, label = field.label,
         explain = field.tip, suffix = $i)
   if stScales in caps.settingsTabs:
-    rows.add(soTraceScale, inputs.traceScale, label = traceLabel(s.scale), explain = traceScaleTip(s.scale))
-    rows.add(soTimeScale, inputs.timeScale, label = timeLabel(s.scale), explain = timeScaleTip(s.scale))
+    rows.add(soTraceScale, inputs.traceScale, label = traceLabel(s.scale),
+      explain = traceScaleTip(s.scale))
+    rows.add(soTimeScale, inputs.timeScale, label = timeLabel(s.scale),
+      explain = timeScaleTip(s.scale))
     rows.add(soInch, onOff(s.scale.length == luInch), label = scaleLengthLabel(luInch),
       explain = scaleUnitTip(luInch))
     rows.add(soCm, onOff(s.scale.length == luCm), label = scaleLengthLabel(luCm),

@@ -276,8 +276,9 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   is available only when the table draws a file row.
 - `reopenOptions` is returned only when named in `parts`. Its `options` list follows the
   Reopen with options dialog's order for a seismic, `.dat` or `.vib` file. Each row gives
-  its `id`, `label`, any tooltip as `explain`, `value`, and `available` with `whyNot`
-  when unavailable. While the dialog is open, values include choices and text being edited.
+  its `id`, `label`, any tooltip as `explain`, `value`, `available` with `whyNot`
+  when unavailable, and `change` (the `reopen` field that sets it) or `refused` (headings,
+  the demultiplexed folder and the Cancel buttons). While the dialog is open, values include choices and text being edited.
   Otherwise, the read uses the options of the file shown in Seismic, with the listing-wide
   checkbox off. With no file to reopen, it gives the seismic layout with unavailable controls.
   The Standard and Reading headings carry their current-status lines. Headings and the

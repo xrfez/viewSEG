@@ -23,7 +23,8 @@
 ## frame with 100 000 records took about 184 ms (5 ms with it), "the list
 ## lags"; with Page Down not handled in the plot, "stopped before page
 ## down"; with the "Go to record" popup reading the FFID box as a place,
-## "stopped before goto ffid".
+## "stopped before goto ffid"; with the named Seismic read giving the Go to boxes while the
+## popup is shut, "the closed popup's place".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves records-*.png there.
@@ -31,7 +32,7 @@
 ## Runs alone: it bounds the frame times while the list scrolls.
 
 import std/[algorithm, math, monotimes, options, os, strutils, times]
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[geometry, seismicdocs, state]
 import viewSEG/view/theme
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -162,6 +163,17 @@ proc main*() =
         if wait > 20 and f.gatherShown == 1 and f.laidOut:
           if shots.len > 0: discard f.savePng(shots / "records-survey.png")
           next "goto ffid"
+      of 15: # the popup is shut: the named read gives the place of the record shown
+        if wait > 12:
+          var record, place, ffid = "(missing)"
+          for row in f.frontend.seismicOptions():
+            if row.id == seismicWords(soRecord).id: record = row.value
+            if row.id == seismicWords(soPlace).id: place = row.value
+            if row.id == seismicWords(soFfid).id: ffid = row.value
+          doAssert place == record.split(' ')[0] and ffid == "",
+            "the closed popup's place \"" & place & "\" and FFID \"" & ffid &
+              "\" are not the record's \"" & record & "\""
+          next "goto closed"
       else: f.stop()
       if overdue(wait, 3000, since): f.stop() # given up: the checks below say where
 
@@ -170,7 +182,8 @@ proc main*() =
       userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     const order = ["listed", "click", "up", "home", "end", "plot", "page up", "page down",
-      "plot home", "plot end", "previous", "next", "goto open", "goto place", "goto ffid"]
+      "plot home", "plot end", "previous", "next", "goto open", "goto place", "goto ffid",
+      "goto closed"]
     for i, s in order:
       doAssert reached.len > i, "stopped before " & s & ": reached " & $reached
 

@@ -187,7 +187,7 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
     p.send(n, cmds)
   marks.mark("plot.filters notch add")
   igEndDisabled()
-  igSeparatorText("Traces")
+  igSeparatorText(seismicWords(soTracesTab).label.cstring)
   var aux = pr.aux
   igBeginDisabled(not hasAux)
   if igCheckbox(seismicWords(soAuxFilter).label.cstring, addr aux):
@@ -288,13 +288,13 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
   if hzNote.len > 0:
     hzSay()
     marks.mark("plot.ownfilter refused")
-  igSeparatorText("DC removal")
+  igSeparatorText(seismicWords(soDc).label.cstring)
   for dc in DcRemoval:
     if dc != DcRemoval.low: igSameLine(0, -1)
     if igRadioButton_Bool((filterDcLabel(dc) & "##odc").cstring, pr.dc == dc) and pr.dc != dc:
       pr.dc = dc
     marks.mark("plot.ownfilter dc " & $dc)
-  igSeparatorText("Pass band")
+  igSeparatorText(seismicWords(soBand).label.cstring)
   for b in PassBand:
     if b != PassBand.low: igSameLine(0, -1)
     if igRadioButton_Bool((filterBandLabel(b) & "##oband").cstring, pr.band == b) and pr.band != b:

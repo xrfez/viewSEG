@@ -42,6 +42,10 @@ const
     ## The reading radio buttons in draw order.
   ReopenDemuxHint* = "the system's temporary folder" ## The hint when the folder box is empty.
   NoReopenFile = "No file is shown"
+  ReopenCommand = "command \"" & $ckReopen & "\": reopenPath (the file to open again)"
+  HeadingRefused = "A heading: it holds no control"
+  CloseRefused = "It closes the dialog; no command does"
+  DemuxRefused = "The reopen command refuses a folder for a demultiplexed copy"
 
   Layouts: array[SignatureKind, seq[ReopenOption]] = [
     @[roStandard, roDetect, roSegy, roSegd, roSeg2, roVerify, roTwos, roReading, roAuto,
@@ -62,13 +66,17 @@ const Words: array[ReopenOption, OptionDoc] = block:
     OptionDoc(id: "reopen." & key, label: name, explain: tip)
   [
     roStandard: row("standard", "Standard"),
-    roDetect: row("standard.detect", "Detect", "Recognise the standard from the file's first bytes (the default)"),
-    roSegy: row("standard.seg-y", $scSegy, "Read the file as SEG-Y (a textual header, a binary header, then traces), " &
+    roDetect: row("standard.detect", "Detect",
+      "Recognise the standard from the file's first bytes (the default)"),
+    roSegy: row("standard.seg-y", $scSegy,
+      "Read the file as SEG-Y (a textual header, a binary header, then traces), " &
       "whatever its first bytes look like"),
-    roSegd: row("standard.seg-d", $scSegd, "Read the file as SEG-D (general headers, channel sets, then traces)"),
-    roSeg2: row("standard.seg-2", $scSeg2, "Read the file as SEG-2 (a file descriptor block, then trace descriptors)"),
+    roSegd: row("standard.seg-d", $scSegd,
+      "Read the file as SEG-D (general headers, channel sets, then traces)"),
+    roSeg2: row("standard.seg-2", $scSeg2,
+      "Read the file as SEG-2 (a file descriptor block, then trace descriptors)"),
     roVerify: row("verify", "Check every trace header",
-        "Read every trace header at the open and report those " &
+      "Read every trace header at the open and report those " &
       "that disagree with the binary header. A fixed-length SEG-Y file is otherwise indexed " &
       "from its size and 64 of its headers. Slower on a large file"),
     roTwos: row("twos", "Two's-complement mantissas (SEG-D format 8015, SEG-2 format 3)",
@@ -76,13 +84,15 @@ const Words: array[ReopenOption, OptionDoc] = block:
       "not as the standard's sign and magnitude: tick this when such a file's traces look " &
       "like noise with spikes"),
     roReading: row("reading", "Reading"),
-    roAuto: row("access.auto", "Automatic", "The default: a network share is read unmapped; on Windows so is a USB " &
+    roAuto: row("access.auto", "Automatic",
+      "The default: a network share is read unmapped; on Windows so is a USB " &
       "or other disk that can be unplugged or does not say (only an internal disk is mapped)"),
-    roMapped: row("access.mapped", "Mapped", "Fastest on a local disk; on Windows viewSEG can close without a message " &
+    roMapped: row("access.mapped", "Mapped",
+      "Fastest on a local disk; on Windows viewSEG can close without a message " &
       "when a read needs a drive that has gone; elsewhere the file stays unread until " &
       "Retry opens it again"),
     roUnmapped: row("access.unmapped", "Unmapped",
-        "Read into viewSEG's own cache: a drive that fails fails only that read; " &
+      "Read into viewSEG's own cache: a drive that fails fails only that read; " &
       "Retry, or moving the plot, reads again; slower on a local disk"),
     roDemux: row("demux", "Folder of a demultiplexed copy",
       "A multiplexed SEG-D file is read from a demultiplexed copy, written here and " &
@@ -133,6 +143,29 @@ func reopenIntervalText*(us: float64): string =
 func onOff(on: bool): string =
   if on: "on" else: "off"
 
+func reopenCommand(o: ReopenOption): tuple[change, refused: string] =
+  ## The `reopen` field that sets a control, or the reason no command does.
+  let field = case o
+    of roDetect..roSeg2: "openChoice.standard"
+    of roVerify: "openChoice.verifyAll"
+    of roTwos: "openChoice.twosComplement"
+    of roAuto..roUnmapped: "openChoice.access"
+    of roDatInterval, roVibInterval: "openChoice.signature.intervalUs"
+    of roSwap: "openChoice.signature.swapForces"
+    of roFirstFrame: "openChoice.signature.fromFirstFrame"
+    of roDatAll, roVibAll: "reopenAll"
+    else: ""
+  if field.len > 0:
+    result.change = "command \"" & $ckReopen & "\": reopenPath, " & field
+  else:
+    case o
+    of roStandard, roReading: result.refused = HeadingRefused
+    of roDemux: result.refused = DemuxRefused
+    of roCancel, roSignatureCancel: result.refused = CloseRefused
+    of roReopen, roDecode: result.change = ReopenCommand
+    else: result.change = "command \"" & $ckReopen & "\": reopenPath, with openChoice " &
+      "left out (every option at its default)"
+
 proc reopenDocs*(choice: OpenChoice; now: OpenFacts; kind: SignatureKind; interval: string;
     all: bool; unavailable = ""): seq[OptionDoc] =
   ## Lists the file kind's controls in draw order. `interval` is the text in its input box.
@@ -144,6 +177,7 @@ proc reopenDocs*(choice: OpenChoice; now: OpenFacts; kind: SignatureKind; interv
     if unavailable.len == 0 and o == roDemux and not choice.reopenDemuxAvailable:
       doc.whyNot = "Choose Detect or SEG-D to set this folder"
     doc.available = doc.whyNot.len == 0
+    (doc.change, doc.refused) = reopenCommand(o)
     doc.value = case o
       of roStandard: reopenStandardNow(now)
       of roReading: reopenReadingNow(now)

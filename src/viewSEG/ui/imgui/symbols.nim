@@ -30,8 +30,8 @@ type
     syReceiverGather = "Receiver gather"
     sySource = "Source"
     syReceiver = "Receiver"
-    syCursorTime = "Cursor time line"
-    syTimeAcross = "Time across"
+    syCursorTime = seismicWords(soCursorLine).label
+    syTimeAcross = seismicWords(soAcross).label
     syFirstBreaks = seismicWords(soBreak).label
 
   SymbolColours* = object

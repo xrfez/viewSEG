@@ -197,7 +197,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
       result = true
     marks.mark("plot.first break model v1")
     igSameLine(0, -1)
-    igTextUnformatted(("velocity, " & v).cstring, nil)
+    igTextUnformatted(velocityLabel(soV1, v).cstring, nil)
     if numberBox("##breakA", m.interceptMs, "%.1f", typed):
       m.interceptMs = typed
       result = true
@@ -221,7 +221,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
         result = true
       marks.mark("plot.first break model v2")
       igSameLine(0, -1)
-      igTextUnformatted(("second velocity, " & v).cstring, nil)
+      igTextUnformatted(velocityLabel(soV2, v).cstring, nil)
       if numberBox("##breakXc", m.crossover, "%.1f", typed):
         m.crossover = typed
         result = true

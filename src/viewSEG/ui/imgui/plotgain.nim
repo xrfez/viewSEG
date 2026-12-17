@@ -313,7 +313,7 @@ proc drawGainControls*(p: Panel; box: var GainBox; t: Theme; marks: var Marks;
           var nd = d
           nd.gain = gt
           p.send(nd, cmds)
-    igSeparatorText("Settings")
+    igSeparatorText(seismicWords(soGear).label.cstring)
     settings(p, d, t, marks, cmds, notes)
     igEndCombo()
   marks.mark("plot.gain")

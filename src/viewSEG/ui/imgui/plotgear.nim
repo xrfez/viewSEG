@@ -447,7 +447,7 @@ proc drawScaleSettings(gear: var PlotGearUi; st: AppState; marks: var Marks;
   ## the window is on.
   drawScaleBoxes(traceBox, timeBox, cur, st.settings.scale, ppi, marks, ask, res)
   var s = st.settings
-  igSeparatorText("Scales")
+  igSeparatorText(seismicWords(soScalesTab).label.cstring)
   igTextUnformatted("Scales per", nil)
   for u in LengthUnit:
     igSameLine(0, -1)
@@ -474,7 +474,7 @@ proc drawScaleSettings(gear: var PlotGearUi; st: AppState; marks: var Marks;
   discard igInputDouble("##diagonal", addr gear.calib.diagonal, 0, 0, "%.1f", 0)
   tip(seismicWords(soDiagonal).explain)
   igSameLine(0, 4)
-  igTextUnformatted("inch diagonal", nil)
+  igTextUnformatted(seismicWords(soDiagonal).label.cstring, nil)
   igSameLine(0, -1)
   if igButton(seismicWords(soUseDiagonal).label.cstring, ImVec2_c(x: 0, y: 0)):
     try:
@@ -506,7 +506,7 @@ proc drawScaleSettings(gear: var PlotGearUi; st: AppState; marks: var Marks;
   discard igInputDouble("##rulerpx", addr px, 0, 0, "%.0f", 0)
   if igIsItemDeactivatedAfterEdit(): gear.calib.rulerPx = cfloat(clamp(px, 50.0, 2400.0))
   igSameLine(0, -1)
-  igTextUnformatted("pixels", nil)
+  igTextUnformatted(seismicWords(soRulerPx).label.cstring, nil)
   tip(seismicWords(soRulerPx).explain)
   let dl = igGetWindowDrawList()
   let at = igGetCursorScreenPos()

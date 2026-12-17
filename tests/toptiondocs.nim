@@ -23,10 +23,12 @@
 ## listed" failed. Map: with the template half-widths printed by `$`, "the half-width reads
 ## with the box's one decimal" failed ("12.25").
 ##
+## Reopen rows with no `change` or `refused` ("neither: ...") failed before they were filled.
+##
 ## Seismic, with the original cursor line label and tip, "Seismic must draw the cursor
 ## time line label and tip from its option row" failed.
 
-import std/[assertions, importutils, options, sequtils, sets, strutils]
+import std/[assertions, importutils, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
     state, traceorder, underlaystate, underlays, windowbook]
 from viewSEG/core/orientation import turnOf
@@ -150,6 +152,29 @@ proc main*() =
       doAssert (row.change.len > 0) xor (row.refused.len > 0), row.id
       doAssert row.change.len == 0 or offeredKind(row.change), row.change
 
+  block noTableLabelIsWrittenAgainInTheWindow:
+    # A label the table owns is drawn from it: no window source holds it as a literal.
+    var sources: seq[(string, string)]
+    const windows = ["symbols", "plotgear", "plotfilters", "plotgain", "plotsort", "tracestrip",
+      "breakdraw", "reopendialog"]
+    for name in windows:
+      let path = currentSourcePath().parentDir / ".." / "src" / "viewSEG" / "ui" / "imgui" /
+        (name & ".nim")
+      var code: string
+      for line in readFile(path).splitLines:
+        if not line.strip.startsWith("#"): code.add line & "\n"
+      sources.add (name, code)
+    var labels: seq[(string, string)]
+    for option in SeismicOption:
+      labels.add ("Seismic " & $option, seismicWords(option).label)
+    for option in ReopenOption:
+      labels.add ("Reopen " & $option, reopenWords(option).label)
+    for (name, label) in labels:
+      if label.len >= 5:
+        for (file, text) in sources:
+          doAssert ("\"" & label & "\"") notin text,
+            name & " label \"" & label & "\" is written again in " & file
+
   block reopenDrawsOptionWords:
     const dialog = staticRead("../src/viewSEG/ui/imgui/reopendialog.nim")
     for o in ["roVerify", "roTwos", "roSwap", "roFirstFrame", "roDemux", "roReopen",
@@ -170,6 +195,17 @@ proc main*() =
     doAssert reopenWords(roVibInterval).explain ==
       "The file does not state its sample interval: " & $defaultIntervalUs(sgVib) &
       " us is assumed for a .vib. Type the interval the controller was set to."
+
+  block reopenRowsSayHowToChange:
+    for kind in SignatureKind:
+      for row in reopenDocs(OpenChoice(), OpenFacts(), kind, "", false):
+        doAssert (row.change.len > 0) xor (row.refused.len > 0), "neither: " & row.id
+        doAssert row.change.len == 0 or offeredKind(row.change), row.change
+    let rows = reopenDocs(OpenChoice(), OpenFacts(), sgNone, "", false)
+    doAssert "openChoice.verifyAll" in rows[ord(roVerify)].change
+    doAssert "openChoice.access" in rows[ord(roMapped)].change
+    doAssert rows[ord(roDemux)].refused.len > 0 and rows[ord(roDemux)].change.len == 0
+    doAssert "reopenPath" in rows.rowOf("reopen.reopen").change
 
   block reopenDemuxAvailability:
     for standard in StandardChoice:

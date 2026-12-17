@@ -28,6 +28,7 @@ type
     position: array[16, char] ## a place in the file, from 1
     ffid: array[16, char]     ## a field record number
     problem: string           ## why the last number typed went nowhere
+    shown: bool               ## the popup was drawn open on the last frame
 
   TraceStripUi* = object                    ## Keeps the strip's inputs and layout between
                                             ## frames, and the gear and Go to popups' state.
@@ -55,8 +56,9 @@ func scaleTexts*(s: TraceStripUi): ScaleTexts {.inline.} =
 proc seismicInputs*(s: TraceStripUi): SeismicInputs =
   ## The strip and gear inputs as drawn by the frontend.
   result = s.gear.seismicInputs(s.monitor)
-  result.position = $cast[cstring](addr s.goto.position[0])
-  result.ffid = $cast[cstring](addr s.goto.ffid[0])
+  if s.goto.shown:
+    result.position = $cast[cstring](addr s.goto.position[0])
+    result.ffid = $cast[cstring](addr s.goto.ffid[0])
   result.traceScale = s.traceBox.typed
   result.timeScale = s.timeBox.typed
   result.filterEdits = s.filterEdits
@@ -121,7 +123,8 @@ proc drawGoTo*(s: var TraceStripUi; st: AppState; p: Panel; marks: var Marks;
     let text = $(rec.current + 1)
     zeroMem(addr s.goto.position[0], s.goto.position.len)
     copyMem(addr s.goto.position[0], text.cstring, min(text.len, s.goto.position.len - 1))
-  if igBeginPopup(gotoId, 0):
+  s.goto.shown = igBeginPopup(gotoId, 0)
+  if s.goto.shown:
     marks.markWindow("goto")
     igTextUnformatted(("Go to a record of " & $rec.count).cstring, nil)
     const flags = ImGui_InputTextFlags_EnterReturnsTrue.cint or
