@@ -39,7 +39,8 @@
 ## - Drift (check d): a destination that mentions a type must reach, through
 ##   top-level `import` or `export` (lists, `lib/[a, b]` groups, any number of statements,
 ##   re-exports), every module that defines `==`, `<`, `<=`, `$`, `cmp` or `hash`
-##   for it. Named types anywhere in the operator's parameters count, with
+##   for it. Operators in any branch of a module-level `when` count. Named
+##   types anywhere in the operator's parameters count, with
 ##   operands of `typeof(...)` and `type(...)` skipped. `except` removes the
 ##   named operator from what a statement reaches. A split's destinations
 ##   are checked against each other the same way.
@@ -202,7 +203,7 @@ proc step(c: var Cursor, text: string) =
   elif ch == '"':
     c.mode = smPlain
     inc c.i
-  elif ch == '\'':
+  elif ch == '\'' and (i == 0 or not isIdentChar(text[i - 1])):
     c.mode = smChar
     inc c.i
   else:
@@ -217,9 +218,8 @@ proc feedLine(c: var Cursor, line: string) =
 
 const eqPrev = {'=', '<', '>', '!', '+', '-', '*', '/', '~', '&', '|', '%', '@', '$', '^', ':'}
 
-proc findBodyEq(text: string): int =
-  ## Index of the `=` that opens a routine body, or -1. An `=` inside
-  ## parentheses, a string, a comment or an operator is not it.
+proc findBodyDelimiter(text: string; delimiter: char): int =
+  # Find the body delimiter outside grouping, strings and comments.
   result = -1
   var c: Cursor
   var paren, bracket, brace = 0
@@ -227,7 +227,9 @@ proc findBodyEq(text: string): int =
     let i = c.i
     if c.mode == smNone and c.blockDepth == 0:
       let ch = text[i]
-      if ch == '=' and paren == 0 and bracket == 0 and brace == 0:
+      if ch == delimiter and paren == 0 and bracket == 0 and brace == 0:
+        if delimiter == ':':
+          return i
         let prev = if i > 0: text[i - 1] else: ' '
         let nxt = if i + 1 < text.len: text[i + 1] else: ' '
         if prev notin eqPrev and nxt != '=':
@@ -248,6 +250,9 @@ proc findBodyEq(text: string): int =
         if brace > 0:
           dec brace
     c.step(text)
+
+proc findBodyEq(text: string): int {.inline.} =
+  findBodyDelimiter(text, '=')
 
 proc codeIdents(text: string): seq[string] =
   result = @[]
@@ -1078,7 +1083,8 @@ proc reportMoves(report: var CheckResult, removals: seq[Removal], added: seq[Add
 proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckResult =
   ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.
   ## `srcDir` (absolute, or relative to `repo`) is where check (d) looks for
-  ## operator definitions. A missing revision or a bad map line raises `ValueError`.
+  ## operator definitions, including those in module-level `when` branches.
+  ## A missing revision or a bad map line raises `ValueError`.
   ## Drift detection skips the operands of `typeof(...)` and `type(...)`.
   ## Each removal can use only its source's destinations. Exact matches
   ## take priority over same-name matches used to explain differences.
@@ -1443,6 +1449,30 @@ type SrcMod = object
   exports: seq[Spec]
   ops: seq[tuple[op, typeName: string]]
 
+proc conditionalBody(text: string): string =
+  # A branch body can be indexed at column 0 after removing its indentation.
+  result = ""
+  let colon = findBodyDelimiter(text, ':')
+  let newline = text.find('\n', colon + 1)
+  if colon >= 0 and newline >= 0:
+    let body = text.substr(newline + 1)
+    var scan: Cursor
+    for line in body.splitLines:
+      let indent = indentOf(line)
+      if not scan.inside and indent < line.len and line[indent] != '#':
+        return body.unindent(indent)
+      scan.feedLine(line)
+
+proc collectOperatorItems(text: string; operators: var seq[Item]) =
+  var inWhen = false
+  for it in splitItems(text):
+    if it.kind notin ["elif", "else"]:
+      inWhen = it.kind == "when"
+    if inWhen:
+      collectOperatorItems(conditionalBody(it.text), operators)
+    elif it.kind in routineKinds and normIdent(it.name) in driftOps:
+      operators.add it
+
 proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: MapFile,
     added: seq[Added]) =
   var silent: HashSet[string]
@@ -1458,11 +1488,12 @@ proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: 
     known.incl moduleId(rel)
     let text = readNim(repo, headRev, root, rel)
     let exports = specsOf("export", text)
+    var operators: seq[Item] = @[]
+    collectOperatorItems(text, operators)
     var ops: seq[tuple[op, typeName: string]] = @[]
-    for it in splitItems(text):
-      if it.kind in routineKinds and normIdent(it.name) in driftOps:
-        for ty in paramTypes(it.text):
-          ops.add (it.name, ty)
+    for it in operators:
+      for ty in paramTypes(it.text):
+        ops.add (it.name, ty)
     mods.add SrcMod(rel: rel, exports: exports, ops: ops)
   var exportOf: Table[string, seq[Edge]]
   for m in mods:

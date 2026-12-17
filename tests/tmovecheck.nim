@@ -76,6 +76,10 @@
 ## lost the expected `TypeOf` drift.
 ## Before imports and exports were restricted to top-level code,
 ## `drift_requires_top_level_reach` returned exit 0 for a conditional import.
+## With operator discovery limited to top-level items, `drift_finds_when_operators`
+## missed the drift from b.nim to a.nim when `import a` was removed.
+## Treating a numeric suffix's apostrophe as a character quote made
+## `drift_scans_conditional_branches` miss the definition in `elif`.
 
 import std/[assertions, os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -825,6 +829,72 @@ proc `==`*(a, b: Unit): bool = true
         if code != 1 or expected notin output:
           failures.add label & " " & kind & ": expected drift and exit 1, got exit " & $code
     doAssert failures.len == 0, failures.join("\n")
+
+  block drift_finds_when_operators:
+    let a = """
+type Unit = object
+when defined(x):
+  proc `==`*(a, b: Unit): bool = true
+"""
+    let b = "proc alpha(u: Unit) = discard u == u\n"
+    let splitMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\n"
+    let repo = filesRepo({"one.nim": a & b}, {"one.nim": "", "a.nim": a,
+      "b.nim": "import a\n" & b})
+    let reached = checkMove(repo, "HEAD", "", splitMap, repo)
+    doAssert reached.drift.len == 0, reached.drift.join("\n")
+    writeFile(repo / "b.nim", b)
+    let missing = checkMove(repo, "HEAD", "", splitMap, repo)
+    doAssert missing.drift == @[
+      "drift: b.nim mentions Unit, whose == is defined in a.nim, which it does not import"],
+      "expected drift for == inside when, got " & $missing.drift
+
+  block drift_scans_conditional_branches:
+    let a = """
+type
+  Less = object
+  AtMost = object
+  Text = object
+  Order = object
+  Key = object
+  Local = object
+when compiles(block:
+  func hash(a: Local): int = 0
+  true
+) and defined(x):
+
+  func `<`*(a, b: Less): bool = true
+elif defined(y) or 1'u8 == 2:
+# The comment can start at column zero.
+  ##[
+Documentation can too.
+]##
+  func `<=`*(a, b: AtMost): bool = true
+else:
+  when false:
+    const example = """ & "\"\"\"\n" & """
+func hash*(a: Local): int = 0
+""" & "\"\"\"\n" & """
+    func `$`*(a: Text): string = ""
+    func cmp*(a, b: Order): int = 0
+    func hash*(a: Key): int = 0
+    proc wrapper() =
+      func hash(a: Local): int = 0
+if true:
+  discard
+elif false:
+  func hash(a: Local): int = 0
+when true: discard
+"""
+    let b = "proc alpha(a: Less, b: AtMost, c: Text, d: Order, e: Key, f: Local) = discard\n"
+    let splitMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\n"
+    let repo = filesRepo({"one.nim": a & b}, {"one.nim": "", "a.nim": a, "b.nim": b})
+    let got = checkMove(repo, "HEAD", "", splitMap, repo)
+    var expected: seq[string] = @[]
+    for (typ, op) in [("Less", "<"), ("AtMost", "<="), ("Text", "$"), ("Order", "cmp"),
+        ("Key", "hash")]:
+      expected.add "drift: b.nim mentions " & typ & ", whose " & op &
+        " is defined in a.nim, which it does not import"
+    doAssert got.drift == expected, "expected drift from when branches, got " & $got.drift
 
   block nameless_arrival_shows_code:
     let repo = filesRepo({"one.nim": "privateAccess(AppState)\n"},

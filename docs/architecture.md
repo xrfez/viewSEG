@@ -336,11 +336,13 @@ Every item removed from a source has one unchanged arrival among that source's
 destinations, or is named. For an item without a name, `removed` shows its first
 code line, source file and line number.
 
-The checker also reports drift: a new file that mentions a type whose `==`, `<`, `<=`,
-`$`, `cmp` or `hash` is defined in a module the file does not reach. An operator counts
-for every named type in its parameter list (`ref Unit`, a second parameter). The checker
-skips the operands of `typeof(...)` and `type(...)` in that list. A file reaches a
-module through top-level `import` or `export` statements, including comma lists,
+The checker reports drift when a destination mentions a type and cannot reach a module
+that defines its `==`, `<`, `<=`, `$`, `cmp` or `hash`. An operator can be declared directly
+at module level or inside any branch of a module-level `when`. It counts for every named
+type in its parameter list, such as `ref Unit` or a type used in the second parameter.
+The checker skips the operands of `typeof(...)` and `type(...)` in that list.
+
+A file reaches a module through top-level `import` or `export` statements, including comma lists,
 `lib/[a, b]` groups and re-exports. The checker ignores imports and exports inside
 `when` blocks, strings and comments. `from m import x` does not reach the module,
 and `import m except ==` leaves out the named operator. A split is checked the same way: a
