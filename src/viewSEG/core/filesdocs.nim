@@ -4,7 +4,9 @@
 ## for the map.
 ##
 ## The window draws `filesLabel` and `filesTip`; `filesDocs` gives the same words, with
-## the value now, to the agent.
+## the value now, to the agent. Some controls have no tooltip in the window (the file row,
+## the Treat as and Trace order menus and their choices, the long part of the column sort):
+## for these the words are the agent's alone, and the window shows only its labels.
 
 import std/[options, os]
 import editwait, filekinds, jobs, optiondocs, project, recordingkind, state, traceorder, treatas,
@@ -241,6 +243,12 @@ func treatChange(o: FilesOption; command: Command): string =
     result.add '.'
   result.add " Requires change. At keep the choice is remembered with the file."
 
+func hasFileRows(list: FileList; signaturesListed: bool): bool =
+  # Whether the table draws a file row: a seismic entry, or a signature entry when listed.
+  for i in 0..<list.entries.len:
+    let kind = list.entries[i].kind
+    if (if kind in SignatureFileKinds: signaturesListed else: kind.isSeismic): return true
+
 proc filesDocs*(st: AppState; overview = false): seq[OptionDoc] =
   ## Options in window order. The row menu reports the chosen seismic file's choices.
   ## An overview gives the controls through the sort header. A named read includes the
@@ -280,7 +288,7 @@ proc filesDocs*(st: AppState; overview = false): seq[OptionDoc] =
       d.refused = "it opens the system's folder dialog; an agent lists a folder with browse"
     of foRefresh:
       d.change = BrowseChange
-      if list.folder.len == 0 and list.asked.len == 0: d.whyNot = "nothing has been listed"
+      if list.folder.len == 0 and list.asked.len == 0: d.whyNot = "Nothing has been listed"
     of foUp:
       d.change = BrowseChange
       let (ok, words) = st.upState
@@ -314,7 +322,7 @@ proc filesDocs*(st: AppState; overview = false): seq[OptionDoc] =
       if list.folder.len == 0 or list.subfolders.len == 0: d.whyNot = "No subfolder rows"
     of foFile:
       d.value = list.chosen
-      if list.entries.len == 0: d.whyNot = "No file rows"
+      if not list.hasFileRows(listed): d.whyNot = "No file rows"
       d.change = "command \"" & $ckShowFile & "\": path, panel. For survey files use load survey."
     of foTreat..foTime:
       d.whyNot = menuWhy

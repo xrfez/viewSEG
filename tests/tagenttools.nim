@@ -222,6 +222,9 @@ from utils/breakfiles import arrivalMs, customShot
 
 const OverviewBytes = 60_000
   ## What a `state` call for all parts may be, however many traces and stations there are.
+  ## It grows with the number of windows and options whose rows the all-parts read carries
+  ## (the Files controls through the sort header, the part summaries), never with the data:
+  ## raise it only when such a row is added, and say which.
 
 proc body(answer: string): JsonNode =
   ## The JSON a tool's text holds.
@@ -1826,7 +1829,6 @@ proc main*() =
       doAssert not all.hasKey("reopenOptions"), "the overview includes Reopen options"
       doAssert not all.hasKey("seismicOptions"), "the overview includes Seismic options"
       doAssert not all.hasKey("mapOptions"), "the overview includes Map options"
-      echo "Overview bytes: ", answer.len
       doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
       doAssert all["traceRules"]["total"] == %MaxTraceRules and
         all["stationMoves"]["total"] == %MaxStationMoves, "the overview lacks the lists"

@@ -512,7 +512,7 @@ proc layersWidth(layers: openArray[MapLayerView]; words: openArray[string]): flo
   let style = igGetStyle()
   var lines = @[$mgPreplot & GroupLabels[mgPreplot], mapWords(moTemplate).label,
     $mgUnderlays & GroupLabels[mgUnderlays],
-    "Shots in the folder: 10000 of 10000 sources have a file",
+    shotsLabel(10000, 10000),
     "Missing from the template  (not checked)  Select",
     "No survey file loaded (open SPS or SEG P1 files)",
     "No seismic file whose traces carry positions is open",
@@ -560,7 +560,8 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
       igPushStyleColor_Vec4(ImGui_Col_ButtonHovered.cint, vec4(t.roles[rlHover]))
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
     const rulerLabel = IconRuler & "  " & mapWords(moRuler).label & "##ruler"
-    result.rulerClicked = button(mapLabelArg(mapWords(moRuler).id, rulerLabel), marks, "map.ruler button")
+    result.rulerClicked = button(mapLabelArg(mapWords(moRuler).id, rulerLabel), marks,
+      "map.ruler button")
     if rulerOn: igPopStyleColor(3)
     tip(mapTipArg(mapWords(moRuler).id, rulerTip(lengthUnitName(st.shownLengths.unit))))
   p.stripGroup(3, right, 14):

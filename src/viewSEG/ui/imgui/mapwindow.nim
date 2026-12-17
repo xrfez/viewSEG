@@ -53,7 +53,8 @@
 import std/[math, monotimes, strutils]
 import imguin/cimgui
 import ../../core/app/mapcounts
-import ../../core/[explain, foldgrid, foldjobs, geometry, join, mapdocs, optiondocs, state, underlayrows]
+import ../../core/[explain, foldgrid, foldjobs, geometry, join, mapdocs, optiondocs, state,
+  underlayrows]
 import ../../gpu/mappoints
 from ../../gpu/plotimage import maxTextureSize
 import ../../view/[maplayers, theme]

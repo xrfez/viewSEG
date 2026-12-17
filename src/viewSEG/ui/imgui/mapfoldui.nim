@@ -199,7 +199,8 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
   if fu.foldSplitError.offsets.len > 0: wrapped(fu.foldSplitError.offsets)
   if s.map.foldOffsets.len > 0:
     igIndent(0)
-    igTextUnformatted(mapLabelArg(mapWords(moOffsetPick).id, mapWords(moOffsetPick).label).cstring, nil)
+    igTextUnformatted(mapLabelArg(mapWords(moOffsetPick).id,
+        mapWords(moOffsetPick).label).cstring, nil)
     igSameLine(0, -1)
     let edges = parseEdges(s.map.foldOffsets).edges
     let k = splitPick(FoldSplit(kind: spOffset, edges: edges, pick: s.map.foldOffsetClass - 1),
@@ -223,7 +224,8 @@ proc drawSplitRows(fu: var FoldUi; st: AppState; marks: var Marks; commands: var
   if fu.foldSplitError.sectors.len > 0: wrapped(fu.foldSplitError.sectors)
   if s.map.foldSectors >= MinSectors:
     igIndent(0)
-    igTextUnformatted(mapLabelArg(mapWords(moSectorPick).id, mapWords(moSectorPick).label).cstring, nil)
+    igTextUnformatted(mapLabelArg(mapWords(moSectorPick).id,
+        mapWords(moSectorPick).label).cstring, nil)
     igSameLine(0, -1)
     let k = splitPick(FoldSplit(kind: spAzimuth, sectors: s.map.foldSectors,
       pick: s.map.foldSector - 1), "##foldsectorpick", "map.fold sectors pick", unit,
@@ -323,7 +325,8 @@ proc drawFoldRow*(fu: var FoldUi; st: AppState; marks: var Marks; commands: var 
     marks.mark("map.fold along")
     igSameLine(0, -1)
     igTextUnformatted(unit.cstring, nil)
-    igTextUnformatted(mapLabelArg(mapWords(moBinAcross).id, mapWords(moBinAcross).label).cstring, nil)
+    igTextUnformatted(mapLabelArg(mapWords(moBinAcross).id,
+        mapWords(moBinAcross).label).cstring, nil)
     igSameLine(0, -1)
     if binBox("##foldacross", fu.foldBufs.across, "natural"):
       let v = boxValue(fu.foldBufs.across)

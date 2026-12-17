@@ -19,6 +19,10 @@
 ## Removing either the option row's disabled reason or the shared standard check failed
 ## "demultiplexed folder availability for SEG-Y".
 
+## Files rows: with `hasFileRows` judging `entries.len`, "only hidden signature files are
+## listed" failed. Map: with the template half-widths printed by `$`, "the half-width reads
+## with the box's one decimal" failed ("12.25").
+##
 ## Seismic, with the original cursor line label and tip, "Seismic must draw the cursor
 ## time line label and tip from its option row" failed.
 
@@ -323,6 +327,27 @@ proc main*() =
     doAssert docs[ord(foFilter)].value == "shot" and docs[ord(foVibrator)].value == "7", $docs
     doAssert docs[ord(foVibrator)].available, "a choice in force is shown"
     doAssert docs[ord(foFollow)].value == "on"
+
+  block fileRowOnlyWhenADrawnRowExists:
+    var st = initAppState()
+    privateAccess(AppState)
+    st.files.folder = "/records"
+    st.files.entries.add FileEntry(name: "a.dat", path: "/records/a.dat", kind: fkDat)
+    var set = st.settings
+    set.files.listSignatureFiles = false
+    st.apply Command(kind: ckSettings, settings: set)
+    doAssert not st.filesDocs[ord(foFile)].available, "only hidden signature files are listed"
+    set.files.listSignatureFiles = true
+    st.apply Command(kind: ckSettings, settings: set)
+    doAssert st.filesDocs[ord(foFile)].available, "a listed signature file is a file row"
+
+  block templateHalfWidthsReadAsTheBoxesDraw:
+    var st = initAppState()
+    var set = st.settings
+    set.map.spreadTemplate.inlineHalf = 12.25
+    st.apply Command(kind: ckSettings, settings: set)
+    doAssert st.mapDocs(MapInputs()).rowOf("map.template.inline").value == "12.2",
+      "the half-width reads with the box's one decimal"
 
   echo "toptiondocs: ok"
 

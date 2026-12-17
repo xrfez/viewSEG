@@ -69,16 +69,21 @@ type
     underlayPieces*: seq[UnderlayPieces] ## Progress of the window's underlay reads.
     rulerOn*: bool                       ## Whether the ruler button is on.
 
+template underlayWord(key, name: string; tip = ""): OptionDoc =
+  OptionDoc(id: "map.underlay." & key, label: name, explain: tip)
+
 const
-  OpacityStep* = 5                   ## the opacity slider moves in steps of this many per cent
+  OpacityStep* = 5                       ## the opacity slider moves in steps of this many per cent
   NoUnderlays* = "No underlay. Add one from the map's gear menu, or drop a GeoTIFF on " &
-    "the map."
+    "the map."                           ## what the Layers popover says when no underlay is listed
   FoldNames*: array[FoldKind, string] = ["Pre-plot fold", "Actual fold", "Fold difference"]
     ## the fold layers' names
   ColourByItems*: array[ColourBy, string] = ["Off", "Faults", "Mean RMS"]
+    ## the choices of the Colour by list
   ColourSides*: array[2, string] = ["Receivers", "Sources"]
+    ## the choices of the list that picks the stations to colour
   ColourComponents*: array[5, string] = ["All traces", "Hydrophone", "Vertical", "Inline",
-    "Crossline"]
+    "Crossline"]                         ## the choices of the list that picks the traces to colour by
   SplitTip* = "Restricts the fold layers to one class of offsets (the distance from source " &
     "to receiver; the edges are in the survey's length unit, such as 0, 1000, 2000, 4000: a " &
     "class holds its first edge up to but not including the next) or to one sector of the " &
@@ -87,7 +92,7 @@ const
     "budget). Draw one of them, or All. Only one restriction applies at a time: " &
     "choosing an offset class sets the azimuth to All, and the reverse. The recorded fold " &
     "of every class is counted at once, so another class draws without reading the files " &
-    "again."
+    "again."                             ## the tooltip of the offset and azimuth boxes and their pickers
   FoldTips*: array[FoldKind, string] = [
     "Off by default. The pre-plot fold: how many source-receiver pairs the " &
       "relation (X) records plan for each bin of a grid laid on the survey's midpoints, as a " &
@@ -109,9 +114,9 @@ const
       "positive is short of the plan (red), negative is more than planned (blue), 0 (as " &
       "planned) is a light grey; a bin with neither a plan nor a trace is left clear. " &
       "The files are those of the recorded fold layer. One fold layer is drawn at a time: " &
-      "ticking one unticks the others."]
+      "ticking one unticks the others."] ## the fold layers' tooltips
   GroupLabels*: array[MapGroup, string] = [": the survey files", ": the seismic files",
-    ": GeoTIFF files under the map"] ## what follows the group's name in its tick
+    ": GeoTIFF files under the map"]     ## what follows the group's name in its tick
 
   MapChange = "command \"" & $ckMapOptions & "\": mapOptions ("
   NeedsKeep = ". Requires keep."
@@ -138,8 +143,9 @@ const
         "pointer, and the unit of its lengths"),
       moColourBy: row("colour.by", "Colour by", "Colour each survey station by its stored " &
         "faults, or by its mean RMS. Unmeasured stations stay a labelled no-data colour."),
-      moColourSide: row("colour.side", "Colour the stations of"),
-      moColourComponent: row("colour.component", "Colour by the traces of"),
+      moColourSide: row("colour.side", "Colour by, stations list (beside Colour by)"),
+      moColourComponent: row("colour.component",
+        "Colour by, traces list (beside the stations)"),
       moGroupPreplot: row("group.preplot", $mgPreplot & GroupLabels[mgPreplot],
         "The survey files (SPS, SEG P1): the sources and receivers the survey planned"),
       moTemplate: row("template", "Template box: the spread planned for the shot",
@@ -200,24 +206,22 @@ const
       moLenUsFeet: row("more.lengths.us-feet", "In US survey feet (ftUS: 1200/3937 m)",
         "The unit of the scale bar, the ruler and the lengths read out")]
 
-  UnderlayWords*: array[UnderlayControl, OptionDoc] = block:
-    template row(key, name: string; tip = ""): OptionDoc =
-      OptionDoc(id: "map.underlay." & key, label: name, explain: tip)
-    [
-      ucShow: row("show", "", "Show or hide this underlay"),
-      ucOpacity: row("opacity", "Opacity", "How much of the underlay shows, in steps of 5 " &
-        "per cent"),
-      ucMenu: row("menu", "...", "More for this underlay: its coordinate system, taking it " &
-        "off the map"),
-      ucUp: row("up", "Up", "Move this underlay up: it is drawn over the ones below it"),
-      ucDown: row("down", "Down", "Move this underlay down"),
-      ucChooseSystem: row("system", $riChooseSystem, "Choose the coordinate system the " &
-        "file's numbers are in, when it states none or states the wrong one"),
-      ucAsTheFileSays: row("file-system", $riAsTheFileSays,
-        "Go back to the system the file states"),
-      ucFind: row("find", $riFind, "Say where this file is now"),
-      ucRemove: row("remove", $riRemove,
-        "Take the underlay off the map (the file is not touched)")]
+  UnderlayWords*: array[UnderlayControl, OptionDoc] = [
+    ucShow: underlayWord("show", "", "Show or hide this underlay"),
+    ucOpacity: underlayWord("opacity", "Opacity",
+      "How much of the underlay shows, in steps of 5 per cent"),
+    ucMenu: underlayWord("menu", "...",
+      "More for this underlay: its coordinate system, taking it off the map"),
+    ucUp: underlayWord("up", "Up", "Move this underlay up: it is drawn over the ones below it"),
+    ucDown: underlayWord("down", "Down", "Move this underlay down"),
+    ucChooseSystem: underlayWord("system", $riChooseSystem, "Choose the coordinate system " &
+      "the file's numbers are in, when it states none or states the wrong one"),
+    ucAsTheFileSays: underlayWord("file-system", $riAsTheFileSays,
+      "Go back to the system the file states"),
+    ucFind: underlayWord("find", $riFind, "Say where this file is now"),
+    ucRemove: underlayWord("remove", $riRemove,
+      "Take the underlay off the map (the file is not touched)")]
+    ## the words of one underlay's controls; a row's ID adds the underlay's ID
 
 template mapWords*(o: MapOption): untyped =
   ## The ID, label and tooltip of a control, read in place from the static table.
@@ -263,11 +267,15 @@ func lengthLabel*(m: MapLengths; own: string): string =
     else: Words[moLenUsFeet].label
 
 const NotConvertible* = "Nothing says what the survey's unit is, so lengths cannot be " &
-  "converted (the scale bar says \"units\")"
+  "converted (the scale bar says \"units\")" ## why the metre and feet choices are disabled
 
 func onOff(on: bool): string = (if on: "on" else: "off")
 
 func boxText(v: float64): string = (if v > 0: $v else: "natural")
+
+func halfText(v: float64): string =
+  ## A template half-width as its box draws it, with one decimal.
+  formatFloat(v, ffDecimal, 1)
 
 func shotSources(st: AppState): int =
   for l in st.survey.layers:
@@ -378,10 +386,11 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
   result.add described(moTemplateChannels, $m.spreadTemplate.channels, shape & "channels)" &
     NeedsKeep,
     why = patch)
-  result.add described(moTemplateInline, $m.spreadTemplate.inlineHalf, shape & "inlineHalf)" &
+  result.add described(moTemplateInline, m.spreadTemplate.inlineHalf.halfText,
+    shape & "inlineHalf)" &
     NeedsKeep,
     why = box)
-  result.add described(moTemplateCrossline, $m.spreadTemplate.crosslineHalf, shape &
+  result.add described(moTemplateCrossline, m.spreadTemplate.crosslineHalf.halfText, shape &
     "crosslineHalf)" &
     NeedsKeep, why = box, label = Words[moTemplateCrossline].label & " " & st.unitsOf)
   let fold = "command \"" & $ckMapOptions & "\": mapOptions (fold: "
