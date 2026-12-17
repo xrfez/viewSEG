@@ -1707,8 +1707,9 @@ The UI thread only hands text over.
 - **Who changed it: what is saved.** Every `Command` carries where it came from
   (`origin`: `coWindow`, the default, or `coAgent`, which only agent control's `command`
   tool sets). A change from either updates what the program shows and uses.
-  User changes and admitted `ckMapFilters`, `ckReportOptions`, `ckNoiseOptions`,
-  `ckHeadersOptions` and `ckShotLogOptions` commands are saved for the next run.
+  User changes and admitted `ckMapFilters`, `ckMapOptions`, `ckFollowLatest`, `ckReportOptions`,
+  `ckNoiseOptions`, `ckHeadersOptions`, `ckShotLogOptions` and `ckComponentColours` commands
+  are saved for the next run.
   `AppState` holds the settings twice: those in effect (`settings`, what the windows
   read) and those kept (`keptSettings`, what is saved and exported). A command's edit of
   the settings goes through `change`, which makes it on those in effect, and on those kept
