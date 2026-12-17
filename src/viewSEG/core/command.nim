@@ -554,8 +554,9 @@ type
         ## Optional spreadTemplate, fold, colourBy, colourSide, colourComponent and folderShots.
         ## A nested object also keeps each field left out. Fold bins are 0 for natural, or
         ## from 1e-6 to 1e12 in survey units. Use 0 for all offset classes or azimuth sectors.
-        ## A pick past the classes or sectors in effect is refused. Setting one clears the
-        ## other; sending both is refused. Stored fold with no layer turns the recorded fold on.
+        ## A pick past the classes or sectors in effect is refused. Setting one clears the other.
+        ## Two picks above zero are refused. A zero beside a pick is accepted.
+        ## Stored fold with no layer turns the recorded fold on.
     of ckNoiseOptions:
       noiseOptions*: NoiseOptions ## choice, edgeMs and radius (omitted fields stay)
     of ckHeadersOptions:

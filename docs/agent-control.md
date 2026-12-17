@@ -422,7 +422,7 @@ Omitted fields keep their current values, including fields inside `spreadTemplat
   `fold.sector` are one-based. Zero uses all offsets or bearings. A pick past the classes or
   sectors in effect after this edit is refused, not clamped. A change of offsets or sectors
   clears a pick that no longer exists. Setting a class clears the sector, and setting a sector
-  clears the class. Sending both is refused.
+  clears the class. Two picks above zero are refused. A zero beside a pick is accepted.
 - `colourBy` is `off`, `faults` or `mean RMS`. `colourSide` is `receivers` or `sources`.
   `colourComponent` is `all traces`, `hydrophone`, `vertical`, `inline` or `crossline`.
   `folderShots` is a boolean.
