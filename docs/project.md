@@ -202,7 +202,10 @@ the database alone.
 If the database holds no survey and the document names originals, the Project window
 opens once with a notice showing the file count and the import date in UTC when known.
 **Import again** merges all the originals with their saved SPS reading choices, coordinate
-systems, options and units. It tries each recorded project-relative path first, then the
+systems, options and units, each original for the kinds of record it still gave (a combined
+file whose relations a later file replaced gives its points alone). A project without an id
+has no records database and so holds no survey: it shows no notice, and `import survey
+again` is refused for it. It tries each recorded project-relative path first, then the
 last absolute path. If any cannot be opened, the window lists them and nothing is imported.
 Restore access and click **Import again** to retry. Generated O records are rebuilt from X
 and do not count as originals. You can also bring the survey with **Database > Import**.

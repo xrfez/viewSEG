@@ -5,10 +5,20 @@
 ## the command ran again for a held survey. Ignoring the outstanding database
 ## question or the restore showed the notice too early. Without a minimum of
 ## one original even an empty project showed the notice.
+## Import again reads each original's kept kinds only: a combined R, S and X file that kept
+## its receivers gives them alone, the X file the relations. Seen to fail with the kinds not
+## passed, or not honoured for relations: "Name one relation file: all.sps and new.x both hold
+## relations"; with points not filtered, sources came back.
+## A project without an id holds no survey: no notice, and `import survey again` is refused
+## by its own name ("this project has no id"). With no records database to import into, the
+## refusal names `import survey again`, not "join geometry". Seen to fail: with the id check
+## left out, the notice was shown; with the database check left out of the Import again arm,
+## the line named "join geometry".
 import std/[assertions, importutils, json, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[agentlevels, crsdef, jobs, join, project, projectnif, state]
 import viewSEG/core/app/[surveyrequest, surveystate]
+from viewSEG/core/survey import SurveyContent
 from viewSEG/core/appstate import AppState
 from viewSEG/core/records/storeprotocol import RequestId
 from viewSEG/core/flows/files import surveyBusy
@@ -26,6 +36,10 @@ proc again(st: var AppState; ignored = false) =
   let answer = parseJson(parseJson(reply)["content"][0]["text"].getStr)
   doAssert answer["ignored"].getBool == ignored, "unexpected Import again admission: " & reply
   doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0)
+
+proc ignoredLine(st: AppState): string =
+  for e in st.log:
+    if "Ignored" in e.text: result = e.text
 
 proc main*() =
   withFixtures fx:
@@ -88,6 +102,71 @@ proc main*() =
     let imported = st.project.doc.imported
     st.again(ignored = true)
     doAssert st.project.doc.imported == imported, "import repeated for a held survey"
+
+    block keptKinds:
+      # all.sps held R, S and X; new.x replaced its relations and its S went (an overwrite
+      # kept R): each is read for what it kept
+      let combined = fx.dir / "Combined"
+      createDir(combined)
+      var text = readFile(paths.r)
+      for path in [paths.s, paths.x]:
+        for line in readFile(path).splitLines:
+          if line.len > 0 and line[0] != 'H': text.add line & "\n"
+      writeFile(data / "all.sps", text)
+      copyFile(paths.x, data / "new.x")
+      var kept = ProjectDoc(id: "1123456789abcdef0123456789abcdef", name: "Combined")
+      kept.unheld = @[
+        SurveyEntry(kind: jkSps, onlyKinds: {scReceivers},
+          original: ProjectPath(absolute: data / "all.sps")),
+        SurveyEntry(kind: jkSps, onlyKinds: {scXRecords},
+          original: ProjectPath(absolute: data / "new.x"))]
+      writeFile(documentOf(combined), projectDocument(kept))
+      var k = initAppState()
+      k.rememberFilesIn(fx.dir / "config2")
+      defer: k.shutdown()
+      k.agentLevel = alKeep
+      k.apply Command(kind: ckOpenProject, projectPath: combined)
+      doAssert k.settle(k.inProject and not k.surveyBusy and k.jobs.active.len == 0)
+      k.again()
+      doAssert k.project.surveyHeld, k.project.surveyNote
+      var names: seq[string] = @[]
+      for c in k.project.doc.survey: names.add c.original.absolute.extractFilename
+      doAssert "all.sps" in names and "new.x" in names, $names
+      doAssert k.project.doc.store.relations > 0 and k.project.doc.store.receivers > 0 and
+        k.project.doc.store.sources == 0, $k.project.doc.store
+    block noId:
+      let plain = fx.dir / "Plain"
+      createDir(plain)
+      var bare = ProjectDoc(name: "Plain")
+      bare.unheld = @[SurveyEntry(kind: jkSps, original: ProjectPath(absolute: s))]
+      writeFile(documentOf(plain), projectDocument(bare))
+      var n = initAppState()
+      n.rememberFilesIn(fx.dir / "config3")
+      defer: n.shutdown()
+      n.agentLevel = alKeep
+      n.apply Command(kind: ckOpenProject, projectPath: plain)
+      doAssert n.settle(n.inProject and not n.surveyBusy and n.jobs.active.len == 0)
+      doAssert n.report["notice"].getStr == "", "a project without an id showed the notice"
+      n.again(ignored = true)
+      let line = n.ignoredLine
+      doAssert line == "Ignored \"import survey again\": this project has no id, so it has " &
+        "no records database to import into.", line
+
+    block noDatabase:
+      # no records database in this run: the refusal names the command that was sent
+      let field2 = fx.dir / "Field two"
+      createDir(field2)
+      copyFile(documentOf(dir), documentOf(field2))
+      var none = initAppState()
+      defer: none.shutdown()
+      none.agentLevel = alKeep
+      none.apply Command(kind: ckOpenProject, projectPath: field2)
+      doAssert none.settle(none.inProject and not none.surveyBusy and none.jobs.active.len == 0)
+      doAssert none.report["notice"].getStr.len > 0
+      none.again(ignored = true)
+      let line = none.ignoredLine
+      doAssert line == "Ignored \"import survey again\": the project's records database is " &
+        "unavailable.", line
 
 when isMainModule:
   main()

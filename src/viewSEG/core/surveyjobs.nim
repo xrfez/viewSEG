@@ -887,7 +887,8 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## Reads one regular SPS or P1 file in order on a worker. Delivers packed parts
   ## to `stage` as they are parsed and returns the original identities and points.
   ## Raises on a failed or incomplete read, or if chosen columns or a forced kind fit no data line.
-  ## A record that does not fit them is counted unread and not staged.
+  ## A record that does not fit them is counted unread and not staged. With `spec.contents`,
+  ## only those kinds of an SPS file are read: the others are passed over, not unread.
   ## The caller owns rollback of staged parts.
   assertWorkerThread()
   let path = spec.path
@@ -945,6 +946,12 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     var fitting = 0
     var contents: set[SurveyContent] = {}
     proc takePart(part: var SpsFile) =
+      if spec.contents != {}:
+        part.points.keepIf(proc (q: SpsPoint): bool =
+          (if q.kind == pkReceiver: scReceivers else: scSources) in spec.contents)
+        part.relations.keepIf(proc (r: SpsRelation): bool =
+          (if r.recordType == 'O' or domain == rdReceiver: scORecords else: scXRecords) in
+            spec.contents)
       parsed.draft.revision = $part.revision
       parsed.draft.headers.add part.headers
       parsed.unread += part.others.len

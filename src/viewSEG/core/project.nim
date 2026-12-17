@@ -396,8 +396,9 @@ proc missingSurveyWords*(doc: ProjectDoc): string =
   for entry in doc.surveyOriginals: inc count
   result = ""
   if count > 0:
-    let date = if doc.imported == Time(): ""
-               else: ", imported " & doc.imported.utc.format("yyyy-MM-dd")
+    let date =
+      if doc.imported == Time(): ""
+      else: ", imported " & doc.imported.utc.format("yyyy-MM-dd")
     result = "The survey of this project (" & counted(count, "file") & date &
       ") is not on this computer"
 

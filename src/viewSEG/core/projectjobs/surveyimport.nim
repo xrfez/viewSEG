@@ -45,7 +45,8 @@ proc listedRequest(doc: ProjectDoc; dir: string): SurveyRequest =
     if found.len == 0:
       missing.add paths.join(" or ")
     else:
-      files.add initSurveyFileSpec(found, fkUnknown, entry.choices, source = entry.crs)
+      files.add initSurveyFileSpec(found, fkUnknown, entry.choices, entry.onlyKinds,
+        source = entry.crs)
   if missing.len > 0:
     raise newException(IOError, "Nothing imported. Cannot open these originals:\n" &
       missing.join("\n"))
@@ -56,7 +57,8 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
     session: SessionId; old: ptr SurveyGeometry; target: FilePlace;
     places: Table[string, FilePlace]; to: Poster;
     again = false): JobWork {.jobMaker.} =
-  ## With `again`, merge the document's originals only if all can be opened.
+  ## With `again`, merge the document's originals only if all can be opened, each for the
+  ## kinds it kept (`onlyKinds`; all when none are named).
   ## Reads and stages each original on a worker, merges or overwrites in one transaction, and
   ## rebuilds the layers from the committed survey. If the rebuild fails, reports that the
   ## survey was saved and the previous map stays visible until reopen, and still posts the
