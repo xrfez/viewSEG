@@ -15,6 +15,8 @@
 ## With a leap generation published before "cancelReread" and `VIEWSEG_JOB_DELAY_MS=100`,
 ## the hold of the open file failed ("the open file could not be held") until the test waited
 ## for the open-time re-read to end.
+## With `VIEWSEG_JOB_DELAY_MS=100` and the idle wait left out of "openDuringLeap",
+## the time moved by 0 seconds because the re-read had yet to finish.
 
 import std/[math, monotimes, os, strutils, times]
 import parseSEG
@@ -298,7 +300,8 @@ proc main*() =
       doAssert waitUntil(caching(st)), "the open did not reach the cache save"
       st.apply Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: 1)
       holdCache.open()
-      doAssert st.settle(st.sessions.len == 1), "the file opened during the leap did not post"
+      doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0),
+        "the file opened during the leap did not settle"
       let after = st.sessions[0].file.traceKeys(0).time
       doAssert abs(before - after - 1.0) < 0.001, "time moved by " & $(before - after) &
         " from " & $before & " to " & $after
