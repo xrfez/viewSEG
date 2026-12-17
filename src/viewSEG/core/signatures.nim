@@ -208,8 +208,8 @@ func signatureOpened*(name: string; f: SignatureFacts; traces: int): string =
   of sgNone: "Opened " & name & "."
 
 func signatureForceNote*(f: SignatureFacts): string =
-  ## Describes the ground force on trace 4 of an open signature file and the
-  ## header weights used to compute it for a `.vib`.
+  ## Describes a signature file's ground force and the header weights used for a `.vib`.
+  ## If the file opened without ground force, names the unavailable weight instead.
   case f.kind
   of sgDat:
     "M and B are forces already (the controller's mass-weighted channels): no masses are applied"

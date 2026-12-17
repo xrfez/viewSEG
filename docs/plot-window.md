@@ -1048,11 +1048,11 @@ settings works out from the traces it is frozen on.
 | **Vibrator signature** | a vibrator unit: its reference (Ref), ground force (GF), reaction-mass (M) and baseplate (B) traces | against sweep time, for the ground force judged: its phase to Ref; its force (fundamental and peak, in % of the 100 % force when that is set); the frequency (Ref's and the ground force's); the distortion (THD, %); the stretches past a peak limit in the error colour; with Details also the other ground force, M, B, the recorded reference, the harmonics and a table per signal | `analyzeVibrators` |
 
 A Vibrator signature window on a vibrator controller's `.dat` or `.vib` signature file keeps the
-file's own channel layout: its roles come from the trace codes (Ref 21, M 18, B 19, GF 20: traces
-1 to 4 of either kind, so the pickers are read-only and "from the controller's channels"), and no
-typed mass is applied, because trace 4 is the ground force already (a `.dat`: the sum of the
-controller's two force channels; a `.vib`: computed from set B's accelerations and the weights in
-the file's header, in pound-counts). The note under the plots says so. The units are counts.
+file's own channel layout. The trace codes determine the roles, so the pickers are read-only.
+Typed masses do not apply. Trace 4 holds the sum of the two force channels in a `.dat`, or
+the ground force computed from set B in a `.vib` with usable weights. In an eleven-trace
+`.vib`, trace 4 holds set A's reaction-mass acceleration. The window names the unavailable
+weight and gives no verdict on either set.
 | **f-k** | a box of traces × time (opened on fewer than 4 traces: the seismic traces of the first one's record; of more than 256, the first 256, side by side) | amplitude against wavenumber and frequency, in dB from the largest, in a density colour map, with its scale | `fkAmplitudeInto` |
 | **Node orientation** | the traces the Seismic plot shows, in its order, whatever is selected (a component filter is respected) | the node's roll, pitch and azimuth (°) from each trace's orientation header (SEG-D Rev 3), one point per trace as shown: a step or drift is the node moving; a trace without the header is a gap, and traces none of which has one say "These traces carry no orientation header." (SEG-Y always); no samples are read | `traceOrientation` (parseSEG) |
 

@@ -708,7 +708,8 @@ on such a file with the reaction mass on the code-19 trace, so no swap is needed
 the choice (no weights in the profile) is judged on the record and says so in its warnings. A file
 whose layout has a choice of its own (made in a Vibrator window on a file of that layout) is judged
 on that one, as its window is; a file of a layout with no choice of its own is judged on the
-recorded ground force, as its window is.
+recorded ground force, as its window is. A `.vib` opened without ground force has no such
+trace. Its row names the unavailable weight and gives no verdict on either set.
 
 The **Files** tab picks what to run. **Folder...** opens the system's folder dialog;
 **Include subfolders** (off at first) also takes the folders under it. **Files...** opens the

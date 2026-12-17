@@ -21,7 +21,8 @@ stopped opens with the samples it holds and a warning in Messages ("the recordin
 
 ## A `.vib`
 
-Thirteen traces, one record (the file counter in its name), 0.5 ms between samples (assumed):
+One record (the file counter in its name), 0.5 ms between samples (assumed).
+With usable baseplate and reaction-mass weights, the record has thirteen traces.
 
 | # | Trace |
 |---:|---|
@@ -40,9 +41,9 @@ reaction-mass acceleration, with the weights in the file's header (pound-counts)
 estimate. A weight of exactly 1,000,000 lb is still used.
 
 When the header's baseplate or reaction-mass weight is unusable (non-finite, zero, negative, or
-above 1,000,000 lb), the file still opens. The recorded traces are shown. The two computed
-ground-force traces are not made, and no Vibrator force QC is judged from a ground force. The
-open's message and the force note each say in one sentence which weight is unavailable.
+above 1,000,000 lb), the file still opens. The Seismic window shows the eleven recorded
+traces in the same order, omitting both computed ground forces. The opening message and
+the force note name the unavailable weight.
 
 Time zero is the trigger the program finds in the reference (a linear-sweep fit, to a few
 thousandths of a frame). With no fit (a pulse, a sweep that is not linear) time zero is the first
@@ -182,9 +183,11 @@ carries a warning sign.
   tripped letter is a finding: "The controller tripped: M (mass displacement, probable)" stays
   under the verdict.
 
-The roles come from the trace codes (reference 21, reaction mass 18, baseplate 19, ground force
-20) and no typed mass is applied: trace 4 is the ground force, as the file has it. The trace
-pickers are read-only; the polarity can be chosen.
+The window takes the roles from the trace codes. The reference is 21. A `.dat` and set B of a
+`.vib` use 18 for reaction mass, 19 for baseplate and 20 for ground force. Set A uses 258,
+257 and 267 respectively. Without the two computed ground forces, trace 4 is set A's
+reaction-mass acceleration. Neither set has a ground-force role. The trace pickers are
+read-only. You can choose the polarity.
 
 ## Which ground force the window uses
 
@@ -246,9 +249,14 @@ force and drive level a Vibrator window on a SEG-Y file opens with (the ones las
 window), never with the signature files' 100 % force: with none typed its force limits are not
 judged, and the row says why.
 
-For a `.dat` and a `.vib` a line under the choice says that both choices give the same ground
-force. When a file cannot follow the choice (no mass or baseplate trace, masses not typed, a `.vib`
-whose header gives no weights), a line says why and the ground force in the record is judged.
+For a `.dat` or a `.vib` with computed ground force, both choices give the same ground force.
+If a file has a ground-force trace but lacks the traces or masses needed to make one, the
+window explains why it uses the ground force in the record.
+
+**A `.vib` without computed ground force has no fallback.** On either set, the Vibrator
+window names the unavailable weight in place of the plots and verdict. Folder QC reports
+the same problem for that file and gives no verdict. You can still inspect the recorded
+traces in the Seismic window.
 
 Each plot has a legend in one row across the top. Click a legend entry to hide or show its curve.
 The fitted y axis leaves room above the highest value so the legend stays clear of the curves.

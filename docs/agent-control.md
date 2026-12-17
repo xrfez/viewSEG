@@ -840,6 +840,10 @@ given only when the part is named. When the folder mixes shot and receiver gathe
 `notChecked` and `unread` as the window's sentences, and `unreadFiles` (`path` and `why`)
 for each file or trace the window's Unread list names.
 
+When a `.vib` opens without computed ground force, its Vibrator QC row names the unavailable
+weight. The Vibrator window's entry in `plots` gives the same sentence in `problem` and
+omits `judged`, `verdict` and `qcLimits` for either accelerometer set.
+
 ```json
 {"kind": "report options", "reportWindow": "missing", "reportOptions": {"folder": "/data/day3"}}
 {"kind": "run missing traces"}

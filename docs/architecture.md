@@ -709,8 +709,11 @@ SEG kind (`core/filekinds`: `fkDat`, `fkVib`), never by their extension. Both go
   trace names come from the layout (`Session.traceNames`, shown by the readout and the display
   header); samples are raw counts exactly as recorded. A signature file adds nothing to the
   map, has no shots and no cache.
-- The Vibrator window takes its roles from the codes and applies no typed mass: trace 4 is the
-  ground force (`AnalysisAsk.forceNote`).
+- The Vibrator window takes its roles from the codes and applies no typed mass. In an
+  eleven-trace `.vib`, each set has a reference and two accelerations. For both the window
+  and folder QC, `applyFileScale` puts the reason ground force is missing in
+  `SignatureAsk.forceProblem`. `vibratorOf` returns that problem before reading any role,
+  leaving the plots and QC rows empty.
 - **A folder of sweeps.** The scan and the watch read each signature file's header through `fs`
   (`core/sweepinfo`: a `.dat`'s first two blocks and its last, a `.vib`'s 47 bytes) into
   `FileEntry.sweep`; no sample is decoded. `view/filetable` has the sweep columns (`sweepCell`)
