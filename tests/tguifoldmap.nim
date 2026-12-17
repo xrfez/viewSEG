@@ -78,6 +78,9 @@
 ## Seen to fail: with zoomBeforeFit added by steps.add, so step() never named
 ## it, that step ran under the previous name ("the ruler turns on").
 ##
+## With the survey import omitted, the restart had no held survey to count and
+## "the setting came back" did not happen.
+##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
 ## the bins are not single. `VIEWSEG_SCREENSHOTS=<dir>` saves map-fold-*.png there.
@@ -770,6 +773,13 @@ proc main*() =
         if result: doAssert abs(r.binAcross - 40) < 1e-6
       step("a bin size typed", typeAct, typeDone)
 
+      proc importSurvey(f: FrameInfo) =
+        f.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: sFile, kind: jkSps), JoinFile(path: rFile, kind: jkSps),
+          JoinFile(path: xFile, kind: jkSps)])
+      step("the project holds the survey", importSurvey, proc (f: FrameInfo): bool =
+        f.core.project.survey == srLoaded and f.core.project.surveyHeld)
+
       runStages(fx, config, @[sFile, rFile], steps)
 
     block restart:
@@ -782,7 +792,7 @@ proc main*() =
         doAssert m.foldLayer and m.foldAlong == 40 and m.foldAcross == 40,
           "the setting did not survive the restart"
         let r = f.mapWindow.foldResult
-        result = f.mapWindow.foldStatus == fmReady and not r.isNil
+        result = f.core.project.surveyHeld and f.mapWindow.foldStatus == fmReady and not r.isNil
         if result: doAssert abs(r.binAlong - 40) < 1e-6)
       steps.add Step(name: "the popover at 1920", act: proc (f: FrameInfo) =
         layers = Press(at: f.markOf("map.layers").centre),
@@ -812,7 +822,7 @@ proc main*() =
         s.map.foldLayer = true
         f.apply(Command(kind: ckSettings, settings: s)), done: proc (f: FrameInfo): bool =
         f.core.settings.map.foldLayer and f.mapWindow.foldStatus == fmReady)
-      runStages(fx, config, @[sFile, rFile, xFile], steps, size = (1920, 1080))
+      runStages(fx, config, @[], steps, size = (1920, 1080))
 
     block smallTexture:
       # a GPU taking only small textures: the layer is counted for its limit, draws blocks no
@@ -841,7 +851,7 @@ proc main*() =
           if shots.len > 0:
             createDir(shots)
             discard f.savePng(shots / "foldcells.png"))
-      runStages(fx, config, @[sFile, rFile, xFile], steps, texture = 4)
+      runStages(fx, config, @[], steps, texture = 4)
 
     for size in [(1280, 800), (1920, 1080)]:
       let inside = size[0] == 1920
