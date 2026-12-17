@@ -261,13 +261,6 @@ task checked, "Run the JPEG decoder's tests with its unchecked procs compiled wi
 task asan, "Run the test suite under AddressSanitizer (-d:useMalloc)":
   ## tests/config.nims turns -d:addressSanitizer into the ASan switches. LeakSanitizer
   ## suppresses std/times' per-thread UTC and local timezones.
-  let lsanSuppression = getCurrentDir() / "tests/times-lsan.supp"
-  let oldLsanOptions = getEnv("LSAN_OPTIONS")
-  putEnv(
-    "LSAN_OPTIONS",
-    "suppressions=\"" & lsanSuppression & "\"" &
-      (if oldLsanOptions.len > 0: ":" & oldLsanOptions else: ""),
-  )
   selfExec tester & " -d:addressSanitizer"
 
 
