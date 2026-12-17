@@ -64,7 +64,8 @@ const
     ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckCompactDatabase,
     ckNewProject,
     ckAddLeap, ckRemoveLeap,
-    ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps, ckAnswerShotImport, ckTraceRulesAction}
+    ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps, ckAnswerShotImport,
+    ckTraceRulesAction}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
     ckAgentLevel}
 
@@ -144,7 +145,8 @@ proc main*() =
       Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
         ckLoadLayout, ckSaveLayout, ckImportLayout, ckExportEdits, ckImportEdits, ckForgetFiles,
         ckCompactDatabase, ckAddLeap,
-        ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel, ckAnswerShotImport, ckTraceRulesAction}
+        ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel, ckAnswerShotImport,
+        ckTraceRulesAction}
     var counts: array[Need, int]
     for k in CommandKind:
       let want =

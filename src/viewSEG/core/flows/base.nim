@@ -18,7 +18,8 @@
 ## main panel shows; `watchOpen` tells the folder's watch which files are open; `folderWatch`
 ## is that watch, started when first needed. They change the state only through `var AppState`
 ## or the survey's pins. No routine here reads a file. `closeSession` is the one that starts a
-## job.
+## job. And the shared list history: `pushKept` records a step and `walkKeptHistory` moves
+## the newest matching step the other way, the caller restoring it.
 ##
 ## `change` and `commitKept` are templates: they expand in the module that calls them, which
 ## needs `privateAccess(AppState)` of its own.
@@ -41,6 +42,7 @@ from ../reads/survey import shownUnderlayBounds, templateAvailable
 from ../reads/settings import keeps, needsKeepWords, stores
 
 privateAccess(AppState)
+privateAccess(KeptStep)
 privateAccess(Pending)
 privateAccess(RecWrite)
 privateAccess(Remembered)
@@ -243,6 +245,48 @@ proc pushKept*(state: var AppState; step: KeptStep) =
   state.keptRedo.setLen 0
   state.keptUndo.add step
   if state.keptUndo.len > KeptUndoCap: state.keptUndo.delete 0
+
+func newestKeptStep(history: openArray[KeptStep]; rulesOnly: bool): int =
+  for i in countdown(history.high, 0):
+    if not rulesOnly or history[i].kind == kuRules:
+      return i
+  result = -1
+
+proc walkKeptHistory*(state: var AppState; back, rulesOnly: bool;
+    blocked: proc(state: AppState): string;
+    restore: proc(state: var AppState; step: KeptStep; back: bool)): bool =
+  ## Moves the newest step (`rulesOnly`: the newest rule step) from one side of the
+  ## shared history to the other and asks `restore` to put that step back. `blocked`
+  ## refuses a move or rule step (lists still opening, an import running). False when
+  ## there is no such step or it is blocked.
+  let at = if back: newestKeptStep(state.keptUndo, rulesOnly)
+           else: newestKeptStep(state.keptRedo, rulesOnly)
+  if at < 0: return false
+  let kind = if back: state.keptUndo[at].kind else: state.keptRedo[at].kind
+  if kind in {kuMoves, kuRules} and blocked(state).len > 0: return false
+  let step =
+    if back:
+      let step = move state.keptUndo[at]
+      state.keptUndo.delete(at)
+      step
+    else:
+      let step = move state.keptRedo[at]
+      state.keptRedo.delete(at)
+      step
+  restore(state, step, back)
+  let action = if back: "Undone" else: "Done again"
+  let where =
+    if step.agentEntry:
+      " in what is in effect only: the entry is the agent's for this session, and a save " &
+        "does not write it."
+    elif step.kind == kuRules and not step.touchedKept:
+      " in what is in effect only, for this session."
+    else:
+      " in what is in effect and in what a save writes."
+  state.log.add(sevInfo, "project", action & where)
+  if back: state.keptRedo.add step
+  else: state.keptUndo.add step
+  result = true
 
 template change*(state: var AppState; by: CommandOrigin; s, edit: untyped) =
   ## Applies `edit` to the settings in effect, and, when `keeps(by)`, to those

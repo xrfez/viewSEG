@@ -10,7 +10,11 @@
 ## changed its kept entries even though the whole group was invalid. With the pair equality
 ## check removed, a normalized no-op advanced the revision. Without the initial-open refusal
 ## a single edit was replayed into the new project. Without the group's busy check a removal
-## ran during import.
+## ran during import. Without the history actions skipping the revision check, a second Undo
+## sent with the first's revision was refused ("a second Undo pressed before the first was
+## applied was refused"). Without the empty-history words, that Undo said nothing of its own.
+## Without counting kept rules only when the store is writable, a read-only group's words said
+## "to keep".
 
 import std/[assertions, importutils, json, os, strutils, tables]
 from parseSEG/model/traceindex import stationKey
@@ -206,6 +210,26 @@ proc writeRefused(root: string) =
     "a read-only write did not mark the empty rule list unkept"
   doAssert state.redoKeptEdit() and state.traceRules.lines == @[1.0]
 
+proc readOnlyGroup(root: string) =
+  var state = start(root / "config")
+  defer: state.shutdown()
+  state.openProject(root / "project", make = true)
+  state.apply ruleCmd(1)
+  state.apply ruleCmd(2)
+  doAssert state.listsWritten()
+  discard state.records.closeStore(state.recordsStore)
+  state.recordsStore = state.records.openStore(state.recordsFile, skProject, dmReadOnly)
+  state.lists.restart(state.recordsStore, project = true)
+  doAssert state.settle(state.recordsStatus.state == ssReadOnly)
+  let serial = state.log.nextSerial
+  state.apply Command(kind: ckTraceRulesAction, rulesAction: traSetOff,
+    rulesKeys: @[state.traceRules[0].ruleKey, state.traceRules[1].ruleKey],
+    rulesRevision: state.rulesRevision)
+  doAssert state.said("2 for this session", serial),
+    "a read-only group did not say the rules are for this session"
+  doAssert not state.said("to keep", serial),
+    "a read-only group counted rules to keep"
+
 proc writeFailed(root: string) =
   let wait = storeBusyMs
   storeBusyMs = 50
@@ -230,6 +254,7 @@ proc boundaries() =
     idlessProject(fx.dir / "no-id")
     replacedDatabase(fx.dir / "import")
     writeRefused(fx.dir / "readonly")
+    readOnlyGroup(fx.dir / "readonly-group")
     writeFailed(fx.dir / "failed")
 
 proc rulesAction(state: var AppState; action: TraceRulesAction;
@@ -462,6 +487,34 @@ proc main*() =
     doAssert state.stationMoves.len == 0
     doAssert not state.undoKeptEdit() and state.traceRules.lines == @[1.0],
       "the shared history did not evict its oldest rule"
+
+  block doublePress:
+    var state = initAppState()
+    defer: state.shutdown()
+    state.apply ruleCmd(1)
+    state.apply ruleCmd(2)
+    let revision = state.rulesRevision
+    let serial = state.log.nextSerial
+    let undo = Command(kind: ckTraceRulesAction, rulesAction: traUndo,
+      rulesRevision: revision)
+    state.apply undo
+    state.apply undo
+    doAssert state.traceRules.len == 0,
+      "a second Undo pressed before the first was applied was refused"
+    doAssert not state.said("select them again", serial),
+      "Undo was refused with selection words"
+    state.apply undo
+    doAssert state.said("no trace-rule edit to undo", serial),
+      "an Undo with nothing to undo said nothing of its own"
+    let redo = Command(kind: ckTraceRulesAction, rulesAction: traRedo,
+      rulesRevision: 0)
+    state.apply redo
+    state.apply redo
+    doAssert state.traceRules.lines == @[1.0, 2.0],
+      "a second Redo pressed before the first was applied was refused"
+    state.apply redo
+    doAssert state.said("no trace-rule edit to redo", serial),
+      "a Redo with nothing to redo said nothing of its own"
 
   boundaries()
   windowOnly()

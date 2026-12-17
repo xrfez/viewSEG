@@ -7689,58 +7689,22 @@ proc restoreKept(state: var AppState; step: KeptStep; back: bool) =
         saved.vibRoles = kept
         state.keepSettings(saved)
 
-func newestKeptStep(history: openArray[KeptStep]; rulesOnly: bool): int =
-  for i in countdown(history.high, 0):
-    if not rulesOnly or history[i].kind == kuRules:
-      return i
-  result = -1
-
-proc walkKeptHistory(state: var AppState; back, rulesOnly: bool): bool =
-  let at = if back: newestKeptStep(state.keptUndo, rulesOnly)
-           else: newestKeptStep(state.keptRedo, rulesOnly)
-  if at < 0: return false
-  let kind = if back: state.keptUndo[at].kind else: state.keptRedo[at].kind
-  if kind in {kuMoves, kuRules} and state.listsEditProblem().len > 0: return false
-  let step =
-    if back:
-      let step = move state.keptUndo[at]
-      state.keptUndo.delete(at)
-      step
-    else:
-      let step = move state.keptRedo[at]
-      state.keptRedo.delete(at)
-      step
-  state.restoreKept(step, back)
-  let action = if back: "Undone" else: "Done again"
-  let where =
-    if step.agentEntry:
-      " in what is in effect only: the entry is the agent's for this session, and a save " &
-        "does not write it."
-    elif step.kind == kuRules and not step.touchedKept:
-      " in what is in effect only, for this session."
-    else:
-      " in what is in effect and in what a save writes."
-  state.log.add(sevInfo, "project", action & where)
-  if back: state.keptRedo.add step
-  else: state.keptUndo.add step
-  result = true
-
-proc undoKeptEdit*(state: var AppState): bool =
+proc undoKeptEdit*(state: var AppState): bool {.inline.} =
   ## Restores the previous live and kept copies of the last move, rule or plot-role edit
   ## recorded in the shared history.
-  state.walkKeptHistory(back = true, rulesOnly = false)
+  state.walkKeptHistory(true, false, listsEditProblem, restoreKept)
 
-proc redoKeptEdit*(state: var AppState): bool =
+proc redoKeptEdit*(state: var AppState): bool {.inline.} =
   ## Restores the live and kept copies of the edit most recently undone in the shared history.
-  state.walkKeptHistory(back = false, rulesOnly = false)
+  state.walkKeptHistory(false, false, listsEditProblem, restoreKept)
 
-proc undoTraceRules*(state: var AppState): bool =
+proc undoTraceRules*(state: var AppState): bool {.inline.} =
   ## Undoes the newest trace-rule edit in the shared history, preserving moves and roles.
-  state.walkKeptHistory(back = true, rulesOnly = true)
+  state.walkKeptHistory(true, true, listsEditProblem, restoreKept)
 
-proc redoTraceRules*(state: var AppState): bool =
+proc redoTraceRules*(state: var AppState): bool {.inline.} =
   ## Redoes the most recently undone rule edit, preserving moves and roles in the redo history.
-  state.walkKeptHistory(back = false, rulesOnly = true)
+  state.walkKeptHistory(false, true, listsEditProblem, restoreKept)
 
 proc stationMove(state: var AppState; cmd: Command) =
   ## `ckStationMove`: a receiver station sits at another position (from a time on), or its
@@ -7843,21 +7807,25 @@ proc traceRulesAction(state: var AppState; cmd: Command) =
     state.ignore(cmd, "the user does this in the Trace rules window")
   elif why.len > 0:
     state.ignore(cmd, why)
-  elif cmd.rulesRevision != state.rulesRevision:
+  elif cmd.rulesAction notin {traUndo, traRedo} and
+      cmd.rulesRevision != state.rulesRevision:
     state.ignore(cmd, "the trace rules have changed, so select them again")
   else:
     case cmd.rulesAction
-    of traUndo: discard state.undoTraceRules()
-    of traRedo: discard state.redoTraceRules()
+    of traUndo:
+      if not state.undoTraceRules():
+        state.ignore(cmd, "no trace-rule edit to undo")
+    of traRedo:
+      if not state.redoTraceRules():
+        state.ignore(cmd, "no trace-rule edit to redo")
     of traRemove, traSetOn, traSetOff:
-      let action = case cmd.rulesAction
-        of traRemove: raRemove
-        of traSetOn: raSetOn
-        else: raSetOff
-      let hasStore = state.inProject and isProjectId(state.project.doc.id) and
-        state.recordsStore != NoStore
+      let action = if cmd.rulesAction == traRemove: raRemove
+                   elif cmd.rulesAction == traSetOn: raSetOn
+                   else: raSetOff
+      let writable = state.inProject and isProjectId(state.project.doc.id) and
+        state.recordsStore != NoStore and state.recordsState == ssReady
       var edit = editRuleGroup(state.ruleOverlay.value, state.project.doc.traceRules,
-        state.ruleOverlay.on, cmd.rulesKeys, action, hasStore)
+        state.ruleOverlay.on, cmd.rulesKeys, action, writable)
       var step = edit.takeStep()
       if edit.problem.len > 0:
         state.ignore(cmd, edit.problem)

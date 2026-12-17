@@ -133,9 +133,11 @@ func changes(rule: TraceRule; action: RuleAction): bool {.inline.} =
   action == raRemove or rule.on != (action == raSetOn)
 
 proc editRuleGroup*(overlay, kept: var TraceRules; on: var bool;
-    keys: openArray[RuleKey]; action: RuleAction; hasStore: bool): RuleEdit =
+    keys: openArray[RuleKey]; action: RuleAction; writable: bool): RuleEdit =
   ## Applies one window edit to all selected live entries and their kept counterparts.
   ## A missing live key refuses the entire group. A live-only entry remains session-only.
+  ## `writable` is false when the records store cannot keep the change: a kept entry that
+  ## changes is then counted for this session, not as kept.
   let live = if on: overlay else: kept
   var liveNext = live
   if liveNext.changeGroup(keys, action) == grRefused:
@@ -157,7 +159,7 @@ proc editRuleGroup*(overlay, kept: var TraceRules; on: var bool;
   var keptNext = kept
   if keptKeys.len > 0:
     discard keptNext.changeGroup(keptKeys, action)
-  var sessionOnly = if hasStore: 0 else: keptChanged.len
+  var sessionOnly = if writable: 0 else: keptChanged.len
   for rule in live:
     let key = rule.ruleKey
     if key in selected and key notin keptChanged and rule.changes(action):
@@ -168,5 +170,5 @@ proc editRuleGroup*(overlay, kept: var TraceRules; on: var bool;
     of raRemove: "Removed trace rules"
     of raSetOn: "Set trace rules on"
     of raSetOff: "Set trace rules off"
-  let keptWords = if hasStore: $keptChanged.len & " to keep, " else: ""
+  let keptWords = if writable: $keptChanged.len & " to keep, " else: ""
   result.words.add " (" & keptWords & $sessionOnly & " for this session)"

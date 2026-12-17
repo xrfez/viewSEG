@@ -845,7 +845,9 @@ type
     of ckTraceRulesAction:
       rulesAction*: TraceRulesAction ## The operation requested by the Trace rules window.
       rulesKeys*: seq[RuleKey] ## Distinct displayed keys for a group edit.
-      rulesRevision*: int ## Revision of the trace rules on screen when the action was chosen.
+      rulesRevision*: int
+        ## ckTraceRulesAction, a group edit: the revision of the trace rules when the
+        ## selection was made. Undo and redo do not use it.
     of ckSensor:
       sensorComponent*: int
         ## ckSensor: the component (`componentOf`: 2 vertical geophone, 1 hydrophone, ...) whose
