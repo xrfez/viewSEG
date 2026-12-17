@@ -17,9 +17,9 @@ func geometry(opts: JoinOptions): SurveyGeometry =
   for line in opts.lineNames: result.mapLine(line.name, line.line)
 
 proc sentence(report: SurveyCommitReport; unread: int): string =
-  result = "Survey imported with " & $report.added & " point records added, " &
+  result = "Survey imported with " & plural(report.added, "point record") & " added, " &
     $report.updated & " updated, " & $report.retained & " kept from earlier imports, " &
-    $unread & " unread lines and " & $report.repeated & " repeated records"
+    plural(unread, "unread line") & " and " & plural(report.repeated, "repeated record")
   if report.omitted > 0:
     result.add " (the imported originals no longer name " & plural(report.omitted, "station") & ")"
   if report.conflicts > 0:
@@ -165,7 +165,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
           detailed = session != NoSession)
         news.importSentence = sentence(report, unread)
         if overwrite and names[rdSource].len == 0 and names[rdReceiver].len == 0:
-          news.importSentence.add " Without incoming relations, the project then holds no relations."
+          news.importSentence.add " Without incoming relations, the project now holds no relations."
         news.importWarning = report.conflicts > 0
         news.importOptions = opts
         news.importUnits = units.resolved(news.survey, fileUnit)

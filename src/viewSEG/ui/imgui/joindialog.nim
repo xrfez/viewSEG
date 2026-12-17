@@ -12,8 +12,9 @@
 ## mapped to numbers, several channels per station, the headers'
 ## coordinates kept or replaced, how the records are checked against the
 ## relation records); Import; then what the import did, in plain words,
-## with "Select unmatched traces". The window opens in merge mode and previews
-## what the project will replace when overwrite is selected.
+## with "Select unmatched traces". The window opens in merge mode. While a
+## project is open it offers overwrite, except when a CSV table is chosen, and
+## previews what that overwrite would replace.
 ## **Units and the CRS come from the headers first:** each dropdown starts at
 ## what the headers say, and the user only confirms or corrects. The import's units
 ## label the map and the status bar. A survey file's headers are read as soon
@@ -46,7 +47,7 @@ type
     bringUp: bool               ## bring it forward next frame
     placeAgain: bool            ## put it back at its first place and size next frame
     focus: FocusClicks
-    overwrite: bool
+    overwrite: bool             ## "Overwrite the whole survey": off at each opening
     session: SessionId          ## the file chosen; `NoSession`: the one the plot shows
     added: seq[JoinFile]        ## the files added with "Add files..."
     unticked: seq[string]       ## loaded survey files left out (their paths)
@@ -76,6 +77,10 @@ func kindByName*(path: string): JoinFileKind =
   of ".csv", ".txt", ".tsv": jkCsv
   of ".p1", ".p190", ".ukooa": jkP1
   else: jkSps
+
+func hasCsv(files: openArray[JoinFile]): bool =
+  for f in files:
+    if f.kind == jkCsv: return true
 
 proc open*(ui: var JoinUi) =
   ## Shows the window in front with merge selected.
@@ -108,11 +113,12 @@ proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
       if f.path == p: known = true
     if not known: ui.added.add JoinFile(path: p, kind: kindByName(p))
 
-proc tip(text: string) =
+proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetFontSize() * 30)
     igTextUnformatted(text.cstring, nil)
+    if marks != nil and markName.len > 0: marks[].mark(markName & ".tip:" & text)
     igPopTextWrapPos()
     igEndTooltip()
 
@@ -284,12 +290,25 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     if target < 0 and st.sessions.len > 0: target = 0
     if target >= 0: ui.learn(st, target)
     let key = if target >= 0: st.sessions[target].path else: ""
-    discard igCheckbox("Overwrite the whole survey", addr ui.overwrite)
-    marks.marked("join.overwrite")
-    if ui.overwrite:
-      dim(overwriteSurveyWords(st.project.doc) &
-        " If the import reads no relations, the project then holds no relations.", t)
-      marks.mark("join.replacement")
+    if st.inProject:
+      let csv = hasCsv(ui.added)
+      const why = "Overwrite requires a project import of SPS or SEG P1 files."
+      if csv: igBeginDisabled(true)
+      discard igCheckbox("Overwrite the whole survey", addr ui.overwrite)
+      if csv: igEndDisabled()
+      marks.marked("join.overwrite")
+      if csv:
+        marks.mark("join.overwrite.off")
+        marks.mark("join.overwrite.why:" & why)
+        tip(why)
+      elif ui.overwrite:
+        let words = overwriteSurveyWords(st.project.doc)
+        var preview = words
+        if words.startsWith("Replaces"):
+          preview.add " If the import reads no relations, the project then holds no relations."
+        dim(preview, t)
+        marks.mark("join.replacement")
+        marks.mark("join.replacement:" & preview)
     # The window's content scrolls; Import, Close and the progress stay below
     # it, in sight. Tab goes through both (a flattened child).
     let footer = igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y
@@ -520,18 +539,23 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     # -- import
     igSeparator()
     let can = not busy and files.len > 0
+    let sendOverwrite = ui.overwrite and st.inProject and not hasCsv(files)
     igBeginDisabled(not can)
     if igButton((IconSurvey & "  Import").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
         can:
       result.commands.add Command(kind: ckJoin, joinFile: (if target >= 0:
         st.sessions[target].id else: NoSession), joinFiles: files, joinOptions: opts,
-        joinUnits: units, overwrite: ui.overwrite)
+        joinUnits: units, overwrite: sendOverwrite)
     igEndDisabled()
     marks.marked("join.run")
-    tip(if busy: "An import is under way" elif files.len == 0: "Choose the survey's files first"
-        elif target < 0: "Put the survey on the map (no seismic file is open to match it to)"
-        else: "Put the survey on the map and match it to " & st.sessions[target].name &
-          "'s traces, in memory: the file is not changed")
+    var help = if busy: "An import is under way"
+      elif files.len == 0: "Choose the survey's files first"
+      elif target < 0: "Put the survey on the map (no seismic file is open to match it to)"
+      else: "Put the survey on the map and match it to " & st.sessions[target].name &
+        "'s traces, in memory: the file is not changed"
+    if sendOverwrite and files.len > 0:
+      help.add ", and replace the project's whole survey"
+    tip(help, addr marks, "join.run")
     igSameLine(0, -1)
     if igButton("Close", ImVec2_c(x: 0, y: 0)): ui.shown = false
     marks.marked("join.close")

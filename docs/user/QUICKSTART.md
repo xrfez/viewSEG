@@ -1964,13 +1964,15 @@ kept, filling only those the headers lack (the default), or replaced by the surv
 and how the Records window matches a record and its traces to the X records (automatic by
 default).
 
-The **Overwrite the whole survey** box is off each time the window opens. With the box
-off, Import merges receiver and source stations and replaces any relation domain the
-import supplies. Turn it on to replace the entire project survey with the selected SPS
-or SEG P1 files. Before you press **Import**, the window shows the counts of receiver
-and source stations and X files it will replace. If the import reads neither X nor O
-records, the resulting project holds no relations. A refused import leaves the held
-survey as it was.
+The **Overwrite the whole survey** box is a project import. It is shown only while a
+project is open, and it is off each time the window opens. A CSV table disables it:
+overwrite needs SPS or SEG P1 files. With the box off, Import merges receiver and source
+stations and replaces any relation domain the import supplies. Turn it on to replace the
+entire project survey with the selected SPS or SEG P1 files. Before you press **Import**,
+the window shows the counts of receiver and source stations and X files it will replace.
+If the project holds no survey yet, it says so. If the import reads neither X nor O
+records, the finished import says the project now holds no relations. A refused or failed
+import leaves the held survey as it was and does not say the survey was replaced.
 
 Press **Import**. The SPS and P1 files not on the map yet are loaded onto it, and the
 survey files are read and matched to the traces while the plot goes on; only then, for

@@ -40,6 +40,15 @@
 ## Without the overwrite checkbox, the project import offers no overwrite.
 ## Without its notice, the choice gives no preview. Without sending overwrite, the
 ## unselected S and X stay. Without resetting on open, the notice remains on reopening.
+## With the box drawn when no project is open, "overwrite is offered with no project".
+## With a CSV table leaving it enabled, "a CSV table left overwrite enabled".
+## With the empty survey still counted as a replacement, the preview still said
+## "Replaces the whole survey (R 0, S 0, X: 0 files)". With the relations clause on
+## that empty sentence, the preview said "then holds". Without the Import tooltip
+## naming the replacement, the hover found no "replace the project's whole survey".
+## With overwrite still sent for a CSV table, that tooltip still named a replacement.
+## With the preview still drawn for a CSV table, "a CSV table still previewed an
+## overwrite".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
@@ -384,7 +393,9 @@ proc overwriteSurvey() =
           "nothing imported" in f.core.joinReport.words.join(" ")
         doAssert f.core.project.doc.store.receivers == Channels and
           f.core.project.doc.store.sources == Shots and
-          f.core.project.doc.store.relations > 0, "refusing the overwrite changed the survey")
+          f.core.project.doc.store.relations > 0, "refusing the overwrite changed the survey"
+        doAssert f.core.log.allIt("Replaces the whole survey" notin it.text and
+          "replaced" notin it.text), "a refused overwrite said the survey was replaced")
     steps.add Step(name: "overwrite with the box on", act: proc (f: FrameInfo) =
       writeFile(sps.r, validReceivers)
       f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
@@ -395,7 +406,7 @@ proc overwriteSurvey() =
           f.core.project.doc.store.sources == 0 and
           f.core.project.doc.store.relations == 0,
           "overwrite kept the unselected survey records"
-        doAssert f.core.log.anyIt("the project then holds no relations" in it.text))
+        doAssert f.core.log.anyIt("the project now holds no relations" in it.text))
     steps.add Step(name: "close Import survey", act: clickMark("join.close"),
       done: proc (f: FrameInfo): bool = f.markOf("join.run").size.x == 0)
     steps.add openImport()
@@ -524,8 +535,98 @@ proc landSurvey(dir: string) =
     ", saved " & $saved & ")"
   echo "tguijoin: saved ", dir / "join-land-1.png", " and -2.png"
 
+proc overwriteWhereItActs() =
+  ## The overwrite box is a project import of SPS or SEG P1. With no project it is
+  ## absent. A CSV table disables it. An empty project says it holds no survey yet.
+  ## Import's tooltip names the replacement only when the box will be sent.
+  withFixtures fx:
+    let sps = fx.surveySps()
+    let csv = fx.dir / "stations.csv"
+    writeFile(csv, "line,point,x,y,kind\n1,1,100,200,R\n")
+    var want: seq[string] = @[]
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: want else: @[]
+    var steps: seq[Step] = @[]
+    proc clickMark(name: string): proc (f: FrameInfo) =
+      result = proc (f: FrameInfo) = f.click(f.markOf(name).centre)
+    proc ready(f: FrameInfo): bool =
+      f.core.inProject and f.core.recordsReady and f.core.jobs.active.len == 0
+    steps.add openImport()
+    proc clearHover(f: FrameInfo) =
+      let bar = f.markOf("statusbar")
+      f.moveMouse(if bar.size.x > 0: bar.centre else: vec2(4, 4))
+    steps.add Step(name: "no project hides the overwrite box", act: clearHover,
+      done: proc (f: FrameInfo): bool =
+      doAssert not f.core.inProject, "a project opened with none asked"
+      doAssert f.markOf("join.add").size.x > 0, "Import survey did not open"
+      doAssert f.markOf("join.overwrite").size.x == 0,
+        "overwrite is offered with no project"
+      let dir = currentSourcePath().parentDir.parentDir / ".agents" / "evidence" /
+        "sdbs3b2"
+      createDir(dir)
+      doAssert f.savePng(dir / "import-survey-no-project.png"),
+        "the no-project screenshot was not saved"
+      f.shot("import-survey-no-project.png")
+      result = true)
+    drive(steps, @[], fx.dir, dialogs = answer)
+    steps = @[]
+    steps.add Step(name: "open the default project", act: proc (f: FrameInfo) = discard,
+      done: ready)
+    steps.add openImport()
+    steps.add Step(name: "an empty project offers overwrite",
+      act: clickMark("join.overwrite"),
+      done: proc (f: FrameInfo): bool =
+      doAssert f.markOf("join.overwrite").size.x > 0, "a project import offers no overwrite"
+      let prefix = "join.replacement:"
+      var text = ""
+      for n in f.markNames(prefix): text = n[prefix.len .. ^1]
+      result = text.len > 0
+      if result:
+        doAssert "The project holds no survey yet." in text, text
+        doAssert "Replaces the whole survey" notin text, text
+        doAssert "then holds" notin text, text)
+    want = @[sps.r]
+    steps.add Step(name: "add a receiver file",
+      act: proc (f: FrameInfo) = f.click(f.markOf("join.add").centre),
+      done: proc (f: FrameInfo): bool =
+      f.markOf("join.added " & sps.r.extractFilename).size.x > 0)
+    steps.add Step(name: "Import's tooltip names the overwrite",
+      act: proc (f: FrameInfo) = f.moveMouse(f.markOf("join.run").centre),
+      done: proc (f: FrameInfo): bool =
+      let prefix = "join.run.tip:"
+      for n in f.markNames(prefix):
+        doAssert "replace the project's whole survey" in n, n
+        return true
+      result = false)
+    proc addCsv(f: FrameInfo) =
+      want = @[csv]
+      f.moveMouse(vec2(4, 4))
+      f.click(f.markOf("join.add").centre)
+    steps.add Step(name: "add a CSV table", act: addCsv,
+      done: proc (f: FrameInfo): bool =
+      f.markOf("join.added " & csv.extractFilename).size.x > 0)
+    steps.add Step(name: "a CSV table disables overwrite",
+      act: proc (f: FrameInfo) = f.moveMouse(f.markOf("join.run").centre),
+      done: proc (f: FrameInfo): bool =
+      doAssert f.markOf("join.overwrite").size.x > 0, "the box vanished instead of explaining"
+      doAssert f.markOf("join.overwrite.off").size.x > 0, "a CSV table left overwrite enabled"
+      var why = ""
+      for n in f.markNames("join.overwrite.why:"):
+        why = n["join.overwrite.why:".len .. ^1]
+      doAssert why == "Overwrite requires a project import of SPS or SEG P1 files.", why
+      doAssert f.markOf("join.replacement").size.x == 0,
+        "a CSV table still previewed an overwrite"
+      let prefix = "join.run.tip:"
+      for n in f.markNames(prefix):
+        doAssert "replace the project's whole survey" notin n, n
+        return true
+      result = false)
+    createDir(fx.dir / "held")
+    drive(steps, @[], fx.dir / "held", dialogs = answer, persist = true)
+
 proc main*() =
 
+  overwriteWhereItActs()
   overwriteSurvey()
   joinWindow()
   importAdded()

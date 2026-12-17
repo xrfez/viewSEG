@@ -166,13 +166,15 @@ stay in the survey. The later of an SPS source file and SEG P1 supplies the sour
 their formats differ. An X file replaces the X template as a whole. Its generated O
 follows it, and the import may supply an explicit O file alongside it.
 
-Project imports merge by default. Turn on **Overwrite the whole survey** in Import
-survey to replace all held points, relations and generated O in one transaction.
+Project imports merge by default. **Overwrite the whole survey** is offered only while a
+project is open, and is off each time Import survey opens. A CSV table disables it.
+Turn it on to replace all held points, relations and generated O in one transaction.
 The window shows the held receiver and source counts and number of X files before
-you press Import, and opens in merge mode each time. An overwrite through
-`join geometry` reports the same counts before the import takes effect.
-After an overwrite, the import reports that the project holds no relations if it read
-neither X nor O records. If no line fits a forced relation layout, the refusal names the
+you press Import. An empty project says it holds no survey yet.
+An overwrite through `join geometry` reports the same counts before the import takes effect.
+After an overwrite, the import reports that the project now holds no relations if it read
+neither X nor O records. A refused import leaves the held survey and does not say it was
+replaced. If no line fits a forced relation layout, the refusal names the
 field record, source, channel range and receiver range.
 
 Opening a project rebuilds its map and match geometry from the database. If a held

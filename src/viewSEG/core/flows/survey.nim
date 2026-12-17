@@ -1099,7 +1099,8 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
   let fileUnit = if i < 0: suNotGiven else: headerUnitOf(state.sessions[i].crs)
   let old = if p.geometry.isNil: nil else: addr p.geometry[]
   let mode = if cmd.overwrite: simOverwrite else: simMerge
-  if mode == simOverwrite:
+  if mode == simOverwrite and cmd.origin == coAgent:
+    # The window already shows this sentence. An agent's answer is this line, before the job.
     state.log.add(sevInfo, "survey", overwriteSurveyWords(p.doc))
   p.survey = srKeeping
   p.surveyJob = state.jobs.submit(JobSpec(title: title, lane: jlBackground,

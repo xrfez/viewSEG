@@ -5,6 +5,10 @@
 ## Counting a revision alone as chosen columns refused a header-only file.
 ## With the unread records still staged, an Update blanked a held station's northing.
 ## With the old fit message, a forced relation read asked for point coordinates.
+## With the counts written in the plural, one added point failed "one added station
+## was counted in the plural", one unread line failed "the unread station was not
+## counted", and one repeated record failed "one repeated station was counted in
+## the plural".
 
 import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
@@ -72,11 +76,14 @@ proc main*() =
     defer: st.shutdown()
     doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
     var serial = st.joinReport.serial
+    let firstLog = st.log.nextSerial
     st.importFiles(@[JoinFile(path: original, choices: some(picked))])
     st.finished(serial)
     let held = st.project.doc.survey
     doAssert held.len == 1 and st.project.doc.store.receivers == 1,
       st.joinReport.words.join(" ")
+    doAssert toSeq(st.log.since(firstLog)).anyIt("1 point record added," in it.text),
+      "one added station was counted in the plural"
 
     block kept_choices:
       rewriteFile(original, Header21 & station(1, shifted = true, hasNorthing = false) &
@@ -145,7 +152,7 @@ proc main*() =
       st.finished(serial)
       doAssert st.joinReport.outcome == joMapOnly,
         "a positioned point with a missing line name did not open Import"
-      doAssert toSeq(st.log.since(logStart)).anyIt("1 unread lines" in it.text),
+      doAssert toSeq(st.log.since(logStart)).anyIt("1 unread line and" in it.text),
         "the unread station was not counted"
 
     block named_relation:
@@ -191,10 +198,22 @@ proc main*() =
       let logStart = st.log.nextSerial
       st.importFiles(@[JoinFile(path: original, choices: some(picked))])
       st.finished(serial)
-      doAssert toSeq(st.log.since(logStart)).anyIt("1 unread lines" in it.text),
+      doAssert toSeq(st.log.since(logStart)).anyIt("1 unread line and" in it.text),
         "the line without a northing was not counted as unread"
       readDb(st.recordsFile, proc(db: Database) =
         let q = db.prepare(positioned)
         doAssert q.step() and q.columnInt(0) == 1, "an unread line blanked a held position")
+
+    block one_repeated:
+      let twice = field / "twice.r"
+      writeFile(twice, Header21 & station(4, shifted = true) & station(4, shifted = true))
+      serial = st.joinReport.serial
+      let logStart = st.log.nextSerial
+      st.importFiles(@[JoinFile(path: twice, choices: some(picked))])
+      st.finished(serial)
+      doAssert toSeq(st.log.since(logStart)).anyIt("1 repeated record." in it.text),
+        "one repeated station was counted in the plural"
+      doAssert toSeq(st.log.since(logStart)).anyIt("1 point record added," in it.text),
+        "one added station was counted in the plural"
 
 when isMainModule: main()

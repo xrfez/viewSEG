@@ -5,6 +5,10 @@
 ## With the import's overwrite mode disconnected, an R-only overwrite left S, X and O held.
 ## Reusing the old relation domains left template counts after an R-only overwrite.
 ## Without the overwrite notice, the R-only import's loss of relations went unsaid.
+## With the pre-job "Replaces" line still logged for a window import, a failed overwrite
+## logged "Replaces the whole survey (R 24, S 3, X: 1 file).".
+## With the finished sentence still saying "then holds", the R-only overwrite did not
+## say the project now holds no relations.
 ## Without the project import guard, an overwrite at change level ran a map-only import.
 ## Predicting relations from names warned that an X record in a .sps file would be lost.
 
@@ -165,7 +169,7 @@ proc main*() =
       st.openProject(fx, job)
       defer: st.shutdown()
       st.importAll(sps(second.r))
-      doAssert st.times("the project then holds no relations") == 0,
+      doAssert st.times("the project now holds no relations") == 0,
         "a merge without relations gave an overwrite notice"
       let x = readSps(first.x)
       var geometry = initSurveyGeometry()
@@ -174,7 +178,7 @@ proc main*() =
       doAssert writeSps(deriveOFile(geometry, x).file, onlyO).len == 0
       st.importAll(sps(onlyO), overwrite = true)
       doAssert st.project.doc.store.relations == 0 and st.project.doc.store.receiverRelations > 0
-      doAssert st.times("the project then holds no relations") == 0,
+      doAssert st.times("the project now holds no relations") == 0,
         "an overwrite with only O records claimed the project held no relations"
       st.importAll(sps(first.r, first.s, first.x))
       st.checkO("one.ops")
@@ -189,7 +193,7 @@ proc main*() =
           "IS NOT NULL")
         doAssert receivers.step() and receivers.columnInt(0) == 0,
           "R-only overwrite used the old relations for receiver template counts")
-      doAssert st.times("the project then holds no relations") == 1
+      doAssert st.times("the project now holds no relations") == 1
 
       let serial = st.joinReport.serial
       let words = "Replaces the whole survey (R " & $store.receivers & ", S 0, X: 0 files)"
@@ -215,15 +219,17 @@ proc main*() =
       doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
       doAssert st.kept(4)
       st.checkO("one.ops")
-      doAssert st.times("the project then holds no relations") == 1,
+      doAssert st.times("the project now holds no relations") == 1,
         "an overwrite with X records claimed the project held no relations"
 
       let held = st.project.doc.survey
+      let refusedAt = st.log.nextSerial
       st.importAll(sps(second.r, fx.dir / "missing.r"), overwrite = true)
       doAssert st.joinReport.outcome == joFailed and st.project.doc.survey == held,
         "a failed overwrite replaced the held survey"
-      doAssert st.said("X: 1 file)."), "the overwrite sentence did not count one X file"
-      doAssert st.times("the project then holds no relations") == 1,
+      for e in st.log.since(refusedAt):
+        doAssert "replaced" notin e.text and "Replaces the whole survey" notin e.text, e.text
+      doAssert st.times("the project now holds no relations") == 1,
         "a refused overwrite claimed the project held no relations"
       st.checkO("one.ops")
 

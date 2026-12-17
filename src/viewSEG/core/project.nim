@@ -411,8 +411,11 @@ iterator listedFiles*(d: ProjectDoc): SurveyCopy =
   for file in d.unheld: yield file
 
 func overwriteSurveyWords*(doc: ProjectDoc): string =
-  ## Describes the held points and X files that an overwrite would replace.
+  ## Names the held points and X files an overwrite would replace, or that the
+  ## project holds no survey yet.
   let xFiles = doc.survey.countIt(scXRecords in it.onlyKinds)
+  if doc.store.receivers == 0 and doc.store.sources == 0 and xFiles == 0:
+    return "The project holds no survey yet."
   result = "Replaces the whole survey (R " & $doc.store.receivers & ", S " &
     $doc.store.sources & ", X: " & $xFiles & (if xFiles == 1: " file)." else: " files).")
 
