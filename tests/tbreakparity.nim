@@ -1,7 +1,7 @@
 ## First-break rule on seeded records. Run with -d:recordParity to write the inputs
 ## and results. Every float is a hexadecimal uint64 so signed zero and NaN payloads survive.
 ## Seen to fail with LimitSigmas changed from 3 to 4 in a scratch copy of breakrule
-## and with each support check removed separately.
+## and with each isSupported check removed separately (kept, confidence, distance, floor, scatter).
 
 import std/[assertions, json, jsonutils, math, os, random, sequtils, strutils]
 import viewSEG/core/breakrule
@@ -26,12 +26,6 @@ func judged(r: Record): JsonNode =
 func record(picks: seq[float64]): Record =
   Record(pickMs: picks, confidence: newSeqWith(picks.len, 1.0),
     modelMs: newSeqWith(picks.len, 200.0))
-
-func isSupported(pickMs, confidence, modelMs: float64; kept: bool; sigmaMs: float64): bool =
-  # The support test is inline in firstbreakjobs.breaksOfRecord, beside seenNear.
-  # max also gives the floor for an unknown sigma.
-  let cut = max(TrimFloorMs, TrimSigmas * sigmaMs)
-  result = kept and confidence >= ConfidentPick and abs(pickMs - modelMs) <= cut
 
 func probe(pickMs: float64; confidence = 0.5; modelMs = 200.0; kept = true;
     sigmaMs = 8.0): JsonNode =

@@ -181,6 +181,13 @@ func isComparable*(pickMs, confidence, modelMs, bandMs: float64): bool {.inline.
   let d = pickMs - modelMs
   not d.isNaN and confidence >= ConfidentPick and abs(d) < bandMs
 
+func isSupported*(pickMs, confidence, modelMs: float64; kept: bool;
+    sigmaMs: float64): bool {.inline, raises: [].} =
+  ## A trace supports the expected range when the fit kept it and its confident first-pass
+  ## pick lies within the trim limit, including the boundary. A NaN scatter uses the floor.
+  let cut = max(TrimFloorMs, TrimSigmas * sigmaMs)
+  result = kept and confidence >= ConfidentPick and abs(pickMs - modelMs) <= cut
+
 func guideLines*(m: BreakModel): seq[GuideLine] =
   ## The picker's guide for `m` as one line per segment (its own velocity and intercept: the
   ## second segment is continuous with the first at the crossover).

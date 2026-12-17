@@ -573,14 +573,12 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     # band), across any stretch where few have, and not past most of the picks both passes agree
     # on. A guided pick alone may be noise the window held
     result.geometry.guideWindowMs = firstW
-    let cut = max(TrimFloorMs, TrimSigmas * (if final.tr.sigmaMs.isNaN: 0.0
-      else: final.tr.sigmaMs))
     var seenNear, supported = newSeq[bool](n)
     for i in 0 ..< n:
       let m = final.fit.modelMs[i]
       seenNear[i] = isComparable(fitted[i].timeMs, fitted[i].confidence, m, firstW)
-      supported[i] = final.tr.kept[i] and picks[i].confidence >= ConfidentPick and
-        abs(picks[i].timeMs - m) <= cut
+      supported[i] = isSupported(picks[i].timeMs, picks[i].confidence, m, final.tr.kept[i],
+        final.tr.sigmaMs)
     result.geometry.rangeMax = expectedRange(offs, eligible, seenNear, supported)
     result.geometry.offsetAbs = offs
     result.geometry.firstMs = newSeq[float64](n)
