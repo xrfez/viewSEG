@@ -11,9 +11,9 @@ import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 from ../shotfollow import ShotQuery
 import ../[compare, coordreport, filelist, firstbreaks, inspector, jobs, join, log, mapstate,
-  pathlist, project, qclimits, recordqc, selection, session, settings,
+  panels, pathlist, project, qclimits, recordqc, selection, session, settings,
   shotfollowtarget, shotlayout, shotlog, shots, spectra, spectrumreader, spread, stationmoves,
-  panels, survey, tracerules, watch]
+  survey, tracerules, watch]
 import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
   surveystate]
 from ../shotselect import ShotRows, rowsAtPoint
@@ -24,7 +24,6 @@ import ../geometryqc
 import ../noisearea
 import ../filekinds
 import ../surveyunit
-from ../viewport import SlowPer64
 privateAccess(AppState)
 privateAccess(BreakView)
 privateAccess(ProjectState)
