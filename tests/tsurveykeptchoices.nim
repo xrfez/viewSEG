@@ -12,6 +12,7 @@
 ## station read with standard columns at the wrong easting.
 ## With the omitted-station count removed, Update gave only the count for all earlier files.
 ## Counting point records separately reported two codes on the same omitted station twice.
+## With the old fixed plural, Update said "1 stations".
 ## Treating older held readings of the same path as current offered a shrunk file again.
 ## Taking the first reading's choices lost the newer header setting on reimport.
 import std/[assertions, json, options, os, sequtils, strutils]
@@ -299,8 +300,8 @@ proc checkShrunkOriginal() =
           ^1].choices ==
         choices.get, "Update lost omitted stations or kept choices"
       let words = toSeq(st.log.since(fromLog)).filterIt("Survey imported with" in it.text)
-      doAssert words.len == 1 and "no longer name 1 stations" in words[0].text,
-        "Update did not count the station omitted by this original"
+      doAssert words.len == 1 and "no longer name 1 station)" in words[0].text,
+        "Update did not say that this original omitted 1 station"
       doAssert not st.project.offer, "Update still offered the shrunk original"
     block reopened:
       var st = start(config, job, field, reopen = true)

@@ -874,11 +874,12 @@ func relationFits(r: SpsRelation; revision: SpsRevision): bool =
     nameHolds(r.toReceiver, r.toReceiverName, revision)
 
 func fitWords(c: SpsChoices): string =
-  ## The values a line needs to fit the chosen layout, for the refusal of a file with none.
+  # The values a line needs to fit the chosen layout.
+  const relationFields = "a field record, source, channel range and receiver range"
+  if c.readAs == sraRelation: return relationFields
   var needs: seq[string] = @[]
   if c.pointColumns.isSome or c.readAs != sraLetter: needs.add "an easting and northing"
-  if c.relationColumns.isSome:
-    needs.add "a field record, source, channel range and receiver range"
+  if c.relationColumns.isSome: needs.add relationFields
   result = needs.join(" or ")
 
 proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;

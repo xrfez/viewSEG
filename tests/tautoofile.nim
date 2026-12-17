@@ -6,6 +6,7 @@
 ## Reusing the old relation domains left template counts after an R-only overwrite.
 ## Without the overwrite notice, the R-only import's loss of relations went unsaid.
 ## Without the project import guard, an overwrite at change level ran a map-only import.
+## Predicting relations from names warned that an X record in a .sps file would be lost.
 
 import std/[assertions, json, os, sequtils, strutils, tables]
 import parseSEG
@@ -163,6 +164,18 @@ proc main*() =
       var st = initAppState()
       st.openProject(fx, job)
       defer: st.shutdown()
+      st.importAll(sps(second.r))
+      doAssert st.times("the project then holds no relations") == 0,
+        "a merge without relations gave an overwrite notice"
+      let x = readSps(first.x)
+      var geometry = initSurveyGeometry()
+      geometry.addSps(x)
+      let onlyO = fx.dir / "only.ops"
+      doAssert writeSps(deriveOFile(geometry, x).file, onlyO).len == 0
+      st.importAll(sps(onlyO), overwrite = true)
+      doAssert st.project.doc.store.relations == 0 and st.project.doc.store.receiverRelations > 0
+      doAssert st.times("the project then holds no relations") == 0,
+        "an overwrite with only O records claimed the project held no relations"
       st.importAll(sps(first.r, first.s, first.x))
       st.checkO("one.ops")
       st.importAll(sps(second.r), overwrite = true)
@@ -180,9 +193,11 @@ proc main*() =
 
       let serial = st.joinReport.serial
       let words = "Replaces the whole survey (R " & $store.receivers & ", S 0, X: 0 files)"
+      let disguisedX = first.x.changeFileExt("sps")
+      copyFile(first.x, disguisedX)
       let args = $(%*{"kind": "join geometry",
         "overwrite": true, "joinFiles": [{"path": first.r}, {"path": first.s},
-          {"path": first.x}]})
+          {"path": disguisedX}]})
       st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
       var applied = false
       let refused = st.runCommand(Frontend(), args, applied)
@@ -196,18 +211,20 @@ proc main*() =
       for e in st.log:
         doAssert not ("Survey imported with" in e.text and "no longer name" in e.text),
           "a sentence counted omitted stations when none were omitted"
-      doAssert "holds no relations" notin answer, "an overwrite with an X file warned of none"
+      doAssert "holds no relations" notin answer, "an overwrite with X records warned of none"
       doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
       doAssert st.kept(4)
       st.checkO("one.ops")
+      doAssert st.times("the project then holds no relations") == 1,
+        "an overwrite with X records claimed the project held no relations"
 
       let held = st.project.doc.survey
-      st.importAll(sps(second.r, fx.dir / "missing.x"), overwrite = true)
+      st.importAll(sps(second.r, fx.dir / "missing.r"), overwrite = true)
       doAssert st.joinReport.outcome == joFailed and st.project.doc.survey == held,
         "a failed overwrite replaced the held survey"
       doAssert st.said("X: 1 file)."), "the overwrite sentence did not count one X file"
       doAssert st.times("the project then holds no relations") == 1,
-        "an overwrite naming an X file warned of no relations"
+        "a refused overwrite claimed the project held no relations"
       st.checkO("one.ops")
 
       block rollback:

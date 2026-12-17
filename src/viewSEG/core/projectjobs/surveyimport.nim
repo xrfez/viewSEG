@@ -7,6 +7,7 @@ import ../[coords, inbox, jobs, jobsurvey, join, ofile, project, session, survey
 import ../app/surveyrequest
 import ../records/[jobqueries, storeprotocol, storethread, surveyparts]
 from ../records/queries import nsOf
+from ../reads/helpers import plural
 import jobpost, surveyrestore
 
 func geometry(opts: JoinOptions): SurveyGeometry =
@@ -20,7 +21,7 @@ proc sentence(report: SurveyCommitReport; unread: int): string =
     $report.updated & " updated, " & $report.retained & " kept from earlier imports, " &
     $unread & " unread lines and " & $report.repeated & " repeated records"
   if report.omitted > 0:
-    result.add " (the imported originals no longer name " & $report.omitted & " stations)"
+    result.add " (the imported originals no longer name " & plural(report.omitted, "station") & ")"
   if report.conflicts > 0:
     result.add " (" & $report.conflicts & " with conflicting positions)"
   if report.removed.len > 0: result.add ", dropping " & report.removed.join(", ")
@@ -34,7 +35,8 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
   ## Reads and stages each original on a worker, merges or overwrites in one transaction, and
   ## rebuilds the layers from the committed survey. If the rebuild fails, reports that the
   ## survey was saved and the previous map stays visible until reopen, and still posts the
-  ## import's options, units and held files (`committed`) for the document.
+  ## import's options, units and held files (`committed`) for the document. A completed
+  ## overwrite reports when its parsed files supplied neither X nor O records.
   result = proc(ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnSurvey)
     var incoming: seq[int64] = @[]
@@ -162,6 +164,8 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
         news = readHeldSurvey(access, dir, settings, target, true, ctx, refusePlacement,
           detailed = session != NoSession)
         news.importSentence = sentence(report, unread)
+        if overwrite and names[rdSource].len == 0 and names[rdReceiver].len == 0:
+          news.importSentence.add " Without incoming relations, the project then holds no relations."
         news.importWarning = report.conflicts > 0
         news.importOptions = opts
         news.importUnits = units.resolved(news.survey, fileUnit)

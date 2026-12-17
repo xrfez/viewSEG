@@ -22,7 +22,7 @@
 ## The project's survey, shot table, and remembered data-file edits live in its
 ## local records database.
 
-import std/[options, os, strutils, times]
+import std/[options, os, sequtils, strutils, times]
 import parseSEG
 import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
@@ -409,6 +409,12 @@ iterator listedFiles*(d: ProjectDoc): SurveyCopy =
   ## All survey entries for saving the document and protecting paths from overwrite.
   for file in d.survey: yield file
   for file in d.unheld: yield file
+
+func overwriteSurveyWords*(doc: ProjectDoc): string =
+  ## Describes the held points and X files that an overwrite would replace.
+  let xFiles = doc.survey.countIt(scXRecords in it.onlyKinds)
+  result = "Replaces the whole survey (R " & $doc.store.receivers & ", S " &
+    $doc.store.sources & ", X: " & $xFiles & (if xFiles == 1: " file)." else: " files).")
 
 func hasImport*(d: ProjectDoc): bool {.inline.} =
   ## Whether an import is being copied into the project.

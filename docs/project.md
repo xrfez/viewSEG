@@ -169,7 +169,9 @@ follows it, and the import may supply an explicit O file alongside it.
 Project imports merge by default. An overwrite through `join geometry` reports the
 held receiver and source counts and number of X files before the import takes effect.
 The new survey replaces all held points, relations and generated O in one transaction.
-An overwrite with no incoming relations leaves the project without relations.
+After an overwrite, the import reports that the project holds no relations if it read
+neither X nor O records. If no line fits a forced relation layout, the refusal names the
+field record, source, channel range and receiver range.
 
 Opening a project rebuilds its map and match geometry from the database. If a held
 SEG P1 file cannot be placed in the project's coordinate system, the other layers

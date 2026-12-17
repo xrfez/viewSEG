@@ -4,6 +4,7 @@
 ## Reporting binary lines separately gave two messages for the refused forced read.
 ## Counting a revision alone as chosen columns refused a header-only file.
 ## With the unread records still staged, an Update blanked a held station's northing.
+## With the old fit message, a forced relation read asked for point coordinates.
 
 import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
@@ -121,6 +122,15 @@ proc main*() =
       st.importFiles(@[JoinFile(path: forced, choices: some(chosen))])
       st.finished(serial)
       st.refused(held, logStart, "forced.txt", "an easting and northing")
+
+    block forced_relation:
+      let chosen = initSpsChoices(readAs = sraRelation)
+      serial = st.joinReport.serial
+      let logStart = st.log.nextSerial
+      st.importFiles(@[JoinFile(path: forced, choices: some(chosen))])
+      st.finished(serial)
+      st.refused(held, logStart, "forced.txt", "a field record, source, channel range and " &
+        "receiver range")
 
     block late_fitting_line:
       let noNames = cols[pfLine]

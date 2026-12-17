@@ -22,7 +22,7 @@ import ../records/[jobqueries, storeprotocol, storethread, travelnames]
 import ../app/[crsstate, joinreports, surveycount, surveygrids, surveyrequest, surveystate,
   surveywork]
 import ../appstate
-from ../filekinds import fkP1, fkSps, fkSpsRelation, spsByName
+from ../filekinds import fkP1, fkSps
 from ../projectjobs/surveyimport import importSurveyWork
 from ../reads/files import canonical, copyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
@@ -1073,15 +1073,6 @@ proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy]) =
     p.originals.add(if latest[i]: looked.getOrDefault((path, c.full), imported) else: imported)
   p.offer = p.originals.anyIt(it.state == osChanged)
 
-func overwriteSurveyWords*(doc: ProjectDoc; files: openArray[JoinFile]): string =
-  ## Describes the project's held survey before an overwrite starts reading `files`. The
-  ## sentence on relations is added only when no file named is a relation file by its name.
-  let xFiles = doc.survey.countIt(scXRecords in it.onlyKinds)
-  result = "Replaces the whole survey (R " & $doc.store.receivers & ", S " &
-    $doc.store.sources & ", X: " & $xFiles & (if xFiles == 1: " file)." else: " files).")
-  if not files.anyIt(it.kind == jkSps and spsByName(it.path) == fkSpsRelation):
-    result.add " Without incoming relations, the project then holds no relations."
-
 proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; session: SessionId) =
   ## Merges or overwrites selected originals on a project job. The map takes the committed
   ## survey after the database restore.
@@ -1109,7 +1100,7 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
   let old = if p.geometry.isNil: nil else: addr p.geometry[]
   let mode = if cmd.overwrite: simOverwrite else: simMerge
   if mode == simOverwrite:
-    state.log.add(sevInfo, "survey", overwriteSurveyWords(p.doc, files))
+    state.log.add(sevInfo, "survey", overwriteSurveyWords(p.doc))
   p.survey = srKeeping
   p.surveyJob = state.jobs.submit(JobSpec(title: title, lane: jlBackground,
     reads: paths, exclusive: @[state.recordsPath], ordered: true, cancellable: false,
