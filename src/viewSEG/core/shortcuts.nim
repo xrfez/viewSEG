@@ -37,6 +37,8 @@ type
     menu*: string   ## the menu item's label, when the row comes from the action table
 
 const
+  OpenFolderWords* = "Open folder..."
+    ## The name of the Open folder action in the menu and the Files window.
   menusSource = staticRead("../ui/imgui/menus.nim")
     ## The menu module, read at compile time so a changed shortcut changes
     ## this list. Not an import: this module stays free of the toolkit.
@@ -44,7 +46,7 @@ const
   menuDescribed = [
     ("maOpenFile", "Open file...", sgFiles, "Open a file"),
     ("maOpenFiles", "Open files...", sgFiles, "Open several files"),
-    ("maOpenFolder", "Open folder...", sgFiles, "Open a folder and list its files"),
+    ("maOpenFolder", OpenFolderWords, sgFiles, "Open a folder and list its files"),
     ("maClose", "Close", sgFiles, "Close the file the plot shows"),
     ("maQuit", "Quit", sgFiles, "Quit"),
     ("maUndo", "Undo", sgEdits, "Undo the last edit of the file shown"),
@@ -389,6 +391,15 @@ func chordOf*(id: string): string =
   ## or there is no such row.
   for r in shortcutRows():
     if r.id == id: return r.chord
+
+const OpenFolderShortcut* = block:
+  ## The key chord of the Open folder action, read from its menu binding.
+  var keys = ""
+  for row in menuRowsFrom(menusSource):
+    if row.id == "menu.maOpenFolder":
+      keys = row.keys
+      break
+  keys
 
 func coveredKeys*(): seq[string] =
   ## Every toolkit key suffix some row accounts for, once, in order.

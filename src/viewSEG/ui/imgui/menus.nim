@@ -41,7 +41,7 @@ type
     ## is marked ("menu." and the name), and what it is called outside a
     ## submenu (`shownAs` in one).
     maOpenFile = "Open file...", maOpenFiles = "Open files...",
-    maOpenFolder = "Open folder...", maClose = "Close",
+    maOpenFolder = shortcutTable.OpenFolderWords, maClose = "Close",
     maReopen = "Reopen with options...",
     maOpenVib = "Open the .vib of this sweep", maOpenDat = "Open the .dat of this sweep",
     maReloadVendors = "Reload vendor maps",

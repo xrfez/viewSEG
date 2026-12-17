@@ -9,6 +9,9 @@
 import std/[options, os]
 import editwait, filekinds, jobs, optiondocs, project, recordingkind, state, traceorder, treatas,
   windowbook
+from shortcuts import OpenFolderShortcut, OpenFolderWords
+
+export OpenFolderWords
 
 type
   FilesOption* = enum
@@ -51,8 +54,6 @@ const
     "plot once it is completely written (its size has stopped changing and it is whole). " &
     "Off: the plot stays on the file you chose; new files are marked in Files."
     ## What Follow the latest file does, in the menu and in Files
-  OpenFolderWords* = "Open folder..."
-    ## The open-folder button's tip, before its shortcut
 
   SortTip = "Click to sort by "
   NoSignatureFiles = "The listing holds no signature files"
@@ -170,12 +171,12 @@ func filesTip*(o: FilesOption; st: AppState): string =
   of foSignatures:
     "List a vibrator controller's .dat and .vib signature files, step through them and " &
       "follow them like seismic files. Off: they stay in the scan, counted, and are left " &
-      "out of the table, the arrow keys and Follow the latest file; an explicit open " &
+      "out of the table, the arrow keys and Follow the latest; an explicit open " &
       "always works."
   of foFolder:
     let title = st.fileList.title
     (if title.len > 0: title & "\n" else: "") & "The folders opened before are in this list."
-  of foOpenFolder: OpenFolderWords
+  of foOpenFolder: OpenFolderWords & "\nShortcut: " & OpenFolderShortcut
   of foRefresh, foRetry: RefreshTip
   of foDataFolder: st.filesStar.explain
   of foChooseSystem:
@@ -266,7 +267,6 @@ proc filesDocs*(st: AppState; overview = false): seq[OptionDoc] =
       (d.value, d.change) = (book.filter, FilterChange)
     of foFollow:
       (d.value, d.change) = (onOff(st.settings.files.followLatest), FollowChange)
-      d.explain = FollowHelp
     of foSubfolders:
       (d.value, d.change) = (onOff(st.includesSubfolders), SubfoldersChange)
     of foSignatures:

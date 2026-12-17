@@ -70,7 +70,7 @@ type
       ## waiting for one (`chooseWaitingCrs`); "" for none
     needCatalog*: bool ## its chooser wants the list of coordinate systems
 
-proc tip(text: string; dim = Rgba()) =
+proc tip(text: string; dim = Rgba()): bool {.discardable.} =
   ## The last item's tooltip. A line that starts "Shortcut: " is drawn in
   ## `dim` when that colour is set (the same words and dim style as the toolbar).
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
@@ -87,6 +87,10 @@ proc tip(text: string; dim = Rgba()) =
       if shade: igPopStyleColor(1)
     igPopTextWrapPos()
     igEndTooltip()
+    result = true
+
+proc optionTip(text: string; marks: var Marks; dim = Rgba()) =
+  if tip(text, dim): marks.mark("files.tooltip " & text)
 
 func filterText(ui: FileListUi): string = $cast[cstring](addr ui.filter[0])
 
@@ -239,7 +243,7 @@ proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; mark
     res.actions.incl maOpenFolder
   marks.mark("files.open folder")
   focused(marks)
-  tip(foOpenFolder.filesTip(st) & "\nShortcut: " & shortcutName(maOpenFolder), t.roles[rlTextDim])
+  optionTip(foOpenFolder.filesTip(st), marks, t.roles[rlTextDim])
   igSameLine(0, -1)
   let asked = if f.folder.len > 0: @[f.folder] else: f.asked
   igBeginDisabled(asked.len == 0)
@@ -822,7 +826,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
           windowPatch: WindowPatch(filter: some(typed)))
     marks.mark("files.filter")
     focused(marks)
-    tip(foFilter.filesTip(st))
+    optionTip(foFilter.filesTip(st), marks)
     igSameLine(0, -1)
     if following: # drawn selected, as the plot's toggles are
       igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(t.roles[rlSelection]))
@@ -831,7 +835,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     if following: igPopStyleColor(2)
     marks.mark("files.follow")
     focused(marks)
-    tip(foFollow.filesTip(st))
+    optionTip(foFollow.filesTip(st), marks)
     var subs = st.includesSubfolders
     if igCheckbox((foSubfolders.filesLabel & "##filesubs").cstring, addr subs):
       result.commands.add Command(kind: ckSubfolders, subfolders: subs)
@@ -846,7 +850,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
           addr listed): result.toggleSignatures = true
       marks.mark("files.signatures")
       focused(marks)
-      tip(foSignatures.filesTip(st))
+      optionTip(foSignatures.filesTip(st), marks)
     ui.drawSweepFilters(st, t, marks, result.commands)
     ui.keys.afterLast()
     ui.drawRows(st, f, t, marks, result)

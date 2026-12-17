@@ -22,12 +22,16 @@
 ## row's click acted on only when the row is the file shown already,
 ## "stopped before click".
 ##
+## Seen to fail when the Files option table gave the agent only Follow's help text
+## instead of its tooltip: "the agent and the Files tooltip differ for files.follow".
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves files-<name>.png there, with the example
 ## files when they are present (local only).
 
-import std/[math, monotimes, options, os, strutils, times]
+import std/[json, math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, state]
+import viewSEG/remote/[stateparts, toolargs]
 import viewSEG/view/theme
 import viewSEG/ui/imgui/app
 import privatefiles
@@ -335,6 +339,56 @@ proc main*() =
       doAssert worst < initDuration(seconds = 5), "a frame waited " & $worst & " for the drive"
       doAssert answered == @words, "after the drive answered: " & $answered
       doAssert uiCalls().len == 0, "the UI thread called the file system: " & $uiCalls()
+
+  block renderedOptionText:
+    withFixtures fx:
+      let began = getMonoTime()
+      const controls = ["files.follow", "files.follow", "files.open folder", "files.signatures",
+        "files.filter"]
+      const ids = ["files.follow", "files.follow", "files.open-folder", "files.signatures",
+        "files.filter"]
+      const labels = ["Follow the latest file", "Follow the latest file", "Open folder...",
+        "Signature files", "Filter by name"]
+      const anchors = ["Follow the latest file: off.", "Follow the latest file: on.",
+        "Open folder...",
+        "List a vibrator controller's .dat and .vib signature files", "Show only the files"]
+      var at = 0
+      var lastTip = ""
+      const tipMark = "files.tooltip "
+      proc onFrame(f: FrameInfo) =
+        if f.index == 0:
+          f.keepInMainWindow()
+          var settings = f.core.settings
+          settings.files.followLatest = false
+          settings.files.listSignatureFiles = false
+          f.apply(Command(kind: ckSettings, settings: settings))
+        for mark in f.markNames(tipMark):
+          let drawn = mark[tipMark.len..^1]
+          lastTip = drawn
+          if anchors[at] in drawn:
+            let answer = f.core.stateReport(Frontend(), """{"parts":["fileList"],"limit":1}""")
+            let data = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+            for row in data["fileList"]["options"]:
+              if row["id"].getStr == ids[at]:
+                doAssert row["explain"].getStr == drawn,
+                  "the agent and the Files tooltip differ for " & ids[at]
+                doAssert row["label"].getStr == labels[at]
+                if at == 0: f.apply(Command(kind: ckFollowLatest, followLatest: true))
+                if at == 2: doAssert drawn == "Open folder...\nShortcut: Ctrl+Alt+O", drawn
+                if at == 3: doAssert "keys and Follow the latest; an explicit open" in drawn
+                inc at
+                break
+            break
+        if at == controls.len or overdue(f.index, 1000, began):
+          f.stop()
+        else:
+          let r = f.markOf(controls[at])
+          if r.size.x > 0: f.moveMouse(r.centre)
+      let code = run(RunOptions(windowSize: (1280, 800), theme: forceDark,
+        indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+        onFrame: onFrame))
+      doAssert code == 0 and at == controls.len,
+        "Files tooltip was not rendered at " & $at & ". Last tooltip: " & lastTip
 
   let landSegd = privateFile("landSegd")
   if getEnv("VIEWSEG_SCREENSHOTS").len > 0 and landSegd.len > 0:
