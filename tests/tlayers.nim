@@ -179,12 +179,6 @@ const
 
 type Routine = (string, string, int)
 
-func continuesWith(text: string; i: int; token: string): bool {.compileTime.} =
-  result = i + token.len <= text.len
-  for j in 0..<token.len:
-    if result:
-      result = text[i + j] == token[j]
-
 proc multilineStringLines(text: string): seq[bool] {.compileTime.} =
   # A line is a string line only when it starts inside a string. The line that opens a
   # string is judged by its indentation like any other line.
@@ -195,26 +189,29 @@ proc multilineStringLines(text: string): seq[bool] {.compileTime.} =
     var i = 0
     while i < line.len:
       if blockCommentDepth > 0:
-        if continuesWith(line, i, "#["):
+        if line.continuesWith("#[", i):
           inc blockCommentDepth
           i += 2
-        elif continuesWith(line, i, "]#"):
+        elif line.continuesWith("]#", i):
           dec blockCommentDepth
           i += 2
         else:
           inc i
-      elif continuesWith(line, i, "#["):
+      elif not inTriple and line.continuesWith("##[", i):
+        blockCommentDepth = 1
+        i += 3
+      elif not inTriple and line.continuesWith("#[", i):
         blockCommentDepth = 1
         i += 2
       elif inTriple:
-        if continuesWith(line, i, "\"\"\""):
+        if line.continuesWith("\"\"\"", i):
           inTriple = false
           i += 3
         else:
           inc i
       elif line[i] == '#':
         break
-      elif continuesWith(line, i, "\"\"\""):
+      elif line.continuesWith("\"\"\"", i):
         inTriple = true
         i += 3
       elif line[i] == '"':
@@ -292,11 +289,17 @@ proc main*() =
       blockSample = "block:\n  proc blockRoutine() =\n" & nestedBody
       commentSample = "proc commentBlock() =\n" & "  discard\n".repeat(58) &
         "#[\n  #[ nested ]#\n  \"\"\"\n]#\necho \"after comment\"\n"
+      tripleStringCommentSample = "proc tripleStringComment() =\n" &
+        "  let text = \"\"\"\n#[ text\n  \"\"\"\n" & "  discard\n".repeat(58)
+      docCommentSample = "proc docComment() =\n" & "  discard\n".repeat(58) &
+        "##[\n  \"\"\"\n]##\necho \"after comment\"\n"
       staticSample = "static:\n  proc staticRoutine() =\n" & nestedBody
       templateSample = "template wrapper() =\n  proc templateRoutine() =\n" & nestedBody
       stringFound = longRoutinesIn("part.nim", stringSample)
       blockFound = longRoutinesIn("part.nim", blockSample)
       commentFound = longRoutinesIn("part.nim", commentSample)
+      tripleStringCommentFound = longRoutinesIn("part.nim", tripleStringCommentSample)
+      docCommentFound = longRoutinesIn("part.nim", docCommentSample)
       staticFound = longRoutinesIn("part.nim", staticSample)
       templateFound = longRoutinesIn("part.nim", templateSample)
     doAssert stringFound == @[("part.nim", "stringBlock", 62)],
@@ -309,6 +312,13 @@ proc main*() =
     # Seen to fail: the quote inside the block comment hid the top-level echo as a string.
     doAssert commentFound == @[ ("part.nim", "commentBlock", 62)],
       "counted a triple quote inside a block comment as a string: " & $commentFound
+    # Seen to fail: #[ inside a triple-quoted string opened a block comment.
+    doAssert tripleStringCommentFound == @[ ("part.nim", "tripleStringComment", 62)],
+      "treated #[ inside a triple-quoted string as a block comment: " &
+      $tripleStringCommentFound
+    # Seen to fail: ##[ was treated as a line comment, so its triple quote opened a string.
+    doAssert docCommentFound == @[ ("part.nim", "docComment", 61)],
+      "counted a triple quote inside a doc block comment as a string: " & $docCommentFound
     doAssert templateFound == @[
       ("part.nim", "templateRoutine", 60), ("part.nim", "wrapper", 61)],
       "missed a routine inside a top-level template body: " & $templateFound
