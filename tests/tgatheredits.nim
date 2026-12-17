@@ -14,9 +14,9 @@
 ##   request: an edits write for a remembered content at its revision, a content made for a file
 ##   with none; another program's write to one file first takes the step back in every file and
 ##   nothing is bound; a write made binds the files to the revisions written.
-## - 5000 sources: no job, the step made and its one request built on the UI thread in well
-##   under a frame, the request of 5000 made contents written in one store task under 1 s (the UI thread's share is its
-##   processor time, `utils/cputime`: a preempted thread is not a slow one);
+## - 5000 sources: no job, the step and its one request built on the UI thread within a 33 ms
+##   processor budget in release, with a loose wall-clock limit to catch blocking.
+##   The request of 5000 made contents is written in one store task under 1 s.
 ##   Undo and Redo of that step each probe a path a constant number of times, not once per
 ##   file of the step.
 ## - The program: an edit on a real gather reaches the source files never opened in the run,
@@ -37,10 +37,10 @@
 ##   is refused, naming it, nothing changed or taken back (kept or for the session, window and
 ##   agent); one not touching it is made, and the newer gather edits it.
 ##
-## Seen to fail: with a 700 ms busy loop added to the UI thread's share, "the UI thread's share"
-## found 749 ms; with the share measured by the wall clock again, a 700 ms sleep there failed it
-## (746 ms); with an agent's gather edit written (the send not skipped when `keeps` is
-## false), "an agent's gather edit sent a write"; with a file left out of `taken`, "the
+## Seen to fail: a 550 ms busy loop inside the 5000-source ask exceeded the processor
+## budget; a 1100 ms sleep inside the ask exceeded the wall-clock bound. With an agent's gather
+## edit written (the send not skipped when `keeps` is false), "an agent's gather edit sent a
+## write"; with a file left out of `taken`, "the
 ## session-only file is taken back too"; with a write in flight not refused before the edit,
 ## "being written"; with an unchanged list written, "unchanged lists are written", "an
 ## unchanged bound file is written", "an empty new file is written", "an unchanged bound file
@@ -66,7 +66,7 @@
 ## `seen` not noting the content a gather or an open read, "the older gather's edit of f1 was not
 ## refused" and "the open's newer content".
 
-import std/[atomics, monotimes, options, os, sequtils, strutils, tables, times]
+import std/[assertions, atomics, monotimes, options, os, sequtils, strutils, tables, times]
 import std/importutils
 import parseSEG
 import viewSEG/core/[command, edits, identity, jobs, receivergather, session]
@@ -313,9 +313,15 @@ proc module(dir: string) =
       not edits2[paths[2]].keptOf(t2).contains(teKilled)
 
 proc manySources(dir: string) =
-  ## 5000 sources, every trace edited: no job, the step and its one request built on the UI
-  ## thread in well under a frame, the request written in one store task under 1 s.
-  const N = 5000
+  # Measure the UI step separately from the store write for 5000 source files.
+  const
+    N = 5000
+    CpuBudgetMs = when defined(release): 33 else: 500
+    # GetThreadTimes rounds to system ticks. Allow one 15.625 ms tick of rounding error.
+    CpuClockSlack = when defined(windows): initDuration(microseconds = 15_625)
+                    else: initDuration()
+    # A second leaves room for preemption on shared runners and still catches long UI waits.
+    UiWallBudgetMs = 1000
   createDir(dir)
   var paths: seq[string]
   var order: seq[int]
@@ -330,15 +336,19 @@ proc manySources(dir: string) =
   var keys = paths
   var changed: seq[string]
   var refused: bool
-  var t = getMonoTime()
+  let wallStart = getMonoTime()
   let cpu0 = threadCpuTime()
   let said = ge.ask(Command(kind: ckReverseAll, reverse: true), s, looks,
     newSeq[SourceFacts](N), 2.0, true, keys, edits, changed, refused)
   var entries: seq[WriteEntry]
   let ops = ge.writeOps(changed, looks, keys, newSeq[OpenedWrite](N), edits, entries)
-  let uiMs = (threadCpuTime() - cpu0).inMilliseconds
-  let uiWall = (getMonoTime() - t).inMilliseconds
+  let uiCpu = threadCpuTime() - cpu0
+  let uiWall = (getMonoTime() - wallStart).inMilliseconds
   doAssert not refused and changed.len == N and ops.len == N, said
+  doAssert uiCpu < initDuration(milliseconds = CpuBudgetMs) + CpuClockSlack,
+    "the UI thread's share used " & $uiCpu.inMilliseconds & " ms of processor time"
+  doAssert uiWall < UiWallBudgetMs,
+    "the UI thread's share took " & $uiWall & " ms by the wall clock"
   let config = dir / "db.vsdb"
   var box = initInbox()
   let th = newStoreThread(box.poster)
@@ -349,17 +359,13 @@ proc manySources(dir: string) =
       ready = th.ask(writeRequest(store, @[touchOp(@[], 0)]), 30_000).kind == akOk
       if not ready: sleep 10
   doAssert ready, "the database did not open"
-  t = getMonoTime()
+  let storeStart = getMonoTime()
   let ans = th.ask(writeRequest(store, ops, whole = true), 60_000)
-  let storeMs = (getMonoTime() - t).inMilliseconds
+  let storeMs = (getMonoTime() - storeStart).inMilliseconds
   doAssert ans.kind == akOk and ans.results.allIt(it.failed.len == 0 and
     it.edits.outcome == ewWritten), "the 5000 writes were not all made"
-  echo "5000 sources: the step ", uiMs, " ms of the UI thread's processor time (", uiWall,
-    " ms by the clock), store ", storeMs, " ms"
-  when defined(release): # (as the program is built; a debug build is several times slower)
-    doAssert uiMs < 33, "the UI thread's share used " & $uiMs & " ms of processor time"
-  else:
-    doAssert uiMs < 500, "the UI thread's share used " & $uiMs & " ms of processor time"
+  echo "5000 sources: the step ", uiCpu.inMilliseconds, " ms of the UI thread's processor time (",
+    uiWall, " ms by the clock), store ", storeMs, " ms"
   # AddressSanitizer checks every memory access: the store's bound is 3 times as wide there
   const SlowBuild = when defined(addressSanitizer): 3 else: 1
   doAssert storeMs < 1000 * SlowBuild, "the store task took " & $storeMs & " ms"

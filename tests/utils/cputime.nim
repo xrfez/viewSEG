@@ -3,8 +3,7 @@
 ## A wall-clock bound on what a thread does fails on a loaded or slow machine: the thread is
 ## preempted (or sleeps) and the clock goes on. `threadCpuTime` counts only the time the thread
 ## ran: `clock_gettime(CLOCK_THREAD_CPUTIME_ID)` where POSIX has it, `GetThreadTimes` on Windows.
-## It does not count a wait for a lock, a read or a sleep: a bound that must include those uses
-## `owntime`.
+## Use a separate elapsed-time bound to include waits for locks, reads or sleeps.
 
 import std/times
 
@@ -21,8 +20,8 @@ when defined(windows):
     (int64(f.dwHighDateTime) shl 32) or int64(uint32(f.dwLowDateTime))
 
   proc threadCpuTime*(): Duration =
-    ## The kernel and user time the calling thread has used so far. Only differences of it
-    ## mean something.
+    ## The kernel and user time the calling thread has used so far. Use differences of readings
+    ## and allow for the system tick (about 15.6 ms) despite FILETIME's 100 ns units.
     var created, exited, kernel, user: FILETIME
     doAssert getThreadTimes(getCurrentThread(), created, exited, kernel, user) != 0
     initDuration(nanoseconds = (ticks(kernel) + ticks(user)) * 100)
