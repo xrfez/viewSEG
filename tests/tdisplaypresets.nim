@@ -26,8 +26,9 @@
 ## with the presets left out of `settingsDocument`, "the presets did not
 ## come back".
 
-import std/[math, os, strutils]
-import viewSEG/core/[displaypresets, settingsnif, state]
+import std/[math, os, sequtils, strutils]
+import parseSEG
+import viewSEG/core/[displaypresets, geometry, nif, settingsnif, state]
 import utils/[fixtures, waiting]
 
 const Look = DisplaySettings(mode: dmDensity, colourMap: cmViridis, gain: dgNone,
@@ -141,6 +142,27 @@ proc main*() =
     let partly = readSettings(text, "settings.nif", Settings(), problems)
     doAssert partly.displayPresets.len == 1 and partly.displayPresets[0].name == "Fixed \"quoted\""
     doAssert problems.len == 1 and "displayPresets" in problems[0], $problems
+
+  block overlayNotWritten:
+    # A preset keeps no first-break overlay colours, model or pick basis (`asPreset`), so
+    # the file holds none of them for a preset; the plot's and aux's sections still do
+    # (tbreakmodel). Seen to fail: with the four written in every display (the writer's
+    # `turned` gate taken away), "the preset wrote breakModel".
+    var s = Settings()
+    var raw = Look
+    raw.breakModel.v1 = 2500
+    raw.breakPickColour = Rgba(r: 1, g: 2, b: 3, a: 255)
+    raw.breakModelColour = Rgba(r: 4, g: 5, b: 6, a: 255)
+    raw.breakPickOn = pbAsRecorded
+    s.displayPresets = @[DisplayPreset(name: "Raw", display: raw)]
+    let root = parseNif(settingsDocument(s), "settings.nif").filterIt(it.isTree("settings"))
+    doAssert root.len == 1, "expected one settings section"
+    let presets = root[0].kids.filterIt(it.isTree("displayPresets"))
+    doAssert presets.len == 1 and presets[0].kids.len == 1, "expected one preset"
+    let written = presets[0].kids[0].kids.filterIt(it.kind == nkTree).mapIt(it.tag)
+    for tag in ["breakModel", "breakPickColour", "breakModelColour", "breakPickOn"]:
+      doAssert tag notin written, "the preset wrote " & tag & ": " & $written
+    doAssert "fixedClip" in written, "a preset keeps its Fixed amplitude: " & $written
 
   withFixtures fx:
     let dir = fx.dir / "config"

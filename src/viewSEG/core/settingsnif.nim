@@ -236,8 +236,8 @@ proc writeHeader(w: var NifWriter; h: HeaderChoice) =
   w.close()
 
 proc display(w: var NifWriter; d: DisplaySettings; turned = true) =
-  ## `d`'s settings; its orientation only when `turned` (a display preset
-  ## has none).
+  ## `d`'s settings; its orientation, its first-break model, colours and pick
+  ## basis only when `turned` (a display preset keeps none of them: `asPreset`).
   if turned: w.choice("orientation", OrientationNames[d.orientation])
   w.choice("mode", ModeNames[d.mode])
   w.open("fills")
@@ -245,13 +245,14 @@ proc display(w: var NifWriter; d: DisplaySettings; turned = true) =
   w.close()
   w.value("overlap", d.overlap)
   w.value("firstBreaks", d.firstBreaks)
-  w.writeBreakModel(d.breakModel)
-  w.value("breakPickColour", colourText(d.breakPickColour))
-  w.value("breakModelColour", colourText(d.breakModelColour))
+  if turned:
+    w.writeBreakModel(d.breakModel)
+    w.value("breakPickColour", colourText(d.breakPickColour))
+    w.value("breakModelColour", colourText(d.breakModelColour))
   w.value("breakShowPicks", d.breakShowPicks)
   w.value("breakShowModel", d.breakShowModel)
   w.value("breakShowWeak", d.breakShowWeak)
-  w.choice("breakPickOn", PickBasisNames[d.breakPickOn])
+  if turned: w.choice("breakPickOn", PickBasisNames[d.breakPickOn])
   w.choice("breakSize", BreakSizeNames[d.breakSize])
   w.choice("colours", ColourNames[d.colours])
   w.open("custom")
@@ -385,7 +386,9 @@ proc writeJoinOptions*(w: var NifWriter; j: JoinOptions) =
 
 proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
   ## Named displays in a `(displayPresets ...)` tree, as the settings file
-  ## holds them (a project keeps its own the same way).
+  ## holds them (a project keeps its own the same way). A preset writes no
+  ## orientation, first-break model, colours or pick basis (`asPreset` keeps
+  ## none of them), even though a plot's display writes them always.
   w.open("displayPresets")
   for p in presets:
     w.open("preset")
