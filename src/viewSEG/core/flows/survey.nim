@@ -758,14 +758,16 @@ proc askHeldSurvey*(state: var AppState) =
   if request == NoRequest: state.submitRestore(access, layers = true)
   else: state.survey.askedHeld(request)
 
-proc takeHeldAsk*(state: var AppState; ans: Answer): bool =
-  ## The answer to `askHeldSurvey`; false for any other. A database that could not say
-  ## is restored as before, and the restore says why.
+proc takeHeldAsk*(state: var AppState; ans: Answer;
+    empty: proc (state: var AppState) {.nimcall.}): bool =
+  ## Takes the answer to `askHeldSurvey`, calling `empty` when the database holds
+  ## no files. A failed query starts the restore to report why. False for other requests.
   result = state.survey.tookHeld(ans.request)
   if not result: return
   let access = state.projectSurveyAccess
   if not access.isNone and access.store == ans.store and state.project.surveyJob == NoJob:
     if ans.kind != akOk or ans.surveyFiles.len > 0: state.submitRestore(access, layers = true)
+    else: empty(state)
 
 proc reportUnread*(state: var AppState) =
   ## Completes the import report and Messages from the final copies and their map layers.

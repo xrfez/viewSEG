@@ -209,7 +209,7 @@ func projectSurvey*(state: AppState): ptr SurveyGeometry =
 
 func projectSurveyLoading*(state: AppState): bool =
   ## Whether matching must wait for the project's survey to be restored.
-  state.project.survey == srLoading or
+  state.survey.askingHeld or state.project.survey == srLoading or
     (state.project.surveyHeld and state.project.survey != srFailed and state.project.geometry.isNil)
 
 func projectTableOnly*(state: AppState): bool =

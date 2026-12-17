@@ -1020,6 +1020,7 @@ proc storeEdits(state: var AppState) =
     if c notin done and c in state.bound: state.writeEdits(ContentId(c), e, "")
 
 proc takeRecords(state: var AppState; m: sink Msg)
+proc dropOldJoins(state: var AppState)
 proc takeGatherWritten(state: var AppState; ans: Answer)
 proc followMoves(state: var AppState; docChanged: bool)
 proc writeLists(state: var AppState; parts: set[ListPart])
@@ -3610,7 +3611,8 @@ proc takeRecords(state: var AppState; m: sink Msg) =
       discard state.mapFold.take(m.recAnswer)
     if m.kind == mkRecordsPage and state.jobCountPoll.take(state.records, m.recAnswer): return
     if m.kind == mkRecordsPage:
-      if state.takeHeldAsk(m.recAnswer) or state.jobCounts.job.take(m.recAnswer): return
+      if state.takeHeldAsk(m.recAnswer, dropOldJoins) or state.jobCounts.job.take(
+          m.recAnswer): return
       for tab in state.jobCounts.tabs.mitems:
         if tab.take(m.recAnswer): return
     var w: RecWrite
@@ -4027,6 +4029,15 @@ proc drainProjectMoves(state: var AppState) =
   ## join takes the station moves on its own.
   for id in state.project.queue: state.enqueueMoves(id)
   state.project.queue.setLen 0
+
+proc dropOldJoins(state: var AppState) =
+  # Clear joins before reopening files. They rejoin with fresh keys or take moves alone.
+  let joined = state.survey.joins.mapIt(it.session)
+  state.survey.joins.setLen 0
+  for id in joined: state.dropKeys(id)
+  for s in state.sessions:
+    if s.id notin joined and state.joinedRelations(s.id) < 0: state.checkRecords(s)
+  if state.project.geometry.isNil: state.drainProjectMoves()
 
 proc takeMoves(state: var AppState; m: Msg) =
   ## A station-move job did it (its end, `finishMoves`, refreshes the map).
@@ -4953,8 +4964,11 @@ proc takeRestored(state: var AppState; m: sink Msg) =
       state.survey.joinReports.publish(JoinReport(outcome: joFailed, words: @[words]),
         replacesImport = true)
       if news.committed: state.adoptHeld(news, imported = true)
-    else: state.adoptHeld(news, imported = false)
-    state.drainProjectMoves()
+      state.drainProjectMoves()
+    else:
+      state.replaceHeldLayers(news.heldLayers)
+      state.adoptHeld(news, imported = false)
+      state.dropOldJoins()
     return
   state.replaceHeldLayers(news.heldLayers)
   p.geometry = if news.heldFiles.len > 0: move news.geometry else: nil
@@ -4970,17 +4984,18 @@ proc takeRestored(state: var AppState; m: sink Msg) =
     receiverRelations: p.joinSurvey.oRelations,
     splitKnown: true)
   state.adoptHeld(news, imported)
-  if imported:
-    state.log.add(if news.importWarning: sevWarning else: sevInfo, "survey", news.importSentence)
-    if i >= 0: state.startAutoJoin(i, news.importSentence)
-    else: state.publishHeldMapImport(news.importSentence)
-  else:
-    state.lookAtOriginals()
   state.followMap()
   for s in state.sessions:
     if s.id != news.importSession and not p.geometry.isNil and not s.gathered and
         (imported or state.joinedOf(s.id) < 0) and s.id notin p.queue:
       p.queue.add s.id
+  if imported:
+    state.log.add(if news.importWarning: sevWarning else: sevInfo, "survey", news.importSentence)
+    if i >= 0: state.startAutoJoin(i, news.importSentence)
+    else: state.publishHeldMapImport(news.importSentence)
+  else:
+    state.dropOldJoins()
+    state.lookAtOriginals()
 
 proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
@@ -6731,7 +6746,7 @@ proc dropKeys(state: var AppState; session: SessionId) =
     else: state.closeSession(i, quiet = true)
 
 proc clearSurvey(state: var AppState; cmd: Command) =
-  ## Clears the map, joined files, copies and tables.
+  ## Clears the map, joins, document entries and database tables.
   template p: untyped = state.project
   let keptInProject = state.inProject and (p.surveyHeld or p.doc.hasImport)
   let why = state.clearSurveyRefusal(cmd.origin)
@@ -6750,7 +6765,6 @@ proc clearSurvey(state: var AppState; cmd: Command) =
       p.joinSurvey = JoinSurvey()
       p.surveyGrids = SurveyGrids()
       state.survey.surveyCount.forget()
-      p.queue.setLen 0
       p.survey = srNone
       p.surveyNote = ""
       p.restoreMs = 0
@@ -6767,10 +6781,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
         state.projectChanged()
         state.submitSurveyClear()
       inc p.revision
-    # The files joined: read again, with their own coordinates.
-    var joined: seq[SessionId]
-    for j in state.survey.joins: joined.add j.session
-    state.survey.joins.setLen 0
+    let joined = state.survey.joins.len
     # The map's survey files.
     var ids: seq[SurveyLayerId]
     for i in 0 ..< state.survey.layers.layers.len:
@@ -6778,14 +6789,12 @@ proc clearSurvey(state: var AppState; cmd: Command) =
     for id in ids: discard state.survey.layers.remove(id)
     state.resetDerived()
     state.followMap()
-    for id in joined: state.dropKeys(id)
-    for s in state.sessions: # the records are checked against no survey now
-      if s.id notin joined and state.joinedRelations(s.id) < 0: state.checkRecords(s)
+    state.dropOldJoins()
     state.survey.joinReports.publish(JoinReport(session: NoSession, outcome: joNone,
       words: @["The survey was removed: the traces show their own file's coordinates again."]),
       replacesImport = true)
-    state.log.add(sevInfo, "survey", "The survey was removed" & (if joined.len > 0:
-      ": " & plural(joined.len, "open file") & " read again, with its own coordinates" else: "") &
+    state.log.add(sevInfo, "survey", "The survey was removed" & (if joined > 0:
+      ": " & plural(joined, "open file") & " read again, with its own coordinates" else: "") &
       (if keptInProject: "; the project " & p.doc.name & " keeps no survey now" else: "") & ".")
 
 proc onDisk(state: var AppState; w: WatchedFile) =
@@ -8867,6 +8876,9 @@ proc finishDbImport(state: var AppState; entry: sink LogEntry) =
       state.dropImportedEdits()
       state.importReopenOnClose = false
       state.adoptRecords(force = true)
+      state.project.geometry = nil
+      state.project.joinSurvey = JoinSurvey()
+      state.project.doc.store = StoreInfo()
       state.restoreSurvey(layers = true)
       for s in state.sessions:
         if not s.derived: state.editsChanged(s.path)

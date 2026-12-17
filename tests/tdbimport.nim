@@ -6,6 +6,8 @@
 ## saw the file still open); a version poke with `fmReadWrite` (it truncates the copy,
 ## so a newer copy was refused as damaged); a cancel check that compared raw bytes of
 ## an open database, or looked for a kill the earlier import had already replaced.
+## Keeping the old join after importing a backup made before the survey left
+## receiver X at 500100 instead of the file's 0.
 ## Without the `memoryExpect` guard, a list from before the import was applied.
 ## Without the `truncateWal` check, an ordinary close truncated the wal. Without
 ## `dropClose`, the timed-out close finished and the store was opened again.
@@ -43,7 +45,8 @@
 ## (givenUpThenImport).
 
 ## Returning after a copy error or stop leaves the import job marked done.
-import std/[atomics, importutils, json, locks, options, os, sequtils, strutils, times]
+import parseSEG
+import std/[assertions, atomics, importutils, json, locks, options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentask, agentlevel, inbox, jobs]
 import viewSEG/core/records/[schema, storeprotocol, surveypoints, travelnames]
@@ -869,6 +872,28 @@ proc main*() =
       finally:
         releaseAll()
       st.shutdown()
+
+    block joinedFile:
+      var st = start(config)
+      defer: st.shutdown()
+      let path = fx.stationsSegd()
+      let survey = fx.surveySps()
+      st.newProject(fx.dir / "BeforeSurvey", field)
+      st.backup()
+      st.showFile(path)
+      template receiverX: float64 = st.sessions[0].file.index.keys[5].rcvX
+      doAssert receiverX == 0
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: sps(survey.s, survey.r, survey.x))
+      doAssert st.settle(not st.surveyBusy and st.joins.len == 1 and receiverX == rcvX(5)),
+        st.saidText()
+      let serial = st.log.nextSerial
+      st.doImport()
+      doAssert st.imported(path, serial), st.saidText(serial)
+      doAssert st.settle(not st.surveyBusy and st.jobs.active.len == 0 and
+        st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      doAssert receiverX == 0, "backup left receiver X " & $receiverX
+      doAssert st.joins.len == 0 and not st.project.surveyHeld
 
     block surveyWorkRefuses:
       # The survey import's write waits on a paused store: Import from the window and from

@@ -23,15 +23,18 @@
 ## with the restore's held files written over the document's listing, the reopen dropped it.
 ##
 ## Counting the listing as a survey left the receiver at X 0 after a move to 7100.
+## Without waiting for the database answer a saved move ran ahead of the join.
+## Without draining the queue on an empty answer it stayed at the header position.
 ## Quick; headless.
 
 import std/[assertions, importutils, os, sequtils, strutils]
 import viewSEG/core/[appstate, jobs, join, project, projectnif, state, stationmoves]
 import parseSEG
 import viewSEG/core/app/surveystate
+from viewSEG/core/inbox import Msg, MsgKind
+from viewSEG/core/state {.all.} import takeRecords
 import viewSEG/core/records/storeprotocol
 from viewSEG/core/flows/files import surveyBusy
-from viewSEG/core/flows/survey import takeHeldAsk
 import utils/[fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -91,7 +94,8 @@ proc main*() =
         privateAccess(AppState)
         st.survey.askedHeld(RequestId(1_000_000))
         doAssert st.surveyBusy, "survey work did not wait for the question"
-        doAssert st.takeHeldAsk(Answer(store: st.recordsStore, request: RequestId(1_000_000)))
+        st.takeRecords(Msg(kind: mkRecordsPage, recAnswer: Answer(store: st.recordsStore,
+          kind: akOk, request: RequestId(1_000_000))))
         doAssert not st.surveyBusy and st.jobs.active.len == 0, "an empty answer started work"
 
   block oldListing:
@@ -147,9 +151,11 @@ proc main*() =
         doAssert doc.survey.len == 3 and doc.survey[^1] == old,
           "the save dropped or changed the file its database lacks"
       block empty:
-        var st = reopenWithOld(fx.dir / "OldEmpty", held = false)
+        let job = fx.dir / "OldEmpty"
+        let record = fx.stationsSegd()
+        var st = reopenWithOld(job, held = false)
         defer: st.shutdown()
-        st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.stationsSegd())
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
         doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
         var moves = StationMoves()
         moves.add StationMove(station: StationKey(line: RcvLine + 1, point: FirstRcvPoint),
@@ -159,6 +165,26 @@ proc main*() =
         doAssert st.settle(st.sessions[0].file.index.keys[13].rcvX == 7100),
           "a listed survey blocked the move to X 7100"
         doAssert not st.crsLocked and not st.surveyInEffect
+        st.shutdown()
+        st = start(config)
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject and st.stationMoves.len == 1 and not st.surveyBusy)
+        # Hold the answer across file open, independently of the records thread's timing.
+        block waiting:
+          privateAccess(AppState)
+          let request = RequestId(1_000_001)
+          st.survey.askedHeld(request)
+          defer:
+            st.takeRecords(Msg(kind: mkRecordsPage, recAnswer: Answer(kind: akOk,
+              request: request, store: st.recordsStore)))
+          st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+          doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+            st.jobs.active.len == 0)
+          doAssert st.sessions[0].file.index.keys[13].rcvX == 0, "move ran ahead of the answer"
+        doAssert st.settle(st.jobs.active.len == 0 and not st.jobs.finishPending and
+            not st.surveyBusy)
+        doAssert st.sessions[0].file.index.keys[13].rcvX == 7100,
+          "empty answer stranded the saved move"
         doAssert st.imported("land.s", 1) and st.project.doc.unheld == @[old, oldR],
           "the import into an empty database lost the entries it lacks"
         st.apply Command(kind: ckClearSurvey)
