@@ -34,7 +34,8 @@
 ## weight. Requiring four traces for set A or choosing them before the profile is applied
 ## leaves set B's accelerations in set A's window. With the profile's set picking the traces
 ## only for a .vib without ground force, `profileSetA` reopens a usable .vib on set A's profile
-## holding set B's traces 21/18/19/20.
+## holding set B's traces 21/18/19/20. With `forceWeight` (sigtypes) not bounded by
+## `usableWeight`, `noForce` finds a ground-force role for a 3e15 lb weight.
 
 import std/[assertions, json, os, sequtils, strutils]
 import parseSEG

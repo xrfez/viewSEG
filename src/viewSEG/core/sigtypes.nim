@@ -323,18 +323,21 @@ func usableWeight*(lb: float): bool =
   ## magnitude. Zero and negative stay usable; they are not "unavailable".
   abs(lb) <= MaxVibWeightLb
 
+func forceWeight(lb: float): bool =
+  # a weight that computes a ground force: usable and above 0
+  lb > 0 and usableWeight(lb)
+
 func computesGroundForce*(baseplateLb, massLb: float): bool =
   ## Whether a `.vib` ground force can be computed from these header weights:
   ## both finite, above 0, and at most 1,000,000 lb.
-  baseplateLb > 0 and baseplateLb <= MaxVibWeightLb and
-    massLb > 0 and massLb <= MaxVibWeightLb
+  forceWeight(baseplateLb) and forceWeight(massLb)
 
 func unavailableGroundForce*(baseplateLb, massLb: float): string =
   ## One sentence naming which header weight cannot compute the ground force,
   ## using "unavailable"; "" when both can.
-  if computesGroundForce(baseplateLb, massLb): return
-  let baseBad = not (baseplateLb > 0 and baseplateLb <= MaxVibWeightLb)
-  let massBad = not (massLb > 0 and massLb <= MaxVibWeightLb)
+  let baseBad = not forceWeight(baseplateLb)
+  let massBad = not forceWeight(massLb)
+  if not (baseBad or massBad): return
   let which = if baseBad and massBad: "baseplate weight and the reaction-mass weight are"
     elif baseBad: "baseplate weight is"
     else: "reaction-mass weight is"
