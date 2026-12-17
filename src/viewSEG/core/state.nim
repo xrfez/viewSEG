@@ -3147,15 +3147,12 @@ proc takeImported(state: var AppState; m: sink Msg) =
     state.log.add(sevWarning, "edits", name & (if id.size != s.size: "'s stored file size"
       else: "'s file identity") & " differs from " & target & ". Edit > Undo takes it back.")
   template e: untyped = state.edits.mgetOrPut(state.keyOf(path), FileEdits())
-  let given = l.minus(e.shown).count
-  let takenOff = e.shown.minus(l).count
   let what = if replace and label.len > 0: label else: name
   let n = if replace: e.setTo(l, what, keeps(by)) else: e.takeIn(l, what, keeps(by))
   let sizeOnly = hasId and
     (id.quick == 0 or at < 0 or state.remembered[at].state in {rsReading, rsSession})
   if n == 0:
-    let said = (if replace and label.len > 0: "The edits of " & label & " were"
-      else: "Every edit in " & name & " was") & " on " & target & " already."
+    let said = "Every edit in " & name & " was on " & target & " already"
     state.log.add(sevInfo, "edits", importSaid(said, sizeOnly))
   else:
     state.log.add(sevInfo, target, importSaid(e.undoText, sizeOnly))

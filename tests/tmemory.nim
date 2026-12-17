@@ -43,7 +43,8 @@
 ## did not say only the size was compared.
 ## Without the missing remembered-entry check, importing into a project with an open file
 ## raised IndexDefect. Without the size-only note on the no-change message, a repeated NIF
-## import omitted the comparison notice.
+## import omitted the comparison notice. With the no-change sentence already ending in a
+## full stop, a repeated import said "already..".
 
 import std/[atomics, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, jobs, processing, state]
@@ -93,6 +94,11 @@ proc lastWarning(st: AppState): string =
 proc lastError(st: AppState): string =
   for e in st.log:
     if e.severity == sevError: result = e.text
+
+proc lastEdits(st: AppState): string =
+  ## The newest info sentence about edits (a no-change import).
+  for e in st.log:
+    if e.source == "edits" and e.severity == sevInfo: result = e.text
 
 proc quiet(st: AppState): bool =
   ## Nothing said of the identity's and the hash's jobs ending.
@@ -344,6 +350,11 @@ proc main*() =
       doAssert st.settle(st.editsOf(0).shown == expected), $st.editsOf(0).shown
       doAssert st.said("only its size was compared") == beforeCsv,
         "a CSV import said a size was compared"
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: csv)
+      let csvSaid = "Every edit in " & csv.extractFilename & " was on " &
+        b.extractFilename & " already."
+      doAssert st.settle(csv.extractFilename in st.lastEdits), st.lastEdits
+      doAssert st.lastEdits == csvSaid, st.lastEdits
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       doAssert st.editsOf(0).isEmpty, "one undo did not remove the mixed CSV edits"
       let nif = fx.dir / "other.nif"
@@ -354,15 +365,11 @@ proc main*() =
       doAssert st.said("stored file size differs", sevWarning) == 0
       doAssert st.said("only its size was compared", sevInfo) == beforeNif + 1,
         "no records database: the import did not say only the size was compared"
-      let priorNotice = st.said("only its size was compared", sevInfo)
       st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: nif)
-      doAssert st.settle(st.said("only its size was compared", sevInfo) == priorNotice + 1)
-      doAssert st.said("only its size was compared", sevInfo) == priorNotice + 1,
-        "a repeated NIF import omitted the size-only notice"
-      var note = ""
-      for e in st.log:
-        if e.severity == sevInfo and "only its size was compared" in e.text: note = e.text
-      doAssert nif.extractFilename in note, note
+      let nifSaid = "Every edit in " & nif.extractFilename & " was on " &
+        b.extractFilename & " already (only its size was compared)."
+      doAssert st.settle(nif.extractFilename in st.lastEdits), st.lastEdits
+      doAssert st.lastEdits == nifSaid, st.lastEdits
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       let sizeList = fx.dir / "different-size.nif"
       let size = getFileSize(b)

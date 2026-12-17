@@ -69,10 +69,10 @@
 ## with the window test taken out, "b-far.sgy" came as a trace of zeros; with the refusal in
 ## `editTraces` taken out, "an edit is refused" failed on the first edit; with the sort by record
 ## time left out, trace 0 was the first file's, not the earliest shot's; with the listed files
-## with the broad "gather" text match in `lastSaid`, a later file message displaced the station
-## result;
-## back in the job's reads, "stepAway" ended with a cancelled gather; with the shift taken out, "a
-## later start was not shifted"; with no survey given, no trace was found; with the look for files
+## back in the job's reads, "stepAway" ended with a cancelled gather; with the broad "gather"
+## text match in `lastSaid`, a later file message displaced the station result; with the shift
+## taken out, "a later start was not shifted"; with no survey given, no trace was found; with
+## the look for files
 ## listed twice taken out, 3 traces came, not 2; with the reopen refusal taken out, "a reopen was
 ## not refused"; with the gather skipped again where
 ## open files take moves (either of the two places), or matched to the survey like a file (either
