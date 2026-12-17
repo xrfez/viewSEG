@@ -29,6 +29,7 @@
 ## With the ground force still computed from an unusable baseplate or reaction mass,
 ## `headerWeights` finds trace code 20 for a 3e15 lb baseplate and refuses a NaN reaction
 ## mass. With 1,000,000 lb treated as unusable, that row has no ground force.
+## With `usableWeight` always true, `usable` accepts 1,000,001 lb.
 
 import std/[assertions, json, os, sequtils, strutils]
 import parseSEG
@@ -142,6 +143,10 @@ proc checkWindow(st: var AppState; context, holdExact: string) =
     doAssert pct != pct, context & ": a zero or negative hold-down set a force"
 
 proc main*() =
+  block usable:
+    doAssert usableWeight(0.0) and usableWeight(-5.0) and usableWeight(1_000_000.0)
+    doAssert not usableWeight(1_000_001.0) and not usableWeight(Inf) and not usableWeight(NaN)
+    doAssert judgedWeightText(0.0, "0") == "0 lb" and judgedWeightText(-5.0, "-5") == "-5 lb"
   block layout:
     withFixtures fx:
       let path = vibFile(fx.dir / "0042" / "20010203", "0007.VIB")

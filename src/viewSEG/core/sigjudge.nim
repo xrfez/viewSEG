@@ -70,7 +70,7 @@ const
   OppositeWithinDeg = 135.0
 
 func weightShown(lb: float64): bool =
-  judgedWeightText(lb, "0") != "unavailable"
+  usableWeight(lb)
 
 proc applyFileScale*(into: var SignatureAsk; kind: SignatureKind;
     datCountsPerLbf, vibAccMvPerCount: float64; weights: VibWeights; setA: bool;
@@ -110,10 +110,10 @@ proc applyFileScale*(into: var SignatureAsk; kind: SignatureKind;
         into.scaleWords = "accelerometer constant " & sensible(vibAccMvPerCount)
         let hold = weights.holdDownLb
         let text = judgedWeightText(hold, sensible(hold))
-        if text != "unavailable" and hold > 0:
+        if usableWeight(hold) and hold > 0:
           into.hundredN = hold * NPerLbf
           into.hundredWords = "100 % from the file's hold-down weight (" & text & ")"
-        elif text == "unavailable":
+        elif not usableWeight(hold):
           into.hundredWords = "100 % from the file's hold-down weight (unavailable)"
   of sgNone: discard
 

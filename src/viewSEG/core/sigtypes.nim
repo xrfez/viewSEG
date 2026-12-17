@@ -318,6 +318,11 @@ func groupDigits*(n: int64): string =
 
 const MaxVibWeightLb = 1_000_000.0 ## Maximum usable .vib weight magnitude in pounds.
 
+func usableWeight*(lb: float): bool =
+  ## Whether `lb` can be shown as a weight: finite, and at most 1,000,000 lb in
+  ## magnitude. Zero and negative stay usable; they are not "unavailable".
+  abs(lb) <= MaxVibWeightLb
+
 func computesGroundForce*(baseplateLb, massLb: float): bool =
   ## Whether a `.vib` ground force can be computed from these header weights:
   ## both finite, above 0, and at most 1,000,000 lb.
@@ -337,11 +342,9 @@ func unavailableGroundForce*(baseplateLb, massLb: float): string =
 
 template judgedWeightText*(lb: float64; numberText: string): string =
   ## Appends " lb" to the caller's number text. Evaluates `numberText` only when
-  ## the magnitude of `lb` is at most 1,000,000 lb. Returns "unavailable" for
-  ## larger magnitudes, NaN and infinities.
-  if abs(lb) <= MaxVibWeightLb:
-    numberText & " lb"
-  else: "unavailable"
+  ## `usableWeight(lb)`. Returns "unavailable" for a larger magnitude, NaN and
+  ## infinities.
+  if usableWeight(lb): numberText & " lb" else: "unavailable"
 
 func headerName*(label: string): string =
   ## The short part of a signature trace's label ("short\tfull"), for a narrow header column.
