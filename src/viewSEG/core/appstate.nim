@@ -928,6 +928,19 @@ func surveyHeld*(p: ProjectState): bool {.inline.} =
   ## Whether the open project's records database holds any survey files.
   p.doc.survey.len > 0
 
+func ruleSteps(history: seq[KeptStep]): int =
+  for step in history:
+    if step.kind == kuRules: inc result
+
+func rulesUndoable*(state: AppState): int =
+  ## The number of trace-rule edits that Undo rules can still take back; the moves and
+  ## plot roles in the shared history are not counted.
+  state.keptUndo.ruleSteps
+
+func rulesRedoable*(state: AppState): int =
+  ## The number of undone trace-rule edits that Redo rules can put back.
+  state.keptRedo.ruleSteps
+
 func inProject*(state: AppState): bool {.inline.} =
   ## Whether a project is open.
   state.project.dir.len > 0

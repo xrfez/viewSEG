@@ -5,6 +5,8 @@
 ## does not write a rules sort into the project's layout: the table is put back on its
 ## default, and that push is not a click.
 ##
+## A tick stays on its rule through a sort (it is kept by the rule's key, not by its row).
+##
 ## Taking every rule away (the table is not begun) with ImGui's memory-compact timer at 0, then
 ## making rules again, does not write a sort: book none stays none and the layout (the default
 ## project's `layout.nif`) gains no rules order; a kept Applies sort stays Applies. A header click
@@ -12,7 +14,7 @@
 ##
 ## Seen to fail: with the press never posted, "a header click did not reach the book:
 ## (column: station, descending: false)"; with every spec taken for a click, "a sort was
-## chosen before any click".
+## chosen before any click"; with the tick cleared by a sort, "a sort cleared the tick".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -167,6 +169,38 @@ proc main*() =
       let text = squeezed(readFile(layoutIn(fx.dir / "click" / "config")))
       doAssert "(rules(orderappliesdown))" in text, text
       echo "tguirulessort: a click reaches the book"
+
+    block ticks:
+      # a tick follows its rule through a sort: the reversal (all records) is ticked on top,
+      # the sort turns it to the bottom, and Remove selected takes that one away
+      var failed = play(fx.dir / "ticks", @[
+        fileShown(),
+        step("two rules are made", makeTwo,
+          proc (f: FrameInfo): bool = f.core.traceRules.len == 2),
+        openWindow(),
+        step("the first row is ticked", noop, proc (f: FrameInfo): bool =
+        if waited < 8 or not f.hasMark("rules.tick 0"): return false
+        if waited mod 6 == 3 and not f.hasMark("rules.selected 1"): f.click("rules.tick 0")
+        f.hasMark("rules.selected 1")),
+        step("a click on Applies", noop, proc (f: FrameInfo): bool =
+        f.clickHeader("rules.header Applies")
+        waited > 12 and f.order == RulesOrder(column: rucApplies)),
+        step("a second click turns it down, the tick stays", noop, proc (f: FrameInfo): bool =
+        f.clickHeader("rules.header Applies")
+        if waited <= 12: return false
+        doAssert f.order == RulesOrder(column: rucApplies, descending: true), $f.order
+        doAssert f.hasMark("rules.selected 1"), "a sort cleared the tick"
+        true),
+        step("Remove selected takes the ticked rule, not the top row", noop,
+          proc (f: FrameInfo): bool =
+        if waited mod 6 == 3 and f.core.traceRules.len == 2: f.click("rules.removeSelected")
+        if f.core.traceRules.len == 1:
+          doAssert f.core.traceRules[0].kind == rkKilled,
+            "Remove selected took the rule now on top, not the ticked one"
+          return true
+        false)])
+      doAssert failed.len == 0, failed
+      echo "tguirulessort: a tick follows its rule through a sort"
 
     block openProject:
       let field = fx.dir / "field"

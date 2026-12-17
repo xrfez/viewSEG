@@ -1,10 +1,16 @@
 ## The Trace rules window: every trace rule of the project, one row each (station,
 ## component, the edit, and whether it holds in all records or from a record's time on), with
-## a Remove button per row. A click on a header sorts by it (again: the other way); the
+## a tick and a Remove button per row. A click on a header sorts by it (again: the other way); the
 ## sort is kept in the project's window book, and only the user's press on a header posts it.
 ## Remove
 ## sends the command the trace menu's "Remove this rule" sends. The rows are read again when
 ## the project's rules change (`rulesRevision`), wherever the change came from.
+##
+## Above the table: the count of ticked rules, Clear selection, Remove selected, Set on and
+## Set off (one command for the whole selection, with the revision of the rows shown), and
+## Undo rules and Redo rules with how many rule edits each can still move, drawn even when
+## the table is empty. Ticks are kept through sorting and cleared when the rules change or the
+## window hides; a click on an unfocused window only focuses it.
 ##
 ## Below the rules, a second table lists the project's station moves (receiver, from when,
 ## position, note), each with a Remove that sends the command the plot's "Remove the move of
@@ -22,11 +28,14 @@ type
   RulesUi* = object
     ## The window's own state between frames.
     focus: FocusClicks                  ## a click acts only in a window that had the focus
+    ticked: RuleSelection               ## the ticked rules, by key
     sortBy: RuleColumn
     descending: bool
     sortChosen: bool                    ## the book had a sort; a return to none puts the table back on Station
     rows: seq[RuleRow]                  ## the rules, in the order shown
     built: (int, int, bool, RuleColumn) ## what `rows` were made from
+
+const TickColumns = 1 ## columns before the rule columns: the tick
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
@@ -45,6 +54,11 @@ func ruleColumn(c: RulesColumn): RuleColumn =
 static:
   doAssert ord(RuleColumn.high) == ord(RulesColumn.high)
 
+proc hidden*(ui: var RulesUi) =
+  ## The window is not drawn: it has no focus and no tick.
+  ui.focus.blur()
+  ui.ticked.clear()
+
 proc refresh(ui: var RulesUi; st: AppState) =
   ## Reads the rows again when the rules or the sort changed.
   let built = (st.rulesRevision, st.traceRules.len, ui.descending, ui.sortBy)
@@ -62,11 +76,11 @@ proc syncSort(ui: var RulesUi; st: AppState; specs: ptr ImGuiTableSortSpecs;
   if specs == nil or specs.SpecsCount <= 0: return
   let book = st.windows.rules.order
   let chosen = book.isSome
-  let col = if chosen: int(ruleColumn(book.get.column)) else: int(rcStation)
+  let col = (if chosen: int(ruleColumn(book.get.column)) else: int(rcStation)) + TickColumns
   let step = reconcileSort(pressed, col, chosen and book.get.descending, chosen, chosen,
-    specs, ColumnSort(column: int(rcStation), descending: false), ui.sortChosen, true,
-    int(rcStation))
-  ui.sortBy = RuleColumn(clamp(step.follow.column, 0, ord(RuleColumn.high)))
+    specs, ColumnSort(column: int(rcStation) + TickColumns, descending: false), ui.sortChosen, true,
+    int(rcStation) + TickColumns)
+  ui.sortBy = RuleColumn(clamp(step.follow.column - TickColumns, 0, ord(RuleColumn.high)))
   ui.descending = step.follow.descending
   if step.post:
     commands.add Command(kind: ckWindows, window: widRules, windowPatch: WindowPatch(
@@ -118,14 +132,46 @@ proc drawMoves(st: AppState; marks: var Marks; commands: var seq[Command]; focus
         igPopID()
       igEndTable()
 
+proc groupCommand(action: TraceRulesAction; keys: seq[RuleKey]; revision: int): Command =
+  Command(kind: ckTraceRulesAction, rulesAction: action, rulesKeys: keys,
+    rulesRevision: revision)
+
+proc drawTools(ui: var RulesUi; st: AppState; marks: var Marks; commands: var seq[Command]) =
+  ## The group buttons and the history buttons. A button acts only when the window had the
+  ## focus; the group ones send one command for the whole selection.
+  let keys = ui.ticked.selectedKeys(ui.rows)
+  igTextUnformatted(selectedWords(keys.len).cstring, nil)
+  marks.mark("rules.selected " & $keys.len)
+  igBeginDisabled(keys.len == 0)
+  for (label, action, name) in [(ClearSelectionLabel, traUndo, "clear"),
+      (RemoveSelectedLabel, traRemove, "removeSelected"), (SetOnLabel, traSetOn, "setOn"),
+      (SetOffLabel, traSetOff, "setOff")]:
+    igSameLine(0, -1)
+    if igButton(label.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+      if name == "clear": ui.ticked.clear()
+      else: commands.add groupCommand(action, keys, ui.built[0])
+    marks.mark("rules." & name)
+  igEndDisabled()
+  let (undos, redos) = (st.rulesUndoable, st.rulesRedoable)
+  for (label, action, count, name) in [(UndoRulesLabel, traUndo, undos, "undo"),
+      (RedoRulesLabel, traRedo, redos, "redo")]:
+    igBeginDisabled(count == 0)
+    if igButton(historyLabel(label, count).cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+      commands.add groupCommand(action, @[], 0)
+    marks.mark("rules." & name & " " & $count)
+    igEndDisabled()
+    igSameLine(0, -1)
+  igNewLine()
+
 proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     marks: var Marks): seq[Command] =
   ## The window titled `title`. A Remove is a command.
-  let rules = st.traceRules
   ui.refresh(st)
+  ui.ticked.syncRevision(st.rulesRevision)
   if beginClosable(awRules, title.cstring):
     ui.focus.watch()
     marks.markWindow("rules")
+    ui.drawTools(st, marks, result)
     let unkept = st.listSync.unkept(lpRules)
     let notice = noIdNotice(st.project.doc.id, st.inProject)
     if ui.rows.len == 0:
@@ -151,9 +197,11 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
       const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_ScrollY.cint or
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint or
         ImGui_TableFlags_SizingStretchProp.cint or ImGui_TableFlags_Sortable.cint
-      if igBeginTable("##rules", cint(RuleColumn.high) + 2, flags,
+      if igBeginTable("##rules", cint(RuleColumn.high) + TickColumns + 2, flags,
           ImVec2_c(x: 0, y: igGetContentRegionAvail().y * 0.5), 0):
         igTableSetupScrollFreeze(0, 1)
+        igTableSetupColumn("##tick", ImGui_TableColumnFlags_NoSort.cint or
+          ImGui_TableColumnFlags_WidthFixed.cint, 0, ImGuiID(98))
         for c in RuleColumn:
           let first = if c == rcStation: ImGui_TableColumnFlags_DefaultSort.cint else: 0.cint
           igTableSetupColumn(($c).cstring, first, 0, ImGuiID(c))
@@ -163,7 +211,7 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
         igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
         var pressed = false
         for c in RuleColumn:
-          if igTableSetColumnIndex(cint(c)):
+          if igTableSetColumnIndex(cint(c) + TickColumns):
             igTableHeader(($c).cstring)
             if headerPressed(): pressed = true
             marks.mark("rules.header " & $c)
@@ -174,11 +222,18 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
         for i, row in ui.rows:
           igTableNextRow(0, 0)
           igPushID_Int(cint(i))
+          let key = ruleKey(row.rule)
+          if igTableSetColumnIndex(0):
+            var on = key in ui.ticked
+            if igCheckbox("##tick", addr on) and ui.focus.acts:
+              if on: ui.ticked.incl key
+              else: ui.ticked.excl key
+            marks.mark("rules.tick " & $i)
           for k, cell in [row.station, row.component, row.what, row.applies]:
-            if igTableSetColumnIndex(cint(k)):
+            if igTableSetColumnIndex(cint(k) + TickColumns):
               igTextUnformatted(cell.cstring, nil)
               if k == 0: marks.mark("rules.row " & $i & " " & cell)
-          if igTableSetColumnIndex(cint(RuleColumn.high) + 1):
+          if igTableSetColumnIndex(cint(RuleColumn.high) + TickColumns + 1):
             if igSmallButton(RemoveLabel.cstring) and ui.focus.acts:
               result.add forgetCommand(row.rule)
             marks.mark("rules.remove " & $i)
@@ -187,5 +242,7 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
         igEndTable()
     drawMoves(st, marks, result, ui.focus)
     marks.markOverflow("rules")
+  else:
+    ui.ticked.clear()
   ui.focus.settle()
   igEnd()

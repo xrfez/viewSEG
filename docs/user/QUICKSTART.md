@@ -1408,6 +1408,9 @@ from a time on.
 - **See them.** **Project > Trace rules...** lists every move in its own table, **Station
   moves**, under the trace rules: the receiver station, from when, the position and the
   note. A line above it counts them; with none it says so.
+- **Trace rules in bulk.** In the same window, tick rules and press **Remove selected**,
+  **Set on** or **Set off**; **Undo rules** and **Redo rules** take the last rule change back
+  or do it again, also after every rule was removed.
 - **Remove one.** Press **Remove** beside it in the Trace rules window, or right-click a trace of
   the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.

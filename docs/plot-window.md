@@ -892,7 +892,14 @@ from its time on) and where it applies ("All records", or "From" the record's ti
 "on"). A line above the table counts the rules; with none the window says "No trace rules in
 this project." A click on a header sorts by it (again: the other way; stations and
 components sort as numbers). **Remove** on a row takes that rule away, as **Remove this
-rule** in the menu does; there is no undo for a rule, put it back from the menu. The list
+rule** in the menu does. A tick at the start of each row selects that rule (no modifier
+keys; ticks stay on their rules when the table is sorted, and go when the rules change or the
+window is hidden). Above the table, a line counts the ticked rules, and **Clear selection**,
+**Remove selected**, **Set on** and **Set off** act on them: one change for the whole selection
+and one step to undo, refused whole when the rules changed since the table was drawn.
+**Undo rules** and **Redo rules** show how many rule edits each can move and work even when
+the table is empty; the other edits of the shared history (station moves, plot roles) are
+left alone. A click on the window while another has the focus only focuses it. The list
 follows every change of the rules, made from the menu, an agent or a project opened.
 
 Under the rules, a second table, **Station moves**, lists the project's station moves: the

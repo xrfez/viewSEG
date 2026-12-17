@@ -389,6 +389,8 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     var ruled = ui.rules.drawRules(rulesTitle, ui.core, ui.marks)
     for c in ruled.mitems:
       ui.core.apply move c
+  else:
+    ui.rules.hidden()
   var memory = ui.memory.drawMemory(memoryTitle, ui.core, ui.look.theme, ui.marks)
   for c in memory.commands.mitems:
     ui.core.apply move c

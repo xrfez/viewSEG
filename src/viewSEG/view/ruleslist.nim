@@ -8,6 +8,12 @@ import ../core/[rulewords, state, stationmoves, tracerules]
 export rulewords
 
 const
+  ClearSelectionLabel* = "Clear selection"
+  RemoveSelectedLabel* = "Remove selected"
+  SetOnLabel* = "Set on"
+  SetOffLabel* = "Set off"
+  UndoRulesLabel* = "Undo rules"
+  RedoRulesLabel* = "Redo rules"
   EmptyWords* = "No trace rules in this project."
   RemoveLabel* = "Remove"
   RemoveTip* = "Take this rule away. The traces it held for go back to their own file edits, " &
@@ -109,6 +115,14 @@ func selectedKeys*(selection: RuleSelection; rows: seq[RuleRow]): seq[RuleKey] =
 func countWords*(n: int): string =
   ## "1 trace rule in this project." or "3 trace rules in this project."
   $n & (if n == 1: " trace rule" else: " trace rules") & " in this project."
+
+func selectedWords*(n: int): string =
+  ## "No rules ticked." or "2 rules ticked."
+  if n == 0: "No rules ticked." else: $n & (if n == 1: " rule" else: " rules") & " ticked."
+
+func historyLabel*(label: string; count: int): string =
+  ## "Undo rules (3)": a history button with the number of rule edits it can move.
+  label & " (" & $count & ")"
 
 func forgetCommand*(rule: TraceRule): Command =
   ## The command that takes `rule` away: the one the trace menu's "Remove this rule" (and the

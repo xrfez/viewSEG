@@ -238,6 +238,7 @@ export statewalk, latestSurveyPreviewProblem
 # What ui/, remote/ and view/ named before, by name: `export appstate` would pass on the
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
+export rulesUndoable, rulesRedoable
 export latestSurveyPreview, RecordState, requestSurveyPreview, shownFile, surveyHeld,
   SurveyRestore, VendorState
 # What ui/, remote/ and view/ named before, by name: exporting the read module would

@@ -242,8 +242,8 @@ proc main*() =
     const refused = "The kinds refused at every level are settings, import settings, reset settings, " &
       "remember place, window layout, save layout, load layout, import layout, export edits, " &
       "import edits, " &
-      "forget files, remove old records, trace rules action, answer shot import, add leap second, " &
-      "remove leap second, reload leap " &
+      "forget files, remove old records, trace rules action, answer shot import, " &
+      "add leap second, remove leap second, reload leap " &
       "seconds, reset leap seconds, agent level."
     doAssert writes in description, "the command description should explain write approval"
     doAssert description.endsWith(refused), "the command description should list only never kinds"

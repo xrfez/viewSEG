@@ -2,8 +2,9 @@
 ## it lists the project's two rules (a reversal for all records, a kill from a record on)
 ## with the count above, a click on Remove takes the row's rule away (the same command the
 ## trace menu's "Remove this rule" sends), the list follows a rule made elsewhere (a
-## command) without reopening, and with none it says so. There is no undo for a trace rule,
-## so none is tested.
+## command) without reopening, and with none it says so. Ticks and the group buttons: a first
+## click on an unfocused window only focuses it, Remove selected is one history step, and one
+## Undo rules above the emptied table restores every rule; Set off clears the ticks.
 ##
 ## The window marks a failed write of the trace rules, empty or not, while another
 ## connection holds the records database's write lock, and not a failed write of the
@@ -23,6 +24,10 @@
 ## the filled or the empty list, "the filled list marks the failed write" or "the empty list
 ## marks the failed write" did not happen; with the notice always "", "the empty list of an
 ## id-less project says session only" did not happen.
+##
+## The ticks: with the focus gate left off a tick, "the first click on an unfocused window
+## ticked"; with Remove selected sending one command per ticked row, "Remove selected made 3
+## history steps, not one".
 ##
 ## The moves: with the moves table's Remove sending nothing, "Remove takes the move away did
 ## not happen"; with the moves' not-kept mark left out, "the failed moves write is not said";
@@ -139,6 +144,64 @@ proc main*() =
       f.shot "rules-2.png"
       doAssert not f.hasMark("rules.unkept") and not f.hasMark("rules.session")
       true)
+
+    # The ticks and the group buttons. One var holds the history depth before a group edit.
+    var depth = 0
+    proc makeThree(f: FrameInfo) =
+      makeTwo(f)
+      makeOne(f)
+    step("three rules are made for the ticks", makeThree,
+      proc (f: FrameInfo): bool = f.hasMark("rules.count 3") and f.hasMark("rules.selected 0"))
+    step("a first click on an unfocused window only focuses it", noop,
+      proc (f: FrameInfo): bool =
+      if wait == 3:
+        f.click(vec2(1500, 800)) # (the focus leaves the rules: a click in the main window)
+      if wait == 7: f.moveMouse(f.markOf("rules.tick 0").centre)
+      if wait == 8: f.click(f.markOf("rules.tick 0").centre)
+      if wait == 11:
+        doAssert f.hasMark("rules.selected 0"), "the first click on an unfocused window ticked"
+      if wait == 13: f.moveMouse(f.markOf("rules.tick 0").centre)
+      if wait == 14: f.click(f.markOf("rules.tick 0").centre)
+      wait > 16 and f.hasMark("rules.selected 1"))
+    step("ticks on the other rows", noop, proc (f: FrameInfo): bool =
+      if wait == 3: f.click(f.markOf("rules.tick 1").centre)
+      if wait == 7: f.click(f.markOf("rules.tick 2").centre)
+      if wait > 10 and f.hasMark("rules.selected 3"):
+        f.shot "rules-ticks.png"
+        return true
+      false)
+    step("Remove selected is one group edit", noop, proc (f: FrameInfo): bool =
+      if wait == 3: depth = f.core.rulesUndoable
+      if wait == 5: f.click(f.markOf("rules.removeSelected").centre)
+      if f.core.traceRules.len == 0 and wait > 7:
+        doAssert f.core.rulesUndoable == depth + 1, "Remove selected made " &
+          $(f.core.rulesUndoable - depth) & " history steps, not one"
+        return f.hasMark("rules.empty") and f.hasMark("rules.selected 0")
+      false)
+    step("one Undo rules above the empty table restores every row", noop,
+      proc (f: FrameInfo): bool =
+      if wait == 3:
+        doAssert f.hasMark("rules.undo " & $f.core.rulesUndoable), "the Undo count is not shown"
+        f.click(f.markOf("rules.undo " & $f.core.rulesUndoable).centre)
+      if wait > 7 and f.core.traceRules.len == 3:
+        doAssert f.hasMark("rules.redo 1"), "the Redo count is not shown"
+        return f.hasMark("rules.count 3")
+      false)
+    step("Set off switches the ticked rule off, and the ticks go", noop,
+      proc (f: FrameInfo): bool =
+      if wait == 3: f.click(f.markOf("rules.tick 0").centre)
+      if wait == 7: f.click(f.markOf("rules.setOff").centre)
+      if wait > 9:
+        var off = 0
+        for r in f.core.traceRules:
+          if not r.on: inc off
+        if off == 1:
+          return f.hasMark("rules.selected 0") # (the revision changed)
+      false)
+    step("the rules are cleared for the moves below", noop, proc (f: FrameInfo): bool =
+      if f.core.traceRules.len == 0: return f.hasMark("rules.empty")
+      if wait mod 6 == 3: f.click(f.markOf("rules.remove 0").centre)
+      false)
 
     step("no move is said under the rules", noop, proc (f: FrameInfo): bool =
       f.hasMark("rules.moves") and f.hasMark("rules.moves.empty") and
