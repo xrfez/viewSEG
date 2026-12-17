@@ -1,14 +1,15 @@
-## First-break rule on seeded records. Run with -d:recordParity to write the inputs
+## First-break rule on fixed records. Run with -d:recordParity to write the inputs
 ## and results. Every float is a hexadecimal uint64 so signed zero and NaN payloads survive.
 ## Seen to fail with LimitSigmas changed from 3 to 4 in a scratch copy of breakrule
 ## and with each isSupported check removed separately (kept, confidence, distance, floor, scatter).
+## Changing the first own-model pick from 206 to 207 also fails the comparison.
 
-import std/[assertions, json, jsonutils, math, os, random, sequtils, strutils]
+import std/[assertions, json, jsonutils, math, os, sequtils, strutils]
 import viewSEG/core/breakrule
 
 const
   Fixture = currentSourcePath().parentDir / "data" / "breakparity.json"
-  Seed = 7821
+  Seed = 7821 # Original seed of the own-model picks.
 
 type Record = object
   pickMs, confidence, modelMs: seq[float64]
@@ -88,9 +89,8 @@ proc cases(): JsonNode =
   block noGeometry:
     result["empty"] = judged(Record())
     result["noPicks"] = judged(record(@[NaN, missing]))
-    var rng = initRand(Seed)
-    var r = record(newSeqWith(25, 200.0 + float64(rng.rand(-12..12))))
-    r.pickMs[8] = 245
+    var r = record(@[206.0, 208, 199, 209, 203, 192, 205, 195, 245, 200, 208, 188, 205,
+      189, 193, 209, 204, 211, 205, 208, 206, 194, 192, 211, 201])
     result["own"] = judged(r)
     r.given = true
     r.geometry = RuleGeometry(ownSigmaMs: 8, ownComparable: 25)
