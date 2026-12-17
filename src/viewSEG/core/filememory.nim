@@ -33,8 +33,9 @@
 ## **A file's list** handed to a processor is the same document
 ## (`.nif`), or a CSV table (`.csv`) with a row per
 ## edited trace: its number in the file, its record (field record number),
-## its channel, and the edit. Either can be imported again (`readEdits`),
-## here or on another machine.
+## its channel, and the edit. Auxiliary mark rows use the auxiliary
+## position in the trace column. Either format can be imported again
+## (`readEdits`), here or on another machine.
 ##
 ## What reads or writes a file runs off the UI thread (a job): it may be on a drive that does
 ## not answer. Every call goes through `fs`.
@@ -520,6 +521,16 @@ proc readShifts(n: NifNode; r: var FileRecord; problems: var seq[string]; upTo: 
       inc n
   r.edits.shifts.setLen n
 
+proc sortAuxMarks(marks: var seq[AuxMarkEntry]) =
+  # Keep the first entry for each position, in position order.
+  marks.sort(proc (a, b: AuxMarkEntry): int = cmp(a.position, b.position))
+  var n = 0
+  for i in 0..<marks.len:
+    if n == 0 or marks[n - 1].position != marks[i].position:
+      marks[n] = marks[i]
+      inc n
+  marks.setLen(n)
+
 proc readAuxMarks(n: NifNode; r: var FileRecord; problems: var seq[string]) =
   ## The `(auxMarks ...)` node: one `(aux N (marked true) (ms ...))` per
   ## auxiliary position, from 1. A child this version does not know is
@@ -546,13 +557,7 @@ proc readAuxMarks(n: NifNode; r: var FileRecord; problems: var seq[string]) =
         problems.add "auxMarks: a shift of " & $ms & " ms is not kept"
         continue
     r.edits.auxMarks.add AuxMarkEntry(position: position, marked: marked, ms: ms)
-  r.edits.auxMarks.sort(proc (a, b: AuxMarkEntry): int = cmp(a.position, b.position))
-  var n = 0
-  for i in 0 ..< r.edits.auxMarks.len:
-    if n == 0 or r.edits.auxMarks[n - 1].position != r.edits.auxMarks[i].position:
-      r.edits.auxMarks[n] = r.edits.auxMarks[i]
-      inc n
-  r.edits.auxMarks.setLen n
+  r.edits.auxMarks.sortAuxMarks()
 
 proc readEditsIn(n: NifNode; r: var FileRecord; problems: var seq[string]; upTo: int;
     outside: var int) =
@@ -739,22 +744,25 @@ proc editsCsv*(l: EditLists; records, channels: openArray[float64]; file: string
   ## reversed has a row with trace "all". A trace's own filter is a row
   ## whose edit is `filtered`, with the filter's columns after the file's
   ## name (left out when no trace has one, so an older table is unchanged).
-  ## A time shift is a row whose edit is `shifted`, with an `ms` column
-  ## (left out when no trace has one).
+  ## `shifted` and `auxMarked` rows give their shift in the `ms` column.
+  ## `auxMarked` and `auxUnmarked` use the auxiliary position from 1 in
+  ## the `trace` column and leave record and channel empty.
+  const filterColumns = ",place,band,dc,f1,f2,f3,f4,notches"
   let f = csvCell(file)
   let extra = l.filters.len > 0
-  let shifted = l.shifts.len > 0
-  result = CsvHeader & (if extra: ",place,band,dc,f1,f2,f3,f4,notches" else: "") &
-    (if shifted: ",ms" else: "") & "\n"
-  if l.allReversed: result.add "all,,,reversed," & f & "\n"
-  for i, (t, edit) in rowsOf(l):
+  let hasMs = l.shifts.len > 0 or l.auxMarks.len > 0
+  let emptyFilterCells = if extra: repeat(',', filterColumns.count(',')) else: ""
+  let emptyMsCell = if hasMs: "," else: ""
+  let rows = rowsOf(l)
+  result = CsvHeader & (if extra: filterColumns else: "") & (if hasMs: ",ms" else: "") & "\n"
+  if l.allReversed:
+    result.add("all,,,reversed," & f & emptyFilterCells & emptyMsCell & "\n")
+  for i, (t, edit) in rows:
     let rec = if i < records.len and records[i] == records[i]: $int64(records[i]) else: ""
     let chan = if i < channels.len and channels[i] == channels[i]: $int64(channels[i]) else: ""
-    result.add $(t + 1) & "," & rec & "," & chan & "," & $edit & "," & f
-    if extra: result.add ",,,,,,,"
-    if shifted: result.add ","
-    result.add "\n"
-  let base = rowsOf(l).len
+    result.add($(t + 1) & "," & rec & "," & chan & "," & $edit & "," & f & emptyFilterCells &
+      emptyMsCell & "\n")
+  let base = rows.len
   for j, e in l.filters:
     let i = base + j
     let rec = if i < records.len and records[i] == records[i]: $int64(records[i]) else: ""
@@ -765,17 +773,18 @@ proc editsCsv*(l: EditLists; records, channels: openArray[float64]; file: string
       formatFloat(e.filter.spec.f2, ffDecimal, 4) & "," &
       formatFloat(e.filter.spec.f3, ffDecimal, 4) & "," &
       formatFloat(e.filter.spec.f4, ffDecimal, 4) & "," &
-      csvCell(notchesText(e.filter.spec.notches))
-    if shifted: result.add ","
-    result.add "\n"
+      csvCell(notchesText(e.filter.spec.notches)) & emptyMsCell & "\n"
   let shiftBase = base + l.filters.len
   for j, e in l.shifts:
     let i = shiftBase + j
     let rec = if i < records.len and records[i] == records[i]: $int64(records[i]) else: ""
     let chan = if i < channels.len and channels[i] == channels[i]: $int64(channels[i]) else: ""
-    result.add $(e.trace + 1) & "," & rec & "," & chan & ",shifted," & f
-    if extra: result.add ",,,,,,,"
-    result.add "," & msText(e.ms) & "\n"
+    result.add($(e.trace + 1) & "," & rec & "," & chan & ",shifted," & f & emptyFilterCells & "," &
+      msText(e.ms) & "\n")
+  for e in l.auxMarks:
+    let edit = if e.marked: "auxMarked" else: "auxUnmarked"
+    let ms = if e.marked: formatFloat(e.ms, ffDefault, 17) else: ""
+    result.add($e.position & ",,," & edit & "," & f & emptyFilterCells & "," & ms & "\n")
 
 proc parseNotches(s: string; problems: var seq[string]; at: string): seq[NotchFilter] =
   if s.len == 0: return
@@ -797,7 +806,7 @@ proc parseNotches(s: string; problems: var seq[string]; at: string): seq[NotchFi
     else: problems.add at & ": \"" & part & "\" is not a notch"
 
 proc csvRows*(l: EditLists): seq[int] =
-  ## The traces of the rows `editsCsv` writes, in their order.
+  ## The rows `editsCsv` writes with trace headers to look up, in their order.
   for (t, _) in rowsOf(l): result.add t
   for e in l.filters: result.add e.trace
   for e in l.shifts: result.add e.trace
@@ -814,21 +823,23 @@ func csvTrace(t: string; v: var int): bool =
   false
 
 proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
-    outside: var int): EditLists =
+    outside: var int; target = ""): EditLists =
   ## The edits of a CSV table (`editsCsv`'s, or one made by hand or saved
   ## from a spreadsheet: a UTF-8 byte order mark, CRLF line ends, cells in
   ## quotes, `;` or tabs between them, title rows above the header and
   ## columns it does not know are all fine): a header line naming a `trace`
   ## column (the trace's number in the file, from 1, or "all") and an
   ## `edit` column (`killed` or `reversed`; "kill" and "reverse" too);
-  ## without an `edit` column every trace listed is killed. Lines it cannot
-  ## use are problems; traces from `upTo` on (past the file's last) are
-  ## left out and counted in `outside`.
+  ## without an `edit` column every trace listed is killed. `auxMarked`
+  ## and `auxUnmarked` name auxiliary positions from 1 instead. Lines it
+  ## cannot use are problems; traces from `upTo` on (past the file's last)
+  ## are left out and counted in `outside`. With a `target` file name,
+  ## a different name in the `file` column is reported in `problems`.
   var lines = text.splitLines
   if lines.len > 0 and lines[0].startsWith("\xEF\xBB\xBF"): lines[0] = lines[0][3 .. ^1]
   var traceCol, editCol, placeCol, bandCol, dcCol = -1
   var fCol: array[4, int] = [-1, -1, -1, -1]
-  var notchCol, msCol = -1
+  var notchCol, msCol, fileCol = -1
   var sep = ','
   var first = -1
   var looked = 0
@@ -839,10 +850,12 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
       for s in [',', ';', '\t']:
         if first < 0:
           let names = csvCells(lines[n], s)
+          var candidateFileCol = -1
           for i, c in names:
             case c.toLowerAscii
             of "trace", "traceno", "trace number": traceCol = i
             of "edit", "action": editCol = i
+            of "file": candidateFileCol = i
             of "place": placeCol = i
             of "band": bandCol = i
             of "dc": dcCol = i
@@ -853,35 +866,55 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
             of "notches": notchCol = i
             of "ms": msCol = i
             else: discard
-          if traceCol >= 0: (first, sep) = (n, s)
+          if traceCol >= 0: (first, sep, fileCol) = (n, s, candidateFileCol)
           else: editCol = -1
     inc n
   if traceCol < 0:
     problems.add name & ": no line at its start names a \"trace\" column"
     return
   var lists: array[TraceEdit, seq[int]]
+  var otherFile = ""
   for n in first + 1 ..< lines.len:
     let line = lines[n].strip
     if line.len > 0 and not line.startsWith('#'):
       let cells = csvCells(line, sep)
+      template cellAt(col: int): string =
+        if col >= 0 and col < cells.len: cells[col] else: ""
       let at = name & " line " & $(n + 1)
+      if target.len > 0 and otherFile.len == 0:
+        let file = cellAt(fileCol)
+        if file != target: otherFile = file
       var edit = teKilled
       var ok = true
+      let e = cellAt(editCol).toLowerAscii
       if editCol >= 0:
-        let e = if editCol < cells.len: cells[editCol].toLowerAscii else: ""
         case e
         of "killed", "kill", "k": edit = teKilled
         of "reversed", "reverse", "r", "polarity": edit = teReversed
         of "excluded", "exclude", "e": edit = teExcluded
         of "filtered", "filter": edit = teKilled # not used: a filter row, below
         of "shifted", "shift": edit = teKilled # not used: a shift row, below
+        of "auxmarked", "auxunmarked":
+          ok = false
+          let position = cellAt(traceCol)
+          let marked = e == "auxmarked"
+          let shift = cellAt(msCol)
+          var pos: int
+          var ms: float
+          if not (csvTrace(position, pos) and auxPositionStorable(pos)):
+            if problems.len < WordedProblems:
+              problems.add(at & ": \"" & position & "\" is not an auxiliary trace position")
+          elif marked and not (shift.len > 0 and shift.parseFloatGuarded(ms) == shift.len and
+              shiftStorable(ms)):
+            if problems.len < WordedProblems:
+              problems.add(at & ": \"" & shift & "\" is not a shift in milliseconds")
+          else:
+            result.auxMarks.add(AuxMarkEntry(position: pos, marked: marked, ms: ms))
         else:
           ok = false
           if problems.len < WordedProblems: problems.add at & ": \"" & e & "\" is not an edit"
-      let filterRow = editCol >= 0 and editCol < cells.len and
-        cells[editCol].toLowerAscii in ["filtered", "filter"]
-      let shiftRow = editCol >= 0 and editCol < cells.len and
-        cells[editCol].toLowerAscii in ["shifted", "shift"]
+      let filterRow = e in ["filtered", "filter"]
+      let shiftRow = e in ["shifted", "shift"]
       if shiftRow:
         ok = false
         let t = if traceCol < cells.len: cells[traceCol] else: ""
@@ -906,8 +939,6 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
         var v: int
         if csvTrace(t, v) and v - 1 < upTo:
           var f = OwnFilter()
-          template cellAt(col: int): string =
-            if col >= 0 and col < cells.len: cells[col] else: ""
           if not parseEnum(cellAt(placeCol), f.place) and cellAt(placeCol).len > 0:
             if problems.len < WordedProblems:
               problems.add at & ": \"" & cellAt(placeCol) & "\" is not after or instead"
@@ -942,6 +973,10 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
     result.filters.sort(proc (a, b: FilterEntry): int = cmp(a.trace, b.trace))
   if result.shifts.len > 1:
     result.shifts.sort(proc (a, b: ShiftEntry): int = cmp(a.trace, b.trace))
+  result.auxMarks.sortAuxMarks()
+  if otherFile.len > 0 and not result.isEmpty:
+    problems.insert(name & " was made on another file than " & target &
+      " (the CSV names " & otherFile & ").", 0)
 
 proc readEditsCsv*(text, name: string; problems: var seq[string]): EditLists =
   ## `readEditsCsv` with every trace kept.
@@ -950,10 +985,11 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]): EditLists =
 
 proc readEdits*(content, name: string; doc: openArray[NifNode]; docError: string;
     traces: int; problems: var seq[string]; identity: var FileIdentity; hasIdentity: var bool;
-    outside: var int): EditLists =
+    outside: var int; target = ""): EditLists =
   ## The edits in a file's list the user imports onto a file of `traces`
   ## traces: a NIF document (`.nif`: the store's form, with the identity of
-  ## the file it was made on) or a CSV table (any other name). The traces
+  ## the file it was made on) or a CSV table (any other name). The CSV's
+  ## `file` column is compared with `target` when supplied. The traces
   ## past the file's last are left out before any run is expanded, and
   ## counted in `outside`, so a list from elsewhere costs no more than the
   ## file's traces. Raises `ValueError` (a `NifError` for NIF) when it
@@ -966,7 +1002,7 @@ proc readEdits*(content, name: string; doc: openArray[NifNode]; docError: string
     hasIdentity = r.identity.size > 0 or r.identity.quick != 0
     result = r.edits
   else:
-    result = readEditsCsv(content, name, problems, traces, outside)
+    result = readEditsCsv(content, name, problems, traces, outside, target)
     if result.isEmpty and problems.len > 0:
       raise newException(ValueError, problems[0])
 

@@ -3114,7 +3114,7 @@ proc importEdits(state: var AppState; cmd: Command) =
         return
     let job = state.jobs.submit(JobSpec(title: "Import the edits in " &
       cmd.listPath.extractFilename, lane: jlInteractive, userWrite: true), importEditsWork(
-      cmd.listPath,
+      cmd.listPath, path.extractFilename,
       state.sessions[state.shownFile(k)].len, state.inbox.poster))
     state.editImports.add (job, path, cmd.origin, cmd.replaceEdits, "")
 

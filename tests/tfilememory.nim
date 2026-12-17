@@ -132,6 +132,42 @@ proc main*() =
       let fromNif = readEdits("", "x.nif", parseNif(memoryDocument(rec), "x.nif"), "", high(int),
         problems, fid, has, outside)
       doAssert fromNif == rec.edits and has and fid == id and outside == 0
+    block csvAuxPositions:
+      var problems: seq[string]
+      var outside = 0
+      let table = "trace,edit,ms\n5,auxUnmarked,\n3,auxMarked,0\n3,auxMarked,5\n" &
+        "1001,auxUnmarked,\n0,auxUnmarked,\nx,auxUnmarked,\n" &
+        "4,auxMarked,nan\n4,auxMarked,\n4,auxMarked,3x\n"
+      let got = readEditsCsv(table, "aux.csv", problems, 1, outside)
+      doAssert got.auxMarks == @[AuxMarkEntry(position: 3, marked: true), AuxMarkEntry(
+          position: 5)],
+        "invalid or duplicate auxiliary rows changed the marks"
+      doAssert outside == 0 and problems.len == 6, $problems
+      let csv = editsCsv(got, [], [], "shot.sgy")
+      doAssert csv.startsWith(CsvHeader & ",ms\n3,,,auxMarked,shot.sgy,") and
+        csv.endsWith("\n5,,,auxUnmarked,shot.sgy,\n"), "the aux-only CSV has the wrong cells: " & csv
+      problems.setLen(0)
+      doAssert readEditsCsv(csv, "aux.csv", problems) == got and problems.len == 0, $problems
+      for row in ["1001,auxUnmarked,\n", "2,auxMarked,\n"]:
+        problems.setLen(0)
+        let many = "trace,edit,ms\n" & row.repeat(WordedProblems + 1)
+        doAssert readEditsCsv(many, "aux.csv", problems).isEmpty
+        doAssert problems.len == WordedProblems, "too many auxiliary row warnings"
+    block csvFileColumn:
+      var problems: seq[string]
+      var outside = 0
+      let table = "file,Notes\ntrace,edit\n1,kill\n"
+      doAssert readEditsCsv(table, "list.csv", problems, 10, outside, "shot.sgy") ==
+        lists([0], [])
+      doAssert problems.len == 0, "the title row was treated as a file column"
+      let unused = "trace,edit,file\n12,kill,other.sgy\n"
+      doAssert readEditsCsv(unused, "list.csv", problems, 10, outside, "shot.sgy").isEmpty
+      doAssert problems.len == 0 and outside == 1, "an unused CSV warned about a different file"
+      let mixed = "file;edit;trace\nshot.sgy;kill;1\nfirst.sgy;kill;2\nlast.sgy;kill;3\n"
+      doAssert readEditsCsv(mixed, "list.csv", problems, 10, outside, "shot.sgy") ==
+        lists([0, 1, 2], [])
+      doAssert problems.len == 1 and "first.sgy" in problems[0],
+        "the warning did not name the first mismatched file: " & $problems
     block bounded:
       # a list from elsewhere naming far more traces than the file has: cut
       # at the file's last trace before anything is expanded (eight runs of

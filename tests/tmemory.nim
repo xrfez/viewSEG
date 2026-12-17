@@ -35,6 +35,7 @@
 ## job, "the listing waits for a drive that does not answer"; with the edits shown exported,
 ## "the export holds the agent's kill"; with the edits kept by path (`keyOf` the path itself),
 ## "the link does not share the edits".
+## With the CSV reader ignoring the file column, "the other CSV file was not named in a warning".
 
 import std/[atomics, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, jobs, processing, state]
@@ -244,10 +245,29 @@ proc main*() =
       doAssert text.startsWith(CsvHeader & "\nall,,,reversed,renamed.sgy\n" &
         "4,11,4,killed,renamed.sgy\n6,11,6,reversed,renamed.sgy\n"), text
       doAssert "(killed \"4\")" in readFile(nif) and "renamed.sgy" in readFile(nif)
+      let other = fx.dir / "other.csv"
+      writeFile(other, text.replace("renamed.sgy", "\"another, shot.sgy\""))
+      let otherNif = fx.dir / "other.nif"
+      var otherDoc = readFile(nif)
+      const quick = "(quick \""
+      let hashAt = otherDoc.find(quick)
+      doAssert hashAt >= 0, "the export did not have a quick hash"
+      let firstDigit = hashAt + quick.len
+      otherDoc[firstDigit] = if otherDoc[firstDigit] == '0': '1' else: '0'
+      writeFile(otherNif, otherDoc)
       st.apply Command(kind: ckClearEdits, panel: MainPanel)
-      for list in [csv, nif]:
+      for list in [csv, nif, other, otherNif]:
+        let warnings = st.said("was made on another file", sevWarning)
         st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: list)
         doAssert st.settle(st.editsOf(0).has(teKilled, 3)), "not imported: " & list
+        if list == other:
+          doAssert st.said("was made on another file", sevWarning) == warnings + 1 and
+            "another, shot.sgy" in st.lastWarning and "renamed.sgy" in st.lastWarning,
+            "the other CSV file was not named in a warning"
+        elif list == otherNif:
+          doAssert st.said("was made on another file", sevWarning) == warnings + 1
+        else:
+          doAssert st.said("was made on another file", sevWarning) == warnings
         doAssert st.editsOf(0).has(teReversed, 5) and st.editsOf(0).allReversed and
           st.panel(MainPanel).layers[0].reversed
         doAssert "3 edits imported from " & list.extractFilename in
@@ -261,6 +281,36 @@ proc main*() =
       doAssert st.editsOf(0).has(teKilled, 3)
       doAssert st.written
       doAssert editsAt(config, b).lists[teKilled] == @[3], dumpRows(config)
+      st.shutdown()
+    block exportAndImportWithoutRecords:
+      let locked = fx.dir / "config-locked"
+      createDir(locked)
+      writeFile(locked / RecordsFolder, "not a folder")
+      var st = start(locked)
+      doAssert st.settle(st.said("Edits are kept for this session only", sevWarning) == 1)
+      st.openFile(b)
+      doAssert st.recordState(b) == rsSession
+      st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[st.base + 15], on: true,
+        processing: Processing(band: pbLowCut, f1: 8, f2: 16), filterPlace: fpAfter)
+      st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[st.base + 16], on: true,
+        ms: 4.0)
+      st.apply Command(kind: ckFileAuxMark, auxFile: b, auxPosition: 1, auxMarked: amMarked,
+        auxShiftMs: -2.5)
+      let expected = st.editsOf(0).shown
+      doAssert expected.count == 3, $expected
+      let csv = fx.dir / "mixed.csv"
+      st.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: csv)
+      doAssert st.settle(fileExists(csv))
+      st.apply Command(kind: ckClearEdits, panel: MainPanel)
+      doAssert st.editsOf(0).isEmpty
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: csv)
+      doAssert st.settle(st.editsOf(0).shown == expected), $st.editsOf(0).shown
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      doAssert st.editsOf(0).isEmpty, "one undo did not remove the mixed CSV edits"
+      let nif = fx.dir / "other.nif"
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: nif)
+      doAssert st.settle(st.editsOf(0).has(teKilled, 3))
+      doAssert st.said("was made on another file", sevWarning) == 0
       st.shutdown()
     block driveDoesNotAnswer:
       var st = start(config)

@@ -195,12 +195,12 @@ proc exportEditsWork*(file: ptr SeismicFile; r: FileRecord; dest: string;
     to.post Msg(job: ctx.id, kind: mkEditsList, listText: move text, listDest: dest,
       listName: r.name)
 
-proc importEditsWork*(path: string; traces: int; to: Poster): JobWork {.jobMaker.} =
+proc importEditsWork*(path, target: string; traces: int; to: Poster): JobWork {.jobMaker.} =
   ## Posts `mkEditsRead`: the edits of the list at `path` (a NIF document
   ## when its name ends in `.nif`, else a CSV table: `readEdits`) on the
   ## first `traces` traces (`importOutside` counts those past them, left
-  ## out before any run is expanded), what in it could not be used, or why
-  ## none of it could.
+  ## out before any run is expanded), its problems (including a CSV file
+  ## name that differs from `target`), or why none of it could be used.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading the list"
     var msg = Msg(job: ctx.id, kind: mkEditsRead, importedList: path)
@@ -221,7 +221,7 @@ proc importEditsWork*(path: string; traces: int; to: Poster): JobWork {.jobMaker
         # cut at the file's last trace before a run is expanded: a list
         # from elsewhere may name billions
         msg.importedEdits = readEdits(text, name, doc, docError, traces, msg.importProblems,
-          msg.importIdentity, msg.importHasIdentity, msg.importOutside)
+          msg.importIdentity, msg.importHasIdentity, msg.importOutside, target)
     except ValueError as e: # a NifError too
       msg.importFailure = e.msg
     except IOError, OSError:

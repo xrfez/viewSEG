@@ -26,6 +26,8 @@
 ## Seen to fail: with the live panel's key omitting a trace's own filter,
 ## "the live panel did not re-ask"; with a filter step not releveled, "a
 ## trace filter did not relevel".
+## The CSV test fails with a short shift row, with auxiliary rows left out,
+## or with the reader ignoring those rows.
 ##
 ## Runs on samples/land/shots.sgy.
 
@@ -123,13 +125,31 @@ proc main*() =
     doAssert ahead.edits.filters.len == 1 and ahead.later.len >= 1, $ahead.later.len
     doAssert "futureNote" in memoryDocument(ahead)
     # CSV round trip
-    let csv = editsCsv(rec.edits, [1.0, 1.0], [3.0, 5.0], "shots.sgy")
+    rec.edits.allReversed = true
+    rec.edits.shifts = @[ShiftEntry(trace: 2, ms: -12.5)]
+    rec.edits.auxMarks = @[AuxMarkEntry(position: 1, marked: true, ms: 0.0),
+      AuxMarkEntry(position: 3, marked: true, ms: 1.2345678901234567), AuxMarkEntry(position: 5)]
+    let csv = editsCsv(rec.edits, [1.0, 1.0, 1.0], [3.0, 5.0, 3.0], "shots.sgy")
     problems.setLen 0
     let fromCsv = readEditsCsv(csv, "a.csv", problems)
+    let auxTable = "trace,edit,ms\n1,auxMarked,0\n3,auxMarked,1.2345678901234567\n5,auxUnmarked,\n"
+    var auxProblems: seq[string]
+    let fromAuxTable = readEditsCsv(auxTable, "aux.csv", auxProblems)
+    var failures: seq[string]
+    if fromCsv.shifts != rec.edits.shifts:
+      failures.add("the shift row has no value in the ms column")
+    if "auxMarked" notin csv or "auxUnmarked" notin csv:
+      failures.add("the CSV omits auxiliary marks")
+    if fromAuxTable.auxMarks != rec.edits.auxMarks:
+      failures.add("the reader ignored auxiliary rows")
+    doAssert failures.len == 0, failures.join("; ")
     doAssert problems.len == 0, $problems
-    doAssert fromCsv.filters.len == 1 and fromCsv.filters[0].filter.place == fpAfter
-    doAssert fromCsv.filters[0].filter.spec.band == pbBandPass
-    doAssert fromCsv.lists[teKilled] == @[2]
+    doAssert auxProblems.len == 0, $auxProblems
+    doAssert fromCsv == rec.edits, "the CSV round trip changed the edits"
+    let lines = csv.splitLines()
+    let columns = csvCells(lines[0], ',').len
+    for i in 1..<lines.high:
+      doAssert csvCells(lines[i], ',').len == columns, "a CSV row is short: " & lines[i]
     doAssert "1 filtered" in keptWords(rec.edits)
 
   doAssert fileExists(land), "samples/land/shots.sgy is not here"
