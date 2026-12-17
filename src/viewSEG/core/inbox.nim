@@ -373,7 +373,7 @@ type
     of mkProjectDbs:
       projectDbs*: ProjectDbsMail
     of mkDbTaken:
-      dbTaken*: DbMove
+      dbTaken*: DbMove ## The offered database's destination or the reason it could not be moved.
     of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone:
       recAnswer*: Answer
         ## carries its store and its request's id: a receiver drops one it no longer waits for

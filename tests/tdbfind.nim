@@ -31,6 +31,8 @@
 ## Without excluding the destination's key, an interrupted take offered its own database.
 ## With an unchecked directory walk, a file in place of the source directory was renamed.
 ## Without the list-edit refusal during the question, a kept trace rule was accepted and lost.
+## With the empty-store promise still in the refusal, Yes said it opened a new empty database
+## after opening the destination database that had acquired a survey.
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -269,6 +271,26 @@ proc main*() =
         moved.why
       doAssert fileExists(own) and fileExists(oldDb)
       removeDir(own.parentDir)
+
+    block recordsArrivedWhileAsking:
+      let current = fx.dir / "With its own records"
+      copyDir(renamed, current)
+      st = start(config)
+      st.openProject(current)
+      doAssert st.dbFind.asking
+      let own = dbOf(config, current)
+      createDir(own.parentDir)
+      copyFile(oldDb, own)
+      st.answer(yes = true)
+      doAssert st.recordsFile == own and st.project.surveyHeld and fileExists(oldDb),
+        "the project did not open its own populated database after refusal"
+      let refusal = "The records database kept for " & job & " could not be taken: " &
+        "this project folder's records database holds records now."
+      var message = ""
+      for entry in st.log:
+        if entry.text.startsWith(refusal): message = entry.text
+      doAssert message == refusal, "the refusal promised an empty database: " & message
+      st.shutdown()
 
     block renamedYes:
       st = start(config)

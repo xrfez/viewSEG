@@ -99,13 +99,13 @@ proc answer*(f: var DbFind; yes: bool; jobs: var Jobs; to: Poster; log: var Mess
 
 proc take*(f: var DbFind; log: var MessageLog; m: sink Msg): bool =
   ## The take's outcome, said in Messages. True when the project's records database opens
-  ## now: the one taken, or, when it could not be taken, a new empty one. One that is no
-  ## longer waited for is dropped.
+  ## now. After a refusal, the usual project database open determines which store is used.
+  ## An outcome that is no longer waited for is dropped.
   if m.job == NoJob or m.job != f.taking: return false
   let folder = f.found.offered.folder
   if m.dbTaken.why.len > 0:
     log.add(sevWarning, LogSource, "The records database kept for " & folder & " could not " &
-      "be taken: " & m.dbTaken.why & ". This project uses a new empty one; nothing was moved.")
+      "be taken: " & m.dbTaken.why & ".")
   else:
     log.add(sevInfo, LogSource, "This project uses the records database kept for " & folder &
       ": its folder was renamed to " & m.dbTaken.into & ".")

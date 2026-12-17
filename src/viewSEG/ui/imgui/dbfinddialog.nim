@@ -20,8 +20,8 @@ type
     dfNone, dfUse, dfNew
 
 const
-  DbFindUseWords* = "Use it here"
-  DbFindNewWords* = "New empty database"
+  DbFindUseWords = "Use it here"
+  DbFindNewWords = "New empty database"
   DbFindId = "Use this project's records database?###records.find"
 
 proc drawDbFind*(ui: var DbFindUi; st: AppState; marks: var Marks): DbFindAnswer =
