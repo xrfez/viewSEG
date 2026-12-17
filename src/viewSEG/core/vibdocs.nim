@@ -8,11 +8,24 @@
 ## `vibTip` from the window and the state, so the window and the read say the same words.
 
 import std/[math, strutils]
-import analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs, state, units, vibprofile
+import analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs, state, units
 
 const
   SignatureChannels* = "from the controller's channels (trace codes)"
     ## Said where a signature file's roles cannot be chosen: its channels are named by its codes.
+  ProjectRefTip* = "What the unit was meant to sweep: the phase, frequency and force are " &
+    "measured against the project's chosen reference. The recorded trace is then " &
+    "measured against it too (Ref (recorded))"
+    ## The Ref combo's project entry, as the window draws it.
+  FileRefTip* = "The record's trace with trace identification code 21 (vibrator reference): " &
+    "Ref, measured on its own, not against the project's reference"
+    ## The Ref combo's file entry, as the window draws it.
+  SignatureMassPolarity* = "A signature file's mass polarity stays as recorded: plot display " &
+    "sets it back"
+    ## Why a signature file's M polarity row is not available.
+  ControllerSetFinding* = "The controller's QC report follows set A (probable) and this " &
+    "window judges set B: choose set A in the settings wheel to compare like with like"
+    ## The finding when the controller's QC follows set A and the window judges set B.
 
 type
   VibOption* = enum  ## A control of a Vibrator analysis window, in draw order.
@@ -113,10 +126,17 @@ func vibTip*(st: AppState; w: AnalysisWindow; option: VibOption): string =
       ", the accelerometer set, the header's weights" else: "") & ", and " & ResetLabel
   else: result = VibWords[option].explain
 
+func chosenProjectName*(st: AppState): string
+func refShown*(projectName: string; projectReference: bool; reference, fileRefPlace: int;
+  fileNoun: string; names: openArray[string]): string
+proc vibFindingLines*(st: AppState; w: AnalysisWindow; planeAt: int;
+  weights: FleetWeights): seq[string]
+func settingsWheelTip*(base: string; findings: seq[string]): string
+
 func roleChange(w: AnalysisWindow; what: string): string =
   w.plotChange("plotParams (roles: {" & what & "})")
 
-func vibRow*(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
+proc vibRow*(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
   ## The control as drawn for Vibrator window `w`, with its value, availability and command.
   ## The roles of a signature file are named by its codes, so they are not available and
   ## say so. The ground force's rows of a window with no analysis (a `.vib` with no ground
@@ -141,6 +161,8 @@ func vibRow*(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
     result.change = w.plotChange("plotParams (details: true or false)")
   of voSettings:
     result.refused = "A button that opens the settings: each setting has its own row"
+    result.explain = settingsWheelTip(result.explain,
+      st.vibFindingLines(w, planeAt, st.vibWeightFindings()))
   of voFreeze: result = freezeRow(prefix, w)
   of voRef, voGroundForce, voMass, voBaseplate:
     let (place, field) = case option
@@ -149,11 +171,20 @@ func vibRow*(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
       of voMass: (roles.mass, "mass")
       else: (roles.baseplate, "baseplate")
     let names = st.vibTraceNames(w)
-    result.value = if place in 0 ..< names.len: names[place] else: "none"
+    if option == voRef:
+      let fileRefPlace = if planeAt >= 0: st.vibReferencePlace(planeAt) else: -1
+      result.value = refShown(st.chosenProjectName, w.params.projectReference, place,
+        fileRefPlace, st.vibRefNoun(w), names)
+      result.explain = result.explain & "\n" & ProjectRefTip & "\n" & FileRefTip
+    else:
+      result.value = if place in 0 ..< names.len: names[place] else: "none"
     if signature:
       result.available = false
       result.whyNot = SignatureChannels
       result.refused = "The channels of a signature file are named by its codes"
+    elif option == voRef:
+      result.change = w.roleChange("reference: a place in the window's traces, 0 the first, " &
+        "-1 none; projectReference: true or false")
     else:
       result.change = w.roleChange(field & ": a place in the window's traces, 0 the first, " &
         "-1 none")
@@ -173,9 +204,15 @@ func vibRow*(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
     let (now, field) = if option == voGfPolarity: (roles.groundForcePolarity,
       "groundForcePolarity") else: (roles.massPolarity, "massPolarity")
     result.value = $now
-    result.change = w.roleChange(field & ": \"as recorded\", \"reversed\" or \"automatic\"" &
-      (if signature and option == voGfPolarity: " (\"automatic\" is refused for a " &
-        "signature file)" else: ""))
+    if signature and option == voMPolarity:
+      result.available = false
+      result.whyNot = SignatureMassPolarity
+      result.refused = "No command keeps a reversed mass polarity on a signature file: " &
+        "plot display sets massPolarity back to \"as recorded\""
+    elif signature and option == voGfPolarity:
+      result.change = w.roleChange("groundForcePolarity: \"as recorded\" or \"reversed\"")
+    else:
+      result.change = w.roleChange(field & ": \"as recorded\", \"reversed\" or \"automatic\"")
   if option in {voGroundForce, voGfPolarity} and w.result.problem.len > 0:
     # (no ground force to judge: the analysis says why, as it holds it)
     result.available = false
@@ -234,8 +271,10 @@ const
     vsTargetForce: OptionDoc(id: "target", label: "Target force (%)", unit: "%"),
     vsJudgeSet: OptionDoc(id: "set", label: "Judge set",
       explain: "Which of the two accelerometer sets the window judges: M, B and the ground " &
-        "force computed from them. Set B is the default. This choice is this window's only: " &
-        "it is not remembered for the next file"),
+        "force computed from them. Set B is the default. A writable project stores this " &
+        "choice on the vibrator QC profile, and the next .vib opens with it. With no " &
+        "project it is not stored. A change held for this run only is not stored; below " &
+        "that it is not taken"),
     vsJudgeSetB: OptionDoc(id: "set.b", label: "B",
       explain: "B: the set the .dat file records (the default)"),
     vsJudgeSetA: OptionDoc(id: "set.a", label: "A",
@@ -285,6 +324,84 @@ func judgedWeighted*(w: AnalysisWindow): bool =
 func judgedForceAxis*(w: AnalysisWindow): string =
   ## The axis label of the force judged: the unit of its 100 % box.
   if w.result.judgedAxis.len > 0: w.result.judgedAxis else: forceAxisLabel(w.result.plots)
+
+func chosenProjectName*(st: AppState): string =
+  ## The name of the project's chosen reference, or "" when none is loaded or it is missing.
+  if not st.referencesLoaded: return ""
+  let found = st.references.findId(st.chosenReference)
+  if found >= 0 and not st.references.entries[found].missing:
+    st.references.entries[found].name
+  else: ""
+
+func projectRefLabel*(name: string): string =
+  ## The Ref combo's project entry. "" when no reference is chosen.
+  if name.len == 0: "" else: ProjectReferencePrefix & name
+
+func fileRefLabel*(noun: string): string =
+  ## The Ref combo's file entry: this record's reference trace.
+  fileReferenceName(noun)
+
+func refShown*(projectName: string; projectReference: bool; reference, fileRefPlace: int;
+    fileNoun: string; names: openArray[string]): string =
+  ## The label the Ref combo shows: the project's reference, this record's, a trace, or none.
+  let projectOn = projectName.len > 0 and projectReference
+  if projectName.len > 0 and projectOn: projectRefLabel(projectName)
+  elif fileRefPlace >= 0 and reference == fileRefPlace: fileRefLabel(fileNoun)
+  elif reference in 0 ..< names.len: names[reference]
+  else: "none"
+
+func shownHundredValue*(p: AnalysisParams; weighted, signature: bool; hundredProblem: string;
+    appliedPct: float64): float64 =
+  ## The 100 % force the box shows, before the display unit's scale. A signature file shows
+  ## the applied value, or nothing when it was typed in another unit. NaN when the box is blank.
+  if weighted: p.forceHundredWeighted
+  elif signature and not weighted and p.forceHundredPct > 0:
+    if hundredProblem.len > 0: NaN else: appliedPct
+  else: p.forceHundredPct
+
+func weightsFindingLine*(found: FleetWeights): string =
+  ## The weights finding in one line, for under the verdict ("" for none).
+  if not found.flagged: return ""
+  var who: seq[string] = @[]
+  for v in found.vibrators:
+    if v.differs or v.sensDiffers or v.unlike or v.sensUnlike: who.add "vibrator " & $v.vibrator
+  let sets = setsWords(found)
+  "Weights from the header differ across this folder" &
+    (if who.len > 0: ": " & who.join(", ") elif sets.len > 0: ": " & sets[0] else: "") &
+    " (listed in the settings wheel)"
+
+proc vibFindingLines*(st: AppState; w: AnalysisWindow; planeAt: int;
+    weights: FleetWeights): seq[string] =
+  ## What the settings wheel's groups hold that is a finding, one line each.
+  let kind = st.vibSignature(planeAt)
+  if kind == sgVib:
+    let line = weightsFindingLine(weights)
+    if line.len > 0: result.add line
+  if w.result.hundredProblem.len > 0: result.add w.result.hundredProblem
+  if w.result.band.warning.len > 0: result.add w.result.band.warning
+  if kind == sgVib and w.params.accelSet == asB and "follows set A" in w.result.controllerNote:
+    result.add ControllerSetFinding
+
+func settingsWheelTip*(base: string; findings: seq[string]): string =
+  ## The settings wheel's tooltip: its words, then the findings it holds.
+  base & (if findings.len > 0: "\nFindings kept here:\n" & findings.join("\n").broken else: "")
+
+func vibratorResetWords*(p: AnalysisParams; signature: bool): string =
+  ## The built-in values Reset options puts back for this window, including the reference
+  ## and the 100 % force unit. A signature file clears the drive level and the typed force.
+  let b = builtin(avVibrator, p, signature)
+  func num(x: float64): string = (if x.isNaN: "null" else: boxNumber(x))
+  "harmonics " & $b.harmonics & ", phaseShow \"" & $b.phaseShow & "\", details " & $b.details &
+    ", projectReference " & $b.projectReference & ", reactionMassKg " & num(b.reactionMassKg) &
+    ", baseplateMassKg " & num(b.baseplateMassKg) & ", qcWindowMs " & num(b.qcWindowMs) &
+    ", targetPct " & num(b.targetPct) & ", forceHundredPct " & num(b.forceHundredPct) &
+    ", forceHundredUnit \"" & b.forceHundredUnit & "\", forceHundredWeighted " &
+    num(b.forceHundredWeighted) & ", qc {avgPhaseDeg " & num(b.qc.avgPhaseDeg) &
+    ", peakPhaseDeg " & num(b.qc.peakPhaseDeg) & ", avgDistortionPct " &
+    num(b.qc.avgDistortionPct) & ", peakDistortionPct " & num(b.qc.peakDistortionPct) &
+    ", avgForcePct " & num(b.qc.avgForcePct) & ", peakForcePct " & num(b.qc.peakForcePct) &
+    ", sweepMatchPct " & num(b.qc.sweepMatchPct) & ", sweepDelaySamples " &
+    num(b.qc.sweepDelaySamples) & "}; the typed top frequencies are cleared"
 
 func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): string =
   ## The tooltip of `setting` in window `w`: the table's words, with what names the file, the
@@ -383,7 +500,10 @@ func vibSettingRow*(st: AppState; w: AnalysisWindow; setting: VibSetting): Optio
       result.available = false
       result.whyNot = massesNote(forceNote)
   of vsHundredForce:
-    result.value = number(if w.judgedWeighted: p.forceHundredWeighted else: p.forceHundredPct)
+    let shown = shownHundredValue(p, w.judgedWeighted, forceNote.len > 0,
+      w.result.hundredProblem, w.result.qc.hundredPct)
+    let scaled = showScaled(shown, forceLimitOf(w.judgedForceAxis, units).divisor)
+    result.value = sensible(scaled)
     result.unit = forceLimitOf(w.judgedForceAxis, units).unit
     result.change = w.plotChange(if w.judgedWeighted: "plotParams (forceHundredWeighted: " &
       ForceHundredRange.words & ", or null)" else: "plotParams (forceHundredPct: " &
@@ -394,8 +514,15 @@ func vibSettingRow*(st: AppState; w: AnalysisWindow; setting: VibSetting): Optio
       result.whyNot = "This sweep's value is " & (if w.hundredFromSweep.isNaN: "not a number"
         else: sensible(w.hundredFromSweep)) & ", which the setting does not take (" &
         ForceHundredRange.words & ")"
-    result.refused = "No command works the value out from the sweep: give " &
-      "`forceHundredPct` the sweep's average force divided by the target's share"
+    if w.judgedWeighted:
+      result.refused = "No command works the value out from the sweep: give " &
+        "`forceHundredWeighted` the sweep's average force divided by the target's share"
+    else:
+      let unit = unitOfLabel(w.judgedForceAxis)
+      result.refused = "No command works the value out from the sweep: give " &
+        "`forceHundredPct` the sweep's average force divided by the target's share and " &
+        "`forceHundredUnit` the recorded signal's unit" &
+        (if unit.len > 0: " (\"" & unit & "\")" else: "")
   of vsTargetForce:
     result.value = number(p.targetPct)
     result.change = w.plotChange("plotParams (targetPct: " & TargetPctRange.words & ")")
@@ -407,7 +534,11 @@ func vibSettingRow*(st: AppState; w: AnalysisWindow; setting: VibSetting): Optio
     result.value = if (p.accelSet == asB) == (setting == vsJudgeSetB): "on" else: "off"
     result.change = w.plotChange("plotParams (accelSet: \"" & result.label & "\")")
   of vsReset:
+    let tip = result.explain
     result = resetRow(prefix, avVibrator)
+    result.explain = tip
+    result.refused = "No reset command. Use `plot display` to set the `plotParams` fields " &
+      "to the built-in values: " & vibratorResetWords(p, forceNote.len > 0)
   of vsAvgPhase: limit("avgPhaseDeg", "degrees", p.qc.avgPhaseDeg)
   of vsPeakPhase: limit("peakPhaseDeg", "degrees", p.qc.peakPhaseDeg)
   of vsAvgDistortion: limit("avgDistortionPct", "%", p.qc.avgDistortionPct)
@@ -433,7 +564,7 @@ func vibSettingRow*(st: AppState; w: AnalysisWindow; setting: VibSetting): Optio
       result.available = false
       result.whyNot = "Only a .vib has two accelerometer sets"
 
-func vibratorDocs*(st: AppState): seq[OptionDoc] =
+proc vibratorDocs*(st: AppState): seq[OptionDoc] =
   ## The controls of each open Vibrator window, in window order.
   for w in st.plots:
     if w.view == avVibrator:

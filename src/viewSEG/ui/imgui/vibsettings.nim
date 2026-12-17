@@ -74,31 +74,12 @@ proc cachedWeightFindings(ui: var VibSettingsUi; st: AppState): FleetWeights =
     ui.weights = (list.revision, list.pairs.len, list.entries.len, st.vibWeightFindings())
   ui.weights.found
 
-func weightsFinding(found: FleetWeights): string =
-  ## The weights finding in one line, for under the verdict ("" for none).
-  if not found.flagged: return
-  var who: seq[string] = @[]
-  for v in found.vibrators:
-    if v.differs or v.sensDiffers or v.unlike or v.sensUnlike: who.add "vibrator " & $v.vibrator
-  let sets = setsWords(found)
-  result = "Weights from the header differ across this folder" &
-    (if who.len > 0: ": " & who.join(", ") elif sets.len > 0: ": " & sets[0] else: "") &
-    " (listed in the settings wheel)"
-
 proc vibFindings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; planeAt: int): seq[string] =
   ## What the settings wheel's groups hold that is a finding, one line each: the weights of the
   ## folder differ, a typed 100 % force not applied, the top frequency's warning, the
   ## controller's QC following set A while B is judged. They are told under the verdict, so
-  ## that none is hidden behind the wheel.
-  let kind = st.vibSignature(planeAt)
-  if kind == sgVib:
-    let line = weightsFinding(ui.cachedWeightFindings(st))
-    if line.len > 0: result.add line
-  if w.result.hundredProblem.len > 0: result.add w.result.hundredProblem
-  if w.result.band.warning.len > 0: result.add w.result.band.warning
-  if kind == sgVib and w.params.accelSet == asB and "follows set A" in w.result.controllerNote:
-    result.add "The controller's QC report follows set A (probable) and this window judges " &
-      "set B: choose set A in the settings wheel to compare like with like"
+  ## that none is hidden behind the wheel. The same lines are the settings row's tooltip.
+  st.vibFindingLines(w, planeAt, ui.cachedWeightFindings(st))
 
 proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: string;
     planeAt: int; forceNote: string; at: ImVec2_c; t: Theme; marks: var Marks;
@@ -114,13 +95,9 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     2 * igGetStyle().FramePadding.x)
   # The project's chosen reference, offered first in the Ref role's list: what the unit
   # was meant to sweep, against the recorded trace of what it says it swept.
-  var projectName = ""
-  if st.referencesLoaded:
-    let found = st.references.findId(st.chosenReference)
-    if found >= 0 and not st.references.entries[found].missing:
-      projectName = st.references.entries[found].name
-  let projectLabel = ProjectReferencePrefix & projectName
-  let ownLabel = fileReferenceName(st.vibRefNoun(w))
+  let projectName = st.chosenProjectName
+  let projectLabel = projectRefLabel(projectName)
+  let ownLabel = fileRefLabel(st.vibRefNoun(w))
   let projectOn = projectName.len > 0 and p.projectReference
   let refCombo = if projectName.len > 0:
                    max(combo, round(igCalcTextSize(projectLabel.cstring, nil, false, -1).x +
@@ -161,8 +138,8 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
       igSetNextItemWidth(if project: refCombo else: combo)
       let now = p.roles.field
       let fileRef = role == "Ref" and fileRefPlace >= 0
-      let shown = if project and projectOn: projectLabel
-                  elif fileRef and now == fileRefPlace: ownLabel
+      let shown = if role == "Ref": refShown(projectName, p.projectReference, now,
+                    fileRefPlace, st.vibRefNoun(w), names)
                   elif now in 0 ..< names.len: names[now]
                   else: "none"
       if igBeginCombo(("##" & role).cstring, shown.cstring, 0):
@@ -171,17 +148,14 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
               not projectOn:
             (p.projectReference, changed) = (true, true)
           marks.mark(name & ".role Ref project")
-          tip("What the unit was meant to sweep: the phase, frequency and force are " &
-            "measured against the project's chosen reference. The recorded trace is then " &
-            "measured against it too (Ref (recorded))")
+          tip(ProjectRefTip)
         if fileRef:
           let on = now == fileRefPlace and not projectOn
           if igSelectable_Bool(ownLabel.cstring, on, 0, ImVec2_c(x: 0, y: 0)) and not on:
             (p.roles.field, changed) = (fileRefPlace, true)
             if project: p.projectReference = false
           marks.mark(name & ".role Ref file")
-          tip("The record's trace with trace identification code 21 (vibrator reference): " &
-            "Ref, measured on its own, not against the project's reference")
+          tip(FileRefTip)
         if igSelectable_Bool("none", now < 0 and not projectOn, 0,
             ImVec2_c(x: 0, y: 0)) and (now >= 0 or projectOn):
           (p.roles.field, changed) = (-1, true)
@@ -409,10 +383,8 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   # (a signature file's typed 100 % force is shown as it is applied: in the unit now on the
   # axis, or not at all when it was typed in another unit and cannot be converted)
   let sigWin = forceNote.len > 0 and not weighted
-  let shownHundred = if weighted: p.forceHundredWeighted
-    elif sigWin and p.forceHundredPct > 0:
-      (if w.result.hundredProblem.len > 0: NaN else: w.result.qc.hundredPct)
-    else: p.forceHundredPct
+  let shownHundred = shownHundredValue(p, weighted, forceNote.len > 0, w.result.hundredProblem,
+    w.result.qc.hundredPct)
   let hundred = showScaled(shownHundred, forceShown.divisor)
   if limitBox("##hundred." & (if weighted: "m." else: "g.") & forceShown.unit, hundred, box,
       typed):
@@ -528,7 +500,7 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
 
 proc drawAccelGroup(name: string; t: Theme; marks: var Marks; p: var AnalysisParams;
     changed: var bool) =
-  ## A `.vib`'s accelerometer set: the window's own choice, not remembered for the next file.
+  ## A `.vib`'s accelerometer set. A writable project stores the choice for the next file.
   group("Accelerometer set", name, marks)
   igAlignTextToFramePadding()
   igTextUnformatted(vibSettingWords(vsJudgeSet).label.cstring, nil)
@@ -679,8 +651,7 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
   let wheelX = strip.rowRight - size
   igSetCursorScreenPos(ImVec2_c(x: wheelX, y: strip.top))
   let wheelAt = ImVec2_c(x: wheelX + size, y: strip.top + size)
-  let wheelTip = st.vibTip(w, voSettings) & (if findings.len > 0: "\nFindings kept here:\n" &
-    findings.join("\n").broken else: "")
+  let wheelTip = settingsWheelTip(st.vibTip(w, voSettings), findings)
   if iconButton(IconSettings, vibWords(voSettings).label, "", size, t, marks,
       selected = igIsPopupOpen_Str("##wheel", 0), tipText = wheelTip,
       markName = name & ".wheel", badge = findings.len > 0):

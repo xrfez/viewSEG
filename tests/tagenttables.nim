@@ -135,6 +135,15 @@
 ## Removing the `problem` check on the ground force's rows leaves them available.
 ## Removing the `problem` check on the 100 % force, Set from this sweep and target rows
 ## leaves them available.
+## With the 100 % force row showing the stored newtons, "1000 lbf was 4448.22162".
+## With the unapplied force still reported, "the blank 100 % box was not blank".
+## With the Ref row naming the trace, "Plan 1 was not the shown reference".
+## With signature M polarity still offered, "signature mass polarity was offered".
+## With Set from this sweep naming forceHundredPct while judging the made force,
+## "the made force was given forceHundredPct".
+## With Reset still saying targetPct 100 on a signature file, "a signature reset kept a target".
+## With Judge set still saying it is not remembered, "Judge set said it is not remembered".
+## With the settings row omitting the wheel's findings, "the settings row omitted the finding".
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils]
@@ -144,7 +153,7 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   pickstrip, session, state,
   viewport]
 import viewSEG/core/[foldjobs, mapdocs, optiondocs, phasepicture, phaseshow, plotdocs,
-  references, seismicdocs, spectrumdocs]
+  references, seismicdocs, spectrumdocs, units, vibdocs]
 from viewSEG/core/analysis import PhaseAgainst
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
@@ -1179,6 +1188,137 @@ proc main*() =
         elif id.endsWith(".set") or id.endsWith(".set.b") or id.endsWith(".set.a"):
           doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
       doAssert seen.len == 35, $seen.len
+
+  block vibratorRowMatchesWindow:
+    ## The row says what the window shows or does: the 100 % force in the display unit
+    ## (blank when the box is), the Ref combo's project label, a signature file's polarity,
+    ## Set from this sweep's field, Reset's built-in words, Judge set's persistence and the
+    ## settings row's tooltip with a finding.
+    ## Seen to fail: with the row showing the stored newtons, "1000 lbf was 4448.22162";
+    ## with the unapplied force still reported, "the blank 100 % box was not blank"; with
+    ## the Ref row naming the trace, "Plan 1 was not the shown reference"; with signature
+    ## M polarity still offered, "signature mass polarity was offered"; with Set from this
+    ## sweep naming forceHundredPct while judging the made force, "the made force was given
+    ## forceHundredPct"; with Reset still saying targetPct 100 on a signature file, "a
+    ## signature reset kept a target"; with Judge set still saying it is not remembered,
+    ## "Judge set said it is not remembered"; with the settings row omitting the wheel's
+    ## findings, "the settings row omitted the finding".
+    proc row(st: AppState; suffix: string): JsonNode =
+      let id = st.plots[0].id
+      let rows = st.stateReport(Frontend(), """{"parts":["vibratorOptions"]}""").body[
+        "vibratorOptions"]["options"]
+      for one in rows:
+        if one["id"].getStr == "vibrator." & $id & "." & suffix: return one
+      doAssert false, "no row " & suffix
+    proc openVib(st: var AppState; path: string) =
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let base = st.sessions[0].base
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+        plotTraces: @[base, base + 1, base + 2, base + 3])
+      doAssert st.settle(st.plots.len == 1 and not st.plots[0].waiting), "no answer"
+    block projectReferenceShown:
+      withFixtures fx:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.readyArchive(fx.dir / "refs")
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.vibFourSegy())
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        discard st.chooseStored(fx.dir / "refs", st.sessions[0].base, "Plan 1")
+        let base = st.sessions[0].base
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotTraces: @[base, base + 1, base + 2, base + 3])
+        doAssert st.settle(st.plots.len == 1 and not st.plots[0].waiting), "no answer"
+        let refRow = st.row("role.ref")
+        doAssert refRow["value"].getStr == "Project's reference: Plan 1",
+          "Plan 1 was not the shown reference: " & refRow["value"].getStr
+        doAssert "projectReference" in refRow["change"].getStr, refRow["change"].getStr
+        doAssert ProjectRefTip in refRow["explain"].getStr and
+          FileRefTip in refRow["explain"].getStr
+        var weighted = st.plots[0].params
+        weighted.roles.judge = joWeighted
+        (weighted.reactionMassKg, weighted.baseplateMassKg) = (1800.0, 900.0)
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: weighted)
+        doAssert st.settle(not st.plots[0].waiting and
+          st.plots[0].result.judged == "GF (M, B)")
+        doAssert st.plots[0].judgedWeighted, "the made force was not judged apart"
+        let made = st.row("hundred.set")
+        doAssert "forceHundredWeighted" in made["refused"].getStr and
+          "forceHundredPct" notin made["refused"].getStr,
+          "the made force was given forceHundredPct: " & made["refused"].getStr
+        var recorded = st.plots[0].params
+        recorded.roles.judge = joRecorded
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: recorded)
+        doAssert st.settle(not st.plots[0].waiting and not st.plots[0].judgedWeighted)
+        let sweep = st.row("hundred.set")
+        doAssert "forceHundredPct" in sweep["refused"].getStr and
+          "forceHundredUnit" in sweep["refused"].getStr, sweep["refused"].getStr
+        var offPlan = st.plots[0].params
+        offPlan.projectReference = false
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: offPlan)
+        doAssert st.settle(not st.plots[0].waiting)
+        doAssert "projectReference true" in st.row("reset")["refused"].getStr,
+          st.row("reset")["refused"].getStr
+    block signatureHundredAndPolarity:
+      withFixtures fx:
+        var st = initAppState()
+        defer: st.shutdown()
+        var settings = st.settings
+        settings.units = usImperial
+        settings.forceScale = ForceScale(datCountsPerLbf: 8.0, vibAccMvPerCount: 12.5)
+        st.apply Command(kind: ckSettings, settings: settings)
+        st.openVib(vibFile(fx.dir, "cal.vib"))
+        var p = st.plots[0].params
+        (p.forceHundredPct, p.forceHundredUnit) = (1000.0 * NPerLbf, "N")
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
+        doAssert st.settle(not st.plots[0].waiting and st.plots[0].result.problem.len == 0),
+          st.plots[0].result.problem
+        doAssert st.plots[0].result.judgedAxis.endsWith("(N)"), st.plots[0].result.judgedAxis
+        doAssert st.plots[0].result.hundredProblem.len == 0, st.plots[0].result.hundredProblem
+        let w = st.plots[0]
+        let shown = shownHundredValue(w.params, w.judgedWeighted, true,
+          w.result.hundredProblem, w.result.qc.hundredPct)
+        let expect = sensible(showScaled(shown,
+          forceLimitOf(w.judgedForceAxis, usImperial).divisor))
+        let hundred = st.row("hundred")
+        doAssert hundred["value"].getStr == "1000" and hundred["unit"].getStr == "lbf" and
+          hundred["value"].getStr == expect, "1000 lbf was " & hundred["value"].getStr &
+          " " & hundred["unit"].getStr & " (box " & expect & ")"
+        var bad = st.plots[0].params
+        (bad.forceHundredPct, bad.forceHundredUnit) = (1000.0 * NPerLbf, "counts")
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: bad)
+        doAssert st.settle(not st.plots[0].waiting and
+          st.plots[0].result.hundredProblem.len > 0), "the mismatched unit was applied"
+        let blank = st.row("hundred")
+        doAssert blank["value"].getStr == "", "the blank 100 % box was not blank: " &
+          blank["value"].getStr
+        let mass = st.row("polarity.m")
+        doAssert not mass["available"].getBool and
+          SignatureMassPolarity in mass["whyNot"].getStr and
+          "as recorded" in mass["refused"].getStr,
+          "signature mass polarity was offered: " & $mass
+        let gf = st.row("polarity.gf")
+        doAssert "automatic" notin gf["change"].getStr and
+          "as recorded" in gf["change"].getStr and "reversed" in gf["change"].getStr,
+          gf["change"].getStr
+        let reset = st.row("reset")
+        doAssert "targetPct null" in reset["refused"].getStr and
+          "forceHundredUnit \"\"" in reset["refused"].getStr and
+          "projectReference true" in reset["refused"].getStr and
+          "harmonics 5" in reset["refused"].getStr,
+          "a signature reset kept a target: " & reset["refused"].getStr
+        let judge = st.row("set")
+        doAssert "not remembered" notin judge["explain"].getStr and
+          "stores" in judge["explain"].getStr, "Judge set said it is not remembered: " &
+          judge["explain"].getStr
+        let findings = st.vibFindingLines(st.plots[0], st.findPlot(st.plots[0].id),
+          st.vibWeightFindings())
+        doAssert findings.len > 0 and findings[0] == st.plots[0].result.hundredProblem
+        let settingsRow = st.row("settings")
+        let tip = settingsWheelTip(st.vibTip(st.plots[0], voSettings), findings)
+        doAssert settingsRow["explain"].getStr == tip and
+          st.plots[0].result.hundredProblem in settingsRow["explain"].getStr,
+          "the settings row omitted the finding"
 
   block spectrumOptionsNamed:
     var st = initAppState()
