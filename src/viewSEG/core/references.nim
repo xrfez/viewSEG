@@ -88,7 +88,7 @@ proc nameProblem*(index: ReferenceIndex; name: string): string =
   let n = name.strip
   if n.len == 0: "a reference needs a name"
   elif n.len > MaxReferenceName: "a reference's name is at most " & $MaxReferenceName &
-    " characters"
+    " bytes"
   elif index.findName(n) >= 0: "a reference named \"" & n & "\" is already in the archive"
   else: ""
 

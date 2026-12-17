@@ -20,7 +20,8 @@
 ## index left as `index.nif.damaged` and the new SEG-Y, "a failed index write was not
 ## undone"; with that undo's failure not named, "what is left was not named". With a
 ## failed set-aside whose SEG-Y removal also failed, and the message not naming that
-## file, "the SEG-Y left behind was not named".
+## file, "the SEG-Y left behind was not named". With the refusal of a long name saying
+## characters where the limit counts UTF-8 bytes, "name_limit_counts_bytes" failed.
 
 import std/[algorithm, math, os, strutils]
 import parseSEG
@@ -565,6 +566,14 @@ proc main*() =
       doAssert readFile(indexPath(folder)) == oldIndex, kind & " index was changed"
       doAssert not fileExists(indexPath(folder) & ".damaged"), kind & " index was moved aside"
     removeTemp(dir)
+
+  block name_limit_counts_bytes:
+    # the limit is in UTF-8 bytes: 60 Cyrillic letters are 120 bytes and fit, 121 ASCII
+    # letters do not, and the refusal says bytes
+    let index = ReferenceIndex()
+    doAssert nameProblem(index, "я".repeat(60)) == "", "60 Cyrillic letters are 120 bytes"
+    let why = nameProblem(index, "a".repeat(121))
+    doAssert "at most 120 bytes" in why, why
 
   echo "treferences: ok"
 
