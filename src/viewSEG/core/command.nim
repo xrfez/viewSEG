@@ -266,7 +266,9 @@ type
       ## Ask again after the import finishes.
       ## The original files are kept as they are.
     ckUpdateSurvey = "update survey"
-      ## copy the project's survey files again from the originals that changed, and read them
+      ## merge the changed originals into the survey held here
+    ckImportAgain = "import survey again"
+      ## merge the listed originals when the project has no survey on this computer
     ckReopen = "reopen"
       ## open a file again with other options (its standard, its headers all checked,
       ## two's-complement mantissas, mapped or not), in the panels that show it
@@ -733,8 +735,8 @@ type
     of ckProjectCrs:
       crsCode*: string
         ## ckProjectCrs: the system's code ("EPSG:2278"); "" takes the project's system away
-    of ckCloseProject, ckUpdateSurvey, ckClearSurvey, ckClearShotLog, ckListReferences,
-        ckReloadVendors, ckBackupDatabase, ckRunMissing, ckRunQuality:
+    of ckCloseProject, ckUpdateSurvey, ckImportAgain, ckClearSurvey, ckClearShotLog,
+        ckListReferences, ckReloadVendors, ckBackupDatabase, ckRunMissing, ckRunQuality:
       discard
     of ckImportDatabase:
       confirmed*: bool

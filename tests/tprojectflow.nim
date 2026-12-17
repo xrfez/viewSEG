@@ -1,3 +1,4 @@
+## Without Import again in the survey check it gave no reason to wait.
 ## During the database check, Load survey, Open, Browse and a drop give its reason.
 ## Seen to fail when admission used a busy flag or checked again after identification
 ## without the captured reason: Open lost the check warning. A drop loses the same
@@ -642,7 +643,7 @@ proc checkSurveyRefusal(fx: Fixtures) =
   defer: st.shutdown()
   const words = "The project's survey is being checked: try again in a moment"
   let pending = RequestId(1_000_001)
-  for cmd in [Command(kind: ckLoadSurvey, paths: @[survey.r]),
+  for cmd in [Command(kind: ckImportAgain), Command(kind: ckLoadSurvey, paths: @[survey.r]),
       Command(kind: ckOpen, paths: @[survey.r]),
       Command(kind: ckBrowse, paths: @[survey.r]),
       Command(kind: ckBrowse, paths: @[survey.r], projectDrop: true)]:

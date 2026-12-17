@@ -959,7 +959,8 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       "original": c.original.absolute, "path": c.original.path, "state": SurveyNotImported}
   result = %*{"open": true, "path": p.dir, "name": p.doc.name,
     "version": p.doc.version, "dataFolders": folders,
-    "survey": {"files": files, "unheld": unheld, "state": $p.survey, "note": p.surveyNote,
+    "survey": {"files": files, "unheld": unheld, "state": $p.survey,
+      "notice": state.surveyNotice, "note": p.surveyNote,
       "updateOffered": p.offer, "options": toJson(p.doc.options), "units": toJson(p.doc.units),
       "sources": p.doc.store.sources, "receivers": p.doc.store.receivers,
       "relations": p.doc.store.relations, "receiverRelations": p.doc.store.receiverRelations,

@@ -128,6 +128,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckProjectCrs: nKeep,
     ckClearSurvey: nChange,
     ckUpdateSurvey: nKeep,
+    ckImportAgain: nKeep,
     ckReopen: nChange,
     ckVendorMap: nChange,
     ckReloadVendors: nChange,
@@ -191,7 +192,7 @@ const NeedOf*: array[CommandKind, Need] = [
   ## purpose of the command. A read, however large, is not a write.
   ## `ckClearSurvey`'s floor is the change. Whether the project keeps the survey
   ## is not in the command: `clearSurveyRefusal` answers, and the door uses that.
-  ## `ckUpdateSurvey`, `ckImportShotLog` and the stored-reference kinds are
+  ## `ckUpdateSurvey`, `ckImportAgain`, `ckImportShotLog` and the stored-reference kinds are
   ## keep: what the project stores. With no project the door raises them to
   ## write (`RaisedWithoutProject`). A copy with no project is asked and then
   ## ignored: it never writes the program's own archive.
@@ -215,7 +216,7 @@ const
     ## What the project stores (the survey, the shot-log copy, the references, and removing,
     ## clearing or editing that copy) is a keep. With no project the door raises the survey,
     ## the shot log and the references to write.
-  RaisedWithoutProject* = {ckUpdateSurvey, ckImportShotLog, ckStoreReference,
+  RaisedWithoutProject* = {ckUpdateSurvey, ckImportAgain, ckImportShotLog, ckStoreReference,
       ckGenerateReference, ckPilotReference, ckDeleteReference, ckRenameReference,
       ckCopyReference}
     ## Keep when a project is open. With no project the door raises these to
@@ -319,7 +320,7 @@ const DestKinds = {
   ckExportSettings, ckExportLayout, ckExportLog, ckNewProject,
   ckCutGather, ckExportShotSps, ckReopen, ckStoreReference, ckGenerateReference,
   ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference,
-  ckImportShotLog, ckUpdateSurvey}
+  ckImportShotLog, ckUpdateSurvey, ckImportAgain}
   ## Every asked write: the `nWrite` floor, a demux reopen, and the kinds the
   ## door raises to write when no project is open.
 

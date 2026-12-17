@@ -3,7 +3,8 @@
 
 import std/[json, jsonutils, options, os, sequtils, strutils, tables, times]
 import parseSEG
-import ../[coords, inbox, jobs, jobsurvey, join, ofile, project, session, surveycrs, surveyjobs]
+import ../[coords, filesystem, inbox, jobs, jobsurvey, join, ofile, project, session, surveycrs, surveyjobs]
+from ../filekinds import fkUnknown
 import ../app/surveyrequest
 import ../records/[jobqueries, storeprotocol, storethread, surveyparts]
 from ../records/queries import nsOf
@@ -28,10 +29,34 @@ proc sentence(report: SurveyCommitReport; unread: int): string =
   if report.examples.len > 0: result.add " (" & report.examples.join(" and ") & ")"
   result.add "."
 
-proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; request: SurveyRequest;
-    opts: JoinOptions; units: JoinUnits; fileUnit: SurveyUnit; session: SessionId;
-    old: ptr SurveyGeometry;
-    target: FilePlace; places: Table[string, FilePlace]; to: Poster): JobWork {.jobMaker.} =
+proc listedRequest(doc: ProjectDoc; dir: string): SurveyRequest =
+  # Resolve all originals before staging anything. A same-named neighbour is not an original.
+  var files: seq[SurveyFileSpec] = @[]
+  var missing: seq[string] = @[]
+  for entry in doc.surveyOriginals:
+    let paths = entry.original.originalPaths(dir)
+    var found = ""
+    for path in paths:
+      var file: File
+      if fs.isRegularFile(path) and fs.open(file, path):
+        close(file)
+        found = path
+        break
+    if found.len == 0:
+      missing.add paths.join(" or ")
+    else:
+      files.add initSurveyFileSpec(found, fkUnknown, entry.choices, source = entry.crs)
+  if missing.len > 0:
+    raise newException(IOError, "Nothing imported. Cannot open these originals:\n" &
+      missing.join("\n"))
+  result = initSurveyRequest(files)
+
+proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
+    selection: SurveyRequest; opts: JoinOptions; units: JoinUnits; fileUnit: SurveyUnit;
+    session: SessionId; old: ptr SurveyGeometry; target: FilePlace;
+    places: Table[string, FilePlace]; to: Poster;
+    again = false): JobWork {.jobMaker.} =
+  ## With `again`, merge the document's originals only if all can be opened.
   ## Reads and stages each original on a worker, merges or overwrites in one transaction, and
   ## rebuilds the layers from the committed survey. If the rebuild fails, reports that the
   ## survey was saved and the previous map stays visible until reopen, and still posts the
@@ -43,6 +68,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
     var published = false
     {.cast(gcsafe).}:
       try:
+        let request = if again: listedRequest(doc, dir) else: selection
         let overwrite = request.mode == simOverwrite
         var commit = SurveyCommit(lineNames: opts.lineNaming, trailingDigits: opts.trailingDigits,
           overwrite: overwrite, replace: (if overwrite: {spX, spO} else: {}))
@@ -79,6 +105,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
             inc partNumber
           var parsed = readImportFile(input, ctx, to, stage)
           var fp = places.getOrDefault(path, target)
+          fp.source = input.source
           fp.name = name
           let p1 = parsed.draft.format == sfP1
           let kind = if p1: jkP1 else: jkSps

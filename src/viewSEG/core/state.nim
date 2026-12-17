@@ -193,7 +193,7 @@ from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilte
   shownRecord, shownSpread, spreadAt, stationMoves, stationWords, stillHangs,
   storesKept,
   surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads
-from reads/project import catalogHold, checkedOpen,
+from reads/project import catalogHold, checkedOpen, surveyNotice,
   defaultProjectDir, headerNamesOf, headerTooLong, lastFolderAfterRemove, lastFolderStart,
   lastFolderText, leaveRefusal, liveBinaries, livePatterns, liveTexts, memoryList, namePatternCap,
   noNamePattern, noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf,
@@ -304,7 +304,7 @@ export readPanels.shownBreaksKept
 export SlowPer64, SlowChunkTraces
 export checkedOpen, defaultProjectDir, leaveRefusal, memoryList, namePatternCap, noNamePattern,
   noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf, ownPositionReads,
-  ownPositionState, relaunchBy, relaunchPreparation,
+  ownPositionState, relaunchBy, relaunchPreparation, surveyNotice,
   relaunchProject, relaunchWanted, settingsGridFolder, vendorChoice, vendorLoad, writingWork
 export checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
   gatherEditsWait, pendingShotEdit, shotTableState
@@ -7018,8 +7018,8 @@ proc apply*(state: var AppState; cmd: Command) =
   ## window command waits until that open is answered. An agent command or a single trace-rule
   ## edit is refused while opening. A cancel or remove still runs, so the open can be stopped.
   assertUiThread()
-  if cmd.kind in {ckJoin, ckUpdateSurvey, ckClearSurvey, ckLoadSurvey} and state.refuseSurveyWork():
-    return
+  if cmd.kind in {ckJoin, ckUpdateSurvey, ckClearSurvey, ckLoadSurvey, ckImportAgain} and
+      state.refuseSurveyWork(): return
   if not state.inProject and state.project.job != NoJob and
       cmd.kind notin {ckCancelJob, ckRemoveJob}:
     if cmd.origin == coAgent or cmd.kind == ckTraceRule:
@@ -9504,7 +9504,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckProjectFolder: state.projectFolder(cmd)
   of ckProjectCrs: state.projectCrs(cmd)
   of ckClearSurvey: state.clearSurvey(cmd)
-  of ckUpdateSurvey: state.applyCmdUpdateSurvey(cmd)
+  of ckUpdateSurvey, ckImportAgain: state.applyCmdUpdateSurvey(cmd)
   of ckHeader: state.applyCmdHeader(cmd)
   of ckSort: state.applyCmdSort(cmd)
   of ckProcessing: state.applyCmdProcessing(cmd)

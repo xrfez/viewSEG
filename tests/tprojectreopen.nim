@@ -24,6 +24,8 @@
 ## With the copy-name writer and the old project state report, the document named copies
 ## and the listing did not show the original as "not imported on this computer".
 ##
+## Without the held check a partially held survey also showed the notice.
+## Without the file count check even a blank project showed one.
 ## Counting the listing as a survey left the receiver at X 0 after a move to 7100.
 ## Without waiting for the database answer a saved move ran ahead of the join.
 ## Without draining the queue on an empty answer it stayed at the header position.
@@ -89,6 +91,9 @@ proc main*() =
         "the reopen did not settle"
       const title = "Load the project's survey"
       doAssert st.jobs.list.allIt(it.spec.title != title), "a survey-less reopen made a job"
+      doAssert "is not on this computer" notin st.stateReport(Frontend(),
+          """{"parts":["project"]}"""),
+        "notice without originals"
       doAssert st.notices.allIt(title notin it.text), "a survey-less reopen said a notice"
       doAssert st.log.toSeq.allIt(title notin it.text), "a survey-less reopen said a message"
       doAssert st.project.survey == srNone and st.survey.layers.len == 0
@@ -158,6 +163,8 @@ proc main*() =
             "reopen changed a legacy survey copy"
         let report = parseJson(result.stateReport(Frontend(), """{"parts":["project"]}"""))
         let survey = parseJson(report["content"][0]["text"].getStr)["project"]["survey"]
+        doAssert ("is not on this computer" in $survey) == (not held),
+          "notice disagrees with held survey"
         doAssert survey.hasKey("unheld") and survey["unheld"].len == 2 and
           survey["unheld"][0]["state"].getStr == "not imported on this computer" and
           survey["unheld"][0]["original"].getStr == old.original.absolute and

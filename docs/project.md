@@ -1,10 +1,9 @@
 # Projects
 
-A project is the home of one job's work. The user imports the survey into it once, and
-the survey is never imported again: not when the program starts again, not for the next
-file, and not on another machine the project is handed to. The plot's filters, display
-presets and the windows' arrangement for that job go there too, so the whole job can be
-copied or handed over as one folder.
+A project is the home of one job's work. The local records database keeps the survey
+across restarts and file changes. The project folder keeps the plot's filters, display
+presets and window arrangement. To take the survey to another computer, bring a database
+backup or import the originals again there.
 
 A project is always open: when no other is, the default project is ("Opening, making and
 closing a project" below). Only when that one cannot be made or opened does the program work
@@ -186,10 +185,17 @@ importing a held file use its saved coordinate-system choice. When the local dat
 a survey file listed in `project.nif`, the Project window lists its original as “not imported on
 this computer”. Those entries contribute no layers or counts. The old loose survey files,
 generated O files and binary survey stay on disk. Opening the project reads survey records from
-the database alone. Bring a database backup or import the originals again when moving a
-project to another computer.
+the database alone.
 
-Import survey, Update survey, Clear survey and opening a survey file on the map share
+If the database holds no survey and the document names originals, the Project window
+opens once with a notice showing the file count and the import date in UTC when known.
+**Import again** merges all the originals with their saved SPS reading choices, coordinate
+systems, options and units. It tries each recorded project-relative path first, then the
+last absolute path. If any cannot be opened, the window lists them and nothing is imported.
+Restore access and click **Import again** to retry. Generated O records are rebuilt from X
+and do not count as originals. You can also bring the survey with **Database > Import**.
+
+Import survey, Import again, Update survey, Clear survey and opening a survey file on the map share
 one active operation. An Open can name several files. While an operation or Project >
 Database > Import runs, a second survey request is refused with “Survey work is running:
 try again when it ends”. While a newly opened project checks what survey its database
@@ -330,7 +336,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   the originals. It also holds the O records generated from X.
   Survey files the document names that the records database lacks (an older version's, or
   ones imported on another computer) stay in the document after the held ones.
-  They are listed as “not imported on this computer”. A restore or an import leaves
+  They are listed as “not imported on this computer”. Opening the project leaves
   these originals unread, and the next save keeps their original paths and import identity. These entries do not count as a survey, lock the project's coordinate system
   or delay station moves. Importing one again lists it once, as held. Clear survey
   removes the entries when it clears a held survey.
@@ -1045,11 +1051,10 @@ each opened file queued to be matched (`followProject`).
 - **What an agent's commands keep:** as for everything else, an agent's changes are for
   the session unless the level admits a keep. It may open and close
   projects. At keep and write its trace edits are remembered with the file, as the user's are;
-  at change they are not. Its presets, filters and survey imports are not written
-  into a project. `project folder` and `project crs` are offered at keep and change only
+  at change they are not. At keep, survey imports can also be stored in the project. `project folder` and `project crs` are offered at keep and change only
   the project document, and its shot table may be cleared, imported into
-  or edited at keep. `update survey`, which writes the survey the project keeps, stays
-  the user's alone until a write can ask.
+  or edited at keep. `update survey` merges changed originals and `import survey again`
+  merges the listed originals when this computer holds no survey. Both require keep.
 
 ## Decisions
 

@@ -103,7 +103,7 @@ project document without a local database entry are shown as “not imported on 
 [Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
 for locating moved data folders across Linux and Windows, merging or replacing surveys,
-updating changed originals with saved SPS reading choices, and maintaining the database.
+updating changed originals, importing a missing survey again, and maintaining the database.
 On startup, named files open after the project's survey check and any restore attempt.
 Survey requests made during that check are refused with a message naming the check.
 

@@ -706,6 +706,7 @@ proc main*() =
       st.agent(%*{"kind": "rename reference"})
       st.agent(%*{"kind": "copy reference"})
       st.agent(%*{"kind": "update survey"})
+      st.agent(%*{"kind": "import survey again"})
       st.agent(%*{"kind": "import shot log", "logPath": currentSourcePath().parentDir.parentDir /
         "samples" / "land" / "shotlog.csv"})
       st.agent(%*{"kind": "project aux mark", "auxPosition": 2, "auxMarked": "yes",

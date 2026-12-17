@@ -6,7 +6,7 @@
 ## is as it was imported, with Update from the original when one changed,
 ## the underlays it keeps, its QC limits, its job counts, and Close project).
 ## Both float, as "File memory" does; the Project window comes forward by itself
-## when an original changed, since the change is never taken unasked.
+## when an original changed or the listed survey is missing from this computer.
 ## Its first-use height aims to show the headers through QC limits and is
 ## capped at 85% of the main viewport's work height.
 
@@ -564,7 +564,7 @@ proc removeFolderButton(ui: ProjectUi; i: int; path: string; marks: var Marks;
     res.commands.add Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: path)
 
 proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: var Marks;
-    res: var ProjectOutput) =
+    res: var ProjectOutput; notice: string) =
   let p = st.project
   ui.place(title, 44, 56)
   var open = true
@@ -584,6 +584,15 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       igTextUnformatted((IconFolder & "  " & p.doc.name).cstring, nil)
       t.dim(p.dir)
       t.dim(st.databaseBackupLine)
+      if notice.len > 0:
+        igSeparator()
+        igTextWrapped("%s", notice.cstring)
+        marks.mark("project.survey.notice")
+        if button(IconSync & "  Import again", "project.survey.again",
+            "Merge all originals with their saved reading choices", p.survey != srKeeping,
+            marks) and ui.focusProject.acts:
+          res.commands.add Command(kind: ckImportAgain)
+        if p.surveyNote.len > 0: igTextWrapped("%s", p.surveyNote.cstring)
       if p.offer:
         igSeparator()
         igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  A survey file changed " &
@@ -632,8 +641,9 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       marks.mark("project.survey.header")
       if surveyOpen:
         if not p.surveyHeld:
-          igTextDisabled("None imported: Project > Import survey imports it into the " &
-            "project, once.")
+          if notice.len == 0:
+            igTextDisabled("None imported: Project > Import survey imports it into the " &
+              "project, once.")
         else:
           let state = case p.survey
             of srNone: "not loaded"
@@ -695,9 +705,10 @@ proc pollGridFolders*(ui: var ProjectUi; st: var AppState) =
 proc drawProjectWindows*(ui: var ProjectUi; projectTitle, newTitle: string; st: AppState;
     t: Theme; marks: var Marks): ProjectOutput =
   ## The windows that are open. The Project window comes forward once when
-  ## the project offers an update from its survey's originals.
+  ## the project offers Update or Import again.
   result = ProjectOutput()
-  let offered = st.inProject and st.project.offer
+  let notice = st.surveyNotice
+  let offered = st.inProject and (st.project.offer or notice.len > 0)
   if offered and not ui.wasOffered: ui.open()
   ui.wasOffered = offered
   let shown = st.shownFile(st.findPanel(MainPanel))
@@ -707,6 +718,6 @@ proc drawProjectWindows*(ui: var ProjectUi; projectTitle, newTitle: string; st: 
   if ui.making: ui.drawNew(newTitle, st, t, marks, result)
   if ui.shown:
     if ui.bringUp: igSetWindowFocus_Str(projectTitle.cstring)
-    ui.drawProject(projectTitle, st, t, marks, result)
+    ui.drawProject(projectTitle, st, t, marks, result, notice)
   ui.bringUp = false
   ui.placeAgain = false

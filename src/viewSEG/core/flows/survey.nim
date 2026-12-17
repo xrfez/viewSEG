@@ -26,7 +26,7 @@ from ../reads/files import canonical, heldSurveyAt, readAs, recordsAccess, recor
   recordsWanted
 from ../reads/helpers import onTheMap, plural
 from ../reads/panels import joinedOf, joinedRelations, surveyLoading
-from ../reads/project import contentsListed
+from ../reads/project import contentsListed, surveyNotice
 from ../reads/settings import holdsO, isMadeO, isMadePath, mapFileToken, stores
 from ../reads/survey import fileNames, gridFolders, importing, mapCrs, moveBasesOf,
   orphanText, placedAs, stationMoves, surveyXSource, wanted
@@ -692,7 +692,7 @@ proc restoreSurvey*(state: var AppState; layers: bool) =
 proc askHeldSurvey*(state: var AppState) =
   ## At a project's open: asks its records database for the survey files it holds, and
   ## restores the survey only when it holds one (`takeHeldAsk`). One that holds none
-  ## starts no job and says nothing: the map stays empty.
+  ## starts no job. The Project window can now show the missing survey notice.
   let access = state.projectSurveyAccess
   if access.isNone: return
   discard state.refuseProjectImport(SurveyKeep(resume: state.project.doc.importing))
@@ -847,9 +847,11 @@ proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyEntry]) =
     p.originals.add(if latest[i]: looked.getOrDefault((path, c.full), imported) else: imported)
   p.offer = p.originals.anyIt(it.state == osChanged)
 
-proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; session: SessionId) =
+proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; session: SessionId;
+    again = false) =
   ## Merges or overwrites selected originals on a project job. The map takes the committed
-  ## survey after the database restore.
+  ## survey after the database restore. With `again`, the worker resolves the document's
+  ## listed originals instead of using a selection.
   template p: untyped = state.project
   let access = state.projectSurveyAccess
   if access.isNone:
@@ -858,6 +860,9 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
   var specs: seq[SurveyFileSpec] = @[]
   var places = initTable[string, FilePlace]()
   var paths: seq[string] = @[]
+  if again:
+    for entry in p.doc.surveyOriginals:
+      paths.add entry.original.originalPaths(p.dir)
   for file in files:
     if file.path in paths: continue
     var place = state.placeOfSurvey(file.path)
@@ -881,7 +886,8 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
     reads: paths, exclusive: @[state.recordsPath], ordered: true, cancellable: false,
         userWrite: true),
     importSurveyWork(access, p.dir, p.doc, initSurveyRequest(specs, mode), cmd.joinOptions,
-      cmd.joinUnits, fileUnit, session, old, state.placeOfSurvey(""), places, state.inbox.poster))
+      cmd.joinUnits, fileUnit, session, old, state.placeOfSurvey(""), places, state.inbox.poster,
+      again))
   state.holdGeometry(p.surveyJob, p.geometry)
   state.survey.surveyDbJobs.add p.surveyJob
   inc p.revision
@@ -1228,12 +1234,20 @@ proc takeJoined*(state: var AppState; m: Msg) =
         " where " & $j.plan.changes & " were expected (parseSEG: " & $m.stats & ").")
 
 proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
+  ## `ckImportAgain` merges all listed originals when no survey is held.
   ## `ckUpdateSurvey`: merge the changed originals using their latest saved reading choices.
   ## Stations they omit stay in the held survey and are counted. Ignored, with its line in the log,
   ## while a job-count commit runs, with no project, or no original changed.
   if state.busyJobCounts(cmd): return
   template p: untyped = state.project
   if not state.inProject: state.ignore(cmd, "no project is open")
+  elif cmd.kind == ckImportAgain:
+    if state.surveyNotice.len == 0:
+      state.ignore(cmd, "the project has no missing survey to import")
+    else:
+      let request = Command(kind: ckJoin, origin: cmd.origin, joinOptions: p.doc.options,
+        joinUnits: p.doc.units)
+      state.startHeldImport(@[], request, NoSession, again = true)
   elif not p.originals.anyIt(it.state == osChanged):
     state.ignore(cmd, "no survey file of the project changed since it was imported")
   else:

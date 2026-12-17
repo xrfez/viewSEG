@@ -378,9 +378,26 @@ iterator listedFiles*(d: ProjectDoc): SurveyEntry =
   for file in d.survey: yield file
   for file in d.unheld: yield file
 
+iterator surveyOriginals*(doc: ProjectDoc): SurveyEntry =
+  ## Listed originals missing here. The receiver relations made from X are rebuilt on import.
+  for entry in doc.unheld:
+    if not entry.original.path.startsWith("survey/made/"):
+      yield entry
+
 func counted(n: int; noun: string): string =
   ## `n` and `noun`, plural unless `n` is 1.
   $n & " " & noun & (if n == 1: "" else: "s")
+
+proc missingSurveyWords*(doc: ProjectDoc): string =
+  ## Description of the missing survey, empty when no originals are listed.
+  var count = 0
+  for entry in doc.surveyOriginals: inc count
+  result = ""
+  if count > 0:
+    let date = if doc.imported == Time(): ""
+               else: ", imported " & doc.imported.utc.format("yyyy-MM-dd")
+    result = "The survey of this project (" & counted(count, "file") & date &
+      ") is not on this computer"
 
 func heldWords*(held: StoreInfo): string =
   ## The stations and relation records `held` counts, as "R 26 stations, S 5 stations,
@@ -518,8 +535,8 @@ func localProjectPath*(path: string): string =
   when defined(windows): path.replace('/', '\\')
   else: path.replace('\\', '/')
 
-func ownPlaces(p: ProjectPath; dir: string): seq[string] =
-  ## Where an export must not write over `p`: its path relative to the project
+func originalPaths*(p: ProjectPath; dir: string): seq[string] =
+  ## Recorded locations of `p` for import and export protection. Its path relative to the project
   ## folder `dir`, resolved there, and where it was last found. Not a file of
   ## the same name beside the project (`candidates` keeps that guess for opening).
   result = @[]
@@ -529,7 +546,7 @@ func ownPlaces(p: ProjectPath; dir: string): seq[string] =
 func candidates*(p: ProjectPath; dir: string): seq[string] =
   ## The lookup order starts with `p` relative to `dir` using either separator, then its
   ## last found path, then a path of the same name beside the project folder.
-  result = p.ownPlaces(dir)
+  result = p.originalPaths(dir)
   let name = (if p.absolute.len > 0: p.absolute else: p.path).lastPart
   if name.len > 0:
     let beside = normalizedPath(dir.parentDir / name)
@@ -560,8 +577,8 @@ func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
   if dir.len > 0:
     result = @[documentOf(dir), dir / ProjectLayoutName, dir / FolderCopyName,
       partOf(dir, SurveyStoreName)]
-    for s in doc.listedFiles: result.add s.original.ownPlaces(dir)
-    for f in doc.importing: result.add f.original.ownPlaces(dir)
+    for s in doc.listedFiles: result.add s.original.originalPaths(dir)
+    for f in doc.importing: result.add f.original.originalPaths(dir)
     for path in result.mitems: path = normalizedPath(path)
 
 func moved*(p: ProjectPath; fromDir, toDir: string): ProjectPath =

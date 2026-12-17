@@ -16,6 +16,7 @@ import ../edits
 import ../jobs
 import ../project
 import std/options
+from ../app/surveystate import askingHeld
 import ../outputbinary
 import ../outputnames
 import ../outputtext
@@ -59,6 +60,14 @@ proc readRow*(row: EditsRow; problems: var seq[string]): EditLists =
   var outside = 0
   row.toEditLists(problems, high(int), outside)
 
+
+proc surveyNotice*(state: AppState): string =
+  ## One notice after the database check, while the project lists originals but holds none.
+  ## An older document may have no import date.
+  result = ""
+  if not state.project.surveyHeld and not state.survey.askingHeld and
+      state.project.survey != srLoading:
+    result = state.project.doc.missingSurveyWords
 
 func contentsListed*(state: AppState; path: string): set[SurveyContent] =
   ## The kinds of record the file list says survey file `path` holds; none when it is

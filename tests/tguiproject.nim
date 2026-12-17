@@ -37,7 +37,9 @@
 ## stations ("n sources, n receivers"), "the Survey rows count what the records database
 ## holds" failed.
 
-import std/[assertions, math, monotimes, options, os, strutils]
+## Without the notice the Project window did not offer Import again.
+import std/[assertions, math, monotimes, options, os, strutils, times]
+from viewSEG/core/projectnif import projectDocument
 import parseSEG
 import viewSEG/core/[geometry, persist, settingsnif, state, stationmoves, tracerules]
 import viewSEG/core/app/listsync
@@ -327,6 +329,24 @@ proc main*() =
     o2.configDir = some(refusedConfig)
     o2.project = some(dir)
     o2.relaunch = true
+    runSteps(steps, o2)
+    let moved = places / "Moved"
+    createDir(moved)
+    let doc = ProjectDoc(id: "0123456789abcdef0123456789abcdef", name: "Moved", imported: fromUnix(
+        1_704_067_200),
+      unheld: @[SurveyEntry(kind: jkSps, original: placeOf(moved, survey.r))])
+    writeFile(documentOf(moved), projectDocument(doc))
+    steps.setLen 0
+    step("the Project window offers Import again", noop, proc (f: FrameInfo): bool =
+      f.markOf("project.survey.again").size.x > 0 and
+        f.markOf("project.survey.notice").size.x > 0)
+    step("one click reads the original", proc (f: FrameInfo) =
+      let shot = getEnv("VIEWSEG_SURVEY_NOTICE_PNG")
+      if shot.len > 0: doAssert f.savePng(shot)
+      f.click(f.markOf("project.survey.again").centre), proc (f: FrameInfo): bool =
+      f.core.project.surveyHeld and f.core.project.survey == srLoaded and
+        f.markOf("project.survey.again").size.x == 0)
+    o2.project = some(moved)
     runSteps(steps, o2)
   echo "tguiproject: done"
 
