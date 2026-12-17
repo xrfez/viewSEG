@@ -28,6 +28,8 @@
 ##
 ## Seismic, with the original cursor line label and tip, "Seismic must draw the cursor
 ## time line label and tip from its option row" failed.
+## With the trace filter's Pass band heading taking the DC removal row, "own filter
+## heading must draw Pass band" failed.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
@@ -125,23 +127,41 @@ proc main*() =
     doAssert not st.mapDocs(MapInputs()).rowOf("map.back").available
 
   block seismicDrawsOptionWords:
+    # The Seismic marks expose widget bounds, not the text sent to ImGui. Check the
+    # widget calls and their tooltip arguments for the row or dynamic text they use.
     const gear = staticRead("../src/viewSEG/ui/imgui/plotgear.nim")
-    doAssert "seismicWords(soCursorLine).label" in gear and "cursorLineTip(" in gear,
+    doAssert "igCheckbox(seismicWords(soCursorLine).label.cstring, addr line)" in gear and
+      "tip(cursorLineTip(line, turn))" in gear,
       "Seismic must draw the cursor time line label and tip from its option row"
     const strip = staticRead("../src/viewSEG/ui/imgui/tracestrip.nim")
     const filters = staticRead("../src/viewSEG/ui/imgui/plotfilters.nim")
     const gain = staticRead("../src/viewSEG/ui/imgui/plotgain.nim")
     const breaks = staticRead("../src/viewSEG/ui/imgui/breakdraw.nim")
-    for (file, word) in [(strip, "soPlace"), (strip, "soFfid"), (gear, "soAutoFields"),
-        (gear, "soAcross"), (gear, "soHideKilled"), (filters, "soAuxFilter"),
-        (gain, "soGainChoose"), (breaks, "soShowPicks"), (breaks, "soShowWeak")]:
-      doAssert "seismicWords(" & word & ").label" in file, word
+    for (source, widget, option) in [(strip, "igInputText((", soPlace),
+        (strip, "igInputText((", soFfid), (gear, "igCheckbox(", soAutoFields),
+        (gear, "igCheckbox(", soAcross), (gear, "igCheckbox(", soHideKilled),
+        (filters, "igCheckbox(", soAuxFilter), (gain, "igCheckbox(", soGainChoose),
+        (breaks, "igCheckbox(", soShowPicks), (breaks, "igCheckbox(", soShowWeak)]:
+      doAssert widget & "seismicWords(" & $option & ").label" in source, seismicWords(option).id
+    doAssert "tip(timeAcrossTip(across))" in gear
+    doAssert "tip(seismicWords(soHideKilled).explain)" in gear
+    doAssert "tip(filterAuxTip(hasAux))" in filters
+    doAssert "tip(seismicWords(soGainChoose).explain)" in gain
+    doAssert "igSetTooltip(\"%s\", seismicWords(soShowWeak).explain.cstring)" in breaks
+    let filterDraws = filters.split("\nproc drawOwnFilter*", maxsplit = 1)
+    doAssert filterDraws.len == 2, "expected panel and own filter draw routines"
+    for i, name in ["panel filter", "own filter"]:
+      for option in [soBand, soDc]:
+        let call = "igSeparatorText(seismicWords(" & $option & ").label.cstring)"
+        doAssert filterDraws[i].count(call) == 1,
+          name & " heading must draw " & seismicWords(option).label
+    doAssert "tip(seismicWords(soDc).explain)" in filterDraws[0]
     const symbols = staticRead("../src/viewSEG/ui/imgui/symbols.nim")
     doAssert "syDensity = seismicWords(soDensity).label" in symbols
     doAssert "syFirstBreaks = seismicWords(soBreak).label" in symbols
     const sort = staticRead("../src/viewSEG/ui/imgui/plotsort.nim")
-    doAssert "seismicWords(soSortApply).label" in sort and
-      "seismicWords(soSortApply).explain" in sort
+    doAssert "igButton(seismicWords(soSortApply).label.cstring," in sort and
+      "tip(seismicWords(soSortApply).explain)" in sort
     doAssert "seismicShift(typed, dtMs)" in filters
     doAssert seismicWords(soPlace).label == "Place in the file"
     doAssert seismicWords(soFfid).label == "or FFID"
@@ -178,14 +198,26 @@ proc main*() =
             name & " label \"" & label & "\" is written again in " & file
 
   block reopenDrawsOptionWords:
-    const dialog = staticRead("../src/viewSEG/ui/imgui/reopendialog.nim")
-    for o in ["roVerify", "roTwos", "roSwap", "roFirstFrame", "roDemux", "roReopen",
-        "roDefaults", "roCancel", "roDecode", "roSignatureDefaults", "interval", "all", "o"]:
+    # Reopen's marks identify controls. The source records which labels and tips the
+    # controls actually receive, including the rows picked inside the radio groups.
+    const dialog = staticRead("../src/viewSEG/ui/imgui/reopendialog.nim").replace("\r\n", "\n")
+    for (o, widget) in [("roVerify", "igCheckbox("), ("roTwos", "igCheckbox("),
+        ("roSwap", "igCheckbox("), ("roFirstFrame", "igCheckbox("),
+        ("roDemux", "igTextUnformatted("), ("interval", "igTextUnformatted("),
+        ("all", "igCheckbox(("), ("roReopen", "igButton("), ("roDefaults", "igButton("),
+        ("roCancel", "igButton("), ("roDecode", "igButton("), ("roSignatureDefaults", "igButton(")]:
       let row = "reopenWords(" & o & ")"
-      doAssert row & ".label" in dialog and "tip(" & row & ".explain)" in dialog,
+      doAssert widget & row & ".label" in dialog and "tip(" & row & ".explain)" in dialog,
         "Reopen must draw the " & o & " label and tip from its option row"
-    for o in ["roStandard", "roReading", "roSignatureCancel"]:
-      doAssert "reopenWords(" & o & ").label" in dialog, o
+    for o in ["roStandard", "roReading"]:
+      doAssert "igTextUnformatted(reopenWords(" & o & ").label.cstring, nil)" in dialog, o
+    doAssert "igButton(reopenWords(roSignatureCancel).label.cstring," in dialog
+    for (o, key, group) in [("ReopenStandards[s]", "s", "standard"),
+        ("ReopenAccess[a]", "a", "access")]:
+      doAssert ("let o = " & o & "\n    let label = reopenWords(o).label & \"##" & group &
+        "\" & $ord(" & key & ")\n    if igRadioButton_Bool(label.cstring, ui.choice." &
+        group & " == " & key & ")") in dialog, o
+    doAssert dialog.count("tip(reopenWords(o).explain)") == 2
     doAssert reopenWords(roVerify).label == "Check every trace header"
     doAssert reopenWords(roVerify).explain ==
       "Read every trace header at the open and report those that disagree with the " &

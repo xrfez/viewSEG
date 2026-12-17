@@ -83,7 +83,8 @@ const
   ColourSides*: array[2, string] = ["Receivers", "Sources"]
     ## the choices of the list that picks the stations to colour
   ColourComponents*: array[5, string] = ["All traces", "Hydrophone", "Vertical", "Inline",
-    "Crossline"]                         ## the choices of the list that picks the traces to colour by
+    "Crossline"]
+    ## The trace component choices for Colour by.
   SplitTip* = "Restricts the fold layers to one class of offsets (the distance from source " &
     "to receiver; the edges are in the survey's length unit, such as 0, 1000, 2000, 4000: a " &
     "class holds its first edge up to but not including the next) or to one sector of the " &
@@ -92,7 +93,8 @@ const
     "budget). Draw one of them, or All. Only one restriction applies at a time: " &
     "choosing an offset class sets the azimuth to All, and the reverse. The recorded fold " &
     "of every class is counted at once, so another class draws without reading the files " &
-    "again."                             ## the tooltip of the offset and azimuth boxes and their pickers
+    "again."
+    ## The tooltip for the offset and azimuth controls.
   FoldTips*: array[FoldKind, string] = [
     "Off by default. The pre-plot fold: how many source-receiver pairs the " &
       "relation (X) records plan for each bin of a grid laid on the survey's midpoints, as a " &

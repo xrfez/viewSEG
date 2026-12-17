@@ -294,8 +294,10 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   including controls in its popovers. The `options` rows carry stable IDs, labels, current values,
   availability and any reason a control is unavailable, plus the tooltip where the window shows
   one. `change` names the command and its arguments, or `refused` gives the reason there is no
-  command. An unset input can have an empty value. The read includes the active preset rename,
-  trace filter and time shift drafts while their popovers are open. The overview omits this part.
+  command. Place gives the text in the open Go to record popup, including an empty value if
+  cleared. When the popup is closed, Place gives the current record's one-based position.
+  The read includes the active preset rename, trace filter and time shift drafts while their
+  popovers are open. The overview omits this part.
 - `mapOptions`: Use `{"parts":["mapOptions"]}` for the Map window's controls in draw order: the
   strip, the Layers popover (the colour choices, the group ticks, the template, the fold layers
   and their bins, offsets and sectors, the shots in the folder, the underlay rows, the filters with

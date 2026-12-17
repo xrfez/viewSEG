@@ -578,7 +578,7 @@ proc main*() =
         "Raw is available without filters"
       let words = "a live input"
       let live = Frontend(seismicOptions: proc(): seq[OptionDoc] =
-        st.seismicDocs(SeismicInputs(position: words,
+        st.seismicDocs(SeismicInputs(goToOpen: true, position: words,
           sortDraft: some(@[SortKey(field: hfVendor, name: "example", descending: true)]),
           ownFilter: some(OwnFilter(spec: Processing(dc: dcMean), place: fpInstead)),
           timeShift: some("invalid"))))

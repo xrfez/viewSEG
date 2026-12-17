@@ -175,7 +175,8 @@ type
     count*: int         ## The number of records in its file, or zero with no file.
 
   SeismicInputs* = object ## The Seismic window's live inputs, when a frontend has drawn it.
-    position*, ffid*: string                       ## Go to record place and FFID (popup open).
+    goToOpen*: bool                                ## The Go to record popup is open.
+    position*, ffid*: string                       ## The Go to record fields, including empty text.
     traceScale*, timeScale*: string                ## The scale boxes as shown, including edits.
     monitor*: string                               ## The monitor of the last draw.
     canUseDiagonal*: bool                          ## The monitor reported its dimensions in pixels.
@@ -195,25 +196,24 @@ type
     vendorFilter*: string                          ## The display-header submenu's filter.
 
   SortRowKind* = enum ## What a row of the sort menu is.
-    srFileOrder, srPreset, srSeparator, srCustom
+    srFileOrder,      ## Restores the trace order in the file.
+    srPreset,         ## Applies a saved set of sort keys.
+    srSeparator,      ## Separates the presets from Custom.
+    srCustom          ## Opens the custom sort popover.
 
   SortRow* = object
     ## A row of the sort menu, as the window draws it.
-    kind*: SortRowKind
-    label*: string    ## the row's words
-    preset*: int = -1 ## index in the presets, for a preset row
-    greyed*: bool     ## the row is shown but cannot be used
-    inUse*: bool      ## the row's order is the one in force
-    tip*: string      ## the row's tooltip, "" for none
+    kind*: SortRowKind ## Identifies the action offered by the row, if any.
+    label*: string     ## the row's words
+    preset*: int = -1  ## index in the presets, for a preset row
+    greyed*: bool      ## the row is shown but cannot be used
+    inUse*: bool       ## the row's order is the one in force
+    tip*: string       ## the row's tooltip, "" for none
 
-  SortPick* = object
-    ## What a click on a sort row does. `acts` sends `order` (empty: the
-    ## file's order). `opensCustom` opens the popover of the user's own
-    ## keys. A row already in use, a greyed preset and the separator do
-    ## neither.
-    acts*: bool
-    order*: seq[SortKey]
-    opensCustom*: bool
+  SortPick* = object     ## The effect of choosing a sort menu row.
+    acts*: bool          ## Apply `order` to the plot.
+    order*: seq[SortKey] ## The keys to apply. Empty restores file order when `acts` is true.
+    opensCustom*: bool   ## Open the popover for editing custom sort keys.
 
 const
   SeismicGainTypes* = [dgNone, dgFixed, dgNormalized, dgExponential, dgFloat, dgAgc]
@@ -1465,7 +1465,8 @@ func componentToggleTip*(face: ComponentFace; on, alone: bool): string =
 proc seismicDocs*(state: AppState; inputs = SeismicInputs()): seq[OptionDoc] =
   ## Reads the Seismic strip and its options in draw order from the current panel.
   ## An empty start screen has no rows. A frontend can supply drafts and words
-  ## already calculated for the controls on screen.
+  ## already calculated for the controls on screen. Place is the text in the open
+  ## Go to record popup, or the current one-based record index while it is closed.
   let panel = state.findPanel(MainPanel)
   if panel < 0 or state.panels[panel].layers.len == 0: return
   template p: untyped = state.panels[panel]
@@ -1479,7 +1480,7 @@ proc seismicDocs*(state: AppState; inputs = SeismicInputs()): seq[OptionDoc] =
     result.add(soPrev, whyNot = if record == 0: "This is the first record" else: "")
     result.add(soRecord, $(record + 1) & " / " & $count,
       explain = recordTip(record, count))
-    result.add(soPlace, if inputs.position.len == 0: $(record + 1) else: inputs.position)
+    result.add(soPlace, if inputs.goToOpen: inputs.position else: $(record + 1))
     result.add(soFfid, inputs.ffid)
     result.add(soGo)
     result.add(soCancel)

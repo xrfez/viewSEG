@@ -143,8 +143,8 @@ func reopenIntervalText*(us: float64): string =
 func onOff(on: bool): string =
   if on: "on" else: "off"
 
-func reopenCommand(o: ReopenOption): tuple[change, refused: string] =
-  ## The `reopen` field that sets a control, or the reason no command does.
+func reopenCommand(o: ReopenOption): (string, string) =
+  # The command that sets the control, or the reason it has no command.
   let field = case o
     of roDetect..roSeg2: "openChoice.standard"
     of roVerify: "openChoice.verifyAll"
@@ -156,15 +156,15 @@ func reopenCommand(o: ReopenOption): tuple[change, refused: string] =
     of roDatAll, roVibAll: "reopenAll"
     else: ""
   if field.len > 0:
-    result.change = "command \"" & $ckReopen & "\": reopenPath, " & field
+    return ("command \"" & $ckReopen & "\": reopenPath, " & field, "")
+  case o
+  of roStandard, roReading: result = ("", HeadingRefused)
+  of roDemux: result = ("", DemuxRefused)
+  of roCancel, roSignatureCancel: result = ("", CloseRefused)
+  of roReopen, roDecode: result = (ReopenCommand, "")
   else:
-    case o
-    of roStandard, roReading: result.refused = HeadingRefused
-    of roDemux: result.refused = DemuxRefused
-    of roCancel, roSignatureCancel: result.refused = CloseRefused
-    of roReopen, roDecode: result.change = ReopenCommand
-    else: result.change = "command \"" & $ckReopen & "\": reopenPath, with openChoice " &
-      "left out (every option at its default)"
+    result = ("command \"" & $ckReopen & "\": reopenPath, with openChoice " &
+      "left out (every option at its default)", "")
 
 proc reopenDocs*(choice: OpenChoice; now: OpenFacts; kind: SignatureKind; interval: string;
     all: bool; unavailable = ""): seq[OptionDoc] =

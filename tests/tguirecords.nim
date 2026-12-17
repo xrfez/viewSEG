@@ -24,7 +24,8 @@
 ## lags"; with Page Down not handled in the plot, "stopped before page
 ## down"; with the "Go to record" popup reading the FFID box as a place,
 ## "stopped before goto ffid"; with the named Seismic read giving the Go to boxes while the
-## popup is shut, "the closed popup's place".
+## popup is shut, "the closed popup's place". With an empty Place defaulting to the
+## current record in the read, "the open popup's cleared Place must read empty" failed.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves records-*.png there.
@@ -47,6 +48,11 @@ proc gatherShown(f: FrameInfo): int =
 proc laidOut(f: FrameInfo): bool =
   let p = f.core.panels[f.core.findPanel(MainPanel)]
   p.laidOut and p.layout.traces > 0
+
+proc placeValue(f: FrameInfo): string =
+  for row in f.frontend.seismicOptions():
+    if row.id == seismicWords(soPlace).id: return row.value
+  doAssert false, "the Seismic read is missing Place"
 
 proc main*() =
 
@@ -146,9 +152,15 @@ proc main*() =
         if wait == 11: f.pressKey(skCtrl, false)
         if wait > 14 and f.markOf("goto").size.x > 0: next "goto open"
       of 13:
-        if wait == 2: f.typeText("1") # the place is selected: typing replaces it
-        if wait == 4: f.pressKey(skEnter, true)
-        if wait == 5: f.pressKey(skEnter, false)
+        if wait == 2: f.key(skBackspace) # the place starts selected
+        if wait == 6:
+          doAssert f.markOf("goto.position").size.x > 0 and f.placeValue == "",
+            "the open popup's cleared Place must read empty"
+        if wait == 8: f.typeText("1")
+        if wait == 12:
+          doAssert f.placeValue == "1", "the open popup must read the typed Place"
+        if wait == 14: f.pressKey(skEnter, true)
+        if wait == 15: f.pressKey(skEnter, false)
         reach("goto place", 0)
       of 14:
         if wait <= 6: f.click("plot.record") # the record's number opens the popup too

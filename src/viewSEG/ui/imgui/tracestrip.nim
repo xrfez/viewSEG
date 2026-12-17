@@ -28,7 +28,7 @@ type
     position: array[16, char] ## a place in the file, from 1
     ffid: array[16, char]     ## a field record number
     problem: string           ## why the last number typed went nowhere
-    shown: bool               ## the popup was drawn open on the last frame
+    shown: bool               ## the popup is open after the last draw
 
   TraceStripUi* = object                    ## Keeps the strip's inputs and layout between
                                             ## frames, and the gear and Go to popups' state.
@@ -54,8 +54,9 @@ func scaleTexts*(s: TraceStripUi): ScaleTexts {.inline.} =
   ScaleTexts(traceText: s.traceBox.typed, timeText: s.timeBox.typed)
 
 proc seismicInputs*(s: TraceStripUi): SeismicInputs =
-  ## The strip and gear inputs as drawn by the frontend.
+  ## The strip and gear inputs as drawn by the frontend, with the Go to record popup's state.
   result = s.gear.seismicInputs(s.monitor)
+  result.goToOpen = s.goto.shown
   if s.goto.shown:
     result.position = $cast[cstring](addr s.goto.position[0])
     result.ffid = $cast[cstring](addr s.goto.ffid[0])
@@ -143,7 +144,9 @@ proc drawGoTo*(s: var TraceStripUi; st: AppState; p: Panel; marks: var Marks;
     if igButton(seismicWords(soGo).label.cstring, ImVec2_c(x: 0, y: 0)): go = true
     marks.mark("goto.go")
     igSameLine(0, -1)
-    if igButton(seismicWords(soCancel).label.cstring, ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
+    if igButton(seismicWords(soCancel).label.cstring, ImVec2_c(x: 0, y: 0)):
+      igCloseCurrentPopup()
+      s.goto.shown = false
     if go:
       let i = st.findSession(p.layers[0].source.file)
       let typed = if byFfid: strip($cast[cstring](addr s.goto.ffid[0]))
@@ -162,6 +165,7 @@ proc drawGoTo*(s: var TraceStripUi; st: AppState; p: Panel; marks: var Marks;
       if to >= 0:
         if to != rec.current: res.commands.add Command(kind: ckGather, panel: p.id, gather: to)
         igCloseCurrentPopup()
+        s.goto.shown = false
     if s.goto.problem.len > 0:
       igTextDisabled("%s", s.goto.problem.cstring)
     igEndPopup()
