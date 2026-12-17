@@ -39,14 +39,14 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.23.1: capabilities | names | processSEG 0.14.2: capabilities | names |
+| Status | parseSEG 0.23.1: capabilities | names | processSEG 0.15.0: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 73 (31 in part) | 257 | 54 (33 in part) | 301 |
 | `internal` | 24 | 72 | 10 | 94 |
-| `planned` | 31 | 213 | 33 | 306 |
+| `planned` | 31 | 213 | 39 | 346 |
 | `to plan` | 2 | 8 | 1 | 5 |
 | `not applicable` | 22 | 339 | 7 | 71 |
-| all | 152 | 889 | 105 | 777 |
+| all | 152 | 889 | 111 | 817 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -379,6 +379,9 @@ name, so these are building blocks for code that works on raw headers.
 | Geometry flags from the keys | `checkGeometry`, `checkGeometryInto`, `flaggedRows`, `GeometryQc`, `badGeometry`, `GeometryCheck`, `GeometryFlag`, `GeometryFlags` | The trace table's Distance and Offset error columns (`checkGeometry` on each trace's keys; empty where the coordinates are angles, the offset error where the units differ) | built (the table's columns); planned (an issue list of every record's flags) |
 | First-break picking with confidence | `initFirstBreakPlan`, `pickInto` (also on the pool), `FirstBreakParams`, `FirstBreakPick`, `checkPick`, `FirstBreakPlan` (`params`, `pick`), `PickMethod`, `noPick` | Analysis → First-break overlay, and the button on the Seismic window's strip: a bar across each trace where the first break was picked (processSEG's defaults, then a second pass guided by the model, on a job, record by record; a pick not compared with the model is drawn faint), and the pick in the status bar under the pointer; colouring by confidence beyond that is planned | built (`initFirstBreakPlan`, `pickInto`, `FirstBreakParams` (the guided search window of the second pass), `FirstBreakPick`, `FirstBreakPlan`); planned (the picker's other options, `checkPick`, `PickMethod`, `noPick`) |
 | The recorded part of a trace | `liveSpan` | internal: the guided picking tells a pick on the edge of its search from one inside it over the trace's recorded samples only | internal |
+| Guided first-break window and pick support | `guideWindowMs`, `GuideSigmas`, `GuideMinMs`, `GuideMaxMs`, `isComparable`, `isSupported` | First-break overlay: guided half-window, comparable picks and first-pass picks that support the model | planned |
+| Neighbour groups and supported offset range | `stationLines`, `expectedRange`, `RuleGeometry`, `RangeBins`, `RangeBinTraces`, `RangeShare`, `RangeSupportedPercentile` | First-break overlay: lines for neighbour comparisons and the offsets where breaks are expected | planned |
+| First-break verdicts and model checks | `applyRule`, `BreakRule`, `LeanKind`, `LimitFloorMs`, `LimitSigmas`, `StationSigmas`, `NeighbourCount`, `NeighbourReach`, `MinNeighbours`, `DriftMinTraces`, `FarOffMaxMs`, `MismatchSigmas`, `StatementFloorMs`, `StatementSigmas`, `LeanMinSpanDeg`, `LeanMinTraces`, `MinLeanEigen` | First-break overlay, map filters and agent control: per-trace flags, record limits, supplied-model mismatch and residual lean | planned |
 | Refraction fit per shot (swapped receivers, misplaced source) | `fitShot`, `ShotFitParams`, `ShotFit` (`suspect`, `asymmetryMs`, `v1`, `v2`), `RefractionModel` | Analysis → First-break overlay: a bar across each trace at the time the model fitted to the confident picks expects the first break (`ShotFit.modelMs`, at the offsets the survey or the file gives), a line to the pick where they differ, and both times in the status bar; the same flags as the map's filters "first break off the model" and "first break off its neighbours" (Map > Layers > Filters, from the overlay's one result); the suspect traces and the survey QC issue list are planned | built (`fitShot`, `ShotFitParams`, `ShotFit`: the model's times); planned (the issue list, `RefractionModel`) |
 | Robust start and trimmed model of first-break picks | `ConfidentPick`, `MadToSigma`, `TrimSigmas`, `TrimFloorMs`, `TrimRounds`, `MinTrimmedPicks`, `StartLines`, `MinSecondPicks`, `SecondGain`, `SecondGainMs`, `RestartSigmaShare`, `RestartSigmaFloorMs`, `ModelFn`, `Trimmed`, `median`, `robustSigma`, `lineFit`, `medianIfCloser`, `medianLineStart`, `trimmedModel`, `keepSecond` | Analysis → First-break overlay: which confident picks the model is fitted to, a second segment kept only when it is the better fit | built |
 | Windowed SNR per trace | `windowSnrInto`, `WindowSnrParams`, `powerSnrDb`, `windowSnrDb`, `meanPower`, `SnrEstimator`, `DefaultSnrFloorDb` | SNR attribute: table column, map colour, flag threshold | planned |
@@ -414,6 +417,9 @@ name, so these are building blocks for code that works on raw headers.
 | Phase, force and frequency against sweep time; harmonics and THD | `SweepTrack`, `SweepTrackPlan`, `initSweepTrack`, `initSweepTrackPlan`, `trackInto`, `compareTracksInto`, `distortionInto`, `harmonics`, `ThdHarmonics` (`thFixed`, `thAllThatFit`), `SweepReference`, `initSweepReference`, `referenceInto`, `SweepExtent`, `extent`, `flatSpan`, `cyclesAt`, `ThdReference`, `TrackParams`, `params`, `isMeasured`, `pointMs`, `points`, `span`, `stepSamples`, `wrapDeg`, `len`, `samples`, `dtMs`, `validate`, `workspaceSize` | Vibrator signature analysis: the QC analysis plots (phase to the reference, fundamental and peak force, frequency against time) and the distortion plots (each harmonic, THD) | built in part (New plot > Vibrator signature: phase, fundamental and peak force, frequency, THD and each harmonic against sweep time, from `analyzeVibrators`'s tracks); planned: `compareTracksInto`, `distortionInto` |
 | Vibrator QC per time window; distortion inside the sweep's band | `windowStats`, `WindowStats`, `WindowSummary`, `trackedHarmonics`, `topFrequencyHz`, `largestChordHz` | Vibrator signature analysis: average and peak phase, force and distortion per 500 ms window, counting only the harmonics below the sweep's top frequency, judged the way vibrator electronics do | built (New plot > Vibrator signature: the verdict line and the limits table from `windowStats` over the sweep less its tapers, with the band's top frequency typed, taken exactly from a generated reference or fitted to the recorded reference's frequency track (the library's `topFrequencyHz` is its own estimate and is shown as the suggestion when the fit has no answer), and a warning from `largestChordHz`; the window length is typed) |
 | The top frequency of a reference sweep | `UncertainFraction`, `TopReason` (`tpNone`, `tpNoSweep`, `tpTaperShort`, `tpNoTop`, `tpNotSure`), `TopReading`, `notBefore`, `Weighed`, `weighShapes`, `readTop` | New plot > Vibrator signature: the sweep's highest frequency read from the reference, and whether that reading is sure | built |
+| Sweep top frequency and uncertainty fallback | `lineTopHz`, `plausible`, `markedTopHz`, `roundedTop` | Vibrator signature: fit and round the upper sweep frequency and choose a band edge when the reading is uncertain | planned |
+| QC of a trace shorter than the reference | `windowCycles`, `shortEndMs`, `recordedPct` | Vibrator signature: limit judgement to windows within the recorded part of the sweep | planned |
+| Agreement of recorded and formed ground force | `ForceAgreement`, `forceAgreement`, `mismatch` | Vibrator signature: compare force levels and phase across windows | planned |
 | Correlation with its envelope, spectrum and phase; comparisons | `CrossCorrelationPlan`, `initCrossCorrelationPlan`, `crossCorrelateInto`, `compareInto`, `lagSpectrumInto`, `CorrelationNorm`, `lagMs`, `lags`, `maxLag`, `binHz`, `bins`, `nfft`, `samples`, `dtMs`, `workspaceSize`, `HilbertPlan`, `initHilbertPlan`, `analyticInto`, `hilbertInto`, `envelopeInto`, `circularMeanDeg` | New plot > Cross-correlation: each trace against the reference chosen in References, against lag, with its envelope, and its amplitude ratio and phase difference per frequency (`crossCorrelateInto`, `compareInto`); New plot > Envelope: the analytic signal's envelope, phase and frequency (`analyticInto`); vibrator signature analysis: the correlation's spectrum and phase | built (New plot: cross-correlation, envelope; `circularMeanDeg`: the envelope's mean phase; `lagSpectrumInto`: the reference's spectrum in the cross-correlation); planned (`hilbertInto`, `envelopeInto`, `CorrelationNorm` choices: 2.11) |
 | The correlation envelope's peak | `NoClearMatch`, `ClearPeakToSidelobe`, `SidelobeGapMs`, `MinSidelobeSpanMs`, `PreciseShiftPeakToSidelobe`, `PreciseShiftMatch`, `MatchVerdict` (`mvNothing`, `mvNoPeak`, `mvWeak`, `mvClear`), `Match`, `peakAt`, `matchOf`, `rotationOf` | New plot > Cross-correlation and Compare two traces: how well two traces match, the time shift of the peak, and the phase turn there | built |
 | Time-variant spectrum | `SpectrogramPlan`, `initSpectrogramPlan`, `spectrogramInto`, `frames`, `frameCol`, `hop`, `windowLen`, `binHz`, `bins`, `nfft`, `samples`, `dtMs`, `workspaceSize`, `averageSpectrogramInto`, `averageWorkspace` | New plot > Spectrogram: a trace's (or the power average of several) amplitude against time and frequency, in dB, in a density colour map; vibrator signature analysis: the time-variant spectral analysis | built (New plot > Spectrogram); planned (`frameCol`: the frames' samples, 2.11); not applicable (`averageSpectrogramInto`, `averageWorkspace`: the viewer sums the traces' power itself in core/analysis so a cancel stops between traces; the library call is not used) |
@@ -453,11 +459,11 @@ name, so these are building blocks for code that works on raw headers.
 
 ## In the next library release
 
-None at present: parseSEG 0.18.0 and processSEG 0.10.0, the releases this repository pins,
+None at present: parseSEG 0.23.1 and processSEG 0.15.0, the releases this repository pins,
 are in the tables above. While a release is being prepared, a working tree of it can be
 linked at `deps/next/parseSEG` or `deps/next/processSEG`; the check then reads its committed
-`HEAD` and holds the tables of this section, `### parseSEG (after 0.18.0)` and
-`### processSEG (after 0.10.0)`, to the names it adds.
+`HEAD` and holds the tables of this section, `### parseSEG (after 0.23.1)` and
+`### processSEG (after 0.15.0)`, to the names it adds.
 
 ## Not exposed
 
