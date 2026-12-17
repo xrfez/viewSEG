@@ -142,7 +142,9 @@
 ## or "a class pick left the sector set" or "a sector pick left the class set". Without
 ## the keep admission or the direct command's guard, "map options door" or "map options core gate".
 ## Without turning the recorded fold on when stored is set and no layer is named, "stored fold
-## left every layer off". Without the fold layer's presence guard, the first partial edit raises
+## left every layer off". Without checking that no fold layer is already on before turning the
+## recorded fold on, "pre-plot is no longer the only fold layer".
+## Without the fold layer's presence guard, the first partial edit raises
 ## UnpackDefect. Without
 ## its readback branch, "map fold state" or "map fold layer state" gives the missing selection.
 ## Before follow latest existed, "follow latest failed at keep" reported the missing command.
@@ -196,8 +198,8 @@
 ## QC limits, seen to fail: with the sentence in every `qc limits` reply, "a rejected
 ## value"; without it, "a set said nothing".
 
-import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
-  tables, times]
+import std/[assertions, base64, importutils, json, math, monotimes, options, os, sequtils, sets,
+  strutils, tables, times]
 import parseSEG
 import viewSEG/core/[agentask, agentlevel, components, coords, crsdef, explain, geometry,
   noisearea, outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
@@ -1422,6 +1424,15 @@ proc main*() =
         doAssert back["fold"]["layer"] == %layer, "map fold layer state: " & layer
       doAssert st.settings.map.foldActual and not st.settings.map.foldLayer and
         not st.settings.map.foldDifference
+      block storedKeepsPreplot:
+        let preplot = %*{"kind": "map options", "mapOptions": {
+          "fold": {"layer": "pre-plot", "stored": false}}}
+        doAssert not st.runCommand(fe, $preplot, applied).isError
+        let stored = %*{"kind": "map options", "mapOptions": {"fold": {"stored": true}}}
+        doAssert not st.runCommand(fe, $stored, applied).isError
+        let map = st.settings.map
+        doAssert map.foldStored and map.foldLayer and not (map.foldActual or map.foldDifference),
+          "pre-plot is no longer the only fold layer"
       doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
         "layer": "off", "stored": false}}}), applied).isError
       doAssert not st.runCommand(fe, $(%*{"kind": "map options", "mapOptions": {"fold": {
