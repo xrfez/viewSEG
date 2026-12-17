@@ -172,7 +172,8 @@ type
     hasOutputTexts*: bool
       ## `outputTexts` were set in the project
     outputText*: string
-      ## the template used, by its name; "" is the viewSEG default text header
+      ## the template used, by its name; "" makes Output write the viewSEG default text header,
+      ## while a slice by shot log writes its own header
     outputTextLater*: seq[seq[NifNode]]
       ## children of each template this version does not know, written back
     outputTextsLater*: seq[NifNode]

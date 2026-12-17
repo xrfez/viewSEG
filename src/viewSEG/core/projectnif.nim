@@ -1873,7 +1873,8 @@ proc settleTextChoice(r: var Reading; d: var ProjectDoc; choice: NifNode; saw: b
       d.outputText = t.name
       return
   r.problem(choice, "the output text \"" & label &
-    "\" is not in this project; the viewSEG default text header is used")
+    "\" is not in this project; Output writes the viewSEG default text header, " &
+    "a slice by shot log writes its own header")
 
 proc settleChoice(r: var Reading; d: var ProjectDoc; choice: NifNode; saw: bool) =
   ## A chosen label that names no kept pattern reads as none, with a sentence.
