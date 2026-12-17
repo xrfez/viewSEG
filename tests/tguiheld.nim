@@ -8,10 +8,10 @@
 ##   coordinates in the status bar); a right click opens the menu; with the
 ##   pointer moved over the menu, for several frames, the receiver is still
 ##   the hover, drawn in the hover colour, its trace still lit up in the
-##   plot, the description the same (beside the menu, not under it) and the
-##   status bar's coordinates those of the right click. A click away closes
-##   the menu: the hover follows the pointer again (nothing under it, its
-##   coordinates in the status bar).
+##   plot, the description the same (beside the menu, not under it, and near
+##   the held point) and the status bar's coordinates those of the right
+##   click. A click away closes the menu: the hover follows the pointer
+##   again (nothing under it, its coordinates in the status bar).
 ## - The plot: the pointer on a trace (the hover, drawn in the hover
 ##   colour, its receiver lit up on the map, the status bar's read-out, the
 ##   cursor's time line); a right click opens the plot's menu; with the
@@ -27,7 +27,9 @@
 ## was under the pointer" found no point hovered; with the plot's held pick
 ## left out, "the plot's menu holds what was under the pointer" found the
 ## hover -1; with the value's selectable not drawn as chosen while its menu
-## is open, "the value not highlighted while its menu was open".
+## is open, "the value not highlighted while its menu was open". With the
+## description box drawn at a fixed corner (`lo` set to (0, 0) in
+## drawInfoBox), "the description is 1469.766 px from the held point".
 ##
 ## A right click elsewhere while a menu is open opens it there, as on a
 ## desktop: on the map (an empty spot: "No point here", its coordinates),
@@ -63,6 +65,12 @@ type
 func same(a, b: Rgba): bool = a.r == b.r and a.g == b.g and a.b == b.b
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+func apart(r: Rect; at: Vec2): float32 =
+  ## How far `at` is from the nearest point of `r` (0 when it lies in `r`).
+  let dx = max(r.pos.x - at.x, at.x - (r.pos.x + r.size.x))
+  let dy = max(r.pos.y - at.y, at.y - (r.pos.y + r.size.y))
+  hypot(max(dx, 0), max(dy, 0))
 
 proc screen(f: FrameInfo; x, y: float64): Vec2 =
   ## Where survey point (`x`, `y`) is drawn now, framebuffer pixels, rounded
@@ -183,6 +191,9 @@ proc runMain() =
         doAssert box.pos.x + box.size.x <= menu.pos.x or box.pos.y >= menu.pos.y + menu.size.y or
           box.pos.y + box.size.y <= menu.pos.y or box.pos.x >= menu.pos.x + menu.size.x,
           "the description under the menu: " & $box & " " & $menu
+        let away = apart(box, p)
+        doAssert away <= 40, "the description is " & $away & " px from the held point " & $p &
+          ", box " & $box
         inc frames
       result = frames >= 8
       if result: f.shot("held-map.png"))

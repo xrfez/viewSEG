@@ -184,8 +184,8 @@ proc drawMenu(p: var MapMenuUi; st: AppState; marks: var Marks; res: var MapOutp
       let traces = st.survey.tracesAt(p.menuPoints).len # each once, as selected
       let selected = p.menuPoints[0].key in st.selection.pointKeys
       var places: seq[ShotPlace] # the listed files that hold a source's shot
-      for p in p.menuPoints:
-        if places.len == 0: places = st.shots.shotsAt(p)
+      for point in p.menuPoints:
+        if places.len == 0: places = st.shots.shotsAt(point)
       if p.menuShows and traces > 0:
         if igMenuItem_Bool("Show its record", "Click", false, true):
           res.commands.add Command(kind: ckShowPoints, points: p.menuPoints)
