@@ -1669,9 +1669,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   Wherever the line goes, `platform/crashdump` readies a minidump `.dmp` beside
   the crash file at start (dbghelp loaded, a thread waiting); the thread whose
   fault wrote the line wakes it and waits for the dump, a bounded time, before
-  handing the fault on; a dump not written is removed and said on the next
-  line, and one not finished in that time is ended by the faulting thread. The
-  redirect tells the core
+  handing the fault on; a dump not written is said on the next line, and when
+  it was not finished in that time the faulting thread ends the process. That
+  thread removes nothing: the file of such a dump stays. The redirect tells the core
   whether Nim's diagnostics moved to the file (`diagnostics`); its cleanup also
   ends the dump's thread, and when a fault already has the line it ends the
   process instead (`crashdump.endAfterFault`: the dump waited for, a grace,

@@ -248,7 +248,7 @@ dump's path, the dump function of `dbghelp.dll`, and an idle thread that waits
 for the fault. The faulting thread writes its line, then only wakes that thread
 and waits for it, for at most 10 seconds; a second faulting thread waits for the
 same dump. Then the fault goes on to Nim's and Windows' own handling. A dump not
-written is removed, and says so on the next line of the crash file, for example
+written says so on the next line of the crash file, for example
 
 ```
 No crash dump: not finished within 10 s
@@ -257,7 +257,9 @@ No crash dump: not finished within 10 s
 (or `dbghelp could not write it`). A dump not finished in time is stuck on a
 lock that the fault, or another thread, holds and that Windows' own handling
 would wait for too, so the faulting thread then ends the program itself, with
-the exception's code: the program never hangs on its dump.
+the exception's code: the program never hangs on its dump. The faulting thread
+removes nothing, so the `.dmp` of a dump not written stays beside the crash file,
+empty or cut short; the next start does not name it.
 
 If the fault comes while the program is quitting normally, the quit does not
 finish as a clean exit: it waits for that dump (at most 10 seconds) and 2
@@ -270,8 +272,8 @@ while the program quits, each end within 20 seconds with a code that is not 0,
 leaving the line and the dump or the line saying it is missing. Under wine the
 dump is then missing and the program ends after 10 seconds. A worker faulting
 while the loader lock is held ends the same way; under wine the dump is not
-finished, the empty file is removed, and the next start quotes
-`No crash dump: not finished within 10 s` instead of naming a dump.
+finished, and the next start quotes `No crash dump: not finished within 10 s`
+instead of naming a dump.
 
 To report such an end, send the three files of that run from the logs folder:
 the `.crash`, the `.dmp` when the warning names one, and the session log `.log` of
