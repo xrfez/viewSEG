@@ -9,6 +9,4 @@ proc surveyLeaveModuleHidden*(): bool =
 proc surveyLeaveNamesKept*(): bool =
   ## The leave operations and survey validation inputs remain available together.
   declared(SurveyLeave) and declared(deferClose) and declared(takeClose) and declared(deferOpen) and
-    declared(hasOpen) and declared(takeOpen) and declared(cancelLeave) and declared(
-        SurveyImport) and
-    declared(SurveyKeep)
+    declared(hasOpen) and declared(takeOpen) and declared(cancelLeave) and declared(SurveyKeep)

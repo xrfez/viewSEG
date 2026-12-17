@@ -339,7 +339,6 @@ type
       geometry*: ref SurveyGeometry ## moved, never shared; nil when it failed
       survey*: JoinSurvey
       preplot*: ref SurveyPreplot ## Placed stations from an import or update, nil for a map restore.
-      xIdentity*: string ## Identity of the retained X files.
       layers*: int ## the layers posted before it
       surveyGrids*: Option[SurveyGrids] ## missing grids when the map layers were rebuilt
       restoreMs*: float64 ## how long the restore took

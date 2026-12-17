@@ -1,4 +1,8 @@
-(stmts#Hypothesis: a receiver row's template count is stored only from the O file made for
+(stmts#HISTORICAL: this models the import that made an O file on disk, which the program
+ no longer does (makeO, dropMadeLayers, keepMadeO and the other procs named below are gone, and the
+ line numbers refer to the code before that); the survey now goes to the records database only. Kept as
+ a record of the fault it checked, not of the current code.
+ Hypothesis: a receiver row's template count is stored only from the O file made for
  that row's survey. Released (Design 0), FILL-1 (1) and FILL-2 (2) each break it;
  Design 3 is the smallest fix. Source: state.nim submitSurveyFill 9687 (nil geometry
  returns, 9693), adoptSurveyGeometry 9710, madeOGeometry 10094, keepImport 10251

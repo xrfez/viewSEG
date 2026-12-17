@@ -43,9 +43,12 @@
 ## With the box drawn when no project is open, "overwrite is offered with no project".
 ## With a CSV table leaving it enabled, "a CSV table left overwrite enabled".
 ## With the empty survey still counted as a replacement, the preview still said
-## "Replaces the whole survey (R 0, S 0, X: 0 files)". With the relations clause on
+## "Replaces the whole survey (R 0 stations, S 0 stations, X 0 records, O 0 records)". With the relations clause on
 ## that empty sentence, the preview said "then holds". Without the Import tooltip
 ## naming the replacement, the hover found no "replace the project's whole survey".
+## With the box left enabled for a CSV table (its igBeginDisabled removed), a click on it with a
+## CSV table chosen took the tick off: "a click on the box with a CSV table chosen took the tick
+## off". With `inProject` removed from `sendsOverwrite`, "overwrite was sent with no project".
 ## With overwrite still sent for a CSV table, that tooltip still named a replacement.
 ## With the preview still drawn for a CSV table, "a CSV table still previewed an
 ## overwrite".
@@ -62,6 +65,7 @@ import viewSEG/core/[geometry, state]
 from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
+from viewSEG/ui/imgui/joindialog import sendsOverwrite
 import viewSEG/view/theme
 import privatefiles
 import utils/[fixtures, records, waiting]
@@ -616,11 +620,33 @@ proc overwriteWhereItActs() =
         doAssert "replace the project's whole survey" notin n, n
         return true
       result = false)
+    steps.add Step(name: "a click on the disabled box ticks nothing",
+      act: clickMark("join.overwrite"),
+      done: proc (f: FrameInfo): bool = f.markOf("join.overwrite").size.x > 0)
+    steps.add Step(name: "leave the CSV table out",
+      act: clickMark("join.leave " & csv.extractFilename),
+      done: proc (f: FrameInfo): bool = f.markOf("join.added " & csv.extractFilename).size.x == 0)
+    steps.add Step(name: "the box is still ticked once the CSV table is gone",
+      act: clearHover,
+      done: proc (f: FrameInfo): bool =
+      doAssert f.markOf("join.replacement").size.x > 0,
+        "a click on the box with a CSV table chosen took the tick off"
+      result = true)
     createDir(fx.dir / "held")
     drive(steps, @[], fx.dir / "held", dialogs = answer, persist = true)
 
-proc main*() =
+proc overwriteIsSentOnlyInAProject() =
+  ## The box's tick is sent only while a project is open and no CSV table is chosen; the
+  ## window cannot show no project after the tick (a closed project opens the default one).
+  let sps = JoinFile(path: "a.sps", kind: jkSps)
+  let csv = JoinFile(path: "a.csv", kind: jkCsv)
+  doAssert sendsOverwrite(true, true, [sps]), "a ticked box in a project was not sent"
+  doAssert not sendsOverwrite(true, false, [sps]), "overwrite was sent with no project"
+  doAssert not sendsOverwrite(true, true, [sps, csv]), "overwrite was sent with a CSV table"
+  doAssert not sendsOverwrite(false, true, [sps]), "an unticked box was sent"
 
+proc main*() =
+  overwriteIsSentOnlyInAProject()
   overwriteWhereItActs()
   overwriteSurvey()
   joinWindow()

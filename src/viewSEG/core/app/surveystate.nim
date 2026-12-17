@@ -161,9 +161,6 @@ type
       ## Its survey is restored only when it does. While it is asked, survey work waits.
     surveyCount*: SurveyCount ## the X files and relations last submitted to the records database
     unread: seq[string] ## originals awaiting the result of the project's survey restore
-    keptShown: seq[string]
-      ## the project's copies shown in place of files the last import could not read: a
-      ## match to the project's survey says what it takes from them
 
 func askingHeld*(survey: SurveyState): bool {.inline.} =
   ## Whether the open project's records database is asked for the survey files it holds.

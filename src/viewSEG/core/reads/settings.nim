@@ -149,7 +149,7 @@ const
   MadeCopy = SurveyFolder & "/" & MadeFolder & "/"
 
 
-func madeIn*(dir: string): string {.inline.} =
+func madeIn(dir: string): string {.inline.} =
   ## The directory prefix of generated O paths under `dir`.
   dir.partOf(SurveyFolder) / MadeFolder
 
@@ -159,14 +159,14 @@ func holdsO*(l: SurveyLayer): bool {.inline.} =
   l.origin == loSurveyFile and l.relationRuns > l.xRuns
 
 
-func isMadeCopy*(c: SurveyCopy): bool {.inline.} =
+func isMadeCopy(c: SurveyCopy): bool {.inline.} =
   ## Whether the original path marks a generated O entry. The database assigns
   ## this prefix without writing a file.
   c.original.path.startsWith(MadeCopy)
 
 
 func isMadeO*(state: AppState; l: SurveyLayer): bool =
-  ## Whether survey layer `l` is the O file the program made for the project: never one the
+  ## Whether survey layer `l` is the generated O layer of the project: never one the
   ## user chose.
   if not l.holdsO or state.project.dir.len == 0: return false
   if l.path.startsWith(state.project.dir.madeIn & DirSep): return true

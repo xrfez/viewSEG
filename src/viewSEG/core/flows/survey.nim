@@ -485,7 +485,6 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
 
 proc dropLeftOut(state: var AppState): bool
 proc reportUnread(state: var AppState)
-proc keptCopyUse(state: AppState): seq[string]
 
 proc reportSessionO(state: var AppState; j: Joining) =
   # A session import uses the X records directly. A project import derives O in the database.
@@ -515,7 +514,6 @@ proc finishImport*(state: var AppState) =
   template j: untyped = state.survey.joining
   let showKept = state.dropLeftOut()
   var words = j.words
-  if j.auto: words.add state.keptCopyUse()
   var flaggedStationRanges: seq[FlaggedStationRange] = @[]
   if j.outcome != joCancelled and j.outcome != joFailed and not j.auto:
     words.insert(state.onTheMap(j.files), 0)
@@ -584,22 +582,6 @@ proc finishImport*(state: var AppState) =
   state.reportSessionO(j)
   state.survey.joining = Joining()
 
-proc keptCopyUse(state: AppState): seq[string] =
-  ## What a match to the project's survey takes from the copies shown in place of files
-  ## the last import could not read, in a sentence each.
-  for copy in state.survey.keptShown:
-    let i = state.survey.layers.findFile(copy)
-    if i >= 0:
-      template l: untyped = state.survey.layers.layers[i]
-      var parts: seq[string] = @[]
-      if l.points[prSource].len > 0: parts.add plural(l.points[prSource].len, "source point")
-      if l.points[prReceiver].len > 0:
-        parts.add plural(l.points[prReceiver].len, "receiver point")
-      if l.relationRuns > 0: parts.add plural(l.relationRuns, "relation record")
-      if parts.len > 0:
-        result.add "It uses the " & parts.join(" and ") & " of the project's kept copy of " &
-          copy.extractFilename & ", whose original the last import could not read."
-
 proc omitUnread(state: var AppState; path, reason: string) =
   template j: untyped = state.survey.joining
   j.files.keepItIf(it.path != path)
@@ -623,7 +605,6 @@ proc dropFiles(state: var AppState; paths: seq[string]) =
 proc dropLeftOut(state: var AppState): bool =
   template j: untyped = state.survey.joining
   if j.outcome == joCancelled: return false
-  if not (j.auto or j.carried): state.survey.keptShown.setLen 0
   if j.leftOut.len == 0: return false
   state.dropFiles(j.leftOut)
   state.survey.unread = move j.leftOut
@@ -738,19 +719,10 @@ proc takeHeldAsk*(state: var AppState; ans: Answer;
     else: empty(state)
 
 proc reportUnread(state: var AppState) =
-  # Describe what remains on the map for each unread original.
-  template p: untyped = state.project
+  # Say that nothing of each unread original is shown.
   for path in state.survey.unread:
     let name = path.extractFilename
-    var sentence = "Nothing from " & name & " is shown."
-    for c in p.doc.survey:
-      let copy = p.dir.partOf(c.copy)
-      let i = state.survey.layers.findFile(copy)
-      if i >= 0 and p.dir.copyOf(c, path):
-        sentence = "The project's kept copy of " & name & " is shown with " &
-          state.survey.layers.layers[i].summary & "."
-        state.survey.keptShown.add copy
-        break
+    let sentence = "Nothing from " & name & " is shown."
     state.log.add(sevInfo, "survey", sentence)
     state.survey.joinReports.addImportWord(sentence)
   state.survey.unread.setLen 0

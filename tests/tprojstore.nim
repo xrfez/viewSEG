@@ -9,6 +9,8 @@
 ## - a quit during a switch loses nothing already handed to the old database;
 ## - a project with no id keeps the user's database. Allowing a survey fill
 ##   by removing the id and database checks queued a write there.
+##   This pins the outcome (no survey is held without an id); the `isProjectId` checks in
+##   submitSurveyFill and submitSurveyClear are redundant with `recordsWanted` being "" there.
 ## - a kill made with no project is not copied into a new project: the plot shows none, the
 ##   project's database has no row, a reopen still has none, and closing the project shows
 ##   the kill again from the user's database. `bringMemory` brings nothing, true or false.

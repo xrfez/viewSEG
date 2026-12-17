@@ -82,6 +82,11 @@ func hasCsv(files: openArray[JoinFile]): bool =
   for f in files:
     if f.kind == jkCsv: return true
 
+func sendsOverwrite*(ticked, inProject: bool; files: openArray[JoinFile]): bool =
+  ## Whether Import sends the overwrite: the box is ticked, a project is open and no CSV table
+  ## is chosen.
+  ticked and inProject and not hasCsv(files)
+
 proc open*(ui: var JoinUi) =
   ## Shows the window in front with merge selected.
   ui.overwrite = false
@@ -365,6 +370,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     for a in 0 ..< ui.added.len:
       igPushID_Int(cint(10_000 + a))
       if igSmallButton(IconRemove.cstring): drop = a
+      marks.marked("join.leave " & ui.added[a].path.extractFilename)
       tip("Leave it out")
       igSameLine(0, -1)
       igTextUnformatted((ui.added[a].path.extractFilename & "  (" & $ui.added[a].kind &
@@ -539,7 +545,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     # -- import
     igSeparator()
     let can = not busy and files.len > 0
-    let sendOverwrite = ui.overwrite and st.inProject and not hasCsv(files)
+    let sendOverwrite = sendsOverwrite(ui.overwrite, st.inProject, files)
     igBeginDisabled(not can)
     if igButton((IconSurvey & "  Import").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
         can:
@@ -553,7 +559,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
       elif target < 0: "Put the survey on the map (no seismic file is open to match it to)"
       else: "Put the survey on the map and match it to " & st.sessions[target].name &
         "'s traces, in memory: the file is not changed"
-    if sendOverwrite and files.len > 0:
+    if sendOverwrite and can:
       help.add ", and replace the project's whole survey"
     tip(help, addr marks, "join.run")
     igSameLine(0, -1)

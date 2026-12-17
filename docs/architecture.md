@@ -2525,9 +2525,6 @@ type
       surveyCount: SurveyCount # core/app/surveycount: X files and relations last submitted
                                # to the records database
       unread: seq[string] # originals awaiting the project's survey restore
-      keptShown: seq[string] # the project's copies shown for files the last import could not
-                             # read: a match to the project's survey says what it takes
-                             # from them
     map: MapState            # core/mapstate: the map's view, the views before it, the
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
