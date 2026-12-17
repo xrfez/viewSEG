@@ -556,8 +556,8 @@ proc main*() =
           f.mapWindow.foldResult.files == 5
         result = pressDid("Fold difference ticked", released, counted)
         if result:
-          doAssert "largest" in f.mapWindow.foldLayerLine(fkDifference),
-            f.mapWindow.foldLayerLine(fkDifference)
+          let line = f.mapWindow.foldLayerLine(fkDifference)
+          doAssert line == "Fold difference: largest " & $f.mapWindow.foldResult.maxFold, line
       step("Fold difference ticked", startTap, differenceCounted)
       step("the popover closed again", closePopover, proc (f: FrameInfo): bool =
         wait > 4 and f.markOf("map.fold").size.x == 0)
@@ -643,6 +643,8 @@ proc main*() =
         result = wait > 6
         if result:
           doAssert f.markOf("map.fold offsets").size.x > 0, "the popover is open"
+          let line = f.mapWindow.foldLayerLine
+          doAssert line == "Pre-plot fold: max fold " & $f.mapWindow.foldResult.maxFold, line
           f.desktop("map-fold-offset.png"))
       step("edges refused", proc (f: FrameInfo) =
         box = Typed(press: Press(at: f.markOf("map.fold offsets").centre))
