@@ -21,9 +21,10 @@
 ##   open then opens that project;
 ## - two projects made by New project carry two different ids, each 32
 ##   lower-case hexadecimal digits, and project.nif reads back with it.
-## - New project from the window or the agent leaves out the old cache and survey-copy folders.
+## - New project from the window or the agent makes no cache, survey or survey-copy folder.
 ##
-## Creating those old folders made "New created old project folders" fail.
+## Creating those old folders made "New created old project folders" fail; checked by
+## adding "survey" back to the folders New makes (projectjobs.nim makeProject).
 ## Seen to fail: with New project taking `kept.displayPresets`, "New project did not take the
 ## presets in effect"; with `followProject` not called after the drained inbox,
 ## "the file was not matched to the project's survey".
@@ -372,7 +373,7 @@ proc checkConcurrentNew(root: string) =
   let dir = root / "Shared New"
   createDir(dir)
   let doc = dir / ProjectFileName
-  let survey = dir / SurveyFolder
+  let vendors = dir / VendorFolderName
   var first = start(root / "first-config")
   defer: discard first.shutdown()
   var second = start(root / "second-config")
@@ -381,11 +382,10 @@ proc checkConcurrentNew(root: string) =
   defer:
     setFsHook(nil)
     setIoHook(nil)
-  fault(survey, fkPermits, {foWrite})
+  fault(vendors, fkPermits, {foWrite})
   defer:
     grant(2)
-    release(survey)
-  fault(dir / SurveyCopies, fkNone, {foWrite})
+    release(vendors)
 
   template bothSettled(cond: untyped): bool =
     waitUntil((discard first.drainInbox(); discard second.drainInbox(); cond))
@@ -396,10 +396,9 @@ proc checkConcurrentNew(root: string) =
   second.apply Command(kind: ckNewProject, projectPath: dir, projectName: "Second")
   doAssert bothSettled(hung() == 2 or second.openRefusal.len > 0),
     "the second New neither reached the subfolder nor refused the lock"
-  grant()
+  grant(16) # the folder, then the notes the winner writes into it
   doAssert bothSettled(first.inProject or second.inProject), "neither New made the project"
   let winner = readFile(doc)
-  grant()
   doAssert bothSettled(first.projectOpening.len == 0 and second.projectOpening.len == 0),
     "the two New commands did not finish"
   doAssert first.inProject xor second.inProject, "two New commands opened the same project"
@@ -457,7 +456,7 @@ proc checkRefusedNew(root: string) =
     doAssert retry.settle(retry.inProject and retry.projectOpening.len == 0),
       "a second New could not make the project"
     doAssert retry.project.dir == dir and fileExists(dir / ProjectFileName)
-    let oldFolders = ["cache", "survey" / "files"].filterIt(dirExists(dir / it))
+    let oldFolders = ["cache", "survey", "survey" / "files"].filterIt(dirExists(dir / it))
     doAssert oldFolders.len == 0, "New created old project folders: " & $oldFolders
 
   block folderAppeared:
@@ -736,6 +735,7 @@ proc main*() =
       let startup = st.jobs.list.filterIt(it.spec.title == "Open the startup project")[^1]
       releaseAll()
       let store = job / SurveyStoreName
+      createDir(job / SurveyFolder) # an older project has it; a new one does not
       writeFile(store, "obsolete survey data")
       fault(store, fkFail, {foOpen})
       st.apply Command(kind: ckOpenProject, projectPath: job)

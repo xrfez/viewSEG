@@ -414,8 +414,8 @@ contribute to aggregate totals.
 The non-killed count includes each key with any non-killed copy. Receiver rows apply
 log validity. Source rows keep measurements for all timed shots. The reducer keeps
 calls, unlisted pairs and observations in a private scratch SQLite database with a
-2 MiB page-cache target, in a file of the folder the caller names (the open project's
-cache folder, else the program's; never a data folder, and never one SQLite picks from
+2 MiB page-cache target, in a file of the folder the caller names (the program's index
+cache folder, else the temp folder; never a data folder, and never one SQLite picks from
 `TMPDIR`). Finishing or discarding the build releases the workspace and removes the
 file. The result holds row totals,
 measured opportunities and diagnostic counts for the file.
@@ -426,8 +426,8 @@ and the fold of its placed traces per bin; an invalid shot's calls keep no count
 bin. `core/app/jobcountplan` turns a counted file into the store's `JobFileCommit`: every
 owner names all the files of the add that hold it. `core/app/jobcountadd` counts each
 selected file once, keeps its kind, content and owner keys, and parks its commit rows in a
-scratch database (`core/app/jobcountpark`, in the project's cache folder, else the
-program's) until every file is counted and the kinds agree; then it asks the store file by
+scratch database (`core/app/jobcountpark`, in the program's index cache folder, else
+the temp folder) until every file is counted and the kinds agree; then it asks the store file by
 file from the parked rows, so an add holds one file's rows at a time and reads no file twice.
 ## Job count errors
 
@@ -1176,7 +1176,7 @@ first in the survey files decides, whatever order the copies arrive in. When no 
 for an outside midpoint or for missing positions when every copy lacks a survey endpoint.
 The worker keeps up to 16,384 identities in memory before moving them into a private scratch
 SQLite database with a 1 MiB page-cache target, in a file of the folder the caller names (the
-open project's cache folder, else the program's; never a data folder, and never one SQLite picks
+program's index cache folder, else the temp folder; never a data folder, and never one SQLite picks
 from `TMPDIR`). It releases that workspace, and removes the file, when the reducer goes out of
 scope. The per-file result contains sparse 64-bit bin counts and diagnostics.
 

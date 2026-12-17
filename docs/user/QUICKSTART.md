@@ -524,8 +524,8 @@ own result. It asks first, **Add the job counts of this selection?**: **Yes** ad
 **Cancel** or Escape adds nothing. The question names the switch of each side as the add
 will use it: one chosen in the Project window's **Job counts** section by its word, one left
 alone by what the files' gathers give it ("Receivers: append with shot gathers, overwrite
-with receiver gathers."). Each file is read once: every file is counted (its counts wait in the
-project's cache folder) before the first is written, so a selection that mixes shot and
+with receiver gathers."). Each file is read once: every file is counted (its counts wait in a scratch
+database in the program's cache folder) before the first is written, so a selection that mixes shot and
 receiver files writes nothing. The Database tab has no such button.
 
 While a check runs, a progress bar and **Stop** show; the Jobs window lists it too.

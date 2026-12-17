@@ -1,8 +1,8 @@
 ## The counted rows of an add's files, parked between each file's one count and its
 ## ask. The add counts every file before it asks the first one (the whole add names
 ## the files that hold each owner, D475, and a mixed add writes nothing), so the rows
-## wait here, in a scratch database the add's caller places (the project's cache
-## folder, else the program's), not in memory: the add holds one file's rows at a
+## wait here, in a scratch database the add's caller places (the program's index
+## cache folder, else the temp folder), not in memory: the add holds one file's rows at a
 ## time, however many files it counts, and reads each file once.
 
 import std/typetraits

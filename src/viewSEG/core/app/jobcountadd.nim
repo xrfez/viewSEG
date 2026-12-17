@@ -57,8 +57,8 @@ type
 
   AddBits* = object
     ## The selection copied at the press, the store to ask, and the folder the
-    ## counted rows are parked in until they are asked (the project's cache folder,
-    ## else the program's; never a data folder).
+    ## counted rows are parked in until they are asked (the program's index cache
+    ## folder, else the temp folder; never a data folder).
     paths*: seq[string]
     folder*: string
     subfolders*: bool

@@ -97,7 +97,8 @@ Land 2026/                  the project folder: this is what is opened
   records.vsdb              a copy of the records database, written only by Project > Database > Backup
 ```
 
-Older projects may also have `cache/`, `files/`, `survey/files/` or `shotlogs/`.
+Older projects may also have `cache/`, `files/`, `survey/` (with `files/`, `survey.bin` and
+`made/`) or `shotlogs/`; a new project makes none of them.
 These folders stay in place when the project is opened.
 
 - **Logs/ holds the messages of each start of the program in the project**, one new file

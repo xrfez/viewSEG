@@ -56,8 +56,8 @@ type
 
 func initJobFoldReducer*(grid: Binning; scratchDir: string): JobFoldReducer =
   ## Start an empty reduction on the active survey grid. Past the in-memory workspace the
-  ## identities spill to a scratch database file in `scratchDir`: the open project's cache
-  ## folder, the program's cache folder when no project is open; never a data folder.
+  ## identities spill to a scratch database file in `scratchDir`: the program's index cache
+  ## folder, else the temp folder; never a data folder.
   JobFoldReducer(grid: grid, scratchDir: scratchDir)
 
 func foldCounts*(r: JobFoldReducer): lent JobFoldCounts {.inline.} =

@@ -727,8 +727,8 @@ proc openScratch*(dir: string; stem: string): Database =
   ## Opens a private, disposable database in a new file in folder `dir`, on the current
   ## thread: `<dir>/<stem>.<thread>.<n>.<process id>.tmp`. Its pages stay in SQLite's cache
   ## and spill to that file only, never to a folder SQLite picks itself (`TMPDIR`,
-  ## `SQLITE_TMPDIR`), so the caller chooses the disk: the project's cache folder, else the
-  ## program's. The file is removed when the connection closes (a crash leaves it). A
+  ## `SQLITE_TMPDIR`), so the caller chooses the disk: the program's index cache folder, else
+  ## the temp folder. The file is removed when the connection closes (a crash leaves it). A
   ## folder that cannot take the file raises `StoreError`.
   inc scratchCount
   var f: File

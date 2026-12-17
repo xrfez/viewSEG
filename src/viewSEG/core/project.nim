@@ -37,8 +37,9 @@ const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
   ProjectVersion* = 1                    ## the document's format
   ProjectLayoutName* = "layout.nif"      ## the windows' arrangement in the project
-  SurveyFolder* = "survey"
-  SurveyCopies* = "survey/files"         ## the survey files copied into the project
+  SurveyFolder* = "survey"               ## the survey folder an older project kept; a job's
+                                         ## exclusive-resource key, made by no new project
+  SurveyCopies* = "survey/files"         ## where an older project kept copies of its survey files; not written
   GridsFolder* = "grids"                 ## coordinate transformation grid files of the project
   SurveyStoreName* = "survey/survey.bin" ## the survey as imported
   LockName* = ".lock"                    ## the lock between programs

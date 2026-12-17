@@ -182,8 +182,8 @@ proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
 
 proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
   ## Start a worker-local reduction with an exact, spillable workspace: a scratch
-  ## database file in `scratchDir`, the open project's cache folder, else the
-  ## program's; never a data folder. A folder that cannot take the file raises
+  ## database file in `scratchDir`, the program's index cache folder, else the
+  ## temp folder; never a data folder. A folder that cannot take the file raises
   ## StoreError, and a later StoreError invalidates the build. Discard the build
   ## to release the workspace and remove its file. Past `InMemoryRows` on a side,
   ## the rows spill to a scratch file in `scratchDir` too.
