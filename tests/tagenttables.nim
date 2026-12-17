@@ -133,6 +133,8 @@
 ## Without registering vibratorOptions, "the named vibratorOptions part was refused".
 ## Removing the Vibrator view check in vibratorDocs includes the Spectrogram window's rows.
 ## Removing the `problem` check on the ground force's rows leaves them available.
+## Removing the `problem` check on the 100 % force, Set from this sweep and target rows
+## leaves them available.
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils]
@@ -158,7 +160,7 @@ from viewSEG/core/project import VibJobWeights
 import viewSEG/core/app/[listsync, projectdbs, shottable]
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
-import utils/[breakfiles, chosenref, fixtures, listprojects, vibfiles, waiting]
+import utils/[breakfiles, chosenref, fixtures, listprojects, sigfiles, vibfiles, waiting]
 from utils/records import recordsReady
 
 const
@@ -1069,7 +1071,11 @@ proc main*() =
         not st.plots[1].waiting), "the windows did not answer"
       st.useLiveAgentLevel(alChange)
       const ids = ["roles", "limits", "details", "settings", "freeze", "role.ref",
-        "roles.codes", "role.gf", "polarity.gf", "role.m", "polarity.m", "role.b", "swap"]
+        "roles.codes", "role.gf", "polarity.gf", "role.m", "polarity.m", "role.b", "swap",
+        "judge", "harmonics", "phase", "top", "reaction", "baseplate", "hundred",
+        "hundred.set", "target", "set", "set.b", "set.a", "reset", "limit.avgphase",
+        "limit.peakphase", "limit.avgdistortion", "limit.peakdistortion", "limit.avgforce",
+        "limit.peakforce", "limit.samesweep", "limit.delay", "qcwindow"]
       let id = st.plots[0].id
       proc rowsOf(): JsonNode =
         st.stateReport(fe, part).body["vibratorOptions"]["options"]
@@ -1079,7 +1085,7 @@ proc main*() =
         let row = rows[i]
         doAssert row["id"].getStr == "vibrator." & $id & "." & ids[i], $row
         doAssert row["explain"].getStr.len > 0, $row
-        doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
+        doAssert row["available"].getBool == not row.hasKey("whyNot"), $row
       doAssert rows[2]["value"].getStr == "off" and rows[4]["value"].getStr == "off"
       doAssert rows[8]["value"].getStr == "as recorded", $rows[8]
       doAssert "details" in rows[2]["change"].getStr and
@@ -1091,15 +1097,39 @@ proc main*() =
       doAssert rows[0]["explain"].getStr.startsWith("Ref: ") or
         rows[0]["explain"].getStr.startsWith("Roles: ") or "Roles: which trace" in
         rows[0]["explain"].getStr, rows[0]["explain"].getStr
+      # the settings, in the same read
+      proc byId(rows: JsonNode; suffix: string): JsonNode =
+        for row in rows:
+          if row["id"].getStr == "vibrator." & $id & "." & suffix: return row
+        doAssert false, "no row " & suffix
+      for suffix in ["harmonics", "phase", "top", "target", "limit.avgphase", "qcwindow"]:
+        doAssert rows.byId(suffix)["change"].getStr.startsWith("command \"plot display\": " &
+          "plot (the window's id: " & $id & ")"), suffix
+      doAssert rows.byId("harmonics")["value"].getStr == "5" and
+        rows.byId("phase")["value"].getStr == "Absolute" and
+        rows.byId("limit.avgphase")["value"].getStr == "5" and
+        rows.byId("limit.peakforce")["value"].getStr == "120" and
+        rows.byId("qcwindow")["value"].getStr == "500", $rows
+      doAssert not rows.byId("set")["available"].getBool and
+        "Only a .vib" in rows.byId("set")["whyNot"].getStr, "a SEG-Y record has one set"
+      doAssert "floorDb" notin rows.byId("reset")["refused"].getStr and
+        "harmonics 5" in rows.byId("reset")["refused"].getStr and
+        not rows.byId("reset").hasKey("change"), $rows.byId("reset")
+      doAssert rows.byId("limit.samesweep")["explain"].getStr.len > 0 and
+        rows.byId("limit.delay")["unit"].getStr == "samples", $rows.byId("limit.delay")
       var applied = false
       let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": id,
-        "plotParams": {"details": true, "roles": {"groundForcePolarity": "reversed"}},
+        "plotParams": {"details": true, "harmonics": 7, "qcWindowMs": 250,
+        "qc": {"avgPhaseDeg": nil}, "roles": {"groundForcePolarity": "reversed"}},
         "plotFrozen": true}), applied)
       doAssert applied and not edited.isError, edited
       rows = rowsOf()
       doAssert rows[2]["value"].getStr == "on" and rows[4]["value"].getStr == "on" and
         rows[8]["value"].getStr == "reversed", $rows
       doAssert rows[2]["explain"].getStr.startsWith("Details (on): "), rows[2]["explain"].getStr
+      doAssert rows.byId("harmonics")["value"].getStr == "7" and
+        rows.byId("qcwindow")["value"].getStr == "250" and
+        rows.byId("limit.avgphase")["value"].getStr == "", $rows
       # a window with no analysis (no Ref here, as a .vib without ground force is not judged):
       # the ground force's rows say why, as the analysis holds it
       let unjudged = st.runCommand(fe, $(%*{"kind": "plot display", "plot": id,
@@ -1113,10 +1143,42 @@ proc main*() =
           rows[i]["whyNot"].getStr == st.plots[0].result.problem, $rows[i]
       for i in [9, 10, 11]:
         doAssert rows[i]["available"].getBool, $rows[i]
+      for suffix in ["hundred", "hundred.set", "target"]:
+        doAssert not rows.byId(suffix)["available"].getBool and
+          rows.byId(suffix)["whyNot"].getStr == st.plots[0].result.problem, suffix
+      doAssert rows.byId("harmonics")["available"].getBool
       doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("vibratorOptions"),
         "a different named part includes Vibrator options"
       doAssert not st.stateReport(fe, "{}").body.hasKey("vibratorOptions"),
         "the overview includes Vibrator options"
+
+  block vibratorOptionsSignature:
+    ## A .vib's roles are named by its codes and it has no masses; it has two accelerometer
+    ## sets. Seen to fail with the signature checks of vibRow and vibSettingRow removed.
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: vibFile(fx.dir, "s.vib"))
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let base = st.sessions[0].base
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+        plotTraces: @[base, base + 1, base + 2, base + 3])
+      doAssert st.settle(st.plots.len == 1 and not st.plots[0].waiting), "no answer"
+      let rows = st.stateReport(Frontend(), """{"parts":["vibratorOptions"]}""").body[
+        "vibratorOptions"]["options"]
+      var seen: seq[string]
+      for row in rows:
+        let id = row["id"].getStr
+        seen.add id
+        if id.endsWith(".role.ref") or id.endsWith(".swap") or id.endsWith(".roles.codes"):
+          doAssert not row["available"].getBool and
+            row["whyNot"].getStr == "from the controller's channels (trace codes)", $row
+        elif id.endsWith(".reaction") or id.endsWith(".baseplate"):
+          doAssert not row["available"].getBool and
+            row["whyNot"].getStr.startsWith("No masses are asked for this file. "), $row
+        elif id.endsWith(".set") or id.endsWith(".set.b") or id.endsWith(".set.a"):
+          doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
+      doAssert seen.len == 35, $seen.len
 
   block spectrumOptionsNamed:
     var st = initAppState()

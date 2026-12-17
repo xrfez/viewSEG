@@ -63,7 +63,7 @@
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
   plotdocs, processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state, traceorder,
-  underlaystate, underlays, windowbook]
+  underlaystate, underlays, vibdocs, windowbook]
 from viewSEG/core/vibjudge import ProjectReferencePrefix
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
@@ -745,6 +745,19 @@ proc main*() =
     doAssert fkWords(fkoReset).explain == ResetTip and fkWords(fkoFreeze).explain == FreezeTip
     doAssert fkWords(fkoFloor) == spectrogramWords(sgoFloor)
     doAssert fkWords(fkoMap) == spectrogramWords(sgoMap)
+
+  block vibratorControlWords:
+    const labels = ["Ground force:", "Harmonics to", PhaseLabel, "Top frequency (Hz)",
+      "Reaction mass", "baseplate", "100 % force =", "Set from this sweep", "Target force (%)",
+      "Judge set", "B", "A", ResetLabel, "Average phase ≤", "Peak phase ≤",
+      "Average distortion ≤", "Peak distortion ≤", "Average force ≥", "Peak force ≤",
+      "Same sweep ≤", "Delay ≤", "QC window"]
+    for setting in VibSetting:
+      let words = vibSettingWords(setting)
+      doAssert words.label == labels[ord(setting)], $words
+    doAssert vibSettingWords(vsReset).explain == ResetTip and
+      vibSettingWords(vsPhase).explain == PhaseShowTip
+    doAssert vibWords(voFreeze).explain == FreezeTip and vibWords(voFreeze).label == FreezeLabel
 
   block sharedControlWords:
     # Seen to fail: with reopenIntervalText deleting ".0" again, "1000.05" read "10005"; with

@@ -4,7 +4,7 @@
 ## the window's ID: "envelope.3.against". Reset and Freeze are one label and one tooltip for
 ## every plot window; the window kinds that have no table of their own draw them from here too.
 
-import std/strutils
+import std/[math, strutils]
 import colourmaps, command, optiondocs, phasepicture, phaseshow, plotoptions, spectrumdocs, state,
     vibjudge
 from units import sensible
@@ -61,6 +61,19 @@ func builtinWords*(view: AnalysisView): string =
     "maxLagMs " & boxNumber(b.maxLagMs) & ", phaseShow \"" & $b.phaseShow & "\""
   of avFk:
     "floorDb " & boxNumber(b.floorDb) & ", colourMap \"" & $b.colourMap & "\", fkRaw " & $b.fkRaw
+  of avVibrator:
+    func num(x: float64): string = (if x.isNaN: "null" else: boxNumber(x))
+    "harmonics " & $b.harmonics & ", phaseShow \"" & $b.phaseShow & "\", details " &
+      $b.details & ", reactionMassKg " & num(b.reactionMassKg) & ", baseplateMassKg " &
+      num(b.baseplateMassKg) & ", qcWindowMs " & num(b.qcWindowMs) & ", targetPct " &
+      num(b.targetPct) & ", forceHundredPct " & num(b.forceHundredPct) &
+      ", forceHundredWeighted " & num(b.forceHundredWeighted) & ", qc {avgPhaseDeg " &
+      num(b.qc.avgPhaseDeg) & ", peakPhaseDeg " & num(b.qc.peakPhaseDeg) &
+      ", avgDistortionPct " & num(b.qc.avgDistortionPct) & ", peakDistortionPct " &
+      num(b.qc.peakDistortionPct) & ", avgForcePct " & num(b.qc.avgForcePct) &
+      ", peakForcePct " & num(b.qc.peakForcePct) & ", sweepMatchPct " &
+      num(b.qc.sweepMatchPct) & ", sweepDelaySamples " & num(b.qc.sweepDelaySamples) &
+      "}; the typed top frequencies are cleared"
   else: ""
 
 func resetRow*(id: string; view: AnalysisView): OptionDoc =

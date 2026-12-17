@@ -21,6 +21,7 @@
 ## Removing the Map plot check gives "a closed Map has an explanation".
 ## Replacing the drawn F-K From tooltip with "First time" fails the named-read comparison.
 ## Replacing the drawn Vibrator Details tooltip with "More" fails the same comparison.
+## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -390,6 +391,32 @@ proc main*() =
     click("new plot 1.verdict")
     step("the roles closed", noop, proc (f: FrameInfo): bool =
       f.markOf("new plot 1.role Ref").size.x == 0)
+    click("new plot 1.wheel")
+    step("the settings opened", noop, proc (f: FrameInfo): bool =
+      f.markOf("new plot 1.reaction mass").size.x > 0)
+    for (id, mark) in [("judge", "judge"), ("harmonics", "harmonics"),
+        ("phase", "phase show"), ("top", "top frequency"), ("reaction", "reaction mass"),
+        ("baseplate", "baseplate mass"), ("hundred", "force target"),
+        ("hundred.set", "set hundred"), ("target", "target force"), ("reset", "reset")]:
+      vibOptionTip(id, mark)
+    click("new plot 1.verdict")
+    step("the settings closed", noop, proc (f: FrameInfo): bool =
+      f.markOf("new plot 1.reaction mass").size.x == 0)
+    click("new plot 1.limits")
+    step("the limits opened", noop, proc (f: FrameInfo): bool =
+      f.markOf("new plot 1.qc window").size.x > 0)
+    for (id, mark) in [("limit.avgphase", "qc box Average phase ≤"),
+        ("limit.peakphase", "qc box Peak phase ≤"),
+        ("limit.avgdistortion", "qc box Average distortion ≤"),
+        ("limit.peakdistortion", "qc box Peak distortion ≤"),
+        ("limit.avgforce", "qc box Average force ≥"), ("limit.peakforce",
+            "qc box Peak force ≤"),
+        ("limit.samesweep", "qc box Same sweep ≤"), ("limit.delay", "qc box Delay ≤"),
+        ("qcwindow", "qc window")]:
+      vibOptionTip(id, mark)
+    click("new plot 1.verdict")
+    step("the limits closed", noop, proc (f: FrameInfo): bool =
+      f.markOf("new plot 1.qc window").size.x == 0)
     hoverAll("new plot 1", proc (f: FrameInfo): int = f.core.plots[0].result.plots.len,
       proc (f: FrameInfo; pane: int): string = f.core.explainPane(f.core.plots[0], pane),
       reach = true)

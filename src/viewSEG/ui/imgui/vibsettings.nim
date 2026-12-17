@@ -254,7 +254,7 @@ proc drawGroundForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: fl
   group("Ground force", name, marks)
   if w.result.bothSignals or w.result.canMake:
     const judgeNames = [joRecorded: "In the record", joWeighted: "Made from mass and baseplate"]
-    label("Ground force:")
+    label(vibSettingWords(vsJudge).label)
     igSetNextItemWidth(buttonWidth(judgeNames[joWeighted]) + igGetFrameHeight())
     if igBeginCombo("##judge", judgeNames[p.roles.judge].cstring, 0):
       for j in JudgeOn:
@@ -264,23 +264,18 @@ proc drawGroundForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: fl
         marks.mark(name & ".judge " & $j)
       igEndCombo()
     marks.mark(name & ".judge")
-    tip("Which ground force the window uses: its plots, the verdict and the limits table. " &
-      "In the record is the trace coded as ground force, as it is. Made from mass and " &
-      "baseplate is the weighted sum formed here, Mr·M + Mb·B, with the masses you typed (a " &
-      "converter's SEG-Y file: its reaction-mass and baseplate weights, which undo the " &
-      "converter's scaling). A .dat's channels are forces already (plain sum) and a .vib " &
-      "uses its header's weights. Remembered with the roles, for this file layout")
+    tip(st.vibSettingTip(w, vsJudge))
     if w.result.madeNote.len > 0:
       wrapped(w.result.madeNote, t)
       marks.mark(name & ".judge note")
-  label("Harmonics to")
+  label(vibSettingWords(vsHarmonics).label)
   var h = cint(p.harmonics)
   igSetNextItemWidth(box)
   if igInputInt("##harmonics", addr h, 0, 0, 0) and HarmonicRange.allows(float64(h)) and
       h != p.harmonics:
     (p.harmonics, changed) = (int(h), true)
   marks.mark(name & ".harmonics")
-  tip("The highest harmonic tracked (2 to 16): THD sums them from the 2nd")
+  tip(vibSettingWords(vsHarmonics).explain)
   let line = beginControlLine()
   line.phaseShowCombo(name, marks, p, changed)
   # the top frequency of the sweep (the band distortion is judged in)
@@ -289,7 +284,7 @@ proc drawGroundForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: fl
   let typedTop = if planeAt >= 0: st.vibTyped(st.plots[planeAt]) else: p.tops.topOf(topKey)
   let shownTop = if typedTop.isNaN: (if band.hz.isNaN: NaN else: round(band.hz * 10) / 10)
                  else: typedTop
-  label("Top frequency (Hz)")
+  label(vibSettingWords(vsTopFrequency).label)
   if limitBox("##topfrequency", shownTop, box, typed):
     if typed.isNaN:
       if not typedTop.isNaN: (p.tops, changed) = (p.tops.withTop(topKey, NaN), true)
@@ -299,12 +294,7 @@ proc drawGroundForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: fl
       res.notes.add "The top frequency must be " & TopHzRange.words & ", not " &
         sensible(typed) & "."
   marks.mark(name & ".top frequency")
-  tip("The sweep's top frequency, Hz: distortion is the harmonics up to it (the in-band " &
-    "distortion a vibrator controller reports), shown and judged here. A generated " &
-    "Ref fills it exactly with its end frequency; another is read from its " &
-    "frequency track (a line to the sweep's end, to a whole hertz when it is within 0.5 % " &
-    "of one: type the sweep's design value when it is not). Empty: from Ref. " &
-    "What is typed is kept with the project's reference")
+  tip(st.vibSettingTip(w, vsTopFrequency))
   igSameLine(0, -1)
   igAlignTextToFramePadding()
   igTextDisabled(
@@ -354,8 +344,7 @@ proc drawMassesGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32
     igTextUnformatted(cstring(text), nil)
     igSameLine(0, -1)
   if forceNote.len > 0:
-    wrapped("No masses are asked for this file. " & forceNote & ". Made from mass and " &
-      "baseplate (Ground force) uses the file's own weights.", t)
+    wrapped(massesNote(forceNote), t)
     marks.mark(name & ".masses note")
     return
   let units = st.settings.units
@@ -379,22 +368,19 @@ proc drawMassesGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32
           "(the roles are set that way; Swap mass and baseplate in Roles turns them)"
         else: "") & ".", t)
       marks.mark(name & ".masses traces")
-  label("Reaction mass")
+  label(vibSettingWords(vsReactionMass).label)
   let shownReaction = massBoxValue(p.reactionMassKg, units)
   if limitBox("##reaction." & $units, shownReaction, box, typed):
     takeMass("reaction mass", p.reactionMassKg, shownReaction)
   marks.mark(name & ".reaction mass")
-  tip("The reaction mass, in " & unitWord & ": with the baseplate's, the ground force is " &
-    "generated from M and B (Mr·M + Mb·B), drawn over the recorded one. Empty: none. " &
-    "A mass is " & massLimitWords(units) & ".")
+  tip(st.vibSettingTip(w, vsReactionMass))
   igSameLine(0, -1)
-  label("baseplate")
+  label(vibSettingWords(vsBaseplateMass).label)
   let shownBase = massBoxValue(p.baseplateMassKg, units)
   if limitBox("##baseplate." & $units, shownBase, box, typed):
     takeMass("baseplate's mass", p.baseplateMassKg, shownBase)
   marks.mark(name & ".baseplate mass")
-  tip("The baseplate's mass, in " & unitWord & ". Empty: none. A mass is " &
-    massLimitWords(units) & ".")
+  tip(st.vibSettingTip(w, vsBaseplateMass))
   drawUnitToggle(name, t, marks, res, st)
   if st.inProject and st.vibConverter(w):
     # a converter's weights are the project's one set (not per vibrator): said, never asked
@@ -414,12 +400,11 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   let units = st.settings.units
   group("Force", name, marks)
   # the unit of the judged force (GF counts, or GF from M and B's kg x counts)
-  let judgedAxis = if w.result.judgedAxis.len > 0: w.result.judgedAxis
-                   else: forceAxisLabel(w.result.plots)
+  let judgedAxis = w.judgedForceAxis
   let forceShown = forceLimitOf(judgedAxis, units)
-  label("100 % force =")
+  label(vibSettingWords(vsHundredForce).label)
   # the full scale of the signal judged (GF in counts, GF (M, B) in kg × counts)
-  let weighted = w.result.judged == "GF (M, B)" and not w.result.sameAsRecorded
+  let weighted = w.judgedWeighted
   let judgedUnit = unitOfLabel(judgedAxis)
   # (a signature file's typed 100 % force is shown as it is applied: in the unit now on the
   # axis, or not at all when it was typed in another unit and cannot be converted)
@@ -445,15 +430,7 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     else:
       res.notes.add "100 % force must be above 0, not " & sensible(typed) & "."
   marks.mark(name & ".force target")
-  tip("The force that is 100 % (full scale) of " &
-    (if weighted: "the ground force made from M and B" else: "the ground force") &
-    " (each has its own: counts, or kg x counts; a .dat's or .vib's two are the same), " &
-    "in the unit of the signal judged" &
-    (if forceShown.unit.len > 0: " (" & forceShown.unit & ")" else: "") &
-    ". The file cannot tell it (no sensor sensitivities): take it from the vibrator's " &
-    "own QC of one sweep. The peak force limit is in % of it; the average force limit is " &
-    "in % of the target below. Empty: the force is not judged, and the limits table " &
-    "says which box to fill")
+  tip(st.vibSettingTip(w, vsHundredForce))
   if forceShown.unit.len > 0:
     igSameLine(0, -1)
     igAlignTextToFramePadding()
@@ -492,24 +469,18 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
       wrapped(guard, t, colour = rlWarning)
       marks.mark(name & ".hundred guard")
   # 100 % from this very sweep: its average force (the verdict's) over the target's share
-  let average = w.result.qc.stats.avgForce
-  let fromSweep = average / ((if p.targetPct > 0: p.targetPct else: 100.0) / 100)
+  let fromSweep = w.hundredFromSweep
   let fromSweepOk = ForceHundredRange.allows(fromSweep)
   igBeginDisabled(not fromSweepOk)
-  if igSmallButton("Set from this sweep##hundred"):
+  if igSmallButton((vibSettingWords(vsSetHundred).label & "##hundred").cstring):
     if weighted: p.forceHundredWeighted = fromSweep
     else: (p.forceHundredPct, p.forceHundredUnit) = (fromSweep, judgedUnit)
     p.forceHundredHow = hhSweep
     changed = true
   igEndDisabled()
   marks.mark(name & ".set hundred")
-  tip("Use on a sweep where the vibrator held its target force: 100 % force becomes this " &
-    "sweep's average force divided by the target (" &
-    (if p.targetPct > 0: sensible(p.targetPct) else: "100") & " %). Kept like a typed value" &
-    (if fromSweepOk: "" else: ". Not available here: this sweep's value is " &
-      (if fromSweep.isNaN: "not a number" else: sensible(fromSweep)) &
-      ", which the setting does not take (" & ForceHundredRange.words & ")"))
-  label("Target force (%)")
+  tip(st.vibSettingTip(w, vsSetHundred))
+  label(vibSettingWords(vsTargetForce).label)
   # (a signature file's window: empty until typed, and emptied by clearing it; the limits
   # then take 100)
   let sigTarget = forceNote.len > 0
@@ -524,12 +495,8 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
       res.notes.add "The target force must be " & TargetPctRange.words & ", not " &
         sensible(typed) & "."
   marks.mark(name & ".target force")
-  tip("The drive level the sweep was set to, % of 100 % force (the vibrator's force " &
-    "setting, e.g. 60). The average force is judged as % of this target; the peak force " &
-    "as % of the 100 % force. 100 when the sweep is at full scale. Empty: 100" &
-    (if sigTarget: " for the limits, and not typed: a .dat's 100 % force from the " &
-      "controller's target force needs the drive level typed here, in this window"
-      else: ""))
+  tip(st.vibSettingTip(w, vsTargetForce))
+
   if kind != sgNone:
     let open = igCollapsingHeader_TreeNodeFlags("Advanced: force in pounds##advanced", 0)
     marks.mark(name & ".advanced")
@@ -564,18 +531,17 @@ proc drawAccelGroup(name: string; t: Theme; marks: var Marks; p: var AnalysisPar
   ## A `.vib`'s accelerometer set: the window's own choice, not remembered for the next file.
   group("Accelerometer set", name, marks)
   igAlignTextToFramePadding()
-  igTextUnformatted("Judge set", nil)
-  for (which, text) in [(asB, "B"), (asA, "A")]:
+  igTextUnformatted(vibSettingWords(vsJudgeSet).label.cstring, nil)
+  marks.mark(name & ".set label")
+  tip(vibSettingWords(vsJudgeSet).explain)
+  for (which, setting) in [(asB, vsJudgeSetB), (asA, vsJudgeSetA)]:
+    let words = vibSettingWords(setting)
     igSameLine(0, -1)
-    if igRadioButton_Bool((text & "##set" & $which).cstring, p.accelSet == which) and
+    if igRadioButton_Bool((words.label & "##set" & $which).cstring, p.accelSet == which) and
         p.accelSet != which:
       (p.accelSet, changed) = (which, true)
     marks.mark(name & ".set " & $which)
-    tip((if which == asB: "B: the set the .dat file records (the default)"
-      else: "A: the set the controller's QC report follows (probable)"))
-  tip("Which of the two accelerometer sets the window judges: M, B and the ground force " &
-    "computed from them. Set B is the default. This choice is this window's only: it is " &
-    "not remembered for the next file")
+    tip(words.explain)
 
 proc drawWeightsGroup(ui: var VibSettingsUi; st: AppState; planeAt: int; name: string;
     t: Theme; marks: var Marks) =
@@ -734,33 +700,28 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
   if igBeginPopup("##limits", 0):
     ui.limitsSize = igGetWindowSize()
     igTextUnformatted("The verdict's limits (judged on the flat part of the sweep)", nil)
-    template qcLimit(text, id: string; field: untyped; unit, what: string;
-        empty = "Empty: that limit is off") =
+    template qcLimit(setting: VibSetting; id: string; field: untyped) =
+      let words = vibSettingWords(setting)
       igAlignTextToFramePadding()
-      igTextUnformatted(cstring(text), nil)
-      marks.mark(name & ".qc limit " & text)
+      igTextUnformatted(cstring(words.label), nil)
+      marks.mark(name & ".qc limit " & words.label)
       igSameLine(0, -1)
       if limitBox(id, p.qc.field, box, typed) and
           not (typed.isNaN and p.qc.field.isNaN) and typed != p.qc.field:
         (p.qc.field, changed) = (typed, true)
-      tip(what & ". " & empty)
+      marks.mark(name & ".qc box " & words.label)
+      tip(words.explain)
       igSameLine(0, -1)
-      igTextUnformatted(cstring(unit), nil)
-    qcLimit("Average phase ≤", "##qcavgphase", avgPhaseDeg, "°",
-      "The largest average of the windows' mean |phase|, degrees")
-    qcLimit("Peak phase ≤", "##qcpeakphase", peakPhaseDeg, "°",
-      "The largest window's mean |phase|, degrees")
-    qcLimit("Average distortion ≤", "##qcavgdist", avgDistortionPct, "%",
-      "The largest average of the windows' mean in-band distortion, %")
-    qcLimit("Peak distortion ≤", "##qcpeakdist", peakDistortionPct, "%",
-      "The largest window's mean in-band distortion, %")
-    qcLimit("Average force ≥", "##qcavgforce", avgForcePct, "% of target",
-      "The smallest average of the windows' mean force, % of the target force")
-    qcLimit("Peak force ≤", "##qcpeakforce", peakForcePct, "% of 100 %",
-      "The largest peak of a window, % of the 100 % force")
+      igTextUnformatted(cstring(words.unit), nil)
+    qcLimit(vsAvgPhase, "##qcavgphase", avgPhaseDeg)
+    qcLimit(vsPeakPhase, "##qcpeakphase", peakPhaseDeg)
+    qcLimit(vsAvgDistortion, "##qcavgdist", avgDistortionPct)
+    qcLimit(vsPeakDistortion, "##qcpeakdist", peakDistortionPct)
+    qcLimit(vsAvgForce, "##qcavgforce", avgForcePct)
+    qcLimit(vsPeakForce, "##qcpeakforce", peakForcePct)
     igAlignTextToFramePadding()
-    igTextUnformatted("Same sweep ≤", nil)
-    marks.mark(name & ".qc limit Same sweep ≤")
+    igTextUnformatted(vibSettingWords(vsSameSweep).label.cstring, nil)
+    marks.mark(name & ".qc limit " & vibSettingWords(vsSameSweep).label)
     igSameLine(0, -1)
     if limitBox("##qcsweep", p.qc.sweepMatchPct, box, typed):
       if SweepMatchRange.allows(typed):
@@ -768,16 +729,13 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
       elif not typed.isNaN:
         res.notes.add "Same sweep must be " & SweepMatchRange.words & ", not " &
           sensible(typed) & "."
-    tip(capitalizeAscii(st.vibRefWords(w)) & " against the project's reference: amplitudes " &
-      "matched, then the RMS " &
-      "of what remains, % of the signal. A taper, a phase or an end frequency that is not " &
-      "the plan's is over 1. Empty keeps the previous value; a value not above zero is " &
-      "refused and the previous value stays.")
+    marks.mark(name & ".qc box " & vibSettingWords(vsSameSweep).label)
+    tip(st.vibSettingTip(w, vsSameSweep))
     igSameLine(0, -1)
-    igTextUnformatted("%", nil)
+    igTextUnformatted(vibSettingWords(vsSameSweep).unit.cstring, nil)
     igAlignTextToFramePadding()
-    igTextUnformatted("Delay ≤", nil)
-    marks.mark(name & ".qc limit Delay ≤")
+    igTextUnformatted(vibSettingWords(vsDelay).label.cstring, nil)
+    marks.mark(name & ".qc limit " & vibSettingWords(vsDelay).label)
     igSameLine(0, -1)
     if limitBox("##qcdelay", p.qc.sweepDelaySamples, box, typed):
       if SweepDelayRange.allows(typed):
@@ -785,13 +743,13 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
       else:
         res.notes.add "Delay must be " & SweepDelayRange.words & ", not " &
           (if typed.isNaN: "empty" else: sensible(typed)) & "."
-    tip("The largest late or early start that is matched, in samples. 0 accepts none. " &
-      "Empty and a negative value are refused; the previous value stays.")
+    marks.mark(name & ".qc box " & vibSettingWords(vsDelay).label)
+    tip(vibSettingWords(vsDelay).explain)
     igSameLine(0, -1)
-    igTextUnformatted("samples", nil)
+    igTextUnformatted(vibSettingWords(vsDelay).unit.cstring, nil)
     igSeparator()
     igAlignTextToFramePadding()
-    igTextUnformatted("QC window", nil)
+    igTextUnformatted(vibSettingWords(vsQcWindow).label.cstring, nil)
     igSameLine(0, -1)
     if limitBox("##qcwindow", p.qcWindowMs, box, typed):
       if WindowMsRange.allows(typed):
@@ -800,8 +758,7 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
         res.notes.add "The window must be " & WindowMsRange.words & ", not " &
             sensible(typed) & "."
     marks.mark(name & ".qc window")
-    tip("The sweep is cut into pieces of this length; each limit is checked on the average " &
-      "inside a piece. Average = mean of all pieces; peak = the worst piece.")
+    tip(vibSettingWords(vsQcWindow).explain)
     igSameLine(0, -1)
-    igTextUnformatted("ms", nil)
+    igTextUnformatted(vibSettingWords(vsQcWindow).unit.cstring, nil)
     igEndPopup()

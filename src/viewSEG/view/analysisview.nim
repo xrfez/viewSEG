@@ -19,16 +19,6 @@ func scaled(ys: seq[float64]; divisor: float64): seq[float64] =
 func scaleBound(y, divisor: float64): float64 {.inline.} =
   if divisor == 1.0 or y.isNaN: y else: y / divisor
 
-func forceAxisLabel*(plots: openArray[AnalysisPlot]): string =
-  ## The y label of the plot the force limits are drawn on; "" when there is
-  ## none yet. With a recorded ground force that plot is "Force"; without one
-  ## it is "Force from M and B".
-  var fromMasses = ""
-  for p in plots:
-    if p.title == "Force": return p.yLabel
-    if p.title == "Force from M and B": fromMasses = p.yLabel
-  fromMasses
-
 func readoutName(name: string): string =
   ## A curve's name in the one-line readout under the plots when its legend name is long
   ## ("GF/recorded ref" for "GF against the recorded reference"); "": the name itself.

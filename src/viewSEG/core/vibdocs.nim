@@ -7,8 +7,8 @@
 ## A tooltip that names the file (the Roles button's, the Details button's) is made by
 ## `vibTip` from the window and the state, so the window and the read say the same words.
 
-import std/strutils
-import optiondocs, plotdocs, spectrumdocs, state, units
+import std/[math, strutils]
+import analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs, state, units, vibprofile
 
 const
   SignatureChannels* = "from the controller's channels (trace codes)"
@@ -181,9 +181,263 @@ func vibRow*(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
     result.available = false
     result.whyNot = w.result.problem
 
+type
+  VibSetting* = enum ## A control of a Vibrator window's settings, in draw order.
+    vsJudge          ## which ground force is judged
+    vsHarmonics      ## the highest harmonic tracked
+    vsPhase          ## how the phase is shown
+    vsTopFrequency   ## the sweep's top frequency
+    vsReactionMass   ## the reaction mass
+    vsBaseplateMass  ## the baseplate mass
+    vsHundredForce   ## the force that is 100 %
+    vsSetHundred     ## Set from this sweep
+    vsTargetForce    ## the drive level
+    vsJudgeSet       ## the accelerometer set judged
+    vsJudgeSetB      ## set B
+    vsJudgeSetA      ## set A
+    vsReset          ## Reset options
+    vsAvgPhase       ## Average phase limit
+    vsPeakPhase      ## Peak phase limit
+    vsAvgDistortion  ## Average distortion limit
+    vsPeakDistortion ## Peak distortion limit
+    vsAvgForce       ## Average force limit
+    vsPeakForce      ## Peak force limit
+    vsSameSweep      ## Same sweep limit
+    vsDelay          ## Delay limit
+    vsQcWindow       ## the verdict's window
+
+const
+  EmptyLimit = "Empty: that limit is off"
+  SettingWords: array[VibSetting, OptionDoc] = [
+    vsJudge: OptionDoc(id: "judge", label: "Ground force:",
+      explain: "Which ground force the window uses: its plots, the verdict and the limits " &
+        "table. In the record is the trace coded as ground force, as it is. Made from mass " &
+        "and baseplate is the weighted sum formed here, Mr·M + Mb·B, with the masses you " &
+        "typed (a converter's SEG-Y file: its reaction-mass and baseplate weights, which " &
+        "undo the converter's scaling). A .dat's channels are forces already (plain sum) " &
+        "and a .vib uses its header's weights. Remembered with the roles, for this file " &
+        "layout"),
+    vsHarmonics: OptionDoc(id: "harmonics", label: "Harmonics to",
+      explain: "The highest harmonic tracked (2 to 16): THD sums them from the 2nd"),
+    vsPhase: OptionDoc(id: "phase", label: PhaseLabel, explain: PhaseShowTip),
+    vsTopFrequency: OptionDoc(id: "top", label: "Top frequency (Hz)", unit: "Hz",
+      explain: "The sweep's top frequency, Hz: distortion is the harmonics up to it (the " &
+        "in-band distortion a vibrator controller reports), shown and judged here. A " &
+        "generated Ref fills it exactly with its end frequency; another is read from its " &
+        "frequency track (a line to the sweep's end, to a whole hertz when it is within " &
+        "0.5 % of one: type the sweep's design value when it is not). Empty: from Ref. " &
+        "What is typed is kept with the project's reference"),
+    vsReactionMass: OptionDoc(id: "reaction", label: "Reaction mass"),
+    vsBaseplateMass: OptionDoc(id: "baseplate", label: "baseplate"),
+    vsHundredForce: OptionDoc(id: "hundred", label: "100 % force ="),
+    vsSetHundred: OptionDoc(id: "hundred.set", label: "Set from this sweep"),
+    vsTargetForce: OptionDoc(id: "target", label: "Target force (%)", unit: "%"),
+    vsJudgeSet: OptionDoc(id: "set", label: "Judge set",
+      explain: "Which of the two accelerometer sets the window judges: M, B and the ground " &
+        "force computed from them. Set B is the default. This choice is this window's only: " &
+        "it is not remembered for the next file"),
+    vsJudgeSetB: OptionDoc(id: "set.b", label: "B",
+      explain: "B: the set the .dat file records (the default)"),
+    vsJudgeSetA: OptionDoc(id: "set.a", label: "A",
+      explain: "A: the set the controller's QC report follows (probable)"),
+    vsReset: OptionDoc(id: "reset", label: ResetLabel, explain: ResetTip),
+    vsAvgPhase: OptionDoc(id: "limit.avgphase", label: "Average phase ≤", unit: "°",
+      explain: "The largest average of the windows' mean |phase|, degrees. " & EmptyLimit),
+    vsPeakPhase: OptionDoc(id: "limit.peakphase", label: "Peak phase ≤", unit: "°",
+      explain: "The largest window's mean |phase|, degrees. " & EmptyLimit),
+    vsAvgDistortion: OptionDoc(id: "limit.avgdistortion", label: "Average distortion ≤",
+      unit: "%", explain: "The largest average of the windows' mean in-band distortion, %. " &
+        EmptyLimit),
+    vsPeakDistortion: OptionDoc(id: "limit.peakdistortion", label: "Peak distortion ≤",
+      unit: "%", explain: "The largest window's mean in-band distortion, %. " & EmptyLimit),
+    vsAvgForce: OptionDoc(id: "limit.avgforce", label: "Average force ≥",
+      unit: "% of target", explain: "The smallest average of the windows' mean force, % of " &
+        "the target force. " & EmptyLimit),
+    vsPeakForce: OptionDoc(id: "limit.peakforce", label: "Peak force ≤", unit: "% of 100 %",
+      explain: "The largest peak of a window, % of the 100 % force. " & EmptyLimit),
+    vsSameSweep: OptionDoc(id: "limit.samesweep", label: "Same sweep ≤", unit: "%"),
+    vsDelay: OptionDoc(id: "limit.delay", label: "Delay ≤", unit: "samples",
+      explain: "The largest late or early start that is matched, in samples. 0 accepts " &
+        "none. Empty and a negative value are refused; the previous value stays."),
+    vsQcWindow: OptionDoc(id: "qcwindow", label: "QC window", unit: "ms",
+      explain: "The sweep is cut into pieces of this length; each limit is checked on the " &
+        "average inside a piece. Average = mean of all pieces; peak = the worst piece.")]
+
+func vibSettingWords*(setting: VibSetting): OptionDoc {.inline.} =
+  ## The label, unit and tooltip of a Vibrator settings control, without its window's value.
+  ## The tooltips that name the file or the unit are made by `vibSettingTip`.
+  SettingWords[setting]
+
+func massesNote*(forceNote: string): string =
+  ## What the Masses group says of a signature file, whose channels are forces already.
+  "No masses are asked for this file. " & forceNote & ". Made from mass and baseplate " &
+    "(Ground force) uses the file's own weights."
+
+func hundredFromSweep*(w: AnalysisWindow): float64 =
+  ## The 100 % force Set from this sweep would give: its average force over the target's share.
+  w.result.qc.stats.avgForce /
+    ((if w.params.targetPct > 0: w.params.targetPct else: 100.0) / 100)
+
+func judgedWeighted*(w: AnalysisWindow): bool =
+  ## Whether the signal judged is the ground force made from M and B.
+  w.result.judged == "GF (M, B)" and not w.result.sameAsRecorded
+
+func judgedForceAxis*(w: AnalysisWindow): string =
+  ## The axis label of the force judged: the unit of its 100 % box.
+  if w.result.judgedAxis.len > 0: w.result.judgedAxis else: forceAxisLabel(w.result.plots)
+
+func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): string =
+  ## The tooltip of `setting` in window `w`: the table's words, with what names the file, the
+  ## unit or the sweep.
+  let p = w.params
+  let units = st.settings.units
+  let planeAt = st.findPlot(w.id)
+  case setting
+  of vsReactionMass:
+    "The reaction mass, in " & massName(units) & ": with the baseplate's, the ground force is " &
+      "generated from M and B (Mr·M + Mb·B), drawn over the recorded one. Empty: none. " &
+      "A mass is " & massLimitWords(units) & "."
+  of vsBaseplateMass:
+    "The baseplate's mass, in " & massName(units) & ". Empty: none. A mass is " &
+      massLimitWords(units) & "."
+  of vsHundredForce:
+    let unit = forceLimitOf(w.judgedForceAxis, units).unit
+    "The force that is 100 % (full scale) of " &
+      (if w.judgedWeighted: "the ground force made from M and B" else: "the ground force") &
+      " (each has its own: counts, or kg x counts; a .dat's or .vib's two are the same), " &
+      "in the unit of the signal judged" & (if unit.len > 0: " (" & unit & ")" else: "") &
+      ". The file cannot tell it (no sensor sensitivities): take it from the vibrator's " &
+      "own QC of one sweep. The peak force limit is in % of it; the average force limit is " &
+      "in % of the target below. Empty: the force is not judged, and the limits table " &
+      "says which box to fill"
+  of vsSetHundred:
+    let fromSweep = w.hundredFromSweep
+    "Use on a sweep where the vibrator held its target force: 100 % force becomes this " &
+      "sweep's average force divided by the target (" &
+      (if p.targetPct > 0: sensible(p.targetPct) else: "100") & " %). Kept like a typed " &
+      "value" & (if ForceHundredRange.allows(fromSweep): "" else: ". Not available here: " &
+      "this sweep's value is " & (if fromSweep.isNaN: "not a number" else: sensible(fromSweep)) &
+      ", which the setting does not take (" & ForceHundredRange.words & ")")
+  of vsTargetForce:
+    "The drive level the sweep was set to, % of 100 % force (the vibrator's force setting, " &
+      "e.g. 60). The average force is judged as % of this target; the peak force as % of " &
+      "the 100 % force. 100 when the sweep is at full scale. Empty: 100" &
+      (if st.vibForceNote(planeAt).len > 0: " for the limits, and not typed: a .dat's " &
+        "100 % force from the controller's target force needs the drive level typed here, " &
+        "in this window" else: "")
+  of vsSameSweep:
+    capitalizeAscii(st.vibRefWords(w)) & " against the project's reference: amplitudes " &
+      "matched, then the RMS of what remains, % of the signal. A taper, a phase or an end " &
+      "frequency that is not the plan's is over 1. Empty keeps the previous value; a value " &
+      "not above zero is refused and the previous value stays."
+  of vsTopFrequency:
+    # (a line wider than the screen is cut off by it)
+    SettingWords[setting].explain.broken
+  else: SettingWords[setting].explain
+
+func vibSettingRow*(st: AppState; w: AnalysisWindow; setting: VibSetting): OptionDoc =
+  ## The settings control as drawn for Vibrator window `w`, with its value, availability and
+  ## command. A control that needs the ground force gives the analysis's own `problem` as
+  ## `whyNot` when the window has none (a `.vib` without ground force is not judged).
+  let prefix = "vibrator." & $w.id
+  let p = w.params
+  let planeAt = st.findPlot(w.id)
+  let forceNote = st.vibForceNote(planeAt)
+  let units = st.settings.units
+  result = SettingWords[setting]
+  result.id = prefix & "." & result.id
+  result.explain = st.vibSettingTip(w, setting)
+  result.available = true
+  func number(x: float64): string = (if x.isNaN: "" else: boxNumber(x))
+  template limit(field, what: string; now: float64) =
+    result.value = number(now)
+    result.change = w.plotChange("plotParams (qc: {" & field & ": " & what & ", or null)")
+  case setting
+  of vsJudge:
+    result.value = if p.roles.judge == joRecorded: "In the record" else:
+      "Made from mass and baseplate"
+    result.change = w.plotChange("plotParams (roles: {judge: \"GF\" or \"GF (M, B)\"})")
+    if not (w.result.bothSignals or w.result.canMake):
+      result.available = false
+      result.whyNot = "The window has one ground force: there is nothing to choose between"
+  of vsHarmonics:
+    result.value = $p.harmonics
+    result.change = w.plotChange("plotParams (harmonics: " & HarmonicRange.words & ")")
+  of vsPhase:
+    result.value = $p.phaseShow
+    result.change = w.plotChange("plotParams (phaseShow: \"Absolute\" or \"Signed\")")
+  of vsTopFrequency:
+    let typed = if planeAt >= 0: st.vibTyped(w) else: p.tops.topOf(RecordedKey)
+    result.value = number(if typed.isNaN: (if w.result.band.hz.isNaN: NaN else:
+      round(w.result.band.hz * 10) / 10) else: typed)
+    result.change = w.plotChange("plotParams (tops: a list of {reference, hz}: hz " &
+      TopHzRange.words & ")")
+  of vsReactionMass, vsBaseplateMass:
+    let (kg, field) = if setting == vsReactionMass: (p.reactionMassKg, "reactionMassKg")
+      else: (p.baseplateMassKg, "baseplateMassKg")
+    result.value = number(massBoxValue(kg, units))
+    result.unit = massName(units)
+    result.change = w.plotChange("plotParams (" & field & ": kilograms, " &
+      massLimitWords(usMetric) & ", or null)")
+    if forceNote.len > 0:
+      result.available = false
+      result.whyNot = massesNote(forceNote)
+  of vsHundredForce:
+    result.value = number(if w.judgedWeighted: p.forceHundredWeighted else: p.forceHundredPct)
+    result.unit = forceLimitOf(w.judgedForceAxis, units).unit
+    result.change = w.plotChange(if w.judgedWeighted: "plotParams (forceHundredWeighted: " &
+      ForceHundredRange.words & ", or null)" else: "plotParams (forceHundredPct: " &
+      ForceHundredRange.words & ", or null, with forceHundredUnit)")
+  of vsSetHundred:
+    result.available = ForceHundredRange.allows(w.hundredFromSweep)
+    if not result.available:
+      result.whyNot = "This sweep's value is " & (if w.hundredFromSweep.isNaN: "not a number"
+        else: sensible(w.hundredFromSweep)) & ", which the setting does not take (" &
+        ForceHundredRange.words & ")"
+    result.refused = "No command works the value out from the sweep: give " &
+      "`forceHundredPct` the sweep's average force divided by the target's share"
+  of vsTargetForce:
+    result.value = number(p.targetPct)
+    result.change = w.plotChange("plotParams (targetPct: " & TargetPctRange.words & ")")
+  of vsJudgeSet:
+    result.value = $p.accelSet
+    result.change = w.plotChange("plotParams (accelSet: \"B\" or \"A\")")
+    result.refused = ""
+  of vsJudgeSetB, vsJudgeSetA:
+    result.value = if (p.accelSet == asB) == (setting == vsJudgeSetB): "on" else: "off"
+    result.change = w.plotChange("plotParams (accelSet: \"" & result.label & "\")")
+  of vsReset:
+    result = resetRow(prefix, avVibrator)
+  of vsAvgPhase: limit("avgPhaseDeg", "degrees", p.qc.avgPhaseDeg)
+  of vsPeakPhase: limit("peakPhaseDeg", "degrees", p.qc.peakPhaseDeg)
+  of vsAvgDistortion: limit("avgDistortionPct", "%", p.qc.avgDistortionPct)
+  of vsPeakDistortion: limit("peakDistortionPct", "%", p.qc.peakDistortionPct)
+  of vsAvgForce: limit("avgForcePct", "% of the target", p.qc.avgForcePct)
+  of vsPeakForce: limit("peakForcePct", "% of the 100 % force", p.qc.peakForcePct)
+  of vsSameSweep:
+    result.value = number(p.qc.sweepMatchPct)
+    result.change = w.plotChange("plotParams (qc: {sweepMatchPct: " & SweepMatchRange.words &
+      ", or null for the default})")
+  of vsDelay:
+    result.value = number(p.qc.sweepDelaySamples)
+    result.change = w.plotChange("plotParams (qc: {sweepDelaySamples: " &
+      SweepDelayRange.words & "})")
+  of vsQcWindow:
+    result.value = number(p.qcWindowMs)
+    result.change = w.plotChange("plotParams (qcWindowMs: " & WindowMsRange.words & ")")
+  if setting in {vsHundredForce, vsSetHundred, vsTargetForce} and w.result.problem.len > 0:
+    result.available = false
+    result.whyNot = w.result.problem
+  if setting == vsJudgeSet or setting in {vsJudgeSetB, vsJudgeSetA}:
+    if st.vibSignature(planeAt) != sgVib:
+      result.available = false
+      result.whyNot = "Only a .vib has two accelerometer sets"
+
 func vibratorDocs*(st: AppState): seq[OptionDoc] =
   ## The controls of each open Vibrator window, in window order.
   for w in st.plots:
     if w.view == avVibrator:
       for option in VibOption:
         result.add st.vibRow(w, option)
+      for setting in VibSetting:
+        result.add st.vibSettingRow(w, setting)

@@ -339,6 +339,16 @@ func topTexts*(tops: openArray[TopFrequency]): seq[string] =
   ## `tops` as the project's document keeps them.
   for t in tops: result.add topText(t.reference, t.hz)
 
+func forceAxisLabel*(plots: openArray[AnalysisPlot]): string =
+  ## The y label of the plot the force limits are drawn on; "" when there is
+  ## none yet. With a recorded ground force that plot is "Force"; without one
+  ## it is "Force from M and B".
+  var fromMasses = ""
+  for p in plots:
+    if p.title == "Force": return p.yLabel
+    if p.title == "Force from M and B": fromMasses = p.yLabel
+  fromMasses
+
 func hundredSource*(p: AnalysisParams): string =
   ## Where the 100 % force box's value came from, for the note beside it: "typed", "set on
   ## a.dat (vibrator 12) at target 60 %", "from the project's QC profile, set on a.dat

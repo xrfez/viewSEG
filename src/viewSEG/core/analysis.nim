@@ -43,7 +43,8 @@ export phasepicture, phaseshow
 export vibjudge
 export sigjudge
 export matchpeak.NoClearMatch
-export plotmodel.RecordedKey, plotmodel.AnalysisView, plotmodel.RoleSource,
+export plotmodel.RecordedKey, plotmodel.forceAxisLabel, plotmodel.AnalysisView,
+  plotmodel.RoleSource,
   plotmodel.HundredHow, plotmodel.JudgeOn, plotmodel.VibRoles,
   plotmodel.TopFrequency, plotmodel.PhaseAgainst, plotmodel.AnalysisParams,
   plotmodel.CurveStyle, plotmodel.AnalysisCurve, plotmodel.AnalysisPlot,
